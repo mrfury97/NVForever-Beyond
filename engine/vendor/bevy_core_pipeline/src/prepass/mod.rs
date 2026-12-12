@@ -109,6 +109,12 @@ pub struct PreviousViewData {
     pub view_from_clip: Mat4,
 }
 
+/// NVForever: marks while `late_prepass` is executing so custom unbatched indirect draws
+/// (`NvfDrawIndexedIndirect`, e.g. GPU-scattered grass) that already rendered in
+/// `early_prepass` skip drawing a duplicate second time in `late_prepass`.
+#[derive(Resource, Default)]
+pub struct NvfInLatePrepass(pub core::sync::atomic::AtomicBool);
+
 #[derive(Resource, Default)]
 pub struct PreviousViewUniforms {
     pub uniforms: DynamicUniformBuffer<PreviousViewData>,

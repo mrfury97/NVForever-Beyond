@@ -129,6 +129,8 @@ pub const GRASS_MIN_SIZE_RANGE: (f32, f32) = (25.0, 160.0);
 pub const GRASS_WIND_SCALE_RANGE: (f32, f32) = (0.0, 3.0);
 pub const GRASS_DIST_SCALE_RANGE: (f32, f32) = (0.25, 2.5);
 pub const GRASS_LOD_DISTANCE_RANGE: (f32, f32) = (500.0, 10_000.0);
+pub const GRASS_THIN_START_RANGE: (f32, f32) = (400.0, 12_000.0);
+pub const GRASS_THIN_STRENGTH_RANGE: (f32, f32) = (0.0, 0.85);
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
@@ -1530,6 +1532,10 @@ pub struct GrassConfigOverlay {
     pub scrub_translucency: bool,
     pub lod_enabled: bool,
     pub lod_distance: f32,
+    pub distance_thinning: bool,
+    pub thin_start: f32,
+    pub thin_strength: f32,
+    pub hiz_cull: bool,
 }
 
 impl Default for GrassConfigOverlay {
@@ -1550,6 +1556,10 @@ impl From<GrassTuning> for GrassConfigOverlay {
             scrub_translucency: t.scrub_translucency,
             lod_enabled: t.lod_enabled,
             lod_distance: t.lod_distance,
+            distance_thinning: t.distance_thinning,
+            thin_start: t.thin_start,
+            thin_strength: t.thin_strength,
+            hiz_cull: t.hiz_cull,
         }
     }
 }
@@ -1566,6 +1576,10 @@ impl From<GrassConfigOverlay> for GrassTuning {
             scrub_translucency: c.scrub_translucency,
             lod_enabled: c.lod_enabled,
             lod_distance: c.lod_distance,
+            distance_thinning: c.distance_thinning,
+            thin_start: c.thin_start,
+            thin_strength: c.thin_strength,
+            hiz_cull: c.hiz_cull,
         }
     }
 }
@@ -1579,6 +1593,8 @@ impl GrassConfigOverlay {
         self.fade_start_scale = sanitize_f32(self.fade_start_scale, d.fade_start_scale, GRASS_DIST_SCALE_RANGE);
         self.fade_range_scale = sanitize_f32(self.fade_range_scale, d.fade_range_scale, GRASS_DIST_SCALE_RANGE);
         self.lod_distance = sanitize_f32(self.lod_distance, d.lod_distance, GRASS_LOD_DISTANCE_RANGE);
+        self.thin_start = sanitize_f32(self.thin_start, d.thin_start, GRASS_THIN_START_RANGE);
+        self.thin_strength = sanitize_f32(self.thin_strength, d.thin_strength, GRASS_THIN_STRENGTH_RANGE);
     }
 }
 
@@ -1869,7 +1885,11 @@ impl ShaderConfig {
              cast_shadows = {}\n\
              scrub_translucency = {}\n\
              lod_enabled = {}\n\
-             lod_distance = {:.1}\n\n\
+             lod_distance = {:.1}\n\
+             distance_thinning = {}\n\
+             thin_start = {:.1}\n\
+             thin_strength = {:.4}\n\
+             hiz_cull = {}\n\n\
              [air_local]\n\
              enabled = {}\n\
              strength_scale = {:.4}\n\n\
@@ -1944,6 +1964,10 @@ impl ShaderConfig {
             c.grass.scrub_translucency,
             c.grass.lod_enabled,
             c.grass.lod_distance,
+            c.grass.distance_thinning,
+            c.grass.thin_start,
+            c.grass.thin_strength,
+            c.grass.hiz_cull,
             c.air_local.enabled,
             c.air_local.strength_scale,
             c.terrain.pom_self_shadow,
@@ -2463,6 +2487,8 @@ gamma = 0.92
         assert!(loaded.grass.scrub_translucency);
         assert!(loaded.grass.lod_enabled);
         assert_eq!(loaded.grass.lod_distance, crate::grass::DEFAULT_GRASS_LOD_DISTANCE);
+        assert!(loaded.grass.distance_thinning);
+        assert!(loaded.grass.hiz_cull);
         assert!(loaded.clouds.physical_archetypes);
         assert!(loaded.clouds.cloud_ibl);
         assert_eq!(loaded.clouds.cirrus_scale, 1.0);

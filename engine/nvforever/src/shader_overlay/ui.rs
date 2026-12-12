@@ -17,7 +17,7 @@ use super::config::{
     DOF_TEMPORAL_RANGE, FOG_DENSITY_RANGE, FOG_POWER_RANGE, GI_BOUNCE_RANGE,
     GI_EMISSIVE_BOOST_RANGE, GI_HASH_CELL_RANGE, GI_SKY_OCCLUSION_RANGE, GI_TEMPORAL_BLEND_RANGE,
     GRASS_DENSITY_SCALE_RANGE, GRASS_DIST_SCALE_RANGE, GRASS_LOD_DISTANCE_RANGE,
-    GRASS_MIN_SIZE_RANGE, GRASS_WIND_SCALE_RANGE, HAZE_DENSITY_SCALE_RANGE, HAZE_SUN_MIX_RANGE, HEAT_AMP_SCALE_RANGE,
+    GRASS_MIN_SIZE_RANGE, GRASS_THIN_START_RANGE, GRASS_THIN_STRENGTH_RANGE, GRASS_WIND_SCALE_RANGE, HAZE_DENSITY_SCALE_RANGE, HAZE_SUN_MIX_RANGE, HEAT_AMP_SCALE_RANGE,
     HEAT_FAR_FULL_RANGE, HEAT_FAR_START_RANGE, HEAT_HORIZ_SHARE_RANGE, IBL_INTENSITY_SCALE_RANGE,
     LIGHT_SHADOW_DRAWS_RANGE, LIGHT_SHADOW_MAX_RANGE, NIGHT_DETAIL_SCALE_RANGE,
     POST_BRIGHT_PASS_RANGE, POST_KNEE_SCALE_RANGE, SHAFTS_LENGTH_RANGE,
@@ -185,6 +185,8 @@ pub(super) enum ToggleKey {
     GrassCastShadows,
     GrassScrubTranslucency,
     GrassLodEnabled,
+    GrassDistanceThinning,
+    GrassHizCull,
     CloudPhysicalArchetypes,
     CloudIbl,
     AerialPhysicalLut,
@@ -347,6 +349,8 @@ pub(super) enum SliderKey {
     GrassFadeStartScale,
     GrassFadeRangeScale,
     GrassLodDistance,
+    GrassThinStart,
+    GrassThinStrength,
     Lighting(LightingPeriod, LightingField),
     DofAperture,
     DofFocalLength,
@@ -511,6 +515,8 @@ impl SliderKey {
             Self::GrassWindScale => (GRASS_WIND_SCALE_RANGE.0, GRASS_WIND_SCALE_RANGE.1, 0.05, false),
             Self::GrassFadeStartScale | Self::GrassFadeRangeScale => (GRASS_DIST_SCALE_RANGE.0, GRASS_DIST_SCALE_RANGE.1, 0.05, false),
             Self::GrassLodDistance => (GRASS_LOD_DISTANCE_RANGE.0, GRASS_LOD_DISTANCE_RANGE.1, 100.0, true),
+            Self::GrassThinStart => (GRASS_THIN_START_RANGE.0, GRASS_THIN_START_RANGE.1, 100.0, true),
+            Self::GrassThinStrength => (GRASS_THIN_STRENGTH_RANGE.0, GRASS_THIN_STRENGTH_RANGE.1, 0.05, false),
             Self::Lighting(_, LightingField::Ao) => (AO_SCALE_RANGE.0, AO_SCALE_RANGE.1, 0.05, false),
             Self::Lighting(_, _) => (LIGHTING_SCALE_RANGE.0, LIGHTING_SCALE_RANGE.1, 0.05, false),
             Self::DofAperture | Self::DofDialogueAperture => (DOF_APERTURE_RANGE.0, DOF_APERTURE_RANGE.1, 0.1, false),
@@ -643,6 +649,8 @@ impl SliderKey {
             Self::GrassFadeStartScale => cfg.grass.fade_start_scale,
             Self::GrassFadeRangeScale => cfg.grass.fade_range_scale,
             Self::GrassLodDistance => cfg.grass.lod_distance,
+            Self::GrassThinStart => cfg.grass.thin_start,
+            Self::GrassThinStrength => cfg.grass.thin_strength,
             Self::Lighting(period, field) => {
                 let l = lighting_slot_ref(vp, period);
                 match field {
@@ -875,6 +883,8 @@ impl SliderKey {
             Self::GrassFadeStartScale => cfg.grass.fade_start_scale = clamped,
             Self::GrassFadeRangeScale => cfg.grass.fade_range_scale = clamped,
             Self::GrassLodDistance => cfg.grass.lod_distance = clamped,
+            Self::GrassThinStart => cfg.grass.thin_start = clamped,
+            Self::GrassThinStrength => cfg.grass.thin_strength = clamped,
             Self::Lighting(period, field) => {
                 vp.enabled = true;
                 let l = lighting_slot_mut(vp, period);
@@ -1045,8 +1055,8 @@ impl SliderKey {
             Self::DofScatterMaxSprites => format!("{:.0}", v.round()),
             Self::DofDistantStart | Self::DofDistantEnd => format!("{v:.0}"),
             Self::GiHashCellSize => format!("{v:.0} u"),
-            Self::GrassDensityScale => format!("{:.0}%", v * 100.0),
-            Self::GrassMinSize => format!("{:.0}", v.round()),
+            Self::GrassDensityScale | Self::GrassThinStrength => format!("{:.0}%", v * 100.0),
+            Self::GrassMinSize | Self::GrassLodDistance | Self::GrassThinStart => format!("{:.0}", v.round()),
             _ => format!("{v:.2}"),
         }
     }
@@ -1619,6 +1629,16 @@ pub(super) fn update_overlay_ui(
                 state.config.grass.lod_enabled = next;
                 state.status_line = format!("Grass distance LOD cards {}", if next { "ON" } else { "OFF" });
             }
+            ToggleKey::GrassDistanceThinning => {
+                let next = !state.config.grass.distance_thinning;
+                state.config.grass.distance_thinning = next;
+                state.status_line = format!("Grass distance thinning {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::GrassHizCull => {
+                let next = !state.config.grass.hiz_cull;
+                state.config.grass.hiz_cull = next;
+                state.status_line = format!("Grass Hi-Z occlusion culling {}", if next { "ON" } else { "OFF" });
+            }
             ToggleKey::CloudPhysicalArchetypes => {
                 let next = !state.config.clouds.physical_archetypes;
                 state.config.clouds.physical_archetypes = next;
@@ -2018,6 +2038,8 @@ pub(super) fn update_overlay_ui(
         ToggleKey::GrassCastShadows => cfg.grass.cast_shadows,
         ToggleKey::GrassScrubTranslucency => cfg.grass.scrub_translucency,
         ToggleKey::GrassLodEnabled => cfg.grass.lod_enabled,
+        ToggleKey::GrassDistanceThinning => cfg.grass.distance_thinning,
+        ToggleKey::GrassHizCull => cfg.grass.hiz_cull,
         ToggleKey::CloudPhysicalArchetypes => cfg.clouds.physical_archetypes,
         ToggleKey::CloudIbl => cfg.clouds.cloud_ibl,
         ToggleKey::AerialPhysicalLut => cfg.aerial.physical_lut,
@@ -2076,6 +2098,8 @@ pub(super) fn update_overlay_ui(
         ToggleKey::GrassCastShadows,
         ToggleKey::GrassScrubTranslucency,
         ToggleKey::GrassLodEnabled,
+        ToggleKey::GrassDistanceThinning,
+        ToggleKey::GrassHizCull,
         ToggleKey::CloudPhysicalArchetypes,
         ToggleKey::CloudIbl,
         ToggleKey::AerialPhysicalLut,
@@ -2308,6 +2332,12 @@ pub(super) fn update_overlay_ui(
                     }
                     ToggleKey::GrassLodEnabled => {
                         state.config.grass.lod_enabled != state.saved_config.grass.lod_enabled
+                    }
+                    ToggleKey::GrassDistanceThinning => {
+                        state.config.grass.distance_thinning != state.saved_config.grass.distance_thinning
+                    }
+                    ToggleKey::GrassHizCull => {
+                        state.config.grass.hiz_cull != state.saved_config.grass.hiz_cull
                     }
                     ToggleKey::CloudPhysicalArchetypes => {
                         state.config.clouds.physical_archetypes != state.saved_config.clouds.physical_archetypes
@@ -3235,6 +3265,8 @@ fn slider_label(skey: SliderKey) -> &'static str {
         SliderKey::GrassFadeStartScale => "Grass fade start scale",
         SliderKey::GrassFadeRangeScale => "Grass fade range scale",
         SliderKey::GrassLodDistance => "LOD card switch distance",
+        SliderKey::GrassThinStart => "Distance thinning start",
+        SliderKey::GrassThinStrength => "Distance thinning strength",
         SliderKey::Lighting(LightingPeriod::Day, LightingField::Sun) => "Day direct light",
         SliderKey::Lighting(LightingPeriod::Day, LightingField::Sky) => "Day sky / IBL",
         SliderKey::Lighting(LightingPeriod::Day, LightingField::Ambient) => "Day ambient",
@@ -3346,6 +3378,8 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::GrassCastShadows => "Grass Cascade-0 shadows",
         ToggleKey::GrassScrubTranslucency => "Grass scrub translucency",
         ToggleKey::GrassLodEnabled => "Distance LOD cards (GPU)",
+        ToggleKey::GrassDistanceThinning => "Distance thinning (GPU)",
+        ToggleKey::GrassHizCull => "Hi-Z occlusion culling (GPU)",
         ToggleKey::CloudPhysicalArchetypes => "Physical cloud archetypes",
         ToggleKey::CloudIbl => "Cloud-aware sky IBL",
         ToggleKey::AerialPhysicalLut => "Physical 3D Aerial LUT",
@@ -3633,9 +3667,13 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             slider_row(SliderKey::GrassWindScale),
             slider_row(SliderKey::GrassFadeStartScale),
             slider_row(SliderKey::GrassFadeRangeScale),
-            RowSpec::SubHeader("GPU Scatter & Distance LOD"),
+            RowSpec::SubHeader("GPU Scatter, Distance LOD & Culling"),
             RowSpec::Toggle { label: toggle_label(ToggleKey::GrassLodEnabled), key: ToggleKey::GrassLodEnabled, restart: false },
             slider_row(SliderKey::GrassLodDistance),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::GrassDistanceThinning), key: ToggleKey::GrassDistanceThinning, restart: false },
+            slider_row(SliderKey::GrassThinStart),
+            slider_row(SliderKey::GrassThinStrength),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::GrassHizCull), key: ToggleKey::GrassHizCull, restart: false },
         ],
         PageId::WaterMisc => vec![
             RowSpec::SubHeader("Water & Terrain Surfaces"),
@@ -3820,6 +3858,8 @@ fn spawn_row(
                 ToggleKey::GrassCastShadows => state.config.grass.cast_shadows,
                 ToggleKey::GrassScrubTranslucency => state.config.grass.scrub_translucency,
                 ToggleKey::GrassLodEnabled => state.config.grass.lod_enabled,
+                ToggleKey::GrassDistanceThinning => state.config.grass.distance_thinning,
+                ToggleKey::GrassHizCull => state.config.grass.hiz_cull,
                 ToggleKey::CloudPhysicalArchetypes => state.config.clouds.physical_archetypes,
                 ToggleKey::CloudIbl => state.config.clouds.cloud_ibl,
                 ToggleKey::AerialPhysicalLut => state.config.aerial.physical_lut,

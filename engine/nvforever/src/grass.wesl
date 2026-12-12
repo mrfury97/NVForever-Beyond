@@ -78,18 +78,22 @@ struct GrassParams {
     // sinks fading grass at the exact same distance as the main camera).
     camera_pos: vec4<f32>,
     previous_camera_pos: vec4<f32>,
-    // x: rendered frame of wind/motion change; y: unused; z: scrub translucency enabled (>0).
+    // x: rendered frame of wind/motion change; y: >0 when any grass fire/burn patch is active;
+    // z: scrub translucency enabled (>0); w: unused.
     change_frame: vec4<u32>,
 }
 
+// Compact 24-byte packed plant instance matching `grass_scatter.wgsl::GrassPlant`.
 struct GrassPlant {
-    // xyz: game-world foot position, w: horizontal scale.
-    pos_scale_x: vec4<f32>,
-    // xyz: unit ground normal (game space), w: vertical scale.
-    normal_scale_y: vec4<f32>,
-    // x: yaw (rad), y: linear shade multiplier, z: >0.5 fits to slope, w: unused.
-    yaw_shade_fit: vec4<f32>,
+    pos_x: f32,
+    pos_y: f32,
+    pos_z: f32,
+    scale_xy: u32,
+    normal_xy: u32,
+    yaw_shade_fit: u32,
 }
+
+const TAU_GRASS: f32 = 6.28318530718;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> grass: GrassParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var burn_map: texture_2d<f32>;
@@ -180,15 +184,21 @@ fn vertex(
     var out: VertexOutput;
     let pl = plants[instance_index];
 
-    let foot_game = pl.pos_scale_x.xyz;
-    let ground_game = pl.normal_scale_y.xyz;
-    let scale_x = pl.pos_scale_x.w;
-    let scale_y = pl.normal_scale_y.w;
+    let foot_game = vec3<f32>(pl.pos_x, pl.pos_y, pl.pos_z);
+    let n_xy = unpack2x16snorm(pl.normal_xy);
+    let ground_game = vec3<f32>(n_xy.x, n_xy.y, sqrt(max(0.0, 1.0 - dot(n_xy, n_xy))));
+    let scale_x = (f32(pl.scale_xy & 0xFFFFu) / 65535.0) * 8.0;
+    let scale_y = (f32((pl.scale_xy >> 16u) & 0xFFFFu) / 65535.0) * 8.0;
+    let yaw = (f32(pl.yaw_shade_fit & 0xFFFFu) / 65535.0) * TAU_GRASS;
+    let shade = f32((pl.yaw_shade_fit >> 16u) & 0xFFu) / 255.0;
+    let fit_to_slope = (pl.yaw_shade_fit & (1u << 24u)) != 0u;
+    let is_far_lod = (pl.yaw_shade_fit & (1u << 25u)) != 0u;
+
     let scaled = position * vec3<f32>(scale_x, scale_x, scale_y);
-    let cy = cos(pl.yaw_shade_fit.x);
-    let sy = sin(pl.yaw_shade_fit.x);
+    let cy = cos(yaw);
+    let sy = sin(yaw);
     var rotated = vec3<f32>(scaled.x * cy - scaled.y * sy, scaled.x * sy + scaled.y * cy, scaled.z);
-    if pl.yaw_shade_fit.z > 0.5 {
+    if fit_to_slope {
         rotated = lean_onto_slope(rotated, ground_game);
     }
     let pos_game = foot_game + rotated;
@@ -197,7 +207,10 @@ fn vertex(
     // Game-world (x, y, z) -> Bevy world (x, z, -y) (`world.rs::game_to_bevy`).
     let foot = vec3<f32>(foot_game.x, foot_game.z, -foot_game.y);
     let base_world = vec3<f32>(pos_game.x, pos_game.z, -pos_game.y);
-    let burn = burn_at(foot);
+    var burn = 0.0;
+    if grass.change_frame.y != 0u {
+        burn = burn_at(foot);
+    }
     let cam_pos = select(view.world_position.xyz, grass.camera_pos.xyz, grass.camera_pos.w > 0.5);
     @if(PREPASS_PIPELINE && VIEW_PROJECTION_ORTHOGRAPHIC) let distance_sink = grass.camera_pos.w > 0.5;
     @if(!PREPASS_PIPELINE || !VIEW_PROJECTION_ORTHOGRAPHIC) let distance_sink = true;
@@ -222,20 +235,31 @@ fn vertex(
     @if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS) out.world_normal = world_normal_base;
     @if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS && !VERTEX_NORMALS) out.world_normal = view.world_from_view[2].xyz;
     @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) {
-        var prev_cam = grass.previous_camera_pos.xyz;
-        if grass.previous_camera_pos.w <= 0.5 {
-            // Fallback: recover previous camera from rigid previous_view_uniforms.
-            let v = previous_view_uniforms.view_from_world;
-            let rotation = transpose(mat3x3(v[0].xyz, v[1].xyz, v[2].xyz));
-            prev_cam = -(rotation * v[3].xyz);
+        // Distant non-sinking tufts have sub-pixel wind sway (<0.3 px at >2200u): skip the
+        // second sin() wind evaluation and reuse `world` as `previous_world_position`.
+        // Keep a 64u hysteresis margin below `fade_start` and bypass on wind/fade change frames.
+        let skip_prev_deform = is_far_lod
+            && burn <= 0.0
+            && globals.frame_count != grass.change_frame.x
+            && distance(cam_pos, base_world) < grass.motion.y - 64.0;
+        if skip_prev_deform {
+            out.previous_world_position = vec4(world, 1.0);
+        } else {
+            var prev_cam = grass.previous_camera_pos.xyz;
+            if grass.previous_camera_pos.w <= 0.5 {
+                // Fallback: recover previous camera from rigid previous_view_uniforms.
+                let v = previous_view_uniforms.view_from_world;
+                let rotation = transpose(mat3x3(v[0].xyz, v[1].xyz, v[2].xyz));
+                prev_cam = -(rotation * v[3].xyz);
+            }
+            let changed = globals.frame_count == grass.change_frame.x;
+            let wind = select(grass.wind, grass.previous_wind, changed);
+            let motion = select(grass.motion, grass.previous_motion, changed);
+            let previous_time_unwrapped = globals.time - globals.delta_time;
+            let previous_time = select(previous_time_unwrapped, previous_time_unwrapped + 3600.0, previous_time_unwrapped < 0.0);
+            let previous_world = deform(base_world, uv_b, wind, motion, previous_time, prev_cam, burn, distance_sink);
+            out.previous_world_position = vec4(previous_world, 1.0);
         }
-        let changed = globals.frame_count == grass.change_frame.x;
-        let wind = select(grass.wind, grass.previous_wind, changed);
-        let motion = select(grass.motion, grass.previous_motion, changed);
-        let previous_time_unwrapped = globals.time - globals.delta_time;
-        let previous_time = select(previous_time_unwrapped, previous_time_unwrapped + 3600.0, previous_time_unwrapped < 0.0);
-        let previous_world = deform(base_world, uv_b, wind, motion, previous_time, prev_cam, burn, distance_sink);
-        out.previous_world_position = vec4(previous_world, 1.0);
     }
     @if(!PREPASS_PIPELINE && VERTEX_NORMALS) {
         var wn = world_normal_base;
@@ -248,7 +272,7 @@ fn vertex(
     }
 
     @if(!PREPASS_PIPELINE && VERTEX_COLORS) {
-        var vc = (color.rgb * pl.yaw_shade_fit.y) * mix(1.0, CHARRED, saturate(burn * 2.0));
+        var vc = (color.rgb * shade) * mix(1.0, CHARRED, saturate(burn * 2.0));
         // Canopy shading: each plant's brightness and hue varied a little by its foot
         // [design, tuned by eye on #3828's branch].
         @if(!PREPASS_PIPELINE && NVF_CANOPY) {
@@ -283,9 +307,11 @@ fn fragment(
         discard;
     }
     @if(!PREPASS_PIPELINE && !GRASS_COVERAGE) let coverage = 1.0;
-    // PREPASS_COVERAGE (nvf_assets `grass_edges`): the depth prepass wrote the blade on the
-    // samples it covers and the depth test is for equality: nothing to test here.
-    @if(!PREPASS_PIPELINE && !GRASS_COVERAGE && !PREPASS_COVERAGE) if alpha < cutoff {
+    // PREPASS_COVERAGE (nvf_assets `grass_edges`) and GRASS_DEPTH_EQUAL (1x MSAA / DLSS / FSR /
+    // TAA with DepthPrepass + DepthCompare::Equal): the depth prepass already tested alpha < cutoff
+    // and settled the exact front blade, so omitting `discard` re-enables hardware Early-Z in the
+    // main pass with zero visual change.
+    @if(!PREPASS_PIPELINE && !GRASS_COVERAGE && !PREPASS_COVERAGE && !GRASS_DEPTH_EQUAL) if alpha < cutoff {
         discard;
     }
     pbr_input.material.base_color.a = 1.0;
@@ -369,13 +395,16 @@ fn fragment(
         }
     }
     // Embers while the patch burns, flickering, brighter at the foot [chosen].
-    let burn = burn_at(in.world_position.xyz);
-    if burn > 0.004 && burn < 0.5 {
-        let p = in.world_position.xyz;
-        let flicker = 0.65 + 0.35 * sin(globals.time * 9.0 + p.x * 0.11 + p.z * 0.07);
-        var low = 1.0;
-        @if(VERTEX_UVS_B) low = 1.0 - saturate(in.uv_b.y / 60.0) * 0.6;
-        lit += vec3<f32>(1.0, 0.32, 0.06) * (0.9 * flicker * low);
+    // Skip burn_map textureLoad completely when no grass fire is active anywhere in the world.
+    if grass.change_frame.y != 0u {
+        let burn = burn_at(in.world_position.xyz);
+        if burn > 0.004 && burn < 0.5 {
+            let p = in.world_position.xyz;
+            let flicker = 0.65 + 0.35 * sin(globals.time * 9.0 + p.x * 0.11 + p.z * 0.07);
+            var low = 1.0;
+            @if(VERTEX_UVS_B) low = 1.0 - saturate(in.uv_b.y / 60.0) * 0.6;
+            lit += vec3<f32>(1.0, 0.32, 0.06) * (0.9 * flicker * low);
+        }
     }
     out.color = vec4(lit, 1.0);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

@@ -143,6 +143,12 @@ impl FromWorld for GrassBurn {
     }
 }
 
+/// Whether any patch in [`GrassBurn`] currently has a non-zero burn value (`grass_fire_fx`).
+/// When `false` (99.9% of gameplay), `grass_scatter.wgsl` and `grass.wesl` skip all `burn_map`
+/// texture fetches completely.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct GrassBurnActive(pub bool);
+
 const GRASS_READS_AMBIENT_OCCLUSION: bool = true;
 
 impl MaterialExtension for GrassSway {
@@ -207,6 +213,20 @@ impl MaterialExtension for GrassSway {
             }
         }
         nvf_assets::depth_equal(descriptor, key.mesh_key);
+        // When `depth_equal` is active on a 1x-MSAA view (DLSS/FSR/TAA/FXAA/SMAA), the depth
+        // prepass already alpha-tested every blade and settled the exact front depth. Omitting
+        // `discard` in the main pass re-enables hardware Early-Z with zero visual change.
+        if !prepass
+            && descriptor.multisample.count == 1
+            && descriptor.depth_stencil.as_ref().is_some_and(|ds| {
+                ds.depth_compare == Some(bevy::render::render_resource::CompareFunction::Equal)
+                    && ds.depth_write_enabled == Some(false)
+            })
+        {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("GRASS_DEPTH_EQUAL".into());
+            }
+        }
         Ok(())
     }
 }
@@ -225,6 +245,7 @@ struct LoadedGrassShape {
     lod0_mesh: Handle<Mesh>,
     lod0_index_count: u32,
     lod1_mesh: Option<(Handle<Mesh>, u32)>,
+    lod2_mesh: Option<(Handle<Mesh>, u32)>,
     base_material: StandardMaterial,
     params: GrassParams,
     max_r: f32,
@@ -246,6 +267,8 @@ pub struct GrassCache {
     registered_models: HashMap<usize, bool>,
     /// All global `GrassMaterial` handles created for loaded shapes (for O(shapes) wind/camera updates).
     shape_materials: Vec<Handle<GrassMaterial>>,
+    /// Lightweight far-LOD2 `GrassMaterial` handles (translucency disabled; still track wind/fade/camera).
+    far_materials: Vec<Handle<GrassMaterial>>,
     /// Latest wind & fade parameters pushed by [`wind`].
     current_wind: Vec4,
     current_fade: Vec2,
@@ -281,15 +304,15 @@ impl GrassCache {
 #[derive(Component)]
 #[require(NvfDirectionalShadowOnly)]
 pub struct GrassChunk {
-    /// `true` for full-detail LOD0 entities (cast Cascade-0 shadows when enabled);
-    /// `false` for distant LOD1 card entities (always `NotShadowCaster`).
-    pub is_lod0: bool,
+    /// `true` on whichever prototype entity owns `shadow_slot` (LOD1 when available for 3-4x
+    /// cheaper Cascade-0 shadows, else LOD0); `false` on camera-only entities (always `NotShadowCaster`).
+    pub casts_shadow: bool,
 }
 
 #[cfg(test)]
 impl GrassChunk {
     pub(crate) fn test_stub() -> Self {
-        Self { is_lod0: true }
+        Self { casts_shadow: true }
     }
 }
 
@@ -336,10 +359,19 @@ pub struct GrassTuning {
     pub cast_shadows: bool,
     /// Enable backlit grass/scrub translucency & foliage SSS under Physical lighting (`#6075`).
     pub scrub_translucency: bool,
-    /// Automatically swap distant tufts to lightweight generated LOD1 cards.
+    /// Automatically swap distant tufts to lightweight generated LOD1/LOD2 cards.
     pub lod_enabled: bool,
     /// Distance from camera (game units) where grass swaps from LOD0 to LOD1 cards.
     pub lod_distance: f32,
+    /// Distance-compensated stochastic thinning: smoothly drops far tufts while widening
+    /// surviving tufts by sqrt(1 / keep) to preserve carpet density at 2-4x lower cost.
+    pub distance_thinning: bool,
+    /// Distance (game units) where distance-compensated thinning starts ramping in.
+    pub thin_start: f32,
+    /// Maximum fraction of far tufts culled at `fade_end` (`0.0..=0.85`).
+    pub thin_strength: f32,
+    /// Previous-frame Hi-Z depth pyramid occlusion culling inside `grass_scatter.wgsl`.
+    pub hiz_cull: bool,
 }
 
 impl Default for GrassTuning {
@@ -355,6 +387,10 @@ impl Default for GrassTuning {
             scrub_translucency: true,
             lod_enabled: true,
             lod_distance: DEFAULT_GRASS_LOD_DISTANCE,
+            distance_thinning: true,
+            thin_start: 1800.0,
+            thin_strength: 0.65,
+            hiz_cull: true,
         }
     }
 }
@@ -363,6 +399,7 @@ impl Default for GrassTuning {
 /// LOD0 draw entities and shared materials.
 fn sync_grass_pbr_toggles(
     tuning: Option<Res<GrassTuning>>,
+    cache: Res<GrassCache>,
     mut commands: Commands,
     chunks: Query<(Entity, &GrassChunk, Option<&NotShadowCaster>)>,
     mut materials: ResMut<Assets<GrassMaterial>>,
@@ -377,7 +414,7 @@ fn sync_grass_pbr_toggles(
     }
     *last = Some(state);
     for (entity, chunk, has_no_shadow) in &chunks {
-        if !chunk.is_lod0 {
+        if !chunk.casts_shadow {
             if has_no_shadow.is_none() {
                 commands.entity(entity).insert(NotShadowCaster);
             }
@@ -390,7 +427,8 @@ fn sync_grass_pbr_toggles(
         }
     }
     let trans_flag = u32::from(want_trans);
-    for (_, mat) in materials.iter_mut() {
+    for mat_h in &cache.shape_materials {
+        let Some(mut mat) = materials.get_mut(mat_h) else { continue };
         if mat.extension.translucency != want_trans
             || mat.extension.params.change_frame.z != trans_flag
         {
@@ -409,7 +447,8 @@ impl Plugin for GrassPlugin {
             .insert_resource(self.0)
             .init_resource::<GrassTuning>()
             .init_resource::<GrassCache>()
-            .init_resource::<GrassBurn>();
+            .init_resource::<GrassBurn>()
+            .init_resource::<GrassBurnActive>();
 
         // Allocate the single shared GPU `visible_plants` storage buffer and init `GrassGpuState`.
         let burn_handle = app.world().resource::<GrassBurn>().0.clone();
@@ -462,12 +501,14 @@ fn wind(
     sky: Res<crate::sky::SkyState>,
     config: Res<GrassConfig>,
     tuning: Option<Res<GrassTuning>>,
+    burn_active: Option<Res<GrassBurnActive>>,
     mut cache: ResMut<GrassCache>,
     frame: Res<bevy::diagnostic::FrameCount>,
     camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
     mut materials: ResMut<Assets<GrassMaterial>>,
     mut last_wind_fade: Local<(Vec4, Vec2)>,
     mut last_cam: Local<Option<Vec3>>,
+    mut last_burn: Local<bool>,
 ) {
     let dir = crate::tree::wind_vector(&sky);
     let gt = tuning.as_deref().copied().unwrap_or_default();
@@ -485,6 +526,12 @@ fn wind(
         *last_wind_fade = (wind, fade);
     }
 
+    let has_burn = burn_active.as_deref().is_some_and(|b| b.0);
+    let burn_changed = first || *last_burn != has_burn;
+    if burn_changed {
+        *last_burn = has_burn;
+    }
+
     let cur_cam = camera.single().ok().map(|t| t.translation());
     let prev_cam = (*last_cam).or(cur_cam);
     let cam_changed = cur_cam != *last_cam || first;
@@ -492,14 +539,15 @@ fn wind(
         *last_cam = Some(c);
     }
 
-    if !wind_changed && !cam_changed {
+    if !wind_changed && !cam_changed && !burn_changed {
         return;
     }
 
     let cam_v4 = cur_cam.map_or(Vec4::ZERO, |c| c.extend(1.0));
     let prev_cam_v4 = prev_cam.map_or(Vec4::ZERO, |c| c.extend(1.0));
+    let burn_flag = u32::from(has_burn);
 
-    for mat_h in &cache.shape_materials {
+    for mat_h in cache.shape_materials.iter().chain(cache.far_materials.iter()) {
         let Some(mut m) = materials.get_mut(mat_h) else { continue };
         if wind_changed
             && (m.extension.params.wind != wind || m.extension.params.motion.yz() != fade)
@@ -511,6 +559,7 @@ fn wind(
             m.extension.params.motion.y = fade.x;
             m.extension.params.motion.z = fade.y;
         }
+        m.extension.params.change_frame.y = burn_flag;
         m.extension.params.camera_pos = cam_v4;
         m.extension.params.previous_camera_pos = prev_cam_v4;
     }
@@ -578,9 +627,11 @@ fn grow_owed(
 
 /// Sync live scatter parameters into [`GrassGpuState`] and toggle global entity visibility
 /// when grass is switched off or no exterior grass cells are loaded (e.g. interiors).
+#[allow(clippy::too_many_arguments)]
 fn sync_gpu_scatter_params(
     config: Res<GrassConfig>,
     tuning: Option<Res<GrassTuning>>,
+    burn_active: Option<Res<GrassBurnActive>>,
     cache: Res<GrassCache>,
     mut gpu: ResMut<GrassGpuState>,
     camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
@@ -596,6 +647,11 @@ fn sync_gpu_scatter_params(
     gpu.fade_range = (config.fade_range * gt.fade_range_scale).max(1.0);
     gpu.lod_enabled = gt.lod_enabled;
     gpu.lod_distance = gt.lod_distance.clamp(500.0, 10_000.0);
+    gpu.distance_thinning = gt.distance_thinning;
+    gpu.thin_start = gt.thin_start.clamp(400.0, 12_000.0);
+    gpu.thin_strength = gt.thin_strength.clamp(0.0, 0.85);
+    gpu.hiz_cull = gt.hiz_cull;
+    gpu.has_burn = burn_active.as_deref().is_some_and(|b| b.0);
     gpu.cast_shadows = physical && gt.cast_shadows;
     gpu.wind_cull_pad = cache.current_wind.w.abs() + 24.0;
     if let Ok(cam) = camera.single() {
@@ -680,19 +736,22 @@ impl GrassCtx<'_> {
             tuft_radius = tuft_radius.max(shape.max_r);
             tuft_height = tuft_height.max(shape.max_h);
 
-            let Some(cam_lod0_slot) = self.gpu.alloc_draw_slot(shape.lod0_mesh.id(), shape.lod0_index_count) else {
+            // Front-to-back LOD0 ring split: near ring spawns first so Bevy's unbatched bin draws
+            // close foreground tufts before mid-range tufts, maximizing hardware Early-Z rejection.
+            let Some(cam_lod0_near_slot) = self.gpu.alloc_draw_slot(shape.lod0_mesh.id(), shape.lod0_index_count) else {
                 break;
             };
-            let Some(shadow_slot) = self.gpu.alloc_draw_slot(shape.lod0_mesh.id(), shape.lod0_index_count) else {
-                break;
-            };
+            let cam_lod0_mid_slot = self
+                .gpu
+                .alloc_draw_slot(shape.lod0_mesh.id(), shape.lod0_index_count)
+                .unwrap_or(cam_lod0_near_slot);
 
             let mut shape_params = shape.params;
             shape_params.light.w = if physical { 1.0 } else { 0.0 };
             shape_params.change_frame.z = u32::from(translucency);
 
             let material = self.materials.add(GrassMaterial {
-                base: shape.base_material,
+                base: shape.base_material.clone(),
                 extension: GrassSway {
                     translucency,
                     params: shape_params,
@@ -702,30 +761,106 @@ impl GrassCtx<'_> {
             });
             self.cache.shape_materials.push(material.clone());
 
-            // Global LOD0 indirect draw entity (also casts into sun Cascade 0 when enabled).
-            let mut lod0_ent = commands.spawn((
-                Mesh3d(shape.lod0_mesh),
+            // Pre-allocate LOD1 camera slot before shadow_slot so LOD1 shadow ownership can never
+            // be orphaned if MAX_DRAW_SLOTS fills up mid-registration.
+            let lod1_slot_and_mesh = shape.lod1_mesh.and_then(|(lod1_mesh, lod1_idx_count)| {
+                self.gpu
+                    .alloc_draw_slot(lod1_mesh.id(), lod1_idx_count)
+                    .map(|slot| (slot, lod1_mesh, lod1_idx_count))
+            });
+
+            // Use LOD1 for Cascade-0 grass shadows when available (3-4x fewer shadow vertices with
+            // an identical silhouette); fall back to LOD0 for tiny <=8-tri vanilla NIFs.
+            let lod1_casts_shadow = lod1_slot_and_mesh.is_some();
+            let shadow_slot = if let Some((_, ref lod1_mesh, lod1_idx_count)) = lod1_slot_and_mesh {
+                self.gpu
+                    .alloc_draw_slot(lod1_mesh.id(), lod1_idx_count)
+                    .unwrap_or(NvfDrawIndexedIndirect::NONE)
+            } else {
+                self.gpu
+                    .alloc_draw_slot(shape.lod0_mesh.id(), shape.lod0_index_count)
+                    .unwrap_or(NvfDrawIndexedIndirect::NONE)
+            };
+
+            // 1) Near-ring LOD0 entity (drawn first for Early-Z).
+            let near_shadow_slot = if lod1_casts_shadow { NvfDrawIndexedIndirect::NONE } else { shadow_slot };
+            let mut lod0_near_ent = commands.spawn((
+                Mesh3d(shape.lod0_mesh.clone()),
                 MeshMaterial3d(material.clone()),
                 Transform::IDENTITY,
                 global_aabb,
                 NoFrustumCulling,
                 NoAutomaticBatching,
                 NvfDrawIndexedIndirect {
-                    camera_slot: cam_lod0_slot,
-                    shadow_slot,
+                    camera_slot: cam_lod0_near_slot,
+                    shadow_slot: near_shadow_slot,
                 },
-                GrassChunk { is_lod0: true },
+                GrassChunk { casts_shadow: !lod1_casts_shadow && near_shadow_slot != NvfDrawIndexedIndirect::NONE },
             ));
-            if !cast_shadows {
-                lod0_ent.insert(NotShadowCaster);
+            if lod1_casts_shadow || !cast_shadows {
+                lod0_near_ent.insert(NotShadowCaster);
             }
 
-            // Optional automatic distance LOD1 crossed-card / blade-quad entity.
-            let (cam_lod1_slot, has_lod1) = if let Some((lod1_mesh, lod1_idx_count)) = shape.lod1_mesh {
-                if let Some(slot) = self.gpu.alloc_draw_slot(lod1_mesh.id(), lod1_idx_count) {
+            // 2) Mid-ring LOD0 entity (drawn after near-ring).
+            if cam_lod0_mid_slot != cam_lod0_near_slot {
+                commands.spawn((
+                    Mesh3d(shape.lod0_mesh),
+                    MeshMaterial3d(material.clone()),
+                    Transform::IDENTITY,
+                    global_aabb,
+                    NoFrustumCulling,
+                    NoAutomaticBatching,
+                    NotShadowCaster,
+                    NvfDrawIndexedIndirect {
+                        camera_slot: cam_lod0_mid_slot,
+                        shadow_slot: NvfDrawIndexedIndirect::NONE,
+                    },
+                    GrassChunk { casts_shadow: false },
+                ));
+            }
+
+            // 3) Automatic distance LOD1 verbatim-decimated entity (also casts Cascade-0 shadows).
+            let (cam_lod1_slot, has_lod1) = if let Some((slot, lod1_mesh, _)) = lod1_slot_and_mesh {
+                let mut lod1_ent = commands.spawn((
+                    Mesh3d(lod1_mesh),
+                    MeshMaterial3d(material),
+                    Transform::IDENTITY,
+                    global_aabb,
+                    NoFrustumCulling,
+                    NoAutomaticBatching,
+                    NvfDrawIndexedIndirect {
+                        camera_slot: slot,
+                        shadow_slot,
+                    },
+                    GrassChunk { casts_shadow: shadow_slot != NvfDrawIndexedIndirect::NONE },
+                ));
+                if !cast_shadows || shadow_slot == NvfDrawIndexedIndirect::NONE {
+                    lod1_ent.insert(NotShadowCaster);
+                }
+                (slot, 1u32)
+            } else {
+                (cam_lod0_mid_slot, 0u32)
+            };
+
+            // 4) Ultra-lightweight far LOD2 entity (6-20 tris, translucency/SSS disabled for
+            //    fast far fragment shading on distant hillsides).
+            let (cam_lod2_slot, has_lod2) = if let Some((lod2_mesh, lod2_idx_count)) = shape.lod2_mesh {
+                if let Some(slot) = self.gpu.alloc_draw_slot(lod2_mesh.id(), lod2_idx_count) {
+                    let mut far_params = shape_params;
+                    far_params.change_frame.z = 0;
+                    let far_mat = self.materials.add(GrassMaterial {
+                        base: shape.base_material,
+                        extension: GrassSway {
+                            translucency: false,
+                            params: far_params,
+                            burn: burn.clone(),
+                            plants: visible_buf.clone(),
+                        },
+                    });
+                    self.cache.far_materials.push(far_mat.clone());
                     commands.spawn((
-                        Mesh3d(lod1_mesh),
-                        MeshMaterial3d(material),
+                        Mesh3d(lod2_mesh),
+                        MeshMaterial3d(far_mat),
                         Transform::IDENTITY,
                         global_aabb,
                         NoFrustumCulling,
@@ -735,21 +870,25 @@ impl GrassCtx<'_> {
                             camera_slot: slot,
                             shadow_slot: NvfDrawIndexedIndirect::NONE,
                         },
-                        GrassChunk { is_lod0: false },
+                        GrassChunk { casts_shadow: false },
                     ));
                     (slot, 1u32)
                 } else {
-                    (cam_lod0_slot, 0u32)
+                    (cam_lod1_slot, 0u32)
                 }
             } else {
-                (cam_lod0_slot, 0u32)
+                (cam_lod1_slot, 0u32)
             };
 
             shape_buckets.push(GpuGrassBucket {
-                cam_lod0_slot,
+                cam_lod0_near_slot,
+                cam_lod0_mid_slot,
                 cam_lod1_slot,
+                cam_lod2_slot,
                 shadow_slot,
-                has_lod1,
+                flags: has_lod1 | (has_lod2 << 1),
+                _pad0: 0,
+                _pad1: 0,
             });
         }
 
@@ -1058,6 +1197,35 @@ fn build_lod_card_mesh(
     colors: &[[f32; 4]],
     indices: &[u32],
 ) -> Option<(Mesh, u32)> {
+    build_lod_mesh_tiered(positions, uvs, colors, indices, 3, 16, 96, 2, (1.12, 1.38))
+}
+
+/// Ultra-lightweight far LOD2 verbatim silhouette card (6-20 tris, >=4x reduction) for distant
+/// grass past `max(lod1 * 2.2, lod1 + 1800u)`.
+fn build_lod2_card_mesh(
+    positions: &[Vec3],
+    uvs: &[[f32; 2]],
+    colors: &[[f32; 4]],
+    indices: &[u32],
+) -> Option<(Mesh, u32)> {
+    if indices.len() / 3 < 24 {
+        return None;
+    }
+    build_lod_mesh_tiered(positions, uvs, colors, indices, 10, 6, 20, 4, (1.25, 1.55))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_lod_mesh_tiered(
+    positions: &[Vec3],
+    uvs: &[[f32; 2]],
+    colors: &[[f32; 4]],
+    indices: &[u32],
+    tri_div: usize,
+    min_target_tris: usize,
+    max_target_tris: usize,
+    min_reduction: usize,
+    widen_range: (f32, f32),
+) -> Option<(Mesh, u32)> {
     let tri_count = indices.len() / 3;
     if tri_count <= 8 || positions.is_empty() {
         return None;
@@ -1167,7 +1335,7 @@ fn build_lod_card_mesh(
         total_area += c.area;
     }
 
-    let target_tris = (tri_count / 3).clamp(16, 96);
+    let target_tris = (tri_count / tri_div).clamp(min_target_tris, max_target_tris);
     let grid: usize = if max_r_all > 40.0 { 5 } else { 4 };
     let grid_cell = |xy: Vec2| -> usize {
         let gx = (((xy.x - x_min_all) / x_span) * grid as f32)
@@ -1271,15 +1439,15 @@ fn build_lod_card_mesh(
         }
     }
 
-    // Skip LOD1 if decimation does not achieve at least a 2x triangle reduction.
-    if kept_tris == 0 || kept_tris * 2 >= tri_count {
+    // Skip LOD if decimation does not achieve the requested triangle reduction.
+    if kept_tris == 0 || kept_tris * min_reduction >= tri_count {
         return None;
     }
 
     // Adaptive gentle horizontal widening around each component's centroid to compensate
     // for removed blades without bloating the silhouette.
-    let area_frac = (kept_area / total_area.max(1e-6)).max(0.25);
-    let horiz_widen = (1.0 / area_frac).powf(0.35).clamp(1.12, 1.38);
+    let area_frac = (kept_area / total_area.max(1e-6)).max(0.20);
+    let horiz_widen = (1.0 / area_frac).powf(0.35).clamp(widen_range.0, widen_range.1);
 
     let mut out_pos: Vec<[f32; 3]> = Vec::new();
     let mut out_uv: Vec<[f32; 2]> = Vec::new();
@@ -1396,7 +1564,11 @@ fn load_model(path: &str, models: &mut ModelCtx, params: GrassParams) -> Result<
         let max_height = positions.iter().fold(0.0f32, |m, p| m.max(p.z)).max(6.0);
         let max_r = positions.iter().fold(0.0f32, |m, p| m.max(Vec2::new(p.x, p.y).length())).max(4.0);
 
-        let lod1_mesh = build_lod_card_mesh(&positions, &uvs, &colors, &indices)
+        let lod1_raw = build_lod_card_mesh(&positions, &uvs, &colors, &indices);
+        let lod1_idx_count = lod1_raw.as_ref().map(|(_, cnt)| *cnt);
+        let lod1_mesh = lod1_raw.map(|(m, cnt)| (models.meshes.add(m), cnt));
+        let lod2_mesh = build_lod2_card_mesh(&positions, &uvs, &colors, &indices)
+            .filter(|(_, cnt)| lod1_idx_count.is_none_or(|c1| *cnt < c1))
             .map(|(m, cnt)| (models.meshes.add(m), cnt));
 
         let lod0_index_count = indices.len() as u32;
@@ -1421,6 +1593,7 @@ fn load_model(path: &str, models: &mut ModelCtx, params: GrassParams) -> Result<
             lod0_mesh,
             lod0_index_count,
             lod1_mesh,
+            lod2_mesh,
             base_material,
             params: shape_params,
             max_r,
@@ -1520,6 +1693,15 @@ mod tests {
         }
         let (_, carpet_lod_indices) = build_lod_card_mesh(&cpos, &cuv, &ccol, &cidx).expect("wide carpet generates spatial LOD1");
         assert!(carpet_lod_indices >= 150 && carpet_lod_indices <= 222, "expected ~66 tris (~198 indices), got {carpet_lod_indices}");
+
+        // 4) Far LOD2 card achieves >=4x reduction with verbatim UVs and strictly fewer tris than LOD1.
+        let (lod2_mesh, lod2_indices) = build_lod2_card_mesh(&cpos, &cuv, &ccol, &cidx).expect("wide carpet generates LOD2");
+        assert!(lod2_indices < carpet_lod_indices && lod2_indices <= 66, "LOD2 should be <=22 tris (got {lod2_indices} indices)");
+        if let Some(bevy::mesh::VertexAttributeValues::Float32x2(lod2_uvs)) = lod2_mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+            assert!(lod2_uvs.iter().all(|u| cuv.contains(u)), "every LOD2 UV must be verbatim from LOD0");
+        } else {
+            panic!("LOD2 mesh missing UV_0");
+        }
     }
 
     #[test]

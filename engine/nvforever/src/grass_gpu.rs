@@ -14,6 +14,7 @@
 //!          read by `grass.wesl` via true indexed hardware instancing (`NvfDrawIndexedIndirect`).
 
 use bevy::asset::{load_internal_asset, uuid_handle, RenderAssetUsages};
+use bevy::core_pipeline::mip_generation::experimental::depth::ViewDepthPyramid;
 use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::pbr::{
     per_view_shadow_pass, LightEntity, NvfIndirectDrawBuffers, ViewLightEntities, EARLY_SHADOW_PASS,
@@ -28,7 +29,9 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferDescriptor,
     BufferInitDescriptor, BufferUsages, CachedComputePipelineId, ComputePassDescriptor,
-    ComputePipelineDescriptor, PipelineCache, ShaderStages, TextureSampleType,
+    ComputePipelineDescriptor, Extent3d, PipelineCache, ShaderStages, TextureDescriptor,
+    TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
+    TextureViewDescriptor,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
@@ -76,8 +79,9 @@ pub const MAX_GRASS_CELLS: usize = 128;
 pub const MAX_COV_SLOTS: usize = 2048;
 pub const MAX_GRASS_TYPES: usize = 256;
 pub const MAX_GRASS_BUCKETS: usize = 256;
-pub const MAX_DRAW_SLOTS: usize = 512;
-pub const MAX_VISIBLE_PLANTS: usize = 524_288;
+pub const MAX_DRAW_SLOTS: usize = 1024;
+pub const MAX_VISIBLE_PLANTS: usize = 1_048_576;
+pub const GRASS_PLANT_STRIDE: usize = 24;
 pub const HEIGHT_SIDE: usize = 65;
 pub const HEIGHT_STRIDE: usize = HEIGHT_SIDE * HEIGHT_SIDE; // 4225
 pub const COV_U32_STRIDE: usize = 289; // 4 quadrants * 17 * 17 bytes / 4
@@ -92,10 +96,13 @@ pub struct ScatterUniforms {
     pub cam_pos: [f32; 4],
     pub fade_lod: [f32; 4],
     pub grid_params: [f32; 4],
+    pub thin_lod2: [f32; 4],
+    pub hiz_params: [f32; 4],
     pub lattice_bounds: [i32; 4],
     pub cell_lookup_origin: [i32; 4],
     pub cam_planes: [[f32; 4]; 6],
     pub shadow_planes: [[f32; 4]; 6],
+    pub prev_clip_from_world: [[f32; 4]; 4],
 }
 
 #[repr(C)]
@@ -144,10 +151,14 @@ pub struct GpuGrassType {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GpuGrassBucket {
-    pub cam_lod0_slot: u32,
+    pub cam_lod0_near_slot: u32,
+    pub cam_lod0_mid_slot: u32,
     pub cam_lod1_slot: u32,
+    pub cam_lod2_slot: u32,
     pub shadow_slot: u32,
-    pub has_lod1: u32,
+    pub flags: u32, // bit 0: has_lod1, bit 1: has_lod2
+    pub _pad0: u32,
+    pub _pad1: u32,
 }
 
 #[repr(C)]
@@ -161,11 +172,11 @@ pub struct DrawIndexedIndirectArgs {
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<ScatterUniforms>() == 272);
+    assert!(std::mem::size_of::<ScatterUniforms>() == 368);
     assert!(std::mem::size_of::<GpuGrassCell>() == 32);
     assert!(std::mem::size_of::<GpuGrassPair>() == 16);
     assert!(std::mem::size_of::<GpuGrassType>() == 64);
-    assert!(std::mem::size_of::<GpuGrassBucket>() == 16);
+    assert!(std::mem::size_of::<GpuGrassBucket>() == 32);
     assert!(std::mem::size_of::<DrawIndexedIndirectArgs>() == 20);
 };
 
@@ -280,6 +291,11 @@ pub struct GrassGpuState {
     pub fade_range: f32,
     pub lod_enabled: bool,
     pub lod_distance: f32,
+    pub distance_thinning: bool,
+    pub thin_start: f32,
+    pub thin_strength: f32,
+    pub hiz_cull: bool,
+    pub has_burn: bool,
     pub cast_shadows: bool,
     pub wind_cull_pad: f32,
     pub camera_pos: Vec3,
@@ -326,6 +342,11 @@ impl GrassGpuState {
             fade_range: 1000.0,
             lod_enabled: true,
             lod_distance: 2200.0,
+            distance_thinning: true,
+            thin_start: 1800.0,
+            thin_strength: 0.65,
+            hiz_cull: true,
+            has_burn: false,
             cast_shadows: true,
             wind_cull_pad: 48.0,
             camera_pos: Vec3::ZERO,
@@ -533,6 +554,11 @@ struct ExtractedGrassGpu {
     fade_range: f32,
     lod_enabled: bool,
     lod_distance: f32,
+    distance_thinning: bool,
+    thin_start: f32,
+    thin_strength: f32,
+    hiz_cull: bool,
+    has_burn: bool,
     cast_shadows: bool,
     wind_cull_pad: f32,
     active_cells: usize,
@@ -566,6 +592,8 @@ struct GrassGpuBuffers {
     scratch_slots_buf: Buffer,
     meta_buf: Buffer,
     dispatch_buf: Buffer,
+    /// 1x1 `R32Float` dummy depth texture bound when `ViewDepthPyramid` is unavailable.
+    dummy_hiz_view: TextureView,
     /// CPU-prepared base `DrawIndexedIndirectArgs` (fresh `index_count`/`first_index`/`base_vertex`
     /// from `MeshAllocator`, `instance_count = 0`), written before each compute scatter pass.
     base_indirect_args: Vec<DrawIndexedIndirectArgs>,
@@ -628,6 +656,7 @@ fn init_grass_gpu_resources(
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
                 texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -689,7 +718,7 @@ fn init_grass_gpu_resources(
         MAX_DRAW_SLOTS * std::mem::size_of::<DrawIndexedIndirectArgs>(),
         BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST,
     );
-    let scratch_plants_buf = alloc("nvf_grass_scratch_plants", MAX_VISIBLE_PLANTS * 48, BufferUsages::STORAGE);
+    let scratch_plants_buf = alloc("nvf_grass_scratch_plants", MAX_VISIBLE_PLANTS * GRASS_PLANT_STRIDE, BufferUsages::STORAGE);
     let scratch_slots_buf = alloc("nvf_grass_scratch_slots", MAX_VISIBLE_PLANTS * 4, BufferUsages::STORAGE);
     let meta_buf = alloc(
         "nvf_grass_meta",
@@ -701,6 +730,17 @@ fn init_grass_gpu_resources(
         16,
         BufferUsages::INDIRECT | BufferUsages::COPY_DST,
     );
+    let dummy_hiz_tex = device.create_texture(&TextureDescriptor {
+        label: Some("nvf_grass_dummy_hiz"),
+        size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::R32Float,
+        usage: TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let dummy_hiz_view = dummy_hiz_tex.create_view(&TextureViewDescriptor::default());
 
     let mesh_ids: Vec<u32> = (0..MESH_ID_CAPACITY).collect();
     let mesh_id_buf = device.create_buffer_with_data(&BufferInitDescriptor {
@@ -729,6 +769,7 @@ fn init_grass_gpu_resources(
         scratch_slots_buf,
         meta_buf,
         dispatch_buf,
+        dummy_hiz_view,
         base_indirect_args: Vec::new(),
     });
 }
@@ -773,6 +814,11 @@ fn extract_grass_gpu(
     extracted.fade_range = state.fade_range;
     extracted.lod_enabled = state.lod_enabled;
     extracted.lod_distance = state.lod_distance;
+    extracted.distance_thinning = state.distance_thinning;
+    extracted.thin_start = state.thin_start;
+    extracted.thin_strength = state.thin_strength;
+    extracted.hiz_cull = state.hiz_cull;
+    extracted.has_burn = state.has_burn;
     extracted.cast_shadows = state.cast_shadows;
     extracted.wind_cull_pad = state.wind_cull_pad;
     extracted.active_cells = state.active_cell_count();
@@ -874,7 +920,7 @@ fn prepare_grass_gpu(
 #[allow(clippy::too_many_arguments)]
 fn run_grass_scatter(
     view: bevy::render::renderer::ViewQuery<
-        (&ExtractedView, Option<&ViewLightEntities>),
+        (&ExtractedView, Option<&ViewLightEntities>, Option<&ViewDepthPyramid>),
         With<GrassScatterView>,
     >,
     light_views: Query<(&LightEntity, &ExtractedView)>,
@@ -887,14 +933,20 @@ fn run_grass_scatter(
     gpu_buffers: Res<RenderAssets<GpuShaderBuffer>>,
     gpu_images: Res<RenderAssets<GpuImage>>,
     mut ctx: RenderContext,
+    mut prev_cam: Local<Option<(Mat4, Vec3, Vec3, u64)>>,
+    mut scatter_tick: Local<u64>,
     mut logged: Local<bool>,
 ) {
+    *scatter_tick = scatter_tick.wrapping_add(1);
+    let cur_tick = *scatter_tick;
+
     if !extracted.enabled
         || extracted.active_cells == 0
         || extracted.slot_meshes.is_empty()
         || extracted.min_size <= 1.0
         || extracted.density_scale <= 0.0
     {
+        *prev_cam = None;
         return;
     }
 
@@ -926,12 +978,33 @@ fn run_grass_scatter(
         return;
     };
 
-    let (cam_view, view_lights) = view.into_inner();
+    let (cam_view, view_lights, view_depth_pyramid) = view.into_inner();
     let cam_pos = cam_view.world_from_view.translation();
+    let cam_fwd = cam_view.world_from_view.forward().as_vec3();
     let cam_vp = cam_view
         .clip_from_world
         .unwrap_or_else(|| cam_view.clip_from_view * cam_view.world_from_view.to_matrix().inverse());
     let cam_planes = extract_frustum_planes(cam_vp);
+
+    // Previous-frame Hi-Z occlusion culling: reuse Bevy's `ViewDepthPyramid` (already built at the
+    // end of the previous frame by `late_downsample_depth` at 0.00 ms extra cost). Automatically
+    // disables for 1 frame on interior transitions, teleports (>300u), or fast >45 deg snaps.
+    let (hiz_view, prev_vp_mat, hiz_params) = match (*prev_cam, view_depth_pyramid) {
+        (Some((prev_vp, prev_pos, prev_fwd, prev_tick)), Some(pyramid))
+            if extracted.hiz_cull
+                && prev_tick.wrapping_add(1) == cur_tick
+                && prev_pos.distance(cam_pos) < 300.0
+                && prev_fwd.dot(cam_fwd) > 0.70
+                && pyramid.mip_count > 0 =>
+        {
+            (
+                &pyramid.all_mips,
+                prev_vp,
+                [1.0, (pyramid.mip_count - 1) as f32, 350.0, 0.00015],
+            )
+        }
+        _ => (&bufs.dummy_hiz_view, cam_vp, [0.0, 0.0, 0.0, 0.0]),
+    };
 
     // Find Cascade 0 directional shadow frustum for the outdoor Sun (never ArmsShade or
     // other auxiliary directional lights, which carry a tiny near-eye frustum).
@@ -977,8 +1050,10 @@ fn run_grass_scatter(
         }
     }
     if !active_in_range {
+        *prev_cam = None;
         return;
     }
+    *prev_cam = Some((cam_vp, cam_pos, cam_fwd, cur_tick));
 
     // Compute world-locked lattice range covering camera's fade radius.
     let min_size = extracted.min_size.max(10.0);
@@ -994,11 +1069,25 @@ fn run_grass_scatter(
         return;
     }
 
+    let lod1_dist = extracted.lod_distance.max(0.0);
+    let lod2_dist = (lod1_dist * 2.2).max(lod1_dist + 1800.0);
+    let near_ring_dist = if extracted.lod_enabled {
+        (lod1_dist * 0.45).clamp(250.0, 650.0)
+    } else {
+        650.0
+    };
+    let thin_strength = if extracted.distance_thinning {
+        extracted.thin_strength.clamp(0.0, 0.85)
+    } else {
+        0.0
+    };
+    let flags_packed = (has_shadow_frustum & 1) | (i32::from(extracted.has_burn) << 1);
+
     let uniforms = ScatterUniforms {
         cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, extracted.fade_start],
         fade_lod: [
             extracted.fade_range.max(1.0),
-            extracted.lod_distance.max(0.0),
+            lod1_dist,
             if extracted.lod_enabled { 1.0 } else { 0.0 },
             if extracted.cast_shadows { 1.0 } else { 0.0 },
         ],
@@ -1008,10 +1097,18 @@ fn run_grass_scatter(
             extracted.texture_threshold,
             extracted.wind_cull_pad,
         ],
+        thin_lod2: [
+            extracted.thin_start.clamp(400.0, 12_000.0),
+            thin_strength,
+            lod2_dist,
+            near_ring_dist,
+        ],
+        hiz_params,
         lattice_bounds: [gi_min, gj_min, lattice_w, lattice_h],
-        cell_lookup_origin: [cx_min, cy_min, extracted.slot_meshes.len() as i32, has_shadow_frustum],
+        cell_lookup_origin: [cx_min, cy_min, extracted.slot_meshes.len() as i32, flags_packed],
         cam_planes,
         shadow_planes,
+        prev_clip_from_world: prev_vp_mat.to_cols_array_2d(),
     };
 
     queue.write_buffer(&bufs.uniform_buf, 0, pod_bytes(&uniforms));
@@ -1040,6 +1137,7 @@ fn run_grass_scatter(
             bufs.height_grid_buf.as_entire_binding(),
             bufs.cov_grid_buf.as_entire_binding(),
             burn_view,
+            hiz_view,
         )),
     );
     let bg_rw = device.create_bind_group(
@@ -1099,13 +1197,18 @@ fn run_grass_scatter(
     if !*logged {
         *logged = true;
         info!(
-            "gpu grass scatter: active ({} cells, {} draw slots, lattice {}x{}, lod={} @ {:.0}u, shadows={})",
+            "gpu grass scatter: active ({} cells, {} draw slots, lattice {}x{}, lod={} @ {:.0}u/{:.0}u, thin={} ({:.0}% @ {:.0}u), hiz={}, shadows={})",
             extracted.active_cells,
             extracted.slot_meshes.len(),
             lattice_w,
             lattice_h,
             extracted.lod_enabled,
-            extracted.lod_distance,
+            lod1_dist,
+            lod2_dist,
+            extracted.distance_thinning,
+            thin_strength * 100.0,
+            extracted.thin_start,
+            hiz_params[0] > 0.5,
             has_shadow_frustum != 0,
         );
     }
@@ -1139,9 +1242,12 @@ impl Plugin for GrassGpuPlugin {
     }
 }
 
-/// Allocate the shared `visible_plants` storage buffer asset (25.2 MB, `STORAGE | COPY_DST`).
+/// Allocate the shared `visible_plants` storage buffer asset (25.17 MB = 1,048,576 x 24B, `STORAGE | COPY_DST`).
 pub fn create_visible_plants_buffer(buffers: &mut Assets<ShaderBuffer>) -> Handle<ShaderBuffer> {
-    let mut sb = ShaderBuffer::with_size((MAX_VISIBLE_PLANTS * 48) as u64, RenderAssetUsages::RENDER_WORLD);
+    let mut sb = ShaderBuffer::with_size(
+        (MAX_VISIBLE_PLANTS * GRASS_PLANT_STRIDE) as u64,
+        RenderAssetUsages::RENDER_WORLD,
+    );
     sb.buffer_usage |= BufferUsages::STORAGE | BufferUsages::COPY_DST;
     buffers.add(sb)
 }
@@ -1152,10 +1258,12 @@ mod tests {
     use bevy::pbr::NvfDrawIndexedIndirect;
 
     #[test]
-    fn wgsl_max_visible_plants_matches_rust_constant() {
+    fn wgsl_constants_match_rust_constants() {
         let wgsl = include_str!("grass_scatter.wgsl");
-        let needle = format!("const MAX_VISIBLE_PLANTS: u32 = {}u;", MAX_VISIBLE_PLANTS);
-        assert!(wgsl.contains(&needle), "grass_scatter.wgsl must match Rust MAX_VISIBLE_PLANTS ({MAX_VISIBLE_PLANTS})");
+        let needle_plants = format!("const MAX_VISIBLE_PLANTS: u32 = {}u;", MAX_VISIBLE_PLANTS);
+        let needle_slots = format!("const MAX_DRAW_SLOTS: u32 = {}u;", MAX_DRAW_SLOTS);
+        assert!(wgsl.contains(&needle_plants), "grass_scatter.wgsl must match Rust MAX_VISIBLE_PLANTS ({MAX_VISIBLE_PLANTS})");
+        assert!(wgsl.contains(&needle_slots), "grass_scatter.wgsl must match Rust MAX_DRAW_SLOTS ({MAX_DRAW_SLOTS})");
     }
 
     #[test]
@@ -1186,6 +1294,32 @@ mod tests {
             let uz = (1.0 - ux * ux - uy * uy).max(0.0).sqrt();
             let unpacked = Vec3::new(ux, uy, uz);
             assert!((unpacked - n).length() < 1e-3, "n={n:?} unpacked={unpacked:?}");
+        }
+    }
+
+    #[test]
+    fn packed_plant_scale_and_yaw_roundtrip() {
+        let tau = std::f32::consts::TAU;
+        for (sx, sy, yaw, shade, fit, far) in [
+            (1.0f32, 1.0f32, 0.0f32, 1.0f32, false, false),
+            (2.75, 1.35, 3.14159, 0.42, true, true),
+            (0.05, 7.9, 6.28, 0.0, true, false),
+        ] {
+            let sx_u = ((sx / 8.0).clamp(0.0, 1.0) * 65535.0 + 0.5) as u32 & 0xFFFF;
+            let sy_u = ((sy / 8.0).clamp(0.0, 1.0) * 65535.0 + 0.5) as u32 & 0xFFFF;
+            let scale_xy = sx_u | (sy_u << 16);
+            let u_sx = ((scale_xy & 0xFFFF) as f32 / 65535.0) * 8.0;
+            let u_sy = (((scale_xy >> 16) & 0xFFFF) as f32 / 65535.0) * 8.0;
+            assert!((u_sx - sx).abs() < 2e-4 && (u_sy - sy).abs() < 2e-4);
+
+            let yaw_u = ((yaw / tau).clamp(0.0, 1.0) * 65535.0 + 0.5) as u32 & 0xFFFF;
+            let shade_u = (shade.clamp(0.0, 1.0) * 255.0 + 0.5) as u32 & 0xFF;
+            let packed = yaw_u | (shade_u << 16) | (u32::from(fit) << 24) | (u32::from(far) << 25);
+            let u_yaw = ((packed & 0xFFFF) as f32 / 65535.0) * tau;
+            let u_shade = (((packed >> 16) & 0xFF) as f32) / 255.0;
+            assert!((u_yaw - yaw).abs() < 2e-4 && (u_shade - shade).abs() < 5e-3);
+            assert_eq!((packed & (1 << 24)) != 0, fit);
+            assert_eq!((packed & (1 << 25)) != 0, far);
         }
     }
 

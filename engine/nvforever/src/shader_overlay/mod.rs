@@ -541,6 +541,36 @@ impl Plugin for ShaderOverlayPlugin {
         {
             cfg.grass.min_size = v;
         }
+        if let Ok(v) = std::env::var("NVF_GRASS_THIN") {
+            let s = v.trim();
+            if s == "0" || s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("off") {
+                cfg.grass.distance_thinning = false;
+            } else if s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("on") {
+                cfg.grass.distance_thinning = true;
+            }
+        }
+        if let Some(v) = std::env::var("NVF_GRASS_THIN_STRENGTH")
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+        {
+            cfg.grass.thin_strength = v;
+        }
+        if let Ok(v) = std::env::var("NVF_GRASS_HIZ") {
+            let s = v.trim();
+            if s == "0" || s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("off") {
+                cfg.grass.hiz_cull = false;
+            } else if s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("on") {
+                cfg.grass.hiz_cull = true;
+            }
+        }
+        if let Ok(v) = std::env::var("NVF_GRASS_SHADOWS") {
+            let s = v.trim();
+            if s == "0" || s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("off") {
+                cfg.grass.cast_shadows = false;
+            } else if s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("on") {
+                cfg.grass.cast_shadows = true;
+            }
+        }
         cfg.grass.clamp_all();
         if let Some(mut gc) = app.world_mut().get_resource_mut::<crate::grass::GrassConfig>() {
             gc.generate.density_scale = cfg.grass.density_scale;

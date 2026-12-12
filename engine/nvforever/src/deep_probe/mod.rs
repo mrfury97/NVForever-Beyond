@@ -27,7 +27,7 @@ use nvf_play::{Location, PlayWorld, RefVisual};
 use crate::gi::{GiStatus, GiTuning};
 use crate::graphics::{Graphics, MsaaSetting};
 use crate::grass::GrassConfig;
-use crate::grass_gpu::{GrassGpuState, MAX_GRASS_CELLS, MAX_VISIBLE_PLANTS};
+use crate::grass_gpu::{GrassGpuState, GRASS_PLANT_STRIDE, MAX_GRASS_CELLS, MAX_VISIBLE_PLANTS};
 use crate::light_shadows::LightShadows;
 use crate::limbs::ActorRig;
 use crate::memory_budget::MemoryBudget;
@@ -1604,9 +1604,11 @@ fn collect_forever_telemetry(
                 gg.min_size,
             )
         });
-    // Fixed GPU grass working set: 524,288 * (48B visible + 48B scratch + 4B slot) + 128 cells height/cov (~59 MB).
+    // Fixed GPU grass working set: MAX_VISIBLE_PLANTS * (2*GRASS_PLANT_STRIDE + 4B slot) + 128 cells height/cov (~59 MB).
     let est_grass_gpu_mb = if sweep_res.3.as_deref().is_some_and(|g| g.enabled) {
-        (MAX_VISIBLE_PLANTS as f32 * 100.0 + MAX_GRASS_CELLS as f32 * 40_000.0) / (1024.0 * 1024.0)
+        (MAX_VISIBLE_PLANTS as f32 * (2.0 * GRASS_PLANT_STRIDE as f32 + 4.0)
+            + MAX_GRASS_CELLS as f32 * 40_000.0)
+            / (1024.0 * 1024.0)
     } else {
         0.0
     };

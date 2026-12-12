@@ -18,8 +18,8 @@ use crate::prepass::background_motion_vectors::{
 };
 
 use super::{
-    AlphaMask3dPrepass, DeferredPrepass, Opaque3dPrepass, PreviousViewUniformOffset,
-    ViewPrepassTextures,
+    AlphaMask3dPrepass, DeferredPrepass, NvfInLatePrepass, Opaque3dPrepass,
+    PreviousViewUniformOffset, ViewPrepassTextures,
 };
 
 /// Type alias for the prepass view query.
@@ -89,6 +89,7 @@ pub fn late_prepass(
     opaque_prepass_phases: Res<ViewBinnedRenderPhases<Opaque3dPrepass>>,
     alpha_mask_prepass_phases: Res<ViewBinnedRenderPhases<AlphaMask3dPrepass>>,
     pipeline_cache: Res<PipelineCache>,
+    in_late_prepass: Option<Res<NvfInLatePrepass>>,
     mut ctx: RenderContext,
 ) {
     let view_entity = view.entity();
@@ -107,6 +108,22 @@ pub fn late_prepass(
     if !occlusion_culling || no_indirect_drawing {
         return;
     }
+
+    struct LatePrepassGuard<'a>(Option<&'a core::sync::atomic::AtomicBool>);
+    impl Drop for LatePrepassGuard<'_> {
+        fn drop(&mut self) {
+            if let Some(flag) = self.0 {
+                flag.store(false, core::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+    let _late_guard = {
+        let flag = in_late_prepass.as_deref().map(|r| &r.0);
+        if let Some(f) = flag {
+            f.store(true, core::sync::atomic::Ordering::Relaxed);
+        }
+        LatePrepassGuard(flag)
+    };
 
     run_prepass_system(
         world,

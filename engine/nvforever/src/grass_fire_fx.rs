@@ -24,7 +24,7 @@
 //! Log: `grass fire fx: …` once per model when it is loaded (or not), and at exit
 //! `grass fire fx summary: …`.
 
-use crate::grass::GrassBurn;
+use crate::grass::{GrassBurn, GrassBurnActive};
 use crate::particles::ModelEmitter;
 use crate::world::{Streamer, WorldRoot};
 use bevy::prelude::*;
@@ -146,6 +146,7 @@ fn sync(
     mut fx: ResMut<FlameFx>,
     streamer: Res<Streamer>,
     burn: Res<GrassBurn>,
+    mut burn_active: Option<ResMut<GrassBurnActive>>,
     sky: Option<Res<crate::sky::SkyState>>,
     mut models: ModelCtx,
     root: Query<Entity, With<WorldRoot>>,
@@ -170,6 +171,9 @@ fn sync(
             image.data = Some(fires.map.clone());
             fires.dirty = false;
             fx.uploads += 1;
+        }
+        if let Some(ref mut active) = burn_active {
+            active.0 = fires.map.iter().any(|&b| b != 0);
         }
     }
     let events = std::mem::take(&mut fires.events);

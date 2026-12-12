@@ -5199,6 +5199,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawMesh {
         Option<SRes<PreprocessPipelines>>,
         SRes<GpuPreprocessingSupport>,
         Option<SRes<NvfIndirectDrawBuffers>>,
+        Option<SRes<bevy_core_pipeline::prepass::NvfInLatePrepass>>,
     );
     type ViewQuery = Has<PreprocessBindGroups>;
     type ItemQuery = ();
@@ -5216,6 +5217,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawMesh {
             preprocess_pipelines,
             preprocessing_support,
             nvf_indirect_buffers,
+            nvf_in_late_prepass,
         ): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
@@ -5268,6 +5270,13 @@ impl<P: PhaseItem> RenderCommand<P> for DrawMesh {
                     mesh_instances.draw_indexed_indirect(item.main_entity())
                 {
                     let is_shadow = TypeId::of::<P>() == TypeId::of::<Shadow>();
+                    if !is_shadow
+                        && nvf_in_late_prepass
+                            .as_deref()
+                            .is_some_and(|f| f.0.load(Ordering::Relaxed))
+                    {
+                        return RenderCommandResult::Skip;
+                    }
                     let slot = if is_shadow { shadow_slot } else { camera_slot };
                     if slot == NvfDrawIndexedIndirect::NONE {
                         return RenderCommandResult::Skip;
