@@ -36,7 +36,7 @@ pub struct Compiled {
 }
 
 pub struct Compiler {
-    cache: ShaderCache<Compiled, ()>,
+    cache: ShaderCache<Compiled, naga::valid::Capabilities>,
     shaders: HashMap<String, AssetId<Shader>>,
     assets: Assets<Shader>,
     /// `pbr_functions` also takes the ambient occlusion's hook (nvforever ssao_lighting.rs),
@@ -110,6 +110,24 @@ impl Compiler {
         Self::build(&[], true, false, physical_pbr, true, true, true)
     }
 
+    /// The full production hook stack with bindless texture array capabilities enabled
+    /// (for shaders using `enable wgpu_binding_array;` and non-uniform indexing).
+    pub fn with_all_hooks_bindless(physical_pbr: bool, reflection_gate: bool) -> Self {
+        Self::build_with_caps(
+            &[],
+            true,
+            reflection_gate,
+            physical_pbr,
+            true,
+            true,
+            true,
+            naga::valid::Capabilities::default()
+                | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32
+                | naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY
+                | naga::valid::Capabilities::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING,
+        )
+    }
+
     fn build(
         remove_invariance: &[&str],
         ambient_occlusion_hook: bool,
@@ -119,8 +137,31 @@ impl Compiler {
         bend_shadows: bool,
         gi: bool,
     ) -> Self {
+        Self::build_with_caps(
+            remove_invariance,
+            ambient_occlusion_hook,
+            reflection_gate,
+            physical_pbr,
+            sss,
+            bend_shadows,
+            gi,
+            naga::valid::Capabilities::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_with_caps(
+        remove_invariance: &[&str],
+        ambient_occlusion_hook: bool,
+        reflection_gate: bool,
+        physical_pbr: bool,
+        sss: bool,
+        bend_shadows: bool,
+        gi: bool,
+        caps: naga::valid::Capabilities,
+    ) -> Self {
         let mut compiler = Self {
-            cache: ShaderCache::new((), |_, source, _| {
+            cache: ShaderCache::new(caps, |&caps, source, _| {
                 let ShaderCacheSource::Wgsl(wgsl) = source else {
                     panic!("WESL must compose to WGSL");
                 };
@@ -128,7 +169,7 @@ impl Compiler {
                     .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
                 let info = naga::valid::Validator::new(
                     naga::valid::ValidationFlags::all(),
-                    naga::valid::Capabilities::default(),
+                    caps,
                 )
                 .validate(&module)
                 .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));

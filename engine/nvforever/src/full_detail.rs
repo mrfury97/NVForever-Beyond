@@ -70,6 +70,7 @@
 use crate::emittance::EmittanceState;
 use crate::fade::{self, Fading};
 use crate::graphics::Graphics;
+use crate::outer_world_gpu::{OuterCellFade, OuterCellId, OuterSubmitItem, OuterWorldGpuState};
 use crate::terrain::TerrainMaterials;
 use crate::world::{self, classify_ref, AheadArea, DrawnAs, ReadAhead, RefKind, SpawnMode, StreamStats, Streamer, WorldData, WorldRoot};
 use bevy::camera::visibility::VisibilityRange;
@@ -227,12 +228,14 @@ pub struct RingCellState {
     small: Vec<u32>,
     applied: Option<RingRange>,
     shadow: Option<bool>,
+    /// GPU outer-world cell slot owning this cell's entity-less static shapes (`None` on CPU fallback).
+    outer_cell: Option<OuterCellId>,
 }
 
 impl RingCellState {
     /// A cell just spawned at `level` ([`finish`] puts it through [`hand_off`] first).
-    fn new(entity: Entity, level: f32, kept: KeptRefs, trees_kept: bool, small: Vec<u32>) -> RingCellState {
-        RingCellState { entity, level, leaving: false, kept, trees_kept, under: false, small, applied: None, shadow: None }
+    fn new(entity: Entity, level: f32, kept: KeptRefs, trees_kept: bool, small: Vec<u32>, outer_cell: Option<OuterCellId>) -> RingCellState {
+        RingCellState { entity, level, leaving: false, kept, trees_kept, under: false, small, applied: None, shadow: None, outer_cell }
     }
 
     /// The cell keeps its LOD segment ([`KeptRefs::keeps_segment`]).
@@ -243,13 +246,13 @@ impl RingCellState {
     /// A resting ring cell at `level` for other modules' tests (distant_objects.rs).
     #[cfg(test)]
     pub(crate) fn for_test(level: f32) -> RingCellState {
-        RingCellState::new(Entity::PLACEHOLDER, level, KeptRefs::default(), false, Vec::new())
+        RingCellState::new(Entity::PLACEHOLDER, level, KeptRefs::default(), false, Vec::new(), None)
     }
 
     /// The same with its trees fallen back to the billboards (`trees_kept`).
     #[cfg(test)]
     pub(crate) fn for_test_trees_kept(level: f32) -> RingCellState {
-        RingCellState::new(Entity::PLACEHOLDER, level, KeptRefs::default(), true, Vec::new())
+        RingCellState::new(Entity::PLACEHOLDER, level, KeptRefs::default(), true, Vec::new(), None)
     }
 
     /// Fully drawn and staying.
@@ -301,12 +304,16 @@ struct RingSpawn {
     /// In the ring's outermost step ([`SIZE_CUT`]), and what the cut left out.
     outer: bool,
     small: Vec<u32>,
-    /// Eligible static shapes accumulated for async merging on `read_pool`.
+    /// Eligible static shapes accumulated for GPU outer-world upload or async merging on `read_pool`.
     batch_items: Vec<crate::static_batch::BatchItem>,
+    /// Reference FormIDs parallel to `batch_items`.
+    batch_refs: Vec<u32>,
     /// Background merge task running after all refs of this cell are collected.
     batch_task: Option<crate::static_batch::BatchTask>,
-    /// Whether this spawn pass batches static refs (`false` for synchronous `small_due` backfill).
+    /// Whether this spawn pass batches static refs (`false` for synchronous `small_due` CPU backfill).
     enable_batch: bool,
+    /// GPU outer-world cell slot allocated for this cell's entity-less static shapes.
+    outer_cell: Option<OuterCellId>,
 }
 
 impl RingSpawn {
@@ -401,8 +408,20 @@ fn grid_hash<'a>(cells: impl Iterator<Item = &'a Grid>) -> u64 {
 impl FullDetailRing {
     /// Drop every ring cell and every reading now: a door's travel, a change of
     /// worldspace, going indoors (the loaded cells go at once then too).
-    fn clear(&mut self, commands: &mut Commands) {
-        for e in self.cells.drain().map(|(_, s)| s.entity).chain(self.spawning.drain().map(|(_, s)| s.entity)).chain(self.dying.drain(..)) {
+    fn clear(&mut self, commands: &mut Commands, mut outer_gpu: Option<&mut OuterWorldGpuState>) {
+        for (_, s) in self.cells.drain() {
+            if let (Some(cid), Some(gpu)) = (s.outer_cell, outer_gpu.as_deref_mut()) {
+                gpu.free_cell(cid);
+            }
+            commands.entity(s.entity).try_despawn();
+        }
+        for (_, sp) in self.spawning.drain() {
+            if let (Some(cid), Some(gpu)) = (sp.outer_cell, outer_gpu.as_deref_mut()) {
+                gpu.free_cell(cid);
+            }
+            commands.entity(sp.entity).try_despawn();
+        }
+        for e in self.dying.drain(..) {
             commands.entity(e).try_despawn();
         }
         self.ahead = ReadAhead::default();
@@ -582,7 +601,9 @@ pub fn stream(
     world: Res<WorldData>,
     graphics: Res<Graphics>,
     streamer: Res<Streamer>,
+    sky: Res<crate::sky::SkyState>,
     mut ring: ResMut<FullDetailRing>,
+    mut outer_gpu: Option<ResMut<OuterWorldGpuState>>,
     root: Query<Entity, With<WorldRoot>>,
     time: Res<Time>,
     mut models: ModelCtx,
@@ -603,7 +624,7 @@ pub fn stream(
     // Gone at once with the loaded cells: a travel, another worldspace, an interior.
     let centre = streamer.centre.filter(|_| streamer.interior.is_none());
     if ring.world != world.world || ring.travels != streamer.travels || centre.is_none() {
-        ring.clear(&mut commands);
+        ring.clear(&mut commands, outer_gpu.as_deref_mut());
         ring.world = world.world;
         ring.travels = streamer.travels;
     }
@@ -637,6 +658,9 @@ pub fn stream(
     let rate = if fading { time.delta_secs() / streamer.fade_secs } else { 1.0 };
     for c in step_cells(&mut ring.cells, loaded_at, centre, loaded, outer, shrank, fading, rate, &want) {
         if let Some(s) = ring.cells.remove(&c) {
+            if let (Some(cid), Some(gpu)) = (s.outer_cell, outer_gpu.as_deref_mut()) {
+                gpu.free_cell(cid);
+            }
             ring.retire(&mut commands, s.entity);
         }
     }
@@ -644,6 +668,9 @@ pub fn stream(
     let dropped: Vec<Grid> = ring.spawning.keys().filter(|&&c| fades_out(steps(c, centre), outer, shrank) || steps(c, centre) <= loaded).copied().collect();
     for c in dropped {
         if let Some(sp) = ring.spawning.remove(&c) {
+            if let (Some(cid), Some(gpu)) = (sp.outer_cell, outer_gpu.as_deref_mut()) {
+                gpu.free_cell(cid);
+            }
             ring.retire(&mut commands, sp.entity);
         }
     }
@@ -669,6 +696,8 @@ pub fn stream(
         return;
     }
     let sim = sim.as_deref();
+    let casts = ring_casts_shadows(sky.shadows, sky.shadow_distance * sky.shadow_reach, streamer.radius);
+    let gpu_active = outer_gpu.as_deref().is_some_and(OuterWorldGpuState::enabled);
     let ctx = RefCtx { world: &world, streamer: &streamer, centre, sim, now: time.elapsed_secs_f64(), tree_builds: std::cell::Cell::new(0) };
     let mut under_way: Vec<Grid> = ring.spawning.keys().copied().collect();
     under_way.sort_by_key(|&c| order_key(c, centre));
@@ -677,7 +706,7 @@ pub fn stream(
             break;
         }
         let Some(mut sp) = ring.spawning.remove(&c) else { continue };
-        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring);
+        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), casts);
         if sp.done() {
             finish(&mut commands, ring, c, sp, fading, loaded_at(c));
         } else {
@@ -693,8 +722,17 @@ pub fn stream(
             break;
         }
         let Some(mut s) = ring.cells.remove(&c) else { continue };
-        let mut sp = RingSpawn { entity: s.entity, refs: std::mem::take(&mut s.small), next: 0, later: Vec::new(), origin: cell_origin(c), kept: std::mem::take(&mut s.kept), trees_kept: s.trees_kept, outer: false, small: Vec::new(), batch_items: Vec::new(), batch_task: None, enable_batch: false };
-        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring);
+        let mut sp = RingSpawn { entity: s.entity, refs: std::mem::take(&mut s.small), next: 0, later: Vec::new(), origin: cell_origin(c), kept: std::mem::take(&mut s.kept), trees_kept: s.trees_kept, outer: false, small: Vec::new(), batch_items: Vec::new(), batch_refs: Vec::new(), batch_task: None, enable_batch: gpu_active, outer_cell: s.outer_cell };
+        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), casts);
+        // Any remaining CPU-fallback items from synchronous backfill spawn directly as passthrough.
+        if !sp.batch_items.is_empty() {
+            let fallback = crate::static_batch::BatchResult {
+                batches: Vec::new(),
+                passthrough: std::mem::take(&mut sp.batch_items),
+            };
+            crate::static_batch::spawn_built_batches(&mut commands, s.entity, fallback, &mut models.meshes);
+        }
+        s.outer_cell = sp.outer_cell;
         s.small = sp.refs.split_off(sp.next.min(sp.refs.len()));
         s.small.extend(sp.later);
         s.kept = sp.kept;
@@ -725,8 +763,8 @@ pub fn stream(
             refs = cell.refs.clone();
         }
         refs.extend(world.persistent_by_grid.get(&c).into_iter().flatten());
-        let mut sp = RingSpawn { entity, refs, next: 0, later: Vec::new(), origin, kept: KeptRefs::default(), trees_kept: false, outer: steps(c, centre) == outer, small: Vec::new(), batch_items: Vec::new(), batch_task: None, enable_batch: true };
-        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring);
+        let mut sp = RingSpawn { entity, refs, next: 0, later: Vec::new(), origin, kept: KeptRefs::default(), trees_kept: false, outer: steps(c, centre) == outer, small: Vec::new(), batch_items: Vec::new(), batch_refs: Vec::new(), batch_task: None, enable_batch: true, outer_cell: None };
+        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), casts);
         if sp.done() {
             finish(&mut commands, ring, c, sp, fading, loaded_at(c));
         } else {
@@ -821,15 +859,31 @@ pub const TREE_WAIT_SECS: f64 = 3.0;
 /// whose model is not prepared go to `later`, tried again (on a later frame) once the
 /// rest are in; those the size cut leaves out to `small`.
 #[allow(clippy::too_many_arguments)]
-fn spawn_refs(commands: &mut Commands, ctx: &RefCtx, sp: &mut RingSpawn, deadline: Instant, models: &mut ModelCtx, emittance: &mut EmittanceState, trees: &mut crate::tree::TreeCtx, ring: &mut FullDetailRing) {
+fn spawn_refs(
+    commands: &mut Commands,
+    ctx: &RefCtx,
+    sp: &mut RingSpawn,
+    deadline: Instant,
+    models: &mut ModelCtx,
+    emittance: &mut EmittanceState,
+    trees: &mut crate::tree::TreeCtx,
+    ring: &mut FullDetailRing,
+    mut outer_gpu: Option<&mut OuterWorldGpuState>,
+    ring_casts: bool,
+) {
     let target = Target { entity: sp.entity, origin: sp.origin, outer: sp.outer };
     while sp.next < sp.refs.len() && Instant::now() < deadline {
         let r = sp.refs[sp.next];
         sp.next += 1;
         let mut kept = Kept { refs: &mut sp.kept, trees: &mut sp.trees_kept };
+        let prev_len = sp.batch_items.len();
         let batch_out = sp.enable_batch.then_some(&mut sp.batch_items);
         match spawn_ring_ref(commands, ctx, target, &mut kept, r, models, emittance, trees, ring, batch_out) {
-            Spawned::Done => {}
+            Spawned::Done => {
+                if sp.batch_items.len() > prev_len {
+                    sp.batch_refs.resize(sp.batch_items.len(), r);
+                }
+            }
             Spawned::Later => sp.later.push(r),
             Spawned::Small => sp.small.push(r),
         }
@@ -838,8 +892,65 @@ fn spawn_refs(commands: &mut Commands, ctx: &RefCtx, sp: &mut RingSpawn, deadlin
         sp.refs = std::mem::take(&mut sp.later);
         sp.next = 0;
     }
+    // Route eligible static shapes directly into entity-less GPU outer-world arenas when active.
+    if !sp.batch_items.is_empty()
+        && (sp.next >= sp.refs.len() && sp.later.is_empty() || sp.batch_items.len() >= 128)
+    {
+        if let Some(gpu) = outer_gpu.as_deref_mut().filter(|g| g.enabled()) {
+            let mut remaining = Vec::new();
+            let mut submit = Vec::new();
+            let mut submit_orig = Vec::new();
+            let items = std::mem::take(&mut sp.batch_items);
+            let refs = std::mem::take(&mut sp.batch_refs);
+            for (item, ref_id) in items.into_iter().zip(refs.into_iter()) {
+                // Until Phase 3 static GPU shadows lands, keep shadow-casting ring items on ECS
+                // when the user configured sun shadow reach > 8,192 units (`ring_casts == true`).
+                let needs_cpu_shadow = ring_casts && item.cast_shadow;
+                if !needs_cpu_shadow
+                    && models
+                        .materials
+                        .get(&item.material)
+                        .is_some_and(OuterWorldGpuState::material_eligible)
+                {
+                    submit.push(OuterSubmitItem {
+                        ref_id,
+                        mesh_id: item.mesh.id(),
+                        geom: item.geom.clone(),
+                        material: item.material.clone(),
+                        transform: item.transform,
+                        cast_shadow: item.cast_shadow,
+                    });
+                    submit_orig.push(item);
+                } else {
+                    remaining.push(item);
+                }
+            }
+            if !submit.is_empty() {
+                if sp.outer_cell.is_none() {
+                    sp.outer_cell = gpu.alloc_cell();
+                }
+                if let Some(cid) = sp.outer_cell {
+                    let fallback_idx = gpu.add_cell_items(cid, sp.origin, &submit, &models.materials);
+                    if !fallback_idx.is_empty() {
+                        let mut orig_opt: Vec<Option<crate::static_batch::BatchItem>> =
+                            submit_orig.into_iter().map(Some).collect();
+                        for fi in fallback_idx {
+                            if let Some(it) = orig_opt[fi].take() {
+                                remaining.push(it);
+                            }
+                        }
+                    }
+                } else {
+                    remaining.extend(submit_orig);
+                }
+            }
+            sp.batch_items = remaining;
+            sp.batch_refs.resize(sp.batch_items.len(), 0);
+        }
+    }
     if sp.next >= sp.refs.len() && sp.later.is_empty() {
         if sp.batch_task.is_none() && !sp.batch_items.is_empty() {
+            sp.batch_refs.clear();
             sp.batch_task = Some(crate::static_batch::spawn_merge_task(std::mem::take(&mut sp.batch_items)));
         }
         if let Some(task) = sp.batch_task.as_mut() {
@@ -1016,7 +1127,7 @@ fn spawn_ring_tree(commands: &mut Commands, ctx: &RefCtx, sp: Target, r: u32, p:
 /// hand-off with the loaded cell in its square, if any, before anything reads it.
 #[allow(clippy::too_many_arguments)]
 pub fn finished_state(entity: Entity, fading: bool, loaded_at: Option<(f32, bool)>, kept: KeptRefs, trees_kept: bool, small: Vec<u32>) -> RingCellState {
-    let mut s = RingCellState::new(entity, if fading { 0.0 } else { 1.0 }, kept, trees_kept, small);
+    let mut s = RingCellState::new(entity, if fading { 0.0 } else { 1.0 }, kept, trees_kept, small, None);
     if let Some(level) = hand_off(s.level, false, loaded_at.map(|(_, rest)| rest), false) {
         s.level = level;
     }
@@ -1027,7 +1138,9 @@ pub fn finished_state(entity: Entity, fading: bool, loaded_at: Option<(f32, bool
 /// A ring cell is all in: shown (its meshes get their range in [`fade_ring`]).
 fn finish(commands: &mut Commands, ring: &mut FullDetailRing, c: Grid, sp: RingSpawn, fading: bool, loaded_at: Option<(f32, bool)>) {
     commands.entity(sp.entity).insert(Visibility::Inherited);
-    ring.cells.insert(c, finished_state(sp.entity, fading, loaded_at, sp.kept, sp.trees_kept, sp.small));
+    let mut state = finished_state(sp.entity, fading, loaded_at, sp.kept, sp.trees_kept, sp.small);
+    state.outer_cell = sp.outer_cell;
+    ring.cells.insert(c, state);
     ring.stats.cells += 1;
 }
 
@@ -1046,6 +1159,7 @@ pub fn fade_ring(
     mut commands: Commands,
     streamer: Res<Streamer>,
     mut ring: ResMut<FullDetailRing>,
+    mut outer_gpu: Option<ResMut<OuterWorldGpuState>>,
     sky: Res<crate::sky::SkyState>,
     children: Query<&Children>,
     meshes: Query<(), Fading>,
@@ -1099,6 +1213,17 @@ pub fn fade_ring(
                     }
                 }
             }
+        }
+        if let (Some(cid), Some(gpu)) = (s.outer_cell, outer_gpu.as_deref_mut()) {
+            let gpu_fade = if !fading && want.hidden() {
+                OuterCellFade::Hidden
+            } else {
+                match want {
+                    RingRange::Own(k) => OuterCellFade::RingOwn(k),
+                    RingRange::Under(k) => OuterCellFade::RingUnder(k),
+                }
+            };
+            gpu.update_cell(cid, gpu_fade, casts);
         }
         if s.shadow != Some(casts) {
             s.shadow = Some(casts);
@@ -1242,7 +1367,7 @@ mod tests {
 
     fn state(level: f32, leaving: bool, keep: bool) -> RingCellState {
         let kept = KeptRefs { never: if keep { BTreeSet::from([1]) } else { BTreeSet::new() }, ..Default::default() };
-        RingCellState { entity: Entity::PLACEHOLDER, level, leaving, kept, trees_kept: false, under: false, small: Vec::new(), applied: None, shadow: None }
+        RingCellState { entity: Entity::PLACEHOLDER, level, leaving, kept, trees_kept: false, under: false, small: Vec::new(), applied: None, shadow: None, outer_cell: None }
     }
 
     /// The 9 x 9 ring around a loaded 5 x 5: the 56 cells 3 and 4 steps out, nearest
@@ -1483,7 +1608,7 @@ mod tests {
     }
 
     fn spawn_with(entity: Entity, kept: KeptRefs) -> RingSpawn {
-        RingSpawn { entity, refs: Vec::new(), next: 0, later: Vec::new(), origin: Vec3::ZERO, kept, trees_kept: false, outer: false, small: Vec::new(), batch_items: Vec::new(), batch_task: None, enable_batch: false }
+        RingSpawn { entity, refs: Vec::new(), next: 0, later: Vec::new(), origin: Vec3::ZERO, kept, trees_kept: false, outer: false, small: Vec::new(), batch_items: Vec::new(), batch_refs: Vec::new(), batch_task: None, enable_batch: false, outer_cell: None }
     }
 
     /// Round 3: a reference whose model spawned no shape is tracked against the cell entity

@@ -51,6 +51,9 @@ pub struct BatchItem {
     pub material: Handle<NifMaterial>,
     pub transform: Affine3A,
     pub cast_shadow: bool,
+    /// Alpha-tested shapes stay unmerged on the CPU `static_batch` fallback path so
+    /// per-shape alpha-mask prepass / culling semantics match pre-Phase-2 `main`.
+    pub is_alpha_mask: bool,
 }
 
 /// One merged static mesh ready to insert into `Assets<Mesh>` and spawn under its cell.
@@ -166,7 +169,11 @@ pub fn try_collect_static_ref(
             .max(transform.matrix3.z_axis.length());
         let world_radius = geom.radius * max_scale;
         let cast_shadow = allow_shadows && world_radius >= SMALL_OUTER_SHADOW_RADIUS;
-        out.push(BatchItem { mesh: s.mesh.clone(), geom, material, transform, cast_shadow });
+        let is_alpha_mask = models
+            .materials
+            .get(&material)
+            .is_some_and(|m| matches!(m.base.alpha_mode, AlphaMode::Mask(_)));
+        out.push(BatchItem { mesh: s.mesh.clone(), geom, material, transform, cast_shadow, is_alpha_mask });
     }
     Some(count)
 }
@@ -187,7 +194,12 @@ pub fn build_cell_batches(items: Vec<BatchItem>) -> BatchResult {
     }
     type BucketKey = (u8, bool, AssetId<NifMaterial>, u8);
     let mut buckets: HashMap<BucketKey, Vec<BatchItem>> = HashMap::new();
+    let mut passthrough = Vec::new();
     for item in items {
+        if item.is_alpha_mask {
+            passthrough.push(item);
+            continue;
+        }
         let subcell = if item.cast_shadow {
             let c = item.transform.transform_point3(item.geom.center);
             let sx = (c.x / SHADOW_SUBCELL_SIZE).floor().clamp(0.0, 3.0) as u8;
@@ -203,7 +215,6 @@ pub fn build_cell_batches(items: Vec<BatchItem>) -> BatchResult {
     }
 
     let mut batches = Vec::new();
-    let mut passthrough = Vec::new();
     for ((_, cast_shadow, _, attr_mask), mut group) in buckets {
         if group.len() < MIN_BATCH_ITEMS {
             passthrough.append(&mut group);
@@ -415,16 +426,21 @@ mod tests {
                 material: mat_a.clone(),
                 transform: Affine3A::from_translation(Vec3::new(100.0 + i as f32 * 100.0, 100.0, i as f32 * 5.0)),
                 cast_shadow: true,
+                is_alpha_mask: false,
             });
         }
         // Singletons in different subcell / material / attr mask stay passthrough.
-        items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_a.clone(), transform: Affine3A::from_translation(Vec3::new(3000.0, 100.0, 0.0)), cast_shadow: true });
-        items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_b.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: true });
-        items.push(BatchItem { mesh: Handle::default(), geom: g_no_uv, material: mat_a.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: true });
+        items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_a.clone(), transform: Affine3A::from_translation(Vec3::new(3000.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false });
+        items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_b.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false });
+        items.push(BatchItem { mesh: Handle::default(), geom: g_no_uv, material: mat_a.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false });
+        // Alpha-masked items stay unmerged passthrough on CPU fallback even when >= MIN_BATCH_ITEMS.
+        for _ in 0..MIN_BATCH_ITEMS {
+            items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_a.clone(), transform: Affine3A::IDENTITY, cast_shadow: false, is_alpha_mask: true });
+        }
 
         let res = build_cell_batches(items);
         assert_eq!(res.batches.len(), 1, "bucket with MIN_BATCH_ITEMS merges into one batch");
-        assert_eq!(res.passthrough.len(), 3, "singleton buckets pass through without creating new meshes");
+        assert_eq!(res.passthrough.len(), 3 + MIN_BATCH_ITEMS, "singletons and alpha-masked shapes stay passthrough");
         let merged = &res.batches[0];
         assert_eq!(merged.mesh.count_vertices(), 3 * MIN_BATCH_ITEMS);
         assert_eq!(merged.material.id(), mat_a.id());
@@ -441,7 +457,7 @@ mod tests {
         let g = tri_geom(true, true);
         let mirror = Affine3A::from_scale(Vec3::new(-1.0, 1.0, 1.0));
         let items: Vec<_> = (0..MIN_BATCH_ITEMS)
-            .map(|_| BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat.clone(), transform: mirror, cast_shadow: false })
+            .map(|_| BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat.clone(), transform: mirror, cast_shadow: false, is_alpha_mask: false })
             .collect();
         let res = build_cell_batches(items);
         assert_eq!(res.batches.len(), 1);

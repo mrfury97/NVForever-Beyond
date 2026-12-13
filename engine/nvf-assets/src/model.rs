@@ -2268,7 +2268,7 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, keep_cpu: bool, firs
             && !out.particles
             && !out.jointed
             && !out.loose
-            && matches!(material.base.alpha_mode, AlphaMode::Opaque)
+            && matches!(material.base.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
             && !material.extension.refract
             && material.extension.blended_cutout.is_none()
         {

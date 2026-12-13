@@ -152,6 +152,7 @@ mod furniture;
 mod game_digest;
 mod graphics;
 mod gpu_offload_caps;
+mod outer_world_gpu;
 mod grass;
 mod grass_fire_fx;
 mod grass_gpu;
@@ -2758,6 +2759,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // The full-detail scenery ring (#2701), off unless the settings or --graphics-only turn
     // it on: draw-only cells beyond the loaded ones (full_detail.rs).
     .add_plugins(full_detail::FullDetailPlugin)
+    // Entity-less GPU-driven static outer world (Phase 2 CPU -> GPU offload; gated by
+    // `GpuOffloadCaps::outer_world_gpu_enabled` / `NVF_GPU_OUTER_WORLD`).
+    .add_plugins(outer_world_gpu::OuterWorldGpuPlugin)
     // Distant objects (#3014), off unless the settings or --graphics-only turn it on:
     // draw-only scenery beyond the ring the LOD blocks do not hold (distant_objects.rs).
     .add_plugins(distant_objects::DistantObjectsPlugin)
