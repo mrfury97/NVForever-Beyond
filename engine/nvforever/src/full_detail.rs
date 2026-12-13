@@ -1177,6 +1177,17 @@ impl DrawnCells<'_> {
     pub fn tree_level(&self, c: Grid) -> f32 {
         tree_level(self.streamer.cell_level(c), self.ring(), c)
     }
+
+    /// Whether the full-detail ring resource was mutated this frame (cells spawned, faded,
+    /// or retired), so GPU billboard fade masks refresh without polling every steady frame.
+    pub fn ring_changed(&self) -> bool {
+        self.ring.as_ref().is_some_and(|r| r.is_changed())
+    }
+
+    /// Every grid coordinate currently tracked in the full-detail ring.
+    pub fn ring_grids(&self) -> impl Iterator<Item = Grid> + '_ {
+        self.ring.as_deref().into_iter().flat_map(|r| r.cells.keys().copied())
+    }
 }
 
 /// [`DrawnCells::tree_level`] from the loaded cell's level.

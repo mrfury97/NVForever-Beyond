@@ -28,8 +28,10 @@ import bevy_pbr::{
     render::view_transformations::position_world_to_clip,
 };
 import bevy_render::globals::Globals;
-@if(PREPASS_PIPELINE) import bevy_pbr::prepass::io::{Vertex, VertexOutput};
-@if(!PREPASS_PIPELINE) import bevy_pbr::render::forward_io::{Vertex, VertexOutput, FragmentOutput};
+@if(PREPASS_PIPELINE && !TREE_BILLBOARD_GPU) import bevy_pbr::prepass::io::{Vertex, VertexOutput};
+@if(PREPASS_PIPELINE && TREE_BILLBOARD_GPU) import bevy_pbr::prepass::io::VertexOutput;
+@if(!PREPASS_PIPELINE && !TREE_BILLBOARD_GPU) import bevy_pbr::render::forward_io::{Vertex, VertexOutput, FragmentOutput};
+@if(!PREPASS_PIPELINE && TREE_BILLBOARD_GPU) import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::mesh_view_bindings::globals;
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
@@ -52,6 +54,21 @@ struct TreeWind {
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> tree_wind: TreeWind;
+
+@if(TREE_BILLBOARD_GPU)
+struct GpuVisibleTree {
+    pos_x: f32,
+    pos_y: f32,
+    pos_z: f32,
+    half_width: f32,
+    height: f32,
+    fade_step: u32,
+    _pad0: u32,
+    _pad1: u32,
+}
+
+@if(TREE_BILLBOARD_GPU)
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> visible_trees: array<GpuVisibleTree>;
 
 // How far the top of the tree moves along the wind, as a fraction of its height, at
 // full strength [tuned by eye].
@@ -77,6 +94,62 @@ fn rock(world_from_local: mat4x4<f32>, local: vec3<f32>, wind: vec4<f32>, time: 
     return wind.xyz * (wind.w * ROCK * h * h * height * scale * swing);
 }
 
+@if(TREE_BILLBOARD_GPU)
+@vertex
+fn vertex(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(7) bevy_mesh_index: u32,
+    @builtin(instance_index) instance_index: u32,
+) -> VertexOutput {
+    var out: VertexOutput;
+    let inst = visible_trees[instance_index];
+    // Game-space (x, y, z) -> Bevy world space (x, z, -y), matching `world::game_to_bevy()`.
+    let base = vec3<f32>(inst.pos_x, inst.pos_z, -inst.pos_y);
+    let corner_x = position.x * (2.0 * inst.half_width);
+    let corner_y = position.y * inst.height;
+
+    let to_cam = view.world_position.xyz - base;
+    var flat = vec2<f32>(to_cam.x, to_cam.z);
+    var right = vec3<f32>(1.0, 0.0, 0.0);
+    if (dot(flat, flat) > 1e-6) {
+        flat = normalize(flat);
+        right = vec3<f32>(flat.y, 0.0, -flat.x);
+    }
+    let world = base + right * corner_x + vec3<f32>(0.0, corner_y, 0.0);
+
+    out.world_position = vec4<f32>(world, 1.0);
+    out.position = position_world_to_clip(world);
+    @if(VERTEX_UVS_A) out.uv = uv;
+
+    // Game-space normal (nx, ny, nz) -> Bevy world normal (nx, nz, -ny); up (0, 0, 1) -> (0, 1, 0).
+    let world_normal = vec3<f32>(normal.x, normal.z, -normal.y);
+    @if(PREPASS_PIPELINE && UNCLIPPED_DEPTH_ORTHO_EMULATION) out.unclipped_depth = out.position.z;
+    @if(PREPASS_PIPELINE && UNCLIPPED_DEPTH_ORTHO_EMULATION) out.position.z = min(out.position.z, 1.0);
+    @if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS) out.world_normal = world_normal;
+    @if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS && !VERTEX_NORMALS) out.world_normal = view.world_from_view[2].xyz;
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) {
+        let v = previous_view_uniforms.view_from_world;
+        let rotation = transpose(mat3x3(v[0].xyz, v[1].xyz, v[2].xyz));
+        let camera = -(rotation * v[3].xyz);
+        let to_camera = camera - base;
+        var previous_flat = vec2(to_camera.x, to_camera.z);
+        var previous_right = vec3(1.0, 0.0, 0.0);
+        if dot(previous_flat, previous_flat) > 1e-6 {
+            previous_flat = normalize(previous_flat);
+            previous_right = vec3(previous_flat.y, 0.0, -previous_flat.x);
+        }
+        let previous_world = base + previous_right * corner_x + vec3(0.0, corner_y, 0.0);
+        out.previous_world_position = vec4(previous_world, 1.0);
+    }
+    @if(!PREPASS_PIPELINE && VERTEX_NORMALS) out.world_normal = world_normal;
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) out.instance_index = bevy_mesh_index;
+    @if(VISIBILITY_RANGE_DITHER) out.visibility_range_dither = i32(inst.fade_step);
+    return out;
+}
+
+@if(!TREE_BILLBOARD_GPU)
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;

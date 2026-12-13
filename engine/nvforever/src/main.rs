@@ -323,6 +323,7 @@ mod effect_shaders;
 mod vats_highlight;
 mod tree;
 mod treelod;
+mod treelod_gpu;
 mod ui_project;
 mod river_flow;
 mod underwater;

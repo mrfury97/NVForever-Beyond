@@ -935,6 +935,10 @@ pub struct NvfDrawVertexCount(pub u32);
 
 /// Drives a real indexed prototype [`Mesh`] via GPU-populated `DrawIndexedIndirectArgs` stored in
 /// [`NvfIndirectDrawBuffers`]. Slot `u32::MAX` skips drawing in that pass (e.g. LOD1 in shadows).
+///
+/// Each 16-bit packed slot reserves its top 2 bits (`POOL_SHIFT = 14`) for the indirect buffer
+/// pool index (`POOL_GRASS = 0`, `POOL_TREELOD = 1`) and the low 14 bits (`0..16383`) for the
+/// slot within that pool, keeping existing pool-0 slot indices (`0..1024`) bit-compatible.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NvfDrawIndexedIndirect {
     pub camera_slot: u32,
@@ -943,6 +947,36 @@ pub struct NvfDrawIndexedIndirect {
 
 impl NvfDrawIndexedIndirect {
     pub const NONE: u32 = u32::MAX;
+    pub const POOL_GRASS: u32 = 0;
+    pub const POOL_TREELOD: u32 = 1;
+    pub const POOL_SHIFT: u32 = 14;
+    pub const SLOT_MASK: u32 = (1u32 << Self::POOL_SHIFT) - 1;
+
+    #[inline]
+    pub const fn encode_slot(pool: u32, slot: u32) -> u32 {
+        ((pool & 0x3) << Self::POOL_SHIFT) | (slot & Self::SLOT_MASK)
+    }
+
+    #[inline]
+    pub const fn decode_slot(encoded: u32) -> (u32, u32) {
+        ((encoded >> Self::POOL_SHIFT) & 0x3, encoded & Self::SLOT_MASK)
+    }
+
+    #[inline]
+    pub const fn for_pool(pool: u32, camera_slot: u32, shadow_slot: u32) -> Self {
+        Self {
+            camera_slot: if camera_slot == Self::NONE {
+                Self::NONE
+            } else {
+                Self::encode_slot(pool, camera_slot)
+            },
+            shadow_slot: if shadow_slot == Self::NONE {
+                Self::NONE
+            } else {
+                Self::encode_slot(pool, shadow_slot)
+            },
+        }
+    }
 
     #[inline]
     pub fn pack(self) -> u32 {
@@ -972,11 +1006,14 @@ impl NvfDrawIndexedIndirect {
     }
 }
 
-/// Render-world buffers backing [`NvfDrawIndexedIndirect`] draws (e.g. GPU-scattered grass).
+/// Render-world buffers backing [`NvfDrawIndexedIndirect`] draws (GPU-scattered grass and
+/// GPU-culled distant tree billboards).
 #[derive(Resource, Default)]
 pub struct NvfIndirectDrawBuffers {
-    /// Storage + indirect buffer of 20-byte `DrawIndexedIndirectArgs` entries.
+    /// Storage + indirect buffer of 20-byte `DrawIndexedIndirectArgs` entries for pool 0 (grass).
     pub args_buffer: Option<Buffer>,
+    /// Storage + indirect buffer of 20-byte `DrawIndexedIndirectArgs` entries for pool 1 (treelod).
+    pub treelod_args_buffer: Option<Buffer>,
     /// Static `[0u32, 1u32, ..., N-1]` vertex buffer used as a zero-stride instance-index source
     /// when a pass does not use Bevy GPU indirect parameters (`NoIndirectDrawing` / CPU path).
     pub mesh_id_buffer: Option<Buffer>,
@@ -5277,14 +5314,22 @@ impl<P: PhaseItem> RenderCommand<P> for DrawMesh {
                     {
                         return RenderCommandResult::Skip;
                     }
-                    let slot = if is_shadow { shadow_slot } else { camera_slot };
-                    if slot == NvfDrawIndexedIndirect::NONE {
+                    let encoded_slot = if is_shadow { shadow_slot } else { camera_slot };
+                    if encoded_slot == NvfDrawIndexedIndirect::NONE {
                         return RenderCommandResult::Skip;
                     }
+                    let (pool, slot) = NvfDrawIndexedIndirect::decode_slot(encoded_slot);
                     let Some(nvf_indirect) = nvf_indirect_buffers.map(|r| r.into_inner()) else {
                         return RenderCommandResult::Skip;
                     };
-                    let Some(args_buf) = nvf_indirect.args_buffer.as_ref() else {
+                    let args_buf = match pool {
+                        NvfDrawIndexedIndirect::POOL_GRASS => nvf_indirect.args_buffer.as_ref(),
+                        NvfDrawIndexedIndirect::POOL_TREELOD => {
+                            nvf_indirect.treelod_args_buffer.as_ref()
+                        }
+                        _ => None,
+                    };
+                    let Some(args_buf) = args_buf else {
                         return RenderCommandResult::Skip;
                     };
                     match item.extra_index() {
