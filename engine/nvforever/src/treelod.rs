@@ -46,7 +46,7 @@ use std::sync::Arc;
 type Grid = (i32, i32);
 
 /// Cells whose billboards are built per frame at most (nearest first).
-const CELLS_PER_FRAME: usize = 24;
+pub(crate) const CELLS_PER_FRAME: usize = 24;
 
 /// One TREE reference for its billboard: base, foot position (game space), scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,6 +92,11 @@ struct DrawnCell {
 }
 
 impl DistantTrees {
+    /// Whether no CPU billboard cell entities are currently spawned.
+    pub(crate) fn is_cpu_empty(&self) -> bool {
+        self.drawn.is_empty()
+    }
+
     /// Remove every billboard (LOD off, interiors, another worldspace).
     pub fn clear(&mut self, commands: &mut Commands) {
         for (_, d) in self.drawn.drain() {
@@ -188,10 +193,10 @@ pub fn distant_tree_ref(p: &fnv_world::placed::Placement, b: &fnv_world::placed:
 /// [design] Cells whose TREE references are read at once on the read pool
 /// (docs/design/streaming-hitches.md §3.5): two frames' worth of [`CELLS_PER_FRAME`], so
 /// the cards always have cells to be built from.
-const READS_IN_FLIGHT: usize = 48;
+pub(crate) const READS_IN_FLIGHT: usize = 48;
 
 /// The references of an exterior cell: its own and the persistent ones standing in it.
-fn cell_refs(world: &WorldData, g: Grid) -> Vec<u32> {
+pub(crate) fn cell_refs(world: &WorldData, g: Grid) -> Vec<u32> {
     let mut refs: Vec<u32> = world.grid_cell(g).map(|c| c.refs.clone()).unwrap_or_default();
     if let Some(p) = world.persistent_by_grid.get(&g) {
         refs.extend(p);
@@ -203,7 +208,7 @@ fn cell_refs(world: &WorldData, g: Grid) -> Vec<u32> {
 /// records only, so it runs on a read thread ([`update_distant_trees`]): it took up to
 /// 5 ms of a frame for a step's cells on the main thread [observed 2026-11-20,
 /// `profile hitch`: `treelod::update_distant_trees`].
-fn trees_of(lo: &fnv_esm::LoadOrder, schema: &fnv_esm::Schema, index: &fnv_world::WorldIndex, refs: &[u32]) -> Vec<Placed> {
+pub(crate) fn trees_of(lo: &fnv_esm::LoadOrder, schema: &fnv_esm::Schema, index: &fnv_world::WorldIndex, refs: &[u32]) -> Vec<Placed> {
     let mut out = Vec::new();
     let mut bases: HashMap<u32, Option<fnv_world::placed::BaseObject>> = HashMap::new();
     for &r in refs {
@@ -283,9 +288,26 @@ pub fn update_distant_trees(
     pace: Res<crate::stream_pace::StreamPace>,
     distances: Option<Res<DrawDistances>>,
     loaded_gen: Option<Res<crate::world::LoadedCellsGen>>,
+    mut gpu_ctx: crate::treelod_gpu::TreeLodGpuCtx,
 ) {
     let (flag, far) = (lod.settings.trees, lod.settings.far);
     let dist = reach(flag, far, distances.map_or_else(|| start_part(flag, far), |d| d.trees));
+    if gpu_ctx.gpu_enabled() {
+        crate::treelod_gpu::update_distant_trees_gpu(
+            &mut commands,
+            &drawn,
+            &world,
+            &mut lod,
+            root.single().ok(),
+            camera.single().ok().map(|c| c.translation()),
+            &mut models,
+            &pace,
+            dist,
+            loaded_gen.as_deref().map(|g| g.0),
+            &mut gpu_ctx,
+        );
+        return;
+    }
     let lod = &mut *lod;
     let trees = &mut lod.trees;
     if !lod.enabled || dist <= 0.0 || drawn.streamer.interior.is_some() {

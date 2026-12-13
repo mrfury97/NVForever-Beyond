@@ -102,6 +102,7 @@ fn production_grass_and_tree_positions_are_invariant_in_both_passes() {
         ("nvforever/tree.wesl", None),
         ("nvforever/tree.wesl", Some("TREE_LEAVES")),
         ("nvforever/tree.wesl", Some("TREE_BILLBOARD")),
+        ("nvforever/tree.wesl", Some("TREE_BILLBOARD_GPU")),
     ] {
         for extra in [
             &[][..],

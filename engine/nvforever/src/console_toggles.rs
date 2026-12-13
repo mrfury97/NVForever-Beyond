@@ -19,7 +19,7 @@ use crate::grass::GrassConfig;
 use crate::lod::LodState;
 use crate::nav::NavState;
 use crate::sky::{CloudLayer, MoonDisc, SkyDome, Stars};
-use crate::tree::{BarkMaterial, BillboardMaterial, LeafMaterial};
+use crate::tree::{BarkMaterial, BillboardGpuMaterial, BillboardMaterial, LeafMaterial};
 use crate::water::WaterMaterial;
 use crate::world::Streamer;
 use crate::Args;
@@ -146,7 +146,12 @@ fn keep_hidden<F: QueryFilter>(hidden: bool, saved: &mut HashMap<Entity, Visibil
 }
 
 type SkyParts = Or<(With<SkyDome>, With<CloudLayer>, With<Stars>, With<MoonDisc>)>;
-type TreeParts = Or<(With<MeshMaterial3d<LeafMaterial>>, With<MeshMaterial3d<BarkMaterial>>, With<MeshMaterial3d<BillboardMaterial>>)>;
+type TreeParts = Or<(
+    With<MeshMaterial3d<LeafMaterial>>,
+    With<MeshMaterial3d<BarkMaterial>>,
+    With<MeshMaterial3d<BillboardMaterial>>,
+    With<MeshMaterial3d<BillboardGpuMaterial>>,
+)>;
 
 fn hide_sky(h: Res<Hidden>, mut saved: Local<HashMap<Entity, Visibility>>, q: Query<(Entity, &mut Visibility), SkyParts>) {
     keep_hidden(h.sky, &mut saved, q);

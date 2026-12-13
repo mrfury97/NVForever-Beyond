@@ -641,6 +641,7 @@ fn init_grass_gpu_resources(
     mut commands: Commands,
     device: Res<RenderDevice>,
     pipeline_cache: Res<PipelineCache>,
+    mut indirect_bufs: ResMut<NvfIndirectDrawBuffers>,
 ) {
     let layout_ro = BindGroupLayoutDescriptor::new(
         "nvf_grass_scatter_ro",
@@ -742,18 +743,17 @@ fn init_grass_gpu_resources(
     });
     let dummy_hiz_view = dummy_hiz_tex.create_view(&TextureViewDescriptor::default());
 
-    let mesh_ids: Vec<u32> = (0..MESH_ID_CAPACITY).collect();
-    let mesh_id_buf = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("nvf_grass_mesh_id_vb"),
-        contents: pod_slice_bytes(&mesh_ids),
-        usage: BufferUsages::VERTEX,
-    });
-
-    commands.insert_resource(NvfIndirectDrawBuffers {
-        args_buffer: Some(indirect_args_buf.clone()),
-        mesh_id_buffer: Some(mesh_id_buf),
-        mesh_id_capacity: MESH_ID_CAPACITY,
-    });
+    indirect_bufs.args_buffer = Some(indirect_args_buf.clone());
+    if indirect_bufs.mesh_id_buffer.is_none() {
+        let mesh_ids: Vec<u32> = (0..MESH_ID_CAPACITY).collect();
+        let mesh_id_buf = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("nvf_grass_mesh_id_vb"),
+            contents: pod_slice_bytes(&mesh_ids),
+            usage: BufferUsages::VERTEX,
+        });
+        indirect_bufs.mesh_id_buffer = Some(mesh_id_buf);
+        indirect_bufs.mesh_id_capacity = MESH_ID_CAPACITY;
+    }
 
     commands.insert_resource(GrassGpuBuffers {
         uniform_buf,
@@ -1229,6 +1229,7 @@ impl Plugin for GrassGpuPlugin {
 
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
+            .init_resource::<NvfIndirectDrawBuffers>()
             .init_resource::<ExtractedGrassGpu>()
             .add_systems(RenderStartup, init_grass_gpu_resources)
             .add_systems(ExtractSchedule, extract_grass_gpu)

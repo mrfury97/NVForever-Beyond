@@ -11,6 +11,7 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use nvf_assets::model::ModelCtx;
 use std::collections::HashMap;
@@ -22,6 +23,8 @@ pub type LeafMaterial = ExtendedMaterial<StandardMaterial, LeafCards>;
 pub type BarkMaterial = ExtendedMaterial<StandardMaterial, BarkWind>;
 /// Distant tree billboards (treelod.rs).
 pub type BillboardMaterial = ExtendedMaterial<StandardMaterial, TreeBillboards>;
+/// GPU-driven distant tree billboards (treelod_gpu.rs).
+pub type BillboardGpuMaterial = ExtendedMaterial<StandardMaterial, TreeBillboardsGpu>;
 
 const SHADER: &str = "embedded://nvforever/tree.wesl";
 
@@ -99,6 +102,73 @@ impl MaterialExtension for TreeBillboards {
     }
 }
 
+/// GPU-driven distant tree billboards (treelod_gpu.rs): hardware-instanced unit quads
+/// reading compacted [`crate::treelod_gpu::GpuVisibleTree`] records from `@binding(101)`
+/// and dithering per-instance via `VISIBILITY_RANGE_DITHER`.
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+pub struct TreeBillboardsGpu {
+    #[uniform(100)]
+    pub wind: WindParams,
+    #[storage(101, read_only)]
+    pub visible_trees: Handle<ShaderBuffer>,
+}
+
+impl MaterialExtension for TreeBillboardsGpu {
+    fn vertex_shader() -> ShaderRef {
+        SHADER.into()
+    }
+    fn prepass_vertex_shader() -> ShaderRef {
+        SHADER.into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // Slot 0: shared 1-quad unit prototype mesh (Position, Normal, UV_0).
+        // Slot 1: zero-stride per-instance Bevy mesh index (`@location(7)`), fed from
+        // `IndirectParametersIndexed.first_instance` or `mesh_id_buffer` by `DrawMesh`.
+        let slot0 = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+        ])?;
+        let slot1 = bevy::mesh::VertexBufferLayout {
+            array_stride: 0,
+            step_mode: bevy::render::render_resource::VertexStepMode::Instance,
+            attributes: vec![bevy::render::render_resource::VertexAttribute {
+                format: bevy::render::render_resource::VertexFormat::Uint32,
+                offset: 0,
+                shader_location: 7,
+            }],
+        };
+        descriptor.vertex.buffers = vec![slot0, slot1];
+
+        descriptor.vertex.shader_defs.push("TREE_BILLBOARD_GPU".into());
+        if !descriptor.vertex.shader_defs.contains(&"VISIBILITY_RANGE_DITHER".into()) {
+            descriptor.vertex.shader_defs.push("VISIBILITY_RANGE_DITHER".into());
+        }
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            if !fragment.shader_defs.contains(&"VISIBILITY_RANGE_DITHER".into()) {
+                fragment.shader_defs.push("VISIBILITY_RANGE_DITHER".into());
+            }
+        }
+        // Per-instance complementary crossfade with loaded/ring cells: attach dithered
+        // prepass fragment on depth-only prepasses as well as motion/normal prepasses.
+        nvf_assets::fade_prepass(
+            descriptor,
+            key.mesh_key | bevy::pbr::MeshPipelineKey::VISIBILITY_RANGE_DITHER,
+        );
+        nvf_assets::enable_foliage_canopy(descriptor);
+        nvf_assets::soft_edges(descriptor, key.mesh_key);
+        Ok(())
+    }
+}
+
 /// Whether leaf cards take the ambient occlusion in the lighting (ssao_lighting.rs) where
 /// bevy_pbr's rule gives it the def (alpha-masked, in the prepass). On by default; the
 /// switch to leave them out if their shimmer in shade outweighs the darker crowns in
@@ -169,6 +239,8 @@ impl Plugin for TreePlugin {
             MaterialPlugin::<LeafMaterial>::default(),
             MaterialPlugin::<BarkMaterial>::default(),
             MaterialPlugin::<BillboardMaterial>::default(),
+            MaterialPlugin::<BillboardGpuMaterial>::default(),
+            crate::treelod_gpu::TreeLodGpuPlugin,
         ))
             .init_resource::<TreeCache>()
             .add_systems(Update, wind.after(crate::sky::update_sky))
