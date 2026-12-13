@@ -1,0 +1,3264 @@
+//! Entity-less GPU-driven static outer-world renderer (`full_detail.rs` 9x9 +
+//! `distant_objects.rs` 12x12, Phase 2 of CPU -> GPU rendering offload).
+//!
+//! Architecture:
+//!   - Eligible purely-static `STAT`/`SCOL` shapes (the exact shapes qualified by
+//!     `static_batch::try_collect_static_ref` with compatible `NifMaterial` properties) are
+//!     deduplicated into a persistent GPU vertex/index mega-buffer (`32 B/vert`, u32 indices)
+//!     managed by ref-counted coalescing free-list sub-allocators.
+//!   - Unique textures (`base_color`, `normal_map`, `emissive`, `orm`) are ref-counted into a
+//!     bindless `binding_array<texture_2d<f32>>` heap with slots `0/1/2` reserved for 1x1
+//!     white / flat-normal / black fallbacks. Slots are returned to the free-list immediately
+//!     when cells unload (zero leaks across sustained worldspace travel).
+//!   - Each outer-ring or distant cell owns one 32-byte `GpuOuterCell` slot; updating fade
+//!     steps or radial reach bands touches only that 32-byte struct — zero ECS hierarchy walks.
+//!   - Before `Core3dSystems::Prepass`, `outer_world_cull.wgsl` runs a single compute pass
+//!     performing cell-state checks, exact crossfade/reach-band dither evaluation, 6-plane
+//!     world-AABB frustum culling, and conservative previous-frame Hi-Z occlusion culling,
+//!     compacting visible draws into 4 `multi_draw_indexed_indirect_count` buckets:
+//!       - 0: Opaque, back-culled
+//!       - 1: Opaque, two-sided
+//!       - 2: Alpha-tested or dither-fading, back-culled
+//!       - 3: Alpha-tested or dither-fading, two-sided
+//!   - `outer_world_prepass` and `outer_world_main_opaque_pass` bind Bevy's own
+//!     `PrepassViewBindGroup` / `MeshViewBindGroup` at `@group(0)`/`@group(1)` and our shared
+//!     outer-world bind group at `@group(2)`, achieving 1:1 lighting, shadow, fog, AO, Bend
+//!     shadow, GI, aerial LUT, and depth-invariance parity with `NifMaterial`.
+//!   - `OuterWorldGpuBuffers` exposes public read-only getters for the mega-buffer, instance
+//!     SSBO, material SSBO, cell SSBO, bindless texture bind group, and instance high-water
+//!     count so Phase 3 (GPU-culled static shadow passes) can reuse them directly with zero
+//!     data duplication.
+
+use std::collections::HashMap;
+use std::num::NonZeroU32;
+use std::ops::Range;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+
+use bevy::asset::{load_internal_asset, uuid_handle, AssetEvent, AssetId};
+use bevy::camera::{MainPassResolutionOverride, Viewport};
+use bevy::mesh::VertexBufferLayout;
+use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, CORE_3D_DEPTH_FORMAT};
+use bevy::core_pipeline::deferred::node::late_deferred_prepass;
+use bevy::core_pipeline::mip_generation::experimental::depth::ViewDepthPyramid;
+use bevy::core_pipeline::prepass::{
+    DeferredPrepass, MotionVectorPrepass, NormalPrepass, PreviousViewUniformOffset,
+    ViewPrepassTextures, MOTION_VECTOR_PREPASS_FORMAT, NORMAL_PREPASS_FORMAT,
+};
+use bevy::core_pipeline::{Core3d, Core3dSystems};
+use bevy::math::{Affine2, Affine3A};
+use bevy::pbr::{
+    init_prepass_pipeline, main_transmissive_pass_3d, MeshPipeline, MeshPipelineKey,
+    MeshPipelineSystems, MeshViewBindGroup, PrepassPipeline, PrepassViewBindGroup, ViewKeyCache,
+    TONEMAPPING_LUT_SAMPLER_BINDING_INDEX, TONEMAPPING_LUT_TEXTURE_BINDING_INDEX,
+};
+use bevy::prelude::*;
+use bevy::render::camera::ExtractedCamera;
+use bevy::render::diagnostic::RecordDiagnostics;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::binding_types::{
+    sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d,
+    uniform_buffer_sized,
+};
+use bevy::render::render_resource::{
+    AddressMode, BindGroup, BindGroupEntries, BindGroupEntry, BindGroupLayoutDescriptor,
+    BindGroupLayoutEntries, BindingResource, Buffer, BufferDescriptor, BufferUsages,
+    CachedComputePipelineId, CachedRenderPipelineId, ColorTargetState, ColorWrites,
+    CompareFunction, ComputePassDescriptor, ComputePipelineDescriptor, DepthBiasState,
+    DepthStencilState, Extent3d, Face, FilterMode, FragmentState, FrontFace, IndexFormat,
+    MipmapFilterMode, MultisampleState, PipelineCache, PrimitiveState, PrimitiveTopology,
+    RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
+    SamplerDescriptor, ShaderStages, SpecializedRenderPipeline, SpecializedRenderPipelines,
+    StencilFaceState, StencilState, StoreOp, TextureDescriptor, TextureDimension, TextureFormat,
+    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, VertexAttribute,
+    VertexFormat, VertexState, VertexStepMode,
+};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
+use bevy::render::texture::GpuImage;
+use bevy::render::view::{
+    ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget, ViewUniformOffset,
+};
+use bevy::render::{
+    Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
+};
+use bevy::shader::ShaderDefVal;
+use nvf_assets::model::StaticShapeCpu;
+use nvf_assets::NifMaterial;
+
+use crate::gpu_offload_caps::{GpuOffloadCaps, GpuOffloadEnv, MIN_BINDLESS_TEXTURE_SLOTS};
+
+// ---------------------------------------------------------------------------
+// Capacities & constants
+// ---------------------------------------------------------------------------
+
+/// Persistent vertex mega-buffer capacity (2M x 32 B = 64 MB).
+pub const MAX_MEGA_VERTS: u32 = 2_097_152;
+/// Persistent index mega-buffer capacity (8M x 4 B = 32 MB).
+pub const MAX_MEGA_INDICES: u32 = 8_388_608;
+/// Persistent instance table capacity (131,072 x 112 B = 14.68 MB).
+pub const MAX_OUTER_INSTANCES: usize = 131_072;
+/// Persistent material table capacity (8,192 x 80 B = 655 KB).
+pub const MAX_OUTER_MATERIALS: usize = 8_192;
+/// Persistent outer cell table capacity (2,048 x 32 B = 64 KB).
+pub const MAX_OUTER_CELLS: usize = 2_048;
+/// Maximum indirect draws per bucket (4 buckets x 32,768 = 131,072 draws).
+pub const MAX_DRAWS_PER_BUCKET: u32 = 32_768;
+/// Number of draw buckets (opaque/alpha-dither x back-culled/two-sided).
+pub const OUTER_BUCKET_COUNT: usize = 4;
+/// Default cap for the bindless 2D texture array.
+pub const DEFAULT_MAX_BINDLESS_TEXTURES: u32 = 4_096;
+/// Headroom reserved in `max_sampled_textures_per_shader_stage` for Bevy's own view bindings.
+const VIEW_SAMPLED_TEXTURE_HEADROOM: u32 = 64;
+
+/// Reserved bindless texture slots (never evicted).
+pub const TEX_SLOT_WHITE: u32 = 0;
+pub const TEX_SLOT_FLAT_NORMAL: u32 = 1;
+pub const TEX_SLOT_BLACK: u32 = 2;
+pub const FIRST_DYNAMIC_TEX_SLOT: u32 = 3;
+
+// Vertex attribute presence flags (`GpuOuterVertex::flags`).
+pub const VERT_FLAG_HAS_UV: u32 = 1 << 0;
+pub const VERT_FLAG_HAS_TANGENT: u32 = 1 << 1;
+pub const VERT_FLAG_HAS_COLOR: u32 = 1 << 2;
+
+// Instance flags (`GpuOuterInstance::world_aabb_max[3]` bitcast).
+pub const INST_FLAG_ALPHA_TEST: u32 = 1 << 0;
+pub const INST_FLAG_TWO_SIDED: u32 = 1 << 1;
+pub const INST_FLAG_CAST_SHADOW: u32 = 1 << 2;
+pub const INST_FLAG_ACTIVE: u32 = 1 << 3;
+pub const INST_FLAG_FLIP_WINDING: u32 = 1 << 4;
+
+// Cell flags (`GpuOuterCell::flags`).
+pub const CELL_FLAG_ACTIVE: u32 = 1 << 0;
+pub const CELL_FLAG_HIDDEN: u32 = 1 << 1;
+pub const CELL_FLAG_IS_DISTANT: u32 = 1 << 2;
+pub const CELL_FLAG_CASTS_SHADOW: u32 = 1 << 3;
+
+// Cell fade modes (`GpuOuterCell::fade_mode`).
+pub const FADE_MODE_OWN: u32 = 0;
+pub const FADE_MODE_UNDER: u32 = 1;
+pub const FADE_MODE_EDGE: u32 = 2;
+
+// Material flags (`GpuOuterMaterial::flags`).
+pub const MAT_FLAG_HAS_BASE_TEX: u32 = 1 << 0;
+pub const MAT_FLAG_HAS_NORMAL_TEX: u32 = 1 << 1;
+pub const MAT_FLAG_NORMAL_2CH: u32 = 1 << 2;
+pub const MAT_FLAG_FLIP_NORMAL_Y: u32 = 1 << 3;
+pub const MAT_FLAG_SPEC_IN_NORMAL_ALPHA: u32 = 1 << 4;
+pub const MAT_FLAG_HAS_EMISSIVE_TEX: u32 = 1 << 5;
+pub const MAT_FLAG_HAS_ORM_TEX: u32 = 1 << 6;
+pub const MAT_FLAG_UNLIT: u32 = 1 << 7;
+pub const MAT_FLAG_ALPHA_MASK: u32 = 1 << 8;
+pub const MAT_FLAG_DOUBLE_SIDED: u32 = 1 << 9;
+pub const MAT_FLAG_AUTHORED: u32 = 1 << 10;
+pub const MAT_FLAG_EMISSIVE_BYPASS: u32 = 1 << 11;
+pub const MAT_FLAG_UNLIT_VERTEX_DISPLAY: u32 = 1 << 12;
+pub const MAT_FLAG_EMISSIVE_PLAIN: u32 = 1 << 13;
+pub const MAT_FLAG_FOG_ENABLED: u32 = 1 << 14;
+#[allow(dead_code)]
+pub const MAT_FLAG_ORM_RG: u32 = 1 << 15;
+
+const OUTER_WORLD_CULL_SHADER: Handle<Shader> =
+    uuid_handle!("5d2e9a41-7b83-4c16-a9e4-3f6c8d12b05a");
+const OUTER_WORLD_DRAW_SHADER: Handle<Shader> =
+    uuid_handle!("8a4b1f63-2e95-4d70-b3c1-6e9a4f28d73c");
+
+// ---------------------------------------------------------------------------
+// GPU POD structs (zero padding, matching WGSL / WESL byte-for-byte)
+// ---------------------------------------------------------------------------
+
+/// Marker trait for tightly-packed `#[repr(C)]` GPU POD structs with no padding bytes.
+///
+/// # Safety
+/// Every field must be plain numeric/array data with zero uninitialized padding.
+unsafe trait GpuPod: Copy {}
+
+#[inline]
+fn pod_bytes<T: GpuPod>(v: &T) -> &[u8] {
+    // SAFETY: `T` is `#[repr(C)]` `Copy` with zero padding bytes (`GpuPod`).
+    unsafe { std::slice::from_raw_parts((v as *const T).cast::<u8>(), std::mem::size_of::<T>()) }
+}
+
+#[inline]
+fn pod_slice_bytes<T: GpuPod>(s: &[T]) -> &[u8] {
+    // SAFETY: `T` is `#[repr(C)]` `Copy` with zero padding bytes (`GpuPod`).
+    unsafe {
+        std::slice::from_raw_parts(s.as_ptr().cast::<u8>(), std::mem::size_of_val(s))
+    }
+}
+
+/// 32-byte packed static vertex stored in the persistent mega-buffer.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuOuterVertex {
+    pub pos: [f32; 3],
+    pub uv_f16x2: u32,
+    pub normal_oct: u32,
+    pub tangent_snorm8x4: u32,
+    pub color_rgba8: u32,
+    pub flags: u32,
+}
+
+/// 112-byte static instance entry in the persistent instance SSBO (shared with Phase 3).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuOuterInstance {
+    pub world_row0: [f32; 4],
+    pub world_row1: [f32; 4],
+    pub world_row2: [f32; 4],
+    pub world_aabb_min: [f32; 4],
+    pub world_aabb_max: [f32; 4],
+    pub first_index: u32,
+    pub index_count: u32,
+    pub vertex_offset: i32,
+    pub material_id: u32,
+    pub cell_slot: u32,
+    pub _pad0: u32,
+    pub _pad1: u32,
+    pub _pad2: u32,
+}
+
+/// 80-byte material entry in the persistent material SSBO (shared with Phase 3).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuOuterMaterial {
+    pub base_tex_idx: u32,
+    pub normal_tex_idx: u32,
+    pub emissive_tex_idx: u32,
+    pub orm_tex_idx: u32,
+    pub flags: u32,
+    pub metal_gain: f32,
+    pub emissive_exposure_weight: f32,
+    pub _pad: u32,
+    pub base_color: [f32; 4],
+    pub emissive: [f32; 4],
+    pub pbr_params: [f32; 4],
+}
+
+/// 32-byte cell fade & reach state entry in the persistent cell SSBO.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuOuterCell {
+    pub fade_step: u32,
+    pub fade_mode: u32,
+    pub reach_min: f32,
+    pub reach_max: f32,
+    pub flags: u32,
+    pub _pad0: u32,
+    pub _pad1: u32,
+    pub _pad2: u32,
+}
+
+/// 8-byte compacted visible draw metadata written by `outer_world_cull.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuCompactedDraw {
+    pub instance_id: u32,
+    pub dither_level: i32,
+}
+
+/// 20-byte standard WebGPU `DrawIndexedIndirectArgs` struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DrawIndexedIndirectArgs {
+    pub index_count: u32,
+    pub instance_count: u32,
+    pub first_index: u32,
+    pub base_vertex: i32,
+    pub first_instance: u32,
+}
+
+/// 208-byte compute cull uniform block matching `OuterCullUniforms` in `outer_world_cull.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OuterCullUniforms {
+    pub cam_pos: [f32; 4],
+    pub hiz_params: [f32; 4],
+    pub counts: [u32; 4],
+    pub cam_planes: [[f32; 4]; 6],
+    pub prev_clip_from_world: [[f32; 4]; 4],
+}
+
+unsafe impl GpuPod for u32 {}
+unsafe impl GpuPod for GpuOuterVertex {}
+unsafe impl GpuPod for GpuOuterInstance {}
+unsafe impl GpuPod for GpuOuterMaterial {}
+unsafe impl GpuPod for GpuOuterCell {}
+unsafe impl GpuPod for GpuCompactedDraw {}
+unsafe impl GpuPod for DrawIndexedIndirectArgs {}
+unsafe impl GpuPod for OuterCullUniforms {}
+
+// ---------------------------------------------------------------------------
+// Vertex packing / unpacking helpers (exact WGSL counterparts)
+// ---------------------------------------------------------------------------
+
+#[inline]
+pub fn pack_f16x2(uv: [f32; 2]) -> u32 {
+    let u = if uv[0].is_finite() { uv[0].clamp(-65504.0, 65504.0) } else { 0.0 };
+    let v = if uv[1].is_finite() { uv[1].clamp(-65504.0, 65504.0) } else { 0.0 };
+    let lo = half::f16::from_f32(u).to_bits() as u32;
+    let hi = half::f16::from_f32(v).to_bits() as u32;
+    lo | (hi << 16)
+}
+
+#[cfg(test)]
+#[inline]
+pub fn unpack_f16x2(packed: u32) -> [f32; 2] {
+    let lo = half::f16::from_bits((packed & 0xFFFF) as u16).to_f32();
+    let hi = half::f16::from_bits((packed >> 16) as u16).to_f32();
+    [lo, hi]
+}
+
+#[inline]
+pub fn pack_snorm2x16(x: f32, y: f32) -> u32 {
+    let sx = (x.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16 as u32;
+    let sy = (y.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16 as u32;
+    sx | (sy << 16)
+}
+
+#[cfg(test)]
+#[inline]
+pub fn unpack_snorm2x16(packed: u32) -> [f32; 2] {
+    let sx = (packed & 0xFFFF) as u16 as i16;
+    let sy = (packed >> 16) as u16 as i16;
+    [
+        (sx as f32 / 32767.0).max(-1.0),
+        (sy as f32 / 32767.0).max(-1.0),
+    ]
+}
+
+/// Encode unit normal into 32-bit octahedral `snorm2x16` matching `decode_oct_normal` in WGSL.
+#[inline]
+pub fn encode_oct_normal(n: [f32; 3]) -> u32 {
+    let v = Vec3::from_array(n).normalize_or(Vec3::Z);
+    let inv_l1 = 1.0 / (v.x.abs() + v.y.abs() + v.z.abs()).max(1e-8);
+    let mut ox = v.x * inv_l1;
+    let mut oy = v.y * inv_l1;
+    if v.z < 0.0 {
+        let nx = (1.0 - oy.abs()) * if ox >= 0.0 { 1.0 } else { -1.0 };
+        let ny = (1.0 - ox.abs()) * if oy >= 0.0 { 1.0 } else { -1.0 };
+        ox = nx;
+        oy = ny;
+    }
+    pack_snorm2x16(ox, oy)
+}
+
+/// CPU mirror of WGSL `decode_oct_normal`.
+#[cfg(test)]
+#[inline]
+pub fn decode_oct_normal(packed: u32) -> [f32; 3] {
+    let [fx, fy] = unpack_snorm2x16(packed);
+    let mut nx = fx;
+    let mut ny = fy;
+    let nz = 1.0 - fx.abs() - fy.abs();
+    let t = (-nz).max(0.0);
+    nx += if nx >= 0.0 { -t } else { t };
+    ny += if ny >= 0.0 { -t } else { t };
+    Vec3::new(nx, ny, nz).normalize_or(Vec3::Y).to_array()
+}
+
+#[inline]
+pub fn pack_snorm4x8(v: [f32; 4]) -> u32 {
+    let mut out = 0u32;
+    for (i, &c) in v.iter().enumerate() {
+        let q = (c.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8 as u32;
+        out |= q << (i * 8);
+    }
+    out
+}
+
+#[cfg(test)]
+#[inline]
+pub fn unpack_snorm4x8(packed: u32) -> [f32; 4] {
+    std::array::from_fn(|i| {
+        let s = ((packed >> (i * 8)) & 0xFF) as u8 as i8;
+        (s as f32 / 127.0).max(-1.0)
+    })
+}
+
+#[inline]
+pub fn pack_unorm4x8(v: [f32; 4]) -> u32 {
+    let mut out = 0u32;
+    for (i, &c) in v.iter().enumerate() {
+        let q = (c.clamp(0.0, 1.0) * 255.0).round() as u8 as u32;
+        out |= q << (i * 8);
+    }
+    out
+}
+
+#[cfg(test)]
+#[inline]
+pub fn unpack_unorm4x8(packed: u32) -> [f32; 4] {
+    std::array::from_fn(|i| ((packed >> (i * 8)) & 0xFF) as f32 / 255.0)
+}
+
+/// Pack all vertices of a [`StaticShapeCpu`] into compact 32-byte [`GpuOuterVertex`] records.
+pub fn pack_static_shape_vertices(geom: &StaticShapeCpu) -> Vec<GpuOuterVertex> {
+    let n = geom.positions.len();
+    let has_uv = geom.uvs.is_some();
+    let has_tangent = geom.tangents.is_some();
+    let has_color = geom.colors.is_some();
+    let flags = (u32::from(has_uv) * VERT_FLAG_HAS_UV)
+        | (u32::from(has_tangent) * VERT_FLAG_HAS_TANGENT)
+        | (u32::from(has_color) * VERT_FLAG_HAS_COLOR);
+
+    let default_tangent = pack_snorm4x8([1.0, 0.0, 0.0, 1.0]);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let uv_f16x2 = geom.uvs.as_ref().map_or(0, |u| pack_f16x2(u[i]));
+        let normal_oct = encode_oct_normal(geom.normals[i]);
+        let tangent_snorm8x4 = geom.tangents.as_ref().map_or(default_tangent, |t| {
+            let dir = Vec3::new(t[i][0], t[i][1], t[i][2]).normalize_or(Vec3::X);
+            let w = if t[i][3] < 0.0 { -1.0 } else { 1.0 };
+            pack_snorm4x8([dir.x, dir.y, dir.z, w])
+        });
+        let color_rgba8 = geom
+            .colors
+            .as_ref()
+            .map_or(0xFFFF_FFFFu32, |c| pack_unorm4x8(c[i]));
+        out.push(GpuOuterVertex {
+            pos: geom.positions[i],
+            uv_f16x2,
+            normal_oct,
+            tangent_snorm8x4,
+            color_rgba8,
+            flags,
+        });
+    }
+    out
+}
+
+/// Compute world-space AABB and bounding sphere radius of a shape's local vertices under `world`.
+fn compute_world_bounds(geom: &StaticShapeCpu, world: Affine3A) -> (Vec3, Vec3, f32) {
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    for &p in &geom.positions {
+        let wp = world.transform_point3(Vec3::from_array(p));
+        lo = lo.min(wp);
+        hi = hi.max(wp);
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        let c = Vec3::from(world.translation);
+        return (c, c, 0.0);
+    }
+    let radius = (hi - lo).length() * 0.5;
+    (lo, hi, radius)
+}
+
+/// Extract 6 inward-facing normalized world-space frustum planes from a reverse-Z `clip_from_world`.
+fn extract_frustum_planes(clip_from_world: Mat4) -> [[f32; 4]; 6] {
+    let r0 = clip_from_world.row(0);
+    let r1 = clip_from_world.row(1);
+    let r2 = clip_from_world.row(2);
+    let r3 = clip_from_world.row(3);
+    // Reverse-Z (wgpu/Bevy): z in [0, w] (near = w, far = 0).
+    let raw = [
+        r3 + r0, // left:   x >= -w
+        r3 - r0, // right:  x <=  w
+        r3 + r1, // bottom: y >= -w
+        r3 - r1, // top:    y <=  w
+        r3 - r2, // near:   z <=  w
+        r2,      // far:    z >=  0
+    ];
+    let mut out = [[0.0f32; 4]; 6];
+    for (i, p) in raw.into_iter().enumerate() {
+        let len = p.truncate().length();
+        out[i] = if len > 1e-8 {
+            (p / len).to_array()
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        };
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Coalescing free-list sub-allocator for persistent GPU mega-buffers
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct FreeListAllocator {
+    capacity: u32,
+    used: u32,
+    /// Disjoint free spans sorted ascending by `start`.
+    free: Vec<Range<u32>>,
+}
+
+impl FreeListAllocator {
+    pub fn new(capacity: u32) -> Self {
+        let free = if capacity > 0 { vec![0..capacity] } else { Vec::new() };
+        Self { capacity, used: 0, free }
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub fn capacity(&self) -> u32 {
+        self.capacity
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub fn used(&self) -> u32 {
+        self.used
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub fn free_span_count(&self) -> usize {
+        self.free.len()
+    }
+
+    /// Check whether `count` contiguous elements can be allocated without mutating state.
+    pub fn can_alloc(&self, count: u32) -> bool {
+        if count == 0 {
+            return true;
+        }
+        self.free.iter().any(|r| r.end - r.start >= count)
+    }
+
+    /// Allocate `count` contiguous elements (first-fit), returning the starting index.
+    pub fn alloc(&mut self, count: u32) -> Option<u32> {
+        if count == 0 {
+            return Some(0);
+        }
+        let pos = self.free.iter().position(|r| r.end - r.start >= count)?;
+        let start = self.free[pos].start;
+        self.free[pos].start += count;
+        if self.free[pos].is_empty() {
+            self.free.remove(pos);
+        }
+        self.used += count;
+        Some(start)
+    }
+
+    /// Return `[start, start + count)` to the free list and coalesce adjacent spans.
+    pub fn free(&mut self, start: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        let end = start + count;
+        debug_assert!(end <= self.capacity);
+        self.used = self.used.saturating_sub(count);
+        let idx = self.free.partition_point(|r| r.start < start);
+        let merge_prev = idx > 0 && self.free[idx - 1].end == start;
+        let merge_next = idx < self.free.len() && self.free[idx].start == end;
+        match (merge_prev, merge_next) {
+            (true, true) => {
+                let next_end = self.free[idx].end;
+                self.free[idx - 1].end = next_end;
+                self.free.remove(idx);
+            }
+            (true, false) => {
+                self.free[idx - 1].end = end;
+            }
+            (false, true) => {
+                self.free[idx].start = start;
+            }
+            (false, false) => {
+                self.free.insert(idx, start..end);
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn clear(&mut self) {
+        self.used = 0;
+        self.free.clear();
+        if self.capacity > 0 {
+            self.free.push(0..self.capacity);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public Main-World API (`OuterCellId`, `OuterCellFade`, `OuterWorldGpuState`)
+// ---------------------------------------------------------------------------
+
+/// Handle to one cell slot in the GPU outer-world cell table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OuterCellId(pub u32);
+
+/// Fade / distance-band configuration for one GPU outer-world cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OuterCellFade {
+    /// Hidden (not drawn at all; e.g. cell fading off while covered, or still spawning).
+    Hidden,
+    /// Full-detail ring cell at its own step `k` (`0..=16`).
+    RingOwn(u8),
+    /// Full-detail ring cell standing under a loaded cell at step `k` (complement).
+    RingUnder(u8),
+    /// Distant cell at rest, alone: radial reach fade `[reach_min, reach_max]`.
+    DistantEdge { reach_min: f32, reach_max: f32 },
+    /// Distant cell fading in/out at step `k`, composed with radial reach fade.
+    DistantOwn { step: u8, reach_min: f32, reach_max: f32 },
+    /// Distant cell under a loaded/ring cover at step `k`, capped by radial reach fade.
+    DistantUnder { step: u8, reach_min: f32, reach_max: f32 },
+    /// Rebuilt distant predecessor cell drawing pure complement of step `k`.
+    Complement(u8),
+}
+
+impl OuterCellFade {
+    pub fn to_gpu_cell(self, casts_shadow: bool) -> GpuOuterCell {
+        let shadow_bit = if casts_shadow { CELL_FLAG_CASTS_SHADOW } else { 0 };
+        match self {
+            OuterCellFade::Hidden => GpuOuterCell {
+                fade_step: 0,
+                fade_mode: FADE_MODE_OWN,
+                reach_min: 0.0,
+                reach_max: 0.0,
+                flags: CELL_FLAG_ACTIVE | CELL_FLAG_HIDDEN,
+                ..Default::default()
+            },
+            OuterCellFade::RingOwn(k) => GpuOuterCell {
+                fade_step: u32::from(k.min(crate::fade::STEPS)),
+                fade_mode: FADE_MODE_OWN,
+                reach_min: 0.0,
+                reach_max: 0.0,
+                flags: CELL_FLAG_ACTIVE | shadow_bit,
+                ..Default::default()
+            },
+            OuterCellFade::RingUnder(k) => GpuOuterCell {
+                fade_step: u32::from(k.min(crate::fade::STEPS)),
+                fade_mode: FADE_MODE_UNDER,
+                reach_min: 0.0,
+                reach_max: 0.0,
+                flags: CELL_FLAG_ACTIVE | shadow_bit,
+                ..Default::default()
+            },
+            OuterCellFade::DistantEdge { reach_min, reach_max } => GpuOuterCell {
+                fade_step: u32::from(crate::fade::STEPS),
+                fade_mode: FADE_MODE_EDGE,
+                reach_min,
+                reach_max,
+                flags: CELL_FLAG_ACTIVE | CELL_FLAG_IS_DISTANT,
+                ..Default::default()
+            },
+            OuterCellFade::DistantOwn { step, reach_min, reach_max } => GpuOuterCell {
+                fade_step: u32::from(step.min(crate::fade::STEPS)),
+                fade_mode: FADE_MODE_OWN,
+                reach_min,
+                reach_max,
+                flags: CELL_FLAG_ACTIVE | CELL_FLAG_IS_DISTANT,
+                ..Default::default()
+            },
+            OuterCellFade::DistantUnder { step, reach_min, reach_max } => GpuOuterCell {
+                fade_step: u32::from(step.min(crate::fade::STEPS)),
+                fade_mode: FADE_MODE_UNDER,
+                reach_min,
+                reach_max,
+                flags: CELL_FLAG_ACTIVE | CELL_FLAG_IS_DISTANT,
+                ..Default::default()
+            },
+            OuterCellFade::Complement(k) => GpuOuterCell {
+                fade_step: u32::from(k.min(crate::fade::STEPS)),
+                fade_mode: FADE_MODE_UNDER,
+                reach_min: 0.0,
+                reach_max: 0.0,
+                flags: CELL_FLAG_ACTIVE,
+                ..Default::default()
+            },
+        }
+    }
+}
+
+/// One static shape submitted to [`OuterWorldGpuState::add_cell_items`].
+pub struct OuterSubmitItem {
+    pub ref_id: u32,
+    pub mesh_id: AssetId<Mesh>,
+    pub geom: Arc<StaticShapeCpu>,
+    pub material: Handle<NifMaterial>,
+    /// Game-space transform relative to the cell's south-west origin (same as `BatchItem::transform`).
+    pub transform: Affine3A,
+    pub cast_shadow: bool,
+}
+
+/// Live main-world accounting counters for diagnostics and unit tests.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OuterWorldStats {
+    pub active_cells: usize,
+    pub active_instances: usize,
+    pub instance_high_water: u32,
+    pub unique_geoms: usize,
+    pub mega_verts_used: u32,
+    pub mega_indices_used: u32,
+    pub unique_materials: usize,
+    pub bindless_textures_used: usize,
+    pub bindless_texture_capacity: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TexRole {
+    White,
+    Normal,
+    Black,
+}
+
+#[derive(Debug)]
+struct GeomEntry {
+    vert_offset: u32,
+    vert_count: u32,
+    idx_offset: u32,
+    idx_count: u32,
+    ref_count: u32,
+}
+
+#[derive(Debug)]
+struct TexSlotEntry {
+    id: AssetId<Image>,
+    /// Keeps the `Image` asset alive in `RenderAssets<GpuImage>` while referenced by any cell.
+    _handle: Handle<Image>,
+    ref_count: u32,
+}
+
+#[derive(Debug)]
+struct MatSlotEntry {
+    id: AssetId<NifMaterial>,
+    /// Keeps the `NifMaterial` asset alive while referenced by any cell.
+    _handle: Handle<NifMaterial>,
+    gpu: GpuOuterMaterial,
+    base_slot: Option<u32>,
+    normal_slot: Option<u32>,
+    emissive_slot: Option<u32>,
+    orm_slot: Option<u32>,
+    normal_tex_id: Option<AssetId<Image>>,
+    ref_count: u32,
+}
+
+#[derive(Debug, Clone)]
+struct CellInstanceRecord {
+    inst_slot: u32,
+    ref_id: u32,
+    geom_key: (AssetId<Mesh>, bool),
+    mat_slot: u32,
+    gpu: GpuOuterInstance,
+}
+
+#[derive(Debug)]
+struct CellEntry {
+    gpu: GpuOuterCell,
+    instances: Vec<CellInstanceRecord>,
+}
+
+/// Matches `bevy_pbr::light_probe::irradiance_volume::IRRADIANCE_VOLUMES_ARE_USABLE` (`pub(crate)`).
+const IRRADIANCE_VOLUMES_ARE_USABLE: bool = cfg!(not(target_arch = "wasm32"));
+
+#[derive(Default)]
+struct PendingOuterUploads {
+    vert_uploads: Vec<(u32, Vec<GpuOuterVertex>)>,
+    idx_uploads: Vec<(u32, Vec<u32>)>,
+    tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
+    mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
+    inst_updates: Vec<(u32, GpuOuterInstance)>,
+    cell_updates: Vec<(u32, GpuOuterCell)>,
+}
+
+/// Main-world owner of the persistent GPU outer-world arenas, ref-counted bindless texture
+/// heap, material table, instance table, and cell table.
+#[derive(Resource)]
+pub struct OuterWorldGpuState {
+    enabled: bool,
+    tex_capacity: u32,
+    vert_alloc: FreeListAllocator,
+    idx_alloc: FreeListAllocator,
+    geoms: HashMap<(AssetId<Mesh>, bool), GeomEntry>,
+
+    tex_free: Vec<u32>,
+    tex_by_id: HashMap<AssetId<Image>, u32>,
+    tex_slots: Vec<Option<TexSlotEntry>>,
+
+    mat_free: Vec<u32>,
+    mat_by_id: HashMap<AssetId<NifMaterial>, u32>,
+    mat_slots: Vec<Option<MatSlotEntry>>,
+
+    inst_free: Vec<u32>,
+    inst_live: Vec<bool>,
+    inst_high_water: u32,
+    active_instances: usize,
+
+    cell_free: Vec<u32>,
+    cells: Vec<Option<CellEntry>>,
+    active_cells: usize,
+
+    // Incremental GPU upload queues drained into `ExtractedOuterWorldGpu` every frame
+    // via `Mutex` so `Extract<Option<Res<OuterWorldGpuState>>>` stays read-only.
+    pending: Mutex<PendingOuterUploads>,
+}
+
+impl Default for OuterWorldGpuState {
+    fn default() -> Self {
+        Self::with_capacity(false, DEFAULT_MAX_BINDLESS_TEXTURES)
+    }
+}
+
+impl OuterWorldGpuState {
+    pub fn with_capacity(enabled: bool, tex_capacity: u32) -> Self {
+        let cap = tex_capacity.max(FIRST_DYNAMIC_TEX_SLOT);
+        let tex_free: Vec<u32> = (FIRST_DYNAMIC_TEX_SLOT..cap).rev().collect();
+        let mat_free: Vec<u32> = (0..MAX_OUTER_MATERIALS as u32).rev().collect();
+        let inst_free: Vec<u32> = (0..MAX_OUTER_INSTANCES as u32).rev().collect();
+        let cell_free: Vec<u32> = (0..MAX_OUTER_CELLS as u32).rev().collect();
+        Self {
+            enabled,
+            tex_capacity: cap,
+            vert_alloc: FreeListAllocator::new(MAX_MEGA_VERTS),
+            idx_alloc: FreeListAllocator::new(MAX_MEGA_INDICES),
+            geoms: HashMap::new(),
+            tex_free,
+            tex_by_id: HashMap::new(),
+            tex_slots: (0..cap as usize).map(|_| None).collect(),
+            mat_free,
+            mat_by_id: HashMap::new(),
+            mat_slots: (0..MAX_OUTER_MATERIALS).map(|_| None).collect(),
+            inst_free,
+            inst_live: vec![false; MAX_OUTER_INSTANCES],
+            inst_high_water: 0,
+            active_instances: 0,
+            cell_free,
+            cells: (0..MAX_OUTER_CELLS).map(|_| None).collect(),
+            active_cells: 0,
+            pending: Mutex::new(PendingOuterUploads::default()),
+        }
+    }
+
+    /// Compute the safe runtime bindless texture capacity from detected device limits.
+    pub fn compute_bindless_capacity(caps: &GpuOffloadCaps) -> u32 {
+        let limit = caps
+            .max_binding_array_elements
+            .min(caps.max_sampled_textures.saturating_sub(VIEW_SAMPLED_TEXTURE_HEADROOM));
+        limit.min(DEFAULT_MAX_BINDLESS_TEXTURES).max(MIN_BINDLESS_TEXTURE_SLOTS)
+    }
+
+    #[inline]
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Configure enable flag and bindless capacity once `GpuOffloadCaps` is detected.
+    pub fn configure_from_caps(&mut self, caps: &GpuOffloadCaps) {
+        if !caps.detected {
+            return;
+        }
+        self.enabled = caps.outer_world_gpu_enabled;
+        if self.enabled && self.active_cells == 0 {
+            let new_cap = Self::compute_bindless_capacity(caps);
+            if new_cap != self.tex_capacity {
+                self.tex_capacity = new_cap;
+                self.tex_free = (FIRST_DYNAMIC_TEX_SLOT..new_cap).rev().collect();
+                self.tex_slots = (0..new_cap as usize).map(|_| None).collect();
+                self.tex_by_id.clear();
+            }
+        }
+    }
+
+    /// Whether a `NifMaterial` can be shaded 1:1 by `outer_world_draw.wesl`.
+    /// Shapes with special-case material features (custom cubemaps, decals with depth bias,
+    /// dissolve holes, parallax depth maps, non-identity UV transforms, skin/hair/eye/outfit
+    /// shaders) cleanly fall back to the ECS path.
+    pub fn material_eligible(mat: &NifMaterial) -> bool {
+        let b = &mat.base;
+        let e = &mat.extension;
+        matches!(b.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
+            && !e.refract
+            && !e.decal
+            && !e.first_person
+            && !e.shade_light
+            && !e.pipboy_screen
+            && !e.anti_tiling
+            && e.terrain_repeat <= 0.0
+            && e.blended_cutout.is_none()
+            && e.env.x <= 0.0
+            && (e.holes.x < 0.0 || e.holes.x >= 255.0)
+            && e.soft.x <= 0.0
+            && e.facegen_offset.is_none()
+            && !e.skin
+            && !e.eye
+            && !e.hair
+            && e.outfit_kind <= 0.5
+            && b.depth_map.is_none()
+            && b.uv_transform == Affine2::IDENTITY
+            && b.specular_tint_texture.is_none()
+            && b.clearcoat <= 0.0
+            && b.anisotropy_strength <= 0.0
+    }
+
+    #[allow(dead_code)]
+    pub fn stats(&self) -> OuterWorldStats {
+        OuterWorldStats {
+            active_cells: self.active_cells,
+            active_instances: self.active_instances,
+            instance_high_water: self.inst_high_water,
+            unique_geoms: self.geoms.len(),
+            mega_verts_used: self.vert_alloc.used(),
+            mega_indices_used: self.idx_alloc.used(),
+            unique_materials: self.mat_by_id.len(),
+            bindless_textures_used: self.tex_by_id.len(),
+            bindless_texture_capacity: self.tex_capacity,
+        }
+    }
+
+    /// Allocate a new GPU outer-world cell slot (starts `Hidden` until [`Self::update_cell`]).
+    pub fn alloc_cell(&mut self) -> Option<OuterCellId> {
+        let slot = self.cell_free.pop()?;
+        let gpu = OuterCellFade::Hidden.to_gpu_cell(false);
+        self.cells[slot as usize] = Some(CellEntry {
+            gpu,
+            instances: Vec::new(),
+        });
+        self.active_cells += 1;
+        self.pending.get_mut().unwrap().cell_updates.push((slot, gpu));
+        Some(OuterCellId(slot))
+    }
+
+    /// Update a cell's 32-byte GPU fade / distance-band / shadow descriptor in O(1).
+    pub fn update_cell(&mut self, cell: OuterCellId, fade: OuterCellFade, casts_shadow: bool) {
+        let Some(entry) = self.cells.get_mut(cell.0 as usize).and_then(Option::as_mut) else {
+            return;
+        };
+        let next = fade.to_gpu_cell(casts_shadow);
+        if entry.gpu != next {
+            entry.gpu = next;
+            self.pending.get_mut().unwrap().cell_updates.push((cell.0, next));
+        }
+    }
+
+    /// Submit eligible static shapes into `cell`. Returns indices of items that were not
+    /// eligible (or couldn't fit in the GPU arena) so the caller can fall back to ECS for them.
+    pub fn add_cell_items(
+        &mut self,
+        cell: OuterCellId,
+        cell_origin: Vec3,
+        items: &[OuterSubmitItem],
+        materials: &Assets<NifMaterial>,
+    ) -> Vec<usize> {
+        let mut fallback = Vec::new();
+        if self.cells.get(cell.0 as usize).and_then(Option::as_ref).is_none() {
+            return (0..items.len()).collect();
+        }
+        let game_to_bevy = crate::world::game_to_bevy().compute_affine();
+        let origin_affine = Affine3A::from_translation(cell_origin);
+
+        for (idx, item) in items.iter().enumerate() {
+            let Some(mat) = materials.get(&item.material) else {
+                fallback.push(idx);
+                continue;
+            };
+            if !Self::material_eligible(mat) {
+                fallback.push(idx);
+                continue;
+            }
+            if self.inst_free.is_empty() {
+                fallback.push(idx);
+                continue;
+            }
+
+            let bevy_world = game_to_bevy * origin_affine * item.transform;
+            let det = bevy_world.matrix3.determinant();
+            let flipped = det < 0.0;
+            let geom_key = (item.mesh_id, flipped);
+
+            // Acquire geometry first (ref-counted deduplication).
+            let Some((vert_offset, idx_offset, idx_count)) =
+                self.acquire_geom(geom_key, &item.geom, flipped)
+            else {
+                fallback.push(idx);
+                continue;
+            };
+
+            // Acquire material + its ref-counted bindless texture slots.
+            let Some((mat_slot, is_alpha_mask, is_double_sided)) =
+                self.acquire_material(&item.material, mat)
+            else {
+                self.release_geom(geom_key);
+                fallback.push(idx);
+                continue;
+            };
+
+            let inst_slot = self.inst_free.pop().expect("checked non-empty above");
+            self.inst_live[inst_slot as usize] = true;
+            if inst_slot + 1 > self.inst_high_water {
+                self.inst_high_water = inst_slot + 1;
+            }
+            self.active_instances += 1;
+
+            let (aabb_min, aabb_max, world_radius) = compute_world_bounds(&item.geom, bevy_world);
+            let mut flags = INST_FLAG_ACTIVE;
+            if is_alpha_mask {
+                flags |= INST_FLAG_ALPHA_TEST;
+            }
+            if is_double_sided {
+                flags |= INST_FLAG_TWO_SIDED;
+            }
+            if item.cast_shadow {
+                flags |= INST_FLAG_CAST_SHADOW;
+            }
+            if flipped {
+                flags |= INST_FLAG_FLIP_WINDING;
+            }
+
+            let m = bevy_world.matrix3;
+            let t = bevy_world.translation;
+            let gpu_inst = GpuOuterInstance {
+                world_row0: [m.x_axis.x, m.y_axis.x, m.z_axis.x, t.x],
+                world_row1: [m.x_axis.y, m.y_axis.y, m.z_axis.y, t.y],
+                world_row2: [m.x_axis.z, m.y_axis.z, m.z_axis.z, t.z],
+                world_aabb_min: [aabb_min.x, aabb_min.y, aabb_min.z, world_radius],
+                world_aabb_max: [aabb_max.x, aabb_max.y, aabb_max.z, f32::from_bits(flags)],
+                first_index: idx_offset,
+                index_count: idx_count,
+                vertex_offset: vert_offset as i32,
+                material_id: mat_slot,
+                cell_slot: cell.0,
+                _pad0: 0,
+                _pad1: 0,
+                _pad2: 0,
+            };
+            self.pending.get_mut().unwrap().inst_updates.push((inst_slot, gpu_inst));
+
+            if let Some(cell_entry) = self.cells[cell.0 as usize].as_mut() {
+                cell_entry.instances.push(CellInstanceRecord {
+                    inst_slot,
+                    ref_id: item.ref_id,
+                    geom_key,
+                    mat_slot,
+                    gpu: gpu_inst,
+                });
+            }
+        }
+        fallback
+    }
+
+    /// Hide all GPU instances belonging to `ref_id` inside `cell` (used when a distant
+    /// reference acquires a live model override such as destruction).
+    pub fn hide_ref_in_cell(&mut self, cell: OuterCellId, ref_id: u32) {
+        let Some(entry) = self.cells.get_mut(cell.0 as usize).and_then(Option::as_mut) else {
+            return;
+        };
+        for rec in &mut entry.instances {
+            if rec.ref_id == ref_id {
+                let mut flags = rec.gpu.world_aabb_max[3].to_bits();
+                if (flags & INST_FLAG_ACTIVE) != 0 {
+                    flags &= !INST_FLAG_ACTIVE;
+                    rec.gpu.world_aabb_max[3] = f32::from_bits(flags);
+                    self.pending.get_mut().unwrap().inst_updates.push((rec.inst_slot, rec.gpu));
+                }
+            }
+        }
+    }
+
+    /// Free a cell and release all of its instance, geometry, material, and bindless texture
+    /// ref-counts back to their respective free lists.
+    pub fn free_cell(&mut self, cell: OuterCellId) {
+        let Some(entry) = self.cells.get_mut(cell.0 as usize).and_then(Option::take) else {
+            return;
+        };
+        self.active_cells = self.active_cells.saturating_sub(1);
+        self.pending.get_mut().unwrap().cell_updates.push((cell.0, GpuOuterCell::default()));
+        self.cell_free.push(cell.0);
+
+        for rec in entry.instances {
+            self.inst_live[rec.inst_slot as usize] = false;
+            self.inst_free.push(rec.inst_slot);
+            self.active_instances = self.active_instances.saturating_sub(1);
+            self.pending
+                .get_mut()
+                .unwrap()
+                .inst_updates
+                .push((rec.inst_slot, GpuOuterInstance::default()));
+            self.release_geom(rec.geom_key);
+            self.release_material(rec.mat_slot);
+        }
+
+        while self.inst_high_water > 0
+            && !self.inst_live[(self.inst_high_water - 1) as usize]
+        {
+            self.inst_high_water -= 1;
+        }
+    }
+
+    /// Re-sync a live-modified `NifMaterial` (e.g. XEMI day/night emittance or authored PBR swap).
+    pub fn refresh_material(&mut self, id: AssetId<NifMaterial>, mat: &NifMaterial) {
+        let Some(&slot) = self.mat_by_id.get(&id) else {
+            return;
+        };
+        let Some(existing) = self.mat_slots[slot as usize].as_ref() else {
+            return;
+        };
+        let old_slots = (
+            existing.base_slot,
+            existing.normal_slot,
+            existing.emissive_slot,
+            existing.orm_slot,
+        );
+        // Acquire new texture refs before releasing old ones so shared textures keep their slot.
+        let new_base = self.acquire_opt_tex(mat.base.base_color_texture.as_ref(), TexRole::White);
+        let new_normal = self.acquire_opt_tex(mat.base.normal_map_texture.as_ref(), TexRole::Normal);
+        let new_emissive = self.acquire_opt_tex(mat.base.emissive_texture.as_ref(), TexRole::Black);
+        let new_orm = self.acquire_opt_tex(
+            mat.base
+                .metallic_roughness_texture
+                .as_ref()
+                .or(mat.base.occlusion_texture.as_ref()),
+            TexRole::White,
+        );
+
+        let (base_slot, normal_slot, emissive_slot, orm_slot) = match (new_base, new_normal, new_emissive, new_orm) {
+            (Ok(b), Ok(n), Ok(e), Ok(o)) => {
+                if let Some(s) = old_slots.0 { self.release_tex(s); }
+                if let Some(s) = old_slots.1 { self.release_tex(s); }
+                if let Some(s) = old_slots.2 { self.release_tex(s); }
+                if let Some(s) = old_slots.3 { self.release_tex(s); }
+                (b, n, e, o)
+            }
+            (b, n, e, o) => {
+                // Roll back any newly acquired slots on exhaustion; keep old material state.
+                if let Ok(Some(s)) = b { self.release_tex(s); }
+                if let Ok(Some(s)) = n { self.release_tex(s); }
+                if let Ok(Some(s)) = e { self.release_tex(s); }
+                if let Ok(Some(s)) = o { self.release_tex(s); }
+                return;
+            }
+        };
+
+        let gpu = pack_gpu_material(mat, base_slot, normal_slot, emissive_slot, orm_slot);
+        let normal_tex_id = mat.base.normal_map_texture.as_ref().map(Handle::id);
+        if let Some(entry) = self.mat_slots[slot as usize].as_mut() {
+            entry.gpu = gpu;
+            entry.base_slot = base_slot;
+            entry.normal_slot = normal_slot;
+            entry.emissive_slot = emissive_slot;
+            entry.orm_slot = orm_slot;
+            entry.normal_tex_id = normal_tex_id;
+        }
+        self.pending.get_mut().unwrap().mat_updates.push((slot, gpu, normal_tex_id));
+    }
+
+    fn acquire_geom(
+        &mut self,
+        key: (AssetId<Mesh>, bool),
+        geom: &StaticShapeCpu,
+        flipped: bool,
+    ) -> Option<(u32, u32, u32)> {
+        if let Some(entry) = self.geoms.get_mut(&key) {
+            entry.ref_count += 1;
+            return Some((entry.vert_offset, entry.idx_offset, entry.idx_count));
+        }
+        let vert_count = geom.positions.len() as u32;
+        let idx_count = geom.indices.len() as u32;
+        if vert_count < 3 || idx_count < 3 {
+            return None;
+        }
+        if !self.vert_alloc.can_alloc(vert_count) || !self.idx_alloc.can_alloc(idx_count) {
+            return None;
+        }
+        let vert_offset = self.vert_alloc.alloc(vert_count)?;
+        let Some(idx_offset) = self.idx_alloc.alloc(idx_count) else {
+            self.vert_alloc.free(vert_offset, vert_count);
+            return None;
+        };
+
+        let packed_verts = pack_static_shape_vertices(geom);
+        let packed_indices = if flipped {
+            let mut swapped = Vec::with_capacity(geom.indices.len());
+            for tri in geom.indices.chunks_exact(3) {
+                swapped.push(tri[0]);
+                swapped.push(tri[2]);
+                swapped.push(tri[1]);
+            }
+            swapped
+        } else {
+            geom.indices.clone()
+        };
+
+        let p = self.pending.get_mut().unwrap();
+        p.vert_uploads.push((vert_offset, packed_verts));
+        p.idx_uploads.push((idx_offset, packed_indices));
+        self.geoms.insert(
+            key,
+            GeomEntry {
+                vert_offset,
+                vert_count,
+                idx_offset,
+                idx_count,
+                ref_count: 1,
+            },
+        );
+        Some((vert_offset, idx_offset, idx_count))
+    }
+
+    fn release_geom(&mut self, key: (AssetId<Mesh>, bool)) {
+        let remove = if let Some(entry) = self.geoms.get_mut(&key) {
+            entry.ref_count = entry.ref_count.saturating_sub(1);
+            entry.ref_count == 0
+        } else {
+            false
+        };
+        if remove {
+            if let Some(entry) = self.geoms.remove(&key) {
+                self.vert_alloc.free(entry.vert_offset, entry.vert_count);
+                self.idx_alloc.free(entry.idx_offset, entry.idx_count);
+            }
+        }
+    }
+
+    fn acquire_opt_tex(
+        &mut self,
+        handle: Option<&Handle<Image>>,
+        role: TexRole,
+    ) -> Result<Option<u32>, ()> {
+        let Some(h) = handle else {
+            return Ok(None);
+        };
+        let id = h.id();
+        if let Some(&slot) = self.tex_by_id.get(&id) {
+            if let Some(entry) = self.tex_slots[slot as usize].as_mut() {
+                entry.ref_count += 1;
+            }
+            return Ok(Some(slot));
+        }
+        let Some(slot) = self.tex_free.pop() else {
+            return Err(());
+        };
+        self.tex_by_id.insert(id, slot);
+        self.tex_slots[slot as usize] = Some(TexSlotEntry {
+            id,
+            _handle: h.clone(),
+            ref_count: 1,
+        });
+        self.pending.get_mut().unwrap().tex_updates.push((slot, Some((id, role))));
+        Ok(Some(slot))
+    }
+
+    fn release_tex(&mut self, slot: u32) {
+        let remove = if let Some(entry) = self.tex_slots.get_mut(slot as usize).and_then(Option::as_mut) {
+            entry.ref_count = entry.ref_count.saturating_sub(1);
+            entry.ref_count == 0
+        } else {
+            false
+        };
+        if remove {
+            if let Some(entry) = self.tex_slots[slot as usize].take() {
+                self.tex_by_id.remove(&entry.id);
+                self.tex_free.push(slot);
+                self.pending.get_mut().unwrap().tex_updates.push((slot, None));
+            }
+        }
+    }
+
+    fn acquire_material(
+        &mut self,
+        handle: &Handle<NifMaterial>,
+        mat: &NifMaterial,
+    ) -> Option<(u32, bool, bool)> {
+        let id = handle.id();
+        if let Some(&slot) = self.mat_by_id.get(&id) {
+            if let Some(entry) = self.mat_slots[slot as usize].as_mut() {
+                entry.ref_count += 1;
+                let alpha = (entry.gpu.flags & MAT_FLAG_ALPHA_MASK) != 0;
+                let dbl = (entry.gpu.flags & MAT_FLAG_DOUBLE_SIDED) != 0;
+                return Some((slot, alpha, dbl));
+            }
+        }
+        let slot = self.mat_free.pop()?;
+        let base_slot = match self.acquire_opt_tex(mat.base.base_color_texture.as_ref(), TexRole::White) {
+            Ok(s) => s,
+            Err(()) => {
+                self.mat_free.push(slot);
+                return None;
+            }
+        };
+        let normal_slot = match self.acquire_opt_tex(mat.base.normal_map_texture.as_ref(), TexRole::Normal) {
+            Ok(s) => s,
+            Err(()) => {
+                if let Some(s) = base_slot { self.release_tex(s); }
+                self.mat_free.push(slot);
+                return None;
+            }
+        };
+        let emissive_slot = match self.acquire_opt_tex(mat.base.emissive_texture.as_ref(), TexRole::Black) {
+            Ok(s) => s,
+            Err(()) => {
+                if let Some(s) = base_slot { self.release_tex(s); }
+                if let Some(s) = normal_slot { self.release_tex(s); }
+                self.mat_free.push(slot);
+                return None;
+            }
+        };
+        let orm_handle = mat
+            .base
+            .metallic_roughness_texture
+            .as_ref()
+            .or(mat.base.occlusion_texture.as_ref());
+        let orm_slot = match self.acquire_opt_tex(orm_handle, TexRole::White) {
+            Ok(s) => s,
+            Err(()) => {
+                if let Some(s) = base_slot { self.release_tex(s); }
+                if let Some(s) = normal_slot { self.release_tex(s); }
+                if let Some(s) = emissive_slot { self.release_tex(s); }
+                self.mat_free.push(slot);
+                return None;
+            }
+        };
+
+        let gpu = pack_gpu_material(mat, base_slot, normal_slot, emissive_slot, orm_slot);
+        let normal_tex_id = mat.base.normal_map_texture.as_ref().map(Handle::id);
+        let alpha = (gpu.flags & MAT_FLAG_ALPHA_MASK) != 0;
+        let dbl = (gpu.flags & MAT_FLAG_DOUBLE_SIDED) != 0;
+        self.mat_by_id.insert(id, slot);
+        self.mat_slots[slot as usize] = Some(MatSlotEntry {
+            id,
+            _handle: handle.clone(),
+            gpu,
+            base_slot,
+            normal_slot,
+            emissive_slot,
+            orm_slot,
+            normal_tex_id,
+            ref_count: 1,
+        });
+        self.pending.get_mut().unwrap().mat_updates.push((slot, gpu, normal_tex_id));
+        Some((slot, alpha, dbl))
+    }
+
+    fn release_material(&mut self, slot: u32) {
+        let remove = if let Some(entry) = self.mat_slots.get_mut(slot as usize).and_then(Option::as_mut) {
+            entry.ref_count = entry.ref_count.saturating_sub(1);
+            entry.ref_count == 0
+        } else {
+            false
+        };
+        if remove {
+            if let Some(entry) = self.mat_slots[slot as usize].take() {
+                self.mat_by_id.remove(&entry.id);
+                if let Some(s) = entry.base_slot { self.release_tex(s); }
+                if let Some(s) = entry.normal_slot { self.release_tex(s); }
+                if let Some(s) = entry.emissive_slot { self.release_tex(s); }
+                if let Some(s) = entry.orm_slot { self.release_tex(s); }
+                self.mat_free.push(slot);
+            }
+        }
+    }
+}
+
+fn pack_gpu_material(
+    mat: &NifMaterial,
+    base_slot: Option<u32>,
+    normal_slot: Option<u32>,
+    emissive_slot: Option<u32>,
+    orm_slot: Option<u32>,
+) -> GpuOuterMaterial {
+    let b = &mat.base;
+    let e = &mat.extension;
+    let mut flags = 0u32;
+    if base_slot.is_some() {
+        flags |= MAT_FLAG_HAS_BASE_TEX;
+    }
+    if normal_slot.is_some() {
+        flags |= MAT_FLAG_HAS_NORMAL_TEX;
+        if b.flip_normal_map_y {
+            flags |= MAT_FLAG_FLIP_NORMAL_Y;
+        }
+        // In FNV NIF materials, `specular_texture` is the same image as `normal_map_texture`
+        // (normal map alpha carries the specular mask).
+        if b.specular_texture.is_some() {
+            flags |= MAT_FLAG_SPEC_IN_NORMAL_ALPHA;
+        }
+    }
+    if emissive_slot.is_some() {
+        flags |= MAT_FLAG_HAS_EMISSIVE_TEX;
+    }
+    if orm_slot.is_some() {
+        flags |= MAT_FLAG_HAS_ORM_TEX;
+    }
+    if b.unlit {
+        flags |= MAT_FLAG_UNLIT;
+    }
+    let alpha_cutoff = match b.alpha_mode {
+        AlphaMode::Mask(c) => {
+            flags |= MAT_FLAG_ALPHA_MASK;
+            c
+        }
+        _ => 0.5,
+    };
+    if b.double_sided || b.cull_mode.is_none() {
+        flags |= MAT_FLAG_DOUBLE_SIDED;
+    }
+    if e.emissive_rule.w > 0.5 {
+        flags |= MAT_FLAG_AUTHORED;
+    }
+    if e.emissive_rule.x > 0.5 {
+        flags |= MAT_FLAG_EMISSIVE_BYPASS;
+    }
+    if e.emissive_rule.z > 0.5 {
+        flags |= MAT_FLAG_UNLIT_VERTEX_DISPLAY;
+    }
+    if e.emissive_rule.y > 0.0 {
+        flags |= MAT_FLAG_EMISSIVE_PLAIN;
+    }
+    if b.fog_enabled {
+        flags |= MAT_FLAG_FOG_ENABLED;
+    }
+
+    let bc = b.base_color.to_linear();
+    let em = b.emissive;
+    GpuOuterMaterial {
+        base_tex_idx: base_slot.unwrap_or(TEX_SLOT_WHITE),
+        normal_tex_idx: normal_slot.unwrap_or(TEX_SLOT_FLAT_NORMAL),
+        emissive_tex_idx: emissive_slot.unwrap_or(TEX_SLOT_BLACK),
+        orm_tex_idx: orm_slot.unwrap_or(TEX_SLOT_WHITE),
+        flags,
+        metal_gain: e.metal_gain,
+        emissive_exposure_weight: b.emissive_exposure_weight,
+        _pad: 0,
+        base_color: [bc.red, bc.green, bc.blue, bc.alpha],
+        emissive: [em.red, em.green, em.blue, em.alpha],
+        pbr_params: [
+            b.perceptual_roughness,
+            b.metallic,
+            b.reflectance,
+            alpha_cutoff,
+        ],
+    }
+}
+
+fn is_two_component_normal_format(fmt: TextureFormat) -> bool {
+    matches!(
+        fmt,
+        TextureFormat::Rg8Unorm
+            | TextureFormat::Rg16Unorm
+            | TextureFormat::Bc5RgUnorm
+            | TextureFormat::EacRg11Unorm
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Main-world sync systems
+// ---------------------------------------------------------------------------
+
+fn sync_outer_world_caps(
+    caps: Res<GpuOffloadCaps>,
+    mut state: ResMut<OuterWorldGpuState>,
+    mut synced: Local<bool>,
+) {
+    if !*synced && caps.detected {
+        *synced = true;
+        state.configure_from_caps(&caps);
+    }
+}
+
+fn sync_modified_outer_materials(
+    mut events: MessageReader<AssetEvent<NifMaterial>>,
+    materials: Res<Assets<NifMaterial>>,
+    mut state: ResMut<OuterWorldGpuState>,
+) {
+    if !state.enabled() {
+        events.clear();
+        return;
+    }
+    for ev in events.read() {
+        if let AssetEvent::Modified { id } = ev {
+            if let Some(mat) = materials.get(*id) {
+                state.refresh_material(*id, mat);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Render-world resources, extraction, and Phase 3 public buffer API
+// ---------------------------------------------------------------------------
+
+/// Extracted marker placed on world 3D cameras that draw outer-world geometry.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct OuterWorldView {
+    /// True for the primary `FlyCam` player camera (eligible for previous-frame Hi-Z).
+    pub is_primary: bool,
+}
+
+#[derive(Resource, Default)]
+struct ExtractedOuterWorldGpu {
+    enabled: bool,
+    instance_high_water: u32,
+    active_instances: usize,
+    active_cells: usize,
+    vert_uploads: Vec<(u32, Vec<GpuOuterVertex>)>,
+    idx_uploads: Vec<(u32, Vec<u32>)>,
+    tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
+    mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
+    inst_updates: Vec<(u32, GpuOuterInstance)>,
+    cell_updates: Vec<(u32, GpuOuterCell)>,
+}
+
+/// Persistent render-world GPU buffers and bindless texture heap for static outer-world
+/// geometry.
+///
+/// Public read-only getters expose the mega-buffer, instance/material/cell SSBOs, and
+/// bindless texture bind group so Phase 3 (GPU-culled static shadow passes) can reuse
+/// them directly without duplicating any geometry or texture data.
+#[derive(Resource)]
+pub struct OuterWorldGpuBuffers {
+    vertex_buffer: Buffer,
+    index_buffer: Buffer,
+    instance_buffer: Buffer,
+    material_buffer: Buffer,
+    cell_buffer: Buffer,
+    indirect_args_buffer: Buffer,
+    bucket_counts_buffer: Buffer,
+    compacted_draws_buffer: Buffer,
+    cull_uniform_primary: Buffer,
+    cull_uniform_secondary: Buffer,
+    dummy_hiz_view: TextureView,
+
+    fallback_white_view: TextureView,
+    fallback_normal_view: TextureView,
+    fallback_black_view: TextureView,
+    texture_sampler: Sampler,
+    bindless_capacity: u32,
+
+    /// Slot table mapping bindless slot -> `(ImageId, TexRole)`.
+    slot_images: Vec<Option<(AssetId<Image>, TexRole)>>,
+    /// Slots whose `GpuImage` was not ready yet in `RenderAssets<GpuImage>`.
+    pending_tex_slots: Vec<u32>,
+    /// Materials waiting for their normal map's `GpuImage` to check `TWO_COMPONENT_NORMAL_MAP`.
+    pending_normal_mats: Vec<(u32, GpuOuterMaterial, AssetId<Image>)>,
+
+    draw_bind_group_layout: BindGroupLayoutDescriptor,
+    draw_bind_group: Option<BindGroup>,
+    draw_bg_dirty: bool,
+    instance_high_water: u32,
+    active_instances: usize,
+}
+
+/// Public read-only GPU buffer API shared with Phase 3 (static GPU shadow passes).
+#[allow(dead_code)]
+impl OuterWorldGpuBuffers {
+    /// Persistent 32-byte packed vertex mega-buffer (`VERTEX | COPY_DST`).
+    #[inline]
+    pub fn vertex_buffer(&self) -> &Buffer {
+        &self.vertex_buffer
+    }
+
+    /// Persistent `u32` index mega-buffer (`INDEX | COPY_DST`).
+    #[inline]
+    pub fn index_buffer(&self) -> &Buffer {
+        &self.index_buffer
+    }
+
+    /// Persistent `GpuOuterInstance` SSBO (`STORAGE | COPY_DST`).
+    #[inline]
+    pub fn instance_buffer(&self) -> &Buffer {
+        &self.instance_buffer
+    }
+
+    /// Persistent `GpuOuterMaterial` SSBO (`STORAGE | COPY_DST`).
+    #[inline]
+    pub fn material_buffer(&self) -> &Buffer {
+        &self.material_buffer
+    }
+
+    /// Persistent `GpuOuterCell` SSBO (`STORAGE | COPY_DST`).
+    #[inline]
+    pub fn cell_buffer(&self) -> &Buffer {
+        &self.cell_buffer
+    }
+
+    /// Current `@group(2)` bind group (instances, materials, compacted_draws, sampler, bindless textures).
+    #[inline]
+    pub fn draw_bind_group(&self) -> Option<&BindGroup> {
+        self.draw_bind_group.as_ref()
+    }
+
+    /// `@group(2)` bind group layout descriptor shared by prepass, main pass, and Phase 3 shadows.
+    #[inline]
+    pub fn draw_bind_group_layout(&self) -> &BindGroupLayoutDescriptor {
+        &self.draw_bind_group_layout
+    }
+
+    /// Anisotropic repeat filtering sampler matching `NifMaterial`.
+    #[inline]
+    pub fn texture_sampler(&self) -> &Sampler {
+        &self.texture_sampler
+    }
+
+    /// Runtime bindless texture array capacity (elements in `outer_textures`).
+    #[inline]
+    pub fn bindless_texture_capacity(&self) -> u32 {
+        self.bindless_capacity
+    }
+
+    /// Current exclusive upper bound of live instance slots (`0..instance_high_water`).
+    #[inline]
+    pub fn instance_high_water(&self) -> u32 {
+        self.instance_high_water
+    }
+
+    /// True once buffers and `@group(2)` bindless bind group are ready and at least one instance is live.
+    #[inline]
+    pub fn is_ready(&self) -> bool {
+        self.draw_bind_group.is_some() && self.instance_high_water > 0 && self.active_instances > 0
+    }
+
+    /// Hardware vertex buffer layout matching `GpuOuterVertex` (32 bytes/vert).
+    pub fn vertex_buffer_layout() -> VertexBufferLayout {
+        VertexBufferLayout {
+            array_stride: std::mem::size_of::<GpuOuterVertex>() as u64,
+            step_mode: VertexStepMode::Vertex,
+            attributes: vec![
+                VertexAttribute {
+                    format: VertexFormat::Float32x3,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Uint32,
+                    offset: 12,
+                    shader_location: 1,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Uint32,
+                    offset: 16,
+                    shader_location: 2,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Uint32,
+                    offset: 20,
+                    shader_location: 3,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Uint32,
+                    offset: 24,
+                    shader_location: 4,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Uint32,
+                    offset: 28,
+                    shader_location: 5,
+                },
+            ],
+        }
+    }
+}
+
+fn create_solid_1x1_view(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    label: &str,
+    format: TextureFormat,
+    rgba: [u8; 4],
+) -> TextureView {
+    let tex = device.create_texture(&TextureDescriptor {
+        label: Some(label),
+        size: Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        tex.as_image_copy(),
+        &rgba,
+        bevy::render::render_resource::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    tex.create_view(&TextureViewDescriptor::default())
+}
+
+// ---------------------------------------------------------------------------
+// Pipelines: Compute Cull + Prepass + Main Opaque/AlphaMask
+// ---------------------------------------------------------------------------
+
+#[derive(Resource)]
+struct OuterWorldCullPipeline {
+    layout_ro: BindGroupLayoutDescriptor,
+    layout_rw: BindGroupLayoutDescriptor,
+    pipeline: CachedComputePipelineId,
+}
+
+#[derive(Resource)]
+struct OuterWorldMainPipeline {
+    mesh_pipeline: MeshPipeline,
+    draw_layout: BindGroupLayoutDescriptor,
+}
+
+#[derive(Resource)]
+struct OuterWorldPrepassPipeline {
+    prepass_pipeline: PrepassPipeline,
+    draw_layout: BindGroupLayoutDescriptor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct OuterMainPipelineKey {
+    view_key: MeshPipelineKey,
+    bucket: u8,
+    invert_culling: bool,
+    physical_pbr: bool,
+    hdr_output: bool,
+    reflect_enabled: bool,
+    target_format: TextureFormat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct OuterPrepassPipelineKey {
+    msaa_samples: u32,
+    normal_prepass: bool,
+    motion_vector_prepass: bool,
+    bucket: u8,
+    invert_culling: bool,
+}
+
+impl SpecializedRenderPipeline for OuterWorldMainPipeline {
+    type Key = OuterMainPipelineKey;
+
+    fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
+        let vk = key.view_key;
+        let is_alpha_or_dither = key.bucket >= 2;
+        let is_two_sided = (key.bucket & 1) != 0;
+
+        let mut shader_defs: Vec<ShaderDefVal> = Vec::new();
+        if is_alpha_or_dither {
+            shader_defs.push("OUTER_ALPHA_OR_DITHER".into());
+            shader_defs.push("MAY_DISCARD".into());
+        }
+        if key.physical_pbr {
+            shader_defs.push("NVF_PHYSICAL_PBR".into());
+            shader_defs.push("NVF_PBR_METAL".into());
+        }
+        if key.reflect_enabled {
+            shader_defs.push("NVF_PBR_REFLECT".into());
+            if !key.physical_pbr {
+                shader_defs.push("NVF_PBR_METAL".into());
+            }
+        }
+        if key.hdr_output {
+            shader_defs.push("NVF_HDR".into());
+        }
+
+        let view_layout = self.mesh_pipeline.get_view_layout(vk.into());
+        // Derive `bevy_pbr` compile-time feature defs directly from the view bind-group layout
+        // entries so our shader matches `@group(0)` / `@group(1)` byte-for-byte regardless of
+        // crate feature boundaries.
+        let has_binding = |b: u32| view_layout.main_layout.entries.iter().any(|e| e.binding == b);
+        if has_binding(34) {
+            shader_defs.push("BLUE_NOISE_TEXTURE".into());
+        }
+        if has_binding(37) {
+            shader_defs.push("DFG_LUT".into());
+        }
+        if has_binding(35) {
+            shader_defs.push("AREA_LIGHT_LUTS".into());
+        }
+        if has_binding(4) {
+            shader_defs.push("PCSS_SAMPLERS_AVAILABLE".into());
+        }
+
+        if vk.msaa_samples() > 1 {
+            shader_defs.push("MULTISAMPLED".into());
+        }
+        if vk.contains(MeshPipelineKey::CONTACT_SHADOWS) {
+            shader_defs.push("CONTACT_SHADOWS".into());
+        }
+        if vk.contains(MeshPipelineKey::OIT_ENABLED) {
+            shader_defs.push("OIT_ENABLED".into());
+        }
+        if vk.contains(MeshPipelineKey::NORMAL_PREPASS) {
+            shader_defs.push("NORMAL_PREPASS".into());
+            if vk.msaa_samples() == 1 {
+                shader_defs.push("LOAD_PREPASS_NORMALS".into());
+            }
+        }
+        if vk.contains(MeshPipelineKey::DEPTH_PREPASS) {
+            shader_defs.push("DEPTH_PREPASS".into());
+        }
+        if vk.contains(MeshPipelineKey::SCREEN_SPACE_AMBIENT_OCCLUSION) {
+            shader_defs.push("SCREEN_SPACE_AMBIENT_OCCLUSION".into());
+        }
+        if vk.contains(MeshPipelineKey::MOTION_VECTOR_PREPASS) {
+            shader_defs.push("MOTION_VECTOR_PREPASS".into());
+        }
+        if vk.contains(MeshPipelineKey::DEFERRED_PREPASS) {
+            shader_defs.push("DEFERRED_PREPASS".into());
+        }
+
+        let proj = vk.intersection(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS);
+        if proj == MeshPipelineKey::VIEW_PROJECTION_NONSTANDARD {
+            shader_defs.push("VIEW_PROJECTION_NONSTANDARD".into());
+        } else if proj == MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE {
+            shader_defs.push("VIEW_PROJECTION_PERSPECTIVE".into());
+        } else if proj == MeshPipelineKey::VIEW_PROJECTION_ORTHOGRAPHIC {
+            shader_defs.push("VIEW_PROJECTION_ORTHOGRAPHIC".into());
+        }
+
+        if vk.contains(MeshPipelineKey::TONEMAP_IN_SHADER) {
+            shader_defs.push("TONEMAP_IN_SHADER".into());
+            shader_defs.push(ShaderDefVal::UInt(
+                "TONEMAPPING_LUT_TEXTURE_BINDING_INDEX".into(),
+                TONEMAPPING_LUT_TEXTURE_BINDING_INDEX,
+            ));
+            shader_defs.push(ShaderDefVal::UInt(
+                "TONEMAPPING_LUT_SAMPLER_BINDING_INDEX".into(),
+                TONEMAPPING_LUT_SAMPLER_BINDING_INDEX,
+            ));
+            let method = vk.intersection(MeshPipelineKey::TONEMAP_METHOD_RESERVED_BITS);
+            if method == MeshPipelineKey::TONEMAP_METHOD_LINEAR {
+                shader_defs.push("TONEMAP_METHOD_LINEAR".into());
+            } else if method == MeshPipelineKey::TONEMAP_METHOD_REINHARD {
+                shader_defs.push("TONEMAP_METHOD_REINHARD".into());
+            } else if method == MeshPipelineKey::TONEMAP_METHOD_REINHARD_LUMINANCE {
+                shader_defs.push("TONEMAP_METHOD_REINHARD_LUMINANCE".into());
+            } else if method == MeshPipelineKey::TONEMAP_METHOD_ACES_FITTED {
+                shader_defs.push("TONEMAP_METHOD_ACES_FITTED".into());
+            } else if method == MeshPipelineKey::TONEMAP_METHOD_AGX {
+                shader_defs.push("TONEMAP_METHOD_AGX".into());
+            } else if method == MeshPipelineKey::TONEMAP_METHOD_SOMEWHAT_BORING_DISPLAY_TRANSFORM {
+                shader_defs.push("TONEMAP_METHOD_SOMEWHAT_BORING_DISPLAY_TRANSFORM".into());
+            } else if method == MeshPipelineKey::TONEMAP_METHOD_BLENDER_FILMIC {
+                shader_defs.push("TONEMAP_METHOD_BLENDER_FILMIC".into());
+            } else if method == MeshPipelineKey::TONEMAP_METHOD_TONY_MC_MAPFACE {
+                shader_defs.push("TONEMAP_METHOD_TONY_MC_MAPFACE".into());
+            } else if method == MeshPipelineKey::TONEMAP_METHOD_PBR_NEUTRAL {
+                shader_defs.push("TONEMAP_METHOD_PBR_NEUTRAL".into());
+            }
+            if vk.contains(MeshPipelineKey::DEBAND_DITHER) {
+                shader_defs.push("DEBAND_DITHER".into());
+            }
+        }
+
+        if vk.contains(MeshPipelineKey::ENVIRONMENT_MAP) {
+            shader_defs.push("ENVIRONMENT_MAP".into());
+        }
+        if vk.contains(MeshPipelineKey::IRRADIANCE_VOLUME) && IRRADIANCE_VOLUMES_ARE_USABLE {
+            shader_defs.push("IRRADIANCE_VOLUME".into());
+        }
+        if vk.contains(MeshPipelineKey::TEMPORAL_JITTER) {
+            shader_defs.push("TEMPORAL_JITTER".into());
+        }
+        let shadow_filter = vk.intersection(MeshPipelineKey::SHADOW_FILTER_METHOD_RESERVED_BITS);
+        if shadow_filter == MeshPipelineKey::SHADOW_FILTER_METHOD_HARDWARE_2X2 {
+            shader_defs.push("SHADOW_FILTER_METHOD_HARDWARE_2X2".into());
+        } else if shadow_filter == MeshPipelineKey::SHADOW_FILTER_METHOD_GAUSSIAN {
+            shader_defs.push("SHADOW_FILTER_METHOD_GAUSSIAN".into());
+        } else if shadow_filter == MeshPipelineKey::SHADOW_FILTER_METHOD_TEMPORAL {
+            shader_defs.push("SHADOW_FILTER_METHOD_TEMPORAL".into());
+        }
+        if vk.contains(MeshPipelineKey::VIEW_TRANSMISSION_TEXTURE) {
+            shader_defs.push("VIEW_TRANSMISSION_TEXTURE".into());
+        }
+        let blur_quality =
+            vk.intersection(MeshPipelineKey::SCREEN_SPACE_SPECULAR_TRANSMISSION_RESERVED_BITS);
+        shader_defs.push(ShaderDefVal::Int(
+            "SCREEN_SPACE_SPECULAR_TRANSMISSION_BLUR_TAPS".into(),
+            match blur_quality {
+                MeshPipelineKey::SCREEN_SPACE_SPECULAR_TRANSMISSION_LOW => 4,
+                MeshPipelineKey::SCREEN_SPACE_SPECULAR_TRANSMISSION_MEDIUM => 8,
+                MeshPipelineKey::SCREEN_SPACE_SPECULAR_TRANSMISSION_HIGH => 16,
+                _ => 32,
+            },
+        ));
+        if vk.contains(MeshPipelineKey::DISTANCE_FOG) {
+            shader_defs.push("DISTANCE_FOG".into());
+        }
+        if vk.contains(MeshPipelineKey::ATMOSPHERE) {
+            shader_defs.push("ATMOSPHERE".into());
+        }
+        if vk.contains(MeshPipelineKey::NVF_SUN_VISIBILITY) {
+            shader_defs.push("NVF_SUN_VISIBILITY".into());
+            if vk.contains(MeshPipelineKey::NVF_CLOUD_VISIBILITY) {
+                shader_defs.push("NVF_CLOUD_VISIBILITY".into());
+            }
+            if vk.contains(MeshPipelineKey::NVF_TERRAIN_VISIBILITY) {
+                shader_defs.push("NVF_TERRAIN_VISIBILITY".into());
+            }
+            if vk.contains(MeshPipelineKey::NVF_CLOUD_VOLUME_VISIBILITY) {
+                shader_defs.push("NVF_CLOUD_VOLUME".into());
+            }
+        }
+        if vk.contains(MeshPipelineKey::NVF_AMBIENT_OCCLUSION) {
+            shader_defs.push("NVF_AMBIENT_OCCLUSION".into());
+        }
+        if vk.contains(MeshPipelineKey::NVF_SKIN_ALBEDO) {
+            shader_defs.push("NVF_SKIN_ALBEDO".into());
+        }
+        if vk.contains(MeshPipelineKey::NVF_AERIAL_LUT) {
+            shader_defs.push("NVF_AERIAL_LUT".into());
+        }
+        if vk.contains(MeshPipelineKey::NVF_BEND_SHADOWS) {
+            shader_defs.push("NVF_BEND_SHADOWS".into());
+        }
+        if vk.contains(MeshPipelineKey::NVF_GI_RADIANCE) {
+            shader_defs.push("NVF_GI_RADIANCE".into());
+        }
+        if self.mesh_pipeline.binding_arrays_are_usable {
+            shader_defs.push("MULTIPLE_LIGHT_PROBES_IN_ARRAY".into());
+            shader_defs.push("MULTIPLE_LIGHTMAPS_IN_ARRAY".into());
+        }
+        if IRRADIANCE_VOLUMES_ARE_USABLE {
+            shader_defs.push("IRRADIANCE_VOLUMES_ARE_USABLE".into());
+        }
+        if self.mesh_pipeline.clustered_decals_are_usable {
+            shader_defs.push("CLUSTERED_DECALS_ARE_USABLE".into());
+        }
+
+        let has_depth_prepass = vk.contains(MeshPipelineKey::DEPTH_PREPASS);
+        let (depth_write_enabled, depth_compare) = if has_depth_prepass {
+            (false, CompareFunction::Equal)
+        } else {
+            (true, CompareFunction::GreaterEqual)
+        };
+        let cull_mode = if is_two_sided {
+            None
+        } else if key.invert_culling {
+            Some(Face::Front)
+        } else {
+            Some(Face::Back)
+        };
+
+        RenderPipelineDescriptor {
+            label: Some(format!("nvf_outer_world_main_b{}", key.bucket).into()),
+            layout: vec![
+                view_layout.main_layout.clone(),
+                view_layout.binding_array_layout.clone(),
+                self.draw_layout.clone(),
+            ],
+            vertex: VertexState {
+                shader: OUTER_WORLD_DRAW_SHADER,
+                shader_defs: shader_defs.clone(),
+                entry_point: Some("vertex".into()),
+                buffers: vec![OuterWorldGpuBuffers::vertex_buffer_layout()],
+                constants: default(),
+            },
+            fragment: Some(FragmentState {
+                shader: OUTER_WORLD_DRAW_SHADER,
+                shader_defs,
+                entry_point: Some("fragment".into()),
+                targets: vec![Some(ColorTargetState {
+                    format: key.target_format,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                constants: default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode,
+                unclipped_depth: false,
+                ..default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: CORE_3D_DEPTH_FORMAT,
+                depth_write_enabled: Some(depth_write_enabled),
+                depth_compare: Some(depth_compare),
+                stencil: StencilState {
+                    front: StencilFaceState::IGNORE,
+                    back: StencilFaceState::IGNORE,
+                    read_mask: 0,
+                    write_mask: 0,
+                },
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState {
+                count: vk.msaa_samples(),
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            ..default()
+        }
+    }
+}
+
+impl SpecializedRenderPipeline for OuterWorldPrepassPipeline {
+    type Key = OuterPrepassPipelineKey;
+
+    fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
+        let is_alpha_or_dither = key.bucket >= 2;
+        let is_two_sided = (key.bucket & 1) != 0;
+
+        let mut shader_defs: Vec<ShaderDefVal> = vec!["PREPASS_PIPELINE".into()];
+        if key.normal_prepass {
+            shader_defs.push("NORMAL_PREPASS".into());
+        }
+        if key.motion_vector_prepass {
+            shader_defs.push("MOTION_VECTOR_PREPASS".into());
+        }
+        if is_alpha_or_dither {
+            shader_defs.push("OUTER_ALPHA_OR_DITHER".into());
+        }
+
+        let view_layout = if key.motion_vector_prepass {
+            self.prepass_pipeline.view_layout_motion_vectors.clone()
+        } else {
+            self.prepass_pipeline.view_layout_no_motion_vectors.clone()
+        };
+
+        let mut targets: Vec<Option<ColorTargetState>> = Vec::new();
+        if key.normal_prepass || key.motion_vector_prepass {
+            targets.push(key.normal_prepass.then_some(ColorTargetState {
+                format: NORMAL_PREPASS_FORMAT,
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            }));
+            targets.push(key.motion_vector_prepass.then_some(ColorTargetState {
+                format: MOTION_VECTOR_PREPASS_FORMAT,
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            }));
+            // Pad slots 2 & 3 with `None` to match `prepass/node.rs`'s 4-attachment descriptor.
+            targets.push(None);
+            targets.push(None);
+        }
+
+        let needs_fragment = key.normal_prepass || key.motion_vector_prepass || is_alpha_or_dither;
+        let fragment = needs_fragment.then(|| FragmentState {
+            shader: OUTER_WORLD_DRAW_SHADER,
+            shader_defs: shader_defs.clone(),
+            entry_point: Some("fragment".into()),
+            targets,
+            constants: default(),
+        });
+
+        let cull_mode = if is_two_sided {
+            None
+        } else if key.invert_culling {
+            Some(Face::Front)
+        } else {
+            Some(Face::Back)
+        };
+
+        RenderPipelineDescriptor {
+            label: Some(format!("nvf_outer_world_prepass_b{}", key.bucket).into()),
+            layout: vec![
+                view_layout,
+                self.prepass_pipeline.empty_layout.clone(),
+                self.draw_layout.clone(),
+            ],
+            vertex: VertexState {
+                shader: OUTER_WORLD_DRAW_SHADER,
+                shader_defs,
+                entry_point: Some("vertex".into()),
+                buffers: vec![OuterWorldGpuBuffers::vertex_buffer_layout()],
+                constants: default(),
+            },
+            fragment,
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode,
+                unclipped_depth: false,
+                ..default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: CORE_3D_DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::GreaterEqual),
+                stencil: StencilState {
+                    front: StencilFaceState::IGNORE,
+                    back: StencilFaceState::IGNORE,
+                    read_mask: 0,
+                    write_mask: 0,
+                },
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState {
+                count: key.msaa_samples,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            ..default()
+        }
+    }
+}
+
+/// Cached specialized pipeline IDs attached per `OuterWorldView` in `RenderSystems::Prepare`.
+#[derive(Component)]
+struct OuterWorldViewPipelines {
+    main_buckets: [CachedRenderPipelineId; OUTER_BUCKET_COUNT],
+    prepass_buckets: Option<[CachedRenderPipelineId; OUTER_BUCKET_COUNT]>,
+}
+
+// ---------------------------------------------------------------------------
+// Render-world initialization, extraction, preparation, and draw systems
+// ---------------------------------------------------------------------------
+
+fn init_outer_world_gpu(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    pipeline_cache: Res<PipelineCache>,
+    mesh_pipeline: Res<MeshPipeline>,
+    prepass_pipeline: Res<PrepassPipeline>,
+) {
+    let env = GpuOffloadEnv::from_process_env();
+    let caps = GpuOffloadCaps::from_device_info(device.features(), &device.limits(), env);
+    if !caps.outer_world_gpu_enabled {
+        info!("outer_world_gpu: disabled (outer_world_gpu_enabled=false); using CPU static_batch fallback");
+        return;
+    }
+
+    let bindless_capacity = OuterWorldGpuState::compute_bindless_capacity(&caps);
+
+    let vertex_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_vertices"),
+        size: MAX_MEGA_VERTS as u64 * std::mem::size_of::<GpuOuterVertex>() as u64,
+        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let index_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_indices"),
+        size: MAX_MEGA_INDICES as u64 * 4,
+        usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let instance_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_instances"),
+        size: MAX_OUTER_INSTANCES as u64 * std::mem::size_of::<GpuOuterInstance>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let material_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_materials"),
+        size: MAX_OUTER_MATERIALS as u64 * std::mem::size_of::<GpuOuterMaterial>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let cell_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_cells"),
+        size: MAX_OUTER_CELLS as u64 * std::mem::size_of::<GpuOuterCell>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let total_draws = OUTER_BUCKET_COUNT as u64 * MAX_DRAWS_PER_BUCKET as u64;
+    let indirect_args_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_indirect_args"),
+        size: total_draws * std::mem::size_of::<DrawIndexedIndirectArgs>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bucket_counts_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_bucket_counts"),
+        size: (OUTER_BUCKET_COUNT * 4) as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let compacted_draws_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_compacted_draws"),
+        size: total_draws * std::mem::size_of::<GpuCompactedDraw>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let cull_uniform_primary = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_cull_uniform_primary"),
+        size: std::mem::size_of::<OuterCullUniforms>() as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let cull_uniform_secondary = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_cull_uniform_secondary"),
+        size: std::mem::size_of::<OuterCullUniforms>() as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+
+    let dummy_hiz = device.create_texture(&TextureDescriptor {
+        label: Some("nvf_outer_world_dummy_hiz"),
+        size: Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::R32Float,
+        usage: TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let dummy_hiz_view = dummy_hiz.create_view(&TextureViewDescriptor::default());
+
+    let fallback_white_view = create_solid_1x1_view(
+        &device,
+        &queue,
+        "nvf_outer_world_fallback_white",
+        TextureFormat::Rgba8UnormSrgb,
+        [255, 255, 255, 255],
+    );
+    let fallback_normal_view = create_solid_1x1_view(
+        &device,
+        &queue,
+        "nvf_outer_world_fallback_normal",
+        TextureFormat::Rgba8Unorm,
+        [128, 128, 255, 255],
+    );
+    let fallback_black_view = create_solid_1x1_view(
+        &device,
+        &queue,
+        "nvf_outer_world_fallback_black",
+        TextureFormat::Rgba8UnormSrgb,
+        [0, 0, 0, 255],
+    );
+
+    let texture_sampler = device.create_sampler(&SamplerDescriptor {
+        label: Some("nvf_outer_world_sampler"),
+        address_mode_u: AddressMode::Repeat,
+        address_mode_v: AddressMode::Repeat,
+        address_mode_w: AddressMode::Repeat,
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
+
+    // Compute cull bind group layouts.
+    let cull_layout_ro = BindGroupLayoutDescriptor::new(
+        "nvf_outer_world_cull_ro",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                uniform_buffer_sized(
+                    false,
+                    std::num::NonZeroU64::new(std::mem::size_of::<OuterCullUniforms>() as u64),
+                ),
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+            ),
+        ),
+    );
+    let cull_layout_rw = BindGroupLayoutDescriptor::new(
+        "nvf_outer_world_cull_rw",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
+            ),
+        ),
+    );
+    let cull_pipe = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("nvf_outer_world_cull_pipeline".into()),
+        layout: vec![cull_layout_ro.clone(), cull_layout_rw.clone()],
+        shader: OUTER_WORLD_CULL_SHADER,
+        entry_point: Some("cs_cull".into()),
+        ..default()
+    });
+
+    // Draw `@group(2)` layout shared by prepass, main pass, and Phase 3 static shadows.
+    let draw_bind_group_layout = BindGroupLayoutDescriptor::new(
+        "nvf_outer_world_draw_group2",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::VERTEX_FRAGMENT,
+            (
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
+                sampler(SamplerBindingType::Filtering),
+                texture_2d(TextureSampleType::Float { filterable: true })
+                    .count(NonZeroU32::new(bindless_capacity).expect("bindless capacity > 0")),
+            ),
+        ),
+    );
+
+    info!(
+        "outer_world_gpu: initialized (mega_verts={}M, mega_indices={}M, instances={}, materials={}, cells={}, bindless_tex={})",
+        MAX_MEGA_VERTS / 1_000_000,
+        MAX_MEGA_INDICES / 1_000_000,
+        MAX_OUTER_INSTANCES,
+        MAX_OUTER_MATERIALS,
+        MAX_OUTER_CELLS,
+        bindless_capacity,
+    );
+
+    commands.insert_resource(OuterWorldCullPipeline {
+        layout_ro: cull_layout_ro,
+        layout_rw: cull_layout_rw,
+        pipeline: cull_pipe,
+    });
+    commands.insert_resource(OuterWorldMainPipeline {
+        mesh_pipeline: mesh_pipeline.clone(),
+        draw_layout: draw_bind_group_layout.clone(),
+    });
+    commands.insert_resource(OuterWorldPrepassPipeline {
+        prepass_pipeline: prepass_pipeline.clone(),
+        draw_layout: draw_bind_group_layout.clone(),
+    });
+    commands.insert_resource(OuterWorldGpuBuffers {
+        vertex_buffer,
+        index_buffer,
+        instance_buffer,
+        material_buffer,
+        cell_buffer,
+        indirect_args_buffer,
+        bucket_counts_buffer,
+        compacted_draws_buffer,
+        cull_uniform_primary,
+        cull_uniform_secondary,
+        dummy_hiz_view,
+        fallback_white_view,
+        fallback_normal_view,
+        fallback_black_view,
+        texture_sampler,
+        bindless_capacity,
+        slot_images: vec![None; bindless_capacity as usize],
+        pending_tex_slots: Vec::new(),
+        pending_normal_mats: Vec::new(),
+        draw_bind_group_layout,
+        draw_bind_group: None,
+        draw_bg_dirty: true,
+        instance_high_water: 0,
+        active_instances: 0,
+    });
+}
+
+#[allow(clippy::type_complexity)]
+fn extract_outer_world_gpu(
+    mut commands: Commands,
+    mut extracted: ResMut<ExtractedOuterWorldGpu>,
+    main_state: Extract<Option<Res<OuterWorldGpuState>>>,
+    primary_cam: Extract<Query<bevy::render::sync_world::RenderEntity, crate::fly::WorldCamera>>,
+    refl_cam: Extract<
+        Query<bevy::render::sync_world::RenderEntity, With<crate::reflection::ReflectionCamera>>,
+    >,
+) {
+    for e in &primary_cam {
+        commands.entity(e).insert(OuterWorldView { is_primary: true });
+    }
+    for e in &refl_cam {
+        commands.entity(e).insert(OuterWorldView { is_primary: false });
+    }
+
+    let Some(state) = main_state.as_deref() else {
+        extracted.enabled = false;
+        return;
+    };
+    extracted.enabled = state.enabled;
+    extracted.instance_high_water = state.inst_high_water;
+    extracted.active_instances = state.active_instances;
+    extracted.active_cells = state.active_cells;
+    if !state.enabled {
+        return;
+    }
+
+    if let Ok(mut pending) = state.pending.lock() {
+        extracted.vert_uploads.append(&mut pending.vert_uploads);
+        extracted.idx_uploads.append(&mut pending.idx_uploads);
+        extracted.tex_updates.append(&mut pending.tex_updates);
+        extracted.mat_updates.append(&mut pending.mat_updates);
+        extracted.inst_updates.append(&mut pending.inst_updates);
+        extracted.cell_updates.append(&mut pending.cell_updates);
+    }
+}
+
+fn prepare_outer_world_gpu(
+    mut extracted: ResMut<ExtractedOuterWorldGpu>,
+    bufs: Option<ResMut<OuterWorldGpuBuffers>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    pipeline_cache: Res<PipelineCache>,
+    gpu_images: Res<RenderAssets<GpuImage>>,
+) {
+    let Some(mut bufs) = bufs else {
+        return;
+    };
+    if !extracted.enabled {
+        bufs.instance_high_water = 0;
+        bufs.active_instances = 0;
+        return;
+    }
+
+    bufs.instance_high_water = extracted.instance_high_water;
+    bufs.active_instances = extracted.active_instances;
+
+    // 1. Upload new deduplicated vertex & index ranges into persistent mega-buffers.
+    for (offset, verts) in extracted.vert_uploads.drain(..) {
+        if !verts.is_empty() {
+            let byte_offset = offset as u64 * std::mem::size_of::<GpuOuterVertex>() as u64;
+            queue.write_buffer(&bufs.vertex_buffer, byte_offset, pod_slice_bytes(&verts));
+        }
+    }
+    for (offset, indices) in extracted.idx_uploads.drain(..) {
+        if !indices.is_empty() {
+            let byte_offset = offset as u64 * 4;
+            queue.write_buffer(&bufs.index_buffer, byte_offset, pod_slice_bytes(&indices));
+        }
+    }
+
+    // 2. Apply incremental instance & cell SSBO updates.
+    for (slot, inst) in extracted.inst_updates.drain(..) {
+        let byte_offset = slot as u64 * std::mem::size_of::<GpuOuterInstance>() as u64;
+        queue.write_buffer(&bufs.instance_buffer, byte_offset, pod_bytes(&inst));
+    }
+    for (slot, cell) in extracted.cell_updates.drain(..) {
+        let byte_offset = slot as u64 * std::mem::size_of::<GpuOuterCell>() as u64;
+        queue.write_buffer(&bufs.cell_buffer, byte_offset, pod_bytes(&cell));
+    }
+
+    // 3. Apply material SSBO updates (resolving 2-component BC5 normal maps from `GpuImage`).
+    for (slot, mut mat, normal_id) in extracted.mat_updates.drain(..) {
+        if let Some(nid) = normal_id {
+            if let Some(gpu_img) = gpu_images.get(nid) {
+                if is_two_component_normal_format(gpu_img.texture_descriptor.format) {
+                    mat.flags |= MAT_FLAG_NORMAL_2CH;
+                }
+            } else {
+                bufs.pending_normal_mats.push((slot, mat, nid));
+            }
+        }
+        let byte_offset = slot as u64 * std::mem::size_of::<GpuOuterMaterial>() as u64;
+        queue.write_buffer(&bufs.material_buffer, byte_offset, pod_bytes(&mat));
+    }
+    if !bufs.pending_normal_mats.is_empty() {
+        let pending = std::mem::take(&mut bufs.pending_normal_mats);
+        let mut still_pending = Vec::new();
+        for (slot, mut mat, nid) in pending {
+            if let Some(gpu_img) = gpu_images.get(nid) {
+                if is_two_component_normal_format(gpu_img.texture_descriptor.format) {
+                    mat.flags |= MAT_FLAG_NORMAL_2CH;
+                    let byte_offset =
+                        slot as u64 * std::mem::size_of::<GpuOuterMaterial>() as u64;
+                    queue.write_buffer(&bufs.material_buffer, byte_offset, pod_bytes(&mat));
+                }
+            } else {
+                still_pending.push((slot, mat, nid));
+            }
+        }
+        bufs.pending_normal_mats = still_pending;
+    }
+
+    // 4. Update bindless texture slot table & check previously-pending texture streams.
+    for (slot, entry) in extracted.tex_updates.drain(..) {
+        let idx = slot as usize;
+        if idx < bufs.slot_images.len() {
+            bufs.slot_images[idx] = entry;
+            bufs.draw_bg_dirty = true;
+            if let Some((img_id, _)) = entry {
+                if gpu_images.get(img_id).is_none() && !bufs.pending_tex_slots.contains(&slot) {
+                    bufs.pending_tex_slots.push(slot);
+                }
+            }
+        }
+    }
+    if !bufs.pending_tex_slots.is_empty() {
+        let pending = std::mem::take(&mut bufs.pending_tex_slots);
+        let mut still = Vec::new();
+        for slot in pending {
+            if let Some((img_id, _)) = bufs.slot_images.get(slot as usize).copied().flatten() {
+                if gpu_images.get(img_id).is_some() {
+                    bufs.draw_bg_dirty = true;
+                } else {
+                    still.push(slot);
+                }
+            }
+        }
+        bufs.pending_tex_slots = still;
+    }
+
+    // 5. Rebuild `@group(2)` bindless bind group only when a texture slot changed or streamed in.
+    if bufs.draw_bg_dirty || bufs.draw_bind_group.is_none() {
+        let cap = bufs.bindless_capacity as usize;
+        let mut views: Vec<&wgpu::TextureView> = Vec::with_capacity(cap);
+        for slot in 0..cap {
+            let view: &wgpu::TextureView = match slot as u32 {
+                TEX_SLOT_WHITE => &bufs.fallback_white_view,
+                TEX_SLOT_FLAT_NORMAL => &bufs.fallback_normal_view,
+                TEX_SLOT_BLACK => &bufs.fallback_black_view,
+                _ => match bufs.slot_images[slot] {
+                    Some((img_id, role)) => match gpu_images.get(img_id) {
+                        Some(gpu_img) => &gpu_img.texture_view,
+                        None => match role {
+                            TexRole::White => &bufs.fallback_white_view,
+                            TexRole::Normal => &bufs.fallback_normal_view,
+                            TexRole::Black => &bufs.fallback_black_view,
+                        },
+                    },
+                    None => &bufs.fallback_white_view,
+                },
+            };
+            views.push(view);
+        }
+        let layout = pipeline_cache.get_bind_group_layout(&bufs.draw_bind_group_layout);
+        let bg = device.create_bind_group(
+            "nvf_outer_world_draw_bg",
+            &layout,
+            &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: bufs.instance_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: bufs.material_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: bufs.compacted_draws_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::Sampler(&bufs.texture_sampler),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureViewArray(&views),
+                },
+            ],
+        );
+        bufs.draw_bind_group = Some(bg);
+        bufs.draw_bg_dirty = false;
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn prepare_outer_world_pipelines(
+    mut commands: Commands,
+    views: Query<
+        (
+            Entity,
+            &ExtractedView,
+            &ViewTarget,
+            &Msaa,
+            Option<&ViewPrepassTextures>,
+            Has<NormalPrepass>,
+            Has<MotionVectorPrepass>,
+        ),
+        With<OuterWorldView>,
+    >,
+    view_key_cache: Res<ViewKeyCache>,
+    main_pipeline: Option<Res<OuterWorldMainPipeline>>,
+    prepass_pipeline: Option<Res<OuterWorldPrepassPipeline>>,
+    mut main_specializer: ResMut<SpecializedRenderPipelines<OuterWorldMainPipeline>>,
+    mut prepass_specializer: ResMut<SpecializedRenderPipelines<OuterWorldPrepassPipeline>>,
+    pipeline_cache: Res<PipelineCache>,
+) {
+    let (Some(main_pipeline), Some(prepass_pipeline)) = (main_pipeline, prepass_pipeline) else {
+        return;
+    };
+    let physical_pbr = nvf_assets::authored::physical_pbr();
+    let reflect_enabled = nvf_assets::reflection_cube::enabled();
+    let hdr_output = bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Ordering::Relaxed);
+
+    for (entity, view, target, msaa, prepass_tex, has_normal, has_mv) in &views {
+        let Some(&view_key) = view_key_cache.get(&view.retained_view_entity) else {
+            continue;
+        };
+        let target_format = target.main_texture_format();
+        let main_buckets = std::array::from_fn(|b| {
+            main_specializer.specialize(
+                &pipeline_cache,
+                &main_pipeline,
+                OuterMainPipelineKey {
+                    view_key,
+                    bucket: b as u8,
+                    invert_culling: view.invert_culling,
+                    physical_pbr,
+                    hdr_output,
+                    reflect_enabled,
+                    target_format,
+                },
+            )
+        });
+        let prepass_buckets = prepass_tex.map(|_| {
+            std::array::from_fn(|b| {
+                prepass_specializer.specialize(
+                    &pipeline_cache,
+                    &prepass_pipeline,
+                    OuterPrepassPipelineKey {
+                        msaa_samples: msaa.samples(),
+                        normal_prepass: has_normal,
+                        motion_vector_prepass: has_mv,
+                        bucket: b as u8,
+                        invert_culling: view.invert_culling,
+                    },
+                )
+            })
+        });
+        commands.entity(entity).insert(OuterWorldViewPipelines {
+            main_buckets,
+            prepass_buckets,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_outer_world_cull(
+    view: bevy::render::renderer::ViewQuery<(
+        &ExtractedView,
+        &OuterWorldView,
+        Option<&ViewDepthPyramid>,
+    )>,
+    bufs: Option<Res<OuterWorldGpuBuffers>>,
+    cull_pipe: Option<Res<OuterWorldCullPipeline>>,
+    pipeline_cache: Res<PipelineCache>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    mut ctx: RenderContext,
+    mut prev_primary_cam: Local<Option<(Mat4, Vec3, Vec3, u64)>>,
+    mut primary_tick: Local<u64>,
+) {
+    let (Some(bufs), Some(cull_pipe)) = (bufs, cull_pipe) else {
+        return;
+    };
+    let (extracted_view, outer_view, depth_pyramid) = view.into_inner();
+    if outer_view.is_primary {
+        *primary_tick = primary_tick.wrapping_add(1);
+    }
+
+    // Always clear the 4 bucket counts so empty scenes issue 0 indirect draws cleanly.
+    ctx.command_encoder()
+        .clear_buffer(&bufs.bucket_counts_buffer, 0, None);
+
+    if !bufs.is_ready() {
+        if outer_view.is_primary {
+            *prev_primary_cam = None;
+        }
+        return;
+    }
+    let Some(pipeline) = pipeline_cache.get_compute_pipeline(cull_pipe.pipeline) else {
+        return;
+    };
+
+    let cam_pos = extracted_view.world_from_view.translation();
+    let cam_fwd = extracted_view.world_from_view.forward().as_vec3();
+    let cam_vp = extracted_view.clip_from_world.unwrap_or_else(|| {
+        extracted_view.clip_from_view * extracted_view.world_from_view.to_matrix().inverse()
+    });
+    let cam_planes = extract_frustum_planes(cam_vp);
+
+    // Conservative previous-frame Hi-Z occlusion culling (primary camera only; auto-disables
+    // for 1 frame on teleports or fast >45 deg camera snaps).
+    let (hiz_view, prev_vp_mat, hiz_params) = if outer_view.is_primary {
+        let cur_tick = *primary_tick;
+        let res = match (*prev_primary_cam, depth_pyramid) {
+            (Some((prev_vp, prev_pos, prev_fwd, prev_tick)), Some(pyramid))
+                if prev_tick.wrapping_add(1) == cur_tick
+                    && prev_pos.distance(cam_pos) < 300.0
+                    && prev_fwd.dot(cam_fwd) > 0.70
+                    && pyramid.mip_count > 0 =>
+            {
+                (
+                    &pyramid.all_mips,
+                    prev_vp,
+                    [1.0, (pyramid.mip_count - 1) as f32, 1024.0, 0.0001],
+                )
+            }
+            _ => (&bufs.dummy_hiz_view, cam_vp, [0.0, 0.0, 0.0, 0.0]),
+        };
+        *prev_primary_cam = Some((cam_vp, cam_pos, cam_fwd, cur_tick));
+        res
+    } else {
+        (&bufs.dummy_hiz_view, cam_vp, [0.0, 0.0, 0.0, 0.0])
+    };
+
+    let uniforms = OuterCullUniforms {
+        cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 0.0],
+        hiz_params,
+        counts: [
+            bufs.instance_high_water,
+            MAX_DRAWS_PER_BUCKET,
+            MAX_OUTER_CELLS as u32,
+            0,
+        ],
+        cam_planes,
+        prev_clip_from_world: prev_vp_mat.to_cols_array_2d(),
+    };
+
+    // Dedicated uniform buffer per view role prevents queue.write_buffer overwrite between
+    // reflection camera and primary camera within the same command submission.
+    let uniform_buf = if outer_view.is_primary {
+        &bufs.cull_uniform_primary
+    } else {
+        &bufs.cull_uniform_secondary
+    };
+    queue.write_buffer(uniform_buf, 0, pod_bytes(&uniforms));
+
+    let layout_ro = pipeline_cache.get_bind_group_layout(&cull_pipe.layout_ro);
+    let layout_rw = pipeline_cache.get_bind_group_layout(&cull_pipe.layout_rw);
+    let bg_ro = device.create_bind_group(
+        "nvf_outer_world_cull_bg_ro",
+        &layout_ro,
+        &BindGroupEntries::sequential((
+            uniform_buf.as_entire_binding(),
+            bufs.instance_buffer.as_entire_binding(),
+            bufs.cell_buffer.as_entire_binding(),
+            hiz_view,
+        )),
+    );
+    let bg_rw = device.create_bind_group(
+        "nvf_outer_world_cull_bg_rw",
+        &layout_rw,
+        &BindGroupEntries::sequential((
+            bufs.bucket_counts_buffer.as_entire_binding(),
+            bufs.indirect_args_buffer.as_entire_binding(),
+            bufs.compacted_draws_buffer.as_entire_binding(),
+        )),
+    );
+
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let span = diagnostics.time_span(ctx.command_encoder(), "nvf_outer_world_cull");
+    {
+        let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor {
+            label: Some("nvf_outer_world_cull"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &bg_ro, &[]);
+        pass.set_bind_group(1, &bg_rw, &[]);
+        let groups = bufs.instance_high_water.div_ceil(64);
+        pass.dispatch_workgroups(groups, 1, 1);
+    }
+    span.end(ctx.command_encoder());
+}
+
+#[allow(clippy::type_complexity)]
+fn outer_world_prepass(
+    view: bevy::render::renderer::ViewQuery<(
+        &ExtractedCamera,
+        &ViewDepthStencilTexture,
+        &ViewPrepassTextures,
+        &ViewUniformOffset,
+        Option<&PreviousViewUniformOffset>,
+        Has<MotionVectorPrepass>,
+        Option<&DeferredPrepass>,
+        Option<&MainPassResolutionOverride>,
+        &OuterWorldViewPipelines,
+    )>,
+    prepass_view_bind_group: Res<PrepassViewBindGroup>,
+    bufs: Option<Res<OuterWorldGpuBuffers>>,
+    pipeline_cache: Res<PipelineCache>,
+    mut ctx: RenderContext,
+) {
+    let Some(bufs) = bufs else { return };
+    if !bufs.is_ready() {
+        return;
+    }
+    let Some(draw_bg) = bufs.draw_bind_group() else {
+        return;
+    };
+
+    let (
+        camera,
+        view_depth_texture,
+        view_prepass_textures,
+        view_uniform_offset,
+        prev_view_uniform_offset,
+        has_mv,
+        deferred_prepass,
+        resolution_override,
+        view_pipelines,
+    ) = view.into_inner();
+
+    let Some(prepass_buckets) = view_pipelines.prepass_buckets else {
+        return;
+    };
+
+    let (view_bg, view_offsets): (&BindGroup, &[u32]) = match prev_view_uniform_offset {
+        Some(prev) if has_mv => {
+            let Some(bg) = prepass_view_bind_group.motion_vectors.as_ref() else {
+                return;
+            };
+            (bg, &[view_uniform_offset.offset, prev.offset])
+        }
+        _ => {
+            let Some(bg) = prepass_view_bind_group.no_motion_vectors.as_ref() else {
+                return;
+            };
+            (bg, &[view_uniform_offset.offset])
+        }
+    };
+
+    let mut color_attachments = vec![
+        view_prepass_textures
+            .normal
+            .as_ref()
+            .map(|t| t.get_attachment()),
+        view_prepass_textures
+            .motion_vectors
+            .as_ref()
+            .map(|t| t.get_attachment()),
+        None,
+        None,
+    ];
+    if color_attachments.iter().all(Option::is_none) {
+        color_attachments.clear();
+    }
+
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+
+    {
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("nvf_outer_world_prepass"),
+            color_attachments: &color_attachments,
+            depth_stencil_attachment: Some(view_depth_texture.get_attachment(StoreOp::Store)),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let pass_span = diagnostics.pass_span(&mut pass, "nvf_outer_world_prepass");
+
+        if let Some(viewport) =
+            Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
+        {
+            pass.set_camera_viewport(&viewport);
+        }
+
+        pass.set_bind_group(0, view_bg, view_offsets);
+        pass.set_bind_group(1, &prepass_view_bind_group.empty_bind_group, &[]);
+        pass.set_bind_group(2, draw_bg, &[]);
+        pass.set_vertex_buffer(0, bufs.vertex_buffer.slice(..));
+        pass.set_index_buffer(bufs.index_buffer.slice(..), IndexFormat::Uint32);
+
+        let indirect_stride =
+            MAX_DRAWS_PER_BUCKET as u64 * std::mem::size_of::<DrawIndexedIndirectArgs>() as u64;
+        for (b, &pid) in prepass_buckets.iter().enumerate() {
+            if let Some(pipeline) = pipeline_cache.get_render_pipeline(pid) {
+                pass.set_render_pipeline(pipeline);
+                pass.multi_draw_indexed_indirect_count(
+                    &bufs.indirect_args_buffer,
+                    b as u64 * indirect_stride,
+                    &bufs.bucket_counts_buffer,
+                    (b * 4) as u64,
+                    MAX_DRAWS_PER_BUCKET,
+                );
+            }
+        }
+        pass_span.end(&mut pass);
+    }
+
+    // Keep `view_prepass_textures.depth` synchronized with `view_depth_texture` so SSAO,
+    // Bend shadows, GI, soft intersections, and water see the outer-world depth.
+    if deferred_prepass.is_none() {
+        if let Some(prepass_depth_texture) = &view_prepass_textures.depth {
+            ctx.command_encoder().copy_texture_to_texture(
+                view_depth_texture.texture().as_image_copy(),
+                prepass_depth_texture.texture.texture.as_image_copy(),
+                view_prepass_textures.size,
+            );
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn outer_world_main_opaque_pass(
+    view: bevy::render::renderer::ViewQuery<(
+        &ExtractedCamera,
+        &ViewTarget,
+        &ViewDepthStencilTexture,
+        &MeshViewBindGroup,
+        Option<&MainPassResolutionOverride>,
+        &OuterWorldViewPipelines,
+    )>,
+    bufs: Option<Res<OuterWorldGpuBuffers>>,
+    pipeline_cache: Res<PipelineCache>,
+    mut ctx: RenderContext,
+) {
+    let Some(bufs) = bufs else { return };
+    if !bufs.is_ready() {
+        return;
+    }
+    let Some(draw_bg) = bufs.draw_bind_group() else {
+        return;
+    };
+
+    let (camera, target, depth, mesh_view_bind_group, resolution_override, view_pipelines) =
+        view.into_inner();
+
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+
+    let color_attachments = [Some(target.get_color_attachment())];
+    let depth_stencil_attachment = Some(depth.get_attachment(StoreOp::Store));
+
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("nvf_outer_world_main_opaque_pass"),
+        color_attachments: &color_attachments,
+        depth_stencil_attachment,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    let pass_span = diagnostics.pass_span(&mut pass, "nvf_outer_world_main_opaque_pass");
+
+    if let Some(viewport) =
+        Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
+    {
+        pass.set_camera_viewport(&viewport);
+    }
+
+    pass.set_bind_group(
+        0,
+        &mesh_view_bind_group.main,
+        &mesh_view_bind_group.main_offsets,
+    );
+    pass.set_bind_group(1, &mesh_view_bind_group.binding_array, &[]);
+    pass.set_bind_group(2, draw_bg, &[]);
+    pass.set_vertex_buffer(0, bufs.vertex_buffer.slice(..));
+    pass.set_index_buffer(bufs.index_buffer.slice(..), IndexFormat::Uint32);
+
+    let indirect_stride =
+        MAX_DRAWS_PER_BUCKET as u64 * std::mem::size_of::<DrawIndexedIndirectArgs>() as u64;
+    for (b, &pid) in view_pipelines.main_buckets.iter().enumerate() {
+        if let Some(pipeline) = pipeline_cache.get_render_pipeline(pid) {
+            pass.set_render_pipeline(pipeline);
+            pass.multi_draw_indexed_indirect_count(
+                &bufs.indirect_args_buffer,
+                b as u64 * indirect_stride,
+                &bufs.bucket_counts_buffer,
+                (b * 4) as u64,
+                MAX_DRAWS_PER_BUCKET,
+            );
+        }
+    }
+
+    pass_span.end(&mut pass);
+}
+
+// ---------------------------------------------------------------------------
+// Plugin registration
+// ---------------------------------------------------------------------------
+
+pub struct OuterWorldGpuPlugin;
+
+impl Plugin for OuterWorldGpuPlugin {
+    fn build(&self, app: &mut App) {
+        load_internal_asset!(
+            app,
+            OUTER_WORLD_CULL_SHADER,
+            "outer_world_cull.wgsl",
+            Shader::from_wgsl
+        );
+        load_internal_asset!(
+            app,
+            OUTER_WORLD_DRAW_SHADER,
+            "outer_world_draw.wesl",
+            |s, _| Shader::from_wesl(s, "embedded://nvforever/outer_world_draw.wesl")
+        );
+
+        app.init_resource::<OuterWorldGpuState>()
+            .add_systems(First, sync_outer_world_caps)
+            .add_systems(PostUpdate, sync_modified_outer_materials);
+
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        render_app
+            .init_resource::<ExtractedOuterWorldGpu>()
+            .init_gpu_resource::<SpecializedRenderPipelines<OuterWorldMainPipeline>>()
+            .init_gpu_resource::<SpecializedRenderPipelines<OuterWorldPrepassPipeline>>()
+            .add_systems(
+                RenderStartup,
+                init_outer_world_gpu
+                    .after(MeshPipelineSystems)
+                    .after(init_prepass_pipeline),
+            )
+            .add_systems(ExtractSchedule, extract_outer_world_gpu)
+            .add_systems(
+                Render,
+                (
+                    prepare_outer_world_gpu.in_set(RenderSystems::PrepareResources),
+                    prepare_outer_world_pipelines.in_set(RenderSystems::Prepare),
+                ),
+            )
+            .add_systems(
+                Core3d,
+                (
+                    run_outer_world_cull.before(Core3dSystems::Prepass),
+                    outer_world_prepass
+                        .in_set(Core3dSystems::Prepass)
+                        .after(late_deferred_prepass),
+                    outer_world_main_opaque_pass
+                        .in_set(Core3dSystems::MainPass)
+                        .after(main_opaque_pass_3d)
+                        .before(main_transmissive_pass_3d),
+                ),
+            );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{align_of, size_of};
+
+    fn make_quad_geom(offset: f32) -> Arc<StaticShapeCpu> {
+        Arc::new(StaticShapeCpu {
+            positions: vec![
+                [offset, 0.0, 0.0],
+                [offset + 10.0, 0.0, 0.0],
+                [offset + 10.0, 10.0, 0.0],
+                [offset, 10.0, 0.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 4],
+            uvs: Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
+            colors: Some(vec![[1.0, 0.5, 0.25, 1.0]; 4]),
+            tangents: Some(vec![[1.0, 0.0, 0.0, 1.0]; 4]),
+            indices: vec![0, 1, 2, 0, 2, 3],
+            center: Vec3::new(offset + 5.0, 5.0, 0.0),
+            radius: 7.07,
+        })
+    }
+
+    #[test]
+    fn gpu_struct_sizes_and_alignment_match_wgsl() {
+        assert_eq!(size_of::<GpuOuterVertex>(), 32);
+        assert_eq!(align_of::<GpuOuterVertex>(), 4);
+        assert_eq!(size_of::<GpuOuterInstance>(), 112);
+        assert_eq!(size_of::<GpuOuterInstance>() % 16, 0);
+        assert_eq!(size_of::<GpuOuterMaterial>(), 80);
+        assert_eq!(size_of::<GpuOuterMaterial>() % 16, 0);
+        assert_eq!(size_of::<GpuOuterCell>(), 32);
+        assert_eq!(size_of::<GpuOuterCell>() % 16, 0);
+        assert_eq!(size_of::<GpuCompactedDraw>(), 8);
+        assert_eq!(size_of::<DrawIndexedIndirectArgs>(), 20);
+        assert_eq!(size_of::<OuterCullUniforms>(), 208);
+        assert_eq!(size_of::<OuterCullUniforms>() % 16, 0);
+    }
+
+    #[test]
+    fn packed_vertex_roundtrip_accuracy() {
+        // Test UV f16x2 roundtrip.
+        for uv in [
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [-3.25, 12.5],
+            [0.3333, 0.6667],
+            [100.0, -50.0],
+        ] {
+            let dec = unpack_f16x2(pack_f16x2(uv));
+            assert!((dec[0] - uv[0]).abs() < 0.05, "u mismatch: {uv:?} -> {dec:?}");
+            assert!((dec[1] - uv[1]).abs() < 0.05, "v mismatch: {uv:?} -> {dec:?}");
+        }
+
+        // Test octahedral normal encoding across all 8 octants + cardinal axes.
+        let normals = [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            [0.57735, 0.57735, 0.57735],
+            [-0.57735, 0.57735, -0.57735],
+            [0.6, -0.6, -0.52915],
+            [-0.3, -0.8, 0.51962],
+        ];
+        for n in normals {
+            let v = Vec3::from_array(n).normalize();
+            let dec = Vec3::from_array(decode_oct_normal(encode_oct_normal(n)));
+            let dot = v.dot(dec);
+            assert!(dot > 0.9999, "oct normal error for {v:?} -> {dec:?} (dot={dot})");
+        }
+
+        // Test tangent snorm4x8 roundtrip.
+        let t = Vec3::new(0.6, -0.8, 0.0).normalize();
+        let dec_t = unpack_snorm4x8(pack_snorm4x8([t.x, t.y, t.z, -1.0]));
+        assert!((dec_t[0] - t.x).abs() < 0.01);
+        assert!((dec_t[1] - t.y).abs() < 0.01);
+        assert!((dec_t[3] + 1.0).abs() < 0.01);
+
+        // Test vertex color unorm4x8 roundtrip.
+        let c = [0.25, 0.5, 0.75, 1.0];
+        let dec_c = unpack_unorm4x8(pack_unorm4x8(c));
+        for i in 0..4 {
+            assert!((dec_c[i] - c[i]).abs() < 0.005);
+        }
+
+        // Test full StaticShapeCpu vertex packing.
+        let geom = make_quad_geom(12.0);
+        let packed = pack_static_shape_vertices(&geom);
+        assert_eq!(packed.len(), 4);
+        assert_eq!(
+            packed[0].flags,
+            VERT_FLAG_HAS_UV | VERT_FLAG_HAS_TANGENT | VERT_FLAG_HAS_COLOR
+        );
+        assert_eq!(packed[0].pos, [12.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn free_list_allocator_coalesces_across_cycles_without_fragmentation() {
+        let mut alloc = FreeListAllocator::new(1000);
+        for cycle in 0..100 {
+            let a = alloc.alloc(200).expect("alloc a");
+            let b = alloc.alloc(300).expect("alloc b");
+            let c = alloc.alloc(500).expect("alloc c");
+            assert_eq!(alloc.used(), 1000);
+            assert!(alloc.alloc(1).is_none());
+            // Free in scrambled order each cycle to stress left/right/both coalescing.
+            match cycle % 3 {
+                0 => {
+                    alloc.free(b, 300);
+                    alloc.free(a, 200);
+                    alloc.free(c, 500);
+                }
+                1 => {
+                    alloc.free(c, 500);
+                    alloc.free(a, 200);
+                    alloc.free(b, 300);
+                }
+                _ => {
+                    alloc.free(a, 200);
+                    alloc.free(c, 500);
+                    alloc.free(b, 300);
+                }
+            }
+            assert_eq!(alloc.used(), 0);
+            assert_eq!(alloc.free_span_count(), 1, "cycle {cycle}: must coalesce back to 1 span");
+        }
+    }
+
+    #[test]
+    fn arena_and_bindless_textures_recycle_with_zero_leaks_across_100_cell_cycles() {
+        let mut state = OuterWorldGpuState::with_capacity(true, 256);
+        let mut meshes = Assets::<Mesh>::default();
+        let mut images = Assets::<Image>::default();
+        let mut materials = Assets::<NifMaterial>::default();
+
+        // Create 8 meshes, 16 textures, 8 materials (some opaque, some alpha-masked).
+        let mesh_ids: Vec<AssetId<Mesh>> = (0..8)
+            .map(|_| meshes.add(Mesh::from(Cuboid::default())).id())
+            .collect();
+        let geoms: Vec<Arc<StaticShapeCpu>> =
+            (0..8).map(|i| make_quad_geom(i as f32 * 20.0)).collect();
+        let img_handles: Vec<Handle<Image>> =
+            (0..16).map(|_| images.add(Image::default())).collect();
+        let mat_handles: Vec<Handle<NifMaterial>> = (0..8)
+            .map(|i| {
+                let mut std = StandardMaterial {
+                    base_color_texture: Some(img_handles[i * 2].clone()),
+                    normal_map_texture: Some(img_handles[i * 2 + 1].clone()),
+                    ..default()
+                };
+                if i % 2 == 1 {
+                    std.alpha_mode = AlphaMode::Mask(0.5);
+                    std.double_sided = true;
+                }
+                materials.add(nvf_assets::nif_material::nif_material(std))
+            })
+            .collect();
+
+        for cycle in 0..100 {
+            let mut active = Vec::new();
+            for cell_i in 0..4 {
+                let cid = state.alloc_cell().expect("alloc cell");
+                let items: Vec<OuterSubmitItem> = (0..8)
+                    .map(|k| OuterSubmitItem {
+                        ref_id: (cycle * 100 + cell_i * 10 + k) as u32,
+                        mesh_id: mesh_ids[k],
+                        geom: geoms[k].clone(),
+                        material: mat_handles[k].clone(),
+                        transform: Affine3A::from_scale_rotation_translation(
+                            if k == 7 { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE },
+                            Quat::IDENTITY,
+                            Vec3::new(k as f32 * 50.0, cell_i as f32 * 100.0, 0.0),
+                        ),
+                        cast_shadow: false,
+                    })
+                    .collect();
+                let fb = state.add_cell_items(cid, Vec3::ZERO, &items, &materials);
+                assert!(fb.is_empty(), "all test items should be GPU-eligible");
+                state.update_cell(
+                    cid,
+                    OuterCellFade::DistantEdge {
+                        reach_min: 28_672.0,
+                        reach_max: 32_768.0,
+                    },
+                    false,
+                );
+                active.push(cid);
+            }
+
+            let mid = state.stats();
+            assert_eq!(mid.active_cells, 4);
+            assert_eq!(mid.active_instances, 32);
+            // 8 unique meshes deduplicated across all 4 cells (mesh 7 has flipped winding).
+            assert_eq!(mid.unique_geoms, 8);
+            assert_eq!(mid.mega_verts_used, 32);
+            assert_eq!(mid.mega_indices_used, 48);
+            assert_eq!(mid.unique_materials, 8);
+            assert_eq!(mid.bindless_textures_used, 16);
+
+            // Drain upload queues each cycle as extraction would.
+            if let Ok(mut p) = state.pending.lock() {
+                p.vert_uploads.clear();
+                p.idx_uploads.clear();
+                p.tex_updates.clear();
+                p.mat_updates.clear();
+                p.inst_updates.clear();
+                p.cell_updates.clear();
+            }
+
+            for cid in active {
+                state.free_cell(cid);
+            }
+            let end = state.stats();
+            assert_eq!(end.active_cells, 0, "cycle {cycle}: cell leak");
+            assert_eq!(end.active_instances, 0, "cycle {cycle}: instance leak");
+            assert_eq!(end.instance_high_water, 0, "cycle {cycle}: high-water did not shrink");
+            assert_eq!(end.unique_geoms, 0, "cycle {cycle}: geom leak");
+            assert_eq!(end.mega_verts_used, 0, "cycle {cycle}: vertex arena leak");
+            assert_eq!(end.mega_indices_used, 0, "cycle {cycle}: index arena leak");
+            assert_eq!(end.unique_materials, 0, "cycle {cycle}: material leak");
+            assert_eq!(end.bindless_textures_used, 0, "cycle {cycle}: bindless texture leak");
+        }
+        assert_eq!(state.vert_alloc.free_span_count(), 1);
+        assert_eq!(state.idx_alloc.free_span_count(), 1);
+        assert_eq!(state.tex_free.len(), (256 - FIRST_DYNAMIC_TEX_SLOT) as usize);
+    }
+
+    #[test]
+    fn cell_fade_and_reach_band_encoding() {
+        let hidden = OuterCellFade::Hidden.to_gpu_cell(false);
+        assert_eq!(hidden.flags, CELL_FLAG_ACTIVE | CELL_FLAG_HIDDEN);
+
+        let ring_own = OuterCellFade::RingOwn(12).to_gpu_cell(true);
+        assert_eq!(ring_own.fade_step, 12);
+        assert_eq!(ring_own.fade_mode, FADE_MODE_OWN);
+        assert_eq!(ring_own.flags, CELL_FLAG_ACTIVE | CELL_FLAG_CASTS_SHADOW);
+
+        let ring_under = OuterCellFade::RingUnder(5).to_gpu_cell(false);
+        assert_eq!(ring_under.fade_step, 5);
+        assert_eq!(ring_under.fade_mode, FADE_MODE_UNDER);
+        assert_eq!(ring_under.flags, CELL_FLAG_ACTIVE);
+
+        let edge = OuterCellFade::DistantEdge {
+            reach_min: 45_056.0,
+            reach_max: 49_152.0,
+        }
+        .to_gpu_cell(false);
+        assert_eq!(edge.fade_mode, FADE_MODE_EDGE);
+        assert_eq!(edge.reach_min, 45_056.0);
+        assert_eq!(edge.reach_max, 49_152.0);
+        assert_eq!(edge.flags, CELL_FLAG_ACTIVE | CELL_FLAG_IS_DISTANT);
+
+        let dist_under = OuterCellFade::DistantUnder {
+            step: 9,
+            reach_min: 28_672.0,
+            reach_max: 32_768.0,
+        }
+        .to_gpu_cell(false);
+        assert_eq!(dist_under.fade_step, 9);
+        assert_eq!(dist_under.fade_mode, FADE_MODE_UNDER);
+        assert_eq!(dist_under.flags, CELL_FLAG_ACTIVE | CELL_FLAG_IS_DISTANT);
+    }
+}
