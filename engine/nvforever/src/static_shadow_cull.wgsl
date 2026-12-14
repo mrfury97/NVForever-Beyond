@@ -1,17 +1,28 @@
-// GPU-driven static shadow frustum, light-range, fixture-proximity, and small-caster
-// culling + 4-bucket `DrawIndexedIndirectArgs` compaction (Phase 3 of CPU -> GPU offload).
+// Batched single-pass multi-view GPU-driven static shadow culling + 4-bucket
+// `DrawIndexedIndirectArgs` compaction (Phase 3 optimization of CPU -> GPU offload).
 //
-// Reuses Phase 2's persistent `GpuOuterInstance` and `GpuOuterCell` SSBOs (`OuterWorldGpuBuffers`)
-// so active 5x5 exterior cells, interior cells, and 9x9 ring cells share a single GPU instance
-// table across directional sun cascades, ALCS point/spot cube faces, and flashlights.
+// Reads a compact `shadow_caster_indices` SSBO (skipping all 12x12 distant and non-shadow
+// outer-world instances) and loads each caster's `GpuOuterInstance` + `GpuOuterCell` ONCE
+// into registers, testing all active shadow views in the current batch in a single compute
+// dispatch with a single compute-to-draw barrier instead of per-view GPU pipeline flushes.
 //
-// Buckets (4 contiguous ranges of `u.counts.y` entries each):
+// Per-view buckets (4 contiguous ranges of `batch.max_draws_per_bucket` entries each):
 //   0: Opaque, back-face culled (depth-only vertex shader)
 //   1: Opaque, two-sided (depth-only vertex shader)
 //   2: Alpha-tested, back-face culled (alpha-mask fragment discard)
 //   3: Alpha-tested, two-sided (alpha-mask fragment discard)
 
-struct ShadowCullUniforms {
+struct ShadowBatchHeader {
+    // x: caster_count (length of shadow_caster_indices)
+    // y: view_count (number of views in this batch, 1..=MAX_BATCHED_SHADOW_VIEWS)
+    // z: view_base (starting index in `cull_views` SSBO for this batch)
+    // w: max_draws_per_bucket
+    counts: vec4<u32>,
+    // x: cell_count (MAX_OUTER_CELLS), y/z/w: unused
+    limits: vec4<u32>,
+}
+
+struct ShadowCullView {
     // 6 inward-facing normalized world-space frustum planes: dot(p, n.xyz) + n.w >= 0 inside.
     // For directional cascades, plane 4 (near) is (0, 0, 0, 1e30) so casters between the sun
     // and the cascade near plane are never culled.
@@ -23,9 +34,8 @@ struct ShadowCullUniforms {
     // z: fixture_margin_sq (256.0 = 16^2 for point/spot matching FIXTURE_MARGIN; 0.0 for dir)
     // w: unused
     params: vec4<f32>,
-    // x: instance_count (high-water), y: max_draws_per_bucket, z: cell_count,
-    // w: bits 0..2 = place_slot_mask (Slot A/B/C), bit 3 = is_directional
-    counts: vec4<u32>,
+    // x: bits 0..2 = place_slot_mask (Slot A/B/C), bit 3 = is_directional; y/z/w: unused
+    flags: vec4<u32>,
 }
 
 struct GpuOuterInstance {
@@ -81,17 +91,19 @@ const FADE_MODE_OWN: u32 = 0u;
 const FADE_MODE_UNDER: u32 = 1u;
 const FADE_STEPS: u32 = 16u;
 
-@group(0) @binding(0) var<uniform> u: ShadowCullUniforms;
-@group(0) @binding(1) var<storage, read> instances: array<GpuOuterInstance>;
-@group(0) @binding(2) var<storage, read> cells: array<GpuOuterCell>;
+@group(0) @binding(0) var<uniform> batch: ShadowBatchHeader;
+@group(0) @binding(1) var<storage, read> shadow_caster_indices: array<u32>;
+@group(0) @binding(2) var<storage, read> instances: array<GpuOuterInstance>;
+@group(0) @binding(3) var<storage, read> cells: array<GpuOuterCell>;
+@group(0) @binding(4) var<storage, read> cull_views: array<ShadowCullView>;
 
-@group(1) @binding(0) var<storage, read_write> bucket_counts: array<atomic<u32>, 4>;
+@group(1) @binding(0) var<storage, read_write> bucket_counts: array<atomic<u32>>;
 @group(1) @binding(1) var<storage, read_write> indirect_args: array<DrawIndexedIndirectArgs>;
 @group(1) @binding(2) var<storage, read_write> compacted_instance_ids: array<u32>;
 
-fn aabb_in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>) -> bool {
+fn aabb_in_frustum(planes: array<vec4<f32>, 6>, aabb_min: vec3<f32>, aabb_max: vec3<f32>) -> bool {
     for (var i: u32 = 0u; i < 6u; i = i + 1u) {
-        let p = u.frustum_planes[i];
+        let p = planes[i];
         let pv = vec3<f32>(
             select(aabb_min.x, aabb_max.x, p.x >= 0.0),
             select(aabb_min.y, aabb_max.y, p.y >= 0.0),
@@ -106,11 +118,12 @@ fn aabb_in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>) -> bool {
 
 @compute @workgroup_size(64, 1, 1)
 fn cs_shadow_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let idx = gid.x;
-    if idx >= u.counts.x {
+    let caster_i = gid.x;
+    if caster_i >= batch.counts.x {
         return;
     }
 
+    let idx = shadow_caster_indices[caster_i];
     let inst = instances[idx];
     let inst_flags = bitcast<u32>(inst.world_aabb_max.w);
     if (inst_flags & INST_FLAG_ACTIVE) == 0u
@@ -119,7 +132,7 @@ fn cs_shadow_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     {
         return;
     }
-    if inst.cell_slot >= u.counts.z {
+    if inst.cell_slot >= batch.limits.x {
         return;
     }
 
@@ -128,13 +141,8 @@ fn cs_shadow_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
         || (cell.flags & CELL_FLAG_HIDDEN) != 0u
         || (cell.flags & CELL_FLAG_CASTS_SHADOW) == 0u
         || (cell.flags & CELL_FLAG_IS_DISTANT) != 0u
+        || cell.place_slot >= 3u
     {
-        return;
-    }
-
-    // Respect seamless-doors place layer isolation (Slot A/B/C).
-    let place_mask = u.counts.w & 0x7u;
-    if cell.place_slot >= 3u || ((1u << cell.place_slot) & place_mask) == 0u {
         return;
     }
 
@@ -145,51 +153,65 @@ fn cs_shadow_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // Small-caster texel cutoff for directional cascades (`nvf_small_caster_texels`).
+    let place_bit = 1u << cell.place_slot;
     let world_radius = inst.world_aabb_min.w;
-    if world_radius < u.params.x {
-        return;
-    }
-
     let aabb_min = inst.world_aabb_min.xyz;
     let aabb_max = inst.world_aabb_max.xyz;
-
-    // Point / spot lights: sphere-vs-AABB range rejection + lamp fixture proximity skip
-    // (mirrors `light_shadows::skip_fixtures` with FIXTURE_RADIUS=128, FIXTURE_MARGIN=16).
-    let light_range = u.light_pos_range.w;
-    if light_range > 0.0 {
-        let light_pos = u.light_pos_range.xyz;
-        let clamped = clamp(light_pos, aabb_min, aabb_max);
-        let diff = light_pos - clamped;
-        let dist_sq = dot(diff, diff);
-        if dist_sq > light_range * light_range {
-            return;
-        }
-        if u.params.y > 0.0 && world_radius <= u.params.y && dist_sq <= u.params.z {
-            return;
-        }
-    }
-
-    if !aabb_in_frustum(aabb_min, aabb_max) {
-        return;
-    }
-
     let is_alpha = (inst_flags & INST_FLAG_ALPHA_TEST) != 0u;
     let is_two_sided = (inst_flags & INST_FLAG_TWO_SIDED) != 0u;
     let bucket = select(0u, 2u, is_alpha) + select(0u, 1u, is_two_sided);
 
-    let local_slot = atomicAdd(&bucket_counts[bucket], 1u);
-    if local_slot >= u.counts.y {
-        return;
-    }
+    let view_count = batch.counts.y;
+    let view_base = batch.counts.z;
+    let max_draws = batch.counts.w;
 
-    let global_slot = bucket * u.counts.y + local_slot;
-    compacted_instance_ids[global_slot] = idx;
-    indirect_args[global_slot] = DrawIndexedIndirectArgs(
-        inst.index_count,
-        1u,
-        inst.first_index,
-        inst.vertex_offset,
-        global_slot,
-    );
+    for (var v: u32 = 0u; v < view_count; v = v + 1u) {
+        let view = cull_views[view_base + v];
+
+        // Seamless-doors place layer isolation (Slot A/B/C).
+        if (view.flags.x & place_bit) == 0u {
+            continue;
+        }
+
+        // Small-caster texel cutoff for directional cascades (`nvf_small_caster_texels`).
+        if world_radius < view.params.x {
+            continue;
+        }
+
+        // Point / spot lights: sphere-vs-AABB range rejection + lamp fixture proximity skip
+        // (mirrors `light_shadows::skip_fixtures` with FIXTURE_RADIUS=128, FIXTURE_MARGIN=16).
+        let light_range = view.light_pos_range.w;
+        if light_range > 0.0 {
+            let light_pos = view.light_pos_range.xyz;
+            let clamped = clamp(light_pos, aabb_min, aabb_max);
+            let diff = light_pos - clamped;
+            let dist_sq = dot(diff, diff);
+            if dist_sq > light_range * light_range {
+                continue;
+            }
+            if view.params.y > 0.0 && world_radius <= view.params.y && dist_sq <= view.params.z {
+                continue;
+            }
+        }
+
+        if !aabb_in_frustum(view.frustum_planes, aabb_min, aabb_max) {
+            continue;
+        }
+
+        let count_idx = v * 4u + bucket;
+        let local_slot = atomicAdd(&bucket_counts[count_idx], 1u);
+        if local_slot >= max_draws {
+            continue;
+        }
+
+        let global_slot = count_idx * max_draws + local_slot;
+        compacted_instance_ids[global_slot] = idx;
+        indirect_args[global_slot] = DrawIndexedIndirectArgs(
+            inst.index_count,
+            1u,
+            inst.first_index,
+            inst.vertex_offset,
+            global_slot,
+        );
+    }
 }
