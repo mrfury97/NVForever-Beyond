@@ -356,10 +356,10 @@ pub struct FullDetailRing {
     /// Cells retired this frame: [`fade_ring`] stills their idle rigs while they despawn.
     retired_now: Vec<Entity>,
     /// Nothing to do while this is the frame's state ([`QuietKey`]), and the state
-    /// [`fade_ring`] last made a full pass in, with the shadow rule then.
+    /// [`fade_ring`] last made a full pass in, with the shadow key `(centre, reach_key)` then.
     quiet: Option<QuietKey>,
     faded_quiet: Option<QuietKey>,
-    last_casts: Option<bool>,
+    last_shadow_key: Option<(Option<Grid>, i32)>,
 }
 
 /// What the ring's work depends on while it rests: the loaded grid's centre, the ring's
@@ -592,6 +592,22 @@ pub fn ring_casts_shadows(shadows: bool, reach: f32, loaded: i32) -> bool {
     shadows && reach > loaded.max(0) as f32 * CELL_SIZE
 }
 
+/// Whether ring cell `cell` can touch sun shadow cascades reaching `reach` game units from
+/// any point inside the player's current cell `centre`.
+///
+/// Uses the exact minimum Euclidean distance between the two cell squares so cells beyond
+/// `reach` (e.g., shells 3 and 4 at >= 8,192 u for the default 8,000 u reach) carry
+/// `NotShadowCaster` and stop burning CPU shadow-visibility walks for distant trees,
+/// terrain quadrants, and ring fallbacks.
+pub fn ring_cell_casts_shadows(shadows: bool, reach: f32, cell: Grid, centre: Grid) -> bool {
+    if !shadows || reach <= 0.0 {
+        return false;
+    }
+    let dx = ((cell.0 - centre.0).abs() - 1).max(0) as f32 * CELL_SIZE;
+    let dy = ((cell.1 - centre.1).abs() - 1).max(0) as f32 * CELL_SIZE;
+    (dx * dx + dy * dy).sqrt() < reach
+}
+
 /// The ring's streaming each frame (module notes); after `world::stream`, before
 /// [`fade_ring`]. Its whole main-thread time once the ring has been on is added to the
 /// summary's milliseconds (the commands it queues are applied later, outside it).
@@ -696,7 +712,7 @@ pub fn stream(
         return;
     }
     let sim = sim.as_deref();
-    let casts = ring_casts_shadows(sky.shadows, sky.shadow_distance * sky.shadow_reach, streamer.radius);
+    let shadow_reach = sky.shadow_distance * sky.shadow_reach;
     let gpu_active = outer_gpu.as_deref().is_some_and(OuterWorldGpuState::enabled);
     let ctx = RefCtx { world: &world, streamer: &streamer, centre, sim, now: time.elapsed_secs_f64(), tree_builds: std::cell::Cell::new(0) };
     let mut under_way: Vec<Grid> = ring.spawning.keys().copied().collect();
@@ -706,7 +722,8 @@ pub fn stream(
             break;
         }
         let Some(mut sp) = ring.spawning.remove(&c) else { continue };
-        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), casts);
+        let cell_casts = ring_cell_casts_shadows(sky.shadows, shadow_reach, c, centre);
+        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), cell_casts);
         if sp.done() {
             finish(&mut commands, ring, c, sp, fading, loaded_at(c));
         } else {
@@ -723,7 +740,8 @@ pub fn stream(
         }
         let Some(mut s) = ring.cells.remove(&c) else { continue };
         let mut sp = RingSpawn { entity: s.entity, refs: std::mem::take(&mut s.small), next: 0, later: Vec::new(), origin: cell_origin(c), kept: std::mem::take(&mut s.kept), trees_kept: s.trees_kept, outer: false, small: Vec::new(), batch_items: Vec::new(), batch_refs: Vec::new(), batch_task: None, enable_batch: gpu_active, outer_cell: s.outer_cell };
-        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), casts);
+        let cell_casts = ring_cell_casts_shadows(sky.shadows, shadow_reach, c, centre);
+        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), cell_casts);
         // Any remaining CPU-fallback items from synchronous backfill spawn directly as passthrough.
         if !sp.batch_items.is_empty() {
             let fallback = crate::static_batch::BatchResult {
@@ -764,7 +782,8 @@ pub fn stream(
         }
         refs.extend(world.persistent_by_grid.get(&c).into_iter().flatten());
         let mut sp = RingSpawn { entity, refs, next: 0, later: Vec::new(), origin, kept: KeptRefs::default(), trees_kept: false, outer: steps(c, centre) == outer, small: Vec::new(), batch_items: Vec::new(), batch_refs: Vec::new(), batch_task: None, enable_batch: true, outer_cell: None };
-        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), casts);
+        let cell_casts = ring_cell_casts_shadows(sky.shadows, shadow_reach, c, centre);
+        spawn_refs(&mut commands, &ctx, &mut sp, deadline, &mut models, &mut emittance, &mut trees, ring, outer_gpu.as_deref_mut(), cell_casts);
         if sp.done() {
             finish(&mut commands, ring, c, sp, fading, loaded_at(c));
         } else {
@@ -1178,14 +1197,23 @@ pub fn fade_ring(
             commands.entity(r).try_insert(RingDormant);
         }
     }
-    let casts = ring_casts_shadows(sky.shadows, sky.shadow_distance * sky.shadow_reach, streamer.radius);
+    let shadow_reach = sky.shadow_distance * sky.shadow_reach;
+    let shadow_key = (
+        streamer.centre,
+        if sky.shadows { shadow_reach.round() as i32 } else { -1 },
+    );
     // At rest and walked once since: nothing changes.
-    if ring.quiet.is_some() && ring.faded_quiet == ring.quiet && ring.last_casts == Some(casts) {
+    if ring.quiet.is_some() && ring.faded_quiet == ring.quiet && ring.last_shadow_key == Some(shadow_key) {
         ring.stats.ms += started.elapsed().as_secs_f64() * 1000.0;
         return;
     }
+    let fallback_casts = ring_casts_shadows(sky.shadows, shadow_reach, streamer.radius);
     let fading = streamer.fade_secs > 0.0;
     for (c, s) in &mut ring.cells {
+        let cell_casts = match streamer.centre {
+            Some(centre) => ring_cell_casts_shadows(sky.shadows, shadow_reach, *c, centre),
+            None => fallback_casts,
+        };
         let want = ring_range(s.level, streamer.loaded.contains_key(c).then(|| streamer.cell_level(*c)));
         if s.applied != Some(want) {
             let was = s.applied.replace(want);
@@ -1224,16 +1252,16 @@ pub fn fade_ring(
                     RingRange::Under(k) => OuterCellFade::RingUnder(k),
                 }
             };
-            gpu.update_cell(cid, gpu_fade, casts);
+            gpu.update_cell(cid, gpu_fade, cell_casts);
         }
-        if s.shadow != Some(casts) {
-            s.shadow = Some(casts);
+        if s.shadow != Some(cell_casts) {
+            s.shadow = Some(cell_casts);
             for e in children.iter_descendants(s.entity) {
                 match casters.get(e) {
-                    Ok((false, _)) if !casts => {
+                    Ok((false, _)) if !cell_casts => {
                         commands.entity(e).insert((NotShadowCaster, RingNoShadow));
                     }
-                    Ok((_, true)) if casts => {
+                    Ok((_, true)) if cell_casts => {
                         commands.entity(e).remove::<(NotShadowCaster, RingNoShadow)>();
                     }
                     _ => {}
@@ -1242,7 +1270,7 @@ pub fn fade_ring(
         }
     }
     ring.faded_quiet = ring.quiet;
-    ring.last_casts = Some(casts);
+    ring.last_shadow_key = Some(shadow_key);
     ring.stats.ms += started.elapsed().as_secs_f64() * 1000.0;
 }
 
@@ -1851,6 +1879,16 @@ mod tests {
         assert!(!ring_casts_shadows(true, 8000.0, 2), "the default shadow distance ends inside");
         assert!(ring_casts_shadows(true, 12_000.0, 2), "longer shadows reach it");
         assert!(!ring_casts_shadows(false, 12_000.0, 2));
+
+        // Per-cell reach: at 8,000 u, shell 2 casts (4,096..5,793 u) while shells 3 & 4 (>=8,192 u) skip.
+        assert!(ring_cell_casts_shadows(true, 8000.0, (2, 0), (0, 0)), "shell 2 cardinal within 8000u");
+        assert!(ring_cell_casts_shadows(true, 8000.0, (2, 2), (0, 0)), "shell 2 corner (~5793u) within 8000u");
+        assert!(!ring_cell_casts_shadows(true, 8000.0, (3, 0), (0, 0)), "shell 3 cardinal (8192u) beyond 8000u");
+        assert!(!ring_cell_casts_shadows(true, 8000.0, (4, 0), (0, 0)), "shell 4 (12288u) beyond 8000u");
+        // With 12,000 u reach, shell 3 cardinal (8192u) casts, shell 4 (12288u) still skips.
+        assert!(ring_cell_casts_shadows(true, 12_000.0, (3, 0), (0, 0)));
+        assert!(!ring_cell_casts_shadows(true, 12_000.0, (4, 0), (0, 0)));
+        assert!(!ring_cell_casts_shadows(false, 12_000.0, (2, 0), (0, 0)));
     }
 
     /// Off in vanilla, 7 x 7 in `enhanced` (maintainer decision 2026-11-21, #3048);
