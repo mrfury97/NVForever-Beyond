@@ -127,6 +127,10 @@ pub const INST_FLAG_TWO_SIDED: u32 = 1 << 1;
 pub const INST_FLAG_CAST_SHADOW: u32 = 1 << 2;
 pub const INST_FLAG_ACTIVE: u32 = 1 << 3;
 pub const INST_FLAG_FLIP_WINDING: u32 = 1 << 4;
+/// Active-cell / interior static shadow caster (Phase 3): skipped by `outer_world_cull.wgsl`
+/// so it never double-draws in the main camera prepass or opaque pass, while participating in
+/// GPU-culled static shadow passes (`static_shadow_cull.wgsl`).
+pub const INST_FLAG_SHADOW_ONLY: u32 = 1 << 5;
 
 // Cell flags (`GpuOuterCell::flags`).
 pub const CELL_FLAG_ACTIVE: u32 = 1 << 0;
@@ -244,7 +248,8 @@ pub struct GpuOuterCell {
     pub reach_min: f32,
     pub reach_max: f32,
     pub flags: u32,
-    pub _pad0: u32,
+    /// Seamless-doors place layer slot: `0` = Slot A (layer 0), `1` = Slot B (layer 5), `2` = Slot C (layer 27).
+    pub place_slot: u32,
     pub _pad1: u32,
     pub _pad2: u32,
 }
@@ -730,7 +735,8 @@ struct CellInstanceRecord {
     inst_slot: u32,
     ref_id: u32,
     geom_key: (AssetId<Mesh>, bool),
-    mat_slot: u32,
+    /// `None` for opaque shadow-only instances (Phase 3) which never sample materials/textures.
+    mat_slot: Option<u32>,
     gpu: GpuOuterInstance,
 }
 
@@ -758,6 +764,7 @@ struct PendingOuterUploads {
 #[derive(Resource)]
 pub struct OuterWorldGpuState {
     enabled: bool,
+    static_shadows_enabled: bool,
     tex_capacity: u32,
     vert_alloc: FreeListAllocator,
     idx_alloc: FreeListAllocator,
@@ -793,6 +800,14 @@ impl Default for OuterWorldGpuState {
 
 impl OuterWorldGpuState {
     pub fn with_capacity(enabled: bool, tex_capacity: u32) -> Self {
+        Self::with_capacity_and_shadows(enabled, false, tex_capacity)
+    }
+
+    pub fn with_capacity_and_shadows(
+        enabled: bool,
+        static_shadows_enabled: bool,
+        tex_capacity: u32,
+    ) -> Self {
         let cap = tex_capacity.max(FIRST_DYNAMIC_TEX_SLOT);
         let tex_free: Vec<u32> = (FIRST_DYNAMIC_TEX_SLOT..cap).rev().collect();
         let mat_free: Vec<u32> = (0..MAX_OUTER_MATERIALS as u32).rev().collect();
@@ -800,6 +815,7 @@ impl OuterWorldGpuState {
         let cell_free: Vec<u32> = (0..MAX_OUTER_CELLS as u32).rev().collect();
         Self {
             enabled,
+            static_shadows_enabled: enabled && static_shadows_enabled,
             tex_capacity: cap,
             vert_alloc: FreeListAllocator::new(MAX_MEGA_VERTS),
             idx_alloc: FreeListAllocator::new(MAX_MEGA_INDICES),
@@ -834,12 +850,20 @@ impl OuterWorldGpuState {
         self.enabled
     }
 
-    /// Configure enable flag and bindless capacity once `GpuOffloadCaps` is detected.
+    /// True when Phase 3 GPU-culled static shadow passes are active (`NVF_GPU_STATIC_SHADOWS=1`
+    /// and `outer_world_gpu_enabled == true`).
+    #[inline]
+    pub fn static_shadows_enabled(&self) -> bool {
+        self.static_shadows_enabled
+    }
+
+    /// Configure enable flags and bindless capacity once `GpuOffloadCaps` is detected.
     pub fn configure_from_caps(&mut self, caps: &GpuOffloadCaps) {
         if !caps.detected {
             return;
         }
         self.enabled = caps.outer_world_gpu_enabled;
+        self.static_shadows_enabled = caps.static_shadows_gpu_enabled;
         if self.enabled && self.active_cells == 0 {
             let new_cap = Self::compute_bindless_capacity(caps);
             if new_cap != self.tex_capacity {
@@ -849,6 +873,37 @@ impl OuterWorldGpuState {
                 self.tex_by_id.clear();
             }
         }
+    }
+
+    /// Whether a `NifMaterial` can be rasterized 1:1 by Phase 3's shadow-only shader
+    /// (`static_shadow_draw.wgsl`).
+    ///
+    /// Opaque shapes need only vertex positions and winding, so materials with cubemap
+    /// reflections (`env`), parallax (`depth_map`), or specular tint maps are still shadow-eligible.
+    /// Alpha-masked shapes additionally require identity UV transforms so alpha cutout matches 1:1.
+    pub fn shadow_material_eligible(mat: &NifMaterial) -> bool {
+        let b = &mat.base;
+        let e = &mat.extension;
+        let alpha_ok = match b.alpha_mode {
+            AlphaMode::Opaque => true,
+            AlphaMode::Mask(_) => b.uv_transform == Affine2::IDENTITY,
+            _ => false,
+        };
+        alpha_ok
+            && !nvf_assets::nif_material::see_through(mat)
+            && !e.refract
+            && !e.decal
+            && !e.first_person
+            && !e.shade_light
+            && !e.pipboy_screen
+            && e.blended_cutout.is_none()
+            && (e.holes.x < 0.0 || e.holes.x >= 255.0)
+            && e.soft.x <= 0.0
+            && e.facegen_offset.is_none()
+            && !e.skin
+            && !e.eye
+            && !e.hair
+            && e.outfit_kind <= 0.5
     }
 
     /// Whether a `NifMaterial` can be shaded 1:1 by `outer_world_draw.wesl`.
@@ -897,6 +952,21 @@ impl OuterWorldGpuState {
         }
     }
 
+    #[cfg(test)]
+    pub fn cell_instance_flags(&self, cell: OuterCellId) -> Vec<u32> {
+        self.cells
+            .get(cell.0 as usize)
+            .and_then(Option::as_ref)
+            .map(|entry| {
+                entry
+                    .instances
+                    .iter()
+                    .map(|rec| rec.gpu.world_aabb_max[3].to_bits())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Allocate a new GPU outer-world cell slot (starts `Hidden` until [`Self::update_cell`]).
     pub fn alloc_cell(&mut self) -> Option<OuterCellId> {
         let slot = self.cell_free.pop()?;
@@ -910,26 +980,65 @@ impl OuterWorldGpuState {
         Some(OuterCellId(slot))
     }
 
-    /// Update a cell's 32-byte GPU fade / distance-band / shadow descriptor in O(1).
+    /// Update a cell's 32-byte GPU fade / distance-band / shadow descriptor in O(1) (Slot A).
     pub fn update_cell(&mut self, cell: OuterCellId, fade: OuterCellFade, casts_shadow: bool) {
+        self.update_cell_slot(cell, fade, casts_shadow, 0);
+    }
+
+    /// Update a cell's 32-byte GPU fade / distance-band / shadow descriptor with explicit
+    /// seamless-doors `place_slot` (`0` = Slot A, `1` = Slot B, `2` = Slot C).
+    pub fn update_cell_slot(
+        &mut self,
+        cell: OuterCellId,
+        fade: OuterCellFade,
+        casts_shadow: bool,
+        place_slot: u32,
+    ) {
         let Some(entry) = self.cells.get_mut(cell.0 as usize).and_then(Option::as_mut) else {
             return;
         };
-        let next = fade.to_gpu_cell(casts_shadow);
+        let mut next = fade.to_gpu_cell(casts_shadow);
+        next.place_slot = place_slot;
         if entry.gpu != next {
             entry.gpu = next;
             self.pending.get_mut().unwrap().cell_updates.push((cell.0, next));
         }
     }
 
-    /// Submit eligible static shapes into `cell`. Returns indices of items that were not
-    /// eligible (or couldn't fit in the GPU arena) so the caller can fall back to ECS for them.
+    /// Submit eligible static shapes into `cell` for both outer-world rendering and shadows.
+    /// Returns indices of items that were not eligible (or couldn't fit in the GPU arena) so
+    /// the caller can fall back to ECS for them.
     pub fn add_cell_items(
         &mut self,
         cell: OuterCellId,
         cell_origin: Vec3,
         items: &[OuterSubmitItem],
         materials: &Assets<NifMaterial>,
+    ) -> Vec<usize> {
+        self.add_cell_items_inner(cell, cell_origin, items, materials, false)
+    }
+
+    /// Submit eligible active-cell / interior static shapes into `cell` for GPU-culled static
+    /// shadows only (`INST_FLAG_SHADOW_ONLY`, skipped by main-camera `outer_world_cull.wgsl`).
+    /// Opaque items consume zero material slots and zero bindless texture slots.
+    /// Returns indices of items that were not eligible or couldn't fit (caller keeps CPU shadows).
+    pub fn add_shadow_only_cell_items(
+        &mut self,
+        cell: OuterCellId,
+        cell_origin: Vec3,
+        items: &[OuterSubmitItem],
+        materials: &Assets<NifMaterial>,
+    ) -> Vec<usize> {
+        self.add_cell_items_inner(cell, cell_origin, items, materials, true)
+    }
+
+    fn add_cell_items_inner(
+        &mut self,
+        cell: OuterCellId,
+        cell_origin: Vec3,
+        items: &[OuterSubmitItem],
+        materials: &Assets<NifMaterial>,
+        shadow_only: bool,
     ) -> Vec<usize> {
         let mut fallback = Vec::new();
         if self.cells.get(cell.0 as usize).and_then(Option::as_ref).is_none() {
@@ -943,7 +1052,12 @@ impl OuterWorldGpuState {
                 fallback.push(idx);
                 continue;
             };
-            if !Self::material_eligible(mat) {
+            let eligible = if shadow_only {
+                Self::shadow_material_eligible(mat)
+            } else {
+                Self::material_eligible(mat)
+            };
+            if !eligible {
                 fallback.push(idx);
                 continue;
             }
@@ -965,14 +1079,22 @@ impl OuterWorldGpuState {
                 continue;
             };
 
-            // Acquire material + its ref-counted bindless texture slots.
-            let Some((mat_slot, is_alpha_mask, is_double_sided)) =
-                self.acquire_material(&item.material, mat)
-            else {
-                self.release_geom(geom_key);
-                fallback.push(idx);
-                continue;
-            };
+            let is_alpha_mask_mat = matches!(mat.base.alpha_mode, AlphaMode::Mask(_));
+            // Opaque shadow-only instances never sample materials or bindless textures, so skip
+            // material/texture allocation to preserve bindless slot headroom for visible outer cells.
+            let (mat_slot_opt, is_alpha_mask, is_double_sided) =
+                if shadow_only && !is_alpha_mask_mat {
+                    (None, false, mat.base.double_sided || mat.base.cull_mode.is_none())
+                } else {
+                    match self.acquire_material(&item.material, mat) {
+                        Some((slot, alpha, dbl)) => (Some(slot), alpha, dbl),
+                        None => {
+                            self.release_geom(geom_key);
+                            fallback.push(idx);
+                            continue;
+                        }
+                    }
+                };
 
             let inst_slot = self.inst_free.pop().expect("checked non-empty above");
             self.inst_live[inst_slot as usize] = true;
@@ -995,6 +1117,9 @@ impl OuterWorldGpuState {
             if flipped {
                 flags |= INST_FLAG_FLIP_WINDING;
             }
+            if shadow_only {
+                flags |= INST_FLAG_SHADOW_ONLY;
+            }
 
             let m = bevy_world.matrix3;
             let t = bevy_world.translation;
@@ -1007,7 +1132,7 @@ impl OuterWorldGpuState {
                 first_index: idx_offset,
                 index_count: idx_count,
                 vertex_offset: vert_offset as i32,
-                material_id: mat_slot,
+                material_id: mat_slot_opt.unwrap_or(0),
                 cell_slot: cell.0,
                 _pad0: 0,
                 _pad1: 0,
@@ -1020,7 +1145,7 @@ impl OuterWorldGpuState {
                     inst_slot,
                     ref_id: item.ref_id,
                     geom_key,
-                    mat_slot,
+                    mat_slot: mat_slot_opt,
                     gpu: gpu_inst,
                 });
             }
@@ -1066,7 +1191,9 @@ impl OuterWorldGpuState {
                 .inst_updates
                 .push((rec.inst_slot, GpuOuterInstance::default()));
             self.release_geom(rec.geom_key);
-            self.release_material(rec.mat_slot);
+            if let Some(mat_slot) = rec.mat_slot {
+                self.release_material(mat_slot);
+            }
         }
 
         while self.inst_high_water > 0
@@ -1440,9 +1567,16 @@ fn sync_outer_world_caps(
     mut state: ResMut<OuterWorldGpuState>,
     mut synced: Local<bool>,
 ) {
-    if !*synced && caps.detected {
-        *synced = true;
-        state.configure_from_caps(&caps);
+    if !*synced {
+        let effective = if caps.detected {
+            Some(*caps)
+        } else {
+            crate::gpu_offload_caps::detected()
+        };
+        if let Some(c) = effective {
+            *synced = true;
+            state.configure_from_caps(&c);
+        }
     }
 }
 
@@ -2095,7 +2229,7 @@ struct OuterWorldViewPipelines {
 // Render-world initialization, extraction, preparation, and draw systems
 // ---------------------------------------------------------------------------
 
-fn init_outer_world_gpu(
+pub(crate) fn init_outer_world_gpu(
     mut commands: Commands,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,

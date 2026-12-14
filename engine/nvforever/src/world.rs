@@ -501,9 +501,24 @@ fn bump_loaded_gen(gen: Option<&mut LoadedCellsGen>) {
     }
 }
 
+/// Optional Phase 3 GPU static shadow registration context threaded through cell streaming.
+type ShadowGpuCtx<'a> = (
+    &'a mut crate::outer_world_gpu::OuterWorldGpuState,
+    &'a mut crate::static_shadows_gpu::ActiveShadowCellTracker,
+    Option<&'a nvf_play::sim::SimState>,
+);
+
 /// [`stream`]'s actor resources and the frame's pace, as one parameter (a system takes at
 /// most 16).
-type StreamActors<'w> = (Option<Res<'w, crate::actors::ActorWorld>>, Option<Res<'w, nvf_play::sim::SimState>>, ResMut<'w, crate::readahead::ReadAhead>, Res<'w, crate::stream_pace::StreamPace>, Option<ResMut<'w, LoadedCellsGen>>);
+type StreamActors<'w> = (
+    Option<Res<'w, crate::actors::ActorWorld>>,
+    Option<Res<'w, nvf_play::sim::SimState>>,
+    ResMut<'w, crate::readahead::ReadAhead>,
+    Res<'w, crate::stream_pace::StreamPace>,
+    Option<ResMut<'w, LoadedCellsGen>>,
+    Option<ResMut<'w, crate::outer_world_gpu::OuterWorldGpuState>>,
+    Option<ResMut<'w, crate::static_shadows_gpu::ActiveShadowCellTracker>>,
+);
 
 #[allow(clippy::too_many_arguments)]
 pub fn stream(
@@ -519,7 +534,7 @@ pub fn stream(
     mut grass: crate::grass::GrassCtx,
     mut emittance: ResMut<crate::emittance::EmittanceState>,
     time: Res<Time>,
-    (actor_world, sim, mut ahead, pace, mut loaded_gen): StreamActors,
+    (actor_world, sim, mut ahead, pace, mut loaded_gen, mut outer_gpu, mut shadow_cells): StreamActors,
     mut actor_parts: ResMut<ActorParts>,
     loading: Option<Res<nvf_play::loading::Loading>>,
     children: Query<&Children>,
@@ -540,6 +555,10 @@ pub fn stream(
     let pool_travel = loading.as_deref().is_some_and(|l| travel_pool_cells(stream_pool_wait(), l.travelling()));
     let behind_screen = loading.is_some_and(|l| l.unseen_frames());
     let mut actors = actor_world.as_deref().map(|w| (w, &mut *actor_parts, sim.as_deref().map(|s| &s.world), &mut *ahead));
+    let mut shadow_gpu: Option<ShadowGpuCtx<'_>> = match (outer_gpu.as_deref_mut(), shadow_cells.as_deref_mut()) {
+        (Some(g), Some(t)) if g.static_shadows_enabled() => Some((g, t, sim.as_deref())),
+        _ => None,
+    };
     // Before the start square is in, and behind a loading screen, the budgets are whole.
     let paced = streamer.settled && !behind_screen;
     despawn_dying_up_to(&mut commands, &mut streamer.dying, &children, if paced { pace.count(DESPAWN_PER_FRAME) } else { DESPAWN_PER_FRAME });
@@ -547,7 +566,7 @@ pub fn stream(
         if streamer.loaded.is_empty() {
             let t0 = std::time::Instant::now();
             let s = &mut *streamer;
-            let e = load_cell(&mut commands, &world, CellKey::Interior(id), &mut models, &mut terrain, &mut water, &mut trees, &mut grass, &mut emittance, &mut actors, s);
+            let e = load_cell(&mut commands, &world, CellKey::Interior(id), &mut models, &mut terrain, &mut water, &mut trees, &mut grass, &mut emittance, &mut actors, &mut shadow_gpu, s);
             commands.entity(root).add_child(e);
             streamer.loaded.insert(INTERIOR_KEY, e);
             bump_loaded_gen(loaded_gen.as_deref_mut());
@@ -568,7 +587,7 @@ pub fn stream(
     let deadline = frame_start + if paced { pace.time(SPAWN_BUDGET) } else { LOADING_SCREEN_FRAME };
     let frame = CellFrame { start: frame_start, deadline, budgeted: paced, behind_screen, pool_start, pool_travel };
     let radius = streamer.radius;
-    stream_cells(&mut commands, &world, &mut streamer, root, (centre, radius), frame, &time, &mut models, &mut terrain, &mut water, &mut trees, &mut grass, &mut emittance, &mut actors, loaded_gen.as_deref_mut());
+    stream_cells(&mut commands, &world, &mut streamer, root, (centre, radius), frame, &time, &mut models, &mut terrain, &mut water, &mut trees, &mut grass, &mut emittance, &mut actors, &mut shadow_gpu, loaded_gen.as_deref_mut());
     if paced {
         pace.spent(frame_start.elapsed());
     }
@@ -613,6 +632,7 @@ fn stream_cells(
     grass: &mut crate::grass::GrassCtx,
     emittance: &mut crate::emittance::EmittanceState,
     actors: &mut Option<ActorDraw<'_, '_>>,
+    shadow_gpu: &mut Option<ShadowGpuCtx<'_>>,
     mut loaded_gen: Option<&mut LoadedCellsGen>,
 ) {
     let CellFrame { start: frame_start, deadline, budgeted, behind_screen, pool_start, pool_travel } = frame;
@@ -701,7 +721,7 @@ fn stream_cells(
             let _span = info_span!("world::cell_refs").entered();
             let (e, origin) = (sp.entity, sp.origin);
             spawn_until(&sp.refs, &mut sp.next, sliced.then_some(deadline), |r| {
-                spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, s)
+                spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, shadow_gpu, s)
             });
         }
         // All in but its grass, still on a read thread: the cell waits for it.
@@ -759,7 +779,7 @@ fn stream_cells(
         if started {
             let _span = info_span!("world::cell_refs").entered();
             spawn_until(&sp.refs, &mut sp.next, sliced.then_some(deadline), |r| {
-                spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, s)
+                spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, shadow_gpu, s)
             });
         }
         let done = started && sp.next >= sp.refs.len() && sp.grown(commands, grass, models, &mut water.buffers);
@@ -811,7 +831,7 @@ pub fn stream_staged(
     mut grass: crate::grass::GrassCtx,
     mut emittance: ResMut<crate::emittance::EmittanceState>,
     time: Res<Time<Real>>,
-    (actor_world, sim, mut ahead, pace, _loaded_gen): StreamActors,
+    (actor_world, sim, mut ahead, pace, _loaded_gen, mut outer_gpu, mut shadow_cells): StreamActors,
     mut actor_parts: ResMut<ActorParts>,
     loading: Option<Res<nvf_play::loading::Loading>>,
     children: Query<&Children>,
@@ -827,12 +847,16 @@ pub fn stream_staged(
     let deadline = frame_start + if holding { pace.time(SPAWN_BUDGET) } else { pace.time(SPAWN_BUDGET) / 2 };
     let before = (s.stats.actors.equipment_spawns, s.stats.actors.record_spawns);
     let mut actors = actor_world.as_deref().map(|w| (w, &mut *actor_parts, sim.as_deref().map(|s| &s.world), &mut *ahead));
+    let mut shadow_gpu: Option<ShadowGpuCtx<'_>> = match (outer_gpu.as_deref_mut(), shadow_cells.as_deref_mut()) {
+        (Some(g), Some(t)) if g.static_shadows_enabled() => Some((g, t, sim.as_deref())),
+        _ => None,
+    };
     match s.interior {
-        Some(id) => stream_staged_interior(&mut commands, &world, s, root, id, (deadline, time.elapsed_secs_f64()), &mut models, &mut terrain, &mut water, &mut trees, &mut emittance, &mut actors),
+        Some(id) => stream_staged_interior(&mut commands, &world, s, root, id, (deadline, time.elapsed_secs_f64()), &mut models, &mut terrain, &mut water, &mut trees, &mut emittance, &mut actors, &mut shadow_gpu),
         None => {
             let [x, y, _] = p.link.arrival.0;
             let frame = CellFrame { start: frame_start, deadline, budgeted: true, behind_screen: false, pool_start: false, pool_travel: false };
-            stream_cells(&mut commands, &world, s, root, (cell_of(x, y), STAGED_RADIUS), frame, &time.as_generic(), &mut models, &mut terrain, &mut water, &mut trees, &mut grass, &mut emittance, &mut actors, None);
+            stream_cells(&mut commands, &world, s, root, (cell_of(x, y), STAGED_RADIUS), frame, &time.as_generic(), &mut models, &mut terrain, &mut water, &mut trees, &mut grass, &mut emittance, &mut actors, &mut shadow_gpu, None);
         }
     }
     pace.spent(frame_start.elapsed());
@@ -858,6 +882,7 @@ fn stream_staged_interior(
     trees: &mut crate::tree::TreeCtx,
     emittance: &mut crate::emittance::EmittanceState,
     actors: &mut Option<ActorDraw<'_, '_>>,
+    shadow_gpu: &mut Option<ShadowGpuCtx<'_>>,
 ) {
     if s.settled {
         return;
@@ -884,7 +909,7 @@ fn stream_staged_interior(
         }
     };
     let (e, origin) = (sp.entity, sp.origin);
-    spawn_until(&sp.refs, &mut sp.next, Some(deadline), |r| spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, s));
+    spawn_until(&sp.refs, &mut sp.next, Some(deadline), |r| spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, shadow_gpu, s));
     sp.ms += t0.elapsed().as_secs_f64() * 1000.0;
     sp.frames += 1;
     if sp.next < sp.refs.len() {
@@ -2468,6 +2493,7 @@ fn load_cell(
     grass: &mut crate::grass::GrassCtx,
     emittance: &mut crate::emittance::EmittanceState,
     actors: &mut Option<ActorDraw<'_, '_>>,
+    shadow_gpu: &mut Option<ShadowGpuCtx<'_>>,
     streamer: &mut Streamer,
 ) -> Entity {
     let tile = terrain.settings.tile;
@@ -2475,7 +2501,7 @@ fn load_cell(
     let mut sp = CellSpawn { entity: cell_e, refs, next: 0, origin, ms: 0.0, frames: 1, start, grass: None };
     sp.start(commands, world, models, terrain, grass, &mut water.buffers, false, || false);
     for r in sp.refs {
-        spawn_ref(commands, world, cell_e, origin, r, models, water, trees, emittance, actors, streamer);
+        spawn_ref(commands, world, cell_e, origin, r, models, water, trees, emittance, actors, shadow_gpu, streamer);
     }
     cell_e
 }
@@ -2640,6 +2666,7 @@ fn spawn_ref(
     trees: &mut crate::tree::TreeCtx,
     emittance: &mut crate::emittance::EmittanceState,
     actors: &mut Option<ActorDraw<'_, '_>>,
+    shadow_gpu: &mut Option<ShadowGpuCtx<'_>>,
     streamer: &mut Streamer,
 ) {
     // Once the start's cells are in, an actor whose parts are not read yet is drawn when
@@ -2741,13 +2768,103 @@ fn spawn_ref(
     if how == DrawnAs::PlacedWater && spawn_placed_water(commands, cell_e, world, &base, r, streamer.interior.is_none().then(|| Vec3::from_array(p.position)), to_cell * ref_affine(&p), models, water, stats) {
         return;
     }
+    // Phase 3: register strictly-whitelisted active-cell / interior static shadow casters into
+    // `OuterWorldGpuState` (shadow-only) so their ECS shapes carry `NotShadowCaster` +
+    // `GpuStaticShadowCaster` and bypass CPU directional & ALCS shadow visibility walks.
+    let rt = to_cell * ref_affine(&p);
+    let gpu_shadow_offloaded: Option<Vec<bool>> = if override_model.is_none() {
+        if let Some((outer_gpu, tracker, sim_state)) = shadow_gpu.as_mut() {
+            if !base.worn_only && matches!(&base.sig, b"STAT" | b"SCOL") {
+                if let Some(path) = base.world_model_path() {
+                    if !is_drawn_marker(base.form_id, &path) {
+                        let mut collected = Vec::new();
+                        if crate::static_batch::try_collect_static_ref(
+                            world,
+                            &p,
+                            r,
+                            &base,
+                            &path,
+                            &base.world_alt_textures,
+                            true,
+                            rt,
+                            *sim_state,
+                            hide,
+                            models,
+                            emittance,
+                            true,
+                            &mut collected,
+                        )
+                        .is_some()
+                        {
+                            if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
+                                let submit: Vec<crate::outer_world_gpu::OuterSubmitItem> = collected
+                                    .iter()
+                                    .map(|item| crate::outer_world_gpu::OuterSubmitItem {
+                                        ref_id: r,
+                                        mesh_id: item.mesh.id(),
+                                        geom: item.geom.clone(),
+                                        material: item.material.clone(),
+                                        transform: item.transform,
+                                        // Active 5x5 / interior static shapes cast at all radii;
+                                        // directional small-caster texel culling runs on GPU.
+                                        cast_shadow: true,
+                                    })
+                                    .collect();
+                                let fallback = outer_gpu.add_shadow_only_cell_items(
+                                    cid,
+                                    origin,
+                                    &submit,
+                                    &models.materials,
+                                );
+                                let mut offloaded = vec![true; submit.len()];
+                                for fi in fallback {
+                                    if let Some(slot) = offloaded.get_mut(fi) {
+                                        *slot = false;
+                                    }
+                                }
+                                Some(offloaded)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     // A destroyed reference: its destruction stage's replacement model (destroyed.rs).
     let base = match override_model {
         Some(m) => base_object_with_model(base, &m),
         None => base,
     };
     // The reference transform replaces the model root's own (world.md §4).
-    spawn_model(commands, cell_e, world, &p, r, &base, to_cell * ref_affine(&p), models, emittance, hide, stats, SpawnMode::Full);
+    spawn_model_inner(
+        commands,
+        cell_e,
+        world,
+        &p,
+        r,
+        &base,
+        rt,
+        models,
+        emittance,
+        hide,
+        stats,
+        SpawnMode::Full,
+        gpu_shadow_offloaded.as_deref(),
+    );
 }
 
 /// A placeable water reference (PWAT): the shapes of its model (a flat square, e.g.
@@ -2825,6 +2942,25 @@ pub fn spawn_model(
     hide: &[String],
     stats: &mut StreamStats,
     mode: SpawnMode,
+) -> bool {
+    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, mode, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_model_inner(
+    commands: &mut Commands,
+    parent: Entity,
+    world: &WorldData,
+    p: &Placement,
+    r: u32,
+    base: &BaseObject,
+    rt: Affine3A,
+    models: &mut ModelCtx,
+    emittance: &mut crate::emittance::EmittanceState,
+    hide: &[String],
+    stats: &mut StreamStats,
+    mode: SpawnMode,
+    gpu_shadow_offloaded: Option<&[bool]>,
 ) -> bool {
     let scenery = mode == SpawnMode::Scenery;
     // Armour only ever worn (Non-Playable, no world model): its biped model would hang in
@@ -3057,6 +3193,12 @@ pub fn spawn_model(
         }
         if fixture {
             commands.entity(e).insert(crate::light_shadows::LightFixture);
+        }
+        if gpu_shadow_offloaded.is_some_and(|flags| flags.get(index).copied().unwrap_or(false)) {
+            commands.entity(e).insert((
+                bevy::light::NotShadowCaster,
+                crate::static_shadows_gpu::GpuStaticShadowCaster,
+            ));
         }
         stats.shapes += 1;
     }

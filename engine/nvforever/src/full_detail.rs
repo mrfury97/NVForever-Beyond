@@ -903,9 +903,10 @@ fn spawn_refs(
             let items = std::mem::take(&mut sp.batch_items);
             let refs = std::mem::take(&mut sp.batch_refs);
             for (item, ref_id) in items.into_iter().zip(refs.into_iter()) {
-                // Until Phase 3 static GPU shadows lands, keep shadow-casting ring items on ECS
+                // When Phase 3 static GPU shadows is off, keep shadow-casting ring items on ECS
                 // when the user configured sun shadow reach > 8,192 units (`ring_casts == true`).
-                let needs_cpu_shadow = ring_casts && item.cast_shadow;
+                // With Phase 3 enabled, ring shadows render directly from the GPU shadow pass.
+                let needs_cpu_shadow = ring_casts && item.cast_shadow && !gpu.static_shadows_enabled();
                 if !needs_cpu_shadow
                     && models
                         .materials

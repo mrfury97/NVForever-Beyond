@@ -195,6 +195,7 @@ type Meshes<'a> = (Entity, &'a GlobalTransform, Option<&'a Aabb>, Has<NoFrustumC
 type ChangedMeshes = (
     With<Mesh3d>,
     Without<crate::grass::GrassChunk>,
+    Without<crate::static_shadows_gpu::GpuStaticShadowCaster>,
     Or<(Changed<GlobalTransform>, Changed<Aabb>, Added<NoFrustumCulling>)>,
 );
 
@@ -220,7 +221,14 @@ fn caster_candidates(
     hold: Res<HoldLightShadowMaps>,
     mut out: ResMut<NvfShadowCasterCandidates>,
     mut grid: Local<Option<CasterGrid>>,
-    all: Query<Meshes, (With<Mesh3d>, Without<crate::grass::GrassChunk>)>,
+    all: Query<
+        Meshes,
+        (
+            With<Mesh3d>,
+            Without<crate::grass::GrassChunk>,
+            Without<crate::static_shadows_gpu::GpuStaticShadowCaster>,
+        ),
+    >,
     changed: Query<Meshes, ChangedMeshes>,
     (mut gone, mut unbounded, mut culled): (RemovedComponents<Mesh3d>, RemovedComponents<Aabb>, RemovedComponents<NoFrustumCulling>),
     lights: Query<(&GlobalTransform, Option<&PointLight>, Option<&SpotLight>)>,

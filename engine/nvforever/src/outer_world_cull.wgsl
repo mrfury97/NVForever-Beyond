@@ -50,7 +50,8 @@ struct GpuOuterCell {
     reach_max: f32,
     // bit 0: active, bit 1: hidden, bit 2: is_distant, bit 3: casts_shadow
     flags: u32,
-    _pad0: u32,
+    // Seamless-doors place layer slot: 0 = Slot A (layer 0), 1 = Slot B (layer 5), 2 = Slot C (layer 27)
+    place_slot: u32,
     _pad1: u32,
     _pad2: u32,
 }
@@ -73,6 +74,7 @@ const INST_FLAG_TWO_SIDED: u32 = 1u << 1u;
 const INST_FLAG_CAST_SHADOW: u32 = 1u << 2u;
 const INST_FLAG_ACTIVE: u32 = 1u << 3u;
 const INST_FLAG_FLIP_WINDING: u32 = 1u << 4u;
+const INST_FLAG_SHADOW_ONLY: u32 = 1u << 5u;
 
 const CELL_FLAG_ACTIVE: u32 = 1u << 0u;
 const CELL_FLAG_HIDDEN: u32 = 1u << 1u;
@@ -193,7 +195,10 @@ fn cs_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let inst = instances[idx];
     let inst_flags = bitcast<u32>(inst.world_aabb_max.w);
-    if (inst_flags & INST_FLAG_ACTIVE) == 0u || inst.index_count == 0u {
+    if (inst_flags & INST_FLAG_ACTIVE) == 0u
+        || (inst_flags & INST_FLAG_SHADOW_ONLY) != 0u
+        || inst.index_count == 0u
+    {
         return;
     }
     if inst.cell_slot >= u.counts.z {
