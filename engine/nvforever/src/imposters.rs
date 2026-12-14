@@ -13,7 +13,7 @@
 //! camera is the player's eye; the free-fly camera has no player].
 
 use crate::emittance::EmittanceState;
-use crate::world::{bevy_to_game, ref_affine, spawn_model, Streamer, WorldData, WorldRoot};
+use crate::world::{bevy_to_game, ref_affine, spawn_model_imposter, Streamer, WorldData, WorldRoot};
 use bevy::prelude::*;
 use fnv_world::placed::base_object;
 use nvf_assets::model::ModelCtx;
@@ -77,7 +77,7 @@ pub fn update(
         let Some(base) = p.base.and_then(|b| base_object(world.lo, world.schema, b)) else { continue };
         let holder = commands.spawn((Name::new(format!("Imposter {r:08X}")), Transform::IDENTITY, Visibility::default())).id();
         commands.entity(root).add_child(holder);
-        spawn_model(&mut commands, holder, &world, p, *r, &base, ref_affine(p), &mut models, &mut emittance, &s.hide, &mut s.stats, crate::world::SpawnMode::Full);
+        spawn_model_imposter(&mut commands, holder, &world, p, *r, &base, ref_affine(p), &mut models, &mut emittance, &s.hide, &mut s.stats);
         state.drawn.insert(*r, holder);
         added += 1;
     }

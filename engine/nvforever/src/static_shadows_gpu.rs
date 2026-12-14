@@ -149,10 +149,11 @@ pub const fn place_slot_index(slot: Slot) -> u32 {
 }
 
 /// Synchronize active/interior shadow cell visibility, individual persistent/static ref
-/// `Visibility` toggles, seamless-doors place slots, and guaranteed zero-leak cell freeing
-/// whenever any `CellEntity` despawns.
-#[allow(clippy::type_complexity)]
+/// `Visibility` toggles, runtime `Transform` move fallback, seamless-doors place slots, and
+/// guaranteed zero-leak cell freeing whenever any `CellEntity` despawns.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_active_shadow_cells(
+    mut commands: Commands,
     mut outer_gpu: Option<ResMut<OuterWorldGpuState>>,
     mut tracker: ResMut<ActiveShadowCellTracker>,
     mut removed: RemovedComponents<GpuStaticShadowCell>,
@@ -162,6 +163,11 @@ fn sync_active_shadow_cells(
         (&nvf_play::RefVisual, &Visibility, &ChildOf),
         (With<GpuStaticShadowCaster>, Changed<Visibility>),
     >,
+    moved_refs: Query<
+        (Entity, &nvf_play::RefVisual, &ChildOf),
+        (With<GpuStaticShadowCaster>, Changed<Transform>),
+    >,
+    added_shadow: Query<(), Added<GpuStaticShadowCaster>>,
     parents: Query<&ChildOf>,
     shadow_cells: Query<&GpuStaticShadowCell>,
 ) {
@@ -209,6 +215,30 @@ fn sync_active_shadow_cells(
                 break;
             }
         }
+    }
+
+    // Safety net: if a script or physics ever mutates `Transform` on a GPU-shadow-offloaded
+    // entity after spawn (e.g. a moved STAT/MSTT/ACTI), hide its static GPU shadow in O(1)
+    // and return it to dynamic CPU shadows immediately on the same frame.
+    for (e, rv, child_of) in &moved_refs {
+        if added_shadow.contains(e) {
+            continue;
+        }
+        let mut cur = child_of.parent();
+        for _ in 0..4 {
+            if let Ok(cell) = shadow_cells.get(cur) {
+                outer_gpu.set_ref_hidden_in_cell(cell.cell_id, rv.0, true);
+                break;
+            }
+            if let Ok(next) = parents.get(cur) {
+                cur = next.parent();
+            } else {
+                break;
+            }
+        }
+        commands
+            .entity(e)
+            .remove::<(bevy::light::NotShadowCaster, GpuStaticShadowCaster)>();
     }
 }
 
@@ -1206,5 +1236,70 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<OuterWorldGpuState>().stats().active_cells, 0);
         assert!(app.world().resource::<ActiveShadowCellTracker>().by_entity.is_empty());
+    }
+
+    #[test]
+    fn moved_gpu_shadow_caster_falls_back_to_dynamic_cpu_shadow() {
+        let mut app = App::new();
+        app.insert_resource(OuterWorldGpuState::with_capacity_and_shadows(true, true, 256));
+        app.init_resource::<ActiveShadowCellTracker>();
+        app.add_systems(Update, sync_active_shadow_cells);
+
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<NifMaterial>::default();
+        let mesh_id = meshes.add(Mesh::from(Cuboid::default())).id();
+        let mat = materials.add(nvf_assets::nif_material::nif_material(StandardMaterial::default()));
+        let geom = Arc::new(StaticShapeCpu {
+            positions: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            uvs: None,
+            colors: None,
+            tangents: None,
+            indices: vec![0, 1, 2],
+            center: Vec3::ZERO,
+            radius: 10.0,
+        });
+
+        let cid = {
+            let mut gpu = app.world_mut().resource_mut::<OuterWorldGpuState>();
+            let cid = gpu.alloc_cell().unwrap();
+            let item = OuterSubmitItem {
+                ref_id: 0xDEAD,
+                mesh_id,
+                geom,
+                material: mat,
+                transform: Affine3A::IDENTITY,
+                cast_shadow: true,
+            };
+            assert!(gpu.add_shadow_only_cell_items(cid, Vec3::ZERO, &[item], &materials).is_empty());
+            cid
+        };
+        let cell_e = app
+            .world_mut()
+            .spawn((Visibility::Inherited, GpuStaticShadowCell { cell_id: cid }))
+            .id();
+        let prop_e = app
+            .world_mut()
+            .spawn((
+                nvf_play::RefVisual(0xDEAD),
+                Transform::IDENTITY,
+                Visibility::Inherited,
+                bevy::light::NotShadowCaster,
+                GpuStaticShadowCaster,
+                ChildOf(cell_e),
+            ))
+            .id();
+
+        // Spawn frame: Added<GpuStaticShadowCaster> must NOT trigger fallback.
+        app.update();
+        assert_eq!(app.world().resource::<OuterWorldGpuState>().shadow_caster_indices().len(), 1);
+        assert!(app.world().entity(prop_e).contains::<GpuStaticShadowCaster>());
+
+        // Subsequent frame: mutating Transform hides GPU shadow and restores CPU shadow casting.
+        app.world_mut().entity_mut(prop_e).get_mut::<Transform>().unwrap().translation.x += 25.0;
+        app.update();
+        assert!(app.world().resource::<OuterWorldGpuState>().shadow_caster_indices().is_empty());
+        assert!(!app.world().entity(prop_e).contains::<GpuStaticShadowCaster>());
+        assert!(!app.world().entity(prop_e).contains::<bevy::light::NotShadowCaster>());
     }
 }

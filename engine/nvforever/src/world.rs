@@ -2909,7 +2909,7 @@ fn spawn_ref(
     if override_model.is_none()
         && (shadow_gpu.is_some() || active_batch.is_some())
         && !base.worn_only
-        && matches!(&base.sig, b"STAT" | b"SCOL" | b"CONT" | b"FURN")
+        && matches!(&base.sig, b"STAT" | b"SCOL" | b"CONT" | b"FURN" | b"MSTT" | b"ACTI")
     {
         if let Some(path) = base.world_model_path() {
             if !is_drawn_marker(base.form_id, &path) {
@@ -3061,6 +3061,7 @@ fn spawn_ref(
         SpawnMode::Full,
         gpu_shadow_offloaded.as_deref(),
         skip_shapes.as_deref(),
+        false,
     );
 }
 
@@ -3099,6 +3100,7 @@ fn spawn_placed_water(
             bevy::mesh::MeshTag::new(r),
             Transform::from_matrix(Mat4::from(rt * s.transform)),
             bevy::camera::visibility::RenderLayers::layer(crate::reflection::WATER_LAYER),
+            bevy::light::NotShadowCaster,
             RefVisual(r),
         ));
     }
@@ -3140,7 +3142,7 @@ pub fn spawn_model(
     stats: &mut StreamStats,
     mode: SpawnMode,
 ) -> bool {
-    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, mode, None, None)
+    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, mode, None, None, false)
 }
 
 /// Like [`spawn_model`], skipping any shape index where `skip_shapes[i]` is `true` (used
@@ -3161,7 +3163,26 @@ pub fn spawn_model_filtered(
     mode: SpawnMode,
     skip_shapes: Option<&[bool]>,
 ) -> bool {
-    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, mode, None, skip_shapes)
+    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, mode, None, skip_shapes, false)
+}
+
+/// Like [`spawn_model`] in `SpawnMode::Full`, tagging every spawned shape `NotShadowCaster`
+/// for far-horizon skyline/mountain imposters (`imposters.rs`).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_model_imposter(
+    commands: &mut Commands,
+    parent: Entity,
+    world: &WorldData,
+    p: &Placement,
+    r: u32,
+    base: &BaseObject,
+    rt: Affine3A,
+    models: &mut ModelCtx,
+    emittance: &mut crate::emittance::EmittanceState,
+    hide: &[String],
+    stats: &mut StreamStats,
+) -> bool {
+    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, SpawnMode::Full, None, None, true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3180,6 +3201,7 @@ fn spawn_model_inner(
     mode: SpawnMode,
     gpu_shadow_offloaded: Option<&[bool]>,
     skip_shapes: Option<&[bool]>,
+    force_no_shadows: bool,
 ) -> bool {
     let scenery = mode == SpawnMode::Scenery;
     // Armour only ever worn (Non-Playable, no world model): its biped model would hang in
@@ -3263,6 +3285,9 @@ fn spawn_model_inner(
             commands.entity(*e).insert(RefVisual(r));
             if fixture {
                 commands.entity(*e).insert(crate::light_shadows::LightFixture);
+            }
+            if force_no_shadows {
+                commands.entity(*e).insert(bevy::light::NotShadowCaster);
             }
         }
         // Drawn only: its idle plays, and that is all (no door, group, emitter, light or
@@ -3416,7 +3441,9 @@ fn spawn_model_inner(
         if fixture {
             commands.entity(e).insert(crate::light_shadows::LightFixture);
         }
-        if gpu_shadow_offloaded.is_some_and(|flags| flags.get(index).copied().unwrap_or(false)) {
+        if force_no_shadows {
+            commands.entity(e).insert(bevy::light::NotShadowCaster);
+        } else if gpu_shadow_offloaded.is_some_and(|flags| flags.get(index).copied().unwrap_or(false)) {
             commands.entity(e).insert((
                 bevy::light::NotShadowCaster,
                 crate::static_shadows_gpu::GpuStaticShadowCaster,
@@ -3427,9 +3454,10 @@ fn spawn_model_inner(
                 b"MISC" | b"ALCH" | b"AMMO" | b"BOOK" | b"KEYM" | b"NOTE" | b"INGR" | b"WEAP"
             )
         {
-            // Tiny clutter (<12 u world radius, e.g. cans, bottles, syringes, ammo boxes,
-            // books, cutlery) is sub-texel in directional cascades and bloats CPU shadow
+            // Tiny clutter (<18 u world radius for cans/bottles/boxes/books/cutlery, <12 u
+            // for small weapons) is sub-texel in directional cascades and bloats CPU shadow
             // visibility walks without contributing visible shadows.
+            let min_radius = if &base.sig == b"WEAP" { 12.0 } else { 18.0 };
             if let Some(geom) = s.static_cpu.as_ref() {
                 let xform = rt * shape;
                 let max_scale = xform
@@ -3438,7 +3466,7 @@ fn spawn_model_inner(
                     .length()
                     .max(xform.matrix3.y_axis.length())
                     .max(xform.matrix3.z_axis.length());
-                if geom.radius * max_scale < 12.0 {
+                if geom.radius * max_scale < min_radius {
                     commands.entity(e).insert(bevy::light::NotShadowCaster);
                 }
             }
@@ -3735,6 +3763,7 @@ fn spawn_water(
         MeshMaterial3d(mat),
         Transform::from_xyz(s / 2.0, s / 2.0, height),
         bevy::camera::visibility::RenderLayers::layer(crate::reflection::WATER_LAYER),
+        bevy::light::NotShadowCaster,
     ));
     stats.water_planes += 1;
 }
