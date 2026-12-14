@@ -36,6 +36,20 @@ pub const MIN_BATCH_ITEMS: usize = 4;
 /// merged AABBs stay compact and never bloat directional shadow cascade frustums.
 const SHADOW_SUBCELL_SIZE: f32 = 1024.0;
 
+/// Sub-cell grid size (2×2 = 2048-unit buckets) used for active-cell non-shadow batches
+/// so frustum/occlusion culling and HW RTGI TLAS bounds stay compact while collapsing
+/// thousands of individual `STAT`/`SCOL` ECS entities per exterior cell.
+const ACTIVE_SUBCELL_SIZE: f32 = 2048.0;
+
+/// Minimum shapes per bucket in active exterior cells (merges 2+ shapes sharing a material).
+pub const ACTIVE_MIN_BATCH_ITEMS: usize = 2;
+
+/// Whether active exterior cell static batching is enabled (`NVF_ACTIVE_STATIC_BATCH=0` disables).
+pub fn active_static_batch_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("NVF_ACTIVE_STATIC_BATCH").is_ok_and(|v| v.trim() == "0"))
+}
+
 /// Outer-ring shapes (≥3 cells / >10,000 units away) smaller than this world radius are
 /// already sub-texel in cascade 3 (`texel ~20u`) and culled by `nvf_small_caster_texels`;
 /// marking them non-shadow-casting lets them batch cell-wide without inflating shadows.
@@ -45,15 +59,20 @@ const SMALL_OUTER_SHADOW_RADIUS: f32 = 32.0;
 const FLAG_PERSISTENT: u32 = 0x400;
 
 /// One static shape scheduled to be merged into its cell's static batches.
+#[derive(Debug)]
 pub struct BatchItem {
     pub mesh: Handle<Mesh>,
     pub geom: Arc<StaticShapeCpu>,
     pub material: Handle<NifMaterial>,
     pub transform: Affine3A,
     pub cast_shadow: bool,
-    /// Alpha-tested shapes stay unmerged on the CPU `static_batch` fallback path so
-    /// per-shape alpha-mask prepass / culling semantics match pre-Phase-2 `main`.
+    /// Alpha-tested shapes stay unmerged on the outer-ring CPU fallback path so
+    /// per-shape `VisibilityRange` fade semantics match pre-Phase-2 `main`.
     pub is_alpha_mask: bool,
+    /// Eligible for `mesh_terrain_blend::BlendShape` conversion (active exterior cells).
+    pub blend_eligible: bool,
+    /// Shadows are already offloaded to Phase 3 `static_shadows_gpu` (`GpuStaticShadowCaster`).
+    pub gpu_shadow: bool,
 }
 
 /// One merged static mesh ready to insert into `Assets<Mesh>` and spawn under its cell.
@@ -62,6 +81,8 @@ pub struct BuiltBatch {
     pub material: Handle<NifMaterial>,
     pub aabb: Aabb,
     pub cast_shadow: bool,
+    pub blend_eligible: bool,
+    pub gpu_shadow: bool,
 }
 
 /// Output of [`build_cell_batches`]: genuine multi-instance merged meshes plus any
@@ -169,34 +190,63 @@ pub fn try_collect_static_ref(
             .max(transform.matrix3.z_axis.length());
         let world_radius = geom.radius * max_scale;
         let cast_shadow = allow_shadows && world_radius >= SMALL_OUTER_SHADOW_RADIUS;
-        let is_alpha_mask = models
-            .materials
-            .get(&material)
-            .is_some_and(|m| matches!(m.base.alpha_mode, AlphaMode::Mask(_)));
-        out.push(BatchItem { mesh: s.mesh.clone(), geom, material, transform, cast_shadow, is_alpha_mask });
+        let mat_ref = models.materials.get(&material);
+        let is_alpha_mask = mat_ref.is_some_and(|m| matches!(m.base.alpha_mode, AlphaMode::Mask(_)));
+        let blend_eligible = !s.external_emittance
+            && mat_ref.is_some_and(|m| crate::mesh_terrain_blend::material_reasons(m) == 0);
+        out.push(BatchItem {
+            mesh: s.mesh.clone(),
+            geom,
+            material,
+            transform,
+            cast_shadow,
+            is_alpha_mask,
+            blend_eligible,
+            gpu_shadow: false,
+        });
     }
     Some(count)
 }
 
-/// Kick off an async merge job on `nvf_assets::read_pool`.
+/// Kick off an async merge job on `nvf_assets::read_pool` (outer ring / distant).
 pub fn spawn_merge_task(items: Vec<BatchItem>) -> BatchTask {
     nvf_assets::read_pool::read_pool().spawn(async move { build_cell_batches(items) })
 }
 
-/// Merge `items` into per-`(subcell, cast_shadow, material, attr_mask)` meshes capped at
-/// [`MAX_BATCH_VERTS`]. Shadow-casting batches are bucketed into compact 1024u sub-cells
-/// so they never bloat directional shadow frustums; non-shadow-casting batches merge
-/// cell-wide. Buckets with fewer than [`MIN_BATCH_ITEMS`] items pass through untouched
-/// with their original shared `Handle<Mesh>`.
+/// Kick off an async merge job on `nvf_assets::read_pool` for an active exterior cell.
+pub fn spawn_active_merge_task(items: Vec<BatchItem>) -> BatchTask {
+    nvf_assets::read_pool::read_pool().spawn(async move { build_active_cell_batches(items) })
+}
+
+/// Merge `items` for outer-ring / distant cells into per-`(subcell, cast_shadow, material,
+/// attr_mask)` meshes capped at [`MAX_BATCH_VERTS`].
 pub fn build_cell_batches(items: Vec<BatchItem>) -> BatchResult {
+    build_cell_batches_inner(items, false, MIN_BATCH_ITEMS, false)
+}
+
+/// Merge `items` for an active exterior cell: merges both opaque and `AlphaMode::Mask`
+/// static shapes sharing `(subcell, cast_shadow, blend_eligible, gpu_shadow, material,
+/// attr_mask)` into 2×2 sub-quadrants (when GPU shadows handle shadow culling) or 4×4
+/// sub-quadrants (when CPU shadows are active), collapsing thousands of active `STAT`/`SCOL`
+/// ECS entities while preserving `mesh_terrain_blend` and HW RTGI BLAS/TLAS parity.
+pub fn build_active_cell_batches(items: Vec<BatchItem>) -> BatchResult {
+    build_cell_batches_inner(items, true, ACTIVE_MIN_BATCH_ITEMS, true)
+}
+
+fn build_cell_batches_inner(
+    items: Vec<BatchItem>,
+    merge_alpha_mask: bool,
+    min_batch_items: usize,
+    active_subcells: bool,
+) -> BatchResult {
     if items.is_empty() {
         return BatchResult { batches: Vec::new(), passthrough: Vec::new() };
     }
-    type BucketKey = (u8, bool, AssetId<NifMaterial>, u8);
+    type BucketKey = (u8, bool, bool, bool, AssetId<NifMaterial>, u8);
     let mut buckets: HashMap<BucketKey, Vec<BatchItem>> = HashMap::new();
     let mut passthrough = Vec::new();
     for item in items {
-        if item.is_alpha_mask {
+        if !merge_alpha_mask && item.is_alpha_mask {
             passthrough.push(item);
             continue;
         }
@@ -205,18 +255,27 @@ pub fn build_cell_batches(items: Vec<BatchItem>) -> BatchResult {
             let sx = (c.x / SHADOW_SUBCELL_SIZE).floor().clamp(0.0, 3.0) as u8;
             let sy = (c.y / SHADOW_SUBCELL_SIZE).floor().clamp(0.0, 3.0) as u8;
             (sy << 2) | sx
+        } else if active_subcells {
+            let c = item.transform.transform_point3(item.geom.center);
+            let sx = (c.x / ACTIVE_SUBCELL_SIZE).floor().clamp(0.0, 1.0) as u8;
+            let sy = (c.y / ACTIVE_SUBCELL_SIZE).floor().clamp(0.0, 1.0) as u8;
+            (sy << 1) | sx
         } else {
             0
         };
         let attr_mask = u8::from(item.geom.uvs.is_some())
             | (u8::from(item.geom.colors.is_some()) << 1)
             | (u8::from(item.geom.tangents.is_some()) << 2);
-        buckets.entry((subcell, item.cast_shadow, item.material.id(), attr_mask)).or_default().push(item);
+        let blend_key = active_subcells && item.blend_eligible;
+        buckets
+            .entry((subcell, item.cast_shadow, blend_key, item.gpu_shadow, item.material.id(), attr_mask))
+            .or_default()
+            .push(item);
     }
 
     let mut batches = Vec::new();
-    for ((_, cast_shadow, _, attr_mask), mut group) in buckets {
-        if group.len() < MIN_BATCH_ITEMS {
+    for ((_, cast_shadow, blend_eligible, gpu_shadow, _, attr_mask), mut group) in buckets {
+        if group.len() < min_batch_items {
             passthrough.append(&mut group);
             continue;
         }
@@ -239,14 +298,25 @@ pub fn build_cell_batches(items: Vec<BatchItem>) -> BatchResult {
                 idxs += group[end].geom.indices.len();
                 end += 1;
             }
-            if end - start < MIN_BATCH_ITEMS {
+            if end - start < min_batch_items {
                 for item in group.drain(start..end) {
                     passthrough.push(item);
                 }
                 // `drain` removed `start..end`; remaining items shifted down to `start`.
                 continue;
             }
-            if let Some(batch) = merge_slice(&group[start..end], material.clone(), cast_shadow, verts, idxs, has_uv, has_color, has_tangent) {
+            if let Some(batch) = merge_slice(
+                &group[start..end],
+                material.clone(),
+                cast_shadow,
+                blend_eligible,
+                gpu_shadow,
+                verts,
+                idxs,
+                has_uv,
+                has_color,
+                has_tangent,
+            ) {
                 batches.push(batch);
             }
             start = end;
@@ -255,10 +325,13 @@ pub fn build_cell_batches(items: Vec<BatchItem>) -> BatchResult {
     BatchResult { batches, passthrough }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn merge_slice(
     slice: &[BatchItem],
     material: Handle<NifMaterial>,
     cast_shadow: bool,
+    blend_eligible: bool,
+    gpu_shadow: bool,
     vert_cap: usize,
     idx_cap: usize,
     has_uv: bool,
@@ -352,6 +425,8 @@ fn merge_slice(
         material,
         aabb: Aabb::from_min_max(lo, hi),
         cast_shadow,
+        blend_eligible,
+        gpu_shadow,
     })
 }
 
@@ -398,6 +473,57 @@ pub fn spawn_built_batches(
     }
 }
 
+/// Spawn completed active exterior cell [`BatchResult`] under `parent` (`CellEntity`),
+/// preserving `mesh_terrain_blend::BlendShape` and Phase 3 `GpuStaticShadowCaster` tags.
+pub fn spawn_active_batches(
+    commands: &mut Commands,
+    parent: Entity,
+    result: BatchResult,
+    meshes: &mut Assets<Mesh>,
+) {
+    for batch in result.batches {
+        let mesh = meshes.add(batch.mesh);
+        let orig_mat = batch.material.clone();
+        let mut ec = commands.spawn((
+            Name::new("Active static batch"),
+            Mesh3d(mesh),
+            MeshMaterial3d(batch.material),
+            Transform::IDENTITY,
+            batch.aabb,
+            StaticBatchMesh,
+            ChildOf(parent),
+        ));
+        if batch.blend_eligible {
+            ec.insert(crate::mesh_terrain_blend::BlendShape::new(orig_mat));
+        }
+        if !batch.cast_shadow {
+            ec.insert(NotShadowCaster);
+        }
+        if batch.gpu_shadow {
+            ec.insert(crate::static_shadows_gpu::GpuStaticShadowCaster);
+        }
+    }
+    for item in result.passthrough {
+        let orig_mat = item.material.clone();
+        let mut ec = commands.spawn((
+            Mesh3d(item.mesh),
+            MeshMaterial3d(item.material),
+            Transform::from_matrix(Mat4::from(item.transform)),
+            StaticBatchMesh,
+            ChildOf(parent),
+        ));
+        if item.blend_eligible {
+            ec.insert(crate::mesh_terrain_blend::BlendShape::new(orig_mat));
+        }
+        if !item.cast_shadow {
+            ec.insert(NotShadowCaster);
+        }
+        if item.gpu_shadow {
+            ec.insert(crate::static_shadows_gpu::GpuStaticShadowCaster);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,15 +559,17 @@ mod tests {
                 transform: Affine3A::from_translation(Vec3::new(100.0 + i as f32 * 100.0, 100.0, i as f32 * 5.0)),
                 cast_shadow: true,
                 is_alpha_mask: false,
+                blend_eligible: false,
+                gpu_shadow: false,
             });
         }
         // Singletons in different subcell / material / attr mask stay passthrough.
-        items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_a.clone(), transform: Affine3A::from_translation(Vec3::new(3000.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false });
-        items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_b.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false });
-        items.push(BatchItem { mesh: Handle::default(), geom: g_no_uv, material: mat_a.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false });
+        items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_a.clone(), transform: Affine3A::from_translation(Vec3::new(3000.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false, blend_eligible: false, gpu_shadow: false });
+        items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_b.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false, blend_eligible: false, gpu_shadow: false });
+        items.push(BatchItem { mesh: Handle::default(), geom: g_no_uv, material: mat_a.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: true, is_alpha_mask: false, blend_eligible: false, gpu_shadow: false });
         // Alpha-masked items stay unmerged passthrough on CPU fallback even when >= MIN_BATCH_ITEMS.
         for _ in 0..MIN_BATCH_ITEMS {
-            items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_a.clone(), transform: Affine3A::IDENTITY, cast_shadow: false, is_alpha_mask: true });
+            items.push(BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_a.clone(), transform: Affine3A::IDENTITY, cast_shadow: false, is_alpha_mask: true, blend_eligible: false, gpu_shadow: false });
         }
 
         let res = build_cell_batches(items);
@@ -463,7 +591,16 @@ mod tests {
         let g = tri_geom(true, true);
         let mirror = Affine3A::from_scale(Vec3::new(-1.0, 1.0, 1.0));
         let items: Vec<_> = (0..MIN_BATCH_ITEMS)
-            .map(|_| BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat.clone(), transform: mirror, cast_shadow: false, is_alpha_mask: false })
+            .map(|_| BatchItem {
+                mesh: Handle::default(),
+                geom: g.clone(),
+                material: mat.clone(),
+                transform: mirror,
+                cast_shadow: false,
+                is_alpha_mask: false,
+                blend_eligible: false,
+                gpu_shadow: false,
+            })
             .collect();
         let res = build_cell_batches(items);
         assert_eq!(res.batches.len(), 1);
@@ -471,5 +608,31 @@ mod tests {
         assert_eq!(&idx[..3], &[0, 2, 1], "winding swapped for negative determinant");
         let VertexAttributeValues::Float32x4(tans) = res.batches[0].mesh.attribute(Mesh::ATTRIBUTE_TANGENT).unwrap() else { panic!("expected tangents") };
         assert_eq!(tans[0][3], -1.0, "tangent handedness flipped");
+    }
+
+    #[test]
+    fn active_cell_batches_merge_alpha_mask_into_2x2_quadrants_and_preserve_blend_and_gpu_shadow_tags() {
+        let mut mats = Assets::<NifMaterial>::default();
+        let mat_opaque = mats.add(nvf_assets::nif_material::nif_material(StandardMaterial::default()));
+        let mat_mask = mats.add(nvf_assets::nif_material::nif_material(StandardMaterial {
+            alpha_mode: AlphaMode::Mask(0.5),
+            ..default()
+        }));
+        let g = tri_geom(true, true);
+
+        let items = vec![
+            // Quadrant (0, 0): 2 opaque blendable GPU-shadow items -> merge into 1 batch.
+            BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_opaque.clone(), transform: Affine3A::from_translation(Vec3::new(200.0, 200.0, 0.0)), cast_shadow: false, is_alpha_mask: false, blend_eligible: true, gpu_shadow: true },
+            BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_opaque.clone(), transform: Affine3A::from_translation(Vec3::new(900.0, 400.0, 0.0)), cast_shadow: false, is_alpha_mask: false, blend_eligible: true, gpu_shadow: true },
+            // Quadrant (1, 0): 2 alpha-mask blendable GPU-shadow items -> ALSO merge in active cells.
+            BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_mask.clone(), transform: Affine3A::from_translation(Vec3::new(2500.0, 200.0, 0.0)), cast_shadow: false, is_alpha_mask: true, blend_eligible: true, gpu_shadow: true },
+            BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_mask.clone(), transform: Affine3A::from_translation(Vec3::new(3200.0, 400.0, 0.0)), cast_shadow: false, is_alpha_mask: true, blend_eligible: true, gpu_shadow: true },
+            // Quadrant (1, 1): 1 singleton -> passthrough.
+            BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_opaque.clone(), transform: Affine3A::from_translation(Vec3::new(3000.0, 3000.0, 0.0)), cast_shadow: false, is_alpha_mask: false, blend_eligible: false, gpu_shadow: true },
+        ];
+        let res = build_active_cell_batches(items);
+        assert_eq!(res.batches.len(), 2, "opaque + alpha-mask pairs each merge in active cells");
+        assert_eq!(res.passthrough.len(), 1, "singleton in quadrant (1,1) stays passthrough");
+        assert!(res.batches.iter().all(|b| b.blend_eligible && b.gpu_shadow && !b.cast_shadow));
     }
 }
