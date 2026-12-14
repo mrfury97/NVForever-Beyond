@@ -720,12 +720,30 @@ fn stream_cells(
         if started {
             let _span = info_span!("world::cell_refs").entered();
             let (e, origin) = (sp.entity, sp.origin);
+            let batch_on = crate::static_batch::active_static_batch_enabled();
             spawn_until(&sp.refs, &mut sp.next, sliced.then_some(deadline), |r| {
-                spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, shadow_gpu, s)
+                spawn_ref(
+                    commands,
+                    world,
+                    e,
+                    origin,
+                    r,
+                    models,
+                    water,
+                    trees,
+                    emittance,
+                    actors,
+                    shadow_gpu,
+                    batch_on.then_some(&mut sp.active_batch_items),
+                    s,
+                )
             });
         }
-        // All in but its grass, still on a read thread: the cell waits for it.
-        let done = started && sp.next >= sp.refs.len() && sp.grown(commands, grass, models, &mut water.buffers);
+        // All in but its grass / active static batch merge, still on a read thread: the cell waits.
+        let done = started
+            && sp.next >= sp.refs.len()
+            && sp.grown(commands, grass, models, &mut water.buffers)
+            && sp.finish_active_batches(commands, &mut models.meshes, sliced);
         sp.ms += t0.elapsed().as_secs_f64() * 1000.0;
         sp.frames += 1;
         if !done {
@@ -774,15 +792,44 @@ fn stream_cells(
             begin_cell(commands, world, CellKey::Exterior(c), prep, tile, models, terrain, water, sliced, s)
         };
         commands.entity(root).add_child(e);
-        let mut sp = CellSpawn { entity: e, refs, next: 0, origin, ms: 0.0, frames: 1, start, grass: None };
+        let mut sp = CellSpawn {
+            entity: e,
+            refs,
+            next: 0,
+            origin,
+            ms: 0.0,
+            frames: 1,
+            start,
+            grass: None,
+            active_batch_items: Vec::new(),
+            active_batch_task: None,
+        };
         let started = sp.start(commands, world, models, terrain, grass, &mut water.buffers, sliced, || sliced && std::time::Instant::now() >= deadline);
         if started {
             let _span = info_span!("world::cell_refs").entered();
+            let batch_on = crate::static_batch::active_static_batch_enabled();
             spawn_until(&sp.refs, &mut sp.next, sliced.then_some(deadline), |r| {
-                spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, shadow_gpu, s)
+                spawn_ref(
+                    commands,
+                    world,
+                    e,
+                    origin,
+                    r,
+                    models,
+                    water,
+                    trees,
+                    emittance,
+                    actors,
+                    shadow_gpu,
+                    batch_on.then_some(&mut sp.active_batch_items),
+                    s,
+                )
             });
         }
-        let done = started && sp.next >= sp.refs.len() && sp.grown(commands, grass, models, &mut water.buffers);
+        let done = started
+            && sp.next >= sp.refs.len()
+            && sp.grown(commands, grass, models, &mut water.buffers)
+            && sp.finish_active_batches(commands, &mut models.meshes, sliced);
         sp.ms = t0.elapsed().as_secs_f64() * 1000.0;
         if !done {
             streamer.spawning.insert(c, sp);
@@ -905,11 +952,24 @@ fn stream_staged_interior(
             // An interior has no landscape or grass: no start to take.
             let (e, refs, origin, start) = begin_cell(commands, world, CellKey::Interior(id), None, tile, models, terrain, water, true, s);
             commands.entity(root).add_child(e);
-            CellSpawn { entity: e, refs, next: 0, origin, ms: 0.0, frames: 0, start, grass: None }
+            CellSpawn {
+                entity: e,
+                refs,
+                next: 0,
+                origin,
+                ms: 0.0,
+                frames: 0,
+                start,
+                grass: None,
+                active_batch_items: Vec::new(),
+                active_batch_task: None,
+            }
         }
     };
     let (e, origin) = (sp.entity, sp.origin);
-    spawn_until(&sp.refs, &mut sp.next, Some(deadline), |r| spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, shadow_gpu, s));
+    spawn_until(&sp.refs, &mut sp.next, Some(deadline), |r| {
+        spawn_ref(commands, world, e, origin, r, models, water, trees, emittance, actors, shadow_gpu, None, s)
+    });
     sp.ms += t0.elapsed().as_secs_f64() * 1000.0;
     sp.frames += 1;
     if sp.next < sp.refs.len() {
@@ -1061,6 +1121,10 @@ pub struct CellSpawn {
     /// Its grass being grown on a read thread (grass.rs `GrassCtx::begin`); the cell is
     /// shown once it is in ([`CellSpawn::grown`]), so the grass appears with it.
     grass: Option<crate::grass::GrassGrowth>,
+    /// Strictly static exterior `STAT`/`SCOL` shapes queued for per-cell static batching.
+    active_batch_items: Vec<crate::static_batch::BatchItem>,
+    /// Background merge task on `nvf_assets::read_pool` for [`Self::active_batch_items`].
+    active_batch_task: Option<crate::static_batch::BatchTask>,
 }
 
 /// [design] What is left of a cell's start before its references are spawned
@@ -1152,6 +1216,42 @@ impl CellSpawn {
             }
             None => {
                 self.grass = Some(growth);
+                false
+            }
+        }
+    }
+
+    /// Finish merging and spawning active exterior static batches once all refs have been
+    /// walked. When `over_frames` is true, merges asynchronously on `read_pool` so cell
+    /// streaming incurs zero main-thread merge hitch; when false, merges synchronously.
+    fn finish_active_batches(
+        &mut self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        over_frames: bool,
+    ) -> bool {
+        if !self.active_batch_items.is_empty() && self.active_batch_task.is_none() {
+            let items = std::mem::take(&mut self.active_batch_items);
+            if over_frames && crate::stream_pace::on_read_threads() {
+                self.active_batch_task = Some(crate::static_batch::spawn_active_merge_task(items));
+            } else {
+                let _span = info_span!("world::active_static_batch").entered();
+                let built = crate::static_batch::build_active_cell_batches(items);
+                crate::static_batch::spawn_active_batches(commands, self.entity, built, meshes);
+                return true;
+            }
+        }
+        let Some(mut task) = self.active_batch_task.take() else {
+            return true;
+        };
+        match bevy::tasks::futures::check_ready(&mut task) {
+            Some(built) => {
+                let _span = info_span!("world::active_static_batch").entered();
+                crate::static_batch::spawn_active_batches(commands, self.entity, built, meshes);
+                true
+            }
+            None => {
+                self.active_batch_task = Some(task);
                 false
             }
         }
@@ -2498,11 +2598,38 @@ fn load_cell(
 ) -> Entity {
     let tile = terrain.settings.tile;
     let (cell_e, refs, origin, start) = begin_cell(commands, world, key, None, tile, models, terrain, water, false, streamer);
-    let mut sp = CellSpawn { entity: cell_e, refs, next: 0, origin, ms: 0.0, frames: 1, start, grass: None };
+    let mut sp = CellSpawn {
+        entity: cell_e,
+        refs,
+        next: 0,
+        origin,
+        ms: 0.0,
+        frames: 1,
+        start,
+        grass: None,
+        active_batch_items: Vec::new(),
+        active_batch_task: None,
+    };
     sp.start(commands, world, models, terrain, grass, &mut water.buffers, false, || false);
-    for r in sp.refs {
-        spawn_ref(commands, world, cell_e, origin, r, models, water, trees, emittance, actors, shadow_gpu, streamer);
+    let batch_on = matches!(key, CellKey::Exterior(_)) && crate::static_batch::active_static_batch_enabled();
+    for r in std::mem::take(&mut sp.refs) {
+        spawn_ref(
+            commands,
+            world,
+            cell_e,
+            origin,
+            r,
+            models,
+            water,
+            trees,
+            emittance,
+            actors,
+            shadow_gpu,
+            batch_on.then_some(&mut sp.active_batch_items),
+            streamer,
+        );
     }
+    sp.finish_active_batches(commands, &mut models.meshes, false);
     cell_e
 }
 
@@ -2667,6 +2794,7 @@ fn spawn_ref(
     emittance: &mut crate::emittance::EmittanceState,
     actors: &mut Option<ActorDraw<'_, '_>>,
     shadow_gpu: &mut Option<ShadowGpuCtx<'_>>,
+    active_batch: Option<&mut Vec<crate::static_batch::BatchItem>>,
     streamer: &mut Streamer,
 ) {
     // Once the start's cells are in, an actor whose parts are not read yet is drawn when
@@ -2768,82 +2896,92 @@ fn spawn_ref(
     if how == DrawnAs::PlacedWater && spawn_placed_water(commands, cell_e, world, &base, r, streamer.interior.is_none().then(|| Vec3::from_array(p.position)), to_cell * ref_affine(&p), models, water, stats) {
         return;
     }
-    // Phase 3: register strictly-whitelisted active-cell / interior static shadow casters into
-    // `OuterWorldGpuState` (shadow-only) so their ECS shapes carry `NotShadowCaster` +
-    // `GpuStaticShadowCaster` and bypass CPU directional & ALCS shadow visibility walks.
+    // Phase 3 + Active Static Batching: collect strictly-whitelisted active-cell / interior
+    // `STAT`/`SCOL` static shapes once.
+    //   1) When `static_shadows_gpu` is enabled, submit them into `OuterWorldGpuState`
+    //      (shadow-only) so their shadows bypass CPU visibility walks.
+    //   2) When `active_batch` is `Some(...)` (exterior active cell with
+    //      `NVF_ACTIVE_STATIC_BATCH=1`), enqueue all shapes into the cell's per-quadrant
+    //      static batcher instead of spawning individual ECS `Mesh3d` entities, preserving
+    //      `mesh_terrain_blend::BlendShape`, HW RTGI BLAS/TLAS, and Phase 3 GPU shadows.
     let rt = to_cell * ref_affine(&p);
-    let gpu_shadow_offloaded: Option<Vec<bool>> = if override_model.is_none() {
-        if let Some((outer_gpu, tracker, sim_state)) = shadow_gpu.as_mut() {
-            if !base.worn_only && matches!(&base.sig, b"STAT" | b"SCOL") {
-                if let Some(path) = base.world_model_path() {
-                    if !is_drawn_marker(base.form_id, &path) {
-                        let mut collected = Vec::new();
-                        if crate::static_batch::try_collect_static_ref(
-                            world,
-                            &p,
-                            r,
-                            &base,
-                            &path,
-                            &base.world_alt_textures,
-                            true,
-                            rt,
-                            *sim_state,
-                            hide,
-                            models,
-                            emittance,
-                            true,
-                            &mut collected,
-                        )
-                        .is_some()
-                        {
-                            if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
-                                let submit: Vec<crate::outer_world_gpu::OuterSubmitItem> = collected
-                                    .iter()
-                                    .map(|item| crate::outer_world_gpu::OuterSubmitItem {
-                                        ref_id: r,
-                                        mesh_id: item.mesh.id(),
-                                        geom: item.geom.clone(),
-                                        material: item.material.clone(),
-                                        transform: item.transform,
-                                        // Active 5x5 / interior static shapes cast at all radii;
-                                        // directional small-caster texel culling runs on GPU.
-                                        cast_shadow: true,
-                                    })
-                                    .collect();
-                                let fallback = outer_gpu.add_shadow_only_cell_items(
-                                    cid,
-                                    origin,
-                                    &submit,
-                                    &models.materials,
-                                );
-                                let mut offloaded = vec![true; submit.len()];
-                                for fi in fallback {
-                                    if let Some(slot) = offloaded.get_mut(fi) {
-                                        *slot = false;
-                                    }
+    let mut gpu_shadow_offloaded: Option<Vec<bool>> = None;
+    if override_model.is_none()
+        && (shadow_gpu.is_some() || active_batch.is_some())
+        && !base.worn_only
+        && matches!(&base.sig, b"STAT" | b"SCOL")
+    {
+        if let Some(path) = base.world_model_path() {
+            if !is_drawn_marker(base.form_id, &path) {
+                let sim_state = shadow_gpu.as_ref().and_then(|(_, _, s)| *s);
+                let mut collected = Vec::new();
+                if let Some(shape_count) = crate::static_batch::try_collect_static_ref(
+                    world,
+                    &p,
+                    r,
+                    &base,
+                    &path,
+                    &base.world_alt_textures,
+                    true,
+                    rt,
+                    sim_state,
+                    hide,
+                    models,
+                    emittance,
+                    true,
+                    &mut collected,
+                ) {
+                    if let Some((outer_gpu, tracker, _)) = shadow_gpu.as_mut() {
+                        if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
+                            let submit: Vec<crate::outer_world_gpu::OuterSubmitItem> = collected
+                                .iter()
+                                .map(|item| crate::outer_world_gpu::OuterSubmitItem {
+                                    ref_id: r,
+                                    mesh_id: item.mesh.id(),
+                                    geom: item.geom.clone(),
+                                    material: item.material.clone(),
+                                    transform: item.transform,
+                                    // Active 5x5 / interior static shapes cast at all radii;
+                                    // directional small-caster texel culling runs on GPU.
+                                    cast_shadow: true,
+                                })
+                                .collect();
+                            let fallback = outer_gpu.add_shadow_only_cell_items(
+                                cid,
+                                origin,
+                                &submit,
+                                &models.materials,
+                            );
+                            let mut offloaded = vec![true; submit.len()];
+                            for fi in fallback {
+                                if let Some(slot) = offloaded.get_mut(fi) {
+                                    *slot = false;
                                 }
-                                Some(offloaded)
-                            } else {
-                                None
                             }
-                        } else {
-                            None
+                            gpu_shadow_offloaded = Some(offloaded);
                         }
-                    } else {
-                        None
                     }
-                } else {
-                    None
+
+                    if let Some(batch_buf) = active_batch {
+                        for (i, item) in collected.iter_mut().enumerate() {
+                            let offloaded = gpu_shadow_offloaded
+                                .as_ref()
+                                .and_then(|v| v.get(i).copied())
+                                .unwrap_or(false);
+                            item.gpu_shadow = offloaded;
+                            // Active cells cast at all radii when CPU shadows handle them;
+                            // when offloaded to Phase 3 GPU shadows, suppress CPU shadows.
+                            item.cast_shadow = !offloaded;
+                        }
+                        batch_buf.extend(collected);
+                        stats.refs_drawn += 1;
+                        stats.shapes += shape_count;
+                        return;
+                    }
                 }
-            } else {
-                None
             }
-        } else {
-            None
         }
-    } else {
-        None
-    };
+    }
     // A destroyed reference: its destruction stage's replacement model (destroyed.rs).
     let base = match override_model {
         Some(m) => base_object_with_model(base, &m),
