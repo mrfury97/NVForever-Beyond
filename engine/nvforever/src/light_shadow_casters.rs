@@ -46,17 +46,21 @@ pub const CELL: f32 = 1024.0;
 /// cell look at [engineering choice: nearly every placed shape is smaller].
 pub const MARGIN: f32 = 512.0;
 
-/// Where a mesh is filed: a cell, or the list for every light.
+/// Where a mesh is filed: a grid cell (`radius <= MARGIN`), the bounded large-caster list
+/// (`radius > MARGIN`, sphere-tested per lamp), or the unbounded list for every light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Cell(IVec3),
+    Large(usize),
     Everywhere,
 }
 
-/// The meshes by cell ([`CELL`]) and those listed for every light.
+/// The shadow-casting meshes by cell ([`CELL`]), bounded large casters (`radius > MARGIN`),
+/// and truly unbounded casters (`NoFrustumCulling` or missing `Aabb`) listed for every light.
 #[derive(Debug, Default)]
 pub struct CasterGrid {
     cells: HashMap<IVec3, Vec<Entity>>,
+    large: Vec<(Entity, Vec3, f32)>,
     everywhere: EntityHashSet,
     at: EntityHashMap<Place>,
 }
@@ -70,7 +74,18 @@ impl CasterGrid {
     /// File a mesh by its bounds' centre and bounding radius; `bounded` false (no bounds, or
     /// not culled) lists it for every light. Moving within its cell costs a lookup.
     pub fn place(&mut self, e: Entity, centre: Vec3, radius: f32, bounded: bool) {
-        let place = if bounded && radius <= MARGIN { Place::Cell(cell_of(centre)) } else { Place::Everywhere };
+        if bounded && radius > MARGIN {
+            if let Some(&Place::Large(idx)) = self.at.get(&e) {
+                self.large[idx] = (e, centre, radius);
+                return;
+            }
+            self.remove(e);
+            let idx = self.large.len();
+            self.large.push((e, centre, radius));
+            self.at.insert(e, Place::Large(idx));
+            return;
+        }
+        let place = if bounded { Place::Cell(cell_of(centre)) } else { Place::Everywhere };
         if self.at.get(&e) == Some(&place) {
             return;
         }
@@ -80,6 +95,7 @@ impl CasterGrid {
             Place::Everywhere => {
                 self.everywhere.insert(e);
             }
+            Place::Large(_) => unreachable!(),
         }
         self.at.insert(e, place);
     }
@@ -97,6 +113,12 @@ impl CasterGrid {
                     }
                 }
             }
+            Some(Place::Large(idx)) => {
+                self.large.swap_remove(idx);
+                if let Some(&(moved, _, _)) = self.large.get(idx) {
+                    self.at.insert(moved, Place::Large(idx));
+                }
+            }
             Some(Place::Everywhere) => {
                 self.everywhere.remove(&e);
             }
@@ -108,6 +130,12 @@ impl CasterGrid {
     /// `out` (each once).
     pub fn candidates(&self, centre: Vec3, range: f32, out: &mut Vec<Entity>) {
         out.extend(self.everywhere.iter().copied());
+        for &(e, c, r) in &self.large {
+            let reach = range + r;
+            if c.distance_squared(centre) <= reach * reach {
+                out.push(e);
+            }
+        }
         let reach = range + MARGIN;
         let (lo, hi) = (cell_of(centre - reach), cell_of(centre + reach));
         for x in lo.x..=hi.x {
@@ -121,7 +149,7 @@ impl CasterGrid {
         }
     }
 
-    /// Meshes filed, and those of them listed for every light.
+    /// Meshes filed, and those of them listed unconditionally for every light (`everywhere`).
     pub fn counts(&self) -> (usize, usize) {
         (self.at.len(), self.everywhere.len())
     }
@@ -194,9 +222,18 @@ type Meshes<'a> = (Entity, &'a GlobalTransform, Option<&'a Aabb>, Has<NoFrustumC
 
 type ChangedMeshes = (
     With<Mesh3d>,
+    Without<bevy::light::NotShadowCaster>,
     Without<crate::grass::GrassChunk>,
     Without<crate::static_shadows_gpu::GpuStaticShadowCaster>,
     Or<(Changed<GlobalTransform>, Changed<Aabb>, Added<NoFrustumCulling>)>,
+);
+
+type NewlyNonCasters = (
+    With<Mesh3d>,
+    Or<(
+        Added<bevy::light::NotShadowCaster>,
+        Added<crate::static_shadows_gpu::GpuStaticShadowCaster>,
+    )>,
 );
 
 type FlashlightLights<'a> = (Entity, &'a GlobalTransform, Option<&'a PointLight>, Option<&'a SpotLight>);
@@ -215,7 +252,7 @@ fn bounds(t: &GlobalTransform, aabb: Option<&Aabb>, no_culling: bool) -> (Vec3, 
 }
 
 /// Keep the grid up to date and give each drawing lamp its candidates.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn caster_candidates(
     settings: Res<LightShadows>,
     hold: Res<HoldLightShadowMaps>,
@@ -225,12 +262,20 @@ fn caster_candidates(
         Meshes,
         (
             With<Mesh3d>,
+            Without<bevy::light::NotShadowCaster>,
             Without<crate::grass::GrassChunk>,
             Without<crate::static_shadows_gpu::GpuStaticShadowCaster>,
         ),
     >,
     changed: Query<Meshes, ChangedMeshes>,
-    (mut gone, mut unbounded, mut culled): (RemovedComponents<Mesh3d>, RemovedComponents<Aabb>, RemovedComponents<NoFrustumCulling>),
+    newly_non_casters: Query<Entity, NewlyNonCasters>,
+    (mut gone, mut unbounded, mut culled, mut re_cast, mut re_cpu_shadow): (
+        RemovedComponents<Mesh3d>,
+        RemovedComponents<Aabb>,
+        RemovedComponents<NoFrustumCulling>,
+        RemovedComponents<bevy::light::NotShadowCaster>,
+        RemovedComponents<crate::static_shadows_gpu::GpuStaticShadowCaster>,
+    ),
     lights: Query<(&GlobalTransform, Option<&PointLight>, Option<&SpotLight>)>,
     flashlights: Query<FlashlightLights, FlashlightFilter>,
 ) {
@@ -247,18 +292,28 @@ fn caster_candidates(
         gone.clear();
         unbounded.clear();
         culled.clear();
+        re_cast.clear();
+        re_cpu_shadow.clear();
         return;
     }
     if let Some(g) = grid.as_mut() {
         for e in gone.read() {
             g.remove(e);
         }
+        for e in &newly_non_casters {
+            g.remove(e);
+        }
         for (e, t, aabb, no_culling) in &changed {
             let (c, r, b) = bounds(t, aabb, no_culling);
             g.place(e, c, r, b);
         }
-        // Bounds or culling taken away: filed again by what is left.
-        for e in unbounded.read().chain(culled.read()) {
+        // Bounds/culling changed or entity became a CPU shadow caster again: re-file it.
+        for e in unbounded
+            .read()
+            .chain(culled.read())
+            .chain(re_cast.read())
+            .chain(re_cpu_shadow.read())
+        {
             if let Ok((e, t, aabb, no_culling)) = all.get(e) {
                 let (c, r, b) = bounds(t, aabb, no_culling);
                 g.place(e, c, r, b);
@@ -268,6 +323,8 @@ fn caster_candidates(
         gone.clear();
         unbounded.clear();
         culled.clear();
+        re_cast.clear();
+        re_cpu_shadow.clear();
         let mut g = CasterGrid::default();
         for (e, t, aabb, no_culling) in &all {
             let (c, r, b) = bounds(t, aabb, no_culling);
@@ -351,7 +408,7 @@ mod tests {
         }
         g.place(e(90_000), Vec3::new(9000.0, 0.0, 0.0), 2000.0, true);
         g.place(e(90_001), Vec3::ZERO, 0.0, false);
-        assert_eq!(g.counts(), (meshes.len() + 2, 2));
+        assert_eq!(g.counts(), (meshes.len() + 2, 1), "only the unbounded mesh is unconditionally everywhere");
         for (light, range) in [(Vec3::new(100.0, 200.0, -50.0), 600.0), (Vec3::new(-5100.0, 0.0, 2900.0), 1000.0), (Vec3::new(3000.0, 900.0, 0.0), 300.0)] {
             let mut list = Vec::new();
             g.candidates(light, range, &mut list);
@@ -361,13 +418,18 @@ mod tests {
                     assert!(list.contains(m), "{m} at {c} missed by the light at {light}");
                 }
             }
-            assert!(list.contains(&e(90_000)) && list.contains(&e(90_001)), "the large and the unbounded for every light");
+            assert!(!list.contains(&e(90_000)), "distant bounded large mesh (9000u away, r=2000) is sphere-culled");
+            assert!(list.contains(&e(90_001)), "unbounded mesh still reaches every light");
             let mut unique = list.clone();
             unique.sort_unstable();
             unique.dedup();
             assert_eq!(unique.len(), list.len(), "each once");
             assert!(list.len() < meshes.len() / 4, "only the cells around: {} of {}", list.len(), meshes.len());
         }
+        // A lamp near the large bounded building DOES receive it.
+        let mut near_building = Vec::new();
+        g.candidates(Vec3::new(7500.0, 0.0, 0.0), 600.0, &mut near_building);
+        assert!(near_building.contains(&e(90_000)));
     }
 
     #[test]
@@ -382,12 +444,63 @@ mod tests {
         assert!(near.is_empty(), "moved away");
         g.place(e(1), Vec3::new(5000.0, 0.0, 10.0), MARGIN + 1.0, true);
         g.candidates(Vec3::ZERO, 500.0, &mut near);
-        assert_eq!(near, vec![e(1)], "grown past the margin: everywhere");
+        assert!(near.is_empty(), "bounded large mesh 5000u away does not reach origin lamp");
+        g.candidates(Vec3::new(4200.0, 0.0, 10.0), 500.0, &mut near);
+        assert_eq!(near, vec![e(1)], "bounded large mesh reaches overlapping lamp");
         g.remove(e(1));
         assert_eq!(g.counts(), (0, 0));
         g.remove(e(1));
         assert_eq!(g.counts(), (0, 0), "removing twice is harmless");
         assert_eq!(cell_of(Vec3::new(-1.0, 0.0, CELL)), IVec3::new(-1, 0, 1));
+    }
+
+    #[test]
+    fn not_shadow_caster_toggle_updates_caster_grid() {
+        let mut app = App::new();
+        app.insert_resource(LightShadows { choice: 1 });
+        let mut hold = HoldLightShadowMaps::default();
+        let lamp = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::from(Transform::from_xyz(0.0, 100.0, 0.0)),
+                PointLight { shadow_maps_enabled: true, range: 600.0, ..default() },
+            ))
+            .id();
+        hold.slots.insert(lamp, 0);
+        app.insert_resource(hold);
+        app.init_resource::<NvfShadowCasterCandidates>();
+        app.add_systems(Update, caster_candidates);
+
+        let prop = app
+            .world_mut()
+            .spawn((
+                Mesh3d::default(),
+                GlobalTransform::from(Transform::from_xyz(50.0, 0.0, 0.0)),
+                Aabb::from_min_max(Vec3::splat(-20.0), Vec3::splat(20.0)),
+            ))
+            .id();
+        let non_caster = app
+            .world_mut()
+            .spawn((
+                Mesh3d::default(),
+                bevy::light::NotShadowCaster,
+                GlobalTransform::from(Transform::from_xyz(60.0, 0.0, 0.0)),
+                Aabb::from_min_max(Vec3::splat(-2000.0), Vec3::splat(2000.0)),
+            ))
+            .id();
+
+        app.update();
+        let list = app.world().resource::<NvfShadowCasterCandidates>().lights.get(&lamp).unwrap();
+        assert!(list.contains(&prop));
+        assert!(!list.contains(&non_caster), "NotShadowCaster excluded on initial build");
+
+        // Adding NotShadowCaster removes `prop`; removing it from `non_caster` adds it in.
+        app.world_mut().entity_mut(prop).insert(bevy::light::NotShadowCaster);
+        app.world_mut().entity_mut(non_caster).remove::<bevy::light::NotShadowCaster>();
+        app.update();
+        let list = app.world().resource::<NvfShadowCasterCandidates>().lights.get(&lamp).unwrap();
+        assert!(!list.contains(&prop), "newly NotShadowCaster removed from grid");
+        assert!(list.contains(&non_caster), "re-enabled shadow caster filed into grid");
     }
 
     #[test]
