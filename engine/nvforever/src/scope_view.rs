@@ -1233,6 +1233,7 @@ mod tests {
             own: Affine3A::IDENTITY,
             cpu: None,
             static_cpu: None,
+            trans_cpu: None,
             segments: Vec::new(),
             external_emittance: false,
             block: 0,

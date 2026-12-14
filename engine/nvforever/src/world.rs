@@ -2917,22 +2917,42 @@ fn spawn_ref(
                 let mut collected = Vec::new();
                 let mut batch_eligible = false;
                 let collected_res = if matches!(&base.sig, b"STAT" | b"SCOL") {
-                    if let Some(res) = crate::static_batch::try_collect_static_ref(
-                        world,
-                        &p,
-                        r,
-                        &base,
-                        &path,
-                        &base.world_alt_textures,
-                        true,
-                        rt,
-                        sim_state,
-                        hide,
-                        models,
-                        emittance,
-                        true,
-                        &mut collected,
-                    ) {
+                    let try_active = if active_batch.is_some() {
+                        crate::static_batch::try_collect_active_static_ref(
+                            world,
+                            &p,
+                            r,
+                            &base,
+                            &path,
+                            &base.world_alt_textures,
+                            true,
+                            rt,
+                            sim_state,
+                            hide,
+                            models,
+                            emittance,
+                            true,
+                            &mut collected,
+                        )
+                    } else {
+                        crate::static_batch::try_collect_static_ref(
+                            world,
+                            &p,
+                            r,
+                            &base,
+                            &path,
+                            &base.world_alt_textures,
+                            true,
+                            rt,
+                            sim_state,
+                            hide,
+                            models,
+                            emittance,
+                            true,
+                            &mut collected,
+                        )
+                    };
+                    if let Some(res) = try_active {
                         batch_eligible = true;
                         Some(res)
                     } else if shadow_gpu.is_some() {
@@ -2979,52 +2999,66 @@ fn spawn_ref(
                 if let Some(res) = collected_res {
                     let mut offloaded_collected = vec![false; collected.len()];
                     if let Some((outer_gpu, tracker, _)) = shadow_gpu.as_mut() {
-                        if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
-                            let submit: Vec<crate::outer_world_gpu::OuterSubmitItem> = collected
-                                .iter()
-                                .map(|item| crate::outer_world_gpu::OuterSubmitItem {
-                                    ref_id: r,
-                                    mesh_id: item.mesh.id(),
-                                    geom: item.geom.clone(),
-                                    material: item.material.clone(),
-                                    transform: item.transform,
-                                    // Active 5x5 / interior static shapes cast at all radii;
-                                    // directional small-caster texel culling runs on GPU.
-                                    cast_shadow: true,
-                                })
-                                .collect();
-                            let fallback = outer_gpu.add_shadow_only_cell_items(
-                                cid,
-                                origin,
-                                &submit,
-                                &models.materials,
-                            );
-                            offloaded_collected.fill(true);
-                            for fi in fallback {
-                                if let Some(slot) = offloaded_collected.get_mut(fi) {
-                                    *slot = false;
-                                }
+                        let mut submit = Vec::with_capacity(collected.len());
+                        let mut submit_map = Vec::with_capacity(collected.len());
+                        for (ci, item) in collected.iter().enumerate() {
+                            if item.is_transparent {
+                                continue;
                             }
-                            let mut by_shape = vec![false; res.total_shapes];
-                            for (&shape_idx, &is_off) in
-                                res.shape_indices.iter().zip(offloaded_collected.iter())
-                            {
-                                if let Some(slot) = by_shape.get_mut(shape_idx) {
-                                    *slot = is_off;
+                            submit.push(crate::outer_world_gpu::OuterSubmitItem {
+                                ref_id: r,
+                                mesh_id: item.mesh.id(),
+                                geom: item.geom.clone(),
+                                material: item.material.clone(),
+                                transform: item.transform,
+                                // Active 5x5 / interior static shapes cast at all radii;
+                                // directional small-caster texel culling runs on GPU.
+                                cast_shadow: true,
+                            });
+                            submit_map.push(ci);
+                        }
+                        if !submit.is_empty() {
+                            if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
+                                let fallback = outer_gpu.add_shadow_only_cell_items(
+                                    cid,
+                                    origin,
+                                    &submit,
+                                    &models.materials,
+                                );
+                                for &ci in &submit_map {
+                                    offloaded_collected[ci] = true;
                                 }
+                                for fi in fallback {
+                                    if let Some(&ci) = submit_map.get(fi) {
+                                        offloaded_collected[ci] = false;
+                                    }
+                                }
+                                let mut by_shape = vec![false; res.total_shapes];
+                                for (&shape_idx, &is_off) in
+                                    res.shape_indices.iter().zip(offloaded_collected.iter())
+                                {
+                                    if let Some(slot) = by_shape.get_mut(shape_idx) {
+                                        *slot = is_off;
+                                    }
+                                }
+                                gpu_shadow_offloaded = Some(by_shape);
                             }
-                            gpu_shadow_offloaded = Some(by_shape);
                         }
                     }
 
                     if batch_eligible {
                         if let Some(batch_buf) = active_batch {
                             for (i, item) in collected.iter_mut().enumerate() {
-                                let offloaded = offloaded_collected.get(i).copied().unwrap_or(false);
-                                item.gpu_shadow = offloaded;
-                                // Active cells cast at all radii when CPU shadows handle them;
-                                // when offloaded to Phase 3 GPU shadows, suppress CPU shadows.
-                                item.cast_shadow = !offloaded;
+                                if item.is_transparent {
+                                    item.gpu_shadow = false;
+                                    item.cast_shadow = false;
+                                } else {
+                                    let offloaded = offloaded_collected.get(i).copied().unwrap_or(false);
+                                    item.gpu_shadow = offloaded;
+                                    // Active cells cast at all radii when CPU shadows handle them;
+                                    // when offloaded to Phase 3 GPU shadows, suppress CPU shadows.
+                                    item.cast_shadow = !offloaded;
+                                }
                             }
                             batch_buf.extend(collected);
                             stats.shapes += res.collected;
@@ -4286,6 +4320,7 @@ pub(crate) mod tests {
             own,
             cpu: None,
             static_cpu: None,
+            trans_cpu: None,
             segments: Vec::new(),
             external_emittance: false,
             look: nvf_assets::material_anim::Look::stored([0.0; 3], 1.0, 1.0),

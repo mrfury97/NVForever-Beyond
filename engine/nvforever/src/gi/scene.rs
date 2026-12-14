@@ -43,8 +43,8 @@ pub const MAX_FAR_LOD_RANGE: f32 = 35_000.0;
 const FAR_LOD_MIN_RADIUS: f32 = 400.0;
 /// Maximum distant LOD instances admitted into the TLAS per extraction scan.
 const MAX_FAR_LOD_INSTANCES: usize = 256;
-/// Cap on new BLAS builds per frame to prevent streaming hitches.
-const MAX_BLAS_BUILDS_PER_FRAME: usize = 64;
+/// Cap on new BLAS builds per frame to prevent streaming hitches in dense modded cells.
+const MAX_BLAS_BUILDS_PER_FRAME: usize = 24;
 
 static VALIDATION_ERROR_TRIPPED: AtomicBool = AtomicBool::new(false);
 
@@ -396,8 +396,27 @@ pub fn update_gi_scene_cache(
     mut cache: ResMut<GiSceneCache>,
     tuning: Option<Res<GiTuning>>,
     mut removed: RemovedComponents<Mesh3d>,
-    all_meshes: Query<GiCacheItem<'static, 'static>, (Without<SkyDome>, Without<CloudLayer>, Without<GrassChunk>)>,
-    changed_meshes: Query<GiCacheItem<'static, 'static>, (Without<SkyDome>, Without<CloudLayer>, Without<GrassChunk>, GiChangedFilter)>,
+    all_meshes: Query<
+        GiCacheItem<'static, 'static>,
+        (
+            Without<SkyDome>,
+            Without<CloudLayer>,
+            Without<GrassChunk>,
+            Without<bevy::mesh::skinning::SkinnedMesh>,
+            Without<crate::water::DistantWater>,
+        ),
+    >,
+    changed_meshes: Query<
+        GiCacheItem<'static, 'static>,
+        (
+            Without<SkyDome>,
+            Without<CloudLayer>,
+            Without<GrassChunk>,
+            Without<bevy::mesh::skinning::SkinnedMesh>,
+            Without<crate::water::DistantWater>,
+            GiChangedFilter,
+        ),
+    >,
     changed_materials_only: Query<(), (Or<(Added<Mesh3d>, Changed<Mesh3d>, Changed<MeshMaterial3d<NifMaterial>>, Changed<MeshMaterial3d<StandardMaterial>>, Changed<MeshMaterial3d<TerrainMaterial>>)>,)>,
     nif_mats: Option<Res<Assets<NifMaterial>>>,
     std_mats: Option<Res<Assets<StandardMaterial>>>,
