@@ -348,6 +348,15 @@ pub struct DrawMeshRow {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct RecordTypeRow {
+    pub kind: String,
+    pub meshes: u32,
+    pub cpu_shadows: u32,
+    pub gpu_shadows: u32,
+    pub in_ring: u32,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct SceneCensus {
     pub valid: bool,
     pub cell_desc: String,
@@ -369,6 +378,7 @@ pub struct SceneCensus {
     pub alcs_shadow_lights: u32,
     pub by_mod: Vec<DrawModRow>,
     pub top_meshes: Vec<DrawMeshRow>,
+    pub by_record_type: Vec<RecordTypeRow>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -668,6 +678,21 @@ pub fn format_full_report(s: &ProbeSummary) -> String {
         let _ = writeln!(out, "  {:<32} {:>9} {:>9} {:>9} {:>9}", "Plugin", "Entities", "Meshes", "Skinned", "Shadows");
         for m in c.by_mod.iter().take(15) {
             let _ = writeln!(out, "  {:<32.32} {:>9} {:>9} {:>9} {:>9}", m.mod_name, m.entities, m.meshes, m.skinned, m.shadow_casters);
+        }
+    }
+    if !c.by_record_type.is_empty() {
+        let _ = writeln!(out, "\n  Mesh & Shadow-Caster Breakdown by Record / Engine Type:");
+        let _ = writeln!(
+            out,
+            "  {:<28} {:>9} {:>11} {:>11} {:>9}",
+            "Type", "Meshes", "CPU Shadows", "GPU Shadows", "In Ring"
+        );
+        for r in c.by_record_type.iter().take(24) {
+            let _ = writeln!(
+                out,
+                "  {:<28.28} {:>9} {:>11} {:>11} {:>9}",
+                r.kind, r.meshes, r.cpu_shadows, r.gpu_shadows, r.in_ring
+            );
         }
     }
     if !c.top_meshes.is_empty() {

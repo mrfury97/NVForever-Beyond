@@ -124,6 +124,10 @@ type Pieces = Vec<Vec<(Handle<Mesh>, Handle<NifMaterial>, Transform)>>;
 /// owner's `FalloutPrefs.ini` values (the game's "Very High" preset, which ships as
 /// `VeryHigh.ini` next to the game) [observed]; how the game uses them is
 /// [hypothesis] (module docs, layer3.md).
+/// Marker placed on distant terrain/object LOD chunk `Mesh3d` entities spawned by `lod.rs`.
+#[derive(Component)]
+pub struct LodMesh;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LodSettings {
     /// `[TerrainManager] fBlockLoadDistance`: no object block beyond (and the terrain
@@ -1177,7 +1181,7 @@ pub fn update_lod(
 }
 
 fn spawn_entity(commands: &mut Commands, root: Entity, mesh: Handle<Mesh>, material: Handle<NifMaterial>, t: Transform, fade: Option<VisibilityRange>) -> Entity {
-    let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), t)).id();
+    let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), t, LodMesh)).id();
     if let Some(r) = fade {
         commands.entity(e).insert(r);
     }
