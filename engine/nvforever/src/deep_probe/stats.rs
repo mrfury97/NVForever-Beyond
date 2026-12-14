@@ -201,6 +201,9 @@ pub fn classify_subsystem(span: &str) -> &'static str {
     if span == "schedule::ExtractWait" {
         return "Render Sync / Extract Wait";
     }
+    if span.starts_with("post::") {
+        return "PostUpdate Sub-Stages";
+    }
     if span.starts_with("schedule::") {
         return "Main Schedule (Release)";
     }
@@ -401,6 +404,7 @@ pub struct SceneCensus {
     pub by_mod: Vec<DrawModRow>,
     pub top_meshes: Vec<DrawMeshRow>,
     pub by_record_type: Vec<RecordTypeRow>,
+    pub static_rejections: crate::static_batch::RejectionSnapshot,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -695,6 +699,28 @@ pub fn format_full_report(s: &ProbeSummary) -> String {
         "Lights: {} dir | {} point | {} spot | {} ALCS shadow-casting",
         c.dir_lights, c.point_lights, c.spot_lights, c.alcs_shadow_lights
     );
+    let rej = c.static_rejections;
+    if rej.transparent_subshape
+        + rej.enable_parent
+        + rej.persistent
+        + rej.rig_or_anim
+        + rej.dest_or_script
+        + rej.fixture_or_hidden
+        + rej.moved_or_scaled
+        > 0
+    {
+        let _ = writeln!(
+            out,
+            "Static Offload Rejections (session): transparent={} | enable_parent={} | persistent={} | rig_anim={} | dest_script={} | fixture={} | moved={}",
+            rej.transparent_subshape,
+            rej.enable_parent,
+            rej.persistent,
+            rej.rig_or_anim,
+            rej.dest_or_script,
+            rej.fixture_or_hidden,
+            rej.moved_or_scaled
+        );
+    }
     if !c.by_mod.is_empty() {
         let _ = writeln!(out, "  Top Plugins by Spawned Mesh Entities:");
         let _ = writeln!(out, "  {:<32} {:>9} {:>9} {:>9} {:>9}", "Plugin", "Entities", "Meshes", "Skinned", "Shadows");
@@ -906,11 +932,12 @@ pub fn stage_rows_from_totals(
     }
     stages.sort_by(|a, b| b.avg_ms.total_cmp(&a.avg_ms));
 
-    // Compute Share% over frame-blocking work only so off-frame background pools (audio decode,
-    // read-ahead I/O) never distort Main/Render CPU percentages.
+    // Compute Share% over frame-blocking top-level work only so off-frame background pools
+    // and `post::*` sub-stage timers (already inside `schedule::PostUpdate`) never distort Share%.
+    const POST_SUB: &str = "PostUpdate Sub-Stages";
     let sub_sum: f64 = sub_map
         .iter()
-        .filter(|(&name, _)| name != WORKER_SUBSYSTEM)
+        .filter(|(&name, _)| name != WORKER_SUBSYSTEM && name != POST_SUB)
         .map(|(_, v)| v.0)
         .sum::<f64>()
         .max(0.0001);
@@ -920,7 +947,7 @@ pub fn stage_rows_from_totals(
             name: name.to_string(),
             avg_ms,
             max_ms,
-            pct: if name == WORKER_SUBSYSTEM {
+            pct: if name == WORKER_SUBSYSTEM || name == POST_SUB {
                 0.0
             } else {
                 (avg_ms / sub_sum) * 100.0
@@ -929,9 +956,10 @@ pub fn stage_rows_from_totals(
         })
         .collect();
     subsystems.sort_by(|a, b| {
-        let aw = a.name == WORKER_SUBSYSTEM;
-        let bw = b.name == WORKER_SUBSYSTEM;
-        aw.cmp(&bw).then_with(|| b.avg_ms.total_cmp(&a.avg_ms))
+        let rank = |n: &str| if n == WORKER_SUBSYSTEM { 2 } else if n == POST_SUB { 1 } else { 0 };
+        rank(&a.name)
+            .cmp(&rank(&b.name))
+            .then_with(|| b.avg_ms.total_cmp(&a.avg_ms))
     });
     (stages, subsystems)
 }

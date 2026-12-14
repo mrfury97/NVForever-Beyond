@@ -7,6 +7,7 @@
 //! without altering appearance, GI albedo/BLAS validity, or cell fade/unload lifecycle.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
@@ -57,6 +58,43 @@ const SMALL_OUTER_SHADOW_RADIUS: f32 = 32.0;
 
 /// Persistent REFR flag (`0x400`): scripts can target persistent refs by FormID.
 const FLAG_PERSISTENT: u32 = 0x400;
+
+/// Session-wide diagnostic counters tracking why `STAT`/`SCOL`/`CONT`/`FURN` references
+/// were rejected from static batching or Phase 3 GPU shadow offload (surfaced in `F9`
+/// Performance Probe Section 6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RejectionSnapshot {
+    pub transparent_subshape: u64,
+    pub enable_parent: u64,
+    pub persistent: u64,
+    pub rig_or_anim: u64,
+    pub dest_or_script: u64,
+    pub fixture_or_hidden: u64,
+    pub moved_or_scaled: u64,
+    pub disabled: u64,
+}
+
+static REJ_TRANSPARENT: AtomicU64 = AtomicU64::new(0);
+static REJ_ENABLE_PARENT: AtomicU64 = AtomicU64::new(0);
+static REJ_PERSISTENT: AtomicU64 = AtomicU64::new(0);
+static REJ_RIG_ANIM: AtomicU64 = AtomicU64::new(0);
+static REJ_DEST_SCRIPT: AtomicU64 = AtomicU64::new(0);
+static REJ_FIXTURE_HIDDEN: AtomicU64 = AtomicU64::new(0);
+static REJ_MOVED_SCALED: AtomicU64 = AtomicU64::new(0);
+static REJ_DISABLED: AtomicU64 = AtomicU64::new(0);
+
+pub fn rejection_snapshot() -> RejectionSnapshot {
+    RejectionSnapshot {
+        transparent_subshape: REJ_TRANSPARENT.load(Ordering::Relaxed),
+        enable_parent: REJ_ENABLE_PARENT.load(Ordering::Relaxed),
+        persistent: REJ_PERSISTENT.load(Ordering::Relaxed),
+        rig_or_anim: REJ_RIG_ANIM.load(Ordering::Relaxed),
+        dest_or_script: REJ_DEST_SCRIPT.load(Ordering::Relaxed),
+        fixture_or_hidden: REJ_FIXTURE_HIDDEN.load(Ordering::Relaxed),
+        moved_or_scaled: REJ_MOVED_SCALED.load(Ordering::Relaxed),
+        disabled: REJ_DISABLED.load(Ordering::Relaxed),
+    }
+}
 
 /// One static shape scheduled to be merged into its cell's static batches.
 #[derive(Debug)]
@@ -219,26 +257,35 @@ fn try_collect_static_ref_inner(
         return None;
     }
     // 2. Exclude deleted, disabled, enable-parented, and (unless shadow-only) persistent refs.
-    if p.deleted() || !enabled || p.initially_disabled() || p.enable_parent.is_some() {
+    if p.deleted() || !enabled || p.initially_disabled() {
+        REJ_DISABLED.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    if p.enable_parent.is_some() {
+        REJ_ENABLE_PARENT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     if !allow_persistent
         && ((p.flags & FLAG_PERSISTENT) != 0
             || world.index.refs.get(&r).is_some_and(|e| e.persistent))
     {
+        REJ_PERSISTENT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     // 3. Exclude any ref with live script movement or scale overrides.
     if sim.is_some_and(|s| s.moved_pose(r).is_some() || s.script_scale(r).is_some()) {
+        REJ_MOVED_SCALED.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     // 4. Exclude diagnostic hide patterns and light fixtures (`LightFixture` marker).
     let lower = path.to_ascii_lowercase();
     if hide.iter().any(|h| lower.contains(h.as_str())) || crate::light_shadows::is_fixture_model(path) {
+        REJ_FIXTURE_HIDDEN.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     // 5. Exclude destructible or scripted base forms.
     if base_has_dest_or_script(world, base.form_id) {
+        REJ_DEST_SCRIPT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     // 6. Model must already be prepared and strictly non-animated / non-special.
@@ -251,11 +298,13 @@ fn try_collect_static_ref_inner(
         || model.loose
         || model.nodes.iter().any(|n| n.billboard.is_some() || n.damage_stages.is_some() || n.addon.is_some())
     {
+        REJ_RIG_ANIM.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     // 7. Every shape must have compact opaque/mask CPU geometry (guarantees no Blend/Add/
     //    Multiply/refract/blended_cutout/morph/skin shapes are ever batched).
     if !model.shapes.iter().all(|s| s.static_cpu.is_some()) {
+        REJ_TRANSPARENT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     // Collect all shapes with their resolved material (including shared XEMI emittance
