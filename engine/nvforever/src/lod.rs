@@ -299,6 +299,8 @@ struct TerrainEntities {
     key: TerrainKey,
     /// Drawn: `Some(true)` generated, `Some(false)` the game's, `None` nothing (no file).
     drawn: Option<bool>,
+    /// Last applied shadow-caster state (`Some(true)` = casts, `Some(false)` = `NotShadowCaster`).
+    shadow: Option<bool>,
 }
 
 /// One object block's entities.
@@ -311,6 +313,8 @@ struct BlockEntities {
     steps: [u8; CELLS],
     key: BlockKey,
     drawn: bool,
+    /// Last applied shadow-caster state for unsplit `entities` (`pieces` follow per-cell reach).
+    shadow: Option<bool>,
 }
 
 fn despawn_all(commands: &mut Commands, entities: impl IntoIterator<Item = Entity>) {
@@ -366,6 +370,8 @@ pub struct LodState {
     /// diffuse was still on its way.
     warned: HashSet<Chunk>,
     unguarded: HashSet<Chunk>,
+    /// Last `(centre, shadow_reach_key)` used to tag distant `LodMesh` entities `NotShadowCaster`.
+    last_shadow_key: Option<(Grid, i32)>,
 }
 
 /// Object-block work over a run, for the exit log (stress runs and smoke read it).
@@ -635,6 +641,7 @@ impl LodState {
             surfaces: SurfaceStats::default(),
             warned: HashSet::new(),
             unguarded: HashSet::new(),
+            last_shadow_key: None,
         }
     }
 
@@ -951,6 +958,38 @@ pub(crate) fn block_masks(cells: &[(Grid, bool)], o: Grid) -> HashMap<Grid, (u16
     masks
 }
 
+/// Whether a distant LOD square covering `[cx, cx + level] x [cy, cy + level]` can reach
+/// within `reach` game units of any point inside cell `centre`.
+pub fn lod_square_casts_shadows(
+    shadows: bool,
+    reach: f32,
+    level: i32,
+    cx: i32,
+    cy: i32,
+    centre: Grid,
+) -> bool {
+    if !shadows || reach <= 0.0 {
+        return false;
+    }
+    let side = level.max(1);
+    let dx_cells = if centre.0 + 1 <= cx {
+        cx - (centre.0 + 1)
+    } else if cx + side <= centre.0 {
+        centre.0 - (cx + side)
+    } else {
+        0
+    };
+    let dy_cells = if centre.1 + 1 <= cy {
+        cy - (centre.1 + 1)
+    } else if cy + side <= centre.1 {
+        centre.1 - (cy + side)
+    } else {
+        0
+    };
+    let dist = ((dx_cells * dx_cells + dy_cells * dy_cells) as f32).sqrt() * CELL_SIZE;
+    dist < reach
+}
+
 /// Distant LOD each frame. The cells it gives way to are the loaded ones and, with the
 /// full-detail ring on, the ring's (`crate::full_detail::DrawnCells`): both cut the LOD
 /// terrain out and hide their object-block segments alike.
@@ -964,6 +1003,7 @@ pub fn update_lod(
     mut models: ModelCtx,
     pace: Res<crate::stream_pace::StreamPace>,
     mut contents: ResMut<BlockContents>,
+    sky: Option<Res<crate::sky::SkyState>>,
 ) {
     if !lod.enabled {
         return;
@@ -1178,6 +1218,52 @@ pub fn update_lod(
         lod.generated = lod.terrain.values().filter(|t| t.drawn == Some(true)).count();
         lod.blocks = lod.block_entities.values().filter(|b| b.drawn).count();
     }
+
+    // Tag distant LOD terrain chunks and object blocks outside the sun's shadow cascade reach
+    // with `NotShadowCaster` so Bevy stops walking 200-350 far-field LOD meshes across all 4
+    // directional shadow cascades every frame. Chunks overlapping or bordering the player's
+    // cell stay shadow casters (preserving `shadow_probe` parity during cell fades).
+    let (shadows_on, shadow_reach) = match sky.as_deref() {
+        Some(s) => (s.shadows, s.shadow_distance * s.shadow_reach),
+        None => (true, crate::sky::DEFAULT_SHADOW_DISTANCE),
+    };
+    let shadow_key = (c, if shadows_on { shadow_reach.round() as i32 } else { -1 });
+    let lod_mut = &mut *lod;
+    let key_changed = lod_mut.last_shadow_key != Some(shadow_key);
+    if changed || key_changed {
+        let apply_shadow = |commands: &mut Commands, e: Entity, casts: bool| {
+            if casts {
+                commands.entity(e).remove::<bevy::light::NotShadowCaster>();
+            } else {
+                commands.entity(e).insert(bevy::light::NotShadowCaster);
+            }
+        };
+        for (&(lvl, cx, cy), t) in lod_mut.terrain.iter_mut().chain(lod_mut.outgoing.iter_mut()) {
+            let casts = lod_square_casts_shadows(shadows_on, shadow_reach, lvl, cx, cy, c);
+            if t.shadow != Some(casts) {
+                t.shadow = Some(casts);
+                for &e in &t.entities {
+                    apply_shadow(&mut commands, e, casts);
+                }
+            }
+        }
+        for (&sq, b) in &mut lod_mut.block_entities {
+            let sq_casts = lod_square_casts_shadows(shadows_on, shadow_reach, LEVEL, sq.0, sq.1, c);
+            if b.shadow != Some(sq_casts) || key_changed {
+                b.shadow = Some(sq_casts);
+                for &e in &b.entities {
+                    apply_shadow(&mut commands, e, sq_casts);
+                }
+                for &(idx, e) in &b.pieces {
+                    let px = sq.0 + (idx % LEVEL as usize) as i32;
+                    let py = sq.1 + (idx / LEVEL as usize) as i32;
+                    let piece_casts = lod_square_casts_shadows(shadows_on, shadow_reach, 1, px, py, c);
+                    apply_shadow(&mut commands, e, piece_casts);
+                }
+            }
+        }
+        lod_mut.last_shadow_key = Some(shadow_key);
+    }
 }
 
 fn spawn_entity(commands: &mut Commands, root: Entity, mesh: Handle<Mesh>, material: Handle<NifMaterial>, t: Transform, fade: Option<VisibilityRange>) -> Entity {
@@ -1249,7 +1335,7 @@ fn spawn_terrain(
 ) -> TerrainEntities {
     let (level, cx, cy) = chunk;
     let overlaps = !key.full.is_empty();
-    let mut out = TerrainEntities { entities: Vec::new(), key, drawn: None };
+    let mut out = TerrainEntities { entities: Vec::new(), key, drawn: None, shadow: None };
     let generated = lod.gen.as_ref().filter(|_| out.key.generated);
     if let Some((gen, gc)) = generated.and_then(|g| g.ready.get(&(cx, cy)).map(|c| (g, c))) {
         let mesh = if overlaps {
@@ -2145,5 +2231,20 @@ mod tests {
         assert_eq!(block.base.perceptual_roughness, LOD_TERRAIN_ROUGHNESS);
         assert_eq!(block.base.reflectance, LOD_TERRAIN_REFLECTANCE);
         assert!(!lod_surface_needs_matte(&block, true));
+    }
+
+    #[test]
+    fn lod_square_shadow_reach_excludes_distant_chunks_and_keeps_near_ones() {
+        // Level-4 chunk covering [-4..0, -4..0] contains centre (-2, -2) -> casts.
+        assert!(lod_square_casts_shadows(true, 8000.0, 4, -4, -4, (-2, -2)));
+        // Level-4 chunk bordering centre cell (dx=1 cell = 4096u < 8000u) -> casts.
+        assert!(lod_square_casts_shadows(true, 8000.0, 4, 0, -4, (-2, -2)));
+        // Level-4 chunk 2 cells away (dx=2 cells = 8192u >= 8000u) -> NotShadowCaster!
+        assert!(!lod_square_casts_shadows(true, 8000.0, 4, 1, -4, (-2, -2)));
+        // Level-8 / 16 / 32 far chunks -> NotShadowCaster!
+        assert!(!lod_square_casts_shadows(true, 8000.0, 8, 8, 0, (-2, -2)));
+        assert!(!lod_square_casts_shadows(true, 12_000.0, 16, 16, 0, (-2, -2)));
+        // Shadows disabled -> never casts.
+        assert!(!lod_square_casts_shadows(false, 12_000.0, 4, -4, -4, (-2, -2)));
     }
 }
