@@ -182,9 +182,31 @@ impl SampleAcc {
     }
 }
 
+/// Returns true if `span` was recorded on a detached off-frame background worker pool
+/// (e.g. `sfx::decode [worker]` on `IoTaskPool` or `texture::read [worker]` on `NVF Read Pool`).
+#[inline]
+pub fn is_worker_span(span: &str) -> bool {
+    span.ends_with(" [worker]")
+}
+
+/// Subsystem label used for detached background worker pools that do not block the frame.
+pub const WORKER_SUBSYSTEM: &str = "Background Workers (off-frame)";
+
 /// Classifies a Bevy / NVForever `tracing` span key into a high-level subsystem bucket
 /// (native Rust replacement for VS's loaded-DLL stack sampler).
 pub fn classify_subsystem(span: &str) -> &'static str {
+    if is_worker_span(span) {
+        return WORKER_SUBSYSTEM;
+    }
+    if span == "schedule::ExtractWait" {
+        return "Render Sync / Extract Wait";
+    }
+    if span.starts_with("schedule::") {
+        return "Main Schedule (Release)";
+    }
+    if span.starts_with("render::") {
+        return "Render Thread (Release)";
+    }
     let lower = span.to_ascii_lowercase();
     if lower.starts_with("phys::")
         || lower.contains("rapier")
@@ -884,18 +906,33 @@ pub fn stage_rows_from_totals(
     }
     stages.sort_by(|a, b| b.avg_ms.total_cmp(&a.avg_ms));
 
-    let sub_sum: f64 = sub_map.values().map(|v| v.0).sum::<f64>().max(0.0001);
+    // Compute Share% over frame-blocking work only so off-frame background pools (audio decode,
+    // read-ahead I/O) never distort Main/Render CPU percentages.
+    let sub_sum: f64 = sub_map
+        .iter()
+        .filter(|(&name, _)| name != WORKER_SUBSYSTEM)
+        .map(|(_, v)| v.0)
+        .sum::<f64>()
+        .max(0.0001);
     let mut subsystems: Vec<SubsystemRow> = sub_map
         .into_iter()
         .map(|(name, (avg_ms, max_ms, span_count))| SubsystemRow {
             name: name.to_string(),
             avg_ms,
             max_ms,
-            pct: (avg_ms / sub_sum) * 100.0,
+            pct: if name == WORKER_SUBSYSTEM {
+                0.0
+            } else {
+                (avg_ms / sub_sum) * 100.0
+            },
             span_count,
         })
         .collect();
-    subsystems.sort_by(|a, b| b.avg_ms.total_cmp(&a.avg_ms));
+    subsystems.sort_by(|a, b| {
+        let aw = a.name == WORKER_SUBSYSTEM;
+        let bw = b.name == WORKER_SUBSYSTEM;
+        aw.cmp(&bw).then_with(|| b.avg_ms.total_cmp(&a.avg_ms))
+    });
     (stages, subsystems)
 }
 
@@ -929,6 +966,25 @@ mod tests {
         assert_eq!(classify_subsystem("check_dir_light_mesh_visibility"), "Shadows & Lights");
         assert_eq!(classify_subsystem("grass_gpu::run_grass_scatter"), "World, Terrain & Foliage");
         assert_eq!(classify_subsystem("finish_command_buffer[extract]"), "Render Thread & Vulkan");
+        assert_eq!(classify_subsystem("sfx::decode [worker]"), WORKER_SUBSYSTEM);
+        assert_eq!(classify_subsystem("schedule::Update"), "Main Schedule (Release)");
+        assert_eq!(classify_subsystem("schedule::ExtractWait"), "Render Sync / Extract Wait");
+        assert_eq!(classify_subsystem("render::Prepare"), "Render Thread (Release)");
+    }
+
+    #[test]
+    fn worker_spans_are_excluded_from_frame_blocking_share_pct() {
+        let mut totals = HashMap::new();
+        totals.insert("schedule::Update".to_string(), (0.040, 10));
+        totals.insert("schedule::PostUpdate".to_string(), (0.060, 10));
+        totals.insert("sfx::decode [worker]".to_string(), (0.500, 10));
+        let peaks = HashMap::new();
+        let (_stages, subs) = stage_rows_from_totals(&totals, &peaks, 10, 10.0);
+        let main = subs.iter().find(|s| s.name == "Main Schedule (Release)").unwrap();
+        let worker = subs.iter().find(|s| s.name == WORKER_SUBSYSTEM).unwrap();
+        assert!((main.pct - 100.0).abs() < 0.01, "worker must not dilute frame-blocking share");
+        assert_eq!(worker.pct, 0.0);
+        assert_eq!(subs.last().unwrap().name, WORKER_SUBSYSTEM, "worker bucket sorts below frame-blocking work");
     }
 
     #[test]

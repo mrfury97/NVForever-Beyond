@@ -53,7 +53,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bevy::app::{MainScheduleOrder, RunFixedMainLoop};
 use bevy::diagnostic::DiagnosticsStore;
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::diagnostic::{DiagnosticsRecorder, RenderDiagnosticsPlugin, RenderDiagnosticsRecorded};
@@ -245,6 +247,33 @@ struct RenderSpan {
     wait_began: Option<Instant>,
 }
 
+/// Zero-overhead release-mode Main schedule stage timer feeding `deep_probe` only while
+/// `crate::profile::probe_active()` is true.
+#[derive(Resource, Default)]
+struct MainStageTimer {
+    stage_start: Option<Instant>,
+    last_end: Option<Instant>,
+}
+
+/// Zero-overhead release-mode Render schedule stage timer feeding `deep_probe` only while
+/// `crate::profile::probe_active()` is true.
+#[derive(Resource, Default)]
+struct RenderStageTimer {
+    stage_start: Option<Instant>,
+    wait_start: Option<Instant>,
+}
+
+#[derive(ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
+struct ProbeMarkPreUpdate;
+#[derive(ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
+struct ProbeMarkFixed;
+#[derive(ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
+struct ProbeMarkUpdate;
+#[derive(ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
+struct ProbeMarkPostUpdate;
+#[derive(ScheduleLabel, Debug, Hash, PartialEq, Eq, Clone)]
+struct ProbeMarkLast;
+
 /// Whether Bevy's render diagnostics were added when the app was built (by this row at
 /// the start, or by a measuring aid), set once every plugin is built.
 #[derive(Resource, Clone, Copy, Default)]
@@ -302,16 +331,58 @@ pub fn build_play(app: &mut App, diagnostics: bool, log_start: bool) {
         .insert_resource(OverlayAddedDiagnostics(added))
         .init_resource::<MainSpan>()
         .init_resource::<ExtractSpan>()
+        .init_resource::<MainStageTimer>()
         .init_resource::<GpuFrames>()
         .add_systems(First, extract_end.before(main_begin))
         .add_systems(First, main_begin.before(bevy::time::TimeSystems))
         .add_systems(Last, main_end.before(crate::frame_pace::cap_rate))
         .add_systems(Last, extract_begin.after(crate::frame_pace::cap_rate));
+
+    // Register exact inter-schedule boundary markers in `MainScheduleOrder` so F9 Performance
+    // Probe gets full release-build Main CPU schedule breakdown with zero cost when idle.
+    if let Some(mut order) = app.world_mut().get_resource_mut::<MainScheduleOrder>() {
+        order.insert_before(PreUpdate, ProbeMarkPreUpdate);
+        order.insert_before(RunFixedMainLoop, ProbeMarkFixed);
+        order.insert_before(Update, ProbeMarkUpdate);
+        order.insert_before(PostUpdate, ProbeMarkPostUpdate);
+        order.insert_before(Last, ProbeMarkLast);
+    }
+    app.add_systems(ProbeMarkPreUpdate, probe_finish_first)
+        .add_systems(ProbeMarkFixed, probe_finish_pre_update)
+        .add_systems(ProbeMarkUpdate, probe_finish_fixed)
+        .add_systems(ProbeMarkPostUpdate, probe_finish_update)
+        .add_systems(ProbeMarkLast, probe_finish_post_update);
+
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render
             .insert_resource(clock.clone())
             .init_resource::<RenderSpan>()
+            .init_resource::<RenderStageTimer>()
             .add_systems(Render, render_begin.before(RenderSystems::ExtractCommands))
+            .add_systems(
+                Render,
+                probe_render_after_extract
+                    .after(RenderSystems::ExtractCommands)
+                    .before(RenderSystems::Queue),
+            )
+            .add_systems(
+                Render,
+                probe_render_after_queue
+                    .after(RenderSystems::PhaseSort)
+                    .before(RenderSystems::Prepare),
+            )
+            .add_systems(
+                Render,
+                probe_render_after_prepare
+                    .after(RenderSystems::Prepare)
+                    .before(RenderSystems::Render),
+            )
+            .add_systems(
+                Render,
+                probe_render_after_render
+                    .after(RenderSystems::Render)
+                    .before(RenderSystems::Cleanup),
+            )
             .add_systems(Render, (wait_begin.before(bevy::render::view::prepare_windows), wait_end.after(bevy::render::view::prepare_windows)).in_set(RenderSystems::PrepareViews))
             .add_systems(Render, render_end.after(RenderSystems::PostCleanup));
     }
@@ -410,13 +481,80 @@ fn gate_recorder(world: &mut World) {
     }
 }
 
-fn main_begin(clock: Res<SplitClock>, mut span: ResMut<MainSpan>) {
+fn main_begin(
+    clock: Res<SplitClock>,
+    mut span: ResMut<MainSpan>,
+    mut stage: ResMut<MainStageTimer>,
+) {
     span.0 = clock.0.stamp();
+    if crate::profile::probe_active() {
+        let now = Instant::now();
+        if let Some(prev) = stage.last_end.take() {
+            crate::profile::record_probe_span(
+                "schedule::ExtractWait",
+                now.saturating_duration_since(prev).as_secs_f64(),
+            );
+        }
+        stage.stage_start = Some(now);
+    } else if stage.stage_start.is_some() || stage.last_end.is_some() {
+        stage.stage_start = None;
+        stage.last_end = None;
+    }
 }
 
-fn main_end(clock: Res<SplitClock>, mut span: ResMut<MainSpan>) {
+#[inline]
+fn probe_advance_main(stage: &mut MainStageTimer, finished: &'static str) {
+    if !crate::profile::probe_active() {
+        stage.stage_start = None;
+        return;
+    }
+    let now = Instant::now();
+    if let Some(t0) = stage.stage_start {
+        crate::profile::record_probe_span(finished, now.saturating_duration_since(t0).as_secs_f64());
+    }
+    stage.stage_start = Some(now);
+}
+
+fn probe_finish_first(mut stage: ResMut<MainStageTimer>) {
+    probe_advance_main(&mut stage, "schedule::First");
+}
+
+fn probe_finish_pre_update(mut stage: ResMut<MainStageTimer>) {
+    probe_advance_main(&mut stage, "schedule::PreUpdate");
+}
+
+fn probe_finish_fixed(mut stage: ResMut<MainStageTimer>) {
+    probe_advance_main(&mut stage, "schedule::FixedMain");
+}
+
+fn probe_finish_update(mut stage: ResMut<MainStageTimer>) {
+    probe_advance_main(&mut stage, "schedule::Update");
+}
+
+fn probe_finish_post_update(mut stage: ResMut<MainStageTimer>) {
+    probe_advance_main(&mut stage, "schedule::PostUpdate");
+}
+
+fn main_end(
+    clock: Res<SplitClock>,
+    mut span: ResMut<MainSpan>,
+    mut stage: ResMut<MainStageTimer>,
+) {
     if let Some(s) = span.0.take() {
         clock.0.main.add(s.generation, s.at.elapsed());
+    }
+    if crate::profile::probe_active() {
+        let now = Instant::now();
+        if let Some(t0) = stage.stage_start.take() {
+            crate::profile::record_probe_span(
+                "schedule::Last",
+                now.saturating_duration_since(t0).as_secs_f64(),
+            );
+        }
+        stage.last_end = Some(now);
+    } else {
+        stage.stage_start = None;
+        stage.last_end = None;
     }
 }
 
@@ -432,25 +570,91 @@ fn extract_end(clock: Res<SplitClock>, mut span: ResMut<ExtractSpan>) {
     }
 }
 
-fn render_begin(clock: Res<SplitClock>, mut span: ResMut<RenderSpan>) {
+fn render_begin(
+    clock: Res<SplitClock>,
+    mut span: ResMut<RenderSpan>,
+    mut stage: ResMut<RenderStageTimer>,
+) {
     *span = RenderSpan { began: clock.0.stamp(), wait_began: None };
-}
-
-fn wait_begin(mut span: ResMut<RenderSpan>) {
-    if span.began.is_some() {
-        span.wait_began = Some(Instant::now());
+    if crate::profile::probe_active() {
+        stage.stage_start = Some(Instant::now());
+        stage.wait_start = None;
+    } else {
+        stage.stage_start = None;
+        stage.wait_start = None;
     }
 }
 
-fn wait_end(clock: Res<SplitClock>, mut span: ResMut<RenderSpan>) {
+#[inline]
+fn probe_advance_render(stage: &mut RenderStageTimer, finished: &'static str) {
+    if !crate::profile::probe_active() {
+        stage.stage_start = None;
+        return;
+    }
+    let now = Instant::now();
+    if let Some(t0) = stage.stage_start {
+        crate::profile::record_probe_span(finished, now.saturating_duration_since(t0).as_secs_f64());
+    }
+    stage.stage_start = Some(now);
+}
+
+fn probe_render_after_extract(mut stage: ResMut<RenderStageTimer>) {
+    probe_advance_render(&mut stage, "render::ExtractAndAssets");
+}
+
+fn probe_render_after_queue(mut stage: ResMut<RenderStageTimer>) {
+    probe_advance_render(&mut stage, "render::QueueAndSort");
+}
+
+fn probe_render_after_prepare(mut stage: ResMut<RenderStageTimer>) {
+    probe_advance_render(&mut stage, "render::Prepare");
+}
+
+fn probe_render_after_render(mut stage: ResMut<RenderStageTimer>) {
+    probe_advance_render(&mut stage, "render::Render");
+}
+
+fn wait_begin(mut span: ResMut<RenderSpan>, mut stage: ResMut<RenderStageTimer>) {
+    let now = if span.began.is_some() || crate::profile::probe_active() {
+        Some(Instant::now())
+    } else {
+        None
+    };
+    if span.began.is_some() {
+        span.wait_began = now;
+    }
+    if crate::profile::probe_active() {
+        stage.wait_start = now;
+    }
+}
+
+fn wait_end(
+    clock: Res<SplitClock>,
+    mut span: ResMut<RenderSpan>,
+    mut stage: ResMut<RenderStageTimer>,
+) {
     if let (Some(s), Some(at)) = (span.began, span.wait_began.take()) {
         clock.0.wait.add(s.generation, at.elapsed());
     }
+    if let Some(at) = stage.wait_start.take() {
+        if crate::profile::probe_active() {
+            crate::profile::record_probe_span("render::SurfaceWait", at.elapsed().as_secs_f64());
+        }
+    }
 }
 
-fn render_end(clock: Res<SplitClock>, mut span: ResMut<RenderSpan>) {
+fn render_end(
+    clock: Res<SplitClock>,
+    mut span: ResMut<RenderSpan>,
+    mut stage: ResMut<RenderStageTimer>,
+) {
     if let Some(s) = span.began.take() {
         clock.0.render.add(s.generation, s.at.elapsed());
+    }
+    if let Some(t0) = stage.stage_start.take() {
+        if crate::profile::probe_active() {
+            crate::profile::record_probe_span("render::Cleanup", t0.elapsed().as_secs_f64());
+        }
     }
 }
 
