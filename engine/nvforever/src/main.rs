@@ -153,6 +153,7 @@ mod game_digest;
 mod graphics;
 mod gpu_offload_caps;
 mod outer_world_gpu;
+mod static_shadows_gpu;
 mod grass;
 mod grass_fire_fx;
 mod grass_gpu;
@@ -2762,6 +2763,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // Entity-less GPU-driven static outer world (Phase 2 CPU -> GPU offload; gated by
     // `GpuOffloadCaps::outer_world_gpu_enabled` / `NVF_GPU_OUTER_WORLD`).
     .add_plugins(outer_world_gpu::OuterWorldGpuPlugin)
+    // GPU-culled indirect static shadow passes (Phase 3 CPU -> GPU offload; gated by
+    // `GpuOffloadCaps::static_shadows_gpu_enabled` / `NVF_GPU_STATIC_SHADOWS`).
+    .add_plugins(static_shadows_gpu::StaticShadowsGpuPlugin)
     // Distant objects (#3014), off unless the settings or --graphics-only turn it on:
     // draw-only scenery beyond the ring the LOD blocks do not hold (distant_objects.rs).
     .add_plugins(distant_objects::DistantObjectsPlugin)

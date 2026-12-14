@@ -82,6 +82,10 @@ fn swap_models(
     drawn: Query<(Entity, &RefVisual, &ChildOf), crate::lights::NotLightSource>,
     cells: Query<&Transform, With<CellEntity>>,
     (ring_cells, mut ring): (Query<(&Transform, &crate::full_detail::RingCell)>, Option<ResMut<crate::full_detail::FullDetailRing>>),
+    (mut outer_gpu, shadow_cells): (
+        Option<ResMut<crate::outer_world_gpu::OuterWorldGpuState>>,
+        Option<Res<crate::static_shadows_gpu::ActiveShadowCellTracker>>,
+    ),
 ) {
     *wait -= time.delta_secs();
     if *wait > 0.0 {
@@ -119,6 +123,9 @@ fn swap_models(
         let Some(base) = p.base.and_then(|b| base_object(world.lo, world.schema, b)) else { continue };
         for (e, _) in &mine {
             commands.entity(*e).try_despawn();
+        }
+        if let (Some(gpu), Some(tracker)) = (outer_gpu.as_deref_mut(), shadow_cells.as_deref()) {
+            tracker.hide_ref(cell_e, r, gpu);
         }
         let base = match want.get(&r) {
             Some(m) => {

@@ -4870,6 +4870,31 @@ pub fn per_view_shadow_pass<const IS_LATE: bool>(
     time_span.end(ctx.command_encoder());
 }
 
+/// NVForever Phase 3 GPU-culled static shadow pass hook (render-world resource).
+///
+/// Inserted by `nvforever::static_shadows_gpu` when `static_shadows_gpu_enabled` is true;
+/// absent when disabled so the default shadow path incurs zero overhead.
+#[derive(Resource, Clone, Copy)]
+pub struct NvfStaticShadowPassHook {
+    /// Runs the GPU compute cull pass for one active shadow view before its render pass opens.
+    /// Returns `Some(slot)` if static shadow geometry should be drawn inside the render pass,
+    /// or `None` to skip (e.g. ArmsShade light, non-world RenderLayers, or arenas not ready).
+    pub cull: fn(
+        world: &World,
+        ctx: &mut RenderContext,
+        view_light_entity: Entity,
+        extracted_light_view: &ExtractedView,
+    ) -> Option<u32>,
+    /// Records the indirect GPU static shadow draw calls inside the active shadow render pass
+    /// immediately after Bevy's own `shadow_phase.render(...)`.
+    pub draw: for<'a> fn(
+        world: &'a World,
+        render_pass: &mut TrackedRenderPass<'a>,
+        slot: u32,
+        is_directional: bool,
+    ),
+}
+
 /// A common helper function to render a shadow map.
 #[allow(clippy::too_many_arguments)]
 fn view_shadow_pass<const IS_LATE: bool>(
@@ -4895,6 +4920,17 @@ fn view_shadow_pass<const IS_LATE: bool>(
     #[cfg(feature = "trace")]
     let _shadow_pass_span = info_span!("", "{}", view_light.pass_name).entered();
 
+    // NVForever Phase 3: GPU-cull static shadow casters before opening the render pass.
+    // Skipped on late occlusion passes and on ALCS composited faces (`!face.after`), which
+    // already receive static shadows via the static-cache texture copy below.
+    let nvf_static_hook = if !IS_LATE && !nvf_static_face.is_some_and(|f| !f.after) {
+        world.get_resource::<NvfStaticShadowPassHook>().copied()
+    } else {
+        None
+    };
+    let nvf_static_slot = nvf_static_hook
+        .and_then(|hook| (hook.cull)(world, ctx, view_light_entity, extracted_light_view));
+
     // NVForever static shadow cache: a composited face gets the cache's layer copied in before
     // its first pass (the early one), and is then drawn over it (its attachment loads).
     if let Some(face) = nvf_static_face.filter(|f| !IS_LATE && !f.after) {
@@ -4914,6 +4950,14 @@ fn view_shadow_pass<const IS_LATE: bool>(
 
     if let Err(err) = shadow_phase.render(&mut render_pass, world, view_light_entity) {
         error!("Error encountered while rendering the shadow phase {err:?}");
+    }
+
+    if let (Some(slot), Some(hook)) = (nvf_static_slot, nvf_static_hook) {
+        let is_directional = matches!(
+            world.get::<LightEntity>(view_light_entity),
+            Some(LightEntity::Directional { .. })
+        );
+        (hook.draw)(world, &mut render_pass, slot, is_directional);
     }
 
     // NVForever static shadow cache: a face drawn into the cache has its layer copied into
