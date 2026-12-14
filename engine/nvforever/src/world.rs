@@ -2905,6 +2905,7 @@ fn spawn_ref(
     //      full ECS `RefVisual` entities with O(1) `Changed<Visibility>` GPU shadow sync.
     let rt = to_cell * ref_affine(&p);
     let mut gpu_shadow_offloaded: Option<Vec<bool>> = None;
+    let mut skip_shapes: Option<Vec<bool>> = None;
     if override_model.is_none()
         && (shadow_gpu.is_some() || active_batch.is_some())
         && !base.worn_only
@@ -2915,8 +2916,8 @@ fn spawn_ref(
                 let sim_state = shadow_gpu.as_ref().and_then(|(_, _, s)| *s);
                 let mut collected = Vec::new();
                 let mut batch_eligible = false;
-                let shape_count_opt = if matches!(&base.sig, b"STAT" | b"SCOL") {
-                    if let Some(n) = crate::static_batch::try_collect_static_ref(
+                let collected_res = if matches!(&base.sig, b"STAT" | b"SCOL") {
+                    if let Some(res) = crate::static_batch::try_collect_static_ref(
                         world,
                         &p,
                         r,
@@ -2933,7 +2934,7 @@ fn spawn_ref(
                         &mut collected,
                     ) {
                         batch_eligible = true;
-                        Some(n)
+                        Some(res)
                     } else if shadow_gpu.is_some() {
                         crate::static_batch::try_collect_static_shadow_ref(
                             world,
@@ -2975,7 +2976,8 @@ fn spawn_ref(
                     None
                 };
 
-                if let Some(shape_count) = shape_count_opt {
+                if let Some(res) = collected_res {
+                    let mut offloaded_collected = vec![false; collected.len()];
                     if let Some((outer_gpu, tracker, _)) = shadow_gpu.as_mut() {
                         if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
                             let submit: Vec<crate::outer_world_gpu::OuterSubmitItem> = collected
@@ -2997,32 +2999,41 @@ fn spawn_ref(
                                 &submit,
                                 &models.materials,
                             );
-                            let mut offloaded = vec![true; submit.len()];
+                            offloaded_collected.fill(true);
                             for fi in fallback {
-                                if let Some(slot) = offloaded.get_mut(fi) {
+                                if let Some(slot) = offloaded_collected.get_mut(fi) {
                                     *slot = false;
                                 }
                             }
-                            gpu_shadow_offloaded = Some(offloaded);
+                            let mut by_shape = vec![false; res.total_shapes];
+                            for (&shape_idx, &is_off) in
+                                res.shape_indices.iter().zip(offloaded_collected.iter())
+                            {
+                                if let Some(slot) = by_shape.get_mut(shape_idx) {
+                                    *slot = is_off;
+                                }
+                            }
+                            gpu_shadow_offloaded = Some(by_shape);
                         }
                     }
 
                     if batch_eligible {
                         if let Some(batch_buf) = active_batch {
                             for (i, item) in collected.iter_mut().enumerate() {
-                                let offloaded = gpu_shadow_offloaded
-                                    .as_ref()
-                                    .and_then(|v| v.get(i).copied())
-                                    .unwrap_or(false);
+                                let offloaded = offloaded_collected.get(i).copied().unwrap_or(false);
                                 item.gpu_shadow = offloaded;
                                 // Active cells cast at all radii when CPU shadows handle them;
                                 // when offloaded to Phase 3 GPU shadows, suppress CPU shadows.
                                 item.cast_shadow = !offloaded;
                             }
                             batch_buf.extend(collected);
-                            stats.refs_drawn += 1;
-                            stats.shapes += shape_count;
-                            return;
+                            stats.shapes += res.collected;
+                            if res.all_handled() {
+                                stats.refs_drawn += 1;
+                                return;
+                            }
+                            // Mixed NIF: spawn only the remaining transparent/billboard/addon parts.
+                            skip_shapes = Some(res.mask);
                         }
                     }
                 }
@@ -3049,6 +3060,7 @@ fn spawn_ref(
         stats,
         SpawnMode::Full,
         gpu_shadow_offloaded.as_deref(),
+        skip_shapes.as_deref(),
     );
 }
 
@@ -3128,7 +3140,28 @@ pub fn spawn_model(
     stats: &mut StreamStats,
     mode: SpawnMode,
 ) -> bool {
-    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, mode, None)
+    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, mode, None, None)
+}
+
+/// Like [`spawn_model`], skipping any shape index where `skip_shapes[i]` is `true` (used
+/// when static opaque/mask shapes of a mixed NIF were already batched or sent to the GPU).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_model_filtered(
+    commands: &mut Commands,
+    parent: Entity,
+    world: &WorldData,
+    p: &Placement,
+    r: u32,
+    base: &BaseObject,
+    rt: Affine3A,
+    models: &mut ModelCtx,
+    emittance: &mut crate::emittance::EmittanceState,
+    hide: &[String],
+    stats: &mut StreamStats,
+    mode: SpawnMode,
+    skip_shapes: Option<&[bool]>,
+) -> bool {
+    spawn_model_inner(commands, parent, world, p, r, base, rt, models, emittance, hide, stats, mode, None, skip_shapes)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3146,6 +3179,7 @@ fn spawn_model_inner(
     stats: &mut StreamStats,
     mode: SpawnMode,
     gpu_shadow_offloaded: Option<&[bool]>,
+    skip_shapes: Option<&[bool]>,
 ) -> bool {
     let scenery = mode == SpawnMode::Scenery;
     // Armour only ever worn (Non-Playable, no world model): its biped model would hang in
@@ -3314,6 +3348,9 @@ fn spawn_model_inner(
     // holder carries the reference's RefVisual, so moving and redrawing it take them along.
     let mut boards = nvf_assets::model::BakedBillboards::default();
     for (index, s) in model.shapes.iter().enumerate() {
+        if skip_shapes.is_some_and(|skip| skip.get(index).copied().unwrap_or(false)) {
+            continue;
+        }
         let shape = nvf_play::clutter_pose::shape_transform(posed.as_ref(), s);
         let board = match posed.is_none().then_some(scenery) {
             None => None,

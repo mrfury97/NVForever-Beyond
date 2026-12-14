@@ -141,13 +141,61 @@ fn base_has_dest_or_script(world: &WorldData, base_id: u32) -> bool {
         .is_some_and(|f| f.raw(b"DEST").is_some() || f.raw(b"SCRI").is_some())
 }
 
-/// Try to enqueue all shapes of reference `r` for async static batching instead of
-/// spawning individual per-shape entities.
+/// Result of per-shape static collection from a prepared NIF model.
 ///
-/// Returns `Some(shape_count)` if every shape of `r` passed strict static eligibility and
-/// was pushed onto `out`; returns `None` if `r` must take the normal `world::spawn_model`
-/// path (animated, persistent, enable-parent, disabled, destructible, scripted, transparent,
-/// fixture, billboard, skinned, morphing, etc.).
+/// Supports mixed NIFs (e.g. a 40-shape building with 39 opaque/mask shapes and 1 transparent
+/// glass window or billboard glow card): every eligible static shape is pushed onto `out`
+/// while `mask` tells the caller which shape indices were handled vs which must fall through
+/// to `world::spawn_model_filtered`.
+#[derive(Debug)]
+pub struct CollectedStatic {
+    /// Number of static shapes appended to `out` for this reference.
+    pub collected: usize,
+    /// Total shapes in the prepared NIF model.
+    pub total_shapes: usize,
+    /// Original shape index in `model.shapes` for each item appended to `out` (`len == collected`).
+    pub shape_indices: Vec<usize>,
+    /// Per-shape mask (`len == total_shapes`): `true` for shapes appended to `out`.
+    pub mask: Vec<bool>,
+    /// True if the model has `BSValueNode` particle add-on nodes so `spawn_emitters` must still run.
+    pub has_addon: bool,
+}
+
+impl CollectedStatic {
+    /// True when every shape was collected and no add-on emitter requires `spawn_model_inner`.
+    #[inline]
+    pub fn all_handled(&self) -> bool {
+        self.collected == self.total_shapes && !self.has_addon
+    }
+}
+
+/// Returns true if `node` or any of its ancestors in `nodes` is a billboard or damage-stage
+/// holder whose child shapes must stay on the normal ECS `spawn_model_inner` path.
+fn shape_under_special_node(nodes: &[nvf_assets::model::ModelNode], mut node: Option<usize>) -> bool {
+    let mut hops = 0usize;
+    while let Some(idx) = node {
+        let Some(n) = nodes.get(idx) else {
+            break;
+        };
+        if n.billboard.is_some() || n.damage_stages.is_some() {
+            return true;
+        }
+        node = n.parent;
+        hops += 1;
+        if hops > 64 {
+            break;
+        }
+    }
+    false
+}
+
+/// Try to enqueue eligible static opaque/mask shapes of reference `r` for async static
+/// batching or GPU outer-world rendering.
+///
+/// Returns `Some(CollectedStatic)` if at least one shape of `r` passed strict static
+/// eligibility and was pushed onto `out`; returns `None` if `r` must take the normal
+/// `world::spawn_model` path entirely (animated, persistent, enable-parent, disabled,
+/// destructible, scripted, fixture, skinned, or all-transparent).
 #[allow(clippy::too_many_arguments)]
 pub fn try_collect_static_ref(
     world: &WorldData,
@@ -164,7 +212,7 @@ pub fn try_collect_static_ref(
     emittance: &mut EmittanceState,
     allow_shadows: bool,
     out: &mut Vec<BatchItem>,
-) -> Option<usize> {
+) -> Option<CollectedStatic> {
     try_collect_static_ref_inner(
         world,
         p,
@@ -181,6 +229,7 @@ pub fn try_collect_static_ref(
         allow_shadows,
         false,
         false,
+        false,
         out,
     )
 }
@@ -188,12 +237,12 @@ pub fn try_collect_static_ref(
 /// Broader static eligibility for Phase 3 GPU-culled shadows only (`static_shadows_gpu.rs`).
 ///
 /// Unlike [`try_collect_static_ref`] (which merges or removes ECS entities and therefore
-/// excludes `FLAG_PERSISTENT` and non-`STAT`/`SCOL` forms), shadow-only offload keeps every
-/// ECS `RefVisual` entity intact and synchronizes `Changed<Visibility>` to the GPU instance
-/// table in O(1). This safely offloads persistent `STAT`/`SCOL` architecture and non-animated,
-/// non-destructible, non-scripted `CONT`/`FURN` props (crates, tables, benches, shelves)
-/// while keeping animated containers (`model.rig.is_some()`), enable-parented refs, moved
-/// refs, fixtures, and scripted forms on CPU shadows.
+/// excludes `FLAG_PERSISTENT`, `enable_parent`, and non-`STAT`/`SCOL` forms), shadow-only
+/// offload keeps every ECS `RefVisual` entity intact and synchronizes `Changed<Visibility>` to
+/// the GPU instance table in O(1). This safely offloads persistent `STAT`/`SCOL` architecture,
+/// initially-enabled `enable_parent` (`XESP`) refs, and non-animated, non-destructible,
+/// non-scripted `CONT`/`FURN` props (including mixed opaque+transparent NIFs via per-shape
+/// splitting).
 #[allow(clippy::too_many_arguments)]
 pub fn try_collect_static_shadow_ref(
     world: &WorldData,
@@ -210,7 +259,7 @@ pub fn try_collect_static_shadow_ref(
     emittance: &mut EmittanceState,
     allow_shadows: bool,
     out: &mut Vec<BatchItem>,
-) -> Option<usize> {
+) -> Option<CollectedStatic> {
     try_collect_static_ref_inner(
         world,
         p,
@@ -225,6 +274,7 @@ pub fn try_collect_static_shadow_ref(
         models,
         emittance,
         allow_shadows,
+        true,
         true,
         true,
         out,
@@ -247,21 +297,22 @@ fn try_collect_static_ref_inner(
     emittance: &mut EmittanceState,
     allow_shadows: bool,
     allow_persistent: bool,
+    allow_enable_parent: bool,
     allow_cont_furn: bool,
     out: &mut Vec<BatchItem>,
-) -> Option<usize> {
+) -> Option<CollectedStatic> {
     // 1. Only pure static / static-collection records (or non-animated CONT/FURN for shadow-only).
     let sig_ok = matches!(&base.sig, b"STAT" | b"SCOL")
         || (allow_cont_furn && matches!(&base.sig, b"CONT" | b"FURN"));
     if !sig_ok {
         return None;
     }
-    // 2. Exclude deleted, disabled, enable-parented, and (unless shadow-only) persistent refs.
+    // 2. Exclude deleted, disabled, and (unless shadow-only) enable-parented / persistent refs.
     if p.deleted() || !enabled || p.initially_disabled() {
         REJ_DISABLED.fetch_add(1, Ordering::Relaxed);
         return None;
     }
-    if p.enable_parent.is_some() {
+    if !allow_enable_parent && p.enable_parent.is_some() {
         REJ_ENABLE_PARENT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
@@ -288,7 +339,7 @@ fn try_collect_static_ref_inner(
         REJ_DEST_SCRIPT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
-    // 6. Model must already be prepared and strictly non-animated / non-special.
+    // 6. Model must already be prepared and strictly non-animated / non-physics-loose.
     let model = models.model_swapped(path, false, alt_textures)?;
     if model.shapes.is_empty()
         || model.rig.is_some()
@@ -296,22 +347,25 @@ fn try_collect_static_ref_inner(
         || model.particles
         || model.jointed
         || model.loose
-        || model.nodes.iter().any(|n| n.billboard.is_some() || n.damage_stages.is_some() || n.addon.is_some())
     {
         REJ_RIG_ANIM.fetch_add(1, Ordering::Relaxed);
         return None;
     }
-    // 7. Every shape must have compact opaque/mask CPU geometry (guarantees no Blend/Add/
-    //    Multiply/refract/blended_cutout/morph/skin shapes are ever batched).
-    if !model.shapes.iter().all(|s| s.static_cpu.is_some()) {
-        REJ_TRANSPARENT.fetch_add(1, Ordering::Relaxed);
-        return None;
-    }
-    // Collect all shapes with their resolved material (including shared XEMI emittance
-    // copies, which mutate the shared `NifMaterial` asset in place).
-    let count = model.shapes.len();
-    for s in &model.shapes {
-        let geom = Arc::clone(s.static_cpu.as_ref().expect("checked above"));
+    // 7. Per-shape static eligibility: collect every opaque/mask `static_cpu` shape that is not
+    //    under a billboard or damage-stage node, leaving transparent glass/glow/billboard
+    //    sub-shapes on the normal ECS path so mixed modded buildings still batch & GPU-shadow.
+    let total_shapes = model.shapes.len();
+    let has_addon = model.nodes.iter().any(|n| n.addon.is_some());
+    let mut mask = vec![false; total_shapes];
+    let mut shape_indices = Vec::with_capacity(total_shapes);
+    for (idx, s) in model.shapes.iter().enumerate() {
+        let Some(static_cpu) = s.static_cpu.as_ref() else {
+            continue;
+        };
+        if shape_under_special_node(&model.nodes, s.node) {
+            continue;
+        }
+        let geom = Arc::clone(static_cpu);
         let material = p
             .emittance
             .filter(|_| s.external_emittance)
@@ -340,8 +394,20 @@ fn try_collect_static_ref_inner(
             blend_eligible,
             gpu_shadow: false,
         });
+        mask[idx] = true;
+        shape_indices.push(idx);
     }
-    Some(count)
+    if shape_indices.is_empty() {
+        REJ_TRANSPARENT.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    Some(CollectedStatic {
+        collected: shape_indices.len(),
+        total_shapes,
+        shape_indices,
+        mask,
+        has_addon,
+    })
 }
 
 /// Kick off an async merge job on `nvf_assets::read_pool` (outer ring / distant).
@@ -770,5 +836,28 @@ mod tests {
         assert_eq!(res.batches.len(), 2, "opaque + alpha-mask pairs each merge in active cells");
         assert_eq!(res.passthrough.len(), 1, "singleton in quadrant (1,1) stays passthrough");
         assert!(res.batches.iter().all(|b| b.blend_eligible && b.gpu_shadow && !b.cast_shadow));
+    }
+
+    #[test]
+    fn shape_under_special_node_detects_billboard_and_damage_ancestors() {
+        use nvf_assets::model::ModelNode;
+        let nodes = vec![
+            ModelNode { name: Some("root_child".into()), parent: None, local: Affine3A::IDENTITY, billboard: None, addon: None, damage_stages: None },
+            ModelNode { name: Some("bill".into()), parent: Some(0), local: Affine3A::IDENTITY, billboard: Some(1), addon: None, damage_stages: None },
+            ModelNode { name: Some("bill_leaf".into()), parent: Some(1), local: Affine3A::IDENTITY, billboard: None, addon: None, damage_stages: None },
+            ModelNode { name: Some("dmg".into()), parent: Some(0), local: Affine3A::IDENTITY, billboard: None, addon: None, damage_stages: Some((1, 2)) },
+        ];
+        assert!(!shape_under_special_node(&nodes, None));
+        assert!(!shape_under_special_node(&nodes, Some(0)));
+        assert!(shape_under_special_node(&nodes, Some(1)));
+        assert!(shape_under_special_node(&nodes, Some(2)));
+        assert!(shape_under_special_node(&nodes, Some(3)));
+
+        let full = CollectedStatic { collected: 3, total_shapes: 3, shape_indices: vec![0, 1, 2], mask: vec![true; 3], has_addon: false };
+        assert!(full.all_handled());
+        let with_addon = CollectedStatic { has_addon: true, ..full };
+        assert!(!with_addon.all_handled(), "addon emitters require spawn_model_inner to still run");
+        let mixed = CollectedStatic { collected: 2, total_shapes: 3, shape_indices: vec![0, 2], mask: vec![true, false, true], has_addon: false };
+        assert!(!mixed.all_handled());
     }
 }
