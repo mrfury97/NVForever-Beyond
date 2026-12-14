@@ -3951,6 +3951,20 @@ pub fn shared_shadow_pass<const IS_LATE: bool>(
 ) {
     let (view_light_entity, view_light, extracted_light_view, occlusion_culling, nvf_static_face) =
         view_light_query.into_inner();
+    let nvf_static_hook = world.get_resource::<NvfStaticShadowPassHook>().copied();
+    let nvf_static_slot = if !IS_LATE
+        && !nvf_static_face.is_some_and(|f| !f.after)
+        && shadow_render_phases.contains_key(&extracted_light_view.retained_view_entity)
+    {
+        nvf_static_hook.and_then(|hook| {
+            (hook.cull_batch)(world, &mut ctx, &[(view_light_entity, extracted_light_view)])
+                .into_iter()
+                .next()
+                .flatten()
+        })
+    } else {
+        None
+    };
     view_shadow_pass::<IS_LATE>(
         view_light_entity,
         view_light,
@@ -3960,6 +3974,8 @@ pub fn shared_shadow_pass<const IS_LATE: bool>(
         &shadow_render_phases,
         &mut ctx,
         nvf_static_face,
+        nvf_static_hook,
+        nvf_static_slot,
     );
 }
 
@@ -4745,13 +4761,81 @@ pub fn per_view_shadow_pass<const IS_LATE: bool>(
     let time_span = diagnostics.time_span(ctx.command_encoder(), "per_view_shadow_pass");
 
     let hold_directional = hold_directional.map_or(HoldDirectionalShadowMaps(0), |hold| *hold);
+    let nvf_static_hook = if !IS_LATE {
+        world.get_resource::<NvfStaticShadowPassHook>().copied()
+    } else {
+        None
+    };
+
+    // Collect active non-held directional/local views on this camera, plus any hosted ALCS
+    // views that need static shadows (skipping composited dynamic-only faces `!f.after`),
+    // so we can run ONE batched GPU compute cull pass before opening any shadow render pass.
+    let mut dir_active: Vec<Entity> = Vec::with_capacity(view_lights.lights.len());
     for view_light_entity in view_lights.lights.iter().copied() {
-        // NVForever held shadow maps: a held cascade's map keeps an earlier frame's picture.
         if let Ok(LightEntity::Directional { cascade_index, .. }) = light_entities.get(view_light_entity)
             && hold_directional.holds(*cascade_index)
         {
             continue;
         }
+        if view_light_query.get(view_light_entity).is_ok() {
+            dir_active.push(view_light_entity);
+        }
+    }
+
+    let hosted_views: &[Entity] = if !IS_LATE {
+        nvf_shared
+            .as_deref()
+            .filter(|shared| shared.host == Some(nvf_view_entity))
+            .map_or(&[], |shared| shared.views.as_slice())
+    } else {
+        &[]
+    };
+
+    let mut dir_slots: Vec<Option<(u32, u32)>> = vec![None; dir_active.len()];
+    let mut hosted_slots: Vec<Option<(u32, u32)>> = vec![None; hosted_views.len()];
+    let mut hosted_batched_upfront = false;
+
+    if let Some(hook) = nvf_static_hook {
+        let mut combined_views: Vec<(Entity, &ExtractedView)> = Vec::new();
+        let mut combined_targets: Vec<(bool, usize)> = Vec::new();
+        for (i, &e) in dir_active.iter().enumerate() {
+            if let Ok((_, ev, _, _, _, _, _)) = view_light_query.get(e) {
+                if shadow_render_phases.contains_key(&ev.retained_view_entity) {
+                    combined_views.push((e, ev));
+                    combined_targets.push((false, i));
+                }
+            }
+        }
+        let mut hosted_candidates: Vec<(usize, Entity, &ExtractedView)> = Vec::new();
+        for (i, &e) in hosted_views.iter().enumerate() {
+            if let Ok((_, ev, _, _, _, _, static_face)) = view_light_query.get(e) {
+                if !static_face.is_some_and(|f| !f.after)
+                    && shadow_render_phases.contains_key(&ev.retained_view_entity)
+                {
+                    hosted_candidates.push((i, e, ev));
+                }
+            }
+        }
+        if combined_views.len() + hosted_candidates.len() <= hook.max_batch_views as usize {
+            for (i, e, ev) in hosted_candidates {
+                combined_views.push((e, ev));
+                combined_targets.push((true, i));
+            }
+            hosted_batched_upfront = true;
+        }
+        if !combined_views.is_empty() {
+            let results = (hook.cull_batch)(world, &mut ctx, &combined_views);
+            for ((is_hosted, idx), slot) in combined_targets.into_iter().zip(results.into_iter()) {
+                if is_hosted {
+                    hosted_slots[idx] = slot;
+                } else {
+                    dir_slots[idx] = slot;
+                }
+            }
+        }
+    }
+
+    for (dir_idx, view_light_entity) in dir_active.iter().copied().enumerate() {
         let Ok((
             view_light,
             extracted_light_view,
@@ -4805,64 +4889,99 @@ pub fn per_view_shadow_pass<const IS_LATE: bool>(
             &mut ctx,
             // NVForever static shadow cache: the cascades have none.
             None,
+            nvf_static_hook,
+            dir_slots[dir_idx],
         );
     }
 
     // NVForever hosted shadow views: the point and spot lights' views this camera hosts,
     // each as a cascade above (its indirect parameters, then its map). Not in the late
     // pass: they have no occlusion culling.
-    if !IS_LATE
-        && let Some(shared) = nvf_shared
-            .as_deref()
-            .filter(|shared| shared.host == Some(nvf_view_entity))
-    {
+    if !IS_LATE && !hosted_views.is_empty() {
         let hosted_span = diagnostics.time_span(ctx.command_encoder(), "hosted_shadow_views");
-        for (nvf_index, view_light_entity) in shared.views.iter().copied().enumerate() {
-            // Two views to a command encoder: finishing one is most of what a view costs
-            // the processor, and a system's encoders are finished side by side
-            // (bevy_render render_context.rs `nvf_split_encoder`).
-            if nvf_index % NVF_HOSTED_VIEWS_PER_ENCODER == 0 {
-                ctx.nvf_split_encoder();
-            }
-            let Ok((
-                view_light,
-                extracted_light_view,
-                occlusion_culling,
-                has_preprocess_bind_groups,
-                has_skip_gpu_preprocess,
-                has_no_indirect_drawing,
-                nvf_static_face,
-            )) = view_light_query.get(view_light_entity)
-            else {
-                continue;
+        let chunk_len = nvf_static_hook
+            .map_or(usize::MAX, |h| (h.max_batch_views as usize).max(1));
+        let mut chunk_start = 0usize;
+        while chunk_start < hosted_views.len() {
+            let chunk_end = if hosted_batched_upfront {
+                hosted_views.len()
+            } else {
+                (chunk_start + chunk_len).min(hosted_views.len())
             };
-            if has_preprocess_bind_groups
-                && !has_skip_gpu_preprocess
-                && !has_no_indirect_drawing
-                && let (Some(preprocess_pipelines), Some(build_indirect_parameters_metadata)) =
-                    (&preprocess_pipelines, &build_indirect_parameters_metadata)
+            if !hosted_batched_upfront
+                && let Some(hook) = nvf_static_hook
             {
-                run_build_indirect_parameters(
+                let mut chunk_views: Vec<(Entity, &ExtractedView)> = Vec::new();
+                let mut chunk_indices: Vec<usize> = Vec::new();
+                for i in chunk_start..chunk_end {
+                    let e = hosted_views[i];
+                    if let Ok((_, ev, _, _, _, _, static_face)) = view_light_query.get(e) {
+                        if !static_face.is_some_and(|f| !f.after)
+                            && shadow_render_phases.contains_key(&ev.retained_view_entity)
+                        {
+                            chunk_views.push((e, ev));
+                            chunk_indices.push(i);
+                        }
+                    }
+                }
+                if !chunk_views.is_empty() {
+                    let results = (hook.cull_batch)(world, &mut ctx, &chunk_views);
+                    for (idx, slot) in chunk_indices.into_iter().zip(results.into_iter()) {
+                        hosted_slots[idx] = slot;
+                    }
+                }
+            }
+            for nvf_index in chunk_start..chunk_end {
+                let view_light_entity = hosted_views[nvf_index];
+                // Two views to a command encoder: finishing one is most of what a view costs
+                // the processor, and a system's encoders are finished side by side
+                // (bevy_render render_context.rs `nvf_split_encoder`).
+                if nvf_index % NVF_HOSTED_VIEWS_PER_ENCODER == 0 {
+                    ctx.nvf_split_encoder();
+                }
+                let Ok((
+                    view_light,
+                    extracted_light_view,
+                    occlusion_culling,
+                    has_preprocess_bind_groups,
+                    has_skip_gpu_preprocess,
+                    has_no_indirect_drawing,
+                    nvf_static_face,
+                )) = view_light_query.get(view_light_entity)
+                else {
+                    continue;
+                };
+                if has_preprocess_bind_groups
+                    && !has_skip_gpu_preprocess
+                    && !has_no_indirect_drawing
+                    && let (Some(preprocess_pipelines), Some(build_indirect_parameters_metadata)) =
+                        (&preprocess_pipelines, &build_indirect_parameters_metadata)
+                {
+                    run_build_indirect_parameters(
+                        &mut ctx,
+                        extracted_light_view.retained_view_entity,
+                        build_indirect_params_bind_groups.as_deref(),
+                        &pipeline_cache,
+                        indirect_parameters_buffers.as_deref(),
+                        build_indirect_parameters_metadata,
+                        &preprocess_pipelines.early_phase,
+                        "early_hosted_shadow_indirect_parameters_building",
+                    );
+                }
+                view_shadow_pass::<IS_LATE>(
+                    view_light_entity,
+                    view_light,
+                    extracted_light_view,
+                    occlusion_culling,
+                    world,
+                    &shadow_render_phases,
                     &mut ctx,
-                    extracted_light_view.retained_view_entity,
-                    build_indirect_params_bind_groups.as_deref(),
-                    &pipeline_cache,
-                    indirect_parameters_buffers.as_deref(),
-                    build_indirect_parameters_metadata,
-                    &preprocess_pipelines.early_phase,
-                    "early_hosted_shadow_indirect_parameters_building",
+                    nvf_static_face,
+                    nvf_static_hook,
+                    hosted_slots[nvf_index],
                 );
             }
-            view_shadow_pass::<IS_LATE>(
-                view_light_entity,
-                view_light,
-                extracted_light_view,
-                occlusion_culling,
-                world,
-                &shadow_render_phases,
-                &mut ctx,
-                nvf_static_face,
-            );
+            chunk_start = chunk_end;
         }
         hosted_span.end(ctx.command_encoder());
     }
@@ -4876,21 +4995,23 @@ pub fn per_view_shadow_pass<const IS_LATE: bool>(
 /// absent when disabled so the default shadow path incurs zero overhead.
 #[derive(Resource, Clone, Copy)]
 pub struct NvfStaticShadowPassHook {
-    /// Runs the GPU compute cull pass for one active shadow view before its render pass opens.
-    /// Returns `Some(slot)` if static shadow geometry should be drawn inside the render pass,
-    /// or `None` to skip (e.g. ArmsShade light, non-world RenderLayers, or arenas not ready).
-    pub cull: fn(
+    /// Maximum shadow views that `cull_batch` can process in a single compute dispatch.
+    pub max_batch_views: u32,
+    /// Runs ONE batched GPU compute cull pass across up to `max_batch_views` active shadow views
+    /// before opening their render passes. Returns one `Option<(draw_slot, batch_slot)>` per input
+    /// view (`None` to skip, e.g. ArmsShade light, non-world RenderLayers, or arenas not ready).
+    pub cull_batch: fn(
         world: &World,
         ctx: &mut RenderContext,
-        view_light_entity: Entity,
-        extracted_light_view: &ExtractedView,
-    ) -> Option<u32>,
+        views: &[(Entity, &ExtractedView)],
+    ) -> Vec<Option<(u32, u32)>>,
     /// Records the indirect GPU static shadow draw calls inside the active shadow render pass
     /// immediately after Bevy's own `shadow_phase.render(...)`.
     pub draw: for<'a> fn(
         world: &'a World,
         render_pass: &mut TrackedRenderPass<'a>,
-        slot: u32,
+        draw_slot: u32,
+        batch_slot: u32,
         is_directional: bool,
     ),
 }
@@ -4907,6 +5028,8 @@ fn view_shadow_pass<const IS_LATE: bool>(
     ctx: &mut RenderContext,
     // NVForever static shadow cache.
     nvf_static_face: Option<&NvfStaticShadowFace>,
+    nvf_static_hook: Option<NvfStaticShadowPassHook>,
+    nvf_static_slot: Option<(u32, u32)>,
 ) {
     if IS_LATE && !occlusion_culling {
         return;
@@ -4919,17 +5042,6 @@ fn view_shadow_pass<const IS_LATE: bool>(
 
     #[cfg(feature = "trace")]
     let _shadow_pass_span = info_span!("", "{}", view_light.pass_name).entered();
-
-    // NVForever Phase 3: GPU-cull static shadow casters before opening the render pass.
-    // Skipped on late occlusion passes and on ALCS composited faces (`!face.after`), which
-    // already receive static shadows via the static-cache texture copy below.
-    let nvf_static_hook = if !IS_LATE && !nvf_static_face.is_some_and(|f| !f.after) {
-        world.get_resource::<NvfStaticShadowPassHook>().copied()
-    } else {
-        None
-    };
-    let nvf_static_slot = nvf_static_hook
-        .and_then(|hook| (hook.cull)(world, ctx, view_light_entity, extracted_light_view));
 
     // NVForever static shadow cache: a composited face gets the cache's layer copied in before
     // its first pass (the early one), and is then drawn over it (its attachment loads).
@@ -4952,12 +5064,12 @@ fn view_shadow_pass<const IS_LATE: bool>(
         error!("Error encountered while rendering the shadow phase {err:?}");
     }
 
-    if let (Some(slot), Some(hook)) = (nvf_static_slot, nvf_static_hook) {
+    if let (Some((draw_slot, batch_slot)), Some(hook)) = (nvf_static_slot, nvf_static_hook) {
         let is_directional = matches!(
             world.get::<LightEntity>(view_light_entity),
             Some(LightEntity::Directional { .. })
         );
-        (hook.draw)(world, &mut render_pass, slot, is_directional);
+        (hook.draw)(world, &mut render_pass, draw_slot, batch_slot, is_directional);
     }
 
     // NVForever static shadow cache: a face drawn into the cache has its layer copied into

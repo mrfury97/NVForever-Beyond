@@ -13,14 +13,15 @@
 //!     their spawned ECS `Mesh3d` entities with `(NotShadowCaster, GpuStaticShadowCaster)`.
 //!   - Outer-ring `9x9` cells (`full_detail.rs`) also route shadow-casting shapes into the same
 //!     GPU arenas when `static_shadows_gpu_enabled` is true.
-//!   - `NvfStaticShadowPassHook` integrates directly into `bevy_pbr::render::light::view_shadow_pass`:
-//!     - Before each active non-held shadow render pass opens (skipping `ArmsShade`, non-world
+//!   - `NvfStaticShadowPassHook` integrates directly into `bevy_pbr::render::light::per_view_shadow_pass`:
+//!     - Upfront before opening the shadow render loops (skipping `ArmsShade`, non-world
 //!       `RenderLayers`, late occlusion passes, and ALCS composited dynamic-only faces),
-//!       `static_shadow_cull.wgsl` runs a compute pass performing place-slot, cell-state,
-//!       small-caster texel radius, sphere-vs-AABB range, lamp fixture proximity, and 6-plane
-//!       frustum culling into 4 indirect buckets (opaque/alpha-mask x back-culled/two-sided).
-//!     - Inside the exact same shadow `RenderPass` right after `shadow_phase.render(...)`,
-//!       4 `multi_draw_indexed_indirect_count` calls rasterize static shadow depth directly
+//!       `static_shadow_cull.wgsl` runs ONE batched multi-view compute dispatch over the compact
+//!       `shadow_caster_indices` SSBO, loading each caster's instance and cell once into registers
+//!       and culling it against up to `MAX_BATCHED_SHADOW_VIEWS` active shadow views in one pass
+//!       (one `clear_buffer` + one dispatch + one compute->draw barrier instead of per-view flushes).
+//!     - Inside each shadow `RenderPass` right after `shadow_phase.render(...)`,
+//!       4 `multi_draw_indexed_indirect_count` calls rasterize that view's compacted buckets directly
 //!       with 1:1 `Depth32Float`, reverse-Z `GreaterEqual`, zero depth bias, and native
 //!       `DEPTH_CLIP_CONTROL` (`unclipped_depth`) parity with Bevy's shadow pipelines.
 //!   - Fully gated on `GpuOffloadCaps::static_shadows_gpu_enabled` (`NVF_GPU_STATIC_SHADOWS=0|1`).
@@ -66,13 +67,19 @@ use crate::place_layers::{PlaceRoot, Slot};
 // ---------------------------------------------------------------------------
 
 /// Maximum distinct shadow views recorded within a single frame (sun cascades + ALCS faces +
-/// flashlights). Each view claims one dynamic-offset slice in the cull/draw uniform buffers so
+/// flashlights). Each view claims one slice in `cull_views_buffer` and `draw_uniform_buffer` so
 /// `queue.write_buffer` never overwrites an earlier view's matrix or frustum planes.
 pub const MAX_SHADOW_VIEWS_PER_FRAME: u32 = 128;
-/// Number of draw buckets: (opaque, alpha-mask) x (back-face culled, two-sided).
+/// Maximum shadow views culled in a single batched compute dispatch (fits 4 sun cascades +
+/// up to 28 hosted ALCS faces in one dispatch, zero per-view GPU barriers).
+pub const MAX_BATCHED_SHADOW_VIEWS: u32 = 32;
+/// Maximum distinct batched compute dispatches per frame (dynamic-offset slots in `batch_header_buffer`).
+pub const MAX_BATCHES_PER_FRAME: u32 = 16;
+/// Number of draw buckets per view: (opaque, alpha-mask) x (back-face culled, two-sided).
 pub const SHADOW_BUCKET_COUNT: usize = 4;
-/// Maximum compacted shadow draws per bucket per shadow view.
-pub const MAX_SHADOW_DRAWS_PER_BUCKET: u32 = 32_768;
+/// Maximum compacted shadow draws per bucket per batched shadow view.
+/// Total indirect slots = `32 * 4 * 8192 = 1_048_576` (~20.97 MB indirect args + ~4.19 MB IDs).
+pub const MAX_SHADOW_DRAWS_PER_BUCKET: u32 = 8_192;
 
 const STATIC_SHADOW_CULL_SHADER: Handle<Shader> =
     uuid_handle!("9f3c7d21-6e48-4a82-b51d-2c8e7f09a41b");
@@ -186,10 +193,23 @@ fn sync_active_shadow_cells(
 // GPU POD uniform structs & pure culling math
 // ---------------------------------------------------------------------------
 
-/// 144-byte compute cull uniform matching `ShadowCullUniforms` in `static_shadow_cull.wgsl`.
+/// 32-byte per-batch dynamic uniform matching `ShadowBatchHeader` in `static_shadow_cull.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ShadowCullUniforms {
+pub struct ShadowBatchHeader {
+    /// `x`: `caster_count` (len of `shadow_caster_indices`),
+    /// `y`: `view_count` (`1..=MAX_BATCHED_SHADOW_VIEWS`),
+    /// `z`: `view_base` (starting index into `cull_views` SSBO),
+    /// `w`: `max_draws_per_bucket`.
+    pub counts: [u32; 4],
+    /// `x`: `cell_count` (`MAX_OUTER_CELLS`), `y/z/w`: unused.
+    pub limits: [u32; 4],
+}
+
+/// 144-byte per-view cull descriptor matching `ShadowCullView` in `static_shadow_cull.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShadowCullView {
     /// 6 inward-facing normalized world-space frustum planes (`dot(p, n.xyz) + n.w >= 0`).
     /// For directional lights, plane 4 (near) is `[0, 0, 0, 1e30]` so casters behind the
     /// cascade near plane toward the sun are never culled.
@@ -201,9 +221,9 @@ pub struct ShadowCullUniforms {
     /// `z`: `fixture_margin_sq` (`256.0 = 16^2` for point/spot, `0.0` for directional),
     /// `w`: unused.
     pub params: [f32; 4],
-    /// `x`: `instance_high_water`, `y`: `max_draws_per_bucket`, `z`: `cell_count`,
-    /// `w`: bits `0..=2` = `place_slot_mask` (`Slot::A/B/C`), bit `3` = `is_directional`.
-    pub counts: [u32; 4],
+    /// `x`: bits `0..=2` = `place_slot_mask` (`Slot::A/B/C`), bit `3` = `is_directional`;
+    /// `y/z/w`: unused.
+    pub flags: [u32; 4],
 }
 
 /// 80-byte draw uniform matching `ShadowDrawUniforms` in `static_shadow_draw.wgsl`.
@@ -217,9 +237,15 @@ pub struct ShadowDrawUniforms {
 
 #[inline]
 fn pod_bytes<T: Copy>(v: &T) -> &[u8] {
-    // SAFETY: `ShadowCullUniforms` and `ShadowDrawUniforms` are `#[repr(C)]` `Copy` POD
-    // structs composed exclusively of `f32`/`u32` arrays with zero padding bytes.
+    // SAFETY: `ShadowBatchHeader`, `ShadowCullView`, and `ShadowDrawUniforms` are `#[repr(C)]`
+    // `Copy` POD structs composed exclusively of `f32`/`u32` arrays with zero padding bytes.
     unsafe { std::slice::from_raw_parts((v as *const T).cast::<u8>(), std::mem::size_of::<T>()) }
+}
+
+#[inline]
+fn pod_slice_bytes<T: Copy>(slice: &[T]) -> &[u8] {
+    // SAFETY: `ShadowCullView` is a tightly packed `#[repr(C)]` POD struct with no padding.
+    unsafe { std::slice::from_raw_parts(slice.as_ptr().cast::<u8>(), std::mem::size_of_val(slice)) }
 }
 
 /// Extract 6 inward-facing normalized world-space frustum planes from a reverse-Z
@@ -318,9 +344,10 @@ fn align_up(value: u32, alignment: u32) -> u32 {
 
 #[derive(Resource)]
 struct StaticShadowGpuResources {
-    cull_uniform_buffer: Buffer,
+    batch_header_buffer: Buffer,
+    cull_views_buffer: Buffer,
     draw_uniform_buffer: Buffer,
-    cull_stride: u32,
+    batch_header_stride: u32,
     draw_stride: u32,
 
     indirect_args_buffer: Buffer,
@@ -337,7 +364,8 @@ struct StaticShadowGpuResources {
     local_pipelines: [CachedRenderPipelineId; SHADOW_BUCKET_COUNT],
     emulate_dir_unclipped: bool,
 
-    frame_slot: AtomicU32,
+    frame_view_slot: AtomicU32,
+    frame_batch_slot: AtomicU32,
 }
 
 fn init_static_shadows_gpu(
@@ -360,13 +388,19 @@ fn init_static_shadows_gpu(
     };
 
     let min_align = device.limits().min_uniform_buffer_offset_alignment.max(256);
-    let cull_stride = align_up(std::mem::size_of::<ShadowCullUniforms>() as u32, min_align);
+    let batch_header_stride = align_up(std::mem::size_of::<ShadowBatchHeader>() as u32, min_align);
     let draw_stride = align_up(std::mem::size_of::<ShadowDrawUniforms>() as u32, min_align);
 
-    let cull_uniform_buffer = device.create_buffer(&BufferDescriptor {
-        label: Some("nvf_static_shadow_cull_uniforms"),
-        size: MAX_SHADOW_VIEWS_PER_FRAME as u64 * cull_stride as u64,
+    let batch_header_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_static_shadow_batch_headers"),
+        size: MAX_BATCHES_PER_FRAME as u64 * batch_header_stride as u64,
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let cull_views_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_static_shadow_cull_views"),
+        size: MAX_SHADOW_VIEWS_PER_FRAME as u64 * std::mem::size_of::<ShadowCullView>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let draw_uniform_buffer = device.create_buffer(&BufferDescriptor {
@@ -376,7 +410,8 @@ fn init_static_shadows_gpu(
         mapped_at_creation: false,
     });
 
-    let total_draws = SHADOW_BUCKET_COUNT as u64 * MAX_SHADOW_DRAWS_PER_BUCKET as u64;
+    let total_buckets = MAX_BATCHED_SHADOW_VIEWS as u64 * SHADOW_BUCKET_COUNT as u64;
+    let total_draws = total_buckets * MAX_SHADOW_DRAWS_PER_BUCKET as u64;
     let indirect_args_buffer = device.create_buffer(&BufferDescriptor {
         label: Some("nvf_static_shadow_indirect_args"),
         size: total_draws * std::mem::size_of::<DrawIndexedIndirectArgs>() as u64,
@@ -385,7 +420,7 @@ fn init_static_shadows_gpu(
     });
     let bucket_counts_buffer = device.create_buffer(&BufferDescriptor {
         label: Some("nvf_static_shadow_bucket_counts"),
-        size: (SHADOW_BUCKET_COUNT * 4) as u64,
+        size: total_buckets * 4,
         usage: BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -396,7 +431,7 @@ fn init_static_shadows_gpu(
         mapped_at_creation: false,
     });
 
-    // Compute cull layouts & persistent bind groups (dynamic offset on uniform).
+    // Compute cull layouts & persistent bind groups (dynamic offset on `batch_header_buffer`).
     let cull_ro_desc = BindGroupLayoutDescriptor::new(
         "nvf_static_shadow_cull_ro",
         &BindGroupLayoutEntries::sequential(
@@ -404,8 +439,10 @@ fn init_static_shadows_gpu(
             (
                 uniform_buffer_sized(
                     true,
-                    NonZeroU64::new(std::mem::size_of::<ShadowCullUniforms>() as u64),
+                    NonZeroU64::new(std::mem::size_of::<ShadowBatchHeader>() as u64),
                 ),
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
             ),
@@ -434,19 +471,27 @@ fn init_static_shadows_gpu(
                 binding: 0,
                 resource: bevy::render::render_resource::BindingResource::Buffer(
                     bevy::render::render_resource::BufferBinding {
-                        buffer: &cull_uniform_buffer,
+                        buffer: &batch_header_buffer,
                         offset: 0,
-                        size: NonZeroU64::new(std::mem::size_of::<ShadowCullUniforms>() as u64),
+                        size: NonZeroU64::new(std::mem::size_of::<ShadowBatchHeader>() as u64),
                     },
                 ),
             },
             bevy::render::render_resource::BindGroupEntry {
                 binding: 1,
-                resource: outer_bufs.instance_buffer().as_entire_binding(),
+                resource: outer_bufs.shadow_caster_indices_buffer().as_entire_binding(),
             },
             bevy::render::render_resource::BindGroupEntry {
                 binding: 2,
+                resource: outer_bufs.instance_buffer().as_entire_binding(),
+            },
+            bevy::render::render_resource::BindGroupEntry {
+                binding: 3,
                 resource: outer_bufs.cell_buffer().as_entire_binding(),
+            },
+            bevy::render::render_resource::BindGroupEntry {
+                binding: 4,
+                resource: cull_views_buffer.as_entire_binding(),
             },
         ],
     );
@@ -579,14 +624,15 @@ fn init_static_shadows_gpu(
     let local_pipelines = std::array::from_fn(|b| queue_shadow_pipeline(false, b));
 
     info!(
-        "static_shadows_gpu: initialized (max_views_per_frame={}, max_draws_per_bucket={}, depth_clip_control={})",
-        MAX_SHADOW_VIEWS_PER_FRAME, MAX_SHADOW_DRAWS_PER_BUCKET, depth_clip_control,
+        "static_shadows_gpu: initialized batched multi-view cull (max_batch_views={}, max_views_per_frame={}, max_draws_per_bucket={}, depth_clip_control={})",
+        MAX_BATCHED_SHADOW_VIEWS, MAX_SHADOW_VIEWS_PER_FRAME, MAX_SHADOW_DRAWS_PER_BUCKET, depth_clip_control,
     );
 
     commands.insert_resource(StaticShadowGpuResources {
-        cull_uniform_buffer,
+        batch_header_buffer,
+        cull_views_buffer,
         draw_uniform_buffer,
-        cull_stride,
+        batch_header_stride,
         draw_stride,
         indirect_args_buffer,
         bucket_counts_buffer,
@@ -598,136 +644,199 @@ fn init_static_shadows_gpu(
         dir_pipelines,
         local_pipelines,
         emulate_dir_unclipped,
-        frame_slot: AtomicU32::new(0),
+        frame_view_slot: AtomicU32::new(0),
+        frame_batch_slot: AtomicU32::new(0),
     });
     commands.insert_resource(NvfStaticShadowPassHook {
-        cull: static_shadow_cull_hook,
+        max_batch_views: MAX_BATCHED_SHADOW_VIEWS,
+        cull_batch: static_shadow_cull_batch_hook,
         draw: static_shadow_draw_hook,
     });
 }
 
 fn reset_static_shadow_frame_slots(res: Option<Res<StaticShadowGpuResources>>) {
     if let Some(res) = res {
-        res.frame_slot.store(0, Ordering::Relaxed);
+        res.frame_view_slot.store(0, Ordering::Relaxed);
+        res.frame_batch_slot.store(0, Ordering::Relaxed);
     }
 }
 
-/// `NvfStaticShadowPassHook::cull` callback invoked by `bevy_pbr::render::light::view_shadow_pass`
-/// immediately before opening an active shadow view's render pass.
-fn static_shadow_cull_hook(
+/// `NvfStaticShadowPassHook::cull_batch` callback invoked by `bevy_pbr::render::light::per_view_shadow_pass`
+/// once upfront for up to `MAX_BATCHED_SHADOW_VIEWS` active shadow views before opening their render passes.
+fn static_shadow_cull_batch_hook(
     world: &World,
     ctx: &mut RenderContext,
-    view_light_entity: Entity,
-    extracted_light_view: &ExtractedView,
-) -> Option<u32> {
-    let outer_bufs = world.get_resource::<OuterWorldGpuBuffers>()?;
+    views: &[(Entity, &ExtractedView)],
+) -> Vec<Option<(u32, u32)>> {
+    let mut results = vec![None; views.len()];
+    if views.is_empty() {
+        return results;
+    }
+
+    let Some(outer_bufs) = world.get_resource::<OuterWorldGpuBuffers>() else {
+        return results;
+    };
     if !outer_bufs.is_ready() {
-        return None;
+        return results;
     }
-    let res = world.get_resource::<StaticShadowGpuResources>()?;
-    let pipeline_cache = world.get_resource::<PipelineCache>()?;
-    let cull_pipeline = pipeline_cache.get_compute_pipeline(res.cull_pipeline)?;
-    let queue = world.get_resource::<RenderQueue>()?;
-
-    let light_entity = world.get::<LightEntity>(view_light_entity)?;
-    let is_directional = matches!(light_entity, LightEntity::Directional { .. });
-
-    // Skip `ArmsShade` and non-world preview/menu lights via `RenderLayers`.
-    let layers = world.get::<RenderLayers>(view_light_entity);
-    let place_slot_mask = shadow_view_place_slot_mask(layers, is_directional);
-    if place_slot_mask == 0 {
-        return None;
+    let caster_count = outer_bufs.shadow_caster_count();
+    if caster_count == 0 {
+        return results;
     }
 
-    let slot = res.frame_slot.fetch_add(1, Ordering::Relaxed);
-    if slot >= MAX_SHADOW_VIEWS_PER_FRAME {
-        return None;
-    }
+    let Some(res) = world.get_resource::<StaticShadowGpuResources>() else {
+        return results;
+    };
+    let Some(pipeline_cache) = world.get_resource::<PipelineCache>() else {
+        return results;
+    };
+    let Some(cull_pipeline) = pipeline_cache.get_compute_pipeline(res.cull_pipeline) else {
+        return results;
+    };
+    let Some(queue) = world.get_resource::<RenderQueue>() else {
+        return results;
+    };
 
-    let clip_from_world = extracted_light_view.clip_from_world.unwrap_or_else(|| {
-        extracted_light_view.clip_from_view
-            * extracted_light_view.world_from_view.to_matrix().inverse()
-    });
-    let frustum_planes = extract_shadow_frustum_planes(clip_from_world, is_directional);
+    let mut cull_views: Vec<ShadowCullView> = Vec::with_capacity(views.len());
+    let mut draw_uniforms: Vec<ShadowDrawUniforms> = Vec::with_capacity(views.len());
+    let mut active_input_indices: Vec<usize> = Vec::with_capacity(views.len());
 
-    let (light_pos_range, params) = match *light_entity {
-        LightEntity::Directional { .. } => {
-            let map_size = extracted_light_view.viewport.z;
-            let min_radius = directional_cascade_min_radius(
-                clip_from_world,
-                map_size,
-                bevy::light::nvf_small_caster_texels(),
-            );
-            ([0.0, 0.0, 0.0, 0.0], [min_radius, 0.0, 0.0, 0.0])
+    let small_texels = bevy::light::nvf_small_caster_texels();
+    let fixture_margin = crate::light_shadows::FIXTURE_MARGIN;
+    let fixture_margin_sq = fixture_margin * fixture_margin;
+
+    for (input_idx, &(view_light_entity, extracted_light_view)) in views.iter().enumerate() {
+        if cull_views.len() >= MAX_BATCHED_SHADOW_VIEWS as usize {
+            break;
         }
-        LightEntity::Point { light_entity, .. } | LightEntity::Spot { light_entity } => {
-            let light = world.get::<ExtractedPointLight>(light_entity)?;
-            let pos = light.transform.translation();
-            let fixture_margin = crate::light_shadows::FIXTURE_MARGIN;
-            (
-                [pos.x, pos.y, pos.z, light.range],
-                [
-                    0.0,
-                    crate::light_shadows::FIXTURE_RADIUS,
-                    fixture_margin * fixture_margin,
-                    0.0,
-                ],
-            )
+        let Some(light_entity) = world.get::<LightEntity>(view_light_entity) else {
+            continue;
+        };
+        let is_directional = matches!(light_entity, LightEntity::Directional { .. });
+
+        // Skip `ArmsShade` and non-world preview/menu lights via `RenderLayers`.
+        let layers = world.get::<RenderLayers>(view_light_entity);
+        let place_slot_mask = shadow_view_place_slot_mask(layers, is_directional);
+        if place_slot_mask == 0 {
+            continue;
         }
-    };
 
-    let packed_flags = (place_slot_mask & 0x7) | (u32::from(is_directional) << 3);
-    let cull_uniforms = ShadowCullUniforms {
-        frustum_planes,
-        light_pos_range,
-        params,
-        counts: [
-            outer_bufs.instance_high_water(),
-            MAX_SHADOW_DRAWS_PER_BUCKET,
-            MAX_OUTER_CELLS as u32,
-            packed_flags,
-        ],
-    };
-    let draw_uniforms = ShadowDrawUniforms {
-        clip_from_world: clip_from_world.to_cols_array_2d(),
-        flags: [
-            u32::from(is_directional),
-            u32::from(is_directional && res.emulate_dir_unclipped),
-            0,
-            0,
-        ],
-    };
+        let clip_from_world = extracted_light_view.clip_from_world.unwrap_or_else(|| {
+            extracted_light_view.clip_from_view
+                * extracted_light_view.world_from_view.to_matrix().inverse()
+        });
 
-    let cull_offset = slot * res.cull_stride;
-    let draw_offset = slot * res.draw_stride;
+        let (light_pos_range, params) = match *light_entity {
+            LightEntity::Directional { .. } => {
+                let map_size = extracted_light_view.viewport.z;
+                let min_radius =
+                    directional_cascade_min_radius(clip_from_world, map_size, small_texels);
+                ([0.0, 0.0, 0.0, 0.0], [min_radius, 0.0, 0.0, 0.0])
+            }
+            LightEntity::Point { light_entity, .. } | LightEntity::Spot { light_entity } => {
+                let Some(light) = world.get::<ExtractedPointLight>(light_entity) else {
+                    continue;
+                };
+                let pos = light.transform.translation();
+                (
+                    [pos.x, pos.y, pos.z, light.range],
+                    [
+                        0.0,
+                        crate::light_shadows::FIXTURE_RADIUS,
+                        fixture_margin_sq,
+                        0.0,
+                    ],
+                )
+            }
+        };
+
+        let frustum_planes = extract_shadow_frustum_planes(clip_from_world, is_directional);
+        let packed_flags = (place_slot_mask & 0x7) | (u32::from(is_directional) << 3);
+
+        cull_views.push(ShadowCullView {
+            frustum_planes,
+            light_pos_range,
+            params,
+            flags: [packed_flags, 0, 0, 0],
+        });
+        draw_uniforms.push(ShadowDrawUniforms {
+            clip_from_world: clip_from_world.to_cols_array_2d(),
+            flags: [
+                u32::from(is_directional),
+                u32::from(is_directional && res.emulate_dir_unclipped),
+                0,
+                0,
+            ],
+        });
+        active_input_indices.push(input_idx);
+    }
+
+    let view_count = cull_views.len() as u32;
+    if view_count == 0 {
+        return results;
+    }
+
+    let batch_idx = res.frame_batch_slot.fetch_add(1, Ordering::Relaxed);
+    if batch_idx >= MAX_BATCHES_PER_FRAME {
+        return results;
+    }
+    let view_base = res.frame_view_slot.fetch_add(view_count, Ordering::Relaxed);
+    if view_base + view_count > MAX_SHADOW_VIEWS_PER_FRAME {
+        return results;
+    }
+
+    let batch_header = ShadowBatchHeader {
+        counts: [caster_count, view_count, view_base, MAX_SHADOW_DRAWS_PER_BUCKET],
+        limits: [MAX_OUTER_CELLS as u32, 0, 0, 0],
+    };
+    let batch_header_offset = batch_idx * res.batch_header_stride;
     queue.write_buffer(
-        &res.cull_uniform_buffer,
-        cull_offset as u64,
-        pod_bytes(&cull_uniforms),
+        &res.batch_header_buffer,
+        batch_header_offset as u64,
+        pod_bytes(&batch_header),
     );
+    queue.write_buffer(
+        &res.cull_views_buffer,
+        view_base as u64 * std::mem::size_of::<ShadowCullView>() as u64,
+        pod_slice_bytes(&cull_views),
+    );
+
+    // Pack all views' `ShadowDrawUniforms` into one contiguous upload at `draw_stride` spacing
+    // so the entire batch uploads in 1 `queue.write_buffer` instead of N small calls.
+    let stride = res.draw_stride as usize;
+    let draw_struct_size = std::mem::size_of::<ShadowDrawUniforms>();
+    let mut draw_staging = vec![0u8; draw_uniforms.len() * stride];
+    for (local_v, du) in draw_uniforms.iter().enumerate() {
+        let start = local_v * stride;
+        draw_staging[start..start + draw_struct_size].copy_from_slice(pod_bytes(du));
+    }
     queue.write_buffer(
         &res.draw_uniform_buffer,
-        draw_offset as u64,
-        pod_bytes(&draw_uniforms),
+        view_base as u64 * res.draw_stride as u64,
+        &draw_staging,
     );
 
+    // Clear only the active batch's bucket counters (`view_count * 4` u32s).
+    let clear_bytes = view_count as u64 * SHADOW_BUCKET_COUNT as u64 * 4;
     ctx.command_encoder()
-        .clear_buffer(&res.bucket_counts_buffer, 0, None);
+        .clear_buffer(&res.bucket_counts_buffer, 0, Some(clear_bytes));
     {
         let mut pass = ctx
             .command_encoder()
             .begin_compute_pass(&ComputePassDescriptor {
-                label: Some("nvf_static_shadow_cull"),
+                label: Some("nvf_static_shadow_cull_batch"),
                 timestamp_writes: None,
             });
         pass.set_pipeline(cull_pipeline);
-        pass.set_bind_group(0, &res.cull_bg_ro, &[cull_offset]);
+        pass.set_bind_group(0, &res.cull_bg_ro, &[batch_header_offset]);
         pass.set_bind_group(1, &res.cull_bg_rw, &[]);
-        let groups = outer_bufs.instance_high_water().div_ceil(64);
-        pass.dispatch_workgroups(groups, 1, 1);
+        pass.dispatch_workgroups(caster_count.div_ceil(64), 1, 1);
     }
 
-    Some(slot)
+    for (local_v, input_idx) in active_input_indices.into_iter().enumerate() {
+        results[input_idx] = Some((view_base + local_v as u32, local_v as u32));
+    }
+    results
 }
 
 /// `NvfStaticShadowPassHook::draw` callback invoked inside `bevy_pbr::render::light::view_shadow_pass`
@@ -735,7 +844,8 @@ fn static_shadow_cull_hook(
 fn static_shadow_draw_hook<'a>(
     world: &'a World,
     render_pass: &mut TrackedRenderPass<'a>,
-    slot: u32,
+    draw_slot: u32,
+    batch_slot: u32,
     is_directional: bool,
 ) {
     let Some(outer_bufs) = world.get_resource::<OuterWorldGpuBuffers>() else {
@@ -751,7 +861,7 @@ fn static_shadow_draw_hook<'a>(
         return;
     };
 
-    let draw_offset = slot * res.draw_stride;
+    let draw_offset = draw_slot * res.draw_stride;
     render_pass.set_bind_group(0, &res.draw_bg_view, &[draw_offset]);
     render_pass.set_bind_group(1, outer_bg, &[]);
     render_pass.set_vertex_buffer(0, outer_bufs.vertex_buffer().slice(..));
@@ -764,14 +874,16 @@ fn static_shadow_draw_hook<'a>(
     };
     let indirect_stride =
         MAX_SHADOW_DRAWS_PER_BUCKET as u64 * std::mem::size_of::<DrawIndexedIndirectArgs>() as u64;
+    let bucket_base = batch_slot as u64 * SHADOW_BUCKET_COUNT as u64;
     for (b, &pid) in pipelines.iter().enumerate() {
         if let Some(pipeline) = pipeline_cache.get_render_pipeline(pid) {
+            let count_idx = bucket_base + b as u64;
             render_pass.set_render_pipeline(pipeline);
             render_pass.multi_draw_indexed_indirect_count(
                 &res.indirect_args_buffer,
-                b as u64 * indirect_stride,
+                count_idx * indirect_stride,
                 &res.bucket_counts_buffer,
-                (b * 4) as u64,
+                count_idx * 4,
                 MAX_SHADOW_DRAWS_PER_BUCKET,
             );
         }
@@ -835,9 +947,12 @@ mod tests {
 
     #[test]
     fn shadow_uniform_structs_are_16_byte_aligned_and_fit_dynamic_slot() {
-        assert_eq!(size_of::<ShadowCullUniforms>(), 144);
-        assert_eq!(size_of::<ShadowCullUniforms>() % 16, 0);
-        assert!(size_of::<ShadowCullUniforms>() <= 256);
+        assert_eq!(size_of::<ShadowBatchHeader>(), 32);
+        assert_eq!(size_of::<ShadowBatchHeader>() % 16, 0);
+        assert!(size_of::<ShadowBatchHeader>() <= 256);
+
+        assert_eq!(size_of::<ShadowCullView>(), 144);
+        assert_eq!(size_of::<ShadowCullView>() % 16, 0);
 
         assert_eq!(size_of::<ShadowDrawUniforms>(), 80);
         assert_eq!(size_of::<ShadowDrawUniforms>() % 16, 0);
@@ -999,6 +1114,7 @@ mod tests {
             let mid = gpu.stats();
             assert_eq!(mid.active_cells, 1);
             assert_eq!(mid.active_instances, 2);
+            assert_eq!(gpu.shadow_caster_indices().len(), 2);
             // Opaque shadow-only item must NOT allocate a material or bindless texture slot!
             assert_eq!(mid.unique_materials, 1, "only alpha-mask item needs a material slot");
             assert_eq!(mid.bindless_textures_used, 1, "only alpha-mask base_color texture allocated");
@@ -1011,7 +1127,12 @@ mod tests {
                 assert_ne!(f & INST_FLAG_SHADOW_ONLY, 0, "must be isolated from main camera cull");
             }
 
+            // Hiding ref 1001 removes it immediately from the dense shadow_caster_indices list.
+            gpu.hide_ref_in_cell(cid, 1001);
+            assert_eq!(gpu.shadow_caster_indices().len(), 1);
+
             gpu.free_cell(cid);
+            assert!(gpu.shadow_caster_indices().is_empty());
             let after = gpu.stats();
             assert_eq!(after.active_cells, 0);
             assert_eq!(after.active_instances, 0);

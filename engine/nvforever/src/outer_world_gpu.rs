@@ -757,6 +757,7 @@ struct PendingOuterUploads {
     mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
     inst_updates: Vec<(u32, GpuOuterInstance)>,
     cell_updates: Vec<(u32, GpuOuterCell)>,
+    shadow_casters_dirty: bool,
 }
 
 /// Main-world owner of the persistent GPU outer-world arenas, ref-counted bindless texture
@@ -782,6 +783,10 @@ pub struct OuterWorldGpuState {
     inst_live: Vec<bool>,
     inst_high_water: u32,
     active_instances: usize,
+    /// Dense list of live `INST_FLAG_CAST_SHADOW` instance slots for O(shadow_casters) GPU shadow culling.
+    shadow_casters: Vec<u32>,
+    /// Reverse index (`inst_slot -> index in shadow_casters`, or `u32::MAX` if absent) for O(1) swap-remove.
+    shadow_caster_pos: Vec<u32>,
 
     cell_free: Vec<u32>,
     cells: Vec<Option<CellEntry>>,
@@ -830,6 +835,8 @@ impl OuterWorldGpuState {
             inst_live: vec![false; MAX_OUTER_INSTANCES],
             inst_high_water: 0,
             active_instances: 0,
+            shadow_casters: Vec::new(),
+            shadow_caster_pos: vec![u32::MAX; MAX_OUTER_INSTANCES],
             cell_free,
             cells: (0..MAX_OUTER_CELLS).map(|_| None).collect(),
             active_cells: 0,
@@ -950,6 +957,11 @@ impl OuterWorldGpuState {
             bindless_textures_used: self.tex_by_id.len(),
             bindless_texture_capacity: self.tex_capacity,
         }
+    }
+
+    #[cfg(test)]
+    pub fn shadow_caster_indices(&self) -> &[u32] {
+        &self.shadow_casters
     }
 
     #[cfg(test)]
@@ -1102,6 +1114,12 @@ impl OuterWorldGpuState {
                 self.inst_high_water = inst_slot + 1;
             }
             self.active_instances += 1;
+            if item.cast_shadow {
+                let pos = self.shadow_casters.len() as u32;
+                self.shadow_casters.push(inst_slot);
+                self.shadow_caster_pos[inst_slot as usize] = pos;
+                self.pending.get_mut().unwrap().shadow_casters_dirty = true;
+            }
 
             let (aabb_min, aabb_max, world_radius) = compute_world_bounds(&item.geom, bevy_world);
             let mut flags = INST_FLAG_ACTIVE;
@@ -1166,6 +1184,16 @@ impl OuterWorldGpuState {
                     flags &= !INST_FLAG_ACTIVE;
                     rec.gpu.world_aabb_max[3] = f32::from_bits(flags);
                     self.pending.get_mut().unwrap().inst_updates.push((rec.inst_slot, rec.gpu));
+                    let pos = self.shadow_caster_pos[rec.inst_slot as usize];
+                    if pos != u32::MAX {
+                        let swapped = self.shadow_casters.swap_remove(pos as usize);
+                        self.shadow_caster_pos[swapped as usize] = u32::MAX;
+                        if (pos as usize) < self.shadow_casters.len() {
+                            let moved = self.shadow_casters[pos as usize];
+                            self.shadow_caster_pos[moved as usize] = pos;
+                        }
+                        self.pending.get_mut().unwrap().shadow_casters_dirty = true;
+                    }
                 }
             }
         }
@@ -1185,6 +1213,16 @@ impl OuterWorldGpuState {
             self.inst_live[rec.inst_slot as usize] = false;
             self.inst_free.push(rec.inst_slot);
             self.active_instances = self.active_instances.saturating_sub(1);
+            let pos = self.shadow_caster_pos[rec.inst_slot as usize];
+            if pos != u32::MAX {
+                let swapped = self.shadow_casters.swap_remove(pos as usize);
+                self.shadow_caster_pos[swapped as usize] = u32::MAX;
+                if (pos as usize) < self.shadow_casters.len() {
+                    let moved = self.shadow_casters[pos as usize];
+                    self.shadow_caster_pos[moved as usize] = pos;
+                }
+                self.pending.get_mut().unwrap().shadow_casters_dirty = true;
+            }
             self.pending
                 .get_mut()
                 .unwrap()
@@ -1621,6 +1659,7 @@ struct ExtractedOuterWorldGpu {
     mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
     inst_updates: Vec<(u32, GpuOuterInstance)>,
     cell_updates: Vec<(u32, GpuOuterCell)>,
+    shadow_casters_upload: Option<Vec<u32>>,
 }
 
 /// Persistent render-world GPU buffers and bindless texture heap for static outer-world
@@ -1636,6 +1675,7 @@ pub struct OuterWorldGpuBuffers {
     instance_buffer: Buffer,
     material_buffer: Buffer,
     cell_buffer: Buffer,
+    shadow_caster_indices_buffer: Buffer,
     indirect_args_buffer: Buffer,
     bucket_counts_buffer: Buffer,
     compacted_draws_buffer: Buffer,
@@ -1661,6 +1701,7 @@ pub struct OuterWorldGpuBuffers {
     draw_bg_dirty: bool,
     instance_high_water: u32,
     active_instances: usize,
+    shadow_caster_count: u32,
 }
 
 /// Public read-only GPU buffer API shared with Phase 3 (static GPU shadow passes).
@@ -1694,6 +1735,18 @@ impl OuterWorldGpuBuffers {
     #[inline]
     pub fn cell_buffer(&self) -> &Buffer {
         &self.cell_buffer
+    }
+
+    /// Compact `u32` SSBO listing only active `INST_FLAG_CAST_SHADOW` instance slots.
+    #[inline]
+    pub fn shadow_caster_indices_buffer(&self) -> &Buffer {
+        &self.shadow_caster_indices_buffer
+    }
+
+    /// Number of valid entries in [`Self::shadow_caster_indices_buffer`].
+    #[inline]
+    pub fn shadow_caster_count(&self) -> u32 {
+        self.shadow_caster_count
     }
 
     /// Current `@group(2)` bind group (instances, materials, compacted_draws, sampler, bindless textures).
@@ -2276,6 +2329,12 @@ pub(crate) fn init_outer_world_gpu(
         usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    let shadow_caster_indices_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_shadow_caster_indices"),
+        size: MAX_OUTER_INSTANCES as u64 * std::mem::size_of::<u32>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let total_draws = OUTER_BUCKET_COUNT as u64 * MAX_DRAWS_PER_BUCKET as u64;
     let indirect_args_buffer = device.create_buffer(&BufferDescriptor {
         label: Some("nvf_outer_world_indirect_args"),
@@ -2438,6 +2497,7 @@ pub(crate) fn init_outer_world_gpu(
         instance_buffer,
         material_buffer,
         cell_buffer,
+        shadow_caster_indices_buffer,
         indirect_args_buffer,
         bucket_counts_buffer,
         compacted_draws_buffer,
@@ -2457,6 +2517,7 @@ pub(crate) fn init_outer_world_gpu(
         draw_bg_dirty: true,
         instance_high_water: 0,
         active_instances: 0,
+        shadow_caster_count: 0,
     });
 }
 
@@ -2496,6 +2557,10 @@ fn extract_outer_world_gpu(
         extracted.mat_updates.append(&mut pending.mat_updates);
         extracted.inst_updates.append(&mut pending.inst_updates);
         extracted.cell_updates.append(&mut pending.cell_updates);
+        if pending.shadow_casters_dirty {
+            pending.shadow_casters_dirty = false;
+            extracted.shadow_casters_upload = Some(state.shadow_casters.clone());
+        }
     }
 }
 
@@ -2513,11 +2578,18 @@ fn prepare_outer_world_gpu(
     if !extracted.enabled {
         bufs.instance_high_water = 0;
         bufs.active_instances = 0;
+        bufs.shadow_caster_count = 0;
         return;
     }
 
     bufs.instance_high_water = extracted.instance_high_water;
     bufs.active_instances = extracted.active_instances;
+    if let Some(casters) = extracted.shadow_casters_upload.take() {
+        bufs.shadow_caster_count = casters.len() as u32;
+        if !casters.is_empty() {
+            queue.write_buffer(&bufs.shadow_caster_indices_buffer, 0, pod_slice_bytes(&casters));
+        }
+    }
 
     // 1. Upload new deduplicated vertex & index ranges into persistent mega-buffers.
     for (offset, verts) in extracted.vert_uploads.drain(..) {
