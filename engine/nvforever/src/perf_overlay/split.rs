@@ -54,10 +54,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevy::app::{MainScheduleOrder, RunFixedMainLoop};
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::SystemParam;
+use bevy::light::SimulationLightSystems;
 use bevy::prelude::*;
+use bevy::transform::TransformSystems;
 use bevy::render::diagnostic::{DiagnosticsRecorder, RenderDiagnosticsPlugin, RenderDiagnosticsRecorded};
 use bevy::render::renderer::RenderDevice;
 use bevy::render::{Render, RenderApp, RenderSystems};
@@ -255,6 +258,14 @@ struct MainStageTimer {
     last_end: Option<Instant>,
 }
 
+/// Zero-overhead release-mode `PostUpdate` sub-stage timer breaking down
+/// `TransformSystems::Propagate`, `VisibilitySystems::CheckVisibility`,
+/// `SimulationLightSystems::CheckLightVisibility`, and `PostUpdate` tail work.
+#[derive(Resource, Default)]
+struct PostUpdateStageTimer {
+    sub_start: Option<Instant>,
+}
+
 /// Zero-overhead release-mode Render schedule stage timer feeding `deep_probe` only while
 /// `crate::profile::probe_active()` is true.
 #[derive(Resource, Default)]
@@ -332,6 +343,7 @@ pub fn build_play(app: &mut App, diagnostics: bool, log_start: bool) {
         .init_resource::<MainSpan>()
         .init_resource::<ExtractSpan>()
         .init_resource::<MainStageTimer>()
+        .init_resource::<PostUpdateStageTimer>()
         .init_resource::<GpuFrames>()
         .add_systems(First, extract_end.before(main_begin))
         .add_systems(First, main_begin.before(bevy::time::TimeSystems))
@@ -351,6 +363,24 @@ pub fn build_play(app: &mut App, diagnostics: bool, log_start: bool) {
         .add_systems(ProbeMarkFixed, probe_finish_pre_update)
         .add_systems(ProbeMarkUpdate, probe_finish_fixed)
         .add_systems(ProbeMarkPostUpdate, probe_finish_update)
+        .add_systems(
+            PostUpdate,
+            probe_post_after_transforms
+                .after(TransformSystems::Propagate)
+                .before(VisibilitySystems::CheckVisibility),
+        )
+        .add_systems(
+            PostUpdate,
+            probe_post_after_camera_vis
+                .after(VisibilitySystems::CheckVisibility)
+                .before(SimulationLightSystems::CheckLightVisibility),
+        )
+        .add_systems(
+            PostUpdate,
+            probe_post_after_light_vis
+                .after(SimulationLightSystems::CheckLightVisibility)
+                .before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
+        )
         .add_systems(ProbeMarkLast, probe_finish_post_update);
 
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
@@ -527,11 +557,50 @@ fn probe_finish_fixed(mut stage: ResMut<MainStageTimer>) {
     probe_advance_main(&mut stage, "schedule::FixedMain");
 }
 
-fn probe_finish_update(mut stage: ResMut<MainStageTimer>) {
+fn probe_finish_update(
+    mut stage: ResMut<MainStageTimer>,
+    mut post: ResMut<PostUpdateStageTimer>,
+) {
     probe_advance_main(&mut stage, "schedule::Update");
+    post.sub_start = stage.stage_start;
 }
 
-fn probe_finish_post_update(mut stage: ResMut<MainStageTimer>) {
+#[inline]
+fn probe_advance_post(post: &mut PostUpdateStageTimer, finished: &'static str) {
+    if !crate::profile::probe_active() {
+        post.sub_start = None;
+        return;
+    }
+    let now = Instant::now();
+    if let Some(t0) = post.sub_start {
+        crate::profile::record_probe_span(finished, now.saturating_duration_since(t0).as_secs_f64());
+    }
+    post.sub_start = Some(now);
+}
+
+fn probe_post_after_transforms(mut post: ResMut<PostUpdateStageTimer>) {
+    probe_advance_post(&mut post, "post::Transforms");
+}
+
+fn probe_post_after_camera_vis(mut post: ResMut<PostUpdateStageTimer>) {
+    probe_advance_post(&mut post, "post::CameraVisibility");
+}
+
+fn probe_post_after_light_vis(mut post: ResMut<PostUpdateStageTimer>) {
+    probe_advance_post(&mut post, "post::LightVisibility");
+}
+
+fn probe_finish_post_update(
+    mut stage: ResMut<MainStageTimer>,
+    mut post: ResMut<PostUpdateStageTimer>,
+) {
+    if crate::profile::probe_active() {
+        if let Some(t0) = post.sub_start.take() {
+            crate::profile::record_probe_span("post::Tail", t0.elapsed().as_secs_f64());
+        }
+    } else {
+        post.sub_start = None;
+    }
     probe_advance_main(&mut stage, "schedule::PostUpdate");
 }
 

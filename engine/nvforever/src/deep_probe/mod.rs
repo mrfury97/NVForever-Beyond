@@ -548,7 +548,7 @@ fn process_actions_and_tick(
         Query<&SpotLight>,
         Query<&DirectionalLight>,
         Query<&GlobalTransform, With<ActorRig>>,
-        Query<(), With<crate::full_detail::RingCell>>,
+        Query<AncestorCensusItem>,
     ),
 ) {
     let tick_start = Instant::now();
@@ -1399,6 +1399,15 @@ fn describe_location(play: Option<&PlayWorld>, loc: Option<&Location>) -> String
 }
 
 #[derive(bevy::ecs::query::QueryData)]
+struct AncestorCensusItem {
+    ring_cell: Has<crate::full_detail::RingCell>,
+    distant_cell: Has<crate::distant_objects::DistantCell>,
+    actor_rig: Has<ActorRig>,
+    group_rig: Has<crate::object_anims::GroupRig>,
+    name: Option<&'static Name>,
+}
+
+#[derive(bevy::ecs::query::QueryData)]
 struct MeshCensusItem {
     entity: Entity,
     skinned: Option<&'static bevy::mesh::skinning::SkinnedMesh>,
@@ -1412,6 +1421,7 @@ struct MeshCensusItem {
     solid_core: Has<crate::solid_cores::SolidCore>,
     grass_chunk: Has<crate::grass::GrassChunk>,
     distant_water: Has<crate::water::DistantWater>,
+    layers: Option<&'static bevy::camera::visibility::RenderLayers>,
     name: Option<&'static Name>,
 }
 
@@ -1475,7 +1485,7 @@ fn collect_scene_census(
         Query<&SpotLight>,
         Query<&DirectionalLight>,
         Query<&GlobalTransform, With<ActorRig>>,
-        Query<(), With<crate::full_detail::RingCell>>,
+        Query<AncestorCensusItem>,
     ),
 ) -> SceneCensus {
     let loaded = census_q.0.read();
@@ -1527,13 +1537,31 @@ fn collect_scene_census(
         if !item.not_shadow {
             shadow_casters += 1;
         }
-        // Climb up to find owning RefVisual and whether this entity belongs to a 9x9 RingCell.
+        // Climb up to 20 hops to find owning RefVisual and structural ancestor tags.
         let mut cur = item.entity;
         let mut found: Option<(String, String, u32)> = None;
         let mut in_ring = false;
-        for _ in 0..8 {
-            if census_q.8.contains(cur) {
-                in_ring = true;
+        let mut in_distant = false;
+        let mut in_actor = false;
+        let mut in_rig = false;
+        let mut in_imposter = false;
+        for _ in 0..20 {
+            if let Ok(anc) = census_q.8.get(cur) {
+                if anc.ring_cell {
+                    in_ring = true;
+                }
+                if anc.distant_cell {
+                    in_distant = true;
+                }
+                if anc.actor_rig {
+                    in_actor = true;
+                }
+                if anc.group_rig {
+                    in_rig = true;
+                }
+                if anc.name.is_some_and(|n| n.as_str().starts_with("Imposter ")) {
+                    in_imposter = true;
+                }
             }
             if found.is_none() {
                 if let Ok((rv, _, name)) = census_q.1.get(cur) {
@@ -1549,9 +1577,21 @@ fn collect_scene_census(
             }
         }
         let (mod_name, label, kind) = if let Some((m, lbl, rv_id)) = found {
-            let k = record_kind_of(rv_id);
+            let k = if in_imposter {
+                "<Engine:Imposter>".to_string()
+            } else if in_distant {
+                "<Engine:DistantObj>".to_string()
+            } else {
+                record_kind_of(rv_id)
+            };
             (m, lbl, k)
         } else {
+            let is_arms = item
+                .layers
+                .is_some_and(|l| l.intersects(&bevy::camera::visibility::RenderLayers::layer(crate::sky::ARMS_LAYER)));
+            let is_water_layer = item
+                .layers
+                .is_some_and(|l| l.intersects(&bevy::camera::visibility::RenderLayers::layer(crate::reflection::WATER_LAYER)));
             let engine_bucket = if item.land {
                 "<Engine:LandMesh>"
             } else if item.tree_part {
@@ -1566,8 +1606,18 @@ fn collect_scene_census(
                 "<Engine:SolidCore>"
             } else if item.grass_chunk {
                 "<Engine:Grass>"
-            } else if item.distant_water {
+            } else if item.distant_water || is_water_layer {
                 "<Engine:Water>"
+            } else if is_arms {
+                "<Engine:PlayerArms>"
+            } else if in_imposter {
+                "<Engine:Imposter>"
+            } else if in_distant {
+                "<Engine:DistantObj>"
+            } else if in_actor {
+                "<Engine:ActorPart>"
+            } else if in_rig {
+                "<Engine:RiggedShape>"
             } else if in_ring {
                 "<Engine:RingOther>"
             } else {
@@ -1680,6 +1730,7 @@ fn collect_scene_census(
         by_mod: by_mod_rows,
         top_meshes,
         by_record_type,
+        static_rejections: crate::static_batch::rejection_snapshot(),
     }
 }
 
