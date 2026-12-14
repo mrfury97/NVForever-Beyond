@@ -214,6 +214,42 @@ static FRAME: Mutex<Option<HashMap<String, (f64, u64)>>> = Mutex::new(None);
 /// Per-frame span accumulator for the standalone Performance Probe (`deep_probe`).
 static PROBE_FRAME: Mutex<Option<HashMap<String, (f64, u64)>>> = Mutex::new(None);
 
+/// Returns whether the standalone `F9` Performance Probe is actively recording spans.
+#[inline]
+pub fn probe_active() -> bool {
+    PROBE_SPAN_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Records a lightweight release-mode stage timing (e.g. `schedule::Update`, `render::Prepare`)
+/// directly into the F9 Performance Probe's current-frame accumulator. Zero cost when idle.
+#[inline]
+pub fn record_probe_span(key: &str, secs: f64) {
+    if !probe_active() || !secs.is_finite() || secs < 0.0 {
+        return;
+    }
+    let mut pf = PROBE_FRAME.lock().unwrap_or_else(|e| e.into_inner());
+    let map = pf.get_or_insert_with(HashMap::new);
+    if let Some(entry) = map.get_mut(key) {
+        entry.0 += secs;
+        entry.1 += 1;
+    } else {
+        map.insert(key.to_string(), (secs, 1));
+    }
+}
+
+/// Returns true when the current thread belongs to a detached background worker pool whose
+/// spans do not block the main or render frame (e.g. `IoTaskPool` audio decode, `NVF Read Pool`
+/// streaming, `AsyncComputeTaskPool`). Spans that miss read-ahead and run synchronously on the
+/// main thread return false and remain flagged as real frame-blocking work.
+#[inline]
+fn is_background_worker_thread() -> bool {
+    std::thread::current().name().is_some_and(|n| {
+        n.starts_with("IO Task Pool")
+            || n.starts_with("Async Compute Task Pool")
+            || n.starts_with("NVF Read Pool")
+    })
+}
+
 /// Enables or disables live span & render-phase telemetry for `deep_probe` (zero cost when off).
 pub fn set_probe_active(on: bool) {
     PROBE_SPAN_ACTIVE.store(on, std::sync::atomic::Ordering::Release);
@@ -351,9 +387,17 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for SpanTimes {
         }
         if probe_on {
             let mut pf = PROBE_FRAME.lock().unwrap_or_else(|e| e.into_inner());
-            let e = pf.get_or_insert_with(HashMap::new).entry(t.key.clone()).or_default();
-            e.0 += secs;
-            e.1 += 1;
+            let map = pf.get_or_insert_with(HashMap::new);
+            if is_background_worker_thread() {
+                let worker_key = format!("{} [worker]", t.key);
+                let e = map.entry(worker_key).or_default();
+                e.0 += secs;
+                e.1 += 1;
+            } else {
+                let e = map.entry(t.key.clone()).or_default();
+                e.0 += secs;
+                e.1 += 1;
+            }
         }
     }
 }

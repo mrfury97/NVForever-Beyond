@@ -797,7 +797,7 @@ fn process_actions_and_tick(
             b.0 += *secs;
             b.1 += *calls;
         }
-        if ms >= 0.25 {
+        if ms >= 0.25 && !stats::is_worker_span(k) {
             top_spans_frame.push((k.as_str(), *secs * 1000.0));
         }
     }
