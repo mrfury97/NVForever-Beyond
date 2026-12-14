@@ -301,9 +301,10 @@ fn try_collect_static_ref_inner(
     allow_cont_furn: bool,
     out: &mut Vec<BatchItem>,
 ) -> Option<CollectedStatic> {
-    // 1. Only pure static / static-collection records (or non-animated CONT/FURN for shadow-only).
+    // 1. Only pure static / static-collection records (or rigid non-animated CONT/FURN/MSTT/ACTI
+    //    for shadow-only GPU offload, guarded by `Changed<Transform>` dynamic fallback).
     let sig_ok = matches!(&base.sig, b"STAT" | b"SCOL")
-        || (allow_cont_furn && matches!(&base.sig, b"CONT" | b"FURN"));
+        || (allow_cont_furn && matches!(&base.sig, b"CONT" | b"FURN" | b"MSTT" | b"ACTI"));
     if !sig_ok {
         return None;
     }

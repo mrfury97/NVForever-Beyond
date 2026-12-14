@@ -818,6 +818,7 @@ fn spawn_distant_plane(
             MeshMaterial3d(mat),
             Transform::from_xyz(c.0 as f32 * s + s / 2.0, c.1 as f32 * s + s / 2.0, height),
             RenderLayers::layer(WATER_LAYER),
+            bevy::light::NotShadowCaster,
         ))
         .id();
     commands.entity(root).add_child(e);
