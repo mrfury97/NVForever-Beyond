@@ -355,6 +355,10 @@ fn merge_slice(
     })
 }
 
+/// Marker placed on merged or passthrough `Mesh3d` entities spawned by `static_batch.rs`.
+#[derive(Component)]
+pub struct StaticBatchMesh;
+
 /// Spawn completed [`BatchResult`] (merged batches + shared-mesh passthrough items) as
 /// draw-only children of `parent`.
 pub fn spawn_built_batches(
@@ -372,6 +376,7 @@ pub fn spawn_built_batches(
             Transform::IDENTITY,
             batch.aabb,
             nvf_play::DrawOnly,
+            StaticBatchMesh,
             ChildOf(parent),
         ));
         if !batch.cast_shadow {
@@ -384,6 +389,7 @@ pub fn spawn_built_batches(
             MeshMaterial3d(item.material),
             Transform::from_matrix(Mat4::from(item.transform)),
             nvf_play::DrawOnly,
+            StaticBatchMesh,
             ChildOf(parent),
         ));
         if !item.cast_shadow {

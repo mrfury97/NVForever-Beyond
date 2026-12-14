@@ -38,8 +38,8 @@ use crate::upscaler::{DrawnUpscale, UpscaleDrawn, UpscalerStatus};
 
 use stats::{
     diagnose_bottleneck, format_full_report, stage_rows_from_totals, DrawMeshRow, DrawModRow,
-    ForeverTelemetry, FrameHistogram, GpuPassRow, ProbeSummary, SampleAcc, SceneCensus,
-    ScriptModRow, ScriptRow, SpikeRow, SweepSummary,
+    ForeverTelemetry, FrameHistogram, GpuPassRow, ProbeSummary, RecordTypeRow, SampleAcc,
+    SceneCensus, ScriptModRow, ScriptRow, SpikeRow, SweepSummary,
 };
 use sweep::{SweepRunner, SweepWorld};
 use writer::{FrameRec, FLAG_LOADING, FLAG_SPIKE};
@@ -542,12 +542,13 @@ fn process_actions_and_tick(
     census_q: (
         LoadedCounts,
         Query<(&RefVisual, Option<&Children>, Option<&Name>)>,
-        Query<(Entity, Option<&bevy::mesh::skinning::SkinnedMesh>, Has<bevy::light::NotShadowCaster>), With<Mesh3d>>,
+        Query<MeshCensusItem, With<Mesh3d>>,
         Query<&ChildOf>,
         Query<&PointLight>,
         Query<&SpotLight>,
         Query<&DirectionalLight>,
         Query<&GlobalTransform, With<ActorRig>>,
+        Query<(), With<crate::full_detail::RingCell>>,
     ),
 ) {
     let tick_start = Instant::now();
@@ -1397,6 +1398,52 @@ fn describe_location(play: Option<&PlayWorld>, loc: Option<&Location>) -> String
     format!("{kind} 0x{world_id:08X}")
 }
 
+#[derive(bevy::ecs::query::QueryData)]
+struct MeshCensusItem {
+    entity: Entity,
+    skinned: Option<&'static bevy::mesh::skinning::SkinnedMesh>,
+    not_shadow: Has<bevy::light::NotShadowCaster>,
+    gpu_shadow: Has<crate::static_shadows_gpu::GpuStaticShadowCaster>,
+    land: Has<crate::terrain::LandMesh>,
+    tree_part: Has<crate::shadow_rate::TreePart>,
+    tree_billboard: Has<crate::world::TreeBillboard>,
+    lod_mesh: Has<crate::lod::LodMesh>,
+    static_batch: Has<crate::static_batch::StaticBatchMesh>,
+    solid_core: Has<crate::solid_cores::SolidCore>,
+    grass_chunk: Has<crate::grass::GrassChunk>,
+    distant_water: Has<crate::water::DistantWater>,
+    name: Option<&'static Name>,
+}
+
+fn effective_msaa(
+    gfx: Option<&Graphics>,
+    upscaler: Option<&UpscalerStatus>,
+    msaa: Option<&MsaaSetting>,
+) -> Msaa {
+    let Some(m) = msaa else { return Msaa::Off };
+    let Some(g) = gfx else { return m.0 };
+    let eff_up = upscaler.map_or(g.upscaler, |u| u.effective());
+    let temporal = eff_up != crate::upscaler::UpscalerChoice::Off
+        || g.screen_aa == crate::graphics::ScreenAa::Taa;
+    if g.screen_aa == crate::graphics::ScreenAa::Off && !temporal {
+        m.0
+    } else {
+        Msaa::Off
+    }
+}
+
+fn format_msaa_desc(
+    gfx: Option<&Graphics>,
+    upscaler: Option<&UpscalerStatus>,
+    msaa: Option<&MsaaSetting>,
+) -> String {
+    let eff = effective_msaa(gfx, upscaler, msaa);
+    match msaa {
+        Some(m) if m.0 != eff => format!("{eff:?} (pref {:?})", m.0),
+        _ => format!("{eff:?}"),
+    }
+}
+
 fn describe_runtime(
     gfx: Option<&Graphics>,
     upscaler: Option<&UpscalerStatus>,
@@ -1409,8 +1456,8 @@ fn describe_runtime(
         parts.push(format!("Upscaler={:?}", upscaler.map_or(g.upscaler, |u| u.effective())));
         parts.push(format!("AA={:?}", g.screen_aa));
     }
-    if let Some(m) = msaa {
-        parts.push(format!("MSAA={:?}", m.0));
+    if msaa.is_some() {
+        parts.push(format!("MSAA={}", format_msaa_desc(gfx, upscaler, msaa)));
     }
     parts.join(" | ")
 }
@@ -1422,12 +1469,13 @@ fn collect_scene_census(
     census_q: &(
         LoadedCounts,
         Query<(&RefVisual, Option<&Children>, Option<&Name>)>,
-        Query<(Entity, Option<&bevy::mesh::skinning::SkinnedMesh>, Has<bevy::light::NotShadowCaster>), With<Mesh3d>>,
+        Query<MeshCensusItem, With<Mesh3d>>,
         Query<&ChildOf>,
         Query<&PointLight>,
         Query<&SpotLight>,
         Query<&DirectionalLight>,
         Query<&GlobalTransform, With<ActorRig>>,
+        Query<(), With<crate::full_detail::RingCell>>,
     ),
 ) -> SceneCensus {
     let loaded = census_q.0.read();
@@ -1436,6 +1484,9 @@ fn collect_scene_census(
     // Walk up ChildOf links from Mesh3d entities (bounded depth <= 8).
     let mut by_mod: HashMap<String, (u32, u32, u32, u32)> = HashMap::new();
     let mut mesh_names: HashMap<(String, String), (u32, bool)> = HashMap::new();
+    // kind -> (meshes, cpu_shadows, gpu_shadows, in_ring)
+    let mut by_kind: HashMap<String, (u32, u32, u32, u32)> = HashMap::new();
+    let mut ref_kind_cache: HashMap<u32, String> = HashMap::new();
     let mut mesh_entities = 0u32;
     let mut skinned_meshes = 0u32;
     let mut shadow_casters = 0u32;
@@ -1445,6 +1496,21 @@ fn collect_scene_census(
         play.and_then(|p| p.0.lo.plugins.get(mod_idx))
             .map_or_else(|| format!("0x{mod_idx:02X}"), |pl| pl.name.clone())
     };
+    let mut record_kind_of = |ref_id: u32| -> String {
+        if let Some(cached) = ref_kind_cache.get(&ref_id) {
+            return cached.clone();
+        }
+        let kind = play
+            .and_then(|p| p.0.index.placement(p.0.lo, p.0.schema, ref_id))
+            .and_then(|pl| pl.base)
+            .and_then(|b| {
+                play.and_then(|p| fnv_world::placed::base_object(p.0.lo, p.0.schema, b))
+                    .map(|bo| String::from_utf8_lossy(&bo.sig).into_owned())
+            })
+            .unwrap_or_else(|| "REF?".into());
+        ref_kind_cache.insert(ref_id, kind.clone());
+        kind
+    };
 
     // Count RefVisual roots by plugin.
     for (rv, _, _) in census_q.1.iter() {
@@ -1452,24 +1518,29 @@ fn collect_scene_census(
         by_mod.entry(mod_name).or_default().0 += 1;
     }
 
-    for (e, skinned, not_shadow) in census_q.2.iter() {
+    for item in census_q.2.iter() {
         mesh_entities += 1;
-        let is_skinned = skinned.is_some();
+        let is_skinned = item.skinned.is_some();
         if is_skinned {
             skinned_meshes += 1;
         }
-        if !not_shadow {
+        if !item.not_shadow {
             shadow_casters += 1;
         }
-        // Climb up to find owning RefVisual.
-        let mut cur = e;
-        let mut found: Option<(String, String)> = None;
+        // Climb up to find owning RefVisual and whether this entity belongs to a 9x9 RingCell.
+        let mut cur = item.entity;
+        let mut found: Option<(String, String, u32)> = None;
+        let mut in_ring = false;
         for _ in 0..8 {
-            if let Ok((rv, _, name)) = census_q.1.get(cur) {
-                let m = plugin_of(rv.0);
-                let lbl = name.map_or_else(|| format!("0x{:08X}", rv.0), |n| n.as_str().to_string());
-                found = Some((m, lbl));
-                break;
+            if census_q.8.contains(cur) {
+                in_ring = true;
+            }
+            if found.is_none() {
+                if let Ok((rv, _, name)) = census_q.1.get(cur) {
+                    let m = plugin_of(rv.0);
+                    let lbl = name.map_or_else(|| format!("0x{:08X}", rv.0), |n| n.as_str().to_string());
+                    found = Some((m, lbl, rv.0));
+                }
             }
             if let Ok(parent) = census_q.3.get(cur) {
                 cur = parent.parent();
@@ -1477,15 +1548,58 @@ fn collect_scene_census(
                 break;
             }
         }
-        let (mod_name, label) = found.unwrap_or_else(|| ("<Engine/Terrain>".into(), "WorldMesh".into()));
+        let (mod_name, label, kind) = if let Some((m, lbl, rv_id)) = found {
+            let k = record_kind_of(rv_id);
+            (m, lbl, k)
+        } else {
+            let engine_bucket = if item.land {
+                "<Engine:LandMesh>"
+            } else if item.tree_part {
+                "<Engine:TreePart>"
+            } else if item.tree_billboard {
+                "<Engine:TreeBillboard>"
+            } else if item.lod_mesh {
+                "<Engine:LodMesh>"
+            } else if item.static_batch {
+                "<Engine:StaticBatch>"
+            } else if item.solid_core {
+                "<Engine:SolidCore>"
+            } else if item.grass_chunk {
+                "<Engine:Grass>"
+            } else if item.distant_water {
+                "<Engine:Water>"
+            } else if in_ring {
+                "<Engine:RingOther>"
+            } else {
+                "<Engine:Other>"
+            };
+            let lbl = item
+                .name
+                .map_or_else(|| engine_bucket.to_string(), |n| n.as_str().to_string());
+            (engine_bucket.to_string(), lbl, engine_bucket.to_string())
+        };
+
         let entry = by_mod.entry(mod_name.clone()).or_default();
         entry.1 += 1;
         if is_skinned {
             entry.2 += 1;
         }
-        if !not_shadow {
+        if !item.not_shadow {
             entry.3 += 1;
         }
+
+        let krow = by_kind.entry(kind).or_default();
+        krow.0 += 1;
+        if !item.not_shadow {
+            krow.1 += 1;
+        }
+        if item.gpu_shadow {
+            krow.2 += 1;
+        }
+        if in_ring {
+            krow.3 += 1;
+        }
+
         let mrow = mesh_names.entry((mod_name, label)).or_insert((0, is_skinned));
         mrow.0 += 1;
     }
@@ -1502,6 +1616,18 @@ fn collect_scene_census(
         .collect();
     by_mod_rows.sort_by(|a, b| b.meshes.cmp(&a.meshes).then(b.entities.cmp(&a.entities)));
     by_mod_rows.truncate(24);
+
+    let mut by_record_type: Vec<RecordTypeRow> = by_kind
+        .into_iter()
+        .map(|(kind, (meshes, cpu_shadows, gpu_shadows, in_ring))| RecordTypeRow {
+            kind,
+            meshes,
+            cpu_shadows,
+            gpu_shadows,
+            in_ring,
+        })
+        .collect();
+    by_record_type.sort_by(|a, b| b.meshes.cmp(&a.meshes).then(b.cpu_shadows.cmp(&a.cpu_shadows)));
 
     let mut top_meshes: Vec<DrawMeshRow> = mesh_names
         .into_iter()
@@ -1553,6 +1679,7 @@ fn collect_scene_census(
         alcs_shadow_lights,
         by_mod: by_mod_rows,
         top_meshes,
+        by_record_type,
     }
 }
 
@@ -1637,10 +1764,13 @@ fn collect_forever_telemetry(
             (p.x, p.y)
         })
     });
-    let anti_aliasing_desc = match (sweep_res.0.as_deref(), t.6.as_deref()) {
-        (Some(g), Some(m)) => format!("{:?} / MSAA={:?}", g.screen_aa, m.0),
-        (Some(g), None) => format!("{:?}", g.screen_aa),
-        _ => "--".into(),
+    let anti_aliasing_desc = match sweep_res.0.as_deref() {
+        Some(g) => format!(
+            "{:?} / MSAA={}",
+            g.screen_aa,
+            format_msaa_desc(Some(g), t.4.as_deref(), t.6.as_deref())
+        ),
+        None => "--".into(),
     };
 
     let (phys_active_bodies, phys_colliders) = t
