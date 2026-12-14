@@ -36,24 +36,20 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use bevy::asset::{load_internal_asset, uuid_handle, AssetEvent, AssetId};
-use bevy::camera::{MainPassResolutionOverride, Viewport};
-use bevy::mesh::VertexBufferLayout;
-use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, CORE_3D_DEPTH_FORMAT};
-use bevy::core_pipeline::deferred::node::late_deferred_prepass;
+use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 use bevy::core_pipeline::mip_generation::experimental::depth::ViewDepthPyramid;
 use bevy::core_pipeline::prepass::{
-    DeferredPrepass, MotionVectorPrepass, NormalPrepass, PreviousViewUniformOffset,
-    ViewPrepassTextures, MOTION_VECTOR_PREPASS_FORMAT, NORMAL_PREPASS_FORMAT,
+    MotionVectorPrepass, NormalPrepass, PreviousViewUniformOffset, ViewPrepassTextures,
+    MOTION_VECTOR_PREPASS_FORMAT, NORMAL_PREPASS_FORMAT,
 };
-use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::math::{Affine2, Affine3A};
+use bevy::mesh::VertexBufferLayout;
 use bevy::pbr::{
-    init_prepass_pipeline, main_transmissive_pass_3d, MeshPipeline, MeshPipelineKey,
-    MeshPipelineSystems, MeshViewBindGroup, PrepassPipeline, PrepassViewBindGroup, ViewKeyCache,
-    TONEMAPPING_LUT_SAMPLER_BINDING_INDEX, TONEMAPPING_LUT_TEXTURE_BINDING_INDEX,
+    init_prepass_pipeline, MeshPipeline, MeshPipelineKey, MeshPipelineSystems, MeshViewBindGroup,
+    PrepassPipeline, PrepassViewBindGroup, ViewKeyCache, TONEMAPPING_LUT_SAMPLER_BINDING_INDEX,
+    TONEMAPPING_LUT_TEXTURE_BINDING_INDEX,
 };
 use bevy::prelude::*;
-use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{
@@ -67,17 +63,14 @@ use bevy::render::render_resource::{
     CompareFunction, ComputePassDescriptor, ComputePipelineDescriptor, DepthBiasState,
     DepthStencilState, Extent3d, Face, FilterMode, FragmentState, FrontFace, IndexFormat,
     MipmapFilterMode, MultisampleState, PipelineCache, PrimitiveState, PrimitiveTopology,
-    RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-    SamplerDescriptor, ShaderStages, SpecializedRenderPipeline, SpecializedRenderPipelines,
-    StencilFaceState, StencilState, StoreOp, TextureDescriptor, TextureDimension, TextureFormat,
-    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, VertexAttribute,
-    VertexFormat, VertexState, VertexStepMode,
+    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
+    SpecializedRenderPipeline, SpecializedRenderPipelines, StencilFaceState, StencilState,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+    TextureView, TextureViewDescriptor, VertexAttribute, VertexFormat, VertexState, VertexStepMode,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
-use bevy::render::view::{
-    ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget, ViewUniformOffset,
-};
+use bevy::render::view::{ExtractedView, Msaa, ViewTarget, ViewUniformOffset};
 use bevy::render::{
     Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
 };
@@ -1174,26 +1167,46 @@ impl OuterWorldGpuState {
     /// Hide all GPU instances belonging to `ref_id` inside `cell` (used when a distant
     /// reference acquires a live model override such as destruction).
     pub fn hide_ref_in_cell(&mut self, cell: OuterCellId, ref_id: u32) {
+        self.set_ref_hidden_in_cell(cell, ref_id, true);
+    }
+
+    /// Hide or restore all GPU instances belonging to `ref_id` inside `cell` in O(1), keeping
+    /// the dense `shadow_casters` index list synchronized with `INST_FLAG_ACTIVE`.
+    pub fn set_ref_hidden_in_cell(&mut self, cell: OuterCellId, ref_id: u32, hidden: bool) {
         let Some(entry) = self.cells.get_mut(cell.0 as usize).and_then(Option::as_mut) else {
             return;
         };
         for rec in &mut entry.instances {
-            if rec.ref_id == ref_id {
-                let mut flags = rec.gpu.world_aabb_max[3].to_bits();
-                if (flags & INST_FLAG_ACTIVE) != 0 {
-                    flags &= !INST_FLAG_ACTIVE;
-                    rec.gpu.world_aabb_max[3] = f32::from_bits(flags);
-                    self.pending.get_mut().unwrap().inst_updates.push((rec.inst_slot, rec.gpu));
-                    let pos = self.shadow_caster_pos[rec.inst_slot as usize];
-                    if pos != u32::MAX {
-                        let swapped = self.shadow_casters.swap_remove(pos as usize);
-                        self.shadow_caster_pos[swapped as usize] = u32::MAX;
-                        if (pos as usize) < self.shadow_casters.len() {
-                            let moved = self.shadow_casters[pos as usize];
-                            self.shadow_caster_pos[moved as usize] = pos;
-                        }
-                        self.pending.get_mut().unwrap().shadow_casters_dirty = true;
+            if rec.ref_id != ref_id {
+                continue;
+            }
+            let mut flags = rec.gpu.world_aabb_max[3].to_bits();
+            let was_active = (flags & INST_FLAG_ACTIVE) != 0;
+            if hidden && was_active {
+                flags &= !INST_FLAG_ACTIVE;
+                rec.gpu.world_aabb_max[3] = f32::from_bits(flags);
+                self.pending.get_mut().unwrap().inst_updates.push((rec.inst_slot, rec.gpu));
+                let pos = self.shadow_caster_pos[rec.inst_slot as usize];
+                if pos != u32::MAX {
+                    let swapped = self.shadow_casters.swap_remove(pos as usize);
+                    self.shadow_caster_pos[swapped as usize] = u32::MAX;
+                    if (pos as usize) < self.shadow_casters.len() {
+                        let moved = self.shadow_casters[pos as usize];
+                        self.shadow_caster_pos[moved as usize] = pos;
                     }
+                    self.pending.get_mut().unwrap().shadow_casters_dirty = true;
+                }
+            } else if !hidden && !was_active {
+                flags |= INST_FLAG_ACTIVE;
+                rec.gpu.world_aabb_max[3] = f32::from_bits(flags);
+                self.pending.get_mut().unwrap().inst_updates.push((rec.inst_slot, rec.gpu));
+                if (flags & INST_FLAG_CAST_SHADOW) != 0
+                    && self.shadow_caster_pos[rec.inst_slot as usize] == u32::MAX
+                {
+                    let pos = self.shadow_casters.len() as u32;
+                    self.shadow_casters.push(rec.inst_slot);
+                    self.shadow_caster_pos[rec.inst_slot as usize] = pos;
+                    self.pending.get_mut().unwrap().shadow_casters_dirty = true;
                 }
             }
         }
@@ -1668,6 +1681,13 @@ struct ExtractedOuterWorldGpu {
 /// Public read-only getters expose the mega-buffer, instance/material/cell SSBOs, and
 /// bindless texture bind group so Phase 3 (GPU-culled static shadow passes) can reuse
 /// them directly without duplicating any geometry or texture data.
+#[derive(Default)]
+struct OuterCullFrameState {
+    prev_primary_cam: Option<(Mat4, Vec3, Vec3, u64)>,
+    primary_tick: u64,
+    last_culled_view: Option<Entity>,
+}
+
 #[derive(Resource)]
 pub struct OuterWorldGpuBuffers {
     vertex_buffer: Buffer,
@@ -1681,6 +1701,8 @@ pub struct OuterWorldGpuBuffers {
     compacted_draws_buffer: Buffer,
     cull_uniform_primary: Buffer,
     cull_uniform_secondary: Buffer,
+    cull_bg_rw: BindGroup,
+    cull_state: Mutex<OuterCullFrameState>,
     dummy_hiz_view: TextureView,
 
     fallback_white_view: TextureView,
@@ -1871,7 +1893,6 @@ fn create_solid_1x1_view(
 #[derive(Resource)]
 struct OuterWorldCullPipeline {
     layout_ro: BindGroupLayoutDescriptor,
-    layout_rw: BindGroupLayoutDescriptor,
     pipeline: CachedComputePipelineId,
 }
 
@@ -2444,6 +2465,16 @@ pub(crate) fn init_outer_world_gpu(
             ),
         ),
     );
+    let cull_rw_layout_gpu = pipeline_cache.get_bind_group_layout(&cull_layout_rw);
+    let cull_bg_rw = device.create_bind_group(
+        "nvf_outer_world_cull_bg_rw",
+        &cull_rw_layout_gpu,
+        &BindGroupEntries::sequential((
+            bucket_counts_buffer.as_entire_binding(),
+            indirect_args_buffer.as_entire_binding(),
+            compacted_draws_buffer.as_entire_binding(),
+        )),
+    );
     let cull_pipe = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("nvf_outer_world_cull_pipeline".into()),
         layout: vec![cull_layout_ro.clone(), cull_layout_rw.clone()],
@@ -2480,7 +2511,6 @@ pub(crate) fn init_outer_world_gpu(
 
     commands.insert_resource(OuterWorldCullPipeline {
         layout_ro: cull_layout_ro,
-        layout_rw: cull_layout_rw,
         pipeline: cull_pipe,
     });
     commands.insert_resource(OuterWorldMainPipeline {
@@ -2503,6 +2533,8 @@ pub(crate) fn init_outer_world_gpu(
         compacted_draws_buffer,
         cull_uniform_primary,
         cull_uniform_secondary,
+        cull_bg_rw,
+        cull_state: Mutex::new(OuterCullFrameState::default()),
         dummy_hiz_view,
         fallback_white_view,
         fallback_normal_view,
@@ -2518,6 +2550,14 @@ pub(crate) fn init_outer_world_gpu(
         instance_high_water: 0,
         active_instances: 0,
         shadow_caster_count: 0,
+    });
+    commands.insert_resource(bevy::core_pipeline::prepass::node::NvfPrepassHook {
+        prepare: outer_world_cull_for_view,
+        draw: outer_world_prepass_draw_hook,
+    });
+    commands.insert_resource(bevy::core_pipeline::core_3d::NvfMainOpaqueHook {
+        prepare: outer_world_cull_for_view,
+        draw: outer_world_main_opaque_draw_hook,
     });
 }
 
@@ -2575,6 +2615,9 @@ fn prepare_outer_world_gpu(
     let Some(mut bufs) = bufs else {
         return;
     };
+    // Reset per-frame view cull deduplication so every active view re-culls once per frame
+    // inside whichever fused hook runs first (`NvfPrepassHook` or `NvfMainOpaqueHook`).
+    bufs.cull_state.lock().unwrap().last_culled_view = None;
     if !extracted.enabled {
         bufs.instance_high_water = 0;
         bufs.active_instances = 0;
@@ -2801,28 +2844,36 @@ fn prepare_outer_world_pipelines(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_outer_world_cull(
-    view: bevy::render::renderer::ViewQuery<(
-        &ExtractedView,
-        &OuterWorldView,
-        Option<&ViewDepthPyramid>,
-    )>,
-    bufs: Option<Res<OuterWorldGpuBuffers>>,
-    cull_pipe: Option<Res<OuterWorldCullPipeline>>,
-    pipeline_cache: Res<PipelineCache>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
-    mut ctx: RenderContext,
-    mut prev_primary_cam: Local<Option<(Mat4, Vec3, Vec3, u64)>>,
-    mut primary_tick: Local<u64>,
-) {
-    let (Some(bufs), Some(cull_pipe)) = (bufs, cull_pipe) else {
+fn outer_world_cull_for_view(world: &World, ctx: &mut RenderContext, view_entity: Entity) {
+    let Some(bufs) = world.get_resource::<OuterWorldGpuBuffers>() else {
         return;
     };
-    let (extracted_view, outer_view, depth_pyramid) = view.into_inner();
+    let Some(cull_pipe) = world.get_resource::<OuterWorldCullPipeline>() else {
+        return;
+    };
+    let Some(outer_view) = world.get::<OuterWorldView>(view_entity) else {
+        return;
+    };
+    let Some(extracted_view) = world.get::<ExtractedView>(view_entity) else {
+        return;
+    };
+    let Some(pipeline_cache) = world.get_resource::<PipelineCache>() else {
+        return;
+    };
+    let Some(device) = world.get_resource::<RenderDevice>() else {
+        return;
+    };
+    let Some(queue) = world.get_resource::<RenderQueue>() else {
+        return;
+    };
+
+    let mut state = bufs.cull_state.lock().unwrap();
+    if state.last_culled_view == Some(view_entity) {
+        return;
+    }
+    state.last_culled_view = Some(view_entity);
     if outer_view.is_primary {
-        *primary_tick = primary_tick.wrapping_add(1);
+        state.primary_tick = state.primary_tick.wrapping_add(1);
     }
 
     // Always clear the 4 bucket counts so empty scenes issue 0 indirect draws cleanly.
@@ -2831,7 +2882,7 @@ fn run_outer_world_cull(
 
     if !bufs.is_ready() {
         if outer_view.is_primary {
-            *prev_primary_cam = None;
+            state.prev_primary_cam = None;
         }
         return;
     }
@@ -2839,6 +2890,7 @@ fn run_outer_world_cull(
         return;
     };
 
+    let depth_pyramid = world.get::<ViewDepthPyramid>(view_entity);
     let cam_pos = extracted_view.world_from_view.translation();
     let cam_fwd = extracted_view.world_from_view.forward().as_vec3();
     let cam_vp = extracted_view.clip_from_world.unwrap_or_else(|| {
@@ -2849,8 +2901,8 @@ fn run_outer_world_cull(
     // Conservative previous-frame Hi-Z occlusion culling (primary camera only; auto-disables
     // for 1 frame on teleports or fast >45 deg camera snaps).
     let (hiz_view, prev_vp_mat, hiz_params) = if outer_view.is_primary {
-        let cur_tick = *primary_tick;
-        let res = match (*prev_primary_cam, depth_pyramid) {
+        let cur_tick = state.primary_tick;
+        let res = match (state.prev_primary_cam, depth_pyramid) {
             (Some((prev_vp, prev_pos, prev_fwd, prev_tick)), Some(pyramid))
                 if prev_tick.wrapping_add(1) == cur_tick
                     && prev_pos.distance(cam_pos) < 300.0
@@ -2865,11 +2917,12 @@ fn run_outer_world_cull(
             }
             _ => (&bufs.dummy_hiz_view, cam_vp, [0.0, 0.0, 0.0, 0.0]),
         };
-        *prev_primary_cam = Some((cam_vp, cam_pos, cam_fwd, cur_tick));
+        state.prev_primary_cam = Some((cam_vp, cam_pos, cam_fwd, cur_tick));
         res
     } else {
         (&bufs.dummy_hiz_view, cam_vp, [0.0, 0.0, 0.0, 0.0])
     };
+    drop(state);
 
     let uniforms = OuterCullUniforms {
         cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 0.0],
@@ -2894,7 +2947,6 @@ fn run_outer_world_cull(
     queue.write_buffer(uniform_buf, 0, pod_bytes(&uniforms));
 
     let layout_ro = pipeline_cache.get_bind_group_layout(&cull_pipe.layout_ro);
-    let layout_rw = pipeline_cache.get_bind_group_layout(&cull_pipe.layout_rw);
     let bg_ro = device.create_bind_group(
         "nvf_outer_world_cull_bg_ro",
         &layout_ro,
@@ -2903,15 +2955,6 @@ fn run_outer_world_cull(
             bufs.instance_buffer.as_entire_binding(),
             bufs.cell_buffer.as_entire_binding(),
             hiz_view,
-        )),
-    );
-    let bg_rw = device.create_bind_group(
-        "nvf_outer_world_cull_bg_rw",
-        &layout_rw,
-        &BindGroupEntries::sequential((
-            bufs.bucket_counts_buffer.as_entire_binding(),
-            bufs.indirect_args_buffer.as_entire_binding(),
-            bufs.compacted_draws_buffer.as_entire_binding(),
         )),
     );
 
@@ -2925,55 +2968,45 @@ fn run_outer_world_cull(
         });
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bg_ro, &[]);
-        pass.set_bind_group(1, &bg_rw, &[]);
+        pass.set_bind_group(1, &bufs.cull_bg_rw, &[]);
         let groups = bufs.instance_high_water.div_ceil(64);
         pass.dispatch_workgroups(groups, 1, 1);
     }
     span.end(ctx.command_encoder());
 }
 
-#[allow(clippy::type_complexity)]
-fn outer_world_prepass(
-    view: bevy::render::renderer::ViewQuery<(
-        &ExtractedCamera,
-        &ViewDepthStencilTexture,
-        &ViewPrepassTextures,
-        &ViewUniformOffset,
-        Option<&PreviousViewUniformOffset>,
-        Has<MotionVectorPrepass>,
-        Option<&DeferredPrepass>,
-        Option<&MainPassResolutionOverride>,
-        &OuterWorldViewPipelines,
-    )>,
-    prepass_view_bind_group: Res<PrepassViewBindGroup>,
-    bufs: Option<Res<OuterWorldGpuBuffers>>,
-    pipeline_cache: Res<PipelineCache>,
-    mut ctx: RenderContext,
+fn outer_world_prepass_draw_hook<'a>(
+    world: &'a World,
+    pass: &mut bevy::render::render_phase::TrackedRenderPass<'a>,
+    view_entity: Entity,
 ) {
-    let Some(bufs) = bufs else { return };
+    let Some(bufs) = world.get_resource::<OuterWorldGpuBuffers>() else {
+        return;
+    };
     if !bufs.is_ready() {
         return;
     }
     let Some(draw_bg) = bufs.draw_bind_group() else {
         return;
     };
-
-    let (
-        camera,
-        view_depth_texture,
-        view_prepass_textures,
-        view_uniform_offset,
-        prev_view_uniform_offset,
-        has_mv,
-        deferred_prepass,
-        resolution_override,
-        view_pipelines,
-    ) = view.into_inner();
-
+    let Some(view_pipelines) = world.get::<OuterWorldViewPipelines>(view_entity) else {
+        return;
+    };
     let Some(prepass_buckets) = view_pipelines.prepass_buckets else {
         return;
     };
+    let Some(prepass_view_bind_group) = world.get_resource::<PrepassViewBindGroup>() else {
+        return;
+    };
+    let Some(view_uniform_offset) = world.get::<ViewUniformOffset>(view_entity) else {
+        return;
+    };
+    let Some(pipeline_cache) = world.get_resource::<PipelineCache>() else {
+        return;
+    };
 
+    let has_mv = world.get::<MotionVectorPrepass>(view_entity).is_some();
+    let prev_view_uniform_offset = world.get::<PreviousViewUniformOffset>(view_entity);
     let (view_bg, view_offsets): (&BindGroup, &[u32]) = match prev_view_uniform_offset {
         Some(prev) if has_mv => {
             let Some(bg) = prepass_view_bind_group.motion_vectors.as_ref() else {
@@ -2989,124 +3022,51 @@ fn outer_world_prepass(
         }
     };
 
-    let mut color_attachments = vec![
-        view_prepass_textures
-            .normal
-            .as_ref()
-            .map(|t| t.get_attachment()),
-        view_prepass_textures
-            .motion_vectors
-            .as_ref()
-            .map(|t| t.get_attachment()),
-        None,
-        None,
-    ];
-    if color_attachments.iter().all(Option::is_none) {
-        color_attachments.clear();
-    }
+    pass.set_bind_group(0, view_bg, view_offsets);
+    pass.set_bind_group(1, &prepass_view_bind_group.empty_bind_group, &[]);
+    pass.set_bind_group(2, draw_bg, &[]);
+    pass.set_vertex_buffer(0, bufs.vertex_buffer.slice(..));
+    pass.set_index_buffer(bufs.index_buffer.slice(..), IndexFormat::Uint32);
 
-    let diagnostics = ctx.diagnostic_recorder();
-    let diagnostics = diagnostics.as_deref();
-
-    {
-        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("nvf_outer_world_prepass"),
-            color_attachments: &color_attachments,
-            depth_stencil_attachment: Some(view_depth_texture.get_attachment(StoreOp::Store)),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        let pass_span = diagnostics.pass_span(&mut pass, "nvf_outer_world_prepass");
-
-        if let Some(viewport) =
-            Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
-        {
-            pass.set_camera_viewport(&viewport);
-        }
-
-        pass.set_bind_group(0, view_bg, view_offsets);
-        pass.set_bind_group(1, &prepass_view_bind_group.empty_bind_group, &[]);
-        pass.set_bind_group(2, draw_bg, &[]);
-        pass.set_vertex_buffer(0, bufs.vertex_buffer.slice(..));
-        pass.set_index_buffer(bufs.index_buffer.slice(..), IndexFormat::Uint32);
-
-        let indirect_stride =
-            MAX_DRAWS_PER_BUCKET as u64 * std::mem::size_of::<DrawIndexedIndirectArgs>() as u64;
-        for (b, &pid) in prepass_buckets.iter().enumerate() {
-            if let Some(pipeline) = pipeline_cache.get_render_pipeline(pid) {
-                pass.set_render_pipeline(pipeline);
-                pass.multi_draw_indexed_indirect_count(
-                    &bufs.indirect_args_buffer,
-                    b as u64 * indirect_stride,
-                    &bufs.bucket_counts_buffer,
-                    (b * 4) as u64,
-                    MAX_DRAWS_PER_BUCKET,
-                );
-            }
-        }
-        pass_span.end(&mut pass);
-    }
-
-    // Keep `view_prepass_textures.depth` synchronized with `view_depth_texture` so SSAO,
-    // Bend shadows, GI, soft intersections, and water see the outer-world depth.
-    if deferred_prepass.is_none() {
-        if let Some(prepass_depth_texture) = &view_prepass_textures.depth {
-            ctx.command_encoder().copy_texture_to_texture(
-                view_depth_texture.texture().as_image_copy(),
-                prepass_depth_texture.texture.texture.as_image_copy(),
-                view_prepass_textures.size,
+    let indirect_stride =
+        MAX_DRAWS_PER_BUCKET as u64 * std::mem::size_of::<DrawIndexedIndirectArgs>() as u64;
+    for (b, &pid) in prepass_buckets.iter().enumerate() {
+        if let Some(pipeline) = pipeline_cache.get_render_pipeline(pid) {
+            pass.set_render_pipeline(pipeline);
+            pass.multi_draw_indexed_indirect_count(
+                &bufs.indirect_args_buffer,
+                b as u64 * indirect_stride,
+                &bufs.bucket_counts_buffer,
+                (b * 4) as u64,
+                MAX_DRAWS_PER_BUCKET,
             );
         }
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn outer_world_main_opaque_pass(
-    view: bevy::render::renderer::ViewQuery<(
-        &ExtractedCamera,
-        &ViewTarget,
-        &ViewDepthStencilTexture,
-        &MeshViewBindGroup,
-        Option<&MainPassResolutionOverride>,
-        &OuterWorldViewPipelines,
-    )>,
-    bufs: Option<Res<OuterWorldGpuBuffers>>,
-    pipeline_cache: Res<PipelineCache>,
-    mut ctx: RenderContext,
+fn outer_world_main_opaque_draw_hook<'a>(
+    world: &'a World,
+    pass: &mut bevy::render::render_phase::TrackedRenderPass<'a>,
+    view_entity: Entity,
 ) {
-    let Some(bufs) = bufs else { return };
+    let Some(bufs) = world.get_resource::<OuterWorldGpuBuffers>() else {
+        return;
+    };
     if !bufs.is_ready() {
         return;
     }
     let Some(draw_bg) = bufs.draw_bind_group() else {
         return;
     };
-
-    let (camera, target, depth, mesh_view_bind_group, resolution_override, view_pipelines) =
-        view.into_inner();
-
-    let diagnostics = ctx.diagnostic_recorder();
-    let diagnostics = diagnostics.as_deref();
-
-    let color_attachments = [Some(target.get_color_attachment())];
-    let depth_stencil_attachment = Some(depth.get_attachment(StoreOp::Store));
-
-    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-        label: Some("nvf_outer_world_main_opaque_pass"),
-        color_attachments: &color_attachments,
-        depth_stencil_attachment,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-    let pass_span = diagnostics.pass_span(&mut pass, "nvf_outer_world_main_opaque_pass");
-
-    if let Some(viewport) =
-        Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
-    {
-        pass.set_camera_viewport(&viewport);
-    }
+    let Some(view_pipelines) = world.get::<OuterWorldViewPipelines>(view_entity) else {
+        return;
+    };
+    let Some(mesh_view_bind_group) = world.get::<MeshViewBindGroup>(view_entity) else {
+        return;
+    };
+    let Some(pipeline_cache) = world.get_resource::<PipelineCache>() else {
+        return;
+    };
 
     pass.set_bind_group(
         0,
@@ -3132,8 +3092,6 @@ fn outer_world_main_opaque_pass(
             );
         }
     }
-
-    pass_span.end(&mut pass);
 }
 
 // ---------------------------------------------------------------------------
@@ -3180,19 +3138,6 @@ impl Plugin for OuterWorldGpuPlugin {
                 (
                     prepare_outer_world_gpu.in_set(RenderSystems::PrepareResources),
                     prepare_outer_world_pipelines.in_set(RenderSystems::Prepare),
-                ),
-            )
-            .add_systems(
-                Core3d,
-                (
-                    run_outer_world_cull.before(Core3dSystems::Prepass),
-                    outer_world_prepass
-                        .in_set(Core3dSystems::Prepass)
-                        .after(late_deferred_prepass),
-                    outer_world_main_opaque_pass
-                        .in_set(Core3dSystems::MainPass)
-                        .after(main_opaque_pass_3d)
-                        .before(main_transmissive_pass_3d),
                 ),
             );
     }

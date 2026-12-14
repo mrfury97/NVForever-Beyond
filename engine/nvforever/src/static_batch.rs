@@ -127,17 +127,104 @@ pub fn try_collect_static_ref(
     allow_shadows: bool,
     out: &mut Vec<BatchItem>,
 ) -> Option<usize> {
-    // 1. Only pure static / static-collection records.
-    if !matches!(&base.sig, b"STAT" | b"SCOL") {
+    try_collect_static_ref_inner(
+        world,
+        p,
+        r,
+        base,
+        path,
+        alt_textures,
+        enabled,
+        rt,
+        sim,
+        hide,
+        models,
+        emittance,
+        allow_shadows,
+        false,
+        false,
+        out,
+    )
+}
+
+/// Broader static eligibility for Phase 3 GPU-culled shadows only (`static_shadows_gpu.rs`).
+///
+/// Unlike [`try_collect_static_ref`] (which merges or removes ECS entities and therefore
+/// excludes `FLAG_PERSISTENT` and non-`STAT`/`SCOL` forms), shadow-only offload keeps every
+/// ECS `RefVisual` entity intact and synchronizes `Changed<Visibility>` to the GPU instance
+/// table in O(1). This safely offloads persistent `STAT`/`SCOL` architecture and non-animated,
+/// non-destructible, non-scripted `CONT`/`FURN` props (crates, tables, benches, shelves)
+/// while keeping animated containers (`model.rig.is_some()`), enable-parented refs, moved
+/// refs, fixtures, and scripted forms on CPU shadows.
+#[allow(clippy::too_many_arguments)]
+pub fn try_collect_static_shadow_ref(
+    world: &WorldData,
+    p: &Placement,
+    r: u32,
+    base: &BaseObject,
+    path: &str,
+    alt_textures: &[nvf_assets::model::AltTexture],
+    enabled: bool,
+    rt: Affine3A,
+    sim: Option<&nvf_play::sim::SimState>,
+    hide: &[String],
+    models: &mut ModelCtx,
+    emittance: &mut EmittanceState,
+    allow_shadows: bool,
+    out: &mut Vec<BatchItem>,
+) -> Option<usize> {
+    try_collect_static_ref_inner(
+        world,
+        p,
+        r,
+        base,
+        path,
+        alt_textures,
+        enabled,
+        rt,
+        sim,
+        hide,
+        models,
+        emittance,
+        allow_shadows,
+        true,
+        true,
+        out,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_collect_static_ref_inner(
+    world: &WorldData,
+    p: &Placement,
+    r: u32,
+    base: &BaseObject,
+    path: &str,
+    alt_textures: &[nvf_assets::model::AltTexture],
+    enabled: bool,
+    rt: Affine3A,
+    sim: Option<&nvf_play::sim::SimState>,
+    hide: &[String],
+    models: &mut ModelCtx,
+    emittance: &mut EmittanceState,
+    allow_shadows: bool,
+    allow_persistent: bool,
+    allow_cont_furn: bool,
+    out: &mut Vec<BatchItem>,
+) -> Option<usize> {
+    // 1. Only pure static / static-collection records (or non-animated CONT/FURN for shadow-only).
+    let sig_ok = matches!(&base.sig, b"STAT" | b"SCOL")
+        || (allow_cont_furn && matches!(&base.sig, b"CONT" | b"FURN"));
+    if !sig_ok {
         return None;
     }
-    // 2. Exclude deleted, disabled, enable-parented, and persistent (script-targetable) refs.
-    if p.deleted()
-        || !enabled
-        || p.initially_disabled()
-        || p.enable_parent.is_some()
-        || (p.flags & FLAG_PERSISTENT) != 0
-        || world.index.refs.get(&r).is_some_and(|e| e.persistent)
+    // 2. Exclude deleted, disabled, enable-parented, and (unless shadow-only) persistent refs.
+    if p.deleted() || !enabled || p.initially_disabled() || p.enable_parent.is_some() {
+        return None;
+    }
+    if !allow_persistent
+        && ((p.flags & FLAG_PERSISTENT) != 0
+            || world.index.refs.get(&r).is_some_and(|e| e.persistent))
     {
         return None;
     }

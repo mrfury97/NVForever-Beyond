@@ -10,13 +10,31 @@ use bevy_log::info_span;
 use bevy_render::{
     camera::ExtractedCamera,
     diagnostic::RecordDiagnostics,
-    render_phase::ViewBinnedRenderPhases,
+    render_phase::{TrackedRenderPass, ViewBinnedRenderPhases},
     render_resource::{PipelineCache, RenderPassDescriptor, StoreOp},
     renderer::{RenderContext, ViewQuery},
     view::{ExtractedView, ViewDepthStencilTexture, ViewTarget, ViewUniformOffset},
 };
 
 use super::AlphaMask3d;
+
+/// NVForever hook allowing GPU-driven outer-world opaque/alpha-mask draws to execute
+/// directly inside `main_opaque_pass_3d`'s `RenderPass` (avoiding an extra
+/// `finish_command_buffer` and full-screen render-pass load/store).
+#[derive(Resource, Clone, Copy)]
+pub struct NvfMainOpaqueHook {
+    /// Runs on the shared `RenderContext` before opening `main_opaque_pass_3d` (no-op if
+    /// `NvfPrepassHook::prepare` already culled `view_entity` this frame; runs cull for
+    /// views without prepass such as reflection cameras).
+    pub prepare: fn(world: &World, ctx: &mut RenderContext, view_entity: Entity),
+    /// Records indirect draws inside `main_opaque_pass_3d` right after `alpha_mask_phase`
+    /// and before `skybox_pipeline`.
+    pub draw: for<'a> fn(
+        world: &'a World,
+        render_pass: &mut TrackedRenderPass<'a>,
+        view_entity: Entity,
+    ),
+}
 
 pub fn main_opaque_pass_3d(
     world: &World,
@@ -58,6 +76,11 @@ pub fn main_opaque_pass_3d(
     #[cfg(feature = "trace")]
     let _main_opaque_pass_3d_span = info_span!("main_opaque_pass_3d").entered();
 
+    let nvf_hook = world.get_resource::<NvfMainOpaqueHook>().copied();
+    if let Some(hook) = nvf_hook {
+        (hook.prepare)(world, &mut ctx, view_entity);
+    }
+
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
 
@@ -94,6 +117,10 @@ pub fn main_opaque_pass_3d(
         if let Err(err) = alpha_mask_phase.render(&mut render_pass, world, view_entity) {
             error!("Error encountered while rendering the alpha mask phase {err:?}");
         }
+    }
+
+    if let Some(hook) = nvf_hook {
+        (hook.draw)(world, &mut render_pass, view_entity);
     }
 
     if let (Some(skybox_pipeline), Some(SkyboxBindGroup(skybox_bind_group))) =
