@@ -138,9 +138,12 @@ pub struct PreparedShape {
     /// [`ModelCtx::model_with_cpu`]. GPU meshes are render-world only: once uploaded,
     /// their vertex data can no longer be read from the main world.
     pub cpu: Option<Arc<Mesh>>,
-    /// Compact CPU geometry kept on static opaque/mask shapes for async outer-ring
-    /// and distant static mesh batching.
+    /// Compact CPU geometry kept on static opaque/mask shapes for async outer-ring,
+    /// active-cell, and distant static mesh batching.
     pub static_cpu: Option<Arc<StaticShapeCpu>>,
+    /// Compact CPU geometry kept on small static `AlphaMode::Blend` shapes (decals, grime,
+    /// cobwebs, window panes, `<= 2048` verts) for fine-grained `512 u` sub-cell batching.
+    pub trans_cpu: Option<Arc<StaticShapeCpu>>,
     /// The triangles of each segment of a BSSegmentedTriShape, as ranges into the mesh's
     /// triangle list (`fnv_nif::scene::segment_triangles`); empty for other shapes. Object
     /// LOD blocks group their triangles by cell this way (docs/spec-notes/world.md §7).
@@ -2260,7 +2263,7 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, keep_cpu: bool, firs
         if skin.is_some() {
             out.skinned += 1;
         }
-        let static_cpu = if rig.is_none()
+        let static_eligible_base = rig.is_none()
             && skin.is_none()
             && morph.is_none()
             && !hidden
@@ -2268,9 +2271,18 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, keep_cpu: bool, firs
             && !out.particles
             && !out.jointed
             && !out.loose
-            && matches!(material.base.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
             && !material.extension.refract
-            && material.extension.blended_cutout.is_none()
+            && material.extension.blended_cutout.is_none();
+        let static_cpu = if static_eligible_base
+            && matches!(material.base.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
+        {
+            StaticShapeCpu::from_mesh(&mesh)
+        } else {
+            None
+        };
+        let trans_cpu = if static_eligible_base
+            && matches!(material.base.alpha_mode, AlphaMode::Blend)
+            && mesh.count_vertices() <= 2_048
         {
             StaticShapeCpu::from_mesh(&mesh)
         } else {
@@ -2324,6 +2336,7 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, keep_cpu: bool, firs
         out.shapes.push(PreparedShape {
             cpu,
             static_cpu,
+            trans_cpu,
             segments,
             mesh,
             material,
@@ -2535,6 +2548,7 @@ mod tests {
             own: Affine3A::IDENTITY,
             cpu: None,
             static_cpu: None,
+            trans_cpu: None,
             segments: Vec::new(),
             external_emittance: false,
             look: crate::material_anim::Look::stored([0.0; 3], 1.0, 1.0),

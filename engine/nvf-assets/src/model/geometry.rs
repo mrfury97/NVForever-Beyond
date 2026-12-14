@@ -144,6 +144,7 @@ mod tests {
             own: default(),
             cpu: None,
             static_cpu: None,
+            trans_cpu: None,
             segments: Vec::new(),
             external_emittance: false,
             look: crate::material_anim::Look::stored([0.0; 3], 1.0, 1.0),
