@@ -1075,8 +1075,9 @@ fn spawn_ring_ref(commands: &mut Commands, ctx: &RefCtx, sp: Target, kept: &mut 
                 return Spawned::Small;
             }
         }
+        let mut skip_shapes: Option<Vec<bool>> = None;
         if let Some(out) = batch_out {
-            if let Some(shapes) = crate::static_batch::try_collect_static_ref(
+            if let Some(res) = crate::static_batch::try_collect_static_ref(
                 world,
                 &p,
                 r,
@@ -1092,11 +1093,19 @@ fn spawn_ring_ref(commands: &mut Commands, ctx: &RefCtx, sp: Target, kept: &mut 
                 true,
                 out,
             ) {
-                ring.models.shapes += shapes;
-                ring.models.refs_drawn += 1;
-                kept.refs.record(r, flag, true);
-                return Spawned::Done;
+                ring.models.shapes += res.collected;
+                if res.all_handled() {
+                    ring.models.refs_drawn += 1;
+                    kept.refs.record(r, flag, true);
+                    return Spawned::Done;
+                }
+                skip_shapes = Some(res.mask);
             }
+        }
+        if let Some(mask) = skip_shapes {
+            let _ = world::spawn_model_filtered(commands, sp.entity, world, &p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut ring.models, SpawnMode::Scenery, Some(&mask));
+            kept.refs.record(r, flag, true);
+            return Spawned::Done;
         }
     }
     let drawn = world::spawn_model(commands, sp.entity, world, &p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut ring.models, SpawnMode::Scenery);

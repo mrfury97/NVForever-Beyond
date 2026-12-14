@@ -1972,7 +1972,7 @@ fn spawn_one(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp:
     };
     let rt = Affine3A::from_translation(-sp.origin) * world::ref_affine(&e.p);
     let prev_batch_len = sp.batch_items.len();
-    let drawn = if let Some(shapes) = crate::static_batch::try_collect_static_ref(
+    let drawn = if let Some(res) = crate::static_batch::try_collect_static_ref(
         ctx.world,
         &e.p,
         r,
@@ -1991,8 +1991,12 @@ fn spawn_one(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp:
         if sp.batch_items.len() > prev_batch_len {
             sp.batch_refs.resize(sp.batch_items.len(), r);
         }
-        st.models.shapes += shapes;
-        st.models.refs_drawn += 1;
+        st.models.shapes += res.collected;
+        if res.all_handled() {
+            st.models.refs_drawn += 1;
+        } else {
+            world::spawn_model_filtered(commands, sp.entity, ctx.world, &e.p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut st.models, SpawnMode::Scenery, Some(&res.mask));
+        }
         true
     } else {
         world::spawn_model(commands, sp.entity, ctx.world, &e.p, r, &base, rt, models, emittance, &ctx.streamer.hide, &mut st.models, SpawnMode::Scenery)
