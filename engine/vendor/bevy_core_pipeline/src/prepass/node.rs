@@ -7,11 +7,28 @@ use bevy_render::{
     camera::ExtractedCamera,
     diagnostic::RecordDiagnostics,
     occlusion_culling::OcclusionCulling,
-    render_phase::ViewBinnedRenderPhases,
+    render_phase::{TrackedRenderPass, ViewBinnedRenderPhases},
     render_resource::{PipelineCache, RenderPassDescriptor, StoreOp},
     renderer::{RenderContext, ViewQuery},
     view::{ExtractedView, NoIndirectDrawing, ViewDepthStencilTexture, ViewUniformOffset},
 };
+
+/// NVForever hook allowing GPU-driven outer-world culling and prepass draws to execute
+/// directly inside `early_prepass`'s command encoder and `RenderPass` (avoiding an extra
+/// `finish_command_buffer`, render-pass load/store, and duplicate depth copy).
+#[derive(Resource, Clone, Copy)]
+pub struct NvfPrepassHook {
+    /// Runs on the shared `RenderContext` immediately before opening `early_prepass`'s
+    /// `RenderPass` (e.g. compute frustum + Hi-Z cull).
+    pub prepare: fn(world: &World, ctx: &mut RenderContext, view_entity: Entity),
+    /// Records indirect draws inside `early_prepass`'s `RenderPass` right after
+    /// `alpha_mask_prepass_phase` and before `background_motion_vectors_pipeline`.
+    pub draw: for<'a> fn(
+        world: &'a World,
+        render_pass: &mut TrackedRenderPass<'a>,
+        view_entity: Entity,
+    ),
+}
 
 use crate::prepass::background_motion_vectors::{
     BackgroundMotionVectorsBindGroup, BackgroundMotionVectorsPipelineId,
@@ -80,6 +97,7 @@ pub fn early_prepass(
         &pipeline_cache,
         &mut ctx,
         "early prepass",
+        true,
     );
 }
 
@@ -143,6 +161,7 @@ pub fn late_prepass(
         &pipeline_cache,
         &mut ctx,
         "late prepass",
+        false,
     );
 }
 
@@ -169,6 +188,7 @@ fn run_prepass_system(
     pipeline_cache: &PipelineCache,
     ctx: &mut RenderContext,
     label: &'static str,
+    run_nvf_hook: bool,
 ) {
     let (Some(opaque_prepass_phase), Some(alpha_mask_prepass_phase)) = (
         opaque_prepass_phases.get(&extracted_view.retained_view_entity),
@@ -179,6 +199,15 @@ fn run_prepass_system(
 
     #[cfg(feature = "trace")]
     let _prepass_span = info_span!("prepass").entered();
+
+    let nvf_hook = if run_nvf_hook {
+        world.get_resource::<NvfPrepassHook>().copied()
+    } else {
+        None
+    };
+    if let Some(hook) = nvf_hook {
+        (hook.prepare)(world, ctx, view_entity);
+    }
 
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
@@ -234,6 +263,10 @@ fn run_prepass_system(
         if let Err(err) = alpha_mask_prepass_phase.render(&mut render_pass, world, view_entity) {
             error!("Error encountered while rendering the alpha mask prepass phase {err:?}");
         }
+    }
+
+    if let Some(hook) = nvf_hook {
+        (hook.draw)(world, &mut render_pass, view_entity);
     }
 
     if let (

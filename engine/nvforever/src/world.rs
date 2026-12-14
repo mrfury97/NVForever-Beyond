@@ -2897,40 +2897,85 @@ fn spawn_ref(
         return;
     }
     // Phase 3 + Active Static Batching: collect strictly-whitelisted active-cell / interior
-    // `STAT`/`SCOL` static shapes once.
-    //   1) When `static_shadows_gpu` is enabled, submit them into `OuterWorldGpuState`
-    //      (shadow-only) so their shadows bypass CPU visibility walks.
-    //   2) When `active_batch` is `Some(...)` (exterior active cell with
-    //      `NVF_ACTIVE_STATIC_BATCH=1`), enqueue all shapes into the cell's per-quadrant
-    //      static batcher instead of spawning individual ECS `Mesh3d` entities, preserving
-    //      `mesh_terrain_blend::BlendShape`, HW RTGI BLAS/TLAS, and Phase 3 GPU shadows.
+    // static shapes once.
+    //   1) Strict `try_collect_static_ref` (`STAT`/`SCOL`, non-persistent): eligible for BOTH
+    //      Phase 3 GPU shadow offload AND Phase 1 active-cell per-quadrant mesh batching.
+    //   2) Broadened `try_collect_static_shadow_ref` (persistent `STAT`/`SCOL`, plus static
+    //      non-animated `CONT`/`FURN`): eligible for Phase 3 GPU shadow offload only, keeping
+    //      full ECS `RefVisual` entities with O(1) `Changed<Visibility>` GPU shadow sync.
     let rt = to_cell * ref_affine(&p);
     let mut gpu_shadow_offloaded: Option<Vec<bool>> = None;
     if override_model.is_none()
         && (shadow_gpu.is_some() || active_batch.is_some())
         && !base.worn_only
-        && matches!(&base.sig, b"STAT" | b"SCOL")
+        && matches!(&base.sig, b"STAT" | b"SCOL" | b"CONT" | b"FURN")
     {
         if let Some(path) = base.world_model_path() {
             if !is_drawn_marker(base.form_id, &path) {
                 let sim_state = shadow_gpu.as_ref().and_then(|(_, _, s)| *s);
                 let mut collected = Vec::new();
-                if let Some(shape_count) = crate::static_batch::try_collect_static_ref(
-                    world,
-                    &p,
-                    r,
-                    &base,
-                    &path,
-                    &base.world_alt_textures,
-                    true,
-                    rt,
-                    sim_state,
-                    hide,
-                    models,
-                    emittance,
-                    true,
-                    &mut collected,
-                ) {
+                let mut batch_eligible = false;
+                let shape_count_opt = if matches!(&base.sig, b"STAT" | b"SCOL") {
+                    if let Some(n) = crate::static_batch::try_collect_static_ref(
+                        world,
+                        &p,
+                        r,
+                        &base,
+                        &path,
+                        &base.world_alt_textures,
+                        true,
+                        rt,
+                        sim_state,
+                        hide,
+                        models,
+                        emittance,
+                        true,
+                        &mut collected,
+                    ) {
+                        batch_eligible = true;
+                        Some(n)
+                    } else if shadow_gpu.is_some() {
+                        crate::static_batch::try_collect_static_shadow_ref(
+                            world,
+                            &p,
+                            r,
+                            &base,
+                            &path,
+                            &base.world_alt_textures,
+                            true,
+                            rt,
+                            sim_state,
+                            hide,
+                            models,
+                            emittance,
+                            true,
+                            &mut collected,
+                        )
+                    } else {
+                        None
+                    }
+                } else if shadow_gpu.is_some() {
+                    crate::static_batch::try_collect_static_shadow_ref(
+                        world,
+                        &p,
+                        r,
+                        &base,
+                        &path,
+                        &base.world_alt_textures,
+                        true,
+                        rt,
+                        sim_state,
+                        hide,
+                        models,
+                        emittance,
+                        true,
+                        &mut collected,
+                    )
+                } else {
+                    None
+                };
+
+                if let Some(shape_count) = shape_count_opt {
                     if let Some((outer_gpu, tracker, _)) = shadow_gpu.as_mut() {
                         if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
                             let submit: Vec<crate::outer_world_gpu::OuterSubmitItem> = collected
@@ -2962,21 +3007,23 @@ fn spawn_ref(
                         }
                     }
 
-                    if let Some(batch_buf) = active_batch {
-                        for (i, item) in collected.iter_mut().enumerate() {
-                            let offloaded = gpu_shadow_offloaded
-                                .as_ref()
-                                .and_then(|v| v.get(i).copied())
-                                .unwrap_or(false);
-                            item.gpu_shadow = offloaded;
-                            // Active cells cast at all radii when CPU shadows handle them;
-                            // when offloaded to Phase 3 GPU shadows, suppress CPU shadows.
-                            item.cast_shadow = !offloaded;
+                    if batch_eligible {
+                        if let Some(batch_buf) = active_batch {
+                            for (i, item) in collected.iter_mut().enumerate() {
+                                let offloaded = gpu_shadow_offloaded
+                                    .as_ref()
+                                    .and_then(|v| v.get(i).copied())
+                                    .unwrap_or(false);
+                                item.gpu_shadow = offloaded;
+                                // Active cells cast at all radii when CPU shadows handle them;
+                                // when offloaded to Phase 3 GPU shadows, suppress CPU shadows.
+                                item.cast_shadow = !offloaded;
+                            }
+                            batch_buf.extend(collected);
+                            stats.refs_drawn += 1;
+                            stats.shapes += shape_count;
+                            return;
                         }
-                        batch_buf.extend(collected);
-                        stats.refs_drawn += 1;
-                        stats.shapes += shape_count;
-                        return;
                     }
                 }
             }
@@ -3337,6 +3384,27 @@ fn spawn_model_inner(
                 bevy::light::NotShadowCaster,
                 crate::static_shadows_gpu::GpuStaticShadowCaster,
             ));
+        } else if !scenery
+            && matches!(
+                &base.sig,
+                b"MISC" | b"ALCH" | b"AMMO" | b"BOOK" | b"KEYM" | b"NOTE" | b"INGR" | b"WEAP"
+            )
+        {
+            // Tiny clutter (<12 u world radius, e.g. cans, bottles, syringes, ammo boxes,
+            // books, cutlery) is sub-texel in directional cascades and bloats CPU shadow
+            // visibility walks without contributing visible shadows.
+            if let Some(geom) = s.static_cpu.as_ref() {
+                let xform = rt * shape;
+                let max_scale = xform
+                    .matrix3
+                    .x_axis
+                    .length()
+                    .max(xform.matrix3.y_axis.length())
+                    .max(xform.matrix3.z_axis.length());
+                if geom.radius * max_scale < 12.0 {
+                    commands.entity(e).insert(bevy::light::NotShadowCaster);
+                }
+            }
         }
         stats.shapes += 1;
     }

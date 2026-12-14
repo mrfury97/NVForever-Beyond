@@ -148,14 +148,22 @@ pub const fn place_slot_index(slot: Slot) -> u32 {
     }
 }
 
-/// Synchronize active/interior shadow cell visibility, seamless-doors place slots, and
-/// guaranteed zero-leak cell freeing whenever any `CellEntity` despawns.
+/// Synchronize active/interior shadow cell visibility, individual persistent/static ref
+/// `Visibility` toggles, seamless-doors place slots, and guaranteed zero-leak cell freeing
+/// whenever any `CellEntity` despawns.
+#[allow(clippy::type_complexity)]
 fn sync_active_shadow_cells(
     mut outer_gpu: Option<ResMut<OuterWorldGpuState>>,
     mut tracker: ResMut<ActiveShadowCellTracker>,
     mut removed: RemovedComponents<GpuStaticShadowCell>,
     cells: Query<(&GpuStaticShadowCell, &Visibility, Option<&ChildOf>)>,
     roots: Query<&PlaceRoot>,
+    changed_refs: Query<
+        (&nvf_play::RefVisual, &Visibility, &ChildOf),
+        (With<GpuStaticShadowCaster>, Changed<Visibility>),
+    >,
+    parents: Query<&ChildOf>,
+    shadow_cells: Query<&GpuStaticShadowCell>,
 ) {
     let Some(outer_gpu) = outer_gpu.as_deref_mut() else {
         removed.clear();
@@ -185,6 +193,21 @@ fn sync_active_shadow_cells(
                 true,
                 slot,
             );
+        }
+    }
+
+    for (rv, vis, child_of) in &changed_refs {
+        let mut cur = child_of.parent();
+        for _ in 0..4 {
+            if let Ok(cell) = shadow_cells.get(cur) {
+                outer_gpu.set_ref_hidden_in_cell(cell.cell_id, rv.0, *vis == Visibility::Hidden);
+                break;
+            }
+            if let Ok(next) = parents.get(cur) {
+                cur = next.parent();
+            } else {
+                break;
+            }
         }
     }
 }
@@ -1127,9 +1150,14 @@ mod tests {
                 assert_ne!(f & INST_FLAG_SHADOW_ONLY, 0, "must be isolated from main camera cull");
             }
 
-            // Hiding ref 1001 removes it immediately from the dense shadow_caster_indices list.
+            // Hiding ref 1001 removes it immediately from the dense shadow_caster_indices list;
+            // unhiding restores it cleanly with zero duplicate entries.
             gpu.hide_ref_in_cell(cid, 1001);
             assert_eq!(gpu.shadow_caster_indices().len(), 1);
+            gpu.set_ref_hidden_in_cell(cid, 1001, false);
+            assert_eq!(gpu.shadow_caster_indices().len(), 2);
+            gpu.set_ref_hidden_in_cell(cid, 1001, false);
+            assert_eq!(gpu.shadow_caster_indices().len(), 2);
 
             gpu.free_cell(cid);
             assert!(gpu.shadow_caster_indices().is_empty());
