@@ -209,6 +209,9 @@ fn cs_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (cell.flags & CELL_FLAG_ACTIVE) == 0u || (cell.flags & CELL_FLAG_HIDDEN) != 0u {
         return;
     }
+    if u.counts.w != 0u && (u.counts.w & (1u << cell.place_slot)) == 0u {
+        return;
+    }
 
     // Distance from camera to instance origin (matches Bevy's VisibilityRange distance).
     let inst_origin = vec3<f32>(inst.world_row0.w, inst.world_row1.w, inst.world_row2.w);
