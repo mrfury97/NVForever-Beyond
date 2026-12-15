@@ -2256,6 +2256,7 @@ pub struct OuterWorldGpuBuffers {
     fallback_black_cube_view: TextureView,
     texture_sampler: Sampler,
     bindless_capacity: u32,
+    partial_bindless: bool,
 
     /// Slot table mapping bindless slot -> `(ImageId, TexRole)`.
     slot_images: Vec<Option<(AssetId<Image>, TexRole)>>,
@@ -3086,14 +3087,18 @@ pub(crate) fn init_outer_world_gpu(
         ),
     );
 
+    let partial_bindless = device
+        .features()
+        .contains(bevy::render::settings::WgpuFeatures::PARTIALLY_BOUND_BINDING_ARRAY);
     info!(
-        "outer_world_gpu: initialized (mega_verts={}M, mega_indices={}M, instances={}, materials={}, cells={}, bindless_tex={})",
+        "outer_world_gpu: initialized (mega_verts={}M, mega_indices={}M, instances={}, materials={}, cells={}, bindless_tex={}, partial_bindless={})",
         MAX_MEGA_VERTS / 1_000_000,
         MAX_MEGA_INDICES / 1_000_000,
         MAX_OUTER_INSTANCES,
         MAX_OUTER_MATERIALS,
         MAX_OUTER_CELLS,
         bindless_capacity,
+        partial_bindless,
     );
 
     commands.insert_resource(OuterWorldCullPipeline {
@@ -3131,6 +3136,7 @@ pub(crate) fn init_outer_world_gpu(
         fallback_black_cube_view,
         texture_sampler,
         bindless_capacity,
+        partial_bindless,
         slot_images: vec![None; bindless_capacity as usize],
         pending_tex_slots: Vec::new(),
         slot_cubes: vec![None; MAX_BINDLESS_CUBES as usize],
@@ -3428,8 +3434,16 @@ fn prepare_outer_world_gpu(
     }
 
     // 5. Rebuild `@group(2)` bindless bind group only when a texture/cube slot changed or streamed in.
+    //    When `PARTIALLY_BOUND_BINDING_ARRAY` is supported (standard on Vulkan), trim both
+    //    `TextureViewArray` slices to the highest occupied slot + 1 so `wgpu-core`'s per-pass
+    //    `merge_bind_group` tracks only active textures (~130-400) instead of 16,512 fallback
+    //    entries on every prepass, main pass, and shadow pass.
     if bufs.draw_bg_dirty || bufs.draw_bind_group.is_none() {
-        let cap = bufs.bindless_capacity as usize;
+        let cap = trimmed_bindless_len(
+            &bufs.slot_images,
+            FIRST_DYNAMIC_TEX_SLOT as usize,
+            bufs.partial_bindless,
+        );
         let mut views: Vec<&wgpu::TextureView> = Vec::with_capacity(cap);
         for slot in 0..cap {
             let view: &wgpu::TextureView = match slot as u32 {
@@ -3450,7 +3464,11 @@ fn prepare_outer_world_gpu(
             };
             views.push(view);
         }
-        let cube_cap = MAX_BINDLESS_CUBES as usize;
+        let cube_cap = trimmed_bindless_len(
+            &bufs.slot_cubes,
+            FIRST_DYNAMIC_CUBE_SLOT as usize,
+            bufs.partial_bindless,
+        );
         let mut cube_views: Vec<&wgpu::TextureView> = Vec::with_capacity(cube_cap);
         for slot in 0..cube_cap {
             let view: &wgpu::TextureView = match slot as u32 {
@@ -3501,6 +3519,22 @@ fn prepare_outer_world_gpu(
         bufs.draw_bind_group = Some(bg);
         bufs.draw_bg_dirty = false;
     }
+}
+
+/// Compute the slice length to bind for a bindless `TextureViewArray`.
+/// When `PARTIALLY_BOUND_BINDING_ARRAY` is supported, trim trailing unused slots so
+/// `wgpu-core`'s per-pass `TextureViewBindGroupState::merge_bind_group` only walks live
+/// texture views instead of up to 16,384 fallback placeholders.
+fn trimmed_bindless_len<T>(slots: &[Option<T>], min_len: usize, partial: bool) -> usize {
+    if !partial {
+        return slots.len();
+    }
+    slots
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(min_len, |idx| idx + 1)
+        .max(min_len)
+        .min(slots.len())
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -4316,5 +4350,18 @@ mod tests {
         let mut after_hide = 0usize;
         state.for_each_active_rtgi_instance(1, |_| after_hide += 1);
         assert_eq!(after_hide, 0);
+    }
+
+    #[test]
+    fn trimmed_bindless_len_tracks_high_water_when_partially_bound() {
+        let mut slots: Vec<Option<u32>> = vec![None; 16_384];
+        assert_eq!(trimmed_bindless_len(&slots, 3, true), 3);
+        assert_eq!(trimmed_bindless_len(&slots, 3, false), 16_384);
+        slots[1] = Some(99);
+        assert_eq!(trimmed_bindless_len(&slots, 3, true), 3);
+        slots[135] = Some(42);
+        assert_eq!(trimmed_bindless_len(&slots, 3, true), 136);
+        slots[135] = None;
+        assert_eq!(trimmed_bindless_len(&slots, 3, true), 3);
     }
 }
