@@ -46,9 +46,18 @@ const ACTIVE_SUBCELL_SIZE: f32 = 2048.0;
 /// `AlphaMode::Blend` decals/panes so back-to-front transparent sort order stays tight.
 const TRANSPARENT_SUBCELL_SIZE: f32 = 512.0;
 
-/// Maximum world bounding radius for a static `AlphaMode::Blend` shape to be eligible for
-/// `512 u` sub-cell batching (larger sheets stay individual for per-object depth sorting).
-const MAX_TRANSPARENT_BATCH_RADIUS: f32 = 192.0;
+/// Maximum world bounding radius for a static `AlphaMode::Blend` shape in an active cell
+/// to be eligible for `512 u` sub-cell batching (larger sheets stay individual for
+/// per-object depth sorting).
+const MAX_TRANSPARENT_BATCH_RADIUS: f32 = 384.0;
+
+/// Coarse sub-cell grid size (2×2 = 2048-unit buckets) used when merging static
+/// `AlphaMode::Blend` decals/panes in draw-only outer-ring cells (≥3 cells from the camera).
+const RING_TRANSPARENT_SUBCELL_SIZE: f32 = 2048.0;
+
+/// Maximum world bounding radius for a static `AlphaMode::Blend` shape in an outer-ring
+/// cell to be merged into `2048 u` sub-cell batches.
+const MAX_RING_TRANSPARENT_BATCH_RADIUS: f32 = 512.0;
 
 /// Minimum shapes per bucket in active exterior cells (merges 2+ shapes sharing a material).
 pub const ACTIVE_MIN_BATCH_ITEMS: usize = 2;
@@ -240,13 +249,56 @@ pub fn try_collect_static_ref(
         false,
         false,
         false,
+        None,
+        out,
+    )
+}
+
+/// Like [`try_collect_static_ref`] for draw-only outer-ring cells: also collects static
+/// `AlphaMode::Blend` decals/panes (`<= 512 u` radius) so outer-ring transparent shapes
+/// merge into coarse `2048 u` sub-cell batches instead of spawning individual ECS entities
+/// (and individual `SolidCore` clones).
+#[allow(clippy::too_many_arguments)]
+pub fn try_collect_ring_static_ref(
+    world: &WorldData,
+    p: &Placement,
+    r: u32,
+    base: &BaseObject,
+    path: &str,
+    alt_textures: &[nvf_assets::model::AltTexture],
+    enabled: bool,
+    rt: Affine3A,
+    sim: Option<&nvf_play::sim::SimState>,
+    hide: &[String],
+    models: &mut ModelCtx,
+    emittance: &mut EmittanceState,
+    allow_shadows: bool,
+    out: &mut Vec<BatchItem>,
+) -> Option<CollectedStatic> {
+    try_collect_static_ref_inner(
+        world,
+        p,
+        r,
+        base,
+        path,
+        alt_textures,
+        enabled,
+        rt,
+        sim,
+        hide,
+        models,
+        emittance,
+        allow_shadows,
         false,
+        false,
+        false,
+        Some(MAX_RING_TRANSPARENT_BATCH_RADIUS),
         out,
     )
 }
 
 /// Like [`try_collect_static_ref`] for active exterior cells: also collects small local
-/// static `AlphaMode::Blend` decals/panes (`<= 192 u` radius) into `512 u` transparent
+/// static `AlphaMode::Blend` decals/panes (`<= 384 u` radius) into `512 u` transparent
 /// sub-cell batches, cutting CPU `Transparent3d` sorted draw calls in heavily decorated towns.
 #[allow(clippy::too_many_arguments)]
 pub fn try_collect_active_static_ref(
@@ -282,7 +334,7 @@ pub fn try_collect_active_static_ref(
         false,
         false,
         false,
-        true,
+        Some(MAX_TRANSPARENT_BATCH_RADIUS),
         out,
     )
 }
@@ -330,7 +382,7 @@ pub fn try_collect_static_shadow_ref(
         true,
         true,
         true,
-        false,
+        None,
         out,
     )
 }
@@ -353,7 +405,7 @@ fn try_collect_static_ref_inner(
     allow_persistent: bool,
     allow_enable_parent: bool,
     allow_cont_furn: bool,
-    collect_transparent: bool,
+    transparent_max_radius: Option<f32>,
     out: &mut Vec<BatchItem>,
 ) -> Option<CollectedStatic> {
     // 1. Only pure static / static-collection records (or rigid non-animated CONT/FURN/MSTT/ACTI
@@ -422,7 +474,7 @@ fn try_collect_static_ref_inner(
         }
         let (static_cpu, is_transparent) = if let Some(cpu) = s.static_cpu.as_ref() {
             (cpu, false)
-        } else if collect_transparent {
+        } else if transparent_max_radius.is_some() {
             let Some(tcpu) = s.trans_cpu.as_ref() else {
                 continue;
             };
@@ -442,7 +494,7 @@ fn try_collect_static_ref_inner(
             .max(transform.matrix3.y_axis.length())
             .max(transform.matrix3.z_axis.length());
         let world_radius = geom.radius * max_scale;
-        if is_transparent && world_radius > MAX_TRANSPARENT_BATCH_RADIUS {
+        if is_transparent && transparent_max_radius.is_some_and(|max_r| world_radius > max_r) {
             continue;
         }
         let material = p
@@ -532,9 +584,15 @@ fn build_cell_batches_inner(
         }
         let subcell = if item.is_transparent {
             let c = item.transform.transform_point3(item.geom.center);
-            let sx = (c.x / TRANSPARENT_SUBCELL_SIZE).floor().clamp(0.0, 7.0) as u8;
-            let sy = (c.y / TRANSPARENT_SUBCELL_SIZE).floor().clamp(0.0, 7.0) as u8;
-            0x40 | (sy << 3) | sx
+            if active_subcells {
+                let sx = (c.x / TRANSPARENT_SUBCELL_SIZE).floor().clamp(0.0, 7.0) as u8;
+                let sy = (c.y / TRANSPARENT_SUBCELL_SIZE).floor().clamp(0.0, 7.0) as u8;
+                0x40 | (sy << 3) | sx
+            } else {
+                let sx = (c.x / RING_TRANSPARENT_SUBCELL_SIZE).floor().clamp(0.0, 1.0) as u8;
+                let sy = (c.y / RING_TRANSPARENT_SUBCELL_SIZE).floor().clamp(0.0, 1.0) as u8;
+                0x80 | (sy << 1) | sx
+            }
         } else if item.cast_shadow {
             let c = item.transform.transform_point3(item.geom.center);
             let sx = (c.x / SHADOW_SUBCELL_SIZE).floor().clamp(0.0, 3.0) as u8;
@@ -559,8 +617,15 @@ fn build_cell_batches_inner(
     }
 
     let mut batches = Vec::new();
-    for ((_, cast_shadow, blend_eligible, gpu_shadow, _, attr_mask), mut group) in buckets {
-        if group.len() < min_batch_items {
+    for ((subcell, cast_shadow, blend_eligible, gpu_shadow, _, attr_mask), mut group) in buckets {
+        // Outer-ring transparent buckets (subcell >= 0x40) merge 2+ shapes sharing a material
+        // so pairs of distant decals/windows collapse immediately.
+        let min_items = if subcell >= 0x40 {
+            min_batch_items.min(ACTIVE_MIN_BATCH_ITEMS)
+        } else {
+            min_batch_items
+        };
+        if group.len() < min_items {
             passthrough.append(&mut group);
             continue;
         }
@@ -583,7 +648,7 @@ fn build_cell_batches_inner(
                 idxs += group[end].geom.indices.len();
                 end += 1;
             }
-            if end - start < min_batch_items {
+            if end - start < min_items {
                 for item in group.drain(start..end) {
                     passthrough.push(item);
                 }
@@ -942,6 +1007,27 @@ mod tests {
         assert_eq!(res.batches.len(), 1, "two nearby decals in same 512u subcell merge");
         assert_eq!(res.passthrough.len(), 1, "distant decal in separate 512u subcell stays unmerged");
         assert!(!res.batches[0].cast_shadow && !res.batches[0].gpu_shadow && !res.batches[0].blend_eligible);
+    }
+
+    #[test]
+    fn ring_transparents_batch_into_2048u_quadrants_and_never_cast_shadows() {
+        let mut mats = Assets::<NifMaterial>::default();
+        let mat_blend = mats.add(nvf_assets::nif_material::nif_material(StandardMaterial {
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        }));
+        let g = tri_geom(true, false);
+        let items = vec![
+            // Quadrant (0, 0): 2 distant decals 1200u apart -> merge in 2048u outer-ring quadrant.
+            BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_blend.clone(), transform: Affine3A::from_translation(Vec3::new(100.0, 100.0, 0.0)), cast_shadow: false, is_alpha_mask: false, is_transparent: true, blend_eligible: false, gpu_shadow: false },
+            BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_blend.clone(), transform: Affine3A::from_translation(Vec3::new(1300.0, 800.0, 0.0)), cast_shadow: false, is_alpha_mask: false, is_transparent: true, blend_eligible: false, gpu_shadow: false },
+            // Quadrant (1, 0): 1 singleton decal -> stays passthrough.
+            BatchItem { mesh: Handle::default(), geom: g.clone(), material: mat_blend.clone(), transform: Affine3A::from_translation(Vec3::new(2600.0, 100.0, 0.0)), cast_shadow: false, is_alpha_mask: false, is_transparent: true, blend_eligible: false, gpu_shadow: false },
+        ];
+        let res = build_cell_batches(items);
+        assert_eq!(res.batches.len(), 1, "two outer-ring decals in same 2048u quadrant merge");
+        assert_eq!(res.passthrough.len(), 1, "singleton outer-ring decal stays passthrough");
+        assert!(!res.batches[0].cast_shadow);
     }
 
     #[test]

@@ -322,8 +322,17 @@ fn needed(wanted: Option<Res<AirDraws>>, state: Res<SolidCores>) -> bool {
     state.aid != Aid::Off || state.on || wanted.is_some_and(|w| w.0)
 }
 
-/// A mesh of a placed reference.
-type Placed = (Or<(With<RefVisual>, With<crate::destroyed::StagedShape>)>, With<Mesh3d>, Without<SolidCore>);
+/// A mesh of a placed reference (or a merged `StaticBatchMesh` holding batched static
+/// transparent shapes, which gets one shared `SolidCore` per merged batch).
+type Placed = (
+    Or<(
+        With<RefVisual>,
+        With<crate::destroyed::StagedShape>,
+        With<crate::static_batch::StaticBatchMesh>,
+    )>,
+    With<Mesh3d>,
+    Without<SolidCore>,
+);
 /// Split change/addition queries so Bevy's archetype matching skips the 47k+ static opaque
 /// meshes that lack rare components (`StagedShape`, `NifBlendMaterial`, `BlendShape`,
 /// `RenderLayers`, `NotShadowReceiver`, `SkinnedMesh`, `PlayingMorph`, `MaterialOverride`)
@@ -332,6 +341,7 @@ type CommonMovedFilter = (
     Placed,
     Or<(
         Added<RefVisual>,
+        Added<crate::static_batch::StaticBatchMesh>,
         Changed<Mesh3d>,
         Changed<MeshMaterial3d<NifMaterial>>,
         Changed<VisibilityRange>,
@@ -372,6 +382,7 @@ struct Lost<'w, 's> {
     mesh: RemovedComponents<'w, 's, Mesh3d>,
     visual: RemovedComponents<'w, 's, RefVisual>,
     staged: RemovedComponents<'w, 's, crate::destroyed::StagedShape>,
+    batched: RemovedComponents<'w, 's, crate::static_batch::StaticBatchMesh>,
     plain: RemovedComponents<'w, 's, MeshMaterial3d<NifMaterial>>,
     blend: RemovedComponents<'w, 's, MeshMaterial3d<NifBlendMaterial>>,
     terrain: RemovedComponents<'w, 's, BlendShape>,
@@ -389,6 +400,7 @@ impl Lost<'_, '_> {
         out.extend(self.mesh.read());
         out.extend(self.visual.read());
         out.extend(self.staged.read());
+        out.extend(self.batched.read());
         out.extend(self.plain.read());
         out.extend(self.blend.read());
         out.extend(self.terrain.read());
@@ -739,16 +751,27 @@ fn follow(
 fn place(
     mut commands: Commands,
     (state, open): (Res<SolidCores>, Option<Res<AirOpen>>),
-    shapes: Query<(&GlobalTransform, &InheritedVisibility), Without<SolidCore>>,
+    shapes: Query<(Ref<GlobalTransform>, Ref<InheritedVisibility>), Without<SolidCore>>,
     mut cores: Query<(Entity, &SolidCore, &mut GlobalTransform, &mut InheritedVisibility)>,
+    mut prev_open: Local<Option<bool>>,
 ) {
     let open = open.is_none_or(|o| o.0);
+    let open_changed = *prev_open != Some(open);
+    *prev_open = Some(open);
     for (e, core, mut at, mut inherited) in &mut cores {
         let kept = state.watched.get(&core.shape).is_some_and(|w| w.core == Some(e));
         match shapes.get(core.shape) {
             Ok((shape_at, shape_inherited)) if kept => {
-                at.set_if_neq(*shape_at);
-                inherited.set_if_neq(if open || core.always { *shape_inherited } else { InheritedVisibility::HIDDEN });
+                if shape_at.is_changed() || at.is_added() {
+                    at.set_if_neq(*shape_at);
+                }
+                if open_changed || shape_inherited.is_changed() || inherited.is_added() {
+                    inherited.set_if_neq(if open || core.always {
+                        *shape_inherited
+                    } else {
+                        InheritedVisibility::HIDDEN
+                    });
+                }
             }
             _ => commands.entity(e).try_despawn(),
         }
