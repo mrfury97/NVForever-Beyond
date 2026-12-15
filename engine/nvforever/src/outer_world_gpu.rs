@@ -84,22 +84,29 @@ use crate::gpu_offload_caps::{GpuOffloadCaps, GpuOffloadEnv, MIN_BINDLESS_TEXTUR
 // Capacities & constants
 // ---------------------------------------------------------------------------
 
-/// Persistent vertex mega-buffer capacity (2M x 32 B = 64 MB).
+/// Initial persistent vertex mega-buffer capacity (2M x 32 B = 64 MB); auto-grows on demand
+/// up to [`MAX_MEGA_VERTS_CAP`] so vanilla keeps low VRAM while heavy modded load orders never
+/// silently spill back to CPU ECS entities.
 pub const MAX_MEGA_VERTS: u32 = 2_097_152;
-/// Persistent index mega-buffer capacity (8M x 4 B = 32 MB).
+/// Maximum auto-grown vertex mega-buffer capacity (16M x 32 B = 512 MB).
+pub const MAX_MEGA_VERTS_CAP: u32 = 16_777_216;
+/// Initial persistent index mega-buffer capacity (8M x 4 B = 32 MB); auto-grows on demand
+/// up to [`MAX_MEGA_INDICES_CAP`].
 pub const MAX_MEGA_INDICES: u32 = 8_388_608;
-/// Persistent instance table capacity (131,072 x 112 B = 14.68 MB).
-pub const MAX_OUTER_INSTANCES: usize = 131_072;
-/// Persistent material table capacity (8,192 x 80 B = 655 KB).
-pub const MAX_OUTER_MATERIALS: usize = 8_192;
-/// Persistent outer cell table capacity (2,048 x 32 B = 64 KB).
-pub const MAX_OUTER_CELLS: usize = 2_048;
-/// Maximum indirect draws per bucket (4 buckets x 32,768 = 131,072 draws).
-pub const MAX_DRAWS_PER_BUCKET: u32 = 32_768;
+/// Maximum auto-grown index mega-buffer capacity (64M x 4 B = 256 MB).
+pub const MAX_MEGA_INDICES_CAP: u32 = 67_108_864;
+/// Persistent instance table capacity (262,144 x 112 B = 29.36 MB).
+pub const MAX_OUTER_INSTANCES: usize = 262_144;
+/// Persistent material table capacity (16,384 x 80 B = 1.31 MB).
+pub const MAX_OUTER_MATERIALS: usize = 16_384;
+/// Persistent outer cell table capacity (4,096 x 32 B = 131 KB).
+pub const MAX_OUTER_CELLS: usize = 4_096;
+/// Maximum indirect draws per bucket (4 buckets x 65,536 = 262,144 draws).
+pub const MAX_DRAWS_PER_BUCKET: u32 = 65_536;
 /// Number of draw buckets (opaque/alpha-dither x back-culled/two-sided).
 pub const OUTER_BUCKET_COUNT: usize = 4;
-/// Default cap for the bindless 2D texture array.
-pub const DEFAULT_MAX_BINDLESS_TEXTURES: u32 = 4_096;
+/// Default cap for the bindless 2D texture array (clamped to device limits).
+pub const DEFAULT_MAX_BINDLESS_TEXTURES: u32 = 16_384;
 /// Headroom reserved in `max_sampled_textures_per_shader_stage` for Bevy's own view bindings.
 const VIEW_SAMPLED_TEXTURE_HEADROOM: u32 = 64;
 
@@ -558,6 +565,23 @@ impl FreeListAllocator {
         }
     }
 
+    /// Extend the allocator's capacity from `self.capacity` to `new_capacity`, coalescing
+    /// the newly added `[old_cap, new_capacity)` tail span with any trailing free span.
+    pub fn grow(&mut self, new_capacity: u32) {
+        if new_capacity <= self.capacity {
+            return;
+        }
+        let old_cap = self.capacity;
+        self.capacity = new_capacity;
+        if let Some(last) = self.free.last_mut() {
+            if last.end == old_cap {
+                last.end = new_capacity;
+                return;
+            }
+        }
+        self.free.push(old_cap..new_capacity);
+    }
+
     #[allow(dead_code)]
     pub fn clear(&mut self) {
         self.used = 0;
@@ -670,19 +694,63 @@ pub struct OuterSubmitItem {
     pub cast_shadow: bool,
 }
 
+/// Session-wide counters explaining why items fell back from `OuterWorldGpuState` to CPU ECS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OuterWorldFallbackCounts {
+    pub arena_vert_full: u64,
+    pub arena_idx_full: u64,
+    pub inst_full: u64,
+    pub mat_full: u64,
+    pub tex_full: u64,
+    pub cell_full: u64,
+    pub mat_env: u64,
+    pub mat_depth: u64,
+    pub mat_uv: u64,
+    pub mat_decal: u64,
+    pub mat_anti_tile: u64,
+    pub mat_cutout: u64,
+    pub mat_other: u64,
+}
+
+impl OuterWorldFallbackCounts {
+    pub fn total(&self) -> u64 {
+        self.arena_vert_full
+            + self.arena_idx_full
+            + self.inst_full
+            + self.mat_full
+            + self.tex_full
+            + self.cell_full
+            + self.mat_env
+            + self.mat_depth
+            + self.mat_uv
+            + self.mat_decal
+            + self.mat_anti_tile
+            + self.mat_cutout
+            + self.mat_other
+    }
+}
+
 /// Live main-world accounting counters for diagnostics and unit tests.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OuterWorldStats {
     pub active_cells: usize,
+    pub max_cells: usize,
     pub active_instances: usize,
+    pub max_instances: usize,
     pub instance_high_water: u32,
     pub unique_geoms: usize,
     pub mega_verts_used: u32,
+    pub mega_verts_cap: u32,
     pub mega_indices_used: u32,
+    pub mega_indices_cap: u32,
     pub unique_materials: usize,
+    pub max_materials: usize,
     pub bindless_textures_used: usize,
     pub bindless_texture_capacity: u32,
+    pub vert_grows: u32,
+    pub idx_grows: u32,
+    pub fallbacks: OuterWorldFallbackCounts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -744,6 +812,8 @@ const IRRADIANCE_VOLUMES_ARE_USABLE: bool = cfg!(not(target_arch = "wasm32"));
 
 #[derive(Default)]
 struct PendingOuterUploads {
+    new_vert_capacity: Option<u32>,
+    new_idx_capacity: Option<u32>,
     vert_uploads: Vec<(u32, Vec<GpuOuterVertex>)>,
     idx_uploads: Vec<(u32, Vec<u32>)>,
     tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
@@ -751,6 +821,19 @@ struct PendingOuterUploads {
     inst_updates: Vec<(u32, GpuOuterInstance)>,
     cell_updates: Vec<(u32, GpuOuterCell)>,
     shadow_casters_dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GeomAcquireErr {
+    Degenerate,
+    VertFull,
+    IdxFull,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MatAcquireErr {
+    MatFull,
+    TexFull,
 }
 
 /// Main-world owner of the persistent GPU outer-world arenas, ref-counted bindless texture
@@ -762,6 +845,11 @@ pub struct OuterWorldGpuState {
     tex_capacity: u32,
     vert_alloc: FreeListAllocator,
     idx_alloc: FreeListAllocator,
+    vert_cap_limit: u32,
+    idx_cap_limit: u32,
+    vert_grows: u32,
+    idx_grows: u32,
+    fallbacks: OuterWorldFallbackCounts,
     geoms: HashMap<(AssetId<Mesh>, bool), GeomEntry>,
 
     tex_free: Vec<u32>,
@@ -817,6 +905,11 @@ impl OuterWorldGpuState {
             tex_capacity: cap,
             vert_alloc: FreeListAllocator::new(MAX_MEGA_VERTS),
             idx_alloc: FreeListAllocator::new(MAX_MEGA_INDICES),
+            vert_cap_limit: MAX_MEGA_VERTS_CAP,
+            idx_cap_limit: MAX_MEGA_INDICES_CAP,
+            vert_grows: 0,
+            idx_grows: 0,
+            fallbacks: OuterWorldFallbackCounts::default(),
             geoms: HashMap::new(),
             tex_free,
             tex_by_id: HashMap::new(),
@@ -937,18 +1030,52 @@ impl OuterWorldGpuState {
             && b.anisotropy_strength <= 0.0
     }
 
+    /// Record why a material was skipped before `add_cell_items` so F9 Deep Probe can report
+    /// exact material fallback causes alongside arena/table overflow counts.
+    pub fn record_material_fallback(&mut self, mat: Option<&NifMaterial>) {
+        let Some(m) = mat else {
+            self.fallbacks.mat_other += 1;
+            return;
+        };
+        let b = &m.base;
+        let e = &m.extension;
+        if e.env.x > 0.0 {
+            self.fallbacks.mat_env += 1;
+        } else if b.depth_map.is_some() {
+            self.fallbacks.mat_depth += 1;
+        } else if b.uv_transform != Affine2::IDENTITY {
+            self.fallbacks.mat_uv += 1;
+        } else if e.decal {
+            self.fallbacks.mat_decal += 1;
+        } else if e.anti_tiling || e.terrain_repeat > 0.0 {
+            self.fallbacks.mat_anti_tile += 1;
+        } else if e.blended_cutout.is_some() {
+            self.fallbacks.mat_cutout += 1;
+        } else {
+            self.fallbacks.mat_other += 1;
+        }
+    }
+
     #[allow(dead_code)]
     pub fn stats(&self) -> OuterWorldStats {
         OuterWorldStats {
             active_cells: self.active_cells,
+            max_cells: MAX_OUTER_CELLS,
             active_instances: self.active_instances,
+            max_instances: MAX_OUTER_INSTANCES,
             instance_high_water: self.inst_high_water,
             unique_geoms: self.geoms.len(),
             mega_verts_used: self.vert_alloc.used(),
+            mega_verts_cap: self.vert_alloc.capacity(),
             mega_indices_used: self.idx_alloc.used(),
+            mega_indices_cap: self.idx_alloc.capacity(),
             unique_materials: self.mat_by_id.len(),
+            max_materials: MAX_OUTER_MATERIALS,
             bindless_textures_used: self.tex_by_id.len(),
             bindless_texture_capacity: self.tex_capacity,
+            vert_grows: self.vert_grows,
+            idx_grows: self.idx_grows,
+            fallbacks: self.fallbacks,
         }
     }
 
@@ -974,7 +1101,10 @@ impl OuterWorldGpuState {
 
     /// Allocate a new GPU outer-world cell slot (starts `Hidden` until [`Self::update_cell`]).
     pub fn alloc_cell(&mut self) -> Option<OuterCellId> {
-        let slot = self.cell_free.pop()?;
+        let Some(slot) = self.cell_free.pop() else {
+            self.fallbacks.cell_full += 1;
+            return None;
+        };
         let gpu = OuterCellFade::Hidden.to_gpu_cell(false);
         self.cells[slot as usize] = Some(CellEntry {
             gpu,
@@ -1054,6 +1184,9 @@ impl OuterWorldGpuState {
 
         for (idx, item) in items.iter().enumerate() {
             let Some(mat) = materials.get(&item.material) else {
+                if !shadow_only {
+                    self.record_material_fallback(None);
+                }
                 fallback.push(idx);
                 continue;
             };
@@ -1063,10 +1196,14 @@ impl OuterWorldGpuState {
                 Self::material_eligible(mat)
             };
             if !eligible {
+                if !shadow_only {
+                    self.record_material_fallback(Some(mat));
+                }
                 fallback.push(idx);
                 continue;
             }
             if self.inst_free.is_empty() {
+                self.fallbacks.inst_full += 1;
                 fallback.push(idx);
                 continue;
             }
@@ -1076,13 +1213,25 @@ impl OuterWorldGpuState {
             let flipped = det < 0.0;
             let geom_key = (item.mesh_id, flipped);
 
-            // Acquire geometry first (ref-counted deduplication).
-            let Some((vert_offset, idx_offset, idx_count)) =
-                self.acquire_geom(geom_key, &item.geom, flipped)
-            else {
-                fallback.push(idx);
-                continue;
-            };
+            // Acquire geometry first (ref-counted deduplication + dynamic mega-buffer growth).
+            let (vert_offset, idx_offset, idx_count) =
+                match self.acquire_geom(geom_key, &item.geom, flipped) {
+                    Ok(res) => res,
+                    Err(GeomAcquireErr::VertFull) => {
+                        self.fallbacks.arena_vert_full += 1;
+                        fallback.push(idx);
+                        continue;
+                    }
+                    Err(GeomAcquireErr::IdxFull) => {
+                        self.fallbacks.arena_idx_full += 1;
+                        fallback.push(idx);
+                        continue;
+                    }
+                    Err(GeomAcquireErr::Degenerate) => {
+                        fallback.push(idx);
+                        continue;
+                    }
+                };
 
             let is_alpha_mask_mat = matches!(mat.base.alpha_mode, AlphaMode::Mask(_));
             // Opaque shadow-only instances never sample materials or bindless textures, so skip
@@ -1092,8 +1241,12 @@ impl OuterWorldGpuState {
                     (None, false, mat.base.double_sided || mat.base.cull_mode.is_none())
                 } else {
                     match self.acquire_material(&item.material, mat) {
-                        Some((slot, alpha, dbl)) => (Some(slot), alpha, dbl),
-                        None => {
+                        Ok((slot, alpha, dbl)) => (Some(slot), alpha, dbl),
+                        Err(err) => {
+                            match err {
+                                MatAcquireErr::MatFull => self.fallbacks.mat_full += 1,
+                                MatAcquireErr::TexFull => self.fallbacks.tex_full += 1,
+                            }
                             self.release_geom(geom_key);
                             fallback.push(idx);
                             continue;
@@ -1311,28 +1464,72 @@ impl OuterWorldGpuState {
         self.pending.get_mut().unwrap().mat_updates.push((slot, gpu, normal_tex_id));
     }
 
+    fn next_grown_capacity(current: u32, needed_extra: u32, max_cap: u32) -> Option<u32> {
+        if current >= max_cap {
+            return None;
+        }
+        let target = current.saturating_add(needed_extra);
+        let mut next = current.max(1);
+        while next < target {
+            let doubled = next.saturating_mul(2);
+            if doubled >= max_cap {
+                next = max_cap;
+                break;
+            }
+            next = doubled;
+        }
+        if next > current && next <= max_cap {
+            Some(next)
+        } else {
+            None
+        }
+    }
+
     fn acquire_geom(
         &mut self,
         key: (AssetId<Mesh>, bool),
         geom: &StaticShapeCpu,
         flipped: bool,
-    ) -> Option<(u32, u32, u32)> {
+    ) -> Result<(u32, u32, u32), GeomAcquireErr> {
         if let Some(entry) = self.geoms.get_mut(&key) {
             entry.ref_count += 1;
-            return Some((entry.vert_offset, entry.idx_offset, entry.idx_count));
+            return Ok((entry.vert_offset, entry.idx_offset, entry.idx_count));
         }
         let vert_count = geom.positions.len() as u32;
         let idx_count = geom.indices.len() as u32;
         if vert_count < 3 || idx_count < 3 {
-            return None;
+            return Err(GeomAcquireErr::Degenerate);
         }
-        if !self.vert_alloc.can_alloc(vert_count) || !self.idx_alloc.can_alloc(idx_count) {
-            return None;
+        if !self.vert_alloc.can_alloc(vert_count) {
+            let Some(new_cap) =
+                Self::next_grown_capacity(self.vert_alloc.capacity(), vert_count, self.vert_cap_limit)
+            else {
+                return Err(GeomAcquireErr::VertFull);
+            };
+            self.vert_alloc.grow(new_cap);
+            if !self.vert_alloc.can_alloc(vert_count) {
+                return Err(GeomAcquireErr::VertFull);
+            }
+            self.vert_grows += 1;
+            self.pending.get_mut().unwrap().new_vert_capacity = Some(new_cap);
         }
-        let vert_offset = self.vert_alloc.alloc(vert_count)?;
+        if !self.idx_alloc.can_alloc(idx_count) {
+            let Some(new_cap) =
+                Self::next_grown_capacity(self.idx_alloc.capacity(), idx_count, self.idx_cap_limit)
+            else {
+                return Err(GeomAcquireErr::IdxFull);
+            };
+            self.idx_alloc.grow(new_cap);
+            if !self.idx_alloc.can_alloc(idx_count) {
+                return Err(GeomAcquireErr::IdxFull);
+            }
+            self.idx_grows += 1;
+            self.pending.get_mut().unwrap().new_idx_capacity = Some(new_cap);
+        }
+        let vert_offset = self.vert_alloc.alloc(vert_count).ok_or(GeomAcquireErr::VertFull)?;
         let Some(idx_offset) = self.idx_alloc.alloc(idx_count) else {
             self.vert_alloc.free(vert_offset, vert_count);
-            return None;
+            return Err(GeomAcquireErr::IdxFull);
         };
 
         let packed_verts = pack_static_shape_vertices(geom);
@@ -1361,7 +1558,7 @@ impl OuterWorldGpuState {
                 ref_count: 1,
             },
         );
-        Some((vert_offset, idx_offset, idx_count))
+        Ok((vert_offset, idx_offset, idx_count))
     }
 
     fn release_geom(&mut self, key: (AssetId<Mesh>, bool)) {
@@ -1427,22 +1624,22 @@ impl OuterWorldGpuState {
         &mut self,
         handle: &Handle<NifMaterial>,
         mat: &NifMaterial,
-    ) -> Option<(u32, bool, bool)> {
+    ) -> Result<(u32, bool, bool), MatAcquireErr> {
         let id = handle.id();
         if let Some(&slot) = self.mat_by_id.get(&id) {
             if let Some(entry) = self.mat_slots[slot as usize].as_mut() {
                 entry.ref_count += 1;
                 let alpha = (entry.gpu.flags & MAT_FLAG_ALPHA_MASK) != 0;
                 let dbl = (entry.gpu.flags & MAT_FLAG_DOUBLE_SIDED) != 0;
-                return Some((slot, alpha, dbl));
+                return Ok((slot, alpha, dbl));
             }
         }
-        let slot = self.mat_free.pop()?;
+        let slot = self.mat_free.pop().ok_or(MatAcquireErr::MatFull)?;
         let base_slot = match self.acquire_opt_tex(mat.base.base_color_texture.as_ref(), TexRole::White) {
             Ok(s) => s,
             Err(()) => {
                 self.mat_free.push(slot);
-                return None;
+                return Err(MatAcquireErr::TexFull);
             }
         };
         let normal_slot = match self.acquire_opt_tex(mat.base.normal_map_texture.as_ref(), TexRole::Normal) {
@@ -1450,7 +1647,7 @@ impl OuterWorldGpuState {
             Err(()) => {
                 if let Some(s) = base_slot { self.release_tex(s); }
                 self.mat_free.push(slot);
-                return None;
+                return Err(MatAcquireErr::TexFull);
             }
         };
         let emissive_slot = match self.acquire_opt_tex(mat.base.emissive_texture.as_ref(), TexRole::Black) {
@@ -1459,7 +1656,7 @@ impl OuterWorldGpuState {
                 if let Some(s) = base_slot { self.release_tex(s); }
                 if let Some(s) = normal_slot { self.release_tex(s); }
                 self.mat_free.push(slot);
-                return None;
+                return Err(MatAcquireErr::TexFull);
             }
         };
         let orm_handle = mat
@@ -1474,7 +1671,7 @@ impl OuterWorldGpuState {
                 if let Some(s) = normal_slot { self.release_tex(s); }
                 if let Some(s) = emissive_slot { self.release_tex(s); }
                 self.mat_free.push(slot);
-                return None;
+                return Err(MatAcquireErr::TexFull);
             }
         };
 
@@ -1495,7 +1692,7 @@ impl OuterWorldGpuState {
             ref_count: 1,
         });
         self.pending.get_mut().unwrap().mat_updates.push((slot, gpu, normal_tex_id));
-        Some((slot, alpha, dbl))
+        Ok((slot, alpha, dbl))
     }
 
     fn release_material(&mut self, slot: u32) {
@@ -1666,6 +1863,8 @@ struct ExtractedOuterWorldGpu {
     instance_high_water: u32,
     active_instances: usize,
     active_cells: usize,
+    new_vert_capacity: Option<u32>,
+    new_idx_capacity: Option<u32>,
     vert_uploads: Vec<(u32, Vec<GpuOuterVertex>)>,
     idx_uploads: Vec<(u32, Vec<u32>)>,
     tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
@@ -1691,7 +1890,9 @@ struct OuterCullFrameState {
 #[derive(Resource)]
 pub struct OuterWorldGpuBuffers {
     vertex_buffer: Buffer,
+    vertex_capacity: u32,
     index_buffer: Buffer,
+    index_capacity: u32,
     instance_buffer: Buffer,
     material_buffer: Buffer,
     cell_buffer: Buffer,
@@ -2323,13 +2524,13 @@ pub(crate) fn init_outer_world_gpu(
     let vertex_buffer = device.create_buffer(&BufferDescriptor {
         label: Some("nvf_outer_world_vertices"),
         size: MAX_MEGA_VERTS as u64 * std::mem::size_of::<GpuOuterVertex>() as u64,
-        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+        usage: BufferUsages::VERTEX | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let index_buffer = device.create_buffer(&BufferDescriptor {
         label: Some("nvf_outer_world_indices"),
         size: MAX_MEGA_INDICES as u64 * 4,
-        usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+        usage: BufferUsages::INDEX | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let instance_buffer = device.create_buffer(&BufferDescriptor {
@@ -2523,7 +2724,9 @@ pub(crate) fn init_outer_world_gpu(
     });
     commands.insert_resource(OuterWorldGpuBuffers {
         vertex_buffer,
+        vertex_capacity: MAX_MEGA_VERTS,
         index_buffer,
+        index_capacity: MAX_MEGA_INDICES,
         instance_buffer,
         material_buffer,
         cell_buffer,
@@ -2591,6 +2794,16 @@ fn extract_outer_world_gpu(
     }
 
     if let Ok(mut pending) = state.pending.lock() {
+        if let Some(vcap) = pending.new_vert_capacity.take() {
+            extracted.new_vert_capacity = Some(
+                extracted.new_vert_capacity.map_or(vcap, |cur| cur.max(vcap)),
+            );
+        }
+        if let Some(icap) = pending.new_idx_capacity.take() {
+            extracted.new_idx_capacity = Some(
+                extracted.new_idx_capacity.map_or(icap, |cur| cur.max(icap)),
+            );
+        }
         extracted.vert_uploads.append(&mut pending.vert_uploads);
         extracted.idx_uploads.append(&mut pending.idx_uploads);
         extracted.tex_updates.append(&mut pending.tex_updates);
@@ -2632,6 +2845,64 @@ fn prepare_outer_world_gpu(
         if !casters.is_empty() {
             queue.write_buffer(&bufs.shadow_caster_indices_buffer, 0, pod_slice_bytes(&casters));
         }
+    }
+
+    // 0. Grow vertex/index mega-buffers on demand BEFORE writing new uploads, preserving all
+    //    existing deduplicated geometry via GPU-side `copy_buffer_to_buffer`.
+    let grow_verts = extracted
+        .new_vert_capacity
+        .take()
+        .filter(|&cap| cap > bufs.vertex_capacity);
+    let grow_indices = extracted
+        .new_idx_capacity
+        .take()
+        .filter(|&cap| cap > bufs.index_capacity);
+    if grow_verts.is_some() || grow_indices.is_some() {
+        let mut encoder = device.create_command_encoder(&bevy::render::render_resource::CommandEncoderDescriptor {
+            label: Some("nvf_outer_world_arena_grow"),
+        });
+        if let Some(new_cap) = grow_verts {
+            let stride = std::mem::size_of::<GpuOuterVertex>() as u64;
+            let old_bytes = bufs.vertex_capacity as u64 * stride;
+            let new_bytes = new_cap as u64 * stride;
+            let new_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("nvf_outer_world_vertices"),
+                size: new_bytes,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            encoder.copy_buffer_to_buffer(&bufs.vertex_buffer, 0, &new_buf, 0, old_bytes);
+            info!(
+                "outer_world_gpu: grew vertex mega-buffer {} -> {} verts ({} -> {} MB)",
+                bufs.vertex_capacity,
+                new_cap,
+                old_bytes / (1024 * 1024),
+                new_bytes / (1024 * 1024),
+            );
+            bufs.vertex_buffer = new_buf;
+            bufs.vertex_capacity = new_cap;
+        }
+        if let Some(new_cap) = grow_indices {
+            let old_bytes = bufs.index_capacity as u64 * 4;
+            let new_bytes = new_cap as u64 * 4;
+            let new_buf = device.create_buffer(&BufferDescriptor {
+                label: Some("nvf_outer_world_indices"),
+                size: new_bytes,
+                usage: BufferUsages::INDEX | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            encoder.copy_buffer_to_buffer(&bufs.index_buffer, 0, &new_buf, 0, old_bytes);
+            info!(
+                "outer_world_gpu: grew index mega-buffer {} -> {} indices ({} -> {} MB)",
+                bufs.index_capacity,
+                new_cap,
+                old_bytes / (1024 * 1024),
+                new_bytes / (1024 * 1024),
+            );
+            bufs.index_buffer = new_buf;
+            bufs.index_capacity = new_cap;
+        }
+        queue.submit([encoder.finish()]);
     }
 
     // 1. Upload new deduplicated vertex & index ranges into persistent mega-buffers.
@@ -3411,5 +3682,76 @@ mod tests {
         assert_eq!(dist_under.fade_step, 9);
         assert_eq!(dist_under.fade_mode, FADE_MODE_UNDER);
         assert_eq!(dist_under.flags, CELL_FLAG_ACTIVE | CELL_FLAG_IS_DISTANT);
+    }
+
+    #[test]
+    fn free_list_allocator_grows_and_coalesces_tail() {
+        let mut alloc = FreeListAllocator::new(100);
+        let a = alloc.alloc(60).unwrap();
+        let b = alloc.alloc(40).unwrap();
+        assert_eq!(a, 0);
+        assert_eq!(b, 60);
+        assert!(!alloc.can_alloc(1));
+        alloc.grow(200);
+        assert_eq!(alloc.capacity(), 200);
+        assert_eq!(alloc.free_span_count(), 1);
+        let c = alloc.alloc(50).unwrap();
+        assert_eq!(c, 100);
+        // Trailing free span [150..200) should coalesce with [200..400) -> [150..400).
+        alloc.grow(400);
+        assert_eq!(alloc.free_span_count(), 1);
+        let d = alloc.alloc(250).unwrap();
+        assert_eq!(d, 150);
+        assert_eq!(alloc.used(), 400);
+    }
+
+    #[test]
+    fn outer_world_auto_grows_mega_buffers_and_counts_fallbacks() {
+        let mut state = OuterWorldGpuState::with_capacity(true, 64);
+        // Shrink initial allocator caps to test auto-grow without allocating huge Vecs.
+        state.vert_alloc = FreeListAllocator::new(8);
+        state.idx_alloc = FreeListAllocator::new(12);
+        state.vert_cap_limit = 32;
+        state.idx_cap_limit = 48;
+
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<NifMaterial>::default();
+        let mat_ok = materials.add(nvf_assets::nif_material::nif_material(StandardMaterial::default()));
+        let mut env_mat = nvf_assets::nif_material::nif_material(StandardMaterial::default());
+        env_mat.extension.env.x = 0.5;
+        let mat_env = materials.add(env_mat);
+
+        let cid = state.alloc_cell().unwrap();
+        let mut items = Vec::new();
+        for i in 0..4 {
+            let mid = meshes.add(Mesh::from(Cuboid::default())).id();
+            items.push(OuterSubmitItem {
+                ref_id: i,
+                mesh_id: mid,
+                geom: make_quad_geom(i as f32),
+                material: mat_ok.clone(),
+                transform: Affine3A::IDENTITY,
+                cast_shadow: false,
+            });
+        }
+        // Add an ineligible env-mapped item to verify material fallback classification.
+        items.push(OuterSubmitItem {
+            ref_id: 99,
+            mesh_id: meshes.add(Mesh::from(Cuboid::default())).id(),
+            geom: make_quad_geom(99.0),
+            material: mat_env,
+            transform: Affine3A::IDENTITY,
+            cast_shadow: false,
+        });
+
+        let fb = state.add_cell_items(cid, Vec3::ZERO, &items, &materials);
+        assert_eq!(fb, vec![4], "only env-mapped item should fall back; 4 quads auto-grow cleanly");
+        let st = state.stats();
+        assert_eq!(st.active_instances, 4);
+        assert!(st.mega_verts_cap >= 16 && st.vert_grows >= 1);
+        assert!(st.mega_indices_cap >= 24 && st.idx_grows >= 1);
+        assert_eq!(st.fallbacks.mat_env, 1);
+        assert_eq!(st.fallbacks.arena_vert_full, 0);
+        assert_eq!(st.fallbacks.arena_idx_full, 0);
     }
 }

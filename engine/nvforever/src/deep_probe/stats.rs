@@ -436,6 +436,10 @@ pub struct ForeverTelemetry {
     pub gi_blas_count: u32,
     pub gi_tlas_instances: u32,
     pub gi_max_tlas: u32,
+    // Entity-less GPU Outer World & Static Shadows (Phases 2-3)
+    pub outer_gpu_enabled: bool,
+    pub outer_gpu_shadows: bool,
+    pub outer_gpu: Option<crate::outer_world_gpu::OuterWorldStats>,
     // Upscaler & Frame Gen
     pub upscaler_desc: String,
     pub internal_res: Option<(u32, u32)>,
@@ -798,6 +802,49 @@ pub fn format_full_report(s: &ProbeSummary) -> String {
         f.gi_tlas_instances,
         f.gi_max_tlas,
     );
+    if let Some(og) = f.outer_gpu {
+        let _ = writeln!(
+            out,
+            "Outer GPU  : {} (shadows={}) | Cells: {}/{} | Inst: {}/{} | Geoms: {} | Verts: {:.2}/{:.2}M (grows={}) | Idx: {:.2}/{:.2}M (grows={}) | Mats: {}/{} | Tex: {}/{}",
+            if f.outer_gpu_enabled { "ON" } else { "OFF" },
+            if f.outer_gpu_shadows { "ON" } else { "OFF" },
+            og.active_cells,
+            og.max_cells,
+            og.active_instances,
+            og.max_instances,
+            og.unique_geoms,
+            og.mega_verts_used as f64 / 1_000_000.0,
+            og.mega_verts_cap as f64 / 1_000_000.0,
+            og.vert_grows,
+            og.mega_indices_used as f64 / 1_000_000.0,
+            og.mega_indices_cap as f64 / 1_000_000.0,
+            og.idx_grows,
+            og.unique_materials,
+            og.max_materials,
+            og.bindless_textures_used,
+            og.bindless_texture_capacity,
+        );
+        let fb = og.fallbacks;
+        if fb.total() > 0 {
+            let _ = writeln!(
+                out,
+                "Outer GPU Fallbacks (session): arena_v={} arena_i={} inst={} mat={} tex={} cell={} | mat_env={} mat_depth={} mat_uv={} mat_decal={} mat_anti={} mat_cutout={} mat_other={}",
+                fb.arena_vert_full,
+                fb.arena_idx_full,
+                fb.inst_full,
+                fb.mat_full,
+                fb.tex_full,
+                fb.cell_full,
+                fb.mat_env,
+                fb.mat_depth,
+                fb.mat_uv,
+                fb.mat_decal,
+                fb.mat_anti_tile,
+                fb.mat_cutout,
+                fb.mat_other,
+            );
+        }
+    }
     let res_str = match (f.internal_res, f.output_res) {
         (Some((iw, ih)), Some((ow, oh))) => format!("{iw}x{ih} -> {ow}x{oh}"),
         (None, Some((ow, oh))) => format!("{ow}x{oh}"),

@@ -550,6 +550,7 @@ fn process_actions_and_tick(
         Query<&GlobalTransform, With<ActorRig>>,
         Query<AncestorCensusItem>,
     ),
+    outer_gpu: Option<Res<crate::outer_world_gpu::OuterWorldGpuState>>,
 ) {
     let tick_start = Instant::now();
 
@@ -684,7 +685,8 @@ fn process_actions_and_tick(
         && state.active_tab == ProbeTab::Forever
         && state.last_ui_refresh.is_none_or(|t| t.elapsed() >= Duration::from_millis(400));
     if should_refresh_forever {
-        state.latest_forever = collect_forever_telemetry(&sweep_res, &telemetry_res, &census_q.7);
+        state.latest_forever =
+            collect_forever_telemetry(&sweep_res, &telemetry_res, &census_q.7, outer_gpu.as_deref());
         state.last_ui_refresh = Some(Instant::now());
         state.ui_rev = state.ui_rev.wrapping_add(1);
     }
@@ -753,7 +755,12 @@ fn process_actions_and_tick(
             telemetry_res.10.as_deref(),
             &census_q,
         );
-        cap.forever = collect_forever_telemetry(&sweep_res, &telemetry_res, &census_q.7);
+        cap.forever = collect_forever_telemetry(
+            &sweep_res,
+            &telemetry_res,
+            &census_q.7,
+            outer_gpu.as_deref(),
+        );
         cap.census_done = true;
     }
 
@@ -946,7 +953,12 @@ fn process_actions_and_tick(
             }
             cap.buckets.push_back(finished_bucket);
             cap.sec_started = Some(Instant::now());
-            cap.forever = collect_forever_telemetry(&sweep_res, &telemetry_res, &census_q.7);
+            cap.forever = collect_forever_telemetry(
+            &sweep_res,
+            &telemetry_res,
+            &census_q.7,
+            outer_gpu.as_deref(),
+        );
 
             let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
             let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.4.as_deref(), telemetry_res.6.as_deref());
@@ -973,7 +985,12 @@ fn process_actions_and_tick(
     // Timed capture completion check.
     let elapsed = cap.started_at.map_or(0.0, |t| t.elapsed().as_secs_f64());
     if elapsed >= cap.duration_target_sec {
-        cap.forever = collect_forever_telemetry(&sweep_res, &telemetry_res, &census_q.7);
+        cap.forever = collect_forever_telemetry(
+            &sweep_res,
+            &telemetry_res,
+            &census_q.7,
+            outer_gpu.as_deref(),
+        );
         let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
         let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.4.as_deref(), telemetry_res.6.as_deref());
         finish_capture(&mut state, &loc, &rt, true);
@@ -1761,6 +1778,7 @@ fn collect_forever_telemetry(
         Query<&GlobalTransform, crate::fly::WorldCamera>,
     ),
     actors: &Query<&GlobalTransform, With<ActorRig>>,
+    outer_gpu: Option<&crate::outer_world_gpu::OuterWorldGpuState>,
 ) -> ForeverTelemetry {
     let (vram_used_mb, vram_budget_mb, vram_pressed, ram_share_pct) = t
         .0
@@ -1896,6 +1914,9 @@ fn collect_forever_telemetry(
         gi_blas_count,
         gi_tlas_instances,
         gi_max_tlas: 16_384,
+        outer_gpu_enabled: outer_gpu.is_some_and(|g| g.enabled()),
+        outer_gpu_shadows: outer_gpu.is_some_and(|g| g.static_shadows_enabled()),
+        outer_gpu: outer_gpu.map(|g| g.stats()),
         upscaler_desc,
         internal_res,
         output_res,

@@ -942,6 +942,9 @@ fn spawn_refs(
                     });
                     submit_orig.push(item);
                 } else {
+                    if !needs_cpu_shadow {
+                        gpu.record_material_fallback(models.materials.get(&item.material));
+                    }
                     remaining.push(item);
                 }
             }
