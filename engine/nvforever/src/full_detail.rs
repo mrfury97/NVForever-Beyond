@@ -922,6 +922,12 @@ fn spawn_refs(
             let items = std::mem::take(&mut sp.batch_items);
             let refs = std::mem::take(&mut sp.batch_refs);
             for (item, ref_id) in items.into_iter().zip(refs.into_iter()) {
+                // Outer-ring transparent decals/panes are intentionally routed to CPU 2048u
+                // sub-cell batching (`build_cell_batches`) rather than opaque/mask `OuterWorldGpu`.
+                if item.is_transparent {
+                    remaining.push(item);
+                    continue;
+                }
                 // When Phase 3 static GPU shadows is off, keep shadow-casting ring items on ECS
                 // when the user configured sun shadow reach > 8,192 units (`ring_casts == true`).
                 // With Phase 3 enabled, ring shadows render directly from the GPU shadow pass.
@@ -1130,7 +1136,7 @@ fn spawn_ring_ref(commands: &mut Commands, ctx: &RefCtx, sp: Target, kept: &mut 
         }
         let mut skip_shapes: Option<Vec<bool>> = None;
         if let Some(out) = batch_out {
-            if let Some(res) = crate::static_batch::try_collect_static_ref(
+            if let Some(res) = crate::static_batch::try_collect_ring_static_ref(
                 world,
                 &p,
                 r,

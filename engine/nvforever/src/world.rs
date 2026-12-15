@@ -995,7 +995,7 @@ pub(crate) fn spawn_until(refs: &[u32], next: &mut usize, deadline: Option<std::
 /// references take a few frames, which the cell fade and the read-ahead ring cover].
 /// Above 60 fps a frame gets the same share of itself (stream_pace.rs), as it does of
 /// [`DESPAWN_PER_FRAME`] and [`TAKE_IN_BUDGET`].
-const SPAWN_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
+const SPAWN_BUDGET: std::time::Duration = std::time::Duration::from_micros(1500);
 
 /// Seconds a cell waits for its read-ahead before it is drawn anyway, preparing what is
 /// missing on the main thread [engineering choice]. Behind a loading screen: seconds the
@@ -1098,7 +1098,7 @@ fn start_pool_cells(on: bool, starting: bool, travelling: bool) -> bool {
 
 /// Direct children of retired cells despawned per frame (each with everything below it)
 /// [engineering choice: a town cell's references go in a few frames].
-const DESPAWN_PER_FRAME: usize = 400;
+const DESPAWN_PER_FRAME: usize = 200;
 
 /// A cell whose references are being spawned over frames (after the start square is in:
 /// [`stream`]). Its entity is hidden until the last reference is in; then it joins
@@ -1706,7 +1706,7 @@ fn cell_plan(
 
 /// Main-thread time a frame spends putting models prepared on worker threads into the
 /// asset stores, once the start square is in [engineering choice].
-const TAKE_IN_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
+const TAKE_IN_BUDGET: std::time::Duration = std::time::Duration::from_micros(1250);
 
 /// Bytes of meshes and textures sent to the GPU a frame while playing (Bevy's
 /// `RenderAssetBytesPerFrame`; behind a loading screen, no limit) [engineering choice: a

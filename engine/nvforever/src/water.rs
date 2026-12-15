@@ -511,6 +511,41 @@ pub fn water_material(world: &WorldData, wid: u32, reflects: bool, placed: bool,
     Some(m)
 }
 
+/// Distant water cells are merged into `4×4`-cell (`16,384 × 16,384` u) region meshes
+/// grouped by `(chunk_xy, water_material, height)` so large water bodies (Lake Mead,
+/// Colorado River) collapse from hundreds of individual ECS entities to ~40–60 chunks
+/// while single-cell chunks continue reusing the shared `WaterCache::plane` mesh.
+const DISTANT_WATER_CHUNK: i32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct DistantWaterChunkKey {
+    rx: i32,
+    ry: i32,
+    mat: AssetId<WaterMaterial>,
+    height_bits: u32,
+}
+
+impl DistantWaterChunkKey {
+    fn of(c: (i32, i32), mat: AssetId<WaterMaterial>, height: f32) -> Self {
+        let canonical_h = if height == 0.0 { 0.0 } else { height };
+        Self {
+            rx: c.0.div_euclid(DISTANT_WATER_CHUNK),
+            ry: c.1.div_euclid(DISTANT_WATER_CHUNK),
+            mat,
+            height_bits: canonical_h.to_bits(),
+        }
+    }
+}
+
+struct DistantWaterChunk {
+    material: Handle<WaterMaterial>,
+    height: f32,
+    cells: BTreeSet<(i32, i32)>,
+    entity: Option<Entity>,
+    /// Owned merged mesh when `cells.len() > 1`; `None` for singletons reusing `WaterCache::plane`.
+    merged_mesh: Option<Handle<Mesh>>,
+}
+
 /// Water planes beyond the loaded cells, over the cells of the distant terrain chunks
 /// chosen now ([`LodState::chosen_chunks`]), so the water ends where the terrain does:
 /// one per cell whose water surface lies above the lowest point of its landscape (or that
@@ -525,7 +560,15 @@ pub struct DistantWater {
     /// Per cell with a visible surface: the part of it where the water stands above the
     /// land, `[x0, y0, x1, y1]` in game units ([`DistantWater::wet_area`]).
     wet: HashMap<(i32, i32), [f32; 4]>,
+    /// Per active distant-water cell: the Entity rendering that cell (either a singleton
+    /// plane entity or its `4×4` chunk's merged entity).
     planes: HashMap<(i32, i32), Entity>,
+    /// Per active distant-water cell: the chunk group owning it.
+    cell_keys: HashMap<(i32, i32), DistantWaterChunkKey>,
+    /// Active `4×4`-cell distant water chunk groups.
+    chunks: HashMap<DistantWaterChunkKey, DistantWaterChunk>,
+    /// Chunk keys whose cell membership changed this frame and need spawn/rebuild.
+    dirty_chunks: HashSet<DistantWaterChunkKey>,
     /// The worldspace's cells that can have distant water ([`water_candidates`]), found
     /// once per worldspace (its FormID).
     candidates: Option<(u32, BTreeSet<(i32, i32)>)>,
@@ -622,9 +665,14 @@ impl DistantWater {
     /// Forget every surface and remove every plane (the worldspace changed).
     pub fn clear(&mut self, commands: &mut Commands) {
         // `try_despawn`: a plane is a child of the `WorldRoot`, which may be gone first.
-        for (_, e) in self.planes.drain() {
-            commands.entity(e).try_despawn();
+        for (_, chunk) in self.chunks.drain() {
+            if let Some(e) = chunk.entity {
+                commands.entity(e).try_despawn();
+            }
         }
+        self.planes.clear();
+        self.cell_keys.clear();
+        self.dirty_chunks.clear();
         self.surfaces.clear();
         self.wet.clear();
         self.candidates = None;
@@ -797,10 +845,58 @@ const SURFACE_READS_PER_FRAME: usize = 12;
 /// (kept small so cell streaming and terrain LOD workers are not starved).
 const MAX_PENDING_READ_BATCHES: usize = 2;
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_distant_plane(
-    commands: &mut Commands,
-    root: Entity,
+fn build_distant_water_chunk_mesh(
+    rx: i32,
+    ry: i32,
+    cells: &BTreeSet<(i32, i32)>,
+) -> (Mesh, bevy::camera::primitives::Aabb) {
+    let n = cells.len();
+    let mut positions = Vec::with_capacity(n * 4);
+    let mut normals = Vec::with_capacity(n * 4);
+    let mut uvs = Vec::with_capacity(n * 4);
+    let mut indices = Vec::with_capacity(n * 6);
+    let base_cx = rx * DISTANT_WATER_CHUNK;
+    let base_cy = ry * DISTANT_WATER_CHUNK;
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    for &(cx, cy) in cells {
+        let x0 = (cx - base_cx) as f32 * CELL_SIZE;
+        let y0 = (cy - base_cy) as f32 * CELL_SIZE;
+        let x1 = x0 + CELL_SIZE;
+        let y1 = y0 + CELL_SIZE;
+        lo = lo.min(Vec3::new(x0, y0, 0.0));
+        hi = hi.max(Vec3::new(x1, y1, 0.0));
+        let base = positions.len() as u32;
+        positions.push([x0, y0, 0.0]);
+        positions.push([x1, y0, 0.0]);
+        positions.push([x1, y1, 0.0]);
+        positions.push([x0, y1, 0.0]);
+        normals.extend_from_slice(&[[0.0, 0.0, 1.0]; 4]);
+        uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+    (mesh, bevy::camera::primitives::Aabb::from_min_max(lo, hi))
+}
+
+fn remove_distant_cell(dw: &mut DistantWater, c: (i32, i32)) {
+    dw.planes.remove(&c);
+    if let Some(key) = dw.cell_keys.remove(&c) {
+        if let Some(chunk) = dw.chunks.get_mut(&key) {
+            chunk.cells.remove(&c);
+            dw.dirty_chunks.insert(key);
+        }
+    }
+}
+
+fn add_distant_cell(
     world: &WorldData,
     dw: &mut DistantWater,
     models: &mut ModelCtx,
@@ -809,20 +905,86 @@ fn spawn_distant_plane(
 ) {
     let Some((height, wid)) = dw.surface(world, c) else { return };
     let Some(mat) = water_material(world, wid, true, false, Some(cell_water_center(c, height)), models, water) else { return };
-    let mesh = water.plane(&mut models.meshes);
-    let s = CELL_SIZE;
-    let e = commands
-        .spawn((
-            Name::new(format!("Distant water {},{}", c.0, c.1)),
-            Mesh3d(mesh),
-            MeshMaterial3d(mat),
-            Transform::from_xyz(c.0 as f32 * s + s / 2.0, c.1 as f32 * s + s / 2.0, height),
-            RenderLayers::layer(WATER_LAYER),
-            bevy::light::NotShadowCaster,
-        ))
-        .id();
-    commands.entity(root).add_child(e);
-    dw.planes.insert(c, e);
+    let key = DistantWaterChunkKey::of(c, mat.id(), height);
+    let chunk = dw.chunks.entry(key).or_insert_with(|| DistantWaterChunk {
+        material: mat,
+        height,
+        cells: BTreeSet::new(),
+        entity: None,
+        merged_mesh: None,
+    });
+    if chunk.cells.insert(c) {
+        dw.cell_keys.insert(c, key);
+        dw.dirty_chunks.insert(key);
+    }
+}
+
+fn flush_dirty_chunks(
+    commands: &mut Commands,
+    root: Entity,
+    dw: &mut DistantWater,
+    models: &mut ModelCtx,
+    water: &mut WaterCtx,
+) {
+    if dw.dirty_chunks.is_empty() {
+        return;
+    }
+    let dirty: Vec<DistantWaterChunkKey> = dw.dirty_chunks.drain().collect();
+    for key in dirty {
+        let Some(chunk) = dw.chunks.get_mut(&key) else { continue };
+        if let Some(old_e) = chunk.entity.take() {
+            commands.entity(old_e).try_despawn();
+        }
+        if let Some(old_mesh) = chunk.merged_mesh.take() {
+            let _ = models.meshes.remove(old_mesh.id());
+        }
+        if chunk.cells.is_empty() {
+            dw.chunks.remove(&key);
+            continue;
+        }
+        let mat = chunk.material.clone();
+        let height = chunk.height;
+        if chunk.cells.len() == 1 {
+            let c = *chunk.cells.iter().next().expect("checked non-empty");
+            let mesh = water.plane(&mut models.meshes);
+            let s = CELL_SIZE;
+            let e = commands
+                .spawn((
+                    Name::new(format!("Distant water {},{}", c.0, c.1)),
+                    Mesh3d(mesh),
+                    MeshMaterial3d(mat),
+                    Transform::from_xyz(c.0 as f32 * s + s / 2.0, c.1 as f32 * s + s / 2.0, height),
+                    RenderLayers::layer(WATER_LAYER),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id();
+            commands.entity(root).add_child(e);
+            chunk.entity = Some(e);
+            dw.planes.insert(c, e);
+        } else {
+            let (mesh_data, aabb) = build_distant_water_chunk_mesh(key.rx, key.ry, &chunk.cells);
+            let mesh = models.meshes.add(mesh_data);
+            let ox = (key.rx * DISTANT_WATER_CHUNK) as f32 * CELL_SIZE;
+            let oy = (key.ry * DISTANT_WATER_CHUNK) as f32 * CELL_SIZE;
+            let e = commands
+                .spawn((
+                    Name::new(format!("Distant water chunk {},{} ({})", key.rx, key.ry, chunk.cells.len())),
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(mat),
+                    Transform::from_xyz(ox, oy, height),
+                    aabb,
+                    RenderLayers::layer(WATER_LAYER),
+                    bevy::light::NotShadowCaster,
+                ))
+                .id();
+            commands.entity(root).add_child(e);
+            chunk.entity = Some(e);
+            chunk.merged_mesh = Some(mesh);
+            for &c in &chunk.cells {
+                dw.planes.insert(c, e);
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -867,11 +1029,9 @@ pub fn distant_water(
         // No chosen chunk (both reaches 0): no water index is built either.
         dw.want = if on && !lod.chosen_chunks().is_empty() { cells_under(lod.chosen_chunks(), dw.candidates(&world)) } else { Vec::new() };
         let want: HashSet<(i32, i32)> = dw.want.iter().copied().collect();
-        let gone: Vec<(i32, i32)> = dw.planes.keys().filter(|c| !want.contains(c)).copied().collect();
+        let gone: Vec<(i32, i32)> = dw.cell_keys.keys().filter(|c| !want.contains(c)).copied().collect();
         for c in gone {
-            if let Some(e) = dw.planes.remove(&c) {
-                commands.entity(e).try_despawn();
-            }
+            remove_distant_cell(&mut dw, c);
         }
         dw.want_set = want;
         dw.ready.clear();
@@ -899,7 +1059,7 @@ pub fn distant_water(
     let full = dw.built_for != Some(want_key) || loaded;
     let async_pool = (!dw.sync_reads_only).then(AsyncComputeTaskPool::try_get).flatten();
     let can_spawn_batch = dw.pending_reads.len() < MAX_PENDING_READ_BATCHES;
-    if !full && dw.ready.is_empty() && (dw.unread.is_empty() || (async_pool.is_some() && !can_spawn_batch)) {
+    if !full && dw.ready.is_empty() && dw.dirty_chunks.is_empty() && (dw.unread.is_empty() || (async_pool.is_some() && !can_spawn_batch)) {
         return;
     }
     dw.built_for = Some(want_key);
@@ -916,16 +1076,14 @@ pub fn distant_water(
         let want = std::mem::take(&mut dw.want);
         for &c in &want {
             if streamer.loaded.contains_key(&c) {
-                if let Some(e) = dw.planes.remove(&c) {
-                    commands.entity(e).try_despawn();
-                }
+                remove_distant_cell(&mut dw, c);
                 continue;
             }
-            if dw.planes.contains_key(&c) {
+            if dw.cell_keys.contains_key(&c) {
                 continue;
             }
             if dw.surface_known(c) {
-                spawn_distant_plane(&mut commands, root, &world, &mut dw, &mut models, &mut water, c);
+                add_distant_cell(&world, &mut dw, &mut models, &mut water, c);
                 continue;
             }
             if async_pool.is_some() {
@@ -950,27 +1108,27 @@ pub fn distant_water(
                 }
                 sync_reads += 1;
             }
-            spawn_distant_plane(&mut commands, root, &world, &mut dw, &mut models, &mut water, c);
+            add_distant_cell(&world, &mut dw, &mut models, &mut water, c);
         }
         dw.want = want;
     } else {
         // Spawn planes for any cells whose background `load_land` just completed.
         let ready = std::mem::take(&mut dw.ready);
         for c in ready {
-            if streamer.loaded.contains_key(&c) || dw.planes.contains_key(&c) {
+            if streamer.loaded.contains_key(&c) || dw.cell_keys.contains_key(&c) {
                 continue;
             }
-            spawn_distant_plane(&mut commands, root, &world, &mut dw, &mut models, &mut water, c);
+            add_distant_cell(&world, &mut dw, &mut models, &mut water, c);
         }
         // Pop only enough unread cells to fill this frame's read budget — O(reads_a_frame)
         // instead of rescanning the entire unread queue every frame.
         while if async_pool.is_some() { can_spawn_batch && batch.len() < reads_a_frame } else { sync_reads < reads_a_frame } {
             let Some(c) = dw.unread.pop_front() else { break };
-            if streamer.loaded.contains_key(&c) || dw.planes.contains_key(&c) {
+            if streamer.loaded.contains_key(&c) || dw.cell_keys.contains_key(&c) {
                 continue;
             }
             if dw.surface_known(c) {
-                spawn_distant_plane(&mut commands, root, &world, &mut dw, &mut models, &mut water, c);
+                add_distant_cell(&world, &mut dw, &mut models, &mut water, c);
                 continue;
             }
             if async_pool.is_some() {
@@ -987,9 +1145,11 @@ pub fn distant_water(
             } else {
                 sync_reads += 1;
             }
-            spawn_distant_plane(&mut commands, root, &world, &mut dw, &mut models, &mut water, c);
+            add_distant_cell(&world, &mut dw, &mut models, &mut water, c);
         }
     }
+
+    flush_dirty_chunks(&mut commands, root, &mut dw, &mut models, &mut water);
 
     if let (Some(pool), false) = (async_pool, batch.is_empty()) {
         let (lo, schema, task_world) = (world.lo, world.schema, world.world);
@@ -1400,6 +1560,25 @@ mod distant_tests {
         let bare = fnv_world::Worldspace { default_water_height: None, water: None, ..ws };
         assert_eq!(near_water_surface(&cell(6, (0, 0), 2, None, Some(0x20)), &bare), None);
         assert_eq!(near_water_surface(&cell(7, (0, 0), 2, Some(100.0), None), &bare), None);
+    }
+
+    #[test]
+    fn distant_water_chunk_mesh_packs_exact_world_quads_per_cell() {
+        let cells: BTreeSet<(i32, i32)> = [(0, 0), (1, 0), (3, 2)].into_iter().collect();
+        let (mesh, aabb) = build_distant_water_chunk_mesh(0, 0, &cells);
+        assert_eq!(mesh.count_vertices(), 12);
+        let bevy::mesh::Indices::U32(idx) = mesh.indices().unwrap() else {
+            panic!("expected U32 indices");
+        };
+        assert_eq!(idx.len(), 18);
+        assert!((aabb.min().x - 0.0).abs() < 1e-3);
+        assert!((aabb.max().x - 4.0 * CELL_SIZE).abs() < 1e-3);
+        assert!((aabb.max().y - 3.0 * CELL_SIZE).abs() < 1e-3);
+
+        // Negative chunk coordinates map cleanly via Euclidean division.
+        let neg_key = DistantWaterChunkKey::of((-1, -5), AssetId::default(), -0.0);
+        assert_eq!((neg_key.rx, neg_key.ry), (-1, -2));
+        assert_eq!(neg_key.height_bits, 0.0f32.to_bits());
     }
 }
 
