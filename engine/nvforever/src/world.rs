@@ -2998,14 +2998,19 @@ fn spawn_ref(
 
                 if let Some(res) = collected_res {
                     let mut offloaded_collected = vec![false; collected.len()];
+                    let mut main_gpu_handled = vec![false; collected.len()];
                     if let Some((outer_gpu, tracker, _)) = shadow_gpu.as_mut() {
-                        let mut submit = Vec::with_capacity(collected.len());
-                        let mut submit_map = Vec::with_capacity(collected.len());
+                        let use_active_main_gpu =
+                            batch_eligible && crate::outer_world_gpu::active_world_gpu_enabled();
+                        let mut main_submit = Vec::new();
+                        let mut main_submit_map = Vec::new();
+                        let mut shadow_submit = Vec::new();
+                        let mut shadow_submit_map = Vec::new();
                         for (ci, item) in collected.iter().enumerate() {
                             if item.is_transparent {
                                 continue;
                             }
-                            submit.push(crate::outer_world_gpu::OuterSubmitItem {
+                            let submit_item = crate::outer_world_gpu::OuterSubmitItem {
                                 ref_id: r,
                                 mesh_id: item.mesh.id(),
                                 geom: item.geom.clone(),
@@ -3014,23 +3019,69 @@ fn spawn_ref(
                                 // Active 5x5 / interior static shapes cast at all radii;
                                 // directional small-caster texel culling runs on GPU.
                                 cast_shadow: true,
-                            });
-                            submit_map.push(ci);
+                            };
+                            let needs_blend = item.blend_eligible
+                                && active_batch.is_some()
+                                && crate::mesh_terrain_blend::recording();
+                            if use_active_main_gpu
+                                && !needs_blend
+                                && models
+                                    .materials
+                                    .get(&item.material)
+                                    .is_some_and(crate::outer_world_gpu::OuterWorldGpuState::material_eligible)
+                            {
+                                main_submit.push(submit_item);
+                                main_submit_map.push(ci);
+                            } else {
+                                shadow_submit.push(submit_item);
+                                shadow_submit_map.push(ci);
+                            }
                         }
-                        if !submit.is_empty() {
+                        if !main_submit.is_empty() || !shadow_submit.is_empty() {
                             if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
-                                let fallback = outer_gpu.add_shadow_only_cell_items(
-                                    cid,
-                                    origin,
-                                    &submit,
-                                    &models.materials,
-                                );
-                                for &ci in &submit_map {
-                                    offloaded_collected[ci] = true;
+                                if !main_submit.is_empty() {
+                                    let fb = outer_gpu.add_active_cell_items(
+                                        cid,
+                                        origin,
+                                        &main_submit,
+                                        &models.materials,
+                                    );
+                                    for &ci in &main_submit_map {
+                                        main_gpu_handled[ci] = true;
+                                        offloaded_collected[ci] = true;
+                                    }
+                                    for fi in fb {
+                                        if let Some(&ci) = main_submit_map.get(fi) {
+                                            main_gpu_handled[ci] = false;
+                                            offloaded_collected[ci] = false;
+                                            // Fall back failed main-GPU items to shadow-only GPU offload.
+                                            let item = &collected[ci];
+                                            shadow_submit.push(crate::outer_world_gpu::OuterSubmitItem {
+                                                ref_id: r,
+                                                mesh_id: item.mesh.id(),
+                                                geom: item.geom.clone(),
+                                                material: item.material.clone(),
+                                                transform: item.transform,
+                                                cast_shadow: true,
+                                            });
+                                            shadow_submit_map.push(ci);
+                                        }
+                                    }
                                 }
-                                for fi in fallback {
-                                    if let Some(&ci) = submit_map.get(fi) {
-                                        offloaded_collected[ci] = false;
+                                if !shadow_submit.is_empty() {
+                                    let fallback = outer_gpu.add_shadow_only_cell_items(
+                                        cid,
+                                        origin,
+                                        &shadow_submit,
+                                        &models.materials,
+                                    );
+                                    for &ci in &shadow_submit_map {
+                                        offloaded_collected[ci] = true;
+                                    }
+                                    for fi in fallback {
+                                        if let Some(&ci) = shadow_submit_map.get(fi) {
+                                            offloaded_collected[ci] = false;
+                                        }
                                     }
                                 }
                                 let mut by_shape = vec![false; res.total_shapes];
@@ -3048,7 +3099,10 @@ fn spawn_ref(
 
                     if batch_eligible {
                         if let Some(batch_buf) = active_batch {
-                            for (i, item) in collected.iter_mut().enumerate() {
+                            for (i, mut item) in collected.into_iter().enumerate() {
+                                if main_gpu_handled[i] {
+                                    continue;
+                                }
                                 if item.is_transparent {
                                     item.gpu_shadow = false;
                                     item.cast_shadow = false;
@@ -3059,15 +3113,37 @@ fn spawn_ref(
                                     // when offloaded to Phase 3 GPU shadows, suppress CPU shadows.
                                     item.cast_shadow = !offloaded;
                                 }
+                                batch_buf.push(item);
                             }
-                            batch_buf.extend(collected);
                             stats.shapes += res.collected;
                             if res.all_handled() {
                                 stats.refs_drawn += 1;
                                 return;
                             }
-                            // Mixed NIF: spawn only the remaining transparent/billboard/addon parts.
+                            // Mixed NIF: spawn only the remaining transparent/billboard/addon/rig parts.
                             skip_shapes = Some(res.mask);
+                        } else if main_gpu_handled.iter().any(|&h| h) {
+                            // Interior cell without CPU `active_batch`: skip shapes drawn by entity-less GPU.
+                            let mut handled_mask = vec![false; res.total_shapes];
+                            let mut handled_count = 0usize;
+                            for (&shape_idx, &is_main) in
+                                res.shape_indices.iter().zip(main_gpu_handled.iter())
+                            {
+                                if is_main {
+                                    if let Some(slot) = handled_mask.get_mut(shape_idx) {
+                                        if !*slot {
+                                            *slot = true;
+                                            handled_count += 1;
+                                        }
+                                    }
+                                }
+                            }
+                            stats.shapes += handled_count;
+                            if handled_count == res.total_shapes && !res.has_addon {
+                                stats.refs_drawn += 1;
+                                return;
+                            }
+                            skip_shapes = Some(handled_mask);
                         }
                     }
                 }

@@ -549,6 +549,8 @@ type GiExtractWorld<'w> = (
     Option<Res<'w, SkyState>>,
     Option<Res<'w, GlobalAmbientLight>>,
     Option<Res<'w, GiSceneCache>>,
+    Option<Res<'w, crate::outer_world_gpu::OuterWorldGpuState>>,
+    Option<Res<'w, nvf_assets::TextureCache>>,
 );
 
 /// Extract ray-tracable world meshes, materials, sky/sun, and local lights for GI.
@@ -574,7 +576,7 @@ pub fn extract_gi_scene(
     mut last_revision: Local<u64>,
     mut was_enabled: Local<bool>,
 ) {
-    let (tuning, sky, ambient, cache) = &*world_res;
+    let (tuning, sky, ambient, cache, outer_gpu, tex_cache) = &*world_res;
     let mut out = GiExtractedScene::default();
     let ray_query_ok = scene_gpu.as_ref().is_some_and(|g| g.ray_query_supported);
     let Some(tuning) = tuning.as_deref().filter(|t| super::is_active(Some(t))) else {
@@ -686,7 +688,10 @@ pub fn extract_gi_scene(
 
     // Collect nearest world-layer meshes from `GiSceneCache` spatial buckets instead of scanning
     // all entities every frame.
-    let cache_rev = cache.as_deref().map_or(0, |c| c.revision);
+    let cache_rev = cache
+        .as_deref()
+        .map_or(0u64, |c| c.revision)
+        .wrapping_add(outer_gpu.as_deref().map_or(0u64, |g| g.rtgi_revision().rotate_left(17)));
     let cache_seeded = cache.as_deref().is_some_and(|c| c.seeded);
     let need_mesh_scan = cache_seeded
         && (!*was_enabled
@@ -738,6 +743,40 @@ pub fn extract_gi_scene(
                         });
                     }
                 }
+            }
+
+            // Include entity-less active-cell GPU-drawn static instances (Phase 3) so HW RTGI
+            // bounce lighting matches 1:1 with zero ECS Mesh3d entities.
+            if let Some(og) = outer_gpu.as_deref().filter(|g| g.enabled()) {
+                let textures = tex_cache.as_deref();
+                og.for_each_active_rtgi_instance(1u32, |inst| {
+                    let dist_sq = inst.world_center.distance_squared(cam_pos);
+                    if dist_sq > max_dist_sq || !dist_sq.is_finite() {
+                        return;
+                    }
+                    if (inst.world_radius < 18.0 && dist_sq > 1600.0 * 1600.0)
+                        || (inst.world_radius < 48.0 && dist_sq > 4000.0 * 4000.0)
+                    {
+                        return;
+                    }
+                    let mut rgb = Vec3::from_array(inst.base_color).max(Vec3::ZERO);
+                    if let (Some(tid), Some(tc)) = (inst.base_tex_id, textures) {
+                        if let Some(mean) = tc.mean_rgb(tid) {
+                            rgb *= Vec3::from_array(mean);
+                        }
+                    }
+                    let albedo = rgb.clamp(Vec3::splat(0.03), Vec3::splat(0.95));
+                    let em = Vec3::from_array(inst.emissive).max(Vec3::ZERO);
+                    prev_instances.push(ExtractedInstance {
+                        mesh_id: inst.mesh_id,
+                        transform: inst.transform,
+                        dist_sq,
+                        gpu: GiInstanceGpu {
+                            albedo_roughness: Vec4::new(albedo.x, albedo.y, albedo.z, 0.8),
+                            emissive_metallic: Vec4::new(em.x, em.y, em.z, 0.0),
+                        },
+                    });
+                });
             }
 
             if !is_interior {
