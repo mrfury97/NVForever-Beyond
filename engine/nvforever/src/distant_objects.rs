@@ -1895,6 +1895,7 @@ fn spawn_refs(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp
                     });
                     submit_orig.push(item);
                 } else {
+                    gpu.record_material_fallback(models.materials.get(&item.material));
                     remaining.push(item);
                 }
             }
