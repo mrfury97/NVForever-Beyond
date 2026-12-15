@@ -3313,15 +3313,46 @@ fn spawn_model_inner(
         // (fnv_actor::anims::random_anim_start; animation.md §8).
         let phase = if random_anim_start(world, base.form_id) { crate::actors::clip_phase(r) } else { 0.0 };
         stats.refs_random_start += usize::from(phase > 0.0 && rig.idle.is_some());
-        let (root, drawn, nodes) = rig.spawn_nodes(commands, parent, Transform::from_matrix(Mat4::from(rt)), &path, phase);
+        let skip_blocks: Option<HashSet<u32>> = skip_shapes.map(|skip| {
+            model
+                .shapes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| skip.get(*i).copied().unwrap_or(false))
+                .map(|(_, s)| s.block)
+                .collect()
+        });
+        let shadow_blocks: Option<HashSet<u32>> = gpu_shadow_offloaded.map(|flags| {
+            model
+                .shapes
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| flags.get(*i).copied().unwrap_or(false))
+                .map(|(_, s)| s.block)
+                .collect()
+        });
+        let (root, drawn_pairs, nodes) = rig.spawn_nodes_filtered(
+            commands,
+            parent,
+            Transform::from_matrix(Mat4::from(rt)),
+            &path,
+            phase,
+            skip_blocks.as_ref(),
+        );
+        let drawn: Vec<Entity> = drawn_pairs.iter().map(|&(e, _)| e).collect();
         commands.entity(root).insert(RefVisual(r));
-        for e in &drawn {
-            commands.entity(*e).insert(RefVisual(r));
+        for &(e, block) in &drawn_pairs {
+            commands.entity(e).insert(RefVisual(r));
             if fixture {
-                commands.entity(*e).insert(crate::light_shadows::LightFixture);
+                commands.entity(e).insert(crate::light_shadows::LightFixture);
             }
             if force_no_shadows {
-                commands.entity(*e).insert(bevy::light::NotShadowCaster);
+                commands.entity(e).insert(bevy::light::NotShadowCaster);
+            } else if shadow_blocks.as_ref().is_some_and(|sb| sb.contains(&block)) {
+                commands.entity(e).insert((
+                    bevy::light::NotShadowCaster,
+                    crate::static_shadows_gpu::GpuStaticShadowCaster,
+                ));
             }
         }
         // Drawn only: its idle plays, and that is all (no door, group, emitter, light or

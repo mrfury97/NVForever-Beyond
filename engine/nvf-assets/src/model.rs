@@ -521,6 +521,77 @@ impl Rig {
     pub fn has_script_groups(&self) -> bool {
         self.groups.iter().any(|c| !["idle", "specialidle", "open", "close"].iter().any(|n| c.name.eq_ignore_ascii_case(n)))
     }
+
+    /// Return the set of NIF shape block IDs (`RigShape::block`) that are animated, morphing,
+    /// skinned, or descend from any node targeted by a clip transform/visibility track, hidden
+    /// flag, or billboard. Any shape whose block is NOT in this set is strictly static and can
+    /// be safely offloaded to static batching / GPU outer-world / GPU static shadows while
+    /// keeping the animated sub-tree on the ECS rig.
+    pub fn animated_shape_blocks(&self) -> std::collections::HashSet<u32> {
+        let mut anim_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut collect_clip = |clip: &Clip| {
+            for (name, _) in &clip.tracks {
+                anim_names.insert(name.to_ascii_lowercase());
+            }
+            for (name, _, _) in &clip.visibility {
+                anim_names.insert(name.to_ascii_lowercase());
+            }
+            for (name, _, _) in &clip.free {
+                anim_names.insert(name.to_ascii_lowercase());
+            }
+            for (name, _, _) in &clip.free_visibility {
+                anim_names.insert(name.to_ascii_lowercase());
+            }
+        };
+        if let Some(c) = &self.idle {
+            collect_clip(c);
+        }
+        if let Some(d) = &self.door {
+            collect_clip(&d.open);
+            collect_clip(&d.close);
+        }
+        for c in &self.groups {
+            collect_clip(c);
+        }
+        if let Some(c) = &self.effect {
+            collect_clip(c);
+        }
+
+        let node_dynamic: Vec<bool> = self
+            .nodes
+            .iter()
+            .map(|n| {
+                n.hidden
+                    || n.billboard.is_some()
+                    || n.name
+                        .as_deref()
+                        .is_some_and(|name| anim_names.contains(&name.to_ascii_lowercase()))
+            })
+            .collect();
+
+        let mut blocks = std::collections::HashSet::new();
+        for s in &self.shapes {
+            if s.animated || s.morph.is_some() || s.skin.is_some() {
+                blocks.insert(s.block);
+                continue;
+            }
+            let mut cur = Some(s.node);
+            let mut hops = 0usize;
+            while let Some(idx) = cur {
+                if node_dynamic.get(idx).copied().unwrap_or(false) {
+                    blocks.insert(s.block);
+                    break;
+                }
+                cur = self.nodes.get(idx).and_then(|n| n.parent);
+                hops += 1;
+                if hops > 128 {
+                    blocks.insert(s.block);
+                    break;
+                }
+            }
+        }
+        blocks
+    }
 }
 
 impl Rig {
@@ -566,11 +637,44 @@ impl Rig {
         (root, drawn, names)
     }
 
+    /// Like [`Self::spawn_nodes`], skipping shapes whose NIF `block` ID is in `skip_blocks`
+    /// (already offloaded to static batching / GPU outer-world) and returning `(entity, block)`
+    /// pairs for the shapes that remain on the ECS rig.
+    pub fn spawn_nodes_filtered(
+        &self,
+        commands: &mut Commands,
+        parent: Entity,
+        transform: Transform,
+        source: &str,
+        phase: f32,
+        skip_blocks: Option<&std::collections::HashSet<u32>>,
+    ) -> (Entity, Vec<(Entity, u32)>, HashMap<String, Entity>) {
+        let (root, drawn, names, _) =
+            self.spawn_indexed_filtered(commands, parent, transform, source, phase, self.idle.as_ref(), skip_blocks);
+        (root, drawn, names)
+    }
+
     /// The existing rig producer plus its exact node vector, independent of names.
     pub fn spawn_indexed(
         &self, commands: &mut Commands, parent: Entity, transform: Transform,
         source: &str, phase: f32, clip: Option<&Clip>,
     ) -> (Entity, Vec<Entity>, HashMap<String, Entity>, Vec<Entity>) {
+        let (root, drawn, by_name, entities) =
+            self.spawn_indexed_filtered(commands, parent, transform, source, phase, clip, None);
+        let drawn_entities = drawn.into_iter().map(|(e, _)| e).collect();
+        (root, drawn_entities, by_name, entities)
+    }
+
+    fn spawn_indexed_filtered(
+        &self,
+        commands: &mut Commands,
+        parent: Entity,
+        transform: Transform,
+        source: &str,
+        phase: f32,
+        clip: Option<&Clip>,
+        skip_blocks: Option<&std::collections::HashSet<u32>>,
+    ) -> (Entity, Vec<(Entity, u32)>, HashMap<String, Entity>, Vec<Entity>) {
         let entities: Vec<Entity> = self
             .nodes
             .iter()
@@ -591,6 +695,9 @@ impl Rig {
         }
         let mut drawn = Vec::with_capacity(self.shapes.len());
         for s in &self.shapes {
+            if skip_blocks.is_some_and(|skip| skip.contains(&s.block)) {
+                continue;
+            }
             let e = entities[s.node];
             let mut cmd = commands.entity(e);
             cmd.insert((Mesh3d(s.mesh.clone()), MeshMaterial3d(s.material.clone())));
@@ -601,7 +708,7 @@ impl Rig {
                 let joints = joints.iter().map(|&j| entities[j]).collect();
                 cmd.insert((SkinnedMesh { inverse_bindposes: binds.clone(), joints }, DynamicSkinnedMeshBounds));
             }
-            drawn.push(e);
+            drawn.push((e, s.block));
         }
         let mut by_name: HashMap<String, Entity> = HashMap::new();
         for (n, e) in self.nodes.iter().zip(&entities) {
@@ -613,7 +720,12 @@ impl Rig {
             let playing = Playing::new(source, idle, |n| by_name.get(n).copied()).at_phase(phase);
             commands.entity(entities[0]).insert(playing);
         }
-        let slots: Vec<MaterialSlot> = self.shapes.iter().filter(|s| s.animated).map(|s| s.slot(entities[s.node])).collect();
+        let slots: Vec<MaterialSlot> = self
+            .shapes
+            .iter()
+            .filter(|s| s.animated && !skip_blocks.is_some_and(|skip| skip.contains(&s.block)))
+            .map(|s| s.slot(entities[s.node]))
+            .collect();
         if !slots.is_empty() {
             let idle = Arc::new(clip.map(|c| c.materials.clone()).unwrap_or_default());
             commands.entity(entities[0]).insert(RigMaterials { slots, idle, dark: false, fade: 1.0 });
@@ -2756,5 +2868,58 @@ mod bc5_model_tests {
         assert_eq!(deferred.pbr_set(&aligned), Some(expected));
         assert!(deferred.pbr_set(&off_grid).is_none(), "the cached size still rejects off-grid BC4");
         assert_eq!(deferred.workers.entries_len(), 0, "snapshot hits decode nothing");
+    }
+
+    #[test]
+    fn rig_animated_shape_blocks_splits_static_siblings_from_animated_subtrees() {
+        let track = fnv_nif::anim::TransformTrack {
+            translation: fnv_nif::anim::Channel::Static(None),
+            rotation: fnv_nif::anim::Channel::Static(None),
+            euler: None,
+            scale: fnv_nif::anim::Channel::Static(None),
+            per_cycle: None,
+        };
+        let clip = Clip {
+            name: "Idle".into(),
+            start: 0.0,
+            stop: 1.0,
+            frequency: 1.0,
+            cycle_type: 0,
+            tracks: vec![("SpinFan".into(), Arc::new(track))],
+            priorities: vec![0],
+            skipped: 0,
+            accum_root: None,
+            text_keys: Vec::new(),
+            visibility: Vec::new(),
+            emitters: Vec::new(),
+            materials: Vec::new(),
+            free: Vec::new(),
+            free_visibility: Vec::new(),
+            lights: Vec::new(),
+        };
+        let rig = Rig {
+            nodes: vec![
+                RigNode { name: Some("Root".into()), parent: None, local: Transform::IDENTITY, hidden: false, billboard: None },
+                RigNode { name: Some("WallNode".into()), parent: Some(0), local: Transform::IDENTITY, hidden: false, billboard: None },
+                RigNode { name: Some("SpinFan".into()), parent: Some(0), local: Transform::IDENTITY, hidden: false, billboard: None },
+                RigNode { name: Some("FanBlade".into()), parent: Some(2), local: Transform::IDENTITY, hidden: false, billboard: None },
+                RigNode { name: Some("HiddenNode".into()), parent: Some(0), local: Transform::IDENTITY, hidden: true, billboard: None },
+            ],
+            shapes: vec![
+                RigShape { node: 1, mesh: Handle::default(), material: Handle::default(), skin: None, look: ("".into(), [0.0; 3], 1.0, 1.0), refraction: 0.0, animated: false, morph: None, block: 10 },
+                RigShape { node: 3, mesh: Handle::default(), material: Handle::default(), skin: None, look: ("".into(), [0.0; 3], 1.0, 1.0), refraction: 0.0, animated: false, morph: None, block: 20 },
+                RigShape { node: 1, mesh: Handle::default(), material: Handle::default(), skin: None, look: ("".into(), [0.0; 3], 1.0, 1.0), refraction: 0.0, animated: true, morph: None, block: 30 },
+                RigShape { node: 4, mesh: Handle::default(), material: Handle::default(), skin: None, look: ("".into(), [0.0; 3], 1.0, 1.0), refraction: 0.0, animated: false, morph: None, block: 40 },
+            ],
+            idle: Some(clip),
+            door: None,
+            groups: Vec::new(),
+            effect: None,
+        };
+        let anim = rig.animated_shape_blocks();
+        assert!(!anim.contains(&10), "static wall sibling must stay static");
+        assert!(anim.contains(&20), "descendant of animated SpinFan node must be marked animated");
+        assert!(anim.contains(&30), "material-animated shape must be marked animated");
+        assert!(anim.contains(&40), "hidden node shape must be marked animated");
     }
 }
