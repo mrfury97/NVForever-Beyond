@@ -967,6 +967,56 @@ fn spawn_refs(
                     remaining.extend(submit_orig);
                 }
             }
+            // Shadow-only GPU fallback: for any ring shape whose material fell back to CPU ECS
+            // (e.g. anti-tiling or refract), still offload its shadow caster to Phase 3 so
+            // fallback `<Engine:StaticBatch>` entities carry `NotShadowCaster`.
+            if ring_casts && gpu.static_shadows_enabled() && !remaining.is_empty() {
+                let mut shadow_submit = Vec::new();
+                let mut shadow_rem_indices = Vec::new();
+                for (ri, item) in remaining.iter().enumerate() {
+                    if !item.cast_shadow {
+                        continue;
+                    }
+                    if models
+                        .materials
+                        .get(&item.material)
+                        .is_some_and(OuterWorldGpuState::shadow_material_eligible)
+                    {
+                        shadow_submit.push(OuterSubmitItem {
+                            ref_id: 0,
+                            mesh_id: item.mesh.id(),
+                            geom: item.geom.clone(),
+                            material: item.material.clone(),
+                            transform: item.transform,
+                            cast_shadow: true,
+                        });
+                        shadow_rem_indices.push(ri);
+                    }
+                }
+                if !shadow_submit.is_empty() {
+                    if sp.outer_cell.is_none() {
+                        sp.outer_cell = gpu.alloc_cell();
+                    }
+                    if let Some(cid) = sp.outer_cell {
+                        let fb = gpu.add_shadow_only_cell_items(
+                            cid,
+                            sp.origin,
+                            &shadow_submit,
+                            &models.materials,
+                        );
+                        let mut failed = vec![false; shadow_submit.len()];
+                        for fi in fb {
+                            failed[fi] = true;
+                        }
+                        for (si, &ri) in shadow_rem_indices.iter().enumerate() {
+                            if !failed[si] {
+                                remaining[ri].cast_shadow = false;
+                                remaining[ri].gpu_shadow = true;
+                            }
+                        }
+                    }
+                }
+            }
             sp.batch_items = remaining;
             sp.batch_refs.resize(sp.batch_items.len(), 0);
         }
