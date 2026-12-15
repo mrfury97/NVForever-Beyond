@@ -395,26 +395,31 @@ fn try_collect_static_ref_inner(
         REJ_DEST_SCRIPT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
-    // 6. Model must already be prepared and strictly non-animated / non-physics-loose.
+    // 6. Model must already be prepared and non-skinned / non-physics-loose.
+    //    Multi-shape rigged or particle-bearing NIFs (e.g. a 40-shape building with 1 spinning
+    //    fan, blinking sign, or chimney smoke emitter) split per shape: animated sub-trees stay
+    //    on the ECS rig/emitter while static sub-shapes batch and GPU-shadow cleanly.
     let model = models.model_swapped(path, false, alt_textures)?;
-    if model.shapes.is_empty()
-        || model.rig.is_some()
-        || model.skinned > 0
-        || model.particles
-        || model.jointed
-        || model.loose
-    {
+    if model.shapes.is_empty() || model.skinned > 0 || model.jointed || model.loose {
         REJ_RIG_ANIM.fetch_add(1, Ordering::Relaxed);
         return None;
     }
-    // 7. Per-shape static eligibility: collect every opaque/mask `static_cpu` shape that is not
-    //    under a billboard or damage-stage node, leaving transparent glass/glow/billboard
-    //    sub-shapes on the normal ECS path so mixed modded buildings still batch & GPU-shadow.
+    let anim_blocks = model.rig.as_ref().map(|rig| rig.animated_shape_blocks());
+    // 7. Per-shape static eligibility: collect every non-animated opaque/mask `static_cpu` shape
+    //    (and local transparent decals/panes when enabled) that is not under a billboard or
+    //    damage-stage node, leaving animated/transparent/billboard/emitter parts on ECS.
     let total_shapes = model.shapes.len();
-    let has_addon = model.nodes.iter().any(|n| n.addon.is_some());
+    let has_addon = model.nodes.iter().any(|n| n.addon.is_some())
+        || model.particles
+        || model.rig.is_some();
     let mut mask = vec![false; total_shapes];
     let mut shape_indices = Vec::with_capacity(total_shapes);
+    let mut skipped_by_anim = 0usize;
     for (idx, s) in model.shapes.iter().enumerate() {
+        if anim_blocks.as_ref().is_some_and(|b| b.contains(&s.block)) {
+            skipped_by_anim += 1;
+            continue;
+        }
         let (static_cpu, is_transparent) = if let Some(cpu) = s.static_cpu.as_ref() {
             (cpu, false)
         } else if collect_transparent {
@@ -467,7 +472,11 @@ fn try_collect_static_ref_inner(
         shape_indices.push(idx);
     }
     if shape_indices.is_empty() {
-        REJ_TRANSPARENT.fetch_add(1, Ordering::Relaxed);
+        if skipped_by_anim > 0 {
+            REJ_RIG_ANIM.fetch_add(1, Ordering::Relaxed);
+        } else {
+            REJ_TRANSPARENT.fetch_add(1, Ordering::Relaxed);
+        }
         return None;
     }
     Some(CollectedStatic {
