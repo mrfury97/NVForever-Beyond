@@ -53,7 +53,7 @@ use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{
-    sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d,
+    sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_cube,
     uniform_buffer_sized,
 };
 use bevy::render::render_resource::{
@@ -66,7 +66,8 @@ use bevy::render::render_resource::{
     RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
     SpecializedRenderPipeline, SpecializedRenderPipelines, StencilFaceState, StencilState,
     TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
-    TextureView, TextureViewDescriptor, VertexAttribute, VertexFormat, VertexState, VertexStepMode,
+    TextureView, TextureViewDescriptor, TextureViewDimension, VertexAttribute, VertexFormat,
+    VertexState, VertexStepMode,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
@@ -107,6 +108,8 @@ pub const MAX_DRAWS_PER_BUCKET: u32 = 65_536;
 pub const OUTER_BUCKET_COUNT: usize = 4;
 /// Default cap for the bindless 2D texture array (clamped to device limits).
 pub const DEFAULT_MAX_BINDLESS_TEXTURES: u32 = 16_384;
+/// Fixed cap for the bindless cubemap texture array (environment maps).
+pub const MAX_BINDLESS_CUBES: u32 = 128;
 /// Headroom reserved in `max_sampled_textures_per_shader_stage` for Bevy's own view bindings.
 const VIEW_SAMPLED_TEXTURE_HEADROOM: u32 = 64;
 
@@ -115,6 +118,9 @@ pub const TEX_SLOT_WHITE: u32 = 0;
 pub const TEX_SLOT_FLAT_NORMAL: u32 = 1;
 pub const TEX_SLOT_BLACK: u32 = 2;
 pub const FIRST_DYNAMIC_TEX_SLOT: u32 = 3;
+/// Reserved bindless cubemap slot (1x1x6 black fallback, never evicted).
+pub const CUBE_SLOT_BLACK: u32 = 0;
+pub const FIRST_DYNAMIC_CUBE_SLOT: u32 = 1;
 
 // Vertex attribute presence flags (`GpuOuterVertex::flags`).
 pub const VERT_FLAG_HAS_UV: u32 = 1 << 0;
@@ -161,6 +167,11 @@ pub const MAT_FLAG_EMISSIVE_PLAIN: u32 = 1 << 13;
 pub const MAT_FLAG_FOG_ENABLED: u32 = 1 << 14;
 #[allow(dead_code)]
 pub const MAT_FLAG_ORM_RG: u32 = 1 << 15;
+pub const MAT_FLAG_DECAL: u32 = 1 << 16;
+pub const MAT_FLAG_HAS_DEPTH_TEX: u32 = 1 << 17;
+pub const MAT_FLAG_HAS_ENV_CUBE: u32 = 1 << 18;
+pub const MAT_FLAG_HAS_ENV_MASK: u32 = 1 << 19;
+pub const MAT_FLAG_UV_XFORM: u32 = 1 << 20;
 
 const OUTER_WORLD_CULL_SHADER: Handle<Shader> =
     uuid_handle!("5d2e9a41-7b83-4c16-a9e4-3f6c8d12b05a");
@@ -222,7 +233,7 @@ pub struct GpuOuterInstance {
     pub _pad2: u32,
 }
 
-/// 80-byte material entry in the persistent material SSBO (shared with Phase 3).
+/// 160-byte material entry in the persistent material SSBO (10 x vec4, shared with Phase 3).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GpuOuterMaterial {
@@ -233,10 +244,22 @@ pub struct GpuOuterMaterial {
     pub flags: u32,
     pub metal_gain: f32,
     pub emissive_exposure_weight: f32,
-    pub _pad: u32,
+    pub depth_tex_idx: u32,
     pub base_color: [f32; 4],
     pub emissive: [f32; 4],
     pub pbr_params: [f32; 4],
+    /// `Affine2` 2x2 matrix columns: `[m00, m10, m01, m11]`.
+    pub uv_xform_0: [f32; 4],
+    /// `[tx, ty, parallax_depth_scale, parallax_max_layers]`.
+    pub uv_xform_1: [f32; 4],
+    /// `NifSurface::env`: `[scale, mask_mode, fade_near, fade_far]`.
+    pub env_params: [f32; 4],
+    /// `NifSurface::env_how`: `[axes, light_mode, is_window, normal_mode]`.
+    pub env_how: [f32; 4],
+    pub env_mask_tex_idx: u32,
+    pub env_cube_idx: u32,
+    pub _pad0: u32,
+    pub _pad1: u32,
 }
 
 /// 32-byte cell fade & reach state entry in the persistent cell SSBO.
@@ -787,6 +810,9 @@ struct MatSlotEntry {
     normal_slot: Option<u32>,
     emissive_slot: Option<u32>,
     orm_slot: Option<u32>,
+    depth_slot: Option<u32>,
+    env_mask_slot: Option<u32>,
+    env_cube_slot: Option<u32>,
     normal_tex_id: Option<AssetId<Image>>,
     ref_count: u32,
 }
@@ -817,6 +843,7 @@ struct PendingOuterUploads {
     vert_uploads: Vec<(u32, Vec<GpuOuterVertex>)>,
     idx_uploads: Vec<(u32, Vec<u32>)>,
     tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
+    cube_updates: Vec<(u32, Option<AssetId<Image>>)>,
     mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
     inst_updates: Vec<(u32, GpuOuterInstance)>,
     cell_updates: Vec<(u32, GpuOuterCell)>,
@@ -855,6 +882,10 @@ pub struct OuterWorldGpuState {
     tex_free: Vec<u32>,
     tex_by_id: HashMap<AssetId<Image>, u32>,
     tex_slots: Vec<Option<TexSlotEntry>>,
+
+    cube_free: Vec<u32>,
+    cube_by_id: HashMap<AssetId<Image>, u32>,
+    cube_slots: Vec<Option<TexSlotEntry>>,
 
     mat_free: Vec<u32>,
     mat_by_id: HashMap<AssetId<NifMaterial>, u32>,
@@ -896,6 +927,7 @@ impl OuterWorldGpuState {
     ) -> Self {
         let cap = tex_capacity.max(FIRST_DYNAMIC_TEX_SLOT);
         let tex_free: Vec<u32> = (FIRST_DYNAMIC_TEX_SLOT..cap).rev().collect();
+        let cube_free: Vec<u32> = (FIRST_DYNAMIC_CUBE_SLOT..MAX_BINDLESS_CUBES).rev().collect();
         let mat_free: Vec<u32> = (0..MAX_OUTER_MATERIALS as u32).rev().collect();
         let inst_free: Vec<u32> = (0..MAX_OUTER_INSTANCES as u32).rev().collect();
         let cell_free: Vec<u32> = (0..MAX_OUTER_CELLS as u32).rev().collect();
@@ -914,6 +946,9 @@ impl OuterWorldGpuState {
             tex_free,
             tex_by_id: HashMap::new(),
             tex_slots: (0..cap as usize).map(|_| None).collect(),
+            cube_free,
+            cube_by_id: HashMap::new(),
+            cube_slots: (0..MAX_BINDLESS_CUBES as usize).map(|_| None).collect(),
             mat_free,
             mat_by_id: HashMap::new(),
             mat_slots: (0..MAX_OUTER_MATERIALS).map(|_| None).collect(),
@@ -932,9 +967,10 @@ impl OuterWorldGpuState {
 
     /// Compute the safe runtime bindless texture capacity from detected device limits.
     pub fn compute_bindless_capacity(caps: &GpuOffloadCaps) -> u32 {
-        let limit = caps
-            .max_binding_array_elements
-            .min(caps.max_sampled_textures.saturating_sub(VIEW_SAMPLED_TEXTURE_HEADROOM));
+        let limit = caps.max_binding_array_elements.min(
+            caps.max_sampled_textures
+                .saturating_sub(VIEW_SAMPLED_TEXTURE_HEADROOM + MAX_BINDLESS_CUBES),
+        );
         limit.min(DEFAULT_MAX_BINDLESS_TEXTURES).max(MIN_BINDLESS_TEXTURE_SLOTS)
     }
 
@@ -977,11 +1013,7 @@ impl OuterWorldGpuState {
     pub fn shadow_material_eligible(mat: &NifMaterial) -> bool {
         let b = &mat.base;
         let e = &mat.extension;
-        let alpha_ok = match b.alpha_mode {
-            AlphaMode::Opaque => true,
-            AlphaMode::Mask(_) => b.uv_transform == Affine2::IDENTITY,
-            _ => false,
-        };
+        let alpha_ok = matches!(b.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_));
         alpha_ok
             && !nvf_assets::nif_material::see_through(mat)
             && !e.refract
@@ -1000,22 +1032,23 @@ impl OuterWorldGpuState {
     }
 
     /// Whether a `NifMaterial` can be shaded 1:1 by `outer_world_draw.wesl`.
-    /// Shapes with special-case material features (custom cubemaps, decals with depth bias,
-    /// dissolve holes, parallax depth maps, non-identity UV transforms, skin/hair/eye/outfit
+    /// Supports opaque/alpha-mask PBR, decals, UV transforms, parallax depth maps, and
+    /// environment cubemaps (`env_cube` + optional `env_mask`). Shapes with special-case
+    /// material features (refraction, anti-tiling, dissolve holes, skin/hair/eye/outfit
     /// shaders) cleanly fall back to the ECS path.
     pub fn material_eligible(mat: &NifMaterial) -> bool {
         let b = &mat.base;
         let e = &mat.extension;
+        let env_ok = e.env.x <= 0.0 || e.env_cube.is_some();
         matches!(b.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
+            && env_ok
             && !e.refract
-            && !e.decal
             && !e.first_person
             && !e.shade_light
             && !e.pipboy_screen
             && !e.anti_tiling
             && e.terrain_repeat <= 0.0
             && e.blended_cutout.is_none()
-            && e.env.x <= 0.0
             && (e.holes.x < 0.0 || e.holes.x >= 255.0)
             && e.soft.x <= 0.0
             && e.facegen_offset.is_none()
@@ -1023,8 +1056,6 @@ impl OuterWorldGpuState {
             && !e.eye
             && !e.hair
             && e.outfit_kind <= 0.5
-            && b.depth_map.is_none()
-            && b.uv_transform == Affine2::IDENTITY
             && b.specular_tint_texture.is_none()
             && b.clearcoat <= 0.0
             && b.anisotropy_strength <= 0.0
@@ -1420,6 +1451,9 @@ impl OuterWorldGpuState {
             existing.normal_slot,
             existing.emissive_slot,
             existing.orm_slot,
+            existing.depth_slot,
+            existing.env_mask_slot,
+            existing.env_cube_slot,
         );
         // Acquire new texture refs before releasing old ones so shared textures keep their slot.
         let new_base = self.acquire_opt_tex(mat.base.base_color_texture.as_ref(), TexRole::White);
@@ -1432,26 +1466,51 @@ impl OuterWorldGpuState {
                 .or(mat.base.occlusion_texture.as_ref()),
             TexRole::White,
         );
+        let new_depth = self.acquire_opt_tex(mat.base.depth_map.as_ref(), TexRole::Black);
+        let env_mask_handle = (mat.extension.env.x > 0.0 && mat.extension.env.y > 0.5)
+            .then_some(mat.extension.env_mask.as_ref())
+            .flatten();
+        let new_env_mask = self.acquire_opt_tex(env_mask_handle, TexRole::White);
+        let env_cube_handle = (mat.extension.env.x > 0.0)
+            .then_some(mat.extension.env_cube.as_ref())
+            .flatten();
+        let new_env_cube = self.acquire_opt_cube(env_cube_handle);
 
-        let (base_slot, normal_slot, emissive_slot, orm_slot) = match (new_base, new_normal, new_emissive, new_orm) {
-            (Ok(b), Ok(n), Ok(e), Ok(o)) => {
-                if let Some(s) = old_slots.0 { self.release_tex(s); }
-                if let Some(s) = old_slots.1 { self.release_tex(s); }
-                if let Some(s) = old_slots.2 { self.release_tex(s); }
-                if let Some(s) = old_slots.3 { self.release_tex(s); }
-                (b, n, e, o)
-            }
-            (b, n, e, o) => {
-                // Roll back any newly acquired slots on exhaustion; keep old material state.
-                if let Ok(Some(s)) = b { self.release_tex(s); }
-                if let Ok(Some(s)) = n { self.release_tex(s); }
-                if let Ok(Some(s)) = e { self.release_tex(s); }
-                if let Ok(Some(s)) = o { self.release_tex(s); }
-                return;
-            }
-        };
+        let (base_slot, normal_slot, emissive_slot, orm_slot, depth_slot, env_mask_slot, env_cube_slot) =
+            match (new_base, new_normal, new_emissive, new_orm, new_depth, new_env_mask, new_env_cube) {
+                (Ok(b), Ok(n), Ok(e), Ok(o), Ok(d), Ok(em), Ok(ec)) => {
+                    if let Some(s) = old_slots.0 { self.release_tex(s); }
+                    if let Some(s) = old_slots.1 { self.release_tex(s); }
+                    if let Some(s) = old_slots.2 { self.release_tex(s); }
+                    if let Some(s) = old_slots.3 { self.release_tex(s); }
+                    if let Some(s) = old_slots.4 { self.release_tex(s); }
+                    if let Some(s) = old_slots.5 { self.release_tex(s); }
+                    if let Some(s) = old_slots.6 { self.release_cube(s); }
+                    (b, n, e, o, d, em, ec)
+                }
+                (b, n, e, o, d, em, ec) => {
+                    // Roll back any newly acquired slots on exhaustion; keep old material state.
+                    if let Ok(Some(s)) = b { self.release_tex(s); }
+                    if let Ok(Some(s)) = n { self.release_tex(s); }
+                    if let Ok(Some(s)) = e { self.release_tex(s); }
+                    if let Ok(Some(s)) = o { self.release_tex(s); }
+                    if let Ok(Some(s)) = d { self.release_tex(s); }
+                    if let Ok(Some(s)) = em { self.release_tex(s); }
+                    if let Ok(Some(s)) = ec { self.release_cube(s); }
+                    return;
+                }
+            };
 
-        let gpu = pack_gpu_material(mat, base_slot, normal_slot, emissive_slot, orm_slot);
+        let gpu = pack_gpu_material(
+            mat,
+            base_slot,
+            normal_slot,
+            emissive_slot,
+            orm_slot,
+            depth_slot,
+            env_mask_slot,
+            env_cube_slot,
+        );
         let normal_tex_id = mat.base.normal_map_texture.as_ref().map(Handle::id);
         if let Some(entry) = self.mat_slots[slot as usize].as_mut() {
             entry.gpu = gpu;
@@ -1459,6 +1518,9 @@ impl OuterWorldGpuState {
             entry.normal_slot = normal_slot;
             entry.emissive_slot = emissive_slot;
             entry.orm_slot = orm_slot;
+            entry.depth_slot = depth_slot;
+            entry.env_mask_slot = env_mask_slot;
+            entry.env_cube_slot = env_cube_slot;
             entry.normal_tex_id = normal_tex_id;
         }
         self.pending.get_mut().unwrap().mat_updates.push((slot, gpu, normal_tex_id));
@@ -1620,6 +1682,46 @@ impl OuterWorldGpuState {
         }
     }
 
+    fn acquire_opt_cube(&mut self, handle: Option<&Handle<Image>>) -> Result<Option<u32>, ()> {
+        let Some(h) = handle else {
+            return Ok(None);
+        };
+        let id = h.id();
+        if let Some(&slot) = self.cube_by_id.get(&id) {
+            if let Some(entry) = self.cube_slots[slot as usize].as_mut() {
+                entry.ref_count += 1;
+            }
+            return Ok(Some(slot));
+        }
+        let Some(slot) = self.cube_free.pop() else {
+            return Err(());
+        };
+        self.cube_by_id.insert(id, slot);
+        self.cube_slots[slot as usize] = Some(TexSlotEntry {
+            id,
+            _handle: h.clone(),
+            ref_count: 1,
+        });
+        self.pending.get_mut().unwrap().cube_updates.push((slot, Some(id)));
+        Ok(Some(slot))
+    }
+
+    fn release_cube(&mut self, slot: u32) {
+        let remove = if let Some(entry) = self.cube_slots.get_mut(slot as usize).and_then(Option::as_mut) {
+            entry.ref_count = entry.ref_count.saturating_sub(1);
+            entry.ref_count == 0
+        } else {
+            false
+        };
+        if remove {
+            if let Some(entry) = self.cube_slots[slot as usize].take() {
+                self.cube_by_id.remove(&entry.id);
+                self.cube_free.push(slot);
+                self.pending.get_mut().unwrap().cube_updates.push((slot, None));
+            }
+        }
+    }
+
     fn acquire_material(
         &mut self,
         handle: &Handle<NifMaterial>,
@@ -1674,8 +1776,59 @@ impl OuterWorldGpuState {
                 return Err(MatAcquireErr::TexFull);
             }
         };
+        let depth_slot = match self.acquire_opt_tex(mat.base.depth_map.as_ref(), TexRole::Black) {
+            Ok(s) => s,
+            Err(()) => {
+                if let Some(s) = base_slot { self.release_tex(s); }
+                if let Some(s) = normal_slot { self.release_tex(s); }
+                if let Some(s) = emissive_slot { self.release_tex(s); }
+                if let Some(s) = orm_slot { self.release_tex(s); }
+                self.mat_free.push(slot);
+                return Err(MatAcquireErr::TexFull);
+            }
+        };
+        let env_mask_handle = (mat.extension.env.x > 0.0 && mat.extension.env.y > 0.5)
+            .then_some(mat.extension.env_mask.as_ref())
+            .flatten();
+        let env_mask_slot = match self.acquire_opt_tex(env_mask_handle, TexRole::White) {
+            Ok(s) => s,
+            Err(()) => {
+                if let Some(s) = base_slot { self.release_tex(s); }
+                if let Some(s) = normal_slot { self.release_tex(s); }
+                if let Some(s) = emissive_slot { self.release_tex(s); }
+                if let Some(s) = orm_slot { self.release_tex(s); }
+                if let Some(s) = depth_slot { self.release_tex(s); }
+                self.mat_free.push(slot);
+                return Err(MatAcquireErr::TexFull);
+            }
+        };
+        let env_cube_handle = (mat.extension.env.x > 0.0)
+            .then_some(mat.extension.env_cube.as_ref())
+            .flatten();
+        let env_cube_slot = match self.acquire_opt_cube(env_cube_handle) {
+            Ok(s) => s,
+            Err(()) => {
+                if let Some(s) = base_slot { self.release_tex(s); }
+                if let Some(s) = normal_slot { self.release_tex(s); }
+                if let Some(s) = emissive_slot { self.release_tex(s); }
+                if let Some(s) = orm_slot { self.release_tex(s); }
+                if let Some(s) = depth_slot { self.release_tex(s); }
+                if let Some(s) = env_mask_slot { self.release_tex(s); }
+                self.mat_free.push(slot);
+                return Err(MatAcquireErr::TexFull);
+            }
+        };
 
-        let gpu = pack_gpu_material(mat, base_slot, normal_slot, emissive_slot, orm_slot);
+        let gpu = pack_gpu_material(
+            mat,
+            base_slot,
+            normal_slot,
+            emissive_slot,
+            orm_slot,
+            depth_slot,
+            env_mask_slot,
+            env_cube_slot,
+        );
         let normal_tex_id = mat.base.normal_map_texture.as_ref().map(Handle::id);
         let alpha = (gpu.flags & MAT_FLAG_ALPHA_MASK) != 0;
         let dbl = (gpu.flags & MAT_FLAG_DOUBLE_SIDED) != 0;
@@ -1688,6 +1841,9 @@ impl OuterWorldGpuState {
             normal_slot,
             emissive_slot,
             orm_slot,
+            depth_slot,
+            env_mask_slot,
+            env_cube_slot,
             normal_tex_id,
             ref_count: 1,
         });
@@ -1709,6 +1865,9 @@ impl OuterWorldGpuState {
                 if let Some(s) = entry.normal_slot { self.release_tex(s); }
                 if let Some(s) = entry.emissive_slot { self.release_tex(s); }
                 if let Some(s) = entry.orm_slot { self.release_tex(s); }
+                if let Some(s) = entry.depth_slot { self.release_tex(s); }
+                if let Some(s) = entry.env_mask_slot { self.release_tex(s); }
+                if let Some(s) = entry.env_cube_slot { self.release_cube(s); }
                 self.mat_free.push(slot);
             }
         }
@@ -1721,6 +1880,9 @@ fn pack_gpu_material(
     normal_slot: Option<u32>,
     emissive_slot: Option<u32>,
     orm_slot: Option<u32>,
+    depth_slot: Option<u32>,
+    env_mask_slot: Option<u32>,
+    env_cube_slot: Option<u32>,
 ) -> GpuOuterMaterial {
     let b = &mat.base;
     let e = &mat.extension;
@@ -1773,9 +1935,26 @@ fn pack_gpu_material(
     if b.fog_enabled {
         flags |= MAT_FLAG_FOG_ENABLED;
     }
+    if e.decal {
+        flags |= MAT_FLAG_DECAL;
+    }
+    if depth_slot.is_some() && b.parallax_depth_scale > 0.0 {
+        flags |= MAT_FLAG_HAS_DEPTH_TEX;
+    }
+    if env_cube_slot.is_some() && e.env.x > 0.0 {
+        flags |= MAT_FLAG_HAS_ENV_CUBE;
+        if env_mask_slot.is_some() {
+            flags |= MAT_FLAG_HAS_ENV_MASK;
+        }
+    }
+    if b.uv_transform != Affine2::IDENTITY {
+        flags |= MAT_FLAG_UV_XFORM;
+    }
 
     let bc = b.base_color.to_linear();
     let em = b.emissive;
+    let m = b.uv_transform.matrix2;
+    let t = b.uv_transform.translation;
     GpuOuterMaterial {
         base_tex_idx: base_slot.unwrap_or(TEX_SLOT_WHITE),
         normal_tex_idx: normal_slot.unwrap_or(TEX_SLOT_FLAT_NORMAL),
@@ -1784,7 +1963,7 @@ fn pack_gpu_material(
         flags,
         metal_gain: e.metal_gain,
         emissive_exposure_weight: b.emissive_exposure_weight,
-        _pad: 0,
+        depth_tex_idx: depth_slot.unwrap_or(TEX_SLOT_BLACK),
         base_color: [bc.red, bc.green, bc.blue, bc.alpha],
         emissive: [em.red, em.green, em.blue, em.alpha],
         pbr_params: [
@@ -1793,6 +1972,19 @@ fn pack_gpu_material(
             b.reflectance,
             alpha_cutoff,
         ],
+        uv_xform_0: [m.x_axis.x, m.x_axis.y, m.y_axis.x, m.y_axis.y],
+        uv_xform_1: [
+            t.x,
+            t.y,
+            b.parallax_depth_scale,
+            b.max_parallax_layer_count.clamp(4.0, 32.0),
+        ],
+        env_params: e.env.to_array(),
+        env_how: e.env_how.to_array(),
+        env_mask_tex_idx: env_mask_slot.unwrap_or(TEX_SLOT_WHITE),
+        env_cube_idx: env_cube_slot.unwrap_or(CUBE_SLOT_BLACK),
+        _pad0: 0,
+        _pad1: 0,
     }
 }
 
@@ -1868,6 +2060,7 @@ struct ExtractedOuterWorldGpu {
     vert_uploads: Vec<(u32, Vec<GpuOuterVertex>)>,
     idx_uploads: Vec<(u32, Vec<u32>)>,
     tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
+    cube_updates: Vec<(u32, Option<AssetId<Image>>)>,
     mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
     inst_updates: Vec<(u32, GpuOuterInstance)>,
     cell_updates: Vec<(u32, GpuOuterCell)>,
@@ -1909,6 +2102,7 @@ pub struct OuterWorldGpuBuffers {
     fallback_white_view: TextureView,
     fallback_normal_view: TextureView,
     fallback_black_view: TextureView,
+    fallback_black_cube_view: TextureView,
     texture_sampler: Sampler,
     bindless_capacity: u32,
 
@@ -1916,6 +2110,10 @@ pub struct OuterWorldGpuBuffers {
     slot_images: Vec<Option<(AssetId<Image>, TexRole)>>,
     /// Slots whose `GpuImage` was not ready yet in `RenderAssets<GpuImage>`.
     pending_tex_slots: Vec<u32>,
+    /// Slot table mapping bindless cubemap slot -> `ImageId`.
+    slot_cubes: Vec<Option<AssetId<Image>>>,
+    /// Cubemap slots whose `GpuImage` was not ready yet in `RenderAssets<GpuImage>`.
+    pending_cube_slots: Vec<u32>,
     /// Materials waiting for their normal map's `GpuImage` to check `TWO_COMPONENT_NORMAL_MAP`.
     pending_normal_mats: Vec<(u32, GpuOuterMaterial, AssetId<Image>)>,
 
@@ -2626,6 +2824,41 @@ pub(crate) fn init_outer_world_gpu(
         TextureFormat::Rgba8UnormSrgb,
         [0, 0, 0, 255],
     );
+    let fallback_black_cube_view = {
+        let tex = device.create_texture(&TextureDescriptor {
+            label: Some("nvf_outer_world_fallback_black_cube"),
+            size: Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 6,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let zeros = [0u8; 6 * 4];
+        queue.write_texture(
+            tex.as_image_copy(),
+            &zeros,
+            bevy::render::render_resource::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 6,
+            },
+        );
+        tex.create_view(&TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::Cube),
+            ..default()
+        })
+    };
 
     let texture_sampler = device.create_sampler(&SamplerDescriptor {
         label: Some("nvf_outer_world_sampler"),
@@ -2696,6 +2929,8 @@ pub(crate) fn init_outer_world_gpu(
                 sampler(SamplerBindingType::Filtering),
                 texture_2d(TextureSampleType::Float { filterable: true })
                     .count(NonZeroU32::new(bindless_capacity).expect("bindless capacity > 0")),
+                texture_cube(TextureSampleType::Float { filterable: true })
+                    .count(NonZeroU32::new(MAX_BINDLESS_CUBES).expect("cube capacity > 0")),
             ),
         ),
     );
@@ -2742,10 +2977,13 @@ pub(crate) fn init_outer_world_gpu(
         fallback_white_view,
         fallback_normal_view,
         fallback_black_view,
+        fallback_black_cube_view,
         texture_sampler,
         bindless_capacity,
         slot_images: vec![None; bindless_capacity as usize],
         pending_tex_slots: Vec::new(),
+        slot_cubes: vec![None; MAX_BINDLESS_CUBES as usize],
+        pending_cube_slots: Vec::new(),
         pending_normal_mats: Vec::new(),
         draw_bind_group_layout,
         draw_bind_group: None,
@@ -2807,6 +3045,7 @@ fn extract_outer_world_gpu(
         extracted.vert_uploads.append(&mut pending.vert_uploads);
         extracted.idx_uploads.append(&mut pending.idx_uploads);
         extracted.tex_updates.append(&mut pending.tex_updates);
+        extracted.cube_updates.append(&mut pending.cube_updates);
         extracted.mat_updates.append(&mut pending.mat_updates);
         extracted.inst_updates.append(&mut pending.inst_updates);
         extracted.cell_updates.append(&mut pending.cell_updates);
@@ -2989,7 +3228,35 @@ fn prepare_outer_world_gpu(
         bufs.pending_tex_slots = still;
     }
 
-    // 5. Rebuild `@group(2)` bindless bind group only when a texture slot changed or streamed in.
+    // 4b. Update bindless cubemap slot table & check previously-pending cubemap streams.
+    for (slot, entry) in extracted.cube_updates.drain(..) {
+        let idx = slot as usize;
+        if idx < bufs.slot_cubes.len() {
+            bufs.slot_cubes[idx] = entry;
+            bufs.draw_bg_dirty = true;
+            if let Some(img_id) = entry {
+                if gpu_images.get(img_id).is_none() && !bufs.pending_cube_slots.contains(&slot) {
+                    bufs.pending_cube_slots.push(slot);
+                }
+            }
+        }
+    }
+    if !bufs.pending_cube_slots.is_empty() {
+        let pending = std::mem::take(&mut bufs.pending_cube_slots);
+        let mut still = Vec::new();
+        for slot in pending {
+            if let Some(img_id) = bufs.slot_cubes.get(slot as usize).copied().flatten() {
+                if gpu_images.get(img_id).is_some() {
+                    bufs.draw_bg_dirty = true;
+                } else {
+                    still.push(slot);
+                }
+            }
+        }
+        bufs.pending_cube_slots = still;
+    }
+
+    // 5. Rebuild `@group(2)` bindless bind group only when a texture/cube slot changed or streamed in.
     if bufs.draw_bg_dirty || bufs.draw_bind_group.is_none() {
         let cap = bufs.bindless_capacity as usize;
         let mut views: Vec<&wgpu::TextureView> = Vec::with_capacity(cap);
@@ -3011,6 +3278,23 @@ fn prepare_outer_world_gpu(
                 },
             };
             views.push(view);
+        }
+        let cube_cap = MAX_BINDLESS_CUBES as usize;
+        let mut cube_views: Vec<&wgpu::TextureView> = Vec::with_capacity(cube_cap);
+        for slot in 0..cube_cap {
+            let view: &wgpu::TextureView = match slot as u32 {
+                CUBE_SLOT_BLACK => &bufs.fallback_black_cube_view,
+                _ => match bufs.slot_cubes[slot] {
+                    Some(img_id) => match gpu_images.get(img_id) {
+                        Some(gpu_img) if gpu_img.texture_descriptor.size.depth_or_array_layers == 6 => {
+                            &gpu_img.texture_view
+                        }
+                        _ => &bufs.fallback_black_cube_view,
+                    },
+                    None => &bufs.fallback_black_cube_view,
+                },
+            };
+            cube_views.push(view);
         }
         let layout = pipeline_cache.get_bind_group_layout(&bufs.draw_bind_group_layout);
         let bg = device.create_bind_group(
@@ -3036,6 +3320,10 @@ fn prepare_outer_world_gpu(
                 BindGroupEntry {
                     binding: 4,
                     resource: BindingResource::TextureViewArray(&views),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::TextureViewArray(&cube_views),
                 },
             ],
         );
@@ -3447,7 +3735,7 @@ mod tests {
         assert_eq!(align_of::<GpuOuterVertex>(), 4);
         assert_eq!(size_of::<GpuOuterInstance>(), 112);
         assert_eq!(size_of::<GpuOuterInstance>() % 16, 0);
-        assert_eq!(size_of::<GpuOuterMaterial>(), 80);
+        assert_eq!(size_of::<GpuOuterMaterial>(), 160);
         assert_eq!(size_of::<GpuOuterMaterial>() % 16, 0);
         assert_eq!(size_of::<GpuOuterCell>(), 32);
         assert_eq!(size_of::<GpuOuterCell>() % 16, 0);
@@ -3753,5 +4041,66 @@ mod tests {
         assert_eq!(st.fallbacks.mat_env, 1);
         assert_eq!(st.fallbacks.arena_vert_full, 0);
         assert_eq!(st.fallbacks.arena_idx_full, 0);
+    }
+
+    #[test]
+    fn decal_env_parallax_and_uv_xform_materials_are_eligible_and_recycle() {
+        let mut state = OuterWorldGpuState::with_capacity(true, 64);
+        let mut meshes = Assets::<Mesh>::default();
+        let mut images = Assets::<Image>::default();
+        let mut materials = Assets::<NifMaterial>::default();
+
+        let depth_img = images.add(Image::default());
+        let mask_img = images.add(Image::default());
+        let cube_img = images.add(Image::default());
+
+        let mut decal_mat = nvf_assets::nif_material::nif_material(StandardMaterial {
+            uv_transform: Affine2::from_scale(Vec2::splat(2.0)),
+            ..default()
+        });
+        decal_mat.extension.decal = true;
+        assert!(OuterWorldGpuState::material_eligible(&decal_mat));
+
+        let mut env_parallax_mat = nvf_assets::nif_material::nif_material(StandardMaterial {
+            depth_map: Some(depth_img),
+            parallax_depth_scale: 0.05,
+            ..default()
+        });
+        env_parallax_mat.extension.env = Vec4::new(0.8, 1.0, 0.0, 0.0);
+        env_parallax_mat.extension.env_how = Vec4::new(0.0, 2.0, 0.0, 1.0);
+        env_parallax_mat.extension.env_mask = Some(mask_img);
+        env_parallax_mat.extension.env_cube = Some(cube_img);
+        assert!(OuterWorldGpuState::material_eligible(&env_parallax_mat));
+
+        let m1 = materials.add(decal_mat);
+        let m2 = materials.add(env_parallax_mat);
+        let cid = state.alloc_cell().unwrap();
+        let items = vec![
+            OuterSubmitItem {
+                ref_id: 1,
+                mesh_id: meshes.add(Mesh::from(Cuboid::default())).id(),
+                geom: make_quad_geom(1.0),
+                material: m1,
+                transform: Affine3A::IDENTITY,
+                cast_shadow: false,
+            },
+            OuterSubmitItem {
+                ref_id: 2,
+                mesh_id: meshes.add(Mesh::from(Cuboid::default())).id(),
+                geom: make_quad_geom(2.0),
+                material: m2,
+                transform: Affine3A::IDENTITY,
+                cast_shadow: true,
+            },
+        ];
+        let fb = state.add_cell_items(cid, Vec3::ZERO, &items, &materials);
+        assert!(fb.is_empty(), "decal + env_cube + depth_map + uv_transform must all enter GPU arena");
+        assert_eq!(state.cube_by_id.len(), 1);
+        assert_eq!(state.tex_by_id.len(), 2);
+
+        state.free_cell(cid);
+        assert_eq!(state.cube_by_id.len(), 0, "cube slot leaked");
+        assert_eq!(state.tex_by_id.len(), 0, "2D texture slot leaked");
+        assert_eq!(state.cube_free.len(), (MAX_BINDLESS_CUBES - FIRST_DYNAMIC_CUBE_SLOT) as usize);
     }
 }

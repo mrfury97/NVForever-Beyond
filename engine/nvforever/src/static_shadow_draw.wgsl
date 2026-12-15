@@ -47,11 +47,19 @@ struct GpuOuterMaterial {
     flags: u32,
     metal_gain: f32,
     emissive_exposure_weight: f32,
-    _pad: u32,
+    depth_tex_idx: u32,
     base_color: vec4<f32>,
     emissive: vec4<f32>,
     // x: perceptual_roughness, y: metallic, z: reflectance, w: alpha_cutoff
     pbr_params: vec4<f32>,
+    uv_xform_0: vec4<f32>,
+    uv_xform_1: vec4<f32>,
+    env_params: vec4<f32>,
+    env_how: vec4<f32>,
+    env_mask_tex_idx: u32,
+    env_cube_idx: u32,
+    _pad0: u32,
+    _pad1: u32,
 }
 
 const VERT_FLAG_HAS_UV: u32 = 1u << 0u;
@@ -59,6 +67,7 @@ const VERT_FLAG_HAS_COLOR: u32 = 1u << 2u;
 
 const MAT_FLAG_HAS_BASE_TEX: u32 = 1u << 0u;
 const MAT_FLAG_ALPHA_MASK: u32 = 1u << 8u;
+const MAT_FLAG_UV_XFORM: u32 = 1u << 20u;
 
 @group(0) @binding(0) var<uniform> view_u: ShadowDrawUniforms;
 @group(0) @binding(1) var<storage, read> compacted_instance_ids: array<u32>;
@@ -150,7 +159,15 @@ fn vs_shadow_alpha(
     }
     var out: AlphaShadowOut;
     out.clip_position = clip;
-    out.uv = unpack2x16float(v.uv_f16x2);
+    var uv = unpack2x16float(v.uv_f16x2);
+    let mat = outer_materials[inst.material_id];
+    if (mat.flags & MAT_FLAG_UV_XFORM) != 0u {
+        uv = vec2<f32>(
+            mat.uv_xform_0.x * uv.x + mat.uv_xform_0.z * uv.y + mat.uv_xform_1.x,
+            mat.uv_xform_0.y * uv.x + mat.uv_xform_0.w * uv.y + mat.uv_xform_1.y,
+        );
+    }
+    out.uv = uv;
     out.color_alpha = unpack4x8unorm(v.color_rgba8).a;
     out.material_id = inst.material_id;
     out.v_flags = v.v_flags;
