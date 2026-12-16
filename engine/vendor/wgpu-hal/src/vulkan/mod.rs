@@ -34,8 +34,10 @@ mod instance;
 mod sampler;
 mod semaphore_list;
 mod swapchain;
+mod vram_pools;
 
 pub use adapter::PhysicalDeviceFeatures;
+pub use vram_pools::{TransientAliasStats, VramPoolKind, VramPoolSnapshot, VramPoolsReport};
 
 use alloc::{boxed::Box, ffi::CString, sync::Arc, vec::Vec};
 use core::{borrow::Borrow, ffi::CStr, fmt, marker::PhantomData, mem, num::NonZeroU32};
@@ -580,6 +582,11 @@ struct DeviceShared {
     family_index: u32,
     queue_index: u32,
     raw_queue: vk::Queue,
+    /// Optional dedicated Vulkan transfer queue family & handle (Phase 4 DMA upload readiness).
+    #[allow(dead_code)]
+    transfer_queue_family: Option<u32>,
+    #[allow(dead_code)]
+    raw_transfer_queue: Option<vk::Queue>,
     instance: Arc<InstanceShared>,
     physical_device: vk::PhysicalDevice,
     enabled_extensions: Vec<&'static CStr>,
@@ -629,7 +636,8 @@ impl Drop for DeviceShared {
     reason = "needs work to not be disastrously verbose"
 )]
 pub struct Device {
-    mem_allocator: Mutex<gpu_allocator::vulkan::Allocator>,
+    mem_allocator: vram_pools::VramPoolAllocator,
+    transient_heap: vram_pools::TransientAliasHeap,
     desc_allocator: Mutex<descriptor::DescriptorAllocator>,
     valid_ash_memory_types: u32,
     naga_options: naga::back::spv::Options<'static>,
@@ -758,7 +766,10 @@ impl Drop for Queue {
 }
 #[derive(Debug)]
 enum BufferMemoryBacking {
-    Managed(gpu_allocator::vulkan::Allocation),
+    Managed {
+        allocation: gpu_allocator::vulkan::Allocation,
+        pool: VramPoolKind,
+    },
     VulkanMemory {
         memory: vk::DeviceMemory,
         offset: u64,
@@ -768,19 +779,19 @@ enum BufferMemoryBacking {
 impl BufferMemoryBacking {
     fn memory(&self) -> vk::DeviceMemory {
         match self {
-            Self::Managed(m) => unsafe { m.memory() },
+            Self::Managed { allocation, .. } => unsafe { allocation.memory() },
             Self::VulkanMemory { memory, .. } => *memory,
         }
     }
     fn offset(&self) -> u64 {
         match self {
-            Self::Managed(m) => m.offset(),
+            Self::Managed { allocation, .. } => allocation.offset(),
             Self::VulkanMemory { offset, .. } => *offset,
         }
     }
     fn size(&self) -> u64 {
         match self {
-            Self::Managed(m) => m.size(),
+            Self::Managed { allocation, .. } => allocation.size(),
             Self::VulkanMemory { size, .. } => *size,
         }
     }
@@ -890,6 +901,8 @@ pub enum TextureMemory {
 pub struct Texture {
     raw: vk::Image,
     memory: TextureMemory,
+    pool: VramPoolKind,
+    is_aliased: bool,
     format: wgt::TextureFormat,
     copy_size: crate::CopyExtent,
     identity: ResourceIdentity<vk::Image>,

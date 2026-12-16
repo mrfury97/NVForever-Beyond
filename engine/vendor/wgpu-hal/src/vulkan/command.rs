@@ -238,8 +238,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
     {
         let mut src_stages = vk::PipelineStageFlags::empty();
         let mut dst_stages = vk::PipelineStageFlags::empty();
+        let mut any_aliased_write = false;
         let vk_barriers = &mut self.temp.image_barriers;
         vk_barriers.clear();
+
+        const WRITE_USES: wgt::TextureUses = wgt::TextureUses::COLOR_TARGET
+            .union(wgt::TextureUses::DEPTH_STENCIL_WRITE)
+            .union(wgt::TextureUses::STORAGE_READ_WRITE)
+            .union(wgt::TextureUses::STORAGE_WRITE_ONLY)
+            .union(wgt::TextureUses::COPY_DST);
 
         for bar in barriers {
             let range = conv::map_subresource_range_combined_aspect(
@@ -248,11 +255,18 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 &self.device.private_caps,
             );
             let (src_stage, src_access) = conv::map_texture_usage_to_barrier(bar.usage.from);
-            let src_layout = conv::derive_image_layout(bar.usage.from, bar.texture.format);
+            let mut src_layout = conv::derive_image_layout(bar.usage.from, bar.texture.format);
             src_stages |= src_stage;
             let (dst_stage, dst_access) = conv::map_texture_usage_to_barrier(bar.usage.to);
             let dst_layout = conv::derive_image_layout(bar.usage.to, bar.texture.format);
             dst_stages |= dst_stage;
+
+            if bar.texture.is_aliased && bar.usage.to.intersects(WRITE_USES) {
+                any_aliased_write = true;
+                // Vulkan memory aliasing requires discarding old layout contents when an aliased
+                // tenant begins writing to the shared physical memory range.
+                src_layout = vk::ImageLayout::UNDEFINED;
+            }
 
             vk_barriers.push(
                 vk::ImageMemoryBarrier::default()
@@ -266,13 +280,23 @@ impl crate::CommandEncoder for super::CommandEncoder {
         }
 
         if !vk_barriers.is_empty() {
+            let alias_mem_barrier = [vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::MEMORY_WRITE | vk::AccessFlags::MEMORY_READ)
+                .dst_access_mask(vk::AccessFlags::MEMORY_WRITE | vk::AccessFlags::MEMORY_READ)];
+            let mem_barriers: &[vk::MemoryBarrier] = if any_aliased_write {
+                src_stages |= vk::PipelineStageFlags::ALL_COMMANDS;
+                dst_stages |= vk::PipelineStageFlags::ALL_COMMANDS;
+                &alias_mem_barrier
+            } else {
+                &[]
+            };
             unsafe {
                 self.device.raw.cmd_pipeline_barrier(
                     self.active,
                     src_stages,
                     dst_stages,
                     vk::DependencyFlags::empty(),
-                    &[],
+                    mem_barriers,
                     &[],
                     vk_barriers,
                 )

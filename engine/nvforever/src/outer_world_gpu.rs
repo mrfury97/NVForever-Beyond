@@ -32,7 +32,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::ops::Range;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bevy::asset::{load_internal_asset, uuid_handle, AssetEvent, AssetId};
@@ -66,8 +66,8 @@ use bevy::render::render_resource::{
     RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
     SpecializedRenderPipeline, SpecializedRenderPipelines, StencilFaceState, StencilState,
     TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
-    TextureView, TextureViewDescriptor, TextureViewDimension, VertexAttribute, VertexFormat,
-    VertexState, VertexStepMode,
+    TextureView, TextureViewDescriptor, TextureViewDimension, TextureViewId, VertexAttribute,
+    VertexFormat, VertexState, VertexStepMode,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
@@ -2224,6 +2224,44 @@ struct ExtractedOuterWorldGpu {
 /// Public read-only getters expose the mega-buffer, instance/material/cell SSBOs, and
 /// bindless texture bind group so Phase 3 (GPU-culled static shadow passes) can reuse
 /// them directly without duplicating any geometry or texture data.
+/// Phase 4: Shared GPU Mip-Feedback snapshot transferred asynchronously from the render world
+/// (every `MIP_FEEDBACK_CADENCE` primary frames) to main-world `texture_streaming.rs`.
+#[derive(Default)]
+pub struct OuterMipFeedbackData {
+    /// Latest GPU-measured max required texture side (in texels) per visible `AssetId<Image>`.
+    pub demands: HashMap<AssetId<Image>, f32>,
+    pub generation: u64,
+    pub last_nonzero_slots: usize,
+    pub readbacks_completed: u64,
+}
+
+#[derive(Resource, Clone, Default)]
+pub struct OuterMipFeedbackBridge(pub Arc<Mutex<OuterMipFeedbackData>>);
+
+const MIP_FEEDBACK_CADENCE: u64 = 8;
+
+enum ReadbackSlotState {
+    Idle,
+    CopiedPendingMap,
+    Mapping(Arc<AtomicU8>),
+}
+
+struct MipFeedbackReadbackState {
+    slots: [ReadbackSlotState; 2],
+    next_write: usize,
+    last_copy_tick: u64,
+}
+
+impl Default for MipFeedbackReadbackState {
+    fn default() -> Self {
+        Self {
+            slots: [ReadbackSlotState::Idle, ReadbackSlotState::Idle],
+            next_write: 0,
+            last_copy_tick: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 struct OuterCullFrameState {
     prev_primary_cam: Option<(Mat4, Vec3, Vec3, u64)>,
@@ -2260,14 +2298,28 @@ pub struct OuterWorldGpuBuffers {
 
     /// Slot table mapping bindless slot -> `(ImageId, TexRole)`.
     slot_images: Vec<Option<(AssetId<Image>, TexRole)>>,
+    /// Live `TextureViewId` currently bound in `draw_bind_group` per 2D slot, so texture
+    /// streaming promotions/demotions swap bindless descriptors in-place and immediately drop
+    /// old `VkImage` views.
+    slot_view_ids: Vec<Option<TextureViewId>>,
     /// Slots whose `GpuImage` was not ready yet in `RenderAssets<GpuImage>`.
     pending_tex_slots: Vec<u32>,
     /// Slot table mapping bindless cubemap slot -> `ImageId`.
     slot_cubes: Vec<Option<AssetId<Image>>>,
+    /// Live `TextureViewId` currently bound in `draw_bind_group` per cubemap slot.
+    slot_cube_view_ids: Vec<Option<TextureViewId>>,
     /// Cubemap slots whose `GpuImage` was not ready yet in `RenderAssets<GpuImage>`.
     pending_cube_slots: Vec<u32>,
     /// Materials waiting for their normal map's `GpuImage` to check `TWO_COMPONENT_NORMAL_MAP`.
     pending_normal_mats: Vec<(u32, GpuOuterMaterial, AssetId<Image>)>,
+
+    /// Phase 4 GPU Mip-Feedback atomic SSBO (`bindless_capacity * 4` bytes) + double-buffered
+    /// non-blocking `MAP_READ` readback buffers.
+    mip_feedback_enabled: bool,
+    mip_feedback_bytes: u64,
+    mip_feedback_gpu: Buffer,
+    mip_feedback_readback: [Buffer; 2],
+    mip_feedback_state: Mutex<MipFeedbackReadbackState>,
 
     draw_bind_group_layout: BindGroupLayoutDescriptor,
     draw_bind_group: Option<BindGroup>,
@@ -3034,7 +3086,37 @@ pub(crate) fn init_outer_world_gpu(
         ..default()
     });
 
-    // Compute cull bind group layouts.
+    // Phase 4 GPU Mip-Feedback atomic SSBO + double-buffered non-blocking MAP_READ buffers.
+    // Written inside `outer_world_cull.wgsl` (compute stage) so fragment shaders remain purely
+    // read-only and keep 100% hardware Early-Z rejection.
+    let mip_feedback_enabled = std::env::var("NVF_GPU_MIP_FEEDBACK")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        != Some("0");
+    let mip_feedback_bytes = (bindless_capacity as u64).max(16) * 4;
+    let mip_feedback_gpu = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_mip_feedback_gpu"),
+        size: mip_feedback_bytes,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mip_feedback_readback = [
+        device.create_buffer(&BufferDescriptor {
+            label: Some("nvf_outer_world_mip_feedback_rb0"),
+            size: mip_feedback_bytes,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
+        device.create_buffer(&BufferDescriptor {
+            label: Some("nvf_outer_world_mip_feedback_rb1"),
+            size: mip_feedback_bytes,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
+    ];
+
+    // Compute cull bind group layouts (with read-only material table + writable mip-feedback SSBO).
     let cull_layout_ro = BindGroupLayoutDescriptor::new(
         "nvf_outer_world_cull_ro",
         &BindGroupLayoutEntries::sequential(
@@ -3047,6 +3129,7 @@ pub(crate) fn init_outer_world_gpu(
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
                 texture_2d(TextureSampleType::Float { filterable: false }),
+                storage_buffer_read_only_sized(false, None),
             ),
         ),
     );
@@ -3055,6 +3138,7 @@ pub(crate) fn init_outer_world_gpu(
         &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
+                storage_buffer_sized(false, None),
                 storage_buffer_sized(false, None),
                 storage_buffer_sized(false, None),
                 storage_buffer_sized(false, None),
@@ -3069,6 +3153,7 @@ pub(crate) fn init_outer_world_gpu(
             bucket_counts_buffer.as_entire_binding(),
             indirect_args_buffer.as_entire_binding(),
             compacted_draws_buffer.as_entire_binding(),
+            mip_feedback_gpu.as_entire_binding(),
         )),
     );
     let cull_pipe = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
@@ -3079,7 +3164,7 @@ pub(crate) fn init_outer_world_gpu(
         ..default()
     });
 
-    // Draw `@group(2)` layout shared by prepass, main pass, and Phase 3 static shadows.
+    // Draw `@group(2)` layout shared by prepass, main pass, and Phase 3 static shadows (100% read-only).
     let draw_bind_group_layout = BindGroupLayoutDescriptor::new(
         "nvf_outer_world_draw_group2",
         &BindGroupLayoutEntries::sequential(
@@ -3101,7 +3186,7 @@ pub(crate) fn init_outer_world_gpu(
         .features()
         .contains(bevy::render::settings::WgpuFeatures::PARTIALLY_BOUND_BINDING_ARRAY);
     info!(
-        "outer_world_gpu: initialized (mega_verts={}M, mega_indices={}M, instances={}, materials={}, cells={}, bindless_tex={}, partial_bindless={})",
+        "outer_world_gpu: initialized (mega_verts={}M, mega_indices={}M, instances={}, materials={}, cells={}, bindless_tex={}, partial_bindless={}, mip_feedback={})",
         MAX_MEGA_VERTS / 1_000_000,
         MAX_MEGA_INDICES / 1_000_000,
         MAX_OUTER_INSTANCES,
@@ -3109,6 +3194,7 @@ pub(crate) fn init_outer_world_gpu(
         MAX_OUTER_CELLS,
         bindless_capacity,
         partial_bindless,
+        mip_feedback_enabled,
     );
 
     commands.insert_resource(OuterWorldCullPipeline {
@@ -3148,10 +3234,17 @@ pub(crate) fn init_outer_world_gpu(
         bindless_capacity,
         partial_bindless,
         slot_images: vec![None; bindless_capacity as usize],
+        slot_view_ids: vec![None; bindless_capacity as usize],
         pending_tex_slots: Vec::new(),
         slot_cubes: vec![None; MAX_BINDLESS_CUBES as usize],
+        slot_cube_view_ids: vec![None; MAX_BINDLESS_CUBES as usize],
         pending_cube_slots: Vec::new(),
         pending_normal_mats: Vec::new(),
+        mip_feedback_enabled,
+        mip_feedback_bytes,
+        mip_feedback_gpu,
+        mip_feedback_readback,
+        mip_feedback_state: Mutex::new(MipFeedbackReadbackState::default()),
         draw_bind_group_layout,
         draw_bind_group: None,
         draw_bg_dirty: true,
@@ -3246,6 +3339,7 @@ fn extract_outer_world_gpu(
 fn prepare_outer_world_gpu(
     mut extracted: ResMut<ExtractedOuterWorldGpu>,
     bufs: Option<ResMut<OuterWorldGpuBuffers>>,
+    feedback_bridge: Option<Res<OuterMipFeedbackBridge>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     pipeline_cache: Res<PipelineCache>,
@@ -3257,6 +3351,68 @@ fn prepare_outer_world_gpu(
     // Reset per-frame view cull deduplication so every active view re-culls once per frame
     // inside whichever fused hook runs first (`NvfPrepassHook` or `NvfMainOpaqueHook`).
     bufs.cull_state.lock().unwrap().last_culled_view = None;
+
+    // Phase 4: Non-blocking async GPU Mip-Feedback readback pump.
+    // Advances `CopiedPendingMap -> Mapping -> Idle` and publishes exact per-texture texel
+    // demands to main-world `texture_streaming.rs` without ever blocking the render thread.
+    if bufs.mip_feedback_enabled {
+        let mut fb = bufs.mip_feedback_state.lock().unwrap();
+        for idx in 0..2 {
+            match &fb.slots[idx] {
+                ReadbackSlotState::Idle => {}
+                ReadbackSlotState::CopiedPendingMap => {
+                    let flag = Arc::new(AtomicU8::new(0));
+                    let cb_flag = Arc::clone(&flag);
+                    bufs.mip_feedback_readback[idx]
+                        .slice(..)
+                        .map_async(bevy::render::render_resource::MapMode::Read, move |res| {
+                            cb_flag.store(if res.is_ok() { 1 } else { 2 }, Ordering::Release);
+                        });
+                    fb.slots[idx] = ReadbackSlotState::Mapping(flag);
+                }
+                ReadbackSlotState::Mapping(flag) => {
+                    let st = flag.load(Ordering::Acquire);
+                    if st == 1 {
+                        if let Ok(range) = bufs.mip_feedback_readback[idx].slice(..).get_mapped_range() {
+                            let mut demands: HashMap<AssetId<Image>, f32> = HashMap::new();
+                            let n = (range.len() / 4).min(bufs.slot_images.len());
+                            for slot in (FIRST_DYNAMIC_TEX_SLOT as usize)..n {
+                                let off = slot * 4;
+                                let side = u32::from_ne_bytes([
+                                    range[off],
+                                    range[off + 1],
+                                    range[off + 2],
+                                    range[off + 3],
+                                ]);
+                                if side == 0 {
+                                    continue;
+                                }
+                                if let Some((img_id, _)) = bufs.slot_images[slot] {
+                                    let entry = demands.entry(img_id).or_insert(0.0);
+                                    let s = side as f32;
+                                    if s > *entry {
+                                        *entry = s;
+                                    }
+                                }
+                            }
+                            if let Some(ref bridge) = feedback_bridge {
+                                if let Ok(mut dst) = bridge.0.lock() {
+                                    dst.last_nonzero_slots = demands.len();
+                                    dst.demands = demands;
+                                    dst.generation = dst.generation.wrapping_add(1);
+                                    dst.readbacks_completed = dst.readbacks_completed.saturating_add(1);
+                                }
+                            }
+                        }
+                        bufs.mip_feedback_readback[idx].unmap();
+                        fb.slots[idx] = ReadbackSlotState::Idle;
+                    } else if st == 2 {
+                        fb.slots[idx] = ReadbackSlotState::Idle;
+                    }
+                }
+            }
+        }
+    }
     if !extracted.enabled {
         bufs.instance_high_water = 0;
         bufs.active_instances = 0;
@@ -3387,11 +3543,15 @@ fn prepare_outer_world_gpu(
         bufs.pending_normal_mats = still_pending;
     }
 
-    // 4. Update bindless texture slot table & check previously-pending texture streams.
+    // 4. Update bindless texture slot table & track live `TextureViewId` swaps (Phase 4:
+    //    when texture streaming promotes/demotes an image, `RenderAssets<GpuImage>` gets a new
+    //    `TextureViewId`; detecting the change rebuilds `draw_bind_group` in-place and immediately
+    //    releases the old `VkImage` view).
     for (slot, entry) in extracted.tex_updates.drain(..) {
         let idx = slot as usize;
         if idx < bufs.slot_images.len() {
             bufs.slot_images[idx] = entry;
+            bufs.slot_view_ids[idx] = None;
             bufs.draw_bg_dirty = true;
             if let Some((img_id, _)) = entry {
                 if gpu_images.get(img_id).is_none() && !bufs.pending_tex_slots.contains(&slot) {
@@ -3414,12 +3574,29 @@ fn prepare_outer_world_gpu(
         }
         bufs.pending_tex_slots = still;
     }
+    {
+        let cap = trimmed_bindless_len(
+            &bufs.slot_images,
+            FIRST_DYNAMIC_TEX_SLOT as usize,
+            true,
+        );
+        for slot in (FIRST_DYNAMIC_TEX_SLOT as usize)..cap {
+            if let Some((img_id, _)) = bufs.slot_images[slot] {
+                let cur_vid = gpu_images.get(img_id).map(|g| g.texture_view.id());
+                if cur_vid != bufs.slot_view_ids[slot] {
+                    bufs.slot_view_ids[slot] = cur_vid;
+                    bufs.draw_bg_dirty = true;
+                }
+            }
+        }
+    }
 
-    // 4b. Update bindless cubemap slot table & check previously-pending cubemap streams.
+    // 4b. Update bindless cubemap slot table & live `TextureViewId` swaps.
     for (slot, entry) in extracted.cube_updates.drain(..) {
         let idx = slot as usize;
         if idx < bufs.slot_cubes.len() {
             bufs.slot_cubes[idx] = entry;
+            bufs.slot_cube_view_ids[idx] = None;
             bufs.draw_bg_dirty = true;
             if let Some(img_id) = entry {
                 if gpu_images.get(img_id).is_none() && !bufs.pending_cube_slots.contains(&slot) {
@@ -3441,6 +3618,22 @@ fn prepare_outer_world_gpu(
             }
         }
         bufs.pending_cube_slots = still;
+    }
+    {
+        let cube_cap = trimmed_bindless_len(
+            &bufs.slot_cubes,
+            FIRST_DYNAMIC_CUBE_SLOT as usize,
+            true,
+        );
+        for slot in (FIRST_DYNAMIC_CUBE_SLOT as usize)..cube_cap {
+            if let Some(img_id) = bufs.slot_cubes[slot] {
+                let cur_vid = gpu_images.get(img_id).map(|g| g.texture_view.id());
+                if cur_vid != bufs.slot_cube_view_ids[slot] {
+                    bufs.slot_cube_view_ids[slot] = cur_vid;
+                    bufs.draw_bg_dirty = true;
+                }
+            }
+        }
     }
 
     // 5. Rebuild `@group(2)` bindless bind group only when a texture/cube slot changed or streamed in.
@@ -3649,6 +3842,31 @@ fn outer_world_cull_for_view(world: &World, ctx: &mut RenderContext, view_entity
     if outer_view.is_primary {
         state.primary_tick = state.primary_tick.wrapping_add(1);
     }
+    let primary_tick_now = state.primary_tick;
+
+    // Phase 4: Every `MIP_FEEDBACK_CADENCE` primary frames (outside any render pass), copy the
+    // accumulated GPU mip-feedback buffer into an idle double-buffered MAP_READ buffer and clear
+    // the GPU buffer for the next window.
+    if outer_view.is_primary && bufs.mip_feedback_enabled {
+        let mut fb = bufs.mip_feedback_state.lock().unwrap();
+        if primary_tick_now.wrapping_sub(fb.last_copy_tick) >= MIP_FEEDBACK_CADENCE {
+            let slot = fb.next_write;
+            if matches!(fb.slots[slot], ReadbackSlotState::Idle) {
+                ctx.command_encoder().copy_buffer_to_buffer(
+                    &bufs.mip_feedback_gpu,
+                    0,
+                    &bufs.mip_feedback_readback[slot],
+                    0,
+                    bufs.mip_feedback_bytes,
+                );
+                ctx.command_encoder()
+                    .clear_buffer(&bufs.mip_feedback_gpu, 0, None);
+                fb.slots[slot] = ReadbackSlotState::CopiedPendingMap;
+                fb.last_copy_tick = primary_tick_now;
+                fb.next_write = 1 - slot;
+            }
+        }
+    }
 
     // Always clear the 4 bucket counts so empty scenes issue 0 indirect draws cleanly.
     ctx.command_encoder()
@@ -3698,8 +3916,15 @@ fn outer_world_cull_for_view(world: &World, ctx: &mut RenderContext, view_entity
     };
     drop(state);
 
+    let mip_proj_scale = if outer_view.is_primary && bufs.mip_feedback_enabled {
+        let vh = extracted_view.viewport.w as f32;
+        let fy = extracted_view.clip_from_view.y_axis.y.abs();
+        if vh > 0.0 && fy > 0.0 { vh * fy } else { 0.0 }
+    } else {
+        0.0
+    };
     let uniforms = OuterCullUniforms {
-        cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 0.0],
+        cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, mip_proj_scale],
         hiz_params,
         counts: [
             bufs.instance_high_water,
@@ -3729,6 +3954,7 @@ fn outer_world_cull_for_view(world: &World, ctx: &mut RenderContext, view_entity
             bufs.instance_buffer.as_entire_binding(),
             bufs.cell_buffer.as_entire_binding(),
             hiz_view,
+            bufs.material_buffer.as_entire_binding(),
         )),
     );
 
@@ -3889,7 +4115,9 @@ impl Plugin for OuterWorldGpuPlugin {
             |s, _| Shader::from_wesl(s, "embedded://nvforever/outer_world_draw.wesl")
         );
 
-        app.init_resource::<OuterWorldGpuState>()
+        let feedback_bridge = OuterMipFeedbackBridge::default();
+        app.insert_resource(feedback_bridge.clone())
+            .init_resource::<OuterWorldGpuState>()
             .add_systems(First, sync_outer_world_caps)
             .add_systems(PostUpdate, sync_modified_outer_materials);
 
@@ -3897,6 +4125,7 @@ impl Plugin for OuterWorldGpuPlugin {
             return;
         };
         render_app
+            .insert_resource(feedback_bridge)
             .init_resource::<ExtractedOuterWorldGpu>()
             .init_gpu_resource::<SpecializedRenderPipelines<OuterWorldMainPipeline>>()
             .init_gpu_resource::<SpecializedRenderPipelines<OuterWorldPrepassPipeline>>()

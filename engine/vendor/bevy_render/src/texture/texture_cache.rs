@@ -147,6 +147,41 @@ impl TextureCache {
             !textures.is_empty()
         });
     }
+
+    /// Immediately release cached textures not taken in the current frame (used on resize,
+    /// worldspace travel, or VRAM pressure). Returns the number of textures dropped.
+    pub fn trim_unused(&mut self) -> usize {
+        let mut dropped = 0usize;
+        self.textures.retain(|_, textures| {
+            let before = textures.len();
+            textures.retain(|t| t.taken);
+            dropped += before - textures.len();
+            !textures.is_empty()
+        });
+        dropped
+    }
+
+    /// Returns `(live_texture_count, estimated_bytes)` currently held in the transient cache.
+    pub fn stats(&self) -> (usize, u64) {
+        let mut count = 0usize;
+        let mut bytes = 0u64;
+        for (desc, list) in &self.textures {
+            let bpp = desc.format.block_copy_size(None).unwrap_or(4) as u64;
+            let (bw, bh) = desc.format.block_dimensions();
+            let bw = (bw.max(1)) as u64;
+            let bh = (bh.max(1)) as u64;
+            let samples = desc.sample_count.max(1) as u64;
+            let mut tex_bytes = 0u64;
+            for mip in 0..desc.mip_level_count.max(1) {
+                let w = ((desc.size.width >> mip).max(1) as u64).div_ceil(bw);
+                let h = ((desc.size.height >> mip).max(1) as u64).div_ceil(bh);
+                tex_bytes += w * h * (desc.size.depth_or_array_layers.max(1) as u64) * bpp * samples;
+            }
+            count += list.len();
+            bytes += tex_bytes * list.len() as u64;
+        }
+        (count, bytes)
+    }
 }
 
 /// Updates the [`TextureCache`] to only retains recently used textures.

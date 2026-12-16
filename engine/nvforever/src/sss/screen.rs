@@ -341,6 +341,7 @@ fn prepare(
     cache: Res<PipelineCache>,
     mut pipelines: ResMut<SsssPipelines>,
     mut textures: ResMut<TextureCache>,
+    mut transient: Option<ResMut<crate::vram_transient::TransientAliasCache>>,
     mut uniform_buffers: ResMut<SsssUniformBuffers>,
     mut bg_cache: ResMut<SsssBindGroupCache>,
     (device, queue): (Res<RenderDevice>, Res<RenderQueue>),
@@ -390,19 +391,20 @@ fn prepare(
             }
         };
         let render = resolution.map_or(full, |r| r.0.min(full).max(UVec2::ONE));
-        let blurred_x = textures.get(
-            &device,
-            TextureDescriptor {
-                label: Some("ssss_blurred_x"),
-                size: Extent3d { width: full.x, height: full.y, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TEMP_FORMAT,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-        );
+        let blurred_desc = TextureDescriptor {
+            label: Some("ssss_blurred_x"),
+            size: Extent3d { width: full.x, height: full.y, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TEMP_FORMAT,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        };
+        let blurred_x = match transient.as_deref_mut() {
+            Some(alias) => alias.get(&device, &mut textures, crate::vram_transient::TransientPassGroup::ScreenSss, blurred_desc),
+            None => textures.get(&device, blurred_desc),
+        };
         // Without the colour buffer bound, the skin pipelines take no split (nif_material.rs
         // `skin_split_applies`), so there is nothing to blur.
         let Some(mut skin_albedo) = skin_albedo else {

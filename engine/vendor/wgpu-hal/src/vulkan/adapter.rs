@@ -4,7 +4,7 @@ use core::{ffi::CStr, marker::PhantomData};
 use ash::{ext, google, khr, vk};
 use parking_lot::Mutex;
 
-use crate::{vulkan::semaphore_list::SemaphoreList, AllocationSizes};
+use crate::vulkan::semaphore_list::SemaphoreList;
 
 use super::semaphore_list::SemaphoreListMode;
 
@@ -146,6 +146,13 @@ pub struct PhysicalDeviceFeatures {
     vulkan_memory_model: Option<vk::PhysicalDeviceVulkanMemoryModelFeaturesKHR<'static>>,
 
     shader_draw_parameters: Option<vk::PhysicalDeviceShaderDrawParametersFeatures<'static>>,
+
+    /// Optional `VK_EXT_memory_priority` for residency priority hints across segregated pools.
+    memory_priority: Option<vk::PhysicalDeviceMemoryPriorityFeaturesEXT<'static>>,
+
+    /// Optional `VK_EXT_pageable_device_local_memory` for dynamic per-block residency priorities.
+    pageable_device_local_memory:
+        Option<vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT<'static>>,
 }
 
 impl PhysicalDeviceFeatures {
@@ -235,6 +242,12 @@ impl PhysicalDeviceFeatures {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.shader_draw_parameters {
+            info = info.push_next(feature);
+        }
+        if let Some(ref mut feature) = self.memory_priority {
+            info = info.push_next(feature);
+        }
+        if let Some(ref mut feature) = self.pageable_device_local_memory {
             info = info.push_next(feature);
         }
         info
@@ -644,6 +657,30 @@ impl PhysicalDeviceFeatures {
                 Some(
                     vk::PhysicalDeviceShaderDrawParametersFeatures::default()
                         .shader_draw_parameters(needed),
+                )
+            } else {
+                None
+            },
+            memory_priority: if enabled_extensions.contains(&ext::memory_priority::NAME) {
+                let supported = phd_features
+                    .memory_priority
+                    .is_some_and(|f| f.memory_priority != 0);
+                Some(
+                    vk::PhysicalDeviceMemoryPriorityFeaturesEXT::default()
+                        .memory_priority(supported),
+                )
+            } else {
+                None
+            },
+            pageable_device_local_memory: if enabled_extensions
+                .contains(&ext::pageable_device_local_memory::NAME)
+            {
+                let supported = phd_features
+                    .pageable_device_local_memory
+                    .is_some_and(|f| f.pageable_device_local_memory != 0);
+                Some(
+                    vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT::default()
+                        .pageable_device_local_memory(supported),
                 )
             } else {
                 None
@@ -1361,6 +1398,15 @@ impl PhysicalDeviceProperties {
             extensions.push(ext::memory_budget::NAME);
         } else {
             log::debug!("VK_EXT_memory_budget is not available.")
+        }
+
+        // Optional `VK_EXT_memory_priority` and `VK_EXT_pageable_device_local_memory`
+        // (the latter requires the former per Vulkan spec).
+        if self.supports_extension(ext::memory_priority::NAME) {
+            extensions.push(ext::memory_priority::NAME);
+            if self.supports_extension(ext::pageable_device_local_memory::NAME) {
+                extensions.push(ext::pageable_device_local_memory::NAME);
+            }
         }
 
         // Require `VK_KHR_draw_indirect_count` if the associated feature was requested
@@ -2204,6 +2250,18 @@ impl super::InstanceShared {
                     .insert(vk::PhysicalDeviceShaderDrawParametersFeatures::default());
                 features2 = features2.push_next(next);
             }
+            if capabilities.supports_extension(ext::memory_priority::NAME) {
+                let next = features
+                    .memory_priority
+                    .insert(vk::PhysicalDeviceMemoryPriorityFeaturesEXT::default());
+                features2 = features2.push_next(next);
+            }
+            if capabilities.supports_extension(ext::pageable_device_local_memory::NAME) {
+                let next = features
+                    .pageable_device_local_memory
+                    .insert(vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT::default());
+                features2 = features2.push_next(next);
+            }
 
             unsafe { get_device_properties.get_physical_device_features2(phd, &mut features2) };
             features2.features
@@ -2578,6 +2636,34 @@ impl super::Adapter {
         family_index: u32,
         queue_index: u32,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
+        unsafe {
+            self.device_from_raw_with_transfer(
+                raw_device,
+                drop_callback,
+                enabled_extensions,
+                features,
+                limits,
+                memory_hints,
+                family_index,
+                queue_index,
+                None,
+            )
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn device_from_raw_with_transfer(
+        &self,
+        raw_device: ash::Device,
+        drop_callback: Option<crate::DropCallback>,
+        enabled_extensions: &[&'static CStr],
+        features: wgt::Features,
+        limits: &wgt::Limits,
+        memory_hints: &wgt::MemoryHints,
+        family_index: u32,
+        queue_index: u32,
+        transfer_queue_family: Option<u32>,
+    ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
         let mem_properties = {
             profiling::scope!("vkGetPhysicalDeviceMemoryProperties");
             unsafe {
@@ -2880,6 +2966,9 @@ impl super::Adapter {
             profiling::scope!("vkGetDeviceQueue");
             unsafe { raw_device.get_device_queue(family_index, queue_index) }
         };
+        let raw_transfer_queue = transfer_queue_family.map(|tf| unsafe {
+            raw_device.get_device_queue(tf, 0)
+        });
 
         let driver_version = self
             .phd_capabilities
@@ -2907,6 +2996,8 @@ impl super::Adapter {
             family_index,
             queue_index,
             raw_queue,
+            transfer_queue_family,
+            raw_transfer_queue,
             drop_guard,
             instance: Arc::clone(&self.instance),
             physical_device: self.raw,
@@ -2948,19 +3039,38 @@ impl super::Adapter {
             wait_semaphores: Mutex::new(SemaphoreList::new(SemaphoreListMode::Wait)),
         };
 
-        let allocation_sizes = AllocationSizes::from_memory_hints(memory_hints).into();
+        let memory_priority_enabled = enabled_extensions.contains(&ext::memory_priority::NAME)
+            && self
+                .phd_features
+                .memory_priority
+                .is_some_and(|f| f.memory_priority != 0);
+        let pageable_fn = if memory_priority_enabled
+            && enabled_extensions.contains(&ext::pageable_device_local_memory::NAME)
+            && self
+                .phd_features
+                .pageable_device_local_memory
+                .is_some_and(|f| f.pageable_device_local_memory != 0)
+        {
+            Some(ext::pageable_device_local_memory::Device::new(
+                &self.instance.raw,
+                &shared.raw,
+            ))
+        } else {
+            None
+        };
 
         let buffer_device_address = enabled_extensions.contains(&khr::buffer_device_address::NAME);
 
-        let mem_allocator =
-            gpu_allocator::vulkan::Allocator::new(&gpu_allocator::vulkan::AllocatorCreateDesc {
-                instance: self.instance.raw.clone(),
-                device: shared.raw.clone(),
-                physical_device: self.raw,
-                debug_settings: Default::default(),
-                buffer_device_address,
-                allocation_sizes,
-            })?;
+        let mem_allocator = super::vram_pools::VramPoolAllocator::new(
+            &self.instance.raw,
+            &shared.raw,
+            self.raw,
+            buffer_device_address,
+            memory_hints,
+            memory_priority_enabled,
+            pageable_fn,
+            transfer_queue_family,
+        )?;
 
         let desc_allocator = super::descriptor::DescriptorAllocator::new(
             if let Some(di) = self.phd_capabilities.descriptor_indexing {
@@ -2972,7 +3082,8 @@ impl super::Adapter {
 
         let device = super::Device {
             shared,
-            mem_allocator: Mutex::new(mem_allocator),
+            mem_allocator,
+            transient_heap: super::vram_pools::TransientAliasHeap::new(),
             desc_allocator: Mutex::new(desc_allocator),
             valid_ash_memory_types,
             naga_options,
@@ -3007,6 +3118,53 @@ impl super::Adapter {
             .queue_family_index(family_index)
             .queue_priorities(&[1.0]);
         let mut family_infos = Vec::from([family_info]);
+
+        // Phase 4: discover and open a dedicated Vulkan DMA transfer queue family when available
+        // (strictly non-graphics TRANSFER queue, preferring dedicated transfer-only over compute).
+        const TRANSFER_QUEUE_PRIORITIES: [f32; 1] = [0.5];
+        let want_transfer_queue = std::env::var("NVF_VRAM_TRANSFER_QUEUE")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            != Some("0");
+        let transfer_queue_family = if want_transfer_queue {
+            let props = unsafe {
+                self.instance
+                    .raw
+                    .get_physical_device_queue_family_properties(self.raw)
+            };
+            let pure_transfer = props.iter().enumerate().find_map(|(i, p)| {
+                let idx = i as u32;
+                let f = p.queue_flags;
+                (idx != family_index
+                    && p.queue_count > 0
+                    && f.contains(vk::QueueFlags::TRANSFER)
+                    && !f.contains(vk::QueueFlags::GRAPHICS)
+                    && !f.contains(vk::QueueFlags::COMPUTE))
+                .then_some(idx)
+            });
+            let non_gfx_transfer = pure_transfer.or_else(|| {
+                props.iter().enumerate().find_map(|(i, p)| {
+                    let idx = i as u32;
+                    let f = p.queue_flags;
+                    (idx != family_index
+                        && p.queue_count > 0
+                        && f.contains(vk::QueueFlags::TRANSFER)
+                        && !f.contains(vk::QueueFlags::GRAPHICS))
+                    .then_some(idx)
+                })
+            });
+            if let Some(tf) = non_gfx_transfer {
+                family_infos.push(
+                    vk::DeviceQueueCreateInfo::default()
+                        .queue_family_index(tf)
+                        .queue_priorities(&TRANSFER_QUEUE_PRIORITIES),
+                );
+            }
+            non_gfx_transfer
+        } else {
+            None
+        };
 
         let mut pre_info = vk::DeviceCreateInfo::default();
 
@@ -3053,7 +3211,7 @@ impl super::Adapter {
         }
 
         unsafe {
-            self.device_from_raw(
+            self.device_from_raw_with_transfer(
                 raw_device,
                 None,
                 &enabled_extensions,
@@ -3062,6 +3220,7 @@ impl super::Adapter {
                 memory_hints,
                 family_info.queue_family_index,
                 0,
+                transfer_queue_family,
             )
         }
     }

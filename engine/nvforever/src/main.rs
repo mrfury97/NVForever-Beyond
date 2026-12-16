@@ -209,6 +209,7 @@ mod preset_editor;
 mod limbs;
 mod lips;
 mod memory_budget;
+mod vram_transient;
 mod wine;
 mod gpu_poll;
 mod pilot;
@@ -2899,7 +2900,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // (nvf_assets::release): otherwise every visited cell's GPU assets stay.
     .add_plugins(nvf_assets::AssetReleasePlugin)
     // Their keep limits follow the machine's RAM and GPU memory budget (memory_budget.rs).
-    .add_plugins(memory_budget::MemoryBudgetPlugin)
+    .add_plugins((memory_budget::MemoryBudgetPlugin, vram_transient::VramTransientPlugin))
     // wgpu's clean-up of finished GPU work on a thread of its own, not the render thread's
     // queue submit (gpu_poll.rs, #1427).
     .add_plugins(gpu_poll::GpuPollPlugin)

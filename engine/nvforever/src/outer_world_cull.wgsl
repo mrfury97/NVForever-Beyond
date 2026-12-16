@@ -9,7 +9,7 @@
 //   3: Alpha-tested OR dither-fading, two-sided
 
 struct OuterCullUniforms {
-    // xyz: camera Bevy world position, w: unused
+    // xyz: camera Bevy world position, w: primary mip-feedback projection scale (viewport_h / tan(fov_y/2)), 0 disables
     cam_pos: vec4<f32>,
     // x: hiz_enabled (>0.5), y: max_mip, z: min_cull_dist, w: depth_bias
     hiz_params: vec4<f32>,
@@ -69,6 +69,29 @@ struct GpuCompactedDraw {
     dither_level: i32,
 }
 
+// Byte-for-byte mirror of `GpuOuterMaterial` (only texture slot indices are read here).
+struct GpuOuterMaterial {
+    base_tex_idx: u32,
+    normal_tex_idx: u32,
+    emissive_tex_idx: u32,
+    orm_tex_idx: u32,
+    flags: u32,
+    metal_gain: f32,
+    emissive_exposure_weight: f32,
+    depth_tex_idx: u32,
+    base_color: vec4<f32>,
+    emissive: vec4<f32>,
+    pbr_params: vec4<f32>,
+    uv_xform_0: vec4<f32>,
+    uv_xform_1: vec4<f32>,
+    env_params: vec4<f32>,
+    env_how: vec4<f32>,
+    env_mask_tex_idx: u32,
+    env_cube_idx: u32,
+    _pad0: u32,
+    _pad1: u32,
+}
+
 const INST_FLAG_ALPHA_TEST: u32 = 1u << 0u;
 const INST_FLAG_TWO_SIDED: u32 = 1u << 1u;
 const INST_FLAG_CAST_SHADOW: u32 = 1u << 2u;
@@ -90,10 +113,22 @@ const FADE_STEPS: u32 = 16u;
 @group(0) @binding(1) var<storage, read> instances: array<GpuOuterInstance>;
 @group(0) @binding(2) var<storage, read> cells: array<GpuOuterCell>;
 @group(0) @binding(3) var depth_pyramid: texture_2d<f32>;
+@group(0) @binding(4) var<storage, read> materials: array<GpuOuterMaterial>;
 
 @group(1) @binding(0) var<storage, read_write> bucket_counts: array<atomic<u32>, 4>;
 @group(1) @binding(1) var<storage, read_write> indirect_args: array<DrawIndexedIndirectArgs>;
 @group(1) @binding(2) var<storage, read_write> compacted_draws: array<GpuCompactedDraw>;
+@group(1) @binding(3) var<storage, read_write> mip_feedback: array<atomic<u32>>;
+
+// Record required texel resolution for a bindless slot with read-before-atomicMax so L2 stays
+// contention-free after the first visible instance updates the slot.
+fn record_mip_slot(slot: u32, needed_side: u32) {
+    if slot >= 3u && slot < arrayLength(&mip_feedback) {
+        if needed_side > atomicLoad(&mip_feedback[slot]) {
+            atomicMax(&mip_feedback[slot], needed_side);
+        }
+    }
+}
 
 // Exact GPU mirror of `distant_objects::edge_steps(d, reach)`:
 // returns 0..=16 steps kept at distance `d` across `[reach_min, reach_max]`.
@@ -273,6 +308,25 @@ fn cs_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     let center_dist = length(center - u.cam_pos.xyz);
     if aabb_occluded_by_hiz(aabb_min, aabb_max, inst.world_aabb_min.w, center_dist) {
         return;
+    }
+
+    // Phase 4 GPU Mip-Feedback (compute-side, zero impact on fragment Early-Z):
+    // every visible instance that survived frustum + Hi-Z occlusion culling reports its exact
+    // screen-projected texel demand (`2 * projected_px`) for all textures on its material.
+    if u.cam_pos.w > 0.0 && inst.material_id < arrayLength(&materials) {
+        let radius = inst.world_aabb_min.w;
+        let needed_side = select(
+            u32(clamp(((radius * u.cam_pos.w) / max(center_dist, 1e-3)) * 2.0, 1.0, 16384.0)),
+            16384u,
+            center_dist <= radius,
+        );
+        let mat = materials[inst.material_id];
+        record_mip_slot(mat.base_tex_idx, needed_side);
+        record_mip_slot(mat.normal_tex_idx, needed_side);
+        record_mip_slot(mat.emissive_tex_idx, needed_side);
+        record_mip_slot(mat.orm_tex_idx, needed_side);
+        record_mip_slot(mat.depth_tex_idx, needed_side);
+        record_mip_slot(mat.env_mask_tex_idx, needed_side);
     }
 
     let is_alpha_or_dither = ((inst_flags & INST_FLAG_ALPHA_TEST) != 0u) || (dither_level != 0);
