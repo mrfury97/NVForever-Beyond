@@ -1,0 +1,16 @@
+[[scenario]]
+name = "npc-heavy-trooper-minigun-grip"
+source = "issue #5856 (player report, 0.9.0, Lonesome Road's Long 15: an NCR heavy trooper held its minigun up into its body): the trooper (NVDLC04NukeNCRHeavyTrooper) draws its combat knife when it sees the player and takes up its minigun a tenth of a second later (its combat style is Ranged Only); the aim's up and down forms were loaded once, with the knife drawn, so the knife's (`1hmaimup.kf`, `1hmaimdown.kf`) stayed over the minigun's 2hh clips. With that fixed its hands are still off the gun (right hand 24-29 units from the Weapon node, left hand 13-35 from its grip). That was the Weapon node left at the knife's holster when the minigun was swapped in, fixed with #6120 (34ac16790): the hands now hold at 7.3 / 3.3-4.0 units, as Cook-Cook's"
+note = "the trooper is created at the player in Goodsprings (PlaceAtMe; the first created reference, 0xFF000000) at 3 s, its leveled heavy weapon (a minigun, Gatling laser, heavy incinerator or plasma caster: NVDLC04NukedNCRTier5PlusWeapons) taken and a minigun and its ammunition given, and put 400 units in front at 4 s, god mode; it detects the player and fires its minigun from about 5 s. The 'weapon grip' lines (attack_anims::grip_check) measure its hands on the gun as for Cook-Cook's flamer (cook-cook-flamer-hands): about 7.3 units for the right hand, under 4 for the left, when its aim is the minigun's"
+areas = ["combat", "animation"]
+paths = ["engine/nvforever/src/attack_anims.rs", "engine/nvforever/src/weapons.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:NVDLC04NukeNCRHeavyTrooper:1,3.05:call:0xFF000000:RemoveItem:WeapHeavyIncinerator:1,3.1:call:0xFF000000:RemoveItem:WeapGatlingLaser:1,3.15:call:0xFF000000:RemoveItem:WeapNVPlasmaCaster:1,3.2:call:0xFF000000:AddItem:WeapMinigun:1,3.25:call:0xFF000000:AddItem:Ammo5mm:400,4:moveto:0xFF000000:player:0:400:0", NVF_PLAY_TEST_FACE = "5:FF000000,9:FF000000,14:FF000000" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'style weapon: 0xFF000000 \S+ takes up WeapMinigun \S+ in place of WeapKnifeCombat', label = "the trooper takes up its minigun in place of its knife" },
+  { re = 'attack anims: FF000000 aims as its 2hh weapon now, not its 1hm one', label = "its aim takes the minigun's clips" },
+  { re = 'attack anims: FF000000 plays \S*2hhattackspin2?\.kf', label = "it fires with the 2hh spin clip" },
+  { re = 'weapon grip: FF000000 .*: right hand (?P<n>[\d.]+) units from the Weapon node', range = [0, 10], all = true, label = "its right hand stays on the minigun while it fires" },
+  { re = 'weapon grip: FF000000 .* left hand (?P<n>[\d.]+) units from its grip', range = [0, 6], all = true, label = "its left hand stays on the minigun's grip while it fires" },
+]

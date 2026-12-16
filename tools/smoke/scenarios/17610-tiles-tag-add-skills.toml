@@ -1,0 +1,19 @@
+[[scenario]]
+name = "tiles-tag-add-skills"
+source = "[design] chargen.md §3.1: AddTagSkills uses four total tags, locks the old three, and Reset restores them"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/tag_menu.rs", "engine/nvf-play/src/tiles/selection_menu.rs", "engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "CharGenMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:SetTagSkills:3:0,28:call:-:AddTagSkills:1", NVF_PLAY_TEST_CHARGEN = "22:pick:Guns,23:pick:Speech,24:pick:Survival,25:done,30:pick:Guns,31:pick:Barter,32:pick:Medicine,33:reset,34:pick:Barter,35:done", NVF_PLAY_TEST_SHOTS = "29:tiles_tag_add_open.png,31.5:tiles_tag_add_four.png,33.5:tiles_tag_add_reset.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 39
+expect = [
+  { text = "Guns refused", count = 1, label = "tiles-tag-add-skills: check 1" },
+  { text = "Medicine refused", count = 1, label = "tiles-tag-add-skills: check 2" },
+  { text = "Choose skills: 3/4", label = "tiles-tag-add-skills: check 3" },
+  { text = "4 of 4 taken", label = "tiles-tag-add-skills: check 4" },
+  { text = "only add 1", label = "tiles-tag-add-skills: check 5" },
+  { text = "chargen: reset", count = 1, label = "tiles-tag-add-skills: check 6" },
+  { text = "chargen: done, tag skills: Barter, Guns, Speech, Survival", count = 1, label = "tiles-tag-add-skills: check 7" },
+  { text = "CharGenMenu drawn by hand", count = 0, label = "tiles-tag-add-skills: check 8" },
+  { re = "tiles: CharGenMenu .* drawn at .*not the", count = 0, label = "tiles-tag-add-skills: check 9" },
+]

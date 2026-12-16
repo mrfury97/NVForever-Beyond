@@ -1,0 +1,33 @@
+# ------------------------------------------------------------------ karma and crime (docs/spec-notes/crime-karma.md)
+
+[[scenario]]
+name = "karma-survey"
+kind = "tool"
+source = "owner's playtest list 2 (2026-10-12), karma and crime: the settings, alignments and ownership the rules read (docs/spec-notes/crime-karma.md §2, §8)"
+areas = ["crime", "karma"]
+paths = ["crates/fnv-game/src/crime.rs", "crates/fnv-game/src/data.rs", "crates/fnvtool/src/actor_karma.rs"]
+commands = [["actor", "karma", "--schema", "schemas/fnv", "{data}", "FalloutNV.esm", "--survey", "--actor", "FiendVioletRef", "--actor", "SunnyRef", "--actor", "GSChetRef", "--cell", "GSGeneralStore"]]
+expect = [
+  { json = "settings.fKarmaModKillingEvilActor", equals = 100.0 },
+  { json = "settings.fKarmaModStealing", equals = -5.0 },
+  { json = "settings.iGuardWarnings", equals = 2.0 },
+  { json = "settings.KarmaEvil", equals = -250.0 },
+  { json = "settings.KarmaVeryGood", equals = 750.0 },
+  { json = "actors.?actor=FiendVioletRef.alignment", equals = "Evil" },
+  # 100 since #1131: a Fiend holding −500 in its own ACBS gave +100 in the original
+  # (capture o6_02, crime-karma.md §4.1).
+  { json = "actors.?actor=FiendVioletRef.kill_alignment", equals = "Evil" },
+  { json = "actors.?actor=FiendVioletRef.kill_karma_in_a_fight_it_started", equals = 100.0 },
+  { json = "actors.?actor=SunnyRef.alignment", equals = "Very Good" },
+  { json = "actors.?actor=GSChetRef.kill_karma_as_murder", equals = -25.0 },
+  { json = "cells.?cell=GSGeneralStore.owner", equals = "GSChet" },
+  { json = "cells.?cell=GSGeneralStore.public", equals = true },
+  { json = "survey.cells.counts.owned_not_public_interior", equals = 23 },
+  { json = "survey.factions.counts.evil", equals = 44 },
+  { json = "survey.factions.counts.track_crime", equals = 188 },
+  # 17 since claude/l5-combat (playtest list 5 item 22): placed actors made from a template
+  # whose Traits they take read the template's karma; the two Nipton Jackal boss
+  # references join the 15 (crime-karma.md §2).
+  { json = "survey.actors.placed_by_karma.NPC.Very Evil", equals = 17 },
+]
+manual = "on a failure, explain the change against docs/spec-notes/crime-karma.md §2"

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "talking-activator-intercom"
+source = "outstanding.md §1 row 8 (docs/spec-notes/talking-activators.md): Hidden Valley's bunker intercom sets Ramos as its talking actor and activates itself; the conversation goes through it: Ramos's line conditioned on IsActorTalkingThroughActivator 1 is said, and the view turns to the intercom"
+note = "HVBunkerIntercom2 (REFR 000ACD73, outside the bunker) runs its OnActivate (SCPT 000E3EE7); Ramos's GREETING '[You hear nothing.]' (INFO 000A3D0D) needs only GetIsID Ramos and IsActorTalkingThroughActivator 1"
+areas = ["scripts", "dialogue", "activation"]
+paths = ["crates/fnv-game/src/talking_activators.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-sim/src/world.rs", "engine/nvf-play/src/dialogue_look.rs", "engine/nvforever/src/dialogue_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "15:activate:HVBunkerIntercom2" }
+args = ["--play", "--world", "WastelandNV", "--pos=1058,-3905,11800", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 26
+expect = [
+  { re = 'You hear nothing', label = "Ramos's line through the intercom is said" },
+  { re = 'dialogue look: the view turns to', label = "the view turns to the intercom, not to Ramos" },
+  { re = 'dialogue zoom: no zoom in the conversation with .*talking activator', count = 1, label = "no close-up through an activator, said once" },
+  { re = 'dialogue zoom: in on', count = 0, label = "and the view does not narrow" },
+]

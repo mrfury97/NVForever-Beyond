@@ -1,0 +1,22 @@
+[[scenario]]
+name = "weapon-wheel-keys"
+source = "docs/design/weapon-wheel.md §6: the wheel through the real keys and bindings (key 1 held, key 3 pressed, Esc), with pictures of it open"
+note = "Written 2026-10-23 by the weapon-wheel session. As weapon-wheel, but the keys are real presses through Bevy's input (NVF_PLAY_TEST_KEYS), so the bindings and the tap/hold timing are what is tested. Key 1 is held from 18 s for 2 world seconds (the clock slows to 0.2 once the wheel is open, so about 9 s of real time); key 3 at 18.8 s picks slot 3; letting go equips the rifle. Key 5 is held from 22 s; Esc at 22.6 s closes the wheel and must not open the pause menu. Pictures at 18.5 s (slot 1 lit) and 19.2 s (slot 3 lit) for judging the look"
+areas = ["hotkeys", "menus"]
+paths = ["engine/nvf-play/src/weapon_wheel.rs", "engine/nvf-play/src/weapon_wheel/**", "engine/nvf-play/src/hotkeys.rs", "engine/nvf-play/src/bindings.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "0008F216:1,0008ED02:24,0007EA24:1,00004240:40,00015169:3,00034122:1", NVF_PLAY_TEST_HOTKEYS = "16:assign:1:WeapNV357Revolver,16.1:assign:3:WeapNVVarmintRifle,16.2:assign:4:Stimpak,16.3:assign:5:OutfitMerc01", NVF_PLAY_TEST_KEYS = "18:1:2.0,18.8:3,22:5:1.5,22.6:esc", NVF_PLAY_TEST_SHOTS = "18.5:weapon_wheel_slot1.png,19.2:weapon_wheel_slot3.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--hour", "14", "--no-voice", "--no-messages"]
+run_seconds = 53
+expect = [
+  { re = 'weapon wheel: open on slot 1', label = "holding key 1 opens the wheel" },
+  { re = 'weapon wheel: the clock runs at 0\.20', label = "the clock slows behind it" },
+  { re = 'weapon wheel: picked slot 3 \(key\)', label = "key 3 picks slot 3" },
+  { re = 'weapon wheel: closed: slot 3: equipped Varmint Rifle', label = "letting go of key 1 equips the rifle" },
+  { re = 'weapon wheel: open on slot 5', label = "holding key 5 opens it again" },
+  { re = 'weapon wheel: closed: nothing used', label = "Esc closes it doing nothing" },
+  { re = 'weapon wheel summary: 0 taps, opened 2 times, used slots \[3\], 1 cancelled', label = "the summary" },
+]
+forbid = [
+  { re = 'pause menu: open', label = "Esc on the wheel opens the pause menu" },
+  { re = 'hotkeys: slot 1: equipped', label = "the held key 1 also acted as a tap" },
+]

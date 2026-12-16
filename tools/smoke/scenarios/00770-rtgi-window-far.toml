@@ -1,0 +1,29 @@
+[[scenario]]
+name = "rtgi-window-far"
+source = "[design, #3009 exterior S4] docs/design/rtgi-volume.md \"The exterior window: driver\": with NVF_PLAY_DEBUG_RTGI_WINDOW=1 at Jacobstown (game (-11064, 98317), about 98,000 units from the world's origin, where the scene's corners in Bevy's world pass the kernel's tables' bound of 1e5): the scene is solved in a frame of its own, taken once and not refused, its window bound and solved"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid). Before the scene's own frame every scene here was refused and taken again every 10 s."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume.wesl", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_collect/**", "engine/nvf-rtgi-live/src/**", "engine/nvf-rtgi/src/**",
+]
+env = { NVF_PLAY_SCRIPTS = "0", NVF_PLAY_DEBUG_RTGI_WINDOW = "1", NVF_PIPELINE_CACHE = "0" }
+args = ["--play", "--pos=-11064,98317,4420", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+order = [[
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: scene 1 around \(-11\d\d\d, -?\d+, -98\d\d\d\), .*; take [0-9.]+ ms on the main thread, build', label = "the window's scene at Jacobstown is taken and built" },
+  { re = 'rtgi: exterior [0-9A-F]{8}, revision 4: a solved texture of \[66, 26, 264\] bound', label = "its texture is bound" },
+  { re = 'rtgi window: (?P<n>\d+) points solved in', range = [1, 1000000000], label = "points are solved into it" },
+]]
+expect = [
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: scene \d+ around', count = 1, label = "one scene: taken once, never again" },
+  { re = 'rtgi window: \d+ points solved in [0-9.]+ s, sweep \d+ % \(pass \d+\), (?P<n>\d+) valid', range = [1000, 1000000000], label = "the kernel says points are valid far out" },
+]
+forbid = [
+  { re = 'rtgi window: .*(refused|not taken|not started|not asked for|a panic)', label = "the far window's scene, points, texture or request refused" },
+  { re = 'rtgi window: .*ended', label = "the far window stays for the visit" },
+  { re = 'rtgi: .*; the stock light', label = "the hook or the device refused the far window" },
+  { text = "Caught rendering error", label = "a rendering (validation) error far out" },
+  { text = "GPU validation error", label = "a validation error far out" },
+]

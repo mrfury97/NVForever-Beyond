@@ -1,0 +1,23 @@
+[[scenario]]
+name = "crippled-limp"
+source = "owner 2026-10-16: a crippled leg plays the limping walk and run (locomotion/hurt/) for NPCs and the player (engine/nvforever/src/limping.rs, docs/spec-notes/actors.md §8.11)"
+note = "the console cripples Chet's left leg (GSChetRef) and the player's, then walks the player; Chet's is restored at 20 s"
+areas = ["actors", "combat"]
+paths = ["engine/nvforever/src/limping.rs", "engine/nvforever/src/locomotion.rs", "engine/nvforever/src/player_body.rs", "crates/fnv-actor/src/locomotion.rs", "crates/fnv-actor/src/player_clips.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "10:GSChetRef.DamageAV LeftMobilityCondition 1000;11:player.DamageAV LeftMobilityCondition 1000;11.5:close;20:GSChetRef.RestoreAV LeftMobilityCondition 1000;20.5:close", NVF_PLAY_TEST_MOVE = "13:1:0:walk,15:1:0,17:0:0" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 26
+expect = [
+  { re = 'actor locomotion: meshes.characters._male limping: 11 of 11 moves from hurt', label = "people's limping set loads" },
+  { re = 'limping: GSChetRef 0x00104C79 limps on a crippled leg', label = "Chet limps" },
+  { re = 'limping: GSChetRef 0x00104C79 walks normally again', label = "Chet walks normally once healed" },
+  "combat: player's left leg crippled",
+  { re = 'player Third rig: limping Idle\(Stand, true, false\) plays meshes.characters._male.locomotion.hurt.mtidle\.kf', label = "the player's body stands on the limping idle" },
+  { re = 'player Third rig: limping Move\(Stand, \w+, false, Forward, None, true, false\) plays meshes.characters._male.locomotion.hurt.mtforward_hurt\.kf', label = "the player's body limps walking" },
+  { re = 'player Third rig: limping Move\(Stand, \w+, true, Forward, None, true, false\) plays meshes.characters._male.locomotion.hurt.mtfastforward_hurt\.kf', label = "... and running" },
+  { re = 'player First rig: limping Move\(Stand, \w+, \w+, Forward, None, true, false\) plays meshes.characters._1stperson.locomotion.hurt.mt\w*forward_hurt\.kf', label = "the arms rig limps" },
+  { re = 'limping summary: actors started limping (?P<n>\d+) times and walked normally again (?P<m>\d+) times', range = [1, 1000], label = "limping summary" },
+  { re = 'limping: GSChetRef 0x00104C79 moves at 85% of its speed', label = "Chet slows on a crippled leg (fMoveOneCrippledLegSpeedMult, crippled-limbs.md §4)" },
+  { re = 'limping: GSChetRef 0x00104C79 moves at 100% of its speed', label = "... and is quick again once healed" },
+  { re = "movement: the player's legs allow 85% of the speed", label = "the player slows on a crippled leg" },
+]

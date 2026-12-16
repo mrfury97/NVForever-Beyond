@@ -1,0 +1,20 @@
+[[scenario]]
+name = "vats-mysterious-stranger"
+source = "perk audit 2026-10-23 §3.1, owner 2026-10-24: Mysterious Stranger appears in VATS mode and finishes off the mark (docs/design/vats-mode.md §18)"
+note = "vats-mode-hit-chance's setup (the Goodsprings dogs set on the player, god mode, a .357) with the perk MysteriousStranger given at 3 s; the helper forced to the Stranger for every mark his odds allow (NVF_PLAY_TEST_VATS_HELPER=stranger: a dog has at most iVATSStrangerMaxHP 150 health) and the player's own roll forced to miss, so the kill is his: his .44 (MysteriousStranger44Magnum) does 9,000. Both dogs' health is set to 100 at 3.2 s, under iVATSStrangerMaxHP (150): the first run marked Violetta, whose health is above it, and the Stranger rightly did not come. One mark, E. Since #6815 the dead-eye style rolls the helper before the round and lets their shot go first (vats-helper-fires-first); this run is the classic style (the queue keys of vats-classic-queue, one attack), whose rule is unchanged: the roll comes with the round"
+areas = ["combat", "vats", "perks"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "crates/fnv-game/src/vats.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_VATS_HELPER = "stranger", NVF_PLAY_TEST_VATS_ROLL = "miss", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player,3:perk:MysteriousStranger,3.2:set_av:0x000F573F:Health:100,3.2:set_av:0x0013E5BB:Health:100", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:s,11.5:mouse-left,12.5:e", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  { re = 'vats mode: the Mysterious Stranger appears \(0x[0-9A-F]{8}\)', label = "his reference is placed as the mark's attack starts" },
+  { re = 'vats mode: the Mysterious Stranger comes for mark 1 \(0x[0-9A-F]{8}\), 164 units from the player', label = "the Stranger comes, 164 units away" },
+  { re = 'vats mode: shot 1 of 1 at .*missed', label = "the player's own shot misses (forced)" },
+  { re = 'vats mode: the Mysterious Stranger fires at ', label = "he fires at the mark" },
+  { re = 'combat: hit 0x(?!00000014)[0-9A-F]{8} on .*health 0/', label = "his shot kills the dog" },
+  { re = 'vats mode: the Mysterious Stranger leaves', label = "and he leaves" },
+]]
+expect = [
+  { re = 'vats mode summary: .* 1 helpers', label = "one helper came" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-hud-bars-partial"
+source = "[design] ui-tile-tree.md §6.2 step 3 (T12a): hud-bars-partial with [UI] TileMenus=HUDMainMenu (the test aid): the corners drawn from HUDMainMenu's tiles, the meters' tick picture tiled over the widths the tree holds (hud.md §14.3, floor(share x 37) x 8), the hand-built corners hidden"
+note = "as hud-bars-partial: health set to 200 and 100 of it taken by the console at 10 s, with the 9mm pistol; the shot at 22 s"
+areas = ["ui", "hud"]
+paths = ["crates/fnv-game/src/ui_hud.rs", "crates/fnv-game/src/ui_hud/*", "crates/fnv-ui/src/tree.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/layout.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.2", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0013E43A:50", NVF_PLAY_TEST_LOOK = "20:247:-5", NVF_PLAY_TEST_CONTROL = "3:view", NVF_PLAY_TEST_CONSOLE = "10:player.setav health 200;10.2:player.damageav health 100;10.4:close", NVF_PLAY_TEST_SHOTS = "22:tiles_hud_bars_partial.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages"]
+run_seconds = 24
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=HUDMainMenu \(from test aid NVF_PLAY_TEST_TILE_MENUS\): HUDMainMenu drawn from tiles', label = "the switch is read from the test aid" },
+  { re = 'tiles: HUDMainMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\); hand-built HUD hidden\s*$', label = "the whole HUD tree draws, its code-made copies with it" },
+  { re = 'hud: bars health 18 of 37 \(100 of 200\)', label = "half health: the tree's bar is 18 ticks wide, as the hand-built one's" },
+]
+manual = "tiles_hud_bars_partial.png: the HUD's corners drawn from tiles: the health bar lit for 18 of its 37 ticks, HP above it, the brackets, the compass strip; AP, CND, the ammo counter at the right; compare with hud_bars_partial.png"

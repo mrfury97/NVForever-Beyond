@@ -1,0 +1,14 @@
+[[scenario]]
+name = "tops-13th-floor-hallway"
+source = "docs/spec-notes/world.md §8 \"Interior XCLW is not water\" (issues #1546, #1078; owner 2026-11-04/06: a circle of darkness round the player on the Tops' 13th floor and in the presidential suite): 2ETopsBennysFloor stores XCLW 14,095.9 above all its references, which the under-water fog read as a surface over the camera; the long hallway from its east end looking west, one frame in target/smoke (tops_13th_hall.png)"
+areas = ["rendering", "water"]
+paths = ["engine/nvforever/src/underwater.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "8:tops_13th_hall.png" }
+args = ["--play", "--cell", "2ETopsBennysFloor", "--pos=3300,2375,7240", "--heading", "270", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 10
+manual = "tops_13th_hall.png: the hallway lit by its sconces to its far end (about 3,800 units), walls, carpet and ceiling readable all the way, no black past the nearest lamps"
+expect = [
+  { text = "interior lighting: fog 512..6000 power 1.00", label = "the 13th floor's own fog (XCLL), not the water's" },
+  { re = 'test aid: screenshot .*tops_13th_hall\.png', label = "the hallway frame is saved" },
+]
+forbid = [{ text = "underwater: the camera is under water", label = "the cell's XCLW taken for water over the camera" }]

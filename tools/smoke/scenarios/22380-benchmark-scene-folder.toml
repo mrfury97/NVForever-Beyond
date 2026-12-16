@@ -1,0 +1,23 @@
+[[scenario]]
+name = "benchmark-scene-folder"
+source = "[design, #5088] docs/design/benchmark-mode.md (Scene files): --benchmark custom runs the scene folder's valid scenes and skips a broken file and a built-in id, one warning each"
+note = "The fixture home's benchmark-scenes/ holds a short made-up Goodsprings route (a-folder-view.toml), a file without most fields (b-broken.toml) and one reusing goodsprings-day (c-clash.toml). Its reports pile up under the fixture's benchmarks/ (ignored)"
+areas = ["benchmark"]
+paths = ["engine/nvforever/src/benchmark/**", "tools/smoke/fixtures/benchmark-scene-folder-home/**"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-scene-folder-home" }
+args = ["--benchmark", "custom", "--size", "960x540"]
+run_seconds = 30
+ends = "benchmark complete:"
+expect = [
+  { re = '^benchmark: b-broken\.toml: skipped: ', count = 1, label = "the broken file is skipped, said once" },
+  { text = "benchmark: c-clash.toml: scene goodsprings-day skipped: the id belongs to a built-in scene or selection", count = 1, label = "the scene with a built-in id is skipped, said once" },
+  { re = '^benchmark: .*skipped: ', count = 2, label = "two warnings and no more" },
+  { text = "benchmark: 1 scene(s) from the scene folder (a-folder-view.toml); scenes the load order cannot run are skipped", count = 1, label = "the driver names the file it runs" },
+  { re = '^benchmark: vanilla / smoke-folder-view$', count = 1, label = "the folder's good scene runs in its own process" },
+  { re = '^\| vanilla \| smoke-folder-view \| [1-9][0-9]* \|', label = "the folder's scene has measured frames" },
+  { re = '^Scenes from the scene folder: a-folder-view\.toml$', label = "the summary names the scene file" },
+]
+forbid = [
+  { re = '^benchmark: vanilla / goodsprings-day', label = "the clashing scene ran" },
+  { re = ' · stock suite \d', label = "a scene-folder run was given a stock suite version" },
+]

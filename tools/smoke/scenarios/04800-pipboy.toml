@@ -1,0 +1,31 @@
+[[scenario]]
+name = "pipboy"
+source = "CLAUDE.md: after Pip-Boy changes (docs/spec-notes/pipboy.md §7)"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy*", "engine/nvforever/src/pipboy_arm.rs", "engine/nvf-assets/src/nif_material*"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,15:page=stats,17:close", NVF_PLAY_TEST_SHOTS = "14:pipboy_items.png,16.5:pipboy_stats.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 19
+order = [[
+  "pipboy: up, page ITEMS tab Weapons",
+  "pipboy: the menus are on the model's screen",
+  "pipboy: STATS Status",
+  "pipboy: down",
+], [
+  "pipboy: up, page ITEMS tab Weapons",
+  "pipboy: the glare is over the menus",
+  "pipboy: down",
+  "pipboy: screen treatment off",
+], [
+  "pipboy: up, page ITEMS tab Weapons",
+  { re = 'pipboy: screen treatment on \(scanlines baked, keeping 0\.\d+ of the light', label = "the undercoat, the picture and one baked column of scanlines (#1516)" },
+  "pipboy: down",
+]]
+manual = "the shots at 14 and 16.5 s, STATS for the numbers (pipboy.md section 3, at noon): a filled bar about (200, 163, 62), left of the figure about (26, 20, 9), beside it on the right about (36, 29, 14), top middle about (80, 72, 49), stripes yellow and orange with red almost flat, no haze over the menus"
+expect = [
+  { re = 'player First rig: PipBoy\(\w+\) plays .*pipboy', label = "the first-person Pip-Boy clip loaded (#1330)" },
+]
+forbid = [
+  { text = "the Pip-Boy cannot come up", label = "the first-person Pip-Boy clip missing (#1330)" },
+  { text = "up, but the menus are not on the arm", label = "the arm up with nowhere to show the menus (#1330)" },
+]

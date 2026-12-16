@@ -152,6 +152,12 @@ pub struct Archive {
     /// `total_file_name_length`). Empty in canonical archives; 105 bytes in
     /// `Fallout - Voices1.bsa` [observed].
     pub name_block_tail: Vec<u8>,
+    /// The files (folder index, file index) whose stored names cannot give their path:
+    /// the archive has no folder or no file names (flag 0x1 or 0x2 clear), or the names
+    /// do not hash to the hashes stored beside them. Empty in every shipped archive
+    /// [observed: all names match their hashes, docs/spec-notes/bsa.md]. A reader finds
+    /// these by the hashes of the path asked for ([`Archive::find`], #6139).
+    pub hash_only: Vec<(usize, usize)>,
     file: ArchiveFile,
     file_len: u64,
 }
@@ -184,13 +190,42 @@ pub struct Entry<'a> {
 }
 
 impl<'a> Entry<'a> {
-    /// Full path as stored (`folder\name`), decoded from Windows-1252.
+    /// Full path as stored (`folder\name`), decoded in the run's code page.
     pub fn path(&self) -> String {
         if self.folder.name.is_empty() {
-            fnv_util::text::decode(&self.record.name)
+            self.record.decoded_name().into_owned()
         } else {
-            format!("{}\\{}", fnv_util::text::decode(&self.folder.name), fnv_util::text::decode(&self.record.name))
+            format!("{}\\{}", self.folder.decoded_name(), self.record.decoded_name())
         }
+    }
+}
+
+impl FolderRecord {
+    /// The folder's path decoded in the run's code page, as [`Entry::path`] decodes it;
+    /// borrowed when every byte is ASCII.
+    pub fn decoded_name(&self) -> std::borrow::Cow<'_, str> {
+        decode_name(&self.name)
+    }
+}
+
+impl FileRecord {
+    /// The file's name decoded in the run's code page, as [`Entry::path`] decodes it;
+    /// borrowed when every byte is ASCII.
+    pub fn decoded_name(&self) -> std::borrow::Cow<'_, str> {
+        decode_name(&self.name)
+    }
+}
+
+/// `bytes` decoded in the run's code page.
+///
+/// [design] Every code page the game's text can be in (`fnv_util::text::CodePage`: the
+/// Windows-125x pages and 936 through GB18030) reads a byte below 0x80 as that ASCII
+/// character, so an all-ASCII name, nearly every name in an archive, is its own text and
+/// is borrowed instead of copied. A name with any other byte is decoded as before.
+fn decode_name(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) if bytes.is_ascii() => std::borrow::Cow::Borrowed(text),
+        _ => std::borrow::Cow::Owned(fnv_util::text::decode(bytes)),
     }
 }
 
@@ -238,6 +273,20 @@ pub fn name_hash(name: &[u8], is_file: bool) -> u64 {
         h3 = h3.wrapping_mul(0x1003F).wrapping_add(c as u32);
     }
     ((h2.wrapping_add(h3) as u64) << 32) | lo as u64
+}
+
+/// The folder hash and the file hash of `path` (`folder\name`, either slash, any case;
+/// no folder for a file at the archive's top), as an archive's records store them: the
+/// key a file is found by when its stored names cannot give its path
+/// ([`Archive::hash_only`]). `None` when the path has a character the run's code page
+/// cannot write, so no archive can hold it.
+pub fn path_hashes(path: &str) -> Option<(u64, u64)> {
+    let p = path.replace('/', "\\");
+    let (dir, name) = match p.rfind('\\') {
+        Some(i) => (&p[..i], &p[i + 1..]),
+        None => ("", &p[..]),
+    };
+    Some((name_hash(&fnv_util::text::encode(dir)?, false), name_hash(&fnv_util::text::encode(name)?, true)))
 }
 
 fn read_bstring_z(c: &mut Cursor) -> Result<Vec<u8>, BsaError> {
@@ -395,19 +444,25 @@ impl Archive {
             }
         }
         // Consistency checks that drive the work queue; never fatal.
-        for f in &folders {
-            if has_dir_names && name_hash(&f.name, false) != f.hash {
+        let mut hash_only = Vec::new();
+        for (fi, f) in folders.iter().enumerate() {
+            let folder_named = has_dir_names && name_hash(&f.name, false) == f.hash;
+            if has_dir_names && !folder_named {
                 warnings.push(Warning {
                     code: "folder_hash_mismatch",
                     detail: format!("{} stored {:016x}", fnv_util::text::decode(&f.name), f.hash),
                 });
             }
-            for r in &f.files {
-                if has_file_names && name_hash(&r.name, true) != r.hash {
+            for (ri, r) in f.files.iter().enumerate() {
+                let file_named = has_file_names && name_hash(&r.name, true) == r.hash;
+                if has_file_names && !file_named {
                     warnings.push(Warning {
                         code: "file_hash_mismatch",
                         detail: format!("{} stored {:016x}", fnv_util::text::decode(&r.name), r.hash),
                     });
+                }
+                if !(folder_named && file_named) {
+                    hash_only.push((fi, ri));
                 }
                 if r.offset as u64 + r.stored_size() as u64 > file_len {
                     warnings.push(Warning {
@@ -473,7 +528,7 @@ impl Archive {
         for w in &warnings {
             tracing::debug!(code = w.code, detail = %w.detail, "BSA layout anomaly");
         }
-        Ok(Archive { header, folders, warnings, name_block_tail, file: ArchiveFile(file.into()), file_len })
+        Ok(Archive { header, folders, warnings, name_block_tail, hash_only, file: ArchiveFile(file.into()), file_len })
     }
 
     /// The tables' half of [`check`]: every file record's data lies inside the file. An
@@ -501,6 +556,13 @@ impl Archive {
         self.file_len
     }
 
+    /// Whether the archive stores folder and file names (flags 0x1 and 0x2), so a file's
+    /// path can be read from its tables; without them only the hashes say which file is
+    /// which ([`Archive::hash_only`]).
+    pub fn names_present(&self) -> bool {
+        self.header.archive_flags & flags::DIR_NAMES != 0 && self.header.archive_flags & flags::FILE_NAMES != 0
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = Entry<'_>> {
         self.folders.iter().enumerate().flat_map(|(fi, f)| {
             f.files.iter().enumerate().map(move |(ri, r)| Entry { folder: f, record: r, folder_index: fi, file_index: ri })
@@ -508,7 +570,7 @@ impl Archive {
     }
 
     pub fn is_compressed(&self, r: &FileRecord) -> bool {
-        (self.header.archive_flags & flags::COMPRESSED_DEFAULT != 0) ^ r.toggles_compression()
+        compressed_in(&self.header, r)
     }
 
     /// Whether each data block starts with the file's path: flag 0x100 in a version 104
@@ -516,7 +578,7 @@ impl Archive {
     /// with another meaning [documented: UESP "Oblivion Mod:BSA File Format" and "Skyrim
     /// Mod:Archive File Format"].
     pub fn embeds_names(&self) -> bool {
-        self.header.version != VERSION_103 && self.header.archive_flags & flags::EMBED_FILE_NAMES != 0
+        embeds_names_in(&self.header)
     }
 
     /// The exact stored bytes of a file's data block (still compressed, with any
@@ -540,53 +602,43 @@ impl Archive {
         let embedded = self.embeds_names();
         let compressed = self.is_compressed(r);
         self.seek_to_entry(r)?;
-        let mut file = self.file.0.as_ref();
-        let mut remaining = u64::from(r.stored_size());
-        let mut name_bytes_read = 0;
-        let truncated = |reason| BsaError::Truncated(format!("{}: {reason}", fnv_util::text::decode(&r.name)));
-        if embedded {
-            if remaining == 0 {
-                return Err(truncated("empty block"));
-            }
-            let mut length = [0];
-            file.read_exact(&mut length)?;
-            name_bytes_read = 1;
-            let name_len = u64::from(length[0]);
-            if remaining <= name_len {
-                return Err(truncated("embedded name"));
-            }
-            file.seek(SeekFrom::Current(name_len as i64))?;
-            remaining -= 1 + name_len;
-        }
+        prefix_from(self.file.0.as_ref(), r, compressed, embedded, limit)
+    }
 
-        let mut body = file.take(remaining);
-        let prefix = if compressed {
-            if remaining < 4 {
-                return Err(truncated("compressed block shorter than 4 bytes"));
-            }
-            let mut size = [0; 4];
-            body.read_exact(&mut size)?;
-            let size = u32::from_le_bytes(size) as usize;
-            let decompress = |err| BsaError::Decompress { path: fnv_util::text::decode(&r.name), err };
-            if size > MAX_DECOMPRESSED_FILE {
-                return Err(decompress(fnv_inflate::InflateError::OutputLimit));
-            }
-            let mut prefix = vec![0; limit.min(size)];
-            fnv_inflate::zlib_prefix(&mut body, &mut prefix).map_err(decompress)?;
-            prefix
+    /// The decoded bytes `[offset, offset + len)` of a file, and what reading them took
+    /// ([`RangeRead`]). An uncompressed entry is read at exactly those bytes, after its
+    /// embedded name when the archive has them (one byte, the name's length, is read to
+    /// find where the contents start). A compressed entry is one zlib stream with no random
+    /// access into it, so the whole entry is read and inflated and the range cut from the
+    /// result. A range past the end of the contents is an error of kind `InvalidInput`, never
+    /// a short read.
+    pub fn read_range(&mut self, r: &FileRecord, offset: u64, len: usize) -> Result<RangeRead, BsaError> {
+        if self.is_compressed(r) {
+            let bytes = range_of(self.read_stored(r)?.decode()?, r, offset, len)?;
+            return Ok(RangeRead { bytes, compressed: true, read: u64::from(r.stored_size()) });
+        }
+        let embedded = self.embeds_names();
+        let start = entry_offset(r, self.file_len)?;
+        empty_named_block(r, embedded)?;
+        let mut file = self.file.0.as_ref();
+        file.seek(SeekFrom::Start(start))?;
+        let name_len = if embedded {
+            let mut b = [0];
+            file.read_exact(&mut b)?;
+            Some(b[0])
         } else {
-            let mut prefix = vec![0; limit.min(remaining as usize)];
-            body.read_exact(&mut prefix)?;
-            prefix
+            None
         };
-        Ok((prefix, name_bytes_read + remaining - body.limit()))
+        let (skip, size) = stored_body(r, name_len)?;
+        check_range(r, offset, len, size)?;
+        file.seek(SeekFrom::Start(start + skip + offset))?;
+        let mut bytes = vec![0u8; len];
+        file.read_exact(&mut bytes)?;
+        Ok(RangeRead { bytes, compressed: false, read: u64::from(embedded) + len as u64 })
     }
 
     fn seek_to_entry(&mut self, r: &FileRecord) -> Result<(), BsaError> {
-        let offset = u64::from(r.offset);
-        if offset + u64::from(r.stored_size()) > self.file_len {
-            return Err(BsaError::Truncated(format!("data for {} beyond end", fnv_util::text::decode(&r.name))));
-        }
+        let offset = entry_offset(r, self.file_len)?;
         self.file.0.as_ref().seek(SeekFrom::Start(offset))?;
         Ok(())
     }
@@ -651,33 +703,244 @@ impl Archive {
         out
     }
 
-    /// Look up a file by full path (case-insensitive, either slash).
+    /// Look up a file by full path (case-insensitive, either slash): by its hashes, then by
+    /// its stored names, except for a file whose names cannot give its path
+    /// ([`Archive::hash_only`]), which the hashes alone find.
     pub fn find(&self, path: &str) -> Option<(usize, usize)> {
+        let (dh, fh) = path_hashes(path)?;
         let p = path.replace('/', "\\");
         let (dir, name) = match p.rfind('\\') {
             Some(i) => (&p[..i], &p[i + 1..]),
             None => ("", &p[..]),
         };
-        let dir_b = fnv_util::text::encode(dir)?;
-        let name_b = fnv_util::text::encode(name)?;
-        let dh = name_hash(&dir_b, false);
-        let fh = name_hash(&name_b, true);
-        let dir_lower: Vec<u8> = dir_b.iter().map(|b| b.to_ascii_lowercase()).collect();
-        let name_lower: Vec<u8> = name_b.iter().map(|b| b.to_ascii_lowercase()).collect();
+        let dir_lower: Vec<u8> = fnv_util::text::encode(dir)?.to_ascii_lowercase();
+        let name_lower: Vec<u8> = fnv_util::text::encode(name)?.to_ascii_lowercase();
         for (fi, f) in self.folders.iter().enumerate() {
             if f.hash != dh {
                 continue;
             }
-            if !f.name.is_empty() && f.name.to_ascii_lowercase() != dir_lower {
-                continue;
-            }
             for (ri, r) in f.files.iter().enumerate() {
-                if r.hash == fh && (r.name.is_empty() || r.name.to_ascii_lowercase() == name_lower) {
+                if r.hash != fh {
+                    continue;
+                }
+                let named = (f.name.is_empty() || f.name.to_ascii_lowercase() == dir_lower)
+                    && (r.name.is_empty() || r.name.to_ascii_lowercase() == name_lower);
+                if named || self.hash_only.contains(&(fi, ri)) {
                     return Some((fi, ri));
                 }
             }
         }
         None
+    }
+}
+
+fn compressed_in(header: &Header, r: &FileRecord) -> bool {
+    (header.archive_flags & flags::COMPRESSED_DEFAULT != 0) ^ r.toggles_compression()
+}
+
+fn embeds_names_in(header: &Header) -> bool {
+    header.version != VERSION_103 && header.archive_flags & flags::EMBED_FILE_NAMES != 0
+}
+
+/// Whether file `r` of an archive with `header` is stored compressed: the archive's default
+/// (flag 0x4) turned over by the file's own toggle bit ([`SIZE_COMPRESSION_TOGGLE`]), as
+/// [`Archive::is_compressed`] says, for a caller that keeps the header and the records
+/// without the [`Archive`].
+pub fn entry_compressed(header: &Header, r: &FileRecord) -> bool {
+    compressed_in(header, r)
+}
+
+/// A run of a file's decoded bytes read on its own ([`Archive::read_range`],
+/// [`ArchiveFile::read_range_at`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RangeRead {
+    pub bytes: Vec<u8>,
+    /// The entry is compressed: the whole of it was read and inflated for the range.
+    pub compressed: bool,
+    /// Bytes read from the archive file: the range (and the one byte of an embedded name's
+    /// length) for an uncompressed entry, the whole stored block for a compressed one.
+    pub read: u64,
+}
+
+/// Where the contents of an uncompressed block start after the block's offset, and how long
+/// they are. `name_len`: the block's first byte when the archive embeds names (its path's
+/// length), `None` when it does not. A block too short for its name is refused as
+/// [`decode_block_checked`] refuses it.
+fn stored_body(r: &FileRecord, name_len: Option<u8>) -> Result<(u64, u64), BsaError> {
+    let size = u64::from(r.stored_size());
+    let Some(n) = name_len.map(u64::from) else { return Ok((0, size)) };
+    let label = fnv_util::text::decode(&r.name);
+    if size == 0 {
+        return Err(BsaError::Truncated(format!("{label}: empty block")));
+    }
+    if size < 1 + n {
+        return Err(BsaError::Truncated(format!("{label}: embedded name")));
+    }
+    Ok((1 + n, size - 1 - n))
+}
+
+/// Refuse an empty block in an archive that embeds names before its name's length byte is
+/// read: that byte would be the next block's, or past the end of the archive, and the
+/// refusal is the one [`stored_body`] gives.
+fn empty_named_block(r: &FileRecord, embedded: bool) -> Result<(), BsaError> {
+    if embedded && r.stored_size() == 0 {
+        stored_body(r, Some(0))?;
+    }
+    Ok(())
+}
+
+/// Refuse a range that does not lie inside contents of `size` bytes.
+fn check_range(r: &FileRecord, offset: u64, len: usize, size: u64) -> Result<(), BsaError> {
+    match offset.checked_add(len as u64) {
+        Some(end) if end <= size => Ok(()),
+        _ => Err(BsaError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{}: bytes {offset}..{} asked for, the file holds {size}", fnv_util::text::decode(&r.name), offset.saturating_add(len as u64)),
+        ))),
+    }
+}
+
+/// The range `[offset, offset + len)` of a file's decoded contents.
+fn range_of(mut decoded: Vec<u8>, r: &FileRecord, offset: u64, len: usize) -> Result<Vec<u8>, BsaError> {
+    check_range(r, offset, len, decoded.len() as u64)?;
+    let start = offset as usize;
+    decoded.truncate(start + len);
+    Ok(decoded.split_off(start))
+}
+
+/// Where a file's data block starts, once its whole block is known to lie inside a file of
+/// `file_len` bytes.
+fn entry_offset(r: &FileRecord, file_len: u64) -> Result<u64, BsaError> {
+    let offset = u64::from(r.offset);
+    if offset + u64::from(r.stored_size()) > file_len {
+        return Err(BsaError::Truncated(format!("data for {} beyond end", fnv_util::text::decode(&r.name))));
+    }
+    Ok(offset)
+}
+
+/// Up to `limit` decoded bytes of the block `file` is positioned at, and how many bytes were
+/// read: the work of [`Archive::read_prefix`] for any reader. The embedded name is read past
+/// rather than sought over, so a reader without a cursor of its own can do it; the count still
+/// leaves the name's bytes out, as before.
+fn prefix_from<R: Read>(mut file: R, r: &FileRecord, compressed: bool, embedded: bool, limit: usize) -> Result<(Vec<u8>, u64), BsaError> {
+    let mut remaining = u64::from(r.stored_size());
+    let mut name_bytes_read = 0;
+    let truncated = |reason| BsaError::Truncated(format!("{}: {reason}", fnv_util::text::decode(&r.name)));
+    if embedded {
+        if remaining == 0 {
+            return Err(truncated("empty block"));
+        }
+        let mut length = [0];
+        file.read_exact(&mut length)?;
+        name_bytes_read = 1;
+        let name_len = u64::from(length[0]);
+        if remaining <= name_len {
+            return Err(truncated("embedded name"));
+        }
+        // A name is at most 255 bytes (its length is one byte).
+        let mut name = [0u8; 255];
+        file.read_exact(&mut name[..name_len as usize])?;
+        remaining -= 1 + name_len;
+    }
+
+    let mut body = file.take(remaining);
+    let prefix = if compressed {
+        if remaining < 4 {
+            return Err(truncated("compressed block shorter than 4 bytes"));
+        }
+        let mut size = [0; 4];
+        body.read_exact(&mut size)?;
+        let size = u32::from_le_bytes(size) as usize;
+        let decompress = |err| BsaError::Decompress { path: fnv_util::text::decode(&r.name), err };
+        if size > MAX_DECOMPRESSED_FILE {
+            return Err(decompress(fnv_inflate::InflateError::OutputLimit));
+        }
+        let mut prefix = vec![0; limit.min(size)];
+        fnv_inflate::zlib_prefix(&mut body, &mut prefix).map_err(decompress)?;
+        prefix
+    } else {
+        let mut prefix = vec![0; limit.min(remaining as usize)];
+        body.read_exact(&mut prefix)?;
+        prefix
+    };
+    Ok((prefix, name_bytes_read + remaining - body.limit()))
+}
+
+/// [design] A reader of a shared archive file that keeps its own position: each read names
+/// the offset it reads at (Windows `seek_read`, Unix `read_at`), so no lock and no shared
+/// seek is needed, and threads reading one archive at once do not wait on each other. A
+/// positional read may return fewer bytes than asked; `read_exact` on this reader loops until
+/// the buffer is full and gives `UnexpectedEof` at the end of the file, as it does on a `File`.
+#[cfg(any(windows, unix))]
+struct ReadAt<'a> {
+    file: &'a File,
+    pos: u64,
+}
+
+#[cfg(any(windows, unix))]
+impl Read for ReadAt<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(windows)]
+        let n = std::os::windows::fs::FileExt::seek_read(self.file, buf, self.pos)?;
+        #[cfg(unix)]
+        let n = std::os::unix::fs::FileExt::read_at(self.file, buf, self.pos)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+/// Reads of the mounted file at an entry's own offset, with no `&mut Archive`: the header,
+/// the file's length at opening and the file record are all they need, and a caller keeps
+/// those beside the handle. They give the same bytes and the same errors as
+/// [`Archive::read_stored`] and [`Archive::read_prefix`].
+///
+/// [design] On Windows a positional read also moves the handle's shared cursor (Unix's does
+/// not), so these must not run while an [`Archive`] opened on the same handle seeks and reads
+/// through it; a caller uses one or the other for a handle. [`ArchiveFile::reopen`] opens a
+/// new handle, whose cursor is its own.
+#[cfg(any(windows, unix))]
+impl ArchiveFile {
+    /// [`Archive::read_stored`] without a lock or a seek: the stored block of `r` in an archive
+    /// with `header`, whose file was `file_len` bytes long when it was opened.
+    pub fn read_stored_at(&self, header: &Header, file_len: u64, r: &FileRecord) -> Result<StoredBlock, BsaError> {
+        let offset = entry_offset(r, file_len)?;
+        let mut raw = vec![0u8; r.stored_size() as usize];
+        let _span = tracing::trace_span!("bsa_read_stored_bytes").entered();
+        ReadAt { file: self.0.as_ref(), pos: offset }.read_exact(&mut raw)?;
+        Ok(StoredBlock { raw, compressed: compressed_in(header, r), embedded_name: embeds_names_in(header), name: r.name.clone() })
+    }
+
+    /// [`Archive::read_prefix`] without a lock or a seek.
+    pub fn read_prefix_at(&self, header: &Header, file_len: u64, r: &FileRecord, limit: usize) -> Result<(Vec<u8>, u64), BsaError> {
+        if limit == 0 {
+            return Ok((Vec::new(), 0));
+        }
+        let offset = entry_offset(r, file_len)?;
+        prefix_from(ReadAt { file: self.0.as_ref(), pos: offset }, r, compressed_in(header, r), embeds_names_in(header), limit)
+    }
+
+    /// [`Archive::read_range`] without a lock or a seek: the same bytes and the same errors.
+    pub fn read_range_at(&self, header: &Header, file_len: u64, r: &FileRecord, offset: u64, len: usize) -> Result<RangeRead, BsaError> {
+        if compressed_in(header, r) {
+            let bytes = range_of(self.read_stored_at(header, file_len, r)?.decode()?, r, offset, len)?;
+            return Ok(RangeRead { bytes, compressed: true, read: u64::from(r.stored_size()) });
+        }
+        let embedded = embeds_names_in(header);
+        let start = entry_offset(r, file_len)?;
+        empty_named_block(r, embedded)?;
+        let name_len = if embedded {
+            let mut b = [0];
+            ReadAt { file: self.0.as_ref(), pos: start }.read_exact(&mut b)?;
+            Some(b[0])
+        } else {
+            None
+        };
+        let (skip, size) = stored_body(r, name_len)?;
+        check_range(r, offset, len, size)?;
+        let mut bytes = vec![0u8; len];
+        let _span = tracing::trace_span!("bsa_read_stored_bytes").entered();
+        ReadAt { file: self.0.as_ref(), pos: start + skip + offset }.read_exact(&mut bytes)?;
+        Ok(RangeRead { bytes, compressed: false, read: u64::from(embedded) + len as u64 })
     }
 }
 
@@ -1147,6 +1410,217 @@ mod tests {
         assert!(matches!(archive.read_prefix(&record, 3), Err(BsaError::Truncated(_))));
     }
 
+    /// What kind of error a read gave, for comparing the positional reads with the cursor ones.
+    #[cfg(any(windows, unix))]
+    fn error_kind<T>(r: &Result<T, BsaError>) -> String {
+        match r {
+            Ok(_) => "ok".into(),
+            Err(BsaError::Io(e)) => format!("io {:?}", e.kind()),
+            Err(BsaError::Truncated(_)) => "truncated".into(),
+            Err(BsaError::Decompress { err, .. }) => format!("decompress {err:?}"),
+            Err(e) => format!("other {e}"),
+        }
+    }
+
+    /// Positional reads give the bytes of the cursor reads: an uncompressed and a compressed
+    /// entry, with and without embedded names, whole blocks and prefixes of every length.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn positional_reads_match_cursor_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("at.bsa");
+        let data: Vec<u8> = (0..70_000u32).map(|i| (i * 7 % 253) as u8).collect();
+        for embed in [false, true] {
+            let named = if embed { flags::EMBED_FILE_NAMES } else { 0 };
+            let files = [(false, &b"flat.dds"[..], &b"textures\\flat.dds"[..]), (true, b"packed.dds", b"textures\\packed.dds")]
+                .into_iter()
+                .map(|(compressed, name, full)| WriteFile {
+                    name: name.to_vec(),
+                    size_flag_bits: if compressed { SIZE_COMPRESSION_TOGGLE } else { 0 },
+                    data: encode_block(&data, compressed, embed.then_some(full)),
+                })
+                .collect();
+            let folders = [WriteFolder { name: b"textures".to_vec(), files }];
+            write_archive(&mut File::create(&path).unwrap(), flags::DIR_NAMES | flags::FILE_NAMES | named, 2, 0, &folders).unwrap();
+            let mut archive = Archive::open(&path).unwrap();
+            let (file, header, len) = (archive.file(), archive.header.clone(), archive.file_len());
+            for record in archive.folders[0].files.clone() {
+                let old = archive.read_stored(&record).unwrap();
+                let new = file.read_stored_at(&header, len, &record).unwrap();
+                assert_eq!((&new.raw, new.compressed, new.embedded_name, &new.name), (&old.raw, old.compressed, old.embedded_name, &old.name));
+                assert_eq!(new.decode().unwrap(), data);
+                for limit in [0, 1, 148, 5000, data.len(), data.len() + 10] {
+                    assert_eq!(file.read_prefix_at(&header, len, &record, limit).unwrap(), archive.read_prefix(&record, limit).unwrap(), "embed {embed} limit {limit}");
+                }
+            }
+        }
+    }
+
+    /// A range of a file read on its own is the same bytes as that range of the whole file,
+    /// stored or compressed, with and without embedded names, by the cursor and the
+    /// positional reader alike; a stored entry reads only the range (and the name's length
+    /// byte), a compressed one its whole block; a range past the end is an error, not a
+    /// short read.
+    #[test]
+    fn ranges_are_the_whole_files_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("range.bsa");
+        let data: Vec<u8> = (0..70_000u32).map(|i| (i * 11 % 251) as u8).collect();
+        for embed in [false, true] {
+            let named = if embed { flags::EMBED_FILE_NAMES } else { 0 };
+            let files = [(false, &b"flat.dds"[..], &b"textures\\flat.dds"[..]), (true, b"packed.dds", b"textures\\packed.dds")]
+                .into_iter()
+                .map(|(compressed, name, full)| WriteFile {
+                    name: name.to_vec(),
+                    size_flag_bits: if compressed { SIZE_COMPRESSION_TOGGLE } else { 0 },
+                    data: encode_block(&data, compressed, embed.then_some(full)),
+                })
+                .collect();
+            let folders = [WriteFolder { name: b"textures".to_vec(), files }];
+            write_archive(&mut File::create(&path).unwrap(), flags::DIR_NAMES | flags::FILE_NAMES | named, 2, 0, &folders).unwrap();
+            let mut archive = Archive::open(&path).unwrap();
+            #[cfg(any(windows, unix))]
+            let (file, header, len) = (archive.file(), archive.header.clone(), archive.file_len());
+            for record in archive.folders[0].files.clone() {
+                let compressed = archive.is_compressed(&record);
+                assert_eq!(entry_compressed(&archive.header, &record), compressed);
+                let whole = archive.extract(&record).unwrap();
+                for (offset, n) in [(0u64, 0usize), (0, 148), (148, 5000), (60_000, 10_000), (69_999, 1), (70_000, 0)] {
+                    let got = archive.read_range(&record, offset, n).unwrap();
+                    assert_eq!(got.bytes, whole[offset as usize..offset as usize + n], "embed {embed} {offset}+{n}");
+                    assert_eq!(got.compressed, compressed);
+                    let read = if compressed { u64::from(record.stored_size()) } else { u64::from(embed) + n as u64 };
+                    assert_eq!(got.read, read, "embed {embed} {offset}+{n}");
+                    #[cfg(any(windows, unix))]
+                    assert_eq!(file.read_range_at(&header, len, &record, offset, n).unwrap(), got);
+                }
+                for (offset, n) in [(0u64, 70_001usize), (69_999, 2), (70_001, 0), (u64::MAX, 1)] {
+                    assert!(matches!(archive.read_range(&record, offset, n), Err(BsaError::Io(e)) if e.kind() == io::ErrorKind::InvalidInput), "{offset}+{n}");
+                    #[cfg(any(windows, unix))]
+                    assert!(matches!(file.read_range_at(&header, len, &record, offset, n), Err(BsaError::Io(e)) if e.kind() == io::ErrorKind::InvalidInput), "{offset}+{n}");
+                }
+            }
+        }
+    }
+
+    /// An empty block in an archive that embeds names is refused as an empty block by a range
+    /// read, before any byte is read (the name's length byte would be the next block's, or lie
+    /// past the archive's end).
+    #[test]
+    fn an_empty_named_block_is_refused_before_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.bsa");
+        let files = vec![
+            WriteFile { name: b"full.dds".to_vec(), size_flag_bits: 0, data: encode_block(b"abc", false, Some(&b"textures\\full.dds"[..])) },
+            WriteFile { name: b"empty.dds".to_vec(), size_flag_bits: 0, data: Vec::new() },
+        ];
+        let folders = [WriteFolder { name: b"textures".to_vec(), files }];
+        write_archive(&mut File::create(&path).unwrap(), flags::DIR_NAMES | flags::FILE_NAMES | flags::EMBED_FILE_NAMES, 2, 0, &folders).unwrap();
+        let mut archive = Archive::open(&path).unwrap();
+        let record = archive.folders[0].files.iter().find(|r| r.stored_size() == 0).expect("the empty block").clone();
+        let empty = |e: &BsaError| matches!(e, BsaError::Truncated(why) if why.ends_with("empty block"));
+        assert!(archive.read_range(&record, 0, 0).is_err_and(|e| empty(&e)));
+        #[cfg(any(windows, unix))]
+        {
+            let (file, header, len) = (archive.file(), archive.header.clone(), archive.file_len());
+            assert!(file.read_range_at(&header, len, &record, 0, 0).is_err_and(|e| empty(&e)));
+        }
+    }
+
+    /// Positional reads fail as the cursor reads do: damaged blocks, a record pointing past
+    /// the end, and a file cut short after it was opened.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn positional_reads_fail_as_cursor_reads_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.bsa");
+        let mut over = encode_block(b"abc", true, Some(b"over.dds"));
+        over[9..13].copy_from_slice(&((MAX_DECOMPRESSED_FILE + 1) as u32).to_le_bytes());
+        let mut short = encode_block(b"abc", true, Some(b"short.dds"));
+        short.truncate(16);
+        let folders = [WriteFolder { name: b"textures".to_vec(), files: vec![
+            WriteFile { name: b"over.dds".to_vec(), size_flag_bits: SIZE_COMPRESSION_TOGGLE, data: over },
+            WriteFile { name: b"short.dds".to_vec(), size_flag_bits: SIZE_COMPRESSION_TOGGLE, data: short },
+            WriteFile { name: b"name.dds".to_vec(), size_flag_bits: 0, data: vec![2, b'a'] },
+            WriteFile { name: b"tiny.dds".to_vec(), size_flag_bits: SIZE_COMPRESSION_TOGGLE, data: vec![0, 1, 2] },
+            WriteFile { name: b"last.dds".to_vec(), size_flag_bits: 0, data: encode_block(b"the last block", false, Some(b"last.dds")) },
+        ] }];
+        write_archive(&mut File::create(&path).unwrap(), flags::DIR_NAMES | flags::FILE_NAMES | flags::EMBED_FILE_NAMES, 2, 0, &folders).unwrap();
+        let mut archive = Archive::open(&path).unwrap();
+        let (file, header, len) = (archive.file(), archive.header.clone(), archive.file_len());
+        let mut records = archive.folders[0].files.clone();
+        let mut past = records[0].clone();
+        past.offset = len as u32;
+        records.push(past);
+        let compare = |archive: &mut Archive, record: &FileRecord| {
+            let label = fnv_util::text::decode(&record.name);
+            let (old, new) = (archive.read_stored(record), file.read_stored_at(&header, len, record));
+            assert_eq!(error_kind(&new), error_kind(&old), "{label} stored");
+            // The whole block's outcome: a prefix of three bytes can end before the fault.
+            let stored = error_kind(&new);
+            let (old, new) = (archive.read_prefix(record, 3), file.read_prefix_at(&header, len, record, 3));
+            assert_eq!(error_kind(&new), error_kind(&old), "{label} prefix");
+            (stored, error_kind(&new))
+        };
+        let kinds: Vec<(String, String)> = records.iter().map(|r| compare(&mut archive, r)).collect();
+        // The damaged blocks fail when they are decoded (the prefix), the record past the
+        // end when its stored bytes are asked for.
+        assert!(kinds.iter().any(|(_, prefix)| prefix.starts_with("decompress")), "{kinds:?}");
+        assert!(kinds.iter().any(|(_, prefix)| prefix == "truncated"), "{kinds:?}");
+        assert_eq!(kinds.last().unwrap().0, "truncated", "{kinds:?}");
+        // Cut the file short under the open handle: the last block's read runs off the end.
+        let last = archive.folders[0].files.iter().max_by_key(|r| r.offset).unwrap().clone();
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(len - 1).unwrap();
+        assert_eq!(compare(&mut archive, &last).0, format!("io {:?}", io::ErrorKind::UnexpectedEof));
+    }
+
+    /// Many threads reading different entries of one archive through its one shared handle
+    /// at once each get their own entry's bytes.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn positional_reads_from_many_threads_get_their_own_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("many.bsa");
+        let contents: Vec<Vec<u8>> = (0..32u32).map(|i| (0..(i * 1543 + 5)).map(|j| (j * 13 + i * 3) as u8).collect()).collect();
+        let files = contents
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let compress = i % 2 == 0;
+                WriteFile {
+                    name: format!("f{i}.nif").into_bytes(),
+                    size_flag_bits: if compress { SIZE_COMPRESSION_TOGGLE } else { 0 },
+                    data: encode_block(c, compress, Some(format!("meshes\\t\\f{i}.nif").as_bytes())),
+                }
+            })
+            .collect();
+        let folders = [WriteFolder { name: b"meshes\\t".to_vec(), files }];
+        write_archive(&mut File::create(&path).unwrap(), flags::DIR_NAMES | flags::FILE_NAMES | flags::EMBED_FILE_NAMES, 1, 0, &folders).unwrap();
+        let archive = Archive::open(&path).unwrap();
+        let (file, header, len) = (archive.file(), archive.header.clone(), archive.file_len());
+        let records: Vec<FileRecord> = (0..contents.len())
+            .map(|i| {
+                let (f, r) = archive.find(&format!("meshes\\t\\f{i}.nif")).unwrap();
+                archive.folders[f].files[r].clone()
+            })
+            .collect();
+        drop(archive);
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let (file, header, records, contents) = (&file, &header, &records, &contents);
+                s.spawn(move || {
+                    for k in 0..records.len() * 4 {
+                        let i = (k * 5 + t) % records.len();
+                        let block = file.read_stored_at(header, len, &records[i]).unwrap();
+                        assert_eq!(block.decode().unwrap(), contents[i], "f{i}");
+                        let (prefix, _) = file.read_prefix_at(header, len, &records[i], 100).unwrap();
+                        assert_eq!(prefix, contents[i][..contents[i].len().min(100)], "f{i} prefix");
+                    }
+                });
+            }
+        });
+    }
+
     #[test]
     fn hash_examples() {
         // Values observed in the user's Update.bsa / Fallout - Misc.bsa directories.
@@ -1184,6 +1658,33 @@ mod tests {
                 }],
             },
         ]
+    }
+
+    /// A path's hashes are its folder's and its name's, in any case and with either slash;
+    /// an archive written with its names has no file found by hash only, one written
+    /// without them has every file so, and its own lookup finds them by hash (#6139).
+    #[test]
+    fn files_without_usable_names_are_found_by_hash() {
+        assert_eq!(path_hashes("Meshes/Clutter\\Cup.NIF"), Some((name_hash(b"meshes\\clutter", false), name_hash(b"cup.nif", true))));
+        assert_eq!(path_hashes("top.txt"), Some((0, name_hash(b"top.txt", true))));
+        let open = |archive_flags: u32| {
+            let mut bytes = Vec::new();
+            write_archive(&mut bytes, archive_flags, 0x3, 0, &sample()).unwrap();
+            let path = std::env::temp_dir().join(format!("fnv-bsa-hash-only-{archive_flags}-{}.bsa", std::process::id()));
+            std::fs::write(&path, &bytes).unwrap();
+            let a = Archive::open(&path).unwrap();
+            let _ = std::fs::remove_file(&path);
+            a
+        };
+        let named = open(flags::DIR_NAMES | flags::FILE_NAMES);
+        assert!(named.names_present() && named.hash_only.is_empty());
+        let nameless = open(0);
+        assert!(!nameless.names_present());
+        assert_eq!(nameless.hash_only.len(), named.entries().count());
+        for e in named.entries() {
+            assert_eq!(nameless.find(&e.path()), Some((e.folder_index, e.file_index)), "{}", e.path());
+            assert_eq!(nameless.find(&e.path().to_uppercase().replace('\\', "/")), Some((e.folder_index, e.file_index)));
+        }
     }
 
     #[test]

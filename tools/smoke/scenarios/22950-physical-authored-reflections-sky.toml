@@ -1,0 +1,39 @@
+[[scenario]]
+name = "physical-authored-reflections-sky"
+source = "[design, #6467 slice S0; #5367, #6124] docs/spec-notes/pbr-materials.md \"Measuring the environment light\": Physical lighting with an authored set in the mount, outdoors at Goodsprings at noon, today's pairing pinned so a later slice shows up as a deliberate change: the run's reflections on (main.rs, reflection_sky.rs `run_switch`), the physical light loop and its reflection pairing in place of the display-value gate (lights.rs), the sky's image-based light on the world camera (physical_ibl.rs) and the world camera's reflection cube filled from the sky (reflection_sky.rs); generated sets only (the reflection field's fixture written into a fresh folder of the run and mounted over every loose layer, as authored-reflections-sky), no game-derived file"
+areas = ["renderer", "textures", "sky", "graphics"]
+paths = ["engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/reflection_sky/", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvf-assets/src/reflection_cube/", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/", "engine/nvf-assets/src/pbr_field/reflect.rs", "engine/nvf-assets/src/authored.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvforever/src/scene_cube.rs", "engine/nvforever/src/env_light_log.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs", "engine/vendor/bevy_pbr/src/light_probe/"]
+env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "physical-reflect-home", NVF_PLAY_TEST_GOD = "1" }
+# Physical lighting, Authored materials and Reflections on authored materials (Sky and room) pinned on (a given switch wins over a saved row in a timed run).
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720", "--graphics-only", "physical-pbr,authored-materials,authored-reflections"]
+run_seconds = 20
+timeout = 180
+expect = [
+  { re = 'pbr mount pack: \d+ generated files written under ', count = 1, label = "the generated sets are in the run's own fresh folder, mounted with the game's" },
+  { text = "physical PBR: on", count = 1, label = "the run's Physical lighting is on" },
+  { text = "authored materials: on (", count = 1 },
+  { re = 'authored materials: [1-9]\d* sets under ', count = 1, label = "the mount's index, built at the start for run_switch and logged once in its place (main.rs)" },
+  { text = "authored reflections: on (authored materials reflect the world camera's cube; under Physical lighting every surface keeps the sky's diffuse image-based light and the rest reflect the sky's diffuse cube)", count = 1, label = "under Physical lighting the reflections are on only with an `_orm` set in the mount, and the generated sets have one (#5131)" },
+  { text = "lights: physical PBR linear lighting installed", label = "the physical light loop is in place" },
+  { text = "lights: physical PBR reflection pairing installed (the sky's diffuse light on every surface; the cube's specular on opted-in fragments only, the sky's diffuse cube along the reflection on the rest)", count = 1, label = "the pairing, not the display-value gate (#5367)" },
+  { text = "physical PBR: the sky's image-based light is attached to a world camera", count = 1, label = "the sky's diffuse light reaches the world camera, with a pack too (#6124)" },
+  { re = "reflection sky: first fill of the world camera's cube \\(outdoors;", count = 1, label = "the synthetic cube's first fill, from the exterior's sky" },
+  { re = 'reflection sky summary: [1-9]\d* fills \([1-9]\d* outdoors, 0 indoors\), \d+ checks skipped as unchanged', count = 1, label = "the exit summary counts the fills" },
+]
+order = [["lights: physical PBR reflection pairing installed", "reflection sky: first fill of the world camera's cube", "reflection sky summary:"]]
+forbid = [
+  { re = 'pbr mount pack: FAIL' },
+  { re = 'reflection sky: off', label = "the cube is made" },
+  { re = 'reflection gate.*(not found|not installed)', label = "the pairing in place, or no cube could be paired" },
+  { text = "lights: reflection gate installed (", label = "under Physical lighting the pairing goes in, not the display-value gate" },
+  { text = "authored reflections: on, but no authored set in the mount reads a cube", label = "the generated sets' `_orm` reads the cube" },
+  { re = 'reflection cube: attached to \S+ \(generation \d+, intensity [\d.]+\)$', label = "never the synthetic pair in place of the sky's diffuse light: under Physical lighting the cube only pairs its specular (nvf_assets reflection_cube.rs `attach_one`)" },
+  { re = 'scene cube: (on|switched on|bound)', label = "no capture under Physical lighting (scene_cube.rs `run_mode`)" },
+  { re = 'env light( log)?: ', label = "the developer aid adds nothing with its variable unset (env_light_log.rs)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error under Physical lighting with a pack" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (a physical patch or the pairing that does not compile)" },
+  { text = "not as expected (Bevy changed?)", label = "a physical patch's anchors missing (the pairing anchors on the physical loop's text)" },
+  { text = "DeviceLost", label = "the GPU device was lost outdoors with a pack" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error' },
+]
+note = "Written 2026-12-11 for #6467 slice S0, first run 2026-12-12 (passes): the first scenario of Physical lighting with an authored pack (none existed). It pins what the code does today for that combination, so the later slices (one owner of the view's light, then the analytic sources in physical units) show up as deliberate changes to it, never as loosened lines. With the generated sets in the mount, Reflections on authored materials on and Physical lighting on, main.rs turns the run's reflections on (the mount has an `_orm` set), lights.rs puts the reflection pairing after the physical light loop, physical_ibl.rs attaches the sky's diffuse and specular cubes to the world camera and, once the synthetic cube is on the GPU, puts that cube's specular beside the sky's diffuse. Which of physical_ibl.rs (Update) and reflection_cube.rs `attach_lights` (PostUpdate) sees the first upload first depends on the render thread, so the paired line `reflection cube: attached to ... paired with physical diffuse IBL` may or may not be logged and is not expected; the unpaired form, which would put the cube's black diffuse in place of the sky's light, is forbidden. Log lines only: nothing in the scene is authored, so no picture changes."

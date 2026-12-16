@@ -1,0 +1,40 @@
+# [design: issue #1803] Compare identical first raises with and without hidden draws.
+
+[[scenario]]
+name = "dlssg-on"
+source = "#2317, docs/design/dlss-frame-generation.md: DLSS Frame Generation chosen at the start over DLSS Quality in play: DLSS-G kept loaded, Reflex through Streamline, one generated frame per real frame presented, about two frames shown per real frame; the performance overlay (--fps, NVF_FPS_LOG) reads the frames shown and the rendered ones apart"
+note = "needs NVF_DLSS_DIR with the four DLSS Frame Generation files (docs/dlss.md), an RTX 40 series or newer and Windows' GPU scheduling on. front = true: DLSS-G generates only while its window is in front, so the launch runs last with the machine to itself. --log-frame-times keeps vsync off (DLSS-G needs Display sync Off on Vulkan); the home of its own keeps a stored Display sync out."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/nv_low_latency.rs", "engine/nvforever/src/anti_lag.rs", "engine/nvforever/src/perf_overlay/*", "engine/vendor/bevy_render/src/view/window/**"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-on-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_FPS_LOG = "2" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--fps", "--no-voice", "--no-lodgen"]
+run_seconds = 32
+expect = [
+  { re = 'DLSS: slInit: eOk \(SDK 2\.14\.16, Vulkan, DLSS \+ DLSS Frame Generation \+ Reflex, frame-based tagging,', label = "slInit with DLSS, DLSS-G and Reflex, frame-based tagging" },
+  { re = 'DLSS-G: supported: DLSS-G eOk, Reflex eOk, PCL eOk;', label = "DLSS-G, Reflex and PCL supported on the adapter" },
+  { re = 'DLSS-G: ready: DLSS-G and Reflex set up .*, Reflex eLowLatency \(eOk\), .*DLSS-G kept loaded: the start.s Frame generation choice is DLSS', label = "DLSS-G kept loaded for the start's choice" },
+  { text = "frame generation: DLSS Frame Generation (NVIDIA, through Streamline;", label = "the row's choice running" },
+  { re = 'latency reduction: NVIDIA Reflex through Streamline \(sl\.reflex, eLowLatency\) on the window', label = "latency calls through Streamline's Reflex" },
+  { re = 'DLSS-G: options: mode On, 1 generated frame\(s\) per real frame \(at most \d+\), 1280x720, depth and motion 853x480, back buffers left to DLSS-G, user interface recomposition on: eOk', label = "frame generation on in play at 2x" },
+  { re = 'DLSS-G: queue parallelism eBlockNoClientQueues: each frame.s first submit waits on DLSS-G.s inputs fence \(first value [1-9]\d*\)', label = "DLSS-G leaves the game's queue free, the next frame waiting on its inputs fence (docs/design/dlss-frame-generation.md \"Queue parallelism\")" },
+  { re = 'DLSS-G: 1\d\.\d s: \d+ real frames, \d+ presented \((1\.[89]|2\.[0-2])\d* per real frame\), status eOk', label = "about two presented per real frame over ten seconds" },
+  { re = 'fps counter: FPS \d+ +\(\d+ rendered\) +[\d.]+ ms ', label = "the overlay's FPS row reads the frames shown and the rendered ones apart" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "DLSS's evaluates with the shared frame numbers, none failed" },
+  "DLSS-G: shutdown: slFreeResources(DLSS-G, viewport 0) eOk",
+]
+forbid = [
+  { re = '\]\[streamline\]\[error\]', label = "an error from Streamline in dlssg-on (e.g. a tagged image's format it cannot read)" },
+  { text = "Validation Error", label = "a Vulkan validation error" },
+  { text = "common constants cannot be found", label = "frame numbers out of step between the markers and the constants" },
+  { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk" },
+  { text = "DLSS-G: not started", label = "DLSS-G or Reflex unsupported or a function missing" },
+  { text = "tried again each frame", label = "slDLSSGSetOptions failing" },
+  { re = 'slSetTagForFrame \(|slSetConstants \(', label = "tags or constants refused" },
+  { re = 'present and acquire errors since last: [1-9]', label = "a VkResult error from DLSS-G's error callback" },
+  { text = "Couldn't get swap chain texture", label = "an acquire timeout or failure" },
+  { text = "frame generation: DLSS chosen but not running", label = "the DLSS choice held off" },
+  { text = "slEvaluateFeature: ", label = "a failed evaluate" },
+  { text = "the driver refused NVIDIA low latency", label = "the direct low latency calls" },
+]

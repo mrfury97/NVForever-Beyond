@@ -1,0 +1,24 @@
+[[scenario]]
+name = "mq-companion-arcade"
+kind = "tool"
+source = "addon-companions report (2026-10-28): the headless companion walkthrough crates/fnv-game/walkthrough/companion-arcade.actions.json, For Auld Lang Syne (VMS54), Remnants for the NCR: Arcade hired, the five Remnants gathered (20), the bunker (30), Moreno talked round, power armor training (50), stage 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/companion-arcade.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/perks.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/companion-arcade.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Arcade hired.var.ArcadeHired", equals = 1.0, label = "companion-arcade, milestone: Arcade hired: var.ArcadeHired = 1.0" },
+  { json = "observations.?label=milestone: Arcade hired.var.bHumanoidInParty", equals = 1.0, label = "companion-arcade, milestone: Arcade hired: var.bHumanoidInParty = 1.0" },
+  { json = "observations.?label=milestone: For Auld Lang Syne started (stage 10).stage", equals = 10, label = "companion-arcade, milestone: For Auld Lang Syne started (stage 10): stage = 10" },
+  { json = "observations.?label=milestone: For Auld Lang Syne started (stage 10).objective.11.displayed", equals = true, label = "companion-arcade, milestone: For Auld Lang Syne started (stage 10): objective.11.displayed = true" },
+  { json = "observations.?label=milestone: Remnants gathered (stage 20).stage", equals = 20, label = "companion-arcade, milestone: Remnants gathered (stage 20): stage = 20" },
+  { json = "observations.?label=milestone: Remnants gathered (stage 20).var.nRemnantsGathered", equals = 5.0, label = "companion-arcade, milestone: Remnants gathered (stage 20): var.nRemnantsGathered = 5.0" },
+  { json = "observations.?label=milestone: Remnants at the bunker (stage 30).stage", equals = 30, label = "companion-arcade, milestone: Remnants at the bunker (stage 30): stage = 30" },
+  { json = "observations.?label=milestone: Remnants at the bunker (stage 30).var.bRemnantsAtBunker", equals = 1.0, label = "companion-arcade, milestone: Remnants at the bunker (stage 30): var.bRemnantsAtBunker = 1.0" },
+  { json = "observations.?label=milestone: Moreno convinced.var.bMorenoConvinced", equals = 1.0, label = "companion-arcade, milestone: Moreno convinced: var.bMorenoConvinced = 1.0" },
+  { json = "observations.?label=milestone: Moreno convinced.objective.35.completed", equals = true, label = "companion-arcade, milestone: Moreno convinced: objective.35.completed = true" },
+  { json = "observations.?label=milestone: power armor training (stage 50).stage", equals = 50, label = "companion-arcade, milestone: power armor training (stage 50): stage = 50" },
+  { json = "observations.?label=milestone: power armor training (stage 50).objective.50.displayed", equals = true, label = "companion-arcade, milestone: power armor training (stage 50): objective.50.displayed = true" },
+  { json = "observations.?label=final: For Auld Lang Syne completed (stage 100).completed", equals = true, label = "companion-arcade, final: For Auld Lang Syne completed (stage 100): completed = true" },
+  { json = "observations.?label=final: For Auld Lang Syne completed (stage 100).stage", equals = 100, label = "companion-arcade, final: For Auld Lang Syne completed (stage 100): stage = 100" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the companions report (handoff doc section to be added by the coordinator)"

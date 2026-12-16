@@ -339,7 +339,7 @@ impl LightingSlotConfig {
     }
 
     pub fn to_slot(self) -> LightingSlot {
-        LightingSlot { sun: self.sun, sky: self.sky, ambient: self.ambient, ao: self.ao }
+        LightingSlot { sun: self.sun, sky: self.sky, ambient: self.ambient, ao: self.ao, ..LightingSlot::default() }
     }
 }
 
@@ -463,6 +463,7 @@ impl VisualPresetConfig {
             description: None,
             curve: c.parsed_curve(),
             exposure: c.exposure,
+            exposure_periods: crate::tone_presets::ExposurePeriods::default(),
             contrast: c.contrast,
             highlights: c.highlights,
             temperature: c.temperature,
@@ -475,23 +476,28 @@ impl VisualPresetConfig {
                 intensity: c.bloom_intensity,
                 threshold: c.bloom_threshold,
                 halation: c.bloom_halation,
+                ..BloomPreset::default()
             },
             post: PostPreset {
                 sharpening: c.sharpening,
                 warmth: c.warmth,
                 vignette: c.vignette,
                 film_grain: c.film_grain,
+                ..PostPreset::default()
             },
+            split_tone: crate::tone_presets::SplitTonePreset::default(),
             lighting: c.lighting.to_preset(),
             adaptation: AdaptationPreset {
                 ev_bias: c.adapt_ev_bias,
                 speed: c.adapt_speed,
+                ..AdaptationPreset::default()
             },
             atmosphere: AtmospherePreset {
                 fog_density: c.fog_density,
                 haze: c.haze_density,
                 sky_saturation: c.sky_saturation,
                 shafts: c.shafts_strength,
+                ..AtmospherePreset::default()
             },
             lut: LutPreset {
                 file: if c.lut_file.trim().is_empty() {

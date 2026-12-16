@@ -142,8 +142,13 @@ and 12 (2026-10-10; kept privately with NVForever's frames from the same camera)
 numbers below are the mean colours of the grass field in the frames (a 750 × 160 pixel
 region of the 1280 × 720 frames): its brightest tenth, which is grass in the light.
 
-- One mesh per cell quadrant and grass type holds a transformed copy of the type's model
-  for every plant; one material per type (texture, both faces drawn).
+- Each plant is one 48-byte record (spot, ground normal, turn, scales, shade), and each
+  shape of the type's model is on the GPU once; the vertex shader places the shape for
+  every plant of a chunk of up to 256 (grass.rs module notes) [design]. Devices without
+  storage buffers in the vertex stage, GL backends, shapes of more than 65,535 vertices and
+  the test aid `NVF_GRASS_MERGED=1` keep the earlier way: one mesh per cell quadrant and
+  grass type holding a transformed copy of the model for every plant. One material per
+  shape (texture, both faces drawn).
 - **Edges.** The texture is cut at the model's alpha-test threshold, but texels below
   the threshold cover a share of the pixel's samples (alpha / threshold) instead of
   being dropped, where the view is multisampled (alpha to coverage; grass.wesl). The

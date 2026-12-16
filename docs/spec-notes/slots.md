@@ -62,7 +62,10 @@ observed: the five casinos]:
   are alike [hypothesis].
 - **A spin**: each reel stops at one of its 14 stops, each as likely [hypothesis: the
   stops being the weights, as the record's name says]. With 2 of each, each symbol shows
-  on a reel 1 time in 7.
+  on a reel 1 time in 7. Away from Luck 5 a line that pays nothing (high Luck) or one that
+  pays (low Luck) may be spun once more ([casino-luck.md](casino-luck.md) §5; the Luck
+  loading screen gives Luck a small effect on gambling [observed: `fnvtool esm decode
+  --edid LuckLoadScreen09`, LSCR 0x0002B39D]).
 - **The payline**: the middle row of the three reels [hypothesis: the payout screen
   shows single rows].
 - **The payouts** [observed: the machine model's payout screen, `Payout_Screen` with the
@@ -241,7 +244,7 @@ observed: the five casinos]:
 
 - `fnv_game::slots` unit tests: the record's stops dealt onto a reel, every payout row,
   cherries from the left, steps and limits.
-- Smoke `slots` (tools/smoke/scenarios.toml): a slot machine at The Tops (0x0016546A in
+- Smoke `slots` (tools/smoke/scenarios/): a slot machine at The Tops (0x0016546A in
   `TOPSCasino`) activated with 200 chips: its script opens the menu (bets 1 to 75) with
   the help the first time, a spin of 5 made to stop on three oranges pays 800, a spin
   made to stop on a cherry in the left place pays 10, a losing spin; screenshots of the

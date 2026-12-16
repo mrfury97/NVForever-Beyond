@@ -618,6 +618,7 @@ mod tests {
     /// `check_point_light_mesh_visibility` takes without its frustum tests
     /// (`NoFrustumCulling`), so only which casters it may consider decides.
     fn prop_and_grass(world: &mut World) -> (Entity, Entity) {
+        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let caster = |x: f32| {
             (
                 Mesh3d::default(),

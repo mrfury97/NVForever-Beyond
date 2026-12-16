@@ -76,6 +76,7 @@ macro_rules! main_rect {
 // The tiles the model writes and the input reads, by path [documented: map_menu.xml].
 const BACKGROUND: &str = glow!("MM_Background");
 const TABLINE: &str = glow!("MM_Tabline");
+const HEADLINE_RECT: &str = main_rect!("MM_HeadlineRect");
 const TITLE: &str = main_rect!("MM_HeadlineRect/MM_Headline_Title");
 const LINE: &str = main_rect!("MM_HeadlineRect/MM_Headline_h2");
 const PLACE: &str = main_rect!("MM_HeadlineRect/MM_Headline_LocationInfo");
@@ -824,6 +825,53 @@ fn map_picture_piece(ui: &Ui, clip: &str, picture: &str) -> Option<Piece> {
 /// `MapMarkerTemplate` resolves them [documented: map_menu.xml] (`super::draw::device_brightness`).
 pub(super) fn keeps_file_brightness(ui: &Ui, tile: TileId) -> bool {
     ui.tile(tile).name.eq_ignore_ascii_case(MARKER_ROW)
+}
+
+/// [design, #7019] Draw the overlapping headline or tabs over the Local Map.
+/// The renderer uses the final piece index for ZIndex. Keep the file's clips
+/// (including nested ones) so terrain and markers still show through gaps.
+fn order_local_map(ui: &Ui, local: bool, pieces: &mut [Piece]) {
+    if !local {
+        return;
+    }
+    let Some(window) = ui.find_tile(LOCAL_CLIP).filter(|&t| shown_up(ui, t)) else { return };
+    let (x, y) = origin(ui, window);
+    let (w, h) = (num(ui, window, "width"), num(ui, window, "height"));
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let overlaps = |path, top: bool| {
+        ui.find_tile(path).filter(|&t| {
+            let (left, upper) = origin(ui, t);
+            let (width, height) = (num(ui, t, "width"), num(ui, t, "height"));
+            let lower = upper + height;
+            let crosses = if top { upper <= y && lower > y } else { upper < y + h && lower >= y + h };
+            crosses && width > 0.0 && height > 0.0 && left < x + w && left + width > x && shown_up(ui, t)
+        })
+    };
+    let headline = overlaps(HEADLINE_RECT, true);
+    let tabs = overlaps(TABLINE, false);
+    if headline.is_none() && tabs.is_none() {
+        return;
+    }
+
+    // Walk backwards so each bar piece crosses only map pieces. Leave
+    // unrelated slots fixed and preserve both groups' internal order.
+    let map = |p: &Piece| stats_menu::inside(ui, p.tile, window);
+    let Some(mut end) = pieces.iter().rposition(map) else { return };
+    for i in (0..end).rev() {
+        if ![headline, tabs].into_iter().flatten().any(|root| stats_menu::inside(ui, pieces[i].tile, root)) {
+            continue;
+        }
+        let mut at = i;
+        for j in i + 1..=end {
+            if map(&pieces[j]) {
+                pieces.swap(at, j);
+                at = j;
+            }
+        }
+        end = at;
+    }
 }
 
 /// `pieces` (in drawing order, by depth) with the map's picture ([`map_picture_piece`]) among
@@ -1932,6 +1980,7 @@ pub(crate) fn page(ui: &mut Ui, new: Option<Shown>, late: bool, tiles: &mut MapT
             let paths = world.paths();
             pieces = with_map_picture(ui, pieces, map_picture_piece(ui, paths.clip, paths.picture));
             pieces = with_map_companions(ui, pieces, map_companion_pieces(ui, world));
+            order_local_map(ui, world.local, &mut pieces);
         }
         let places = tab_places(ui, &w.tabs);
         if w.places_told.as_ref() != Some(&places) {
@@ -4544,5 +4593,79 @@ mod tests {
         let marker_in = list::child(&inboard, bar_in, list::MARKER).unwrap();
         assert_eq!(inboard.tile(bar_in).get(fnv_ui::input::OUTSIDE_CLIP), None);
         assert_eq!(inboard.tile(marker_in).get(fnv_ui::input::OUTSIDE_CLIP), None);
+    }
+
+    #[test]
+    fn local_map_orders_only_overlapping_bars_and_preserves_clips() {
+        // Extracted stock geometry [documented: installed `Fallout - Misc.bsa`
+        // sha256 61a2fdcff07eda5a19ceea6bb9cf661b250d36a231818e33d3d23be94f9299c2,
+        // `map_menu.xml` via fnvtool; see pipboy.md §5.3]: `MM_MainRect` y=50
+        // height=650, headline height=50 with no own vertical offset (spans
+        // 50..100), Local Map clip y=50 relative to the main rect, height=500
+        // (100..600), tab line at y=650. No overlap at either edge.
+        let make_ui = |clip_y: f32, clip_h: f32| {
+            let mut ui = Ui::new();
+            let xml = format!(
+                r#"<menu name="MapMenu">
+                  <rect name="GLOW_BRANCH">
+                    <rect name="MM_MainRect">
+                      <x>0</x><y>50</y><width>855</width><height>650</height>
+                      <rect name="MM_HeadlineRect">
+                        <width>855</width><height>50</height>
+                        <text name="MM_Headline_TimeDateInfo"><x>600</x><y>16</y><string>10.18.77, 14:45</string></text>
+                      </rect>
+                      <rect name="MM_LocalMap_ClipWindow">
+                        <clipwindow>1</clipwindow><x>0</x><y>{clip_y}</y><width>855</width><height>{clip_h}</height>
+                        <hotrect name="MM_LocalMap_ParentImage">
+                          <clips>1</clips><x>0</x><y>0</y><width>855</width><height>{clip_h}</height><filename>nvf:local_map</filename>
+                        </hotrect>
+                        <image name="LocalMarker"><clips>1</clips><x>620</x><y>10</y><width>24</width><height>24</height><filename>marker.dds</filename></image>
+                      </rect>
+                    </rect>
+                    <rect name="MM_Tabline"><x>0</x><y>650</y><width>855</width><height>60</height></rect>
+                  </rect>
+                </menu>"#
+            );
+            let src = fnv_ui::MemSource::default().with(r"menus\main\map_menu.xml", &xml);
+            ui.load_menu(&src, r"menus\main\map_menu.xml").unwrap();
+            ui.update();
+            ui
+        };
+
+        let check = |y, h, local, hidden: Option<&str>, expected: [usize; 6]| {
+            let mut ui = make_ui(y, h);
+            if let Some(path) = hidden {
+                let tile = ui.find_tile(path).unwrap();
+                ui.write_changed(tile, "visible", on(false));
+                ui.update();
+            }
+            let picture = map_picture_piece(&ui, LOCAL_CLIP, LOCAL_PICTURE).unwrap();
+            let piece = |path: &str| Piece { tile: ui.find_tile(path).unwrap(), ..picture.clone() };
+            let mut marker = piece(main_rect!("MM_LocalMap_ClipWindow/LocalMarker"));
+            marker.clip = Some(super::super::layout::Rect { left: 620.0, top: 80.0, width: 24.0, height: 24.0 });
+            let original = [
+                piece(HEADLINE_RECT),
+                piece(main_rect!("MM_HeadlineRect/MM_Headline_TimeDateInfo")),
+                piece(glow!("MM_MainRect")),
+                picture.clone(),
+                piece(TABLINE),
+                marker,
+            ];
+            let mut pieces = original.clone();
+            order_local_map(&ui, local, &mut pieces);
+            assert_eq!(pieces, expected.map(|i| original[i].clone()));
+            order_local_map(&ui, local, &mut pieces);
+            assert_eq!(pieces, expected.map(|i| original[i].clone()));
+        };
+        let unchanged = [0, 1, 2, 3, 4, 5];
+        let top = [3, 5, 2, 0, 4, 1];
+        let bottom = [0, 1, 2, 3, 5, 4];
+        check(50.0, 500.0, true, None, unchanged); // stock
+        check(20.0, 600.0, false, None, unchanged); // World Map
+        check(20.0, 600.0, true, None, [3, 5, 2, 0, 1, 4]);
+        check(20.0, 500.0, true, None, top);
+        check(50.0, 570.0, true, None, bottom);
+        check(20.0, 600.0, true, Some(HEADLINE_RECT), bottom);
+        check(20.0, 600.0, true, Some(TABLINE), top);
     }
 }

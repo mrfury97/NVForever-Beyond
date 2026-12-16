@@ -1,0 +1,19 @@
+[[scenario]]
+name = "pipboy-stats-heal-hardcore"
+source = "owner 2026-10-23: in Hardcore the CND page refuses a Stimpak aimed at a limb (FalloutNV.esm help text: a Doctor's Bag or a doctor is required), still uses one on the body, and the Doctor's Bag mends the limb part way (engine/nvf-play/src/pipboy/stats/, docs/spec-notes/pipboy.md 5.1)"
+note = "Hardcore on by the script aid; the console cripples the left arm and takes 50 health; the page switch to STATS waits to 22 s, since a script opens the Healing Limbs tutorial (menu 1059) about 1.0 s after the Pip-Boy comes up and a page step in that frame is lost under it (#3504); on CND a Stimpak on the left arm (refused), one on the body, then the bag"
+areas = ["pipboy", "aid"]
+paths = ["engine/nvf-play/src/pipboy/stats/*", "crates/fnv-game/src/needs.rs", "crates/fnv-game/src/functions/player.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:hardcore:1", NVF_PLAY_TEST_CONSOLE = "8:player.DamageAV LeftAttackCondition 100;8.3:player.DamageAV Health 50;9:close", NVF_PLAY_TEST_PIPBOY = "20:open,22:page=stats,29:close", NVF_PLAY_TEST_PIPBOY_STATS = "23:limb=2,23.5:use=stimpak,24.5:limb=none,25:use=stimpak,26.5:use=bag" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 31
+expect = [
+  "test aid: Hardcore mode on",
+  "combat: player's left arm crippled",
+  { re = 'pipboy stats: Stimpak not used: a Stimpak mends no limb in Hardcore mode', label = "no Stimpak on a limb in Hardcore" },
+  { re = 'pipboy stats: used Stimpak on the body \(\d+ left\)', label = "a Stimpak on the body" },
+  { re = 'aid: the player used Stimpak \(potency [\d.]+\): Health \+[\d.]+ a second', label = "the Hardcore Stimpak heals over time" },
+  { re = '''pipboy stats: used Doctor's Bag on the body''', label = "the Doctor's Bag used" },
+  { re = 'pipboy stats: CND bars head 100%, torso 100%, left arm [1-9]\d%', label = "the bag mends the arm part way" },
+]
+order = [["Stimpak not used: a Stimpak mends no limb", "used Stimpak on the body", "used Doctor's Bag"]]

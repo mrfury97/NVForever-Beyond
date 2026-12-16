@@ -1,0 +1,16 @@
+# ------------------------------------------------------------------ wait and sleep
+
+[[scenario]]
+name = "sleep-novac"
+source = "CLAUDE.md: after changes to the Wait and Sleep menu, to sleeping or to the people during a wait (docs/spec-notes/wait-menu.md §11)"
+areas = ["wait"]
+paths = ["engine/nvf-play/src/wait*", "crates/fnv-game/src/rest.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_NEAR = "000CEB03", NVF_PLAY_TEST_ACTIVATE = "16", NVF_PLAY_TEST_WAIT = "24:hours=3,25:accept" }
+args = ["--cell", "NovacPlayersRoom", "--play", "--hour", "22"]
+run_seconds = 36
+expect = [
+  "wait menu: open as sleep",
+  { re = 'sleep: hour', count = 3 },
+  { re = 'on screen: .* \[message 00062747\]$', label = "the Well Rested message (AbilityWellRestedStartMsg)" },
+  { re = 'wait summary.*\b1 sleeps told to a bed.s script' },
+]

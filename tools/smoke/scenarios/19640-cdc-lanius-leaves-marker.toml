@@ -1,0 +1,14 @@
+[[scenario]]
+name = "cdc-lanius-leaves-marker"
+source = "#2155 (docs/design/alert.md §5.2, observer checks 105-109; crates/fnv-ai/src/alert.rs package_holds): Legate Lanius on a Travel package to VLegateWaitPlayerMarker with Continue During Combat leaves the marker to fight a hostile player and goes back to it after the fight, as the original's Lanius did (left within 1.2 s, on the marker again 3 to 5 s after); before, he stayed on the marker"
+note = "Lanius (VLegionLegateLaniusREF 0x00137A9D) is moved to VLegateWaitPlayerMarker and given VLegateRunToRanger01 (Travel to the marker, radius 256, Continue During Combat: the package the owner's save nvfLanius has him on); the player is put at VLegateCampLegateRuleMarker02REF, 760 units off (the observer's at_760); StartCombat at 10 s, StopCombat at 35 s; god mode"
+areas = ["combat", "alert"]
+paths = ["crates/fnv-ai/src/alert.rs", "crates/fnv-game/src/awareness.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "1:moveto:VLegionLegateLaniusREF:VLegateWaitPlayerMarker:0:0:0,1.5:call:VLegionLegateLaniusREF:AddScriptPackage:VLegateRunToRanger01,2:moveto:player:VLegateCampLegateRuleMarker02REF:0:0:0,10:combat:VLegionLegateLaniusREF:player,35:call:VLegionLegateLaniusREF:StopCombat" }
+args = ["--play", "--pos=109397,20263,6200", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "00137A9D"]
+run_seconds = 50
+order = [[
+  { re = 'ai \[[\d:]+\] 00137A9D: (runs|walks) at the player', label = "he leaves his marker for the player" },
+  { re = 'ai \[[\d:]+\] 00137A9D: has searched: back to the place of VLegateRunToRanger01', label = "the fight over, he goes back to his marker" },
+]]
+forbid = [{ re = 'ai \[[\d:]+\] 00137A9D: keeps to its package', label = "his package holding him in the fight" }]

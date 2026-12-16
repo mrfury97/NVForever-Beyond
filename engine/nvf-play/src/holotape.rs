@@ -56,6 +56,8 @@ pub struct Holotape {
     held: bool,
     /// Responses started so far.
     pub started: u64,
+    /// True while `playing` refers to a Code Mods 0.2 audio note.
+    codemod_playing: bool,
     /// The result scripts of Voice notes' lines due (note, 0 begin / 1 end), run by
     /// [`run_scripts`] with the world at hand.
     scripts: Vec<(FormId, usize)>,
@@ -72,6 +74,7 @@ impl Holotape {
             stop_sound(commands, e, StopReason::Holotape);
         }
         self.playing = None;
+        self.codemod_playing = false;
         self.queue.clear();
         self.held = false;
         self.paused = false;
@@ -86,6 +89,37 @@ impl Holotape {
     }
 }
 
+fn is_codemod_note(form: u32) -> bool {
+    (fnv_codemod::phase2c1::CODEMOD_NOTE_FORM_BASE..fnv_codemod::phase2c1::CODEMOD_NOTE_FORM_END).contains(&form)
+}
+
+fn wav_duration_secs(bytes: &[u8]) -> Option<f64> {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut offset = 12usize;
+    let mut byte_rate: Option<u32> = None;
+    let mut data_size: Option<u32> = None;
+    while offset + 8 <= bytes.len() {
+        let id = &bytes[offset..offset + 4];
+        let size = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().ok()?);
+        let payload_start = offset + 8;
+        let payload_end = payload_start.saturating_add(size as usize).min(bytes.len());
+        if id == b"fmt " && payload_end >= payload_start + 12 {
+            byte_rate = Some(u32::from_le_bytes(bytes[payload_start + 8..payload_start + 12].try_into().ok()?));
+        } else if id == b"data" {
+            data_size = Some(size);
+        }
+        if byte_rate.is_some() && data_size.is_some() {
+            break;
+        }
+        offset = payload_start.saturating_add((size as usize).saturating_add(size as usize & 1));
+    }
+    let rate = byte_rate.filter(|&r| r > 0)? as f64;
+    let size = data_size? as f64;
+    Some((size / rate).clamp(0.1, 3600.0))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn play(
     mut commands: Commands,
@@ -98,8 +132,20 @@ fn play(
     mut sounds: Option<ResMut<Assets<AudioSource>>>,
     sinks: Query<&AudioSink, (With<HolotapeSound>, Without<Retiring>)>,
     mut effects: MessageWriter<PlaySound>,
+    p2c1: Option<Res<crate::codemod_p2c1::Phase2c1Bridge>>,
+    p2a: Option<Res<crate::codemod_p2a::Phase2aBridge>>,
 ) {
     let st = &mut *tape_state;
+    // If a codemod note was retired or unloaded while playing, stop its sound immediately.
+    if st.codemod_playing {
+        let still_live = st
+            .playing
+            .is_some_and(|n| p2c1.as_deref().and_then(|b| b.note_by_form(n.0)).is_some());
+        if !still_live {
+            info!("holotape: stopping retired codemod audio note");
+            st.stop(&mut commands);
+        }
+    }
     let Some(rt) = script.rt.as_mut() else { return };
     // PlayHolotape and StopHolotape (`fnv_game::nvse_jg9`): a note is played as one
     // picked, but picking the one playing goes on with it rather than pausing it; a stop
@@ -137,6 +183,49 @@ fn play(
             } else {
                 info!("holotape: {} goes on", g.data.name(*note));
             }
+            continue;
+        }
+        if is_codemod_note(note.0) {
+            let Some(cm_note) = p2c1.as_deref().and_then(|b| b.note_by_form(note.0)) else {
+                info!("holotape: codemod note {} is no longer registered", FormId(note.0));
+                continue;
+            };
+            let Some(audio_path) = cm_note.spec.audio_asset.as_deref() else {
+                info!("holotape: codemod note {} has no audio asset", cm_note.spec.title);
+                continue;
+            };
+            let raw = match p2a
+                .as_deref()
+                .ok_or_else(|| "Phase2aBridge unavailable".to_string())
+                .and_then(|b| b.read_mod_asset(&cm_note.owner.mod_id, audio_path, &[".wav", ".ogg"], 16 * 1024 * 1024))
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    warn!("holotape: failed to load codemod audio {} for {}: {e}", audio_path, cm_note.spec.title);
+                    continue;
+                }
+            };
+            let Some(bytes) = crate::sfx::checked(audio_path, raw) else {
+                warn!("holotape: codemod audio {} failed audio validation", audio_path);
+                continue;
+            };
+            let seconds = wav_duration_secs(&bytes).unwrap_or(5.0);
+            st.stop(&mut commands);
+            st.entity = match (settings.play, sounds.as_mut()) {
+                (true, Some(assets)) => {
+                    let source = AudioSource { bytes: bytes.into() };
+                    let playback = PlaybackSettings::DESPAWN.with_volume(Volume::Linear(settings.volume.max(0.0)));
+                    Some(commands.spawn((AudioPlayer::new(assets.add(source)), playback, HolotapeSound, SoundCategory::Voice)).id())
+                }
+                _ => None,
+            };
+            st.playing = Some(*note);
+            st.codemod_playing = true;
+            st.total = seconds;
+            st.elapsed = 0.0;
+            st.ends_at = now + seconds;
+            st.started += 1;
+            info!("holotape: codemod note {} plays {} ({seconds:.2} s)", cm_note.spec.title, audio_path);
             continue;
         }
         match g.note_tape(*note) {
@@ -202,8 +291,11 @@ fn play(
     }
     st.entity = None;
     let Some((path, seconds)) = st.queue.pop() else {
+        let was_codemod = st.codemod_playing;
         st.stop(&mut commands);
-        st.scripts.push((note, 1));
+        if !was_codemod {
+            st.scripts.push((note, 1));
+        }
         info!("holotape: {} is over", g.data.name(note));
         return;
     };

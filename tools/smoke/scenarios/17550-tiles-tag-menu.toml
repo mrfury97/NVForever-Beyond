@@ -1,0 +1,22 @@
+[[scenario]]
+name = "tiles-tag-menu"
+source = "[design] chargen.md §3.1: open, take and give back a skill, refuse the limit, Reset, and Done dim then bright"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/tag_menu.rs", "engine/nvf-play/src/tiles/selection_menu.rs", "engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "CharGenMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:SetTagSkills:3:0", NVF_PLAY_TEST_CHARGEN = "22:done,23:pick:Guns,24:pick:Guns,25:pick:Guns,26:pick:Speech,27:pick:Survival,28:pick:Barter,29:reset,30:pick:Guns,31:pick:Speech,32:pick:Survival,34:done", NVF_PLAY_TEST_SHOTS = "21:tiles_tag_open.png,26.5:tiles_tag_dim.png,27.5:tiles_tag_bright.png,29.5:tiles_tag_reset.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 38
+expect = [
+  { re = "tiles: CharGenMenu drawn from tiles \\(", count = 1, label = "tiles-tag-menu: check 1" },
+  { text = "chargen: tag-skill menu open", count = 1, label = "tiles-tag-menu: check 2" },
+  { text = "Guns given back", count = 1, label = "tiles-tag-menu: check 3" },
+  { text = "Barter refused", count = 1, label = "tiles-tag-menu: check 4" },
+  { text = "chargen: reset", count = 1, label = "tiles-tag-menu: check 5" },
+  { text = "chargen: Done refused: 0 of 3 skills tagged", count = 1, label = "tiles-tag-menu: check 6" },
+  { text = "tiles: CharGenMenu Done target 0", label = "tiles-tag-menu: check 7" },
+  { text = "tiles: CharGenMenu Done target 1", label = "tiles-tag-menu: check 8" },
+  { text = "chargen: done, tag skills: Guns, Speech, Survival", count = 1, label = "tiles-tag-menu: check 9" },
+  { text = "ui sounds: tag skills accepted: UIMenuOK", count = 1, label = "tiles-tag-menu: check 10" },
+  { text = "CharGenMenu drawn by hand", count = 0, label = "tiles-tag-menu: check 11" },
+  { re = "tiles: CharGenMenu .* drawn at .*not the", count = 0, label = "tiles-tag-menu: check 12" },
+]

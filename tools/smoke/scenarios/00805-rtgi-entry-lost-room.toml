@@ -1,0 +1,21 @@
+[[scenario]]
+name = "rtgi-entry-lost-room"
+source = "[design, #7974] engine/nvforever/src/rtgi_volume/entry/lost.rs: a room whose bounce light lost the graphics device under this build (here marked by the developer aid NVF_PLAY_DEBUG_RTGI_LOST_ROOMS, as the cache folder's rtgi-lost-rooms.txt would) keeps the stock light on the next start: refused before anything of it is taken, one line for the visit, and the screen comes down"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches). The file itself is written only by a run that keeps a cache folder, never by a smoke run without a home of its own; its reading and writing are lost.rs's unit tests."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/lost.rs", "engine/nvforever/src/rtgi_volume/entry/visit.rs", "engine/nvforever/src/crash.rs"]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LOST_ROOMS = "00103DF9", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+order = [[
+  "rtgi entry: the device: admitted",
+  { re = "rtgi entry: 00103DF9 visit 0: refused, a run of this build lost the graphics device during this room's bounce light \\(#7974\\); the stock light here until the next update; stock light for the visit", label = "the marked house keeps the stock light" },
+  "loading screen down after",
+]]
+expect = [{ re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the visit" }]
+forbid = [
+  { text = "the room's structures charged", label = "nothing of the marked house goes to the GPU" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread" },
+  { text = "Caught rendering error", label = "a rendering error" },
+]

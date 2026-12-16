@@ -180,11 +180,13 @@ pub fn draw(
     glyphs: Res<crate::pad::PadGlyphs>,
     roots: Query<Entity, With<CaravanRoot>>,
     _time: AidTime,
-    (mut kit, mut shown, mut hints): (Local<Option<Kit>>, Local<Option<String>>, Local<String>),
+    (mut kit, mut shown, mut hints): (Local<crate::interface::Kept<Kit>>, Local<Option<String>>, Local<String>),
 ) {
     let view_w = view_width(window.single().ok());
     let table = view.as_ref().map(|v| v.image.clone()).filter(|_| screen.0.as_ref().is_some_and(|s| s.stage == Stage::Play));
-    let key = screen.0.as_ref().map(|s| view_key(s, view_w, table.is_some()));
+    // The view's pixels too: the help box's whole-pixel lines and Sharp drawings are made
+    // for them (`crate::lockpick::help`).
+    let key = screen.0.as_ref().map(|s| format!("{}:{:?}", view_key(s, view_w, table.is_some()), crate::interface::view_px()));
     if key == *shown {
         return;
     }
@@ -199,7 +201,11 @@ pub fn draw(
     *shown = key;
     let Some(s) = screen.0.as_ref() else { return };
     let bc = crate::interface::bc_supported(formats.as_deref());
-    let kit = kit.get_or_insert_with(|| Kit::load(data.as_deref(), &mut images, bc));
+    // New letters (`crate::vector_font::screen_face`): drawn again.
+    if kit.stale() {
+        *shown = None;
+    }
+    let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
     let mut c = Ctx { kit, data: data.as_deref(), images: &mut images, bc, glyphs: &glyphs };
     spawn(&mut commands, &mut c, s, view_w, table);
 }
@@ -223,15 +229,29 @@ fn spawn(commands: &mut Commands, c: &mut Ctx, s: &Session, view_w: f32, table: 
         // The table at the UI scale, in the middle of the view (`crate::interface::menu_frame`,
         // #1631); the planks (or the 3D table) fill the view.
         crate::interface::in_menu_frame(r, crate::interface::MIDDLE, |r| {
-            // A view narrower than 16:9 (16:10, 4:3) shows the whole frame, smaller.
-            let frame = Node { position_type: PositionType::Absolute, left: u((view_w - FRAME_W) / 2.0), top: u(0.0), width: u(FRAME_W), height: u(960.0), ..default() };
-            let fit = UiTransform { scale: Vec2::splat((view_w / FRAME_W).min(1.0)), ..default() };
-            r.spawn((frame, fit)).with_children(|f| match s.stage {
-                Stage::Bet => bet(f, c, s, dim),
-                Stage::Deck => deck(f, c, s, dim),
-                Stage::Play => play(f, c, s, dim, flat),
-                Stage::Results => results(f, c, s, dim),
-        });
+            // A view narrower than 16:9 (16:10, 4:3) shows the whole frame, smaller. The game's
+            // font: upstream's frame scaled about its middle by a transform. Sharp: the frame
+            // laid out at that size in the same place, its contents in units `k` times the
+            // scope's, so the sharp letters are made at the size they are shown (a transform
+            // shrinks letters made at the full size, and they came out soft) [observed: the
+            // audit of 2026-11-29].
+            let k = (view_w / FRAME_W).min(1.0);
+            let (frame, fit) = if crate::vector_menu::on() {
+                let frame = Node { position_type: PositionType::Absolute, left: u((view_w - FRAME_W * k) / 2.0), top: u(480.0 * (1.0 - k)), width: u(FRAME_W * k), height: u(960.0 * k), ..default() };
+                (frame, UiTransform::default())
+            } else {
+                let frame = Node { position_type: PositionType::Absolute, left: u((view_w - FRAME_W) / 2.0), top: u(0.0), width: u(FRAME_W), height: u(960.0), ..default() };
+                (frame, UiTransform { scale: Vec2::splat(k), ..default() })
+            };
+            r.spawn((frame, fit)).with_children(|f| {
+                let _units = crate::vector_menu::on().then(|| crate::interface::units_at(crate::interface::unit_scale() * k));
+                match s.stage {
+                    Stage::Bet => bet(f, c, s, dim),
+                    Stage::Deck => deck(f, c, s, dim),
+                    Stage::Play => play(f, c, s, dim, flat),
+                    Stage::Results => results(f, c, s, dim),
+                }
+            });
         if let Some(h) = &s.help {
             let clear = help_clear(c, s, view_w);
             crate::lockpick::help::spawn_clear(r, c, h, view_w, clear);
@@ -311,9 +331,20 @@ fn bet(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Session, dim: f32) {
     sign(p, c, dim);
     let b = amber(255.0);
     let (x, y, w, h) = BET_BRACKET;
-    bracket(p, c, x, y, w, h);
+    // Sharp: lockpicking's bracket in vector over the boxes' backing, which takes the glass's
+    // place (`crate::lockpick::screen::sharp_info_box`) [design:
+    // "check all box UIs and make sure they have their Sharp font version"]. The game's
+    // font keeps upstream's pictures and glass.
+    let sharp = crate::vector_menu::on();
+    if sharp {
+        crate::lockpick::screen::sharp_info_box(p, c, x, y, w, h, b);
+    } else {
+        bracket(p, c, x, y, w, h);
+    }
     let rows = [(s.opponent_name.clone(), s.bet.bid), (tr("Current Ante:").into(), s.bet.ante), (tr("Total Funds:").into(), s.bet.funds)];
-    crate::casino_hud::glass(p, BET_X.0, BET_ROWS[0] + 2.0, BET_X.1 - BET_X.0, BET_ROWS[2] - BET_ROWS[0] + 32.0);
+    if !sharp {
+        crate::casino_hud::glass(p, BET_X.0, BET_ROWS[0] + 2.0, BET_X.1 - BET_X.0, BET_ROWS[2] - BET_ROWS[0] + 32.0);
+    }
     for ((title, value), y) in rows.iter().zip(BET_ROWS) {
         c.text_in(p, FontKind::Menu, title, BET_X.0, y, false, b);
         c.text_in(p, FontKind::Menu, &value.to_string(), BET_X.1, y, true, b);
@@ -371,9 +402,17 @@ fn deck(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Session, dim: f32) {
     c.text_in(p, FontKind::Menu, tr("Caravan Deck"), 87.0, 395.0, false, b);
     c.text_in(p, FontKind::Menu, &s.deck.len().to_string(), 507.0, 395.0, true, b);
     button(p, c, tr("Randomize Caravan Deck"), &s.hint(&[KeyCode::KeyS]), 1380.0, 395.0, CaravanInput::Randomize, true);
-    c.image(p, "interface\\shared\\line\\solid.dds", at(33.0, 480.0, FRAME_W - 66.0, THICK), b);
-    c.text_in(p, FontKind::Menu, "<", 33.0, 462.0, false, b);
-    c.text_in(p, FontKind::Menu, ">", FRAME_W - 33.0, 462.0, true, b);
+    if crate::vector_menu::on() {
+        // Sharp: the line and the kit's triangles at its ends in vector, square-ended with the
+        // dark glow, their middles on the line's (`sharp_deck_line`) [design:
+        // "check all box UIs and make sure they have their Sharp font version"].
+        // The game's font keeps upstream's picture and "<" ">".
+        crate::vector_menu::spawn(p, &sharp_deck_line(), 0.0, DECK_LINE_MID - crate::vector_menu::ARROW.y / 2.0, b, c.images);
+    } else {
+        c.image(p, "interface\\shared\\line\\solid.dds", at(33.0, 480.0, FRAME_W - 66.0, THICK), b);
+        c.text_in(p, FontKind::Menu, "<", 33.0, 462.0, false, b);
+        c.text_in(p, FontKind::Menu, ">", FRAME_W - 33.0, 462.0, true, b);
+    }
     p.spawn((Button, CaravanButton(CaravanInput::Step(-1)), at(20.0, 455.0, 50.0, 50.0)));
     p.spawn((Button, CaravanButton(CaravanInput::Step(1)), at(FRAME_W - 70.0, 455.0, 50.0, 50.0)));
     c.text_in(p, FontKind::Menu, tr("Total Cards:"), 87.0, 515.0, false, b);
@@ -476,6 +515,16 @@ fn caravan(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Session, side: usize, 
 /// An outline round a place: lit for the one shown; clickable.
 fn mark(p: &mut ChildSpawnerCommands, c: &mut Ctx, at0: Vec2, size: Vec2, shown: bool, cmd: CaravanInput) {
     let col = if shown { amber(255.0) } else { amber(110.0) };
+    if crate::vector_menu::on() {
+        // Sharp: the outline as one frame in vector round the place, its corners joined on the
+        // pixel, the kit's line for both (the one shown told by its brightness)
+        // (`sharp_mark`) [design: "check all box UIs and make
+        // sure they have their Sharp font version"]. The game's font keeps upstream's pictures.
+        let t = crate::vector_menu::LINE;
+        crate::vector_menu::spawn(p, &sharp_mark(size), at0.x - t, at0.y - t, col, c.images);
+        p.spawn((Button, CaravanButton(cmd), at(at0.x, at0.y, size.x, size.y)));
+        return;
+    }
     let t = if shown { MARK + 1.0 } else { MARK };
     let solid = "interface\\shared\\line\\solid.dds";
     c.image(p, solid, at(at0.x - t, at0.y - t, size.x + 2.0 * t, t), col);
@@ -483,6 +532,32 @@ fn mark(p: &mut ChildSpawnerCommands, c: &mut Ctx, at0: Vec2, size: Vec2, shown:
     c.image(p, solid, at(at0.x - t, at0.y, t, size.y), col);
     c.image(p, solid, at(at0.x + size.x, at0.y, t, size.y), col);
     p.spawn((Button, CaravanButton(cmd), at(at0.x, at0.y, size.x, size.y)));
+}
+
+/// Where the deck builder's line across the view has its middle: the picture's, 2 thick
+/// from 480 down.
+const DECK_LINE_MID: f32 = 480.0 + THICK / 2.0;
+
+/// The deck builder's line with Sharp on, in a box the frame's width by the kit's arrow's
+/// height (its middle on [`DECK_LINE_MID`]): the kit's triangle pointing left where "<"
+/// stood (33 in), the one pointing right where ">" ended (33 from the right), and the line
+/// between them [`crate::vector_menu::ARROW_GAP`] from each, its middle on theirs.
+fn sharp_deck_line() -> crate::vector_menu::Drawing {
+    use crate::vector_menu::{Dir, Drawing, ARROW, ARROW_GAP, LINE};
+    let (l, r) = (33.0, FRAME_W - 33.0);
+    Drawing::new(FRAME_W, ARROW.y)
+        .arrow(l, 0.0, ARROW.x, ARROW.y, Dir::Left)
+        .hline(l + ARROW.x + ARROW_GAP, r - ARROW.x - ARROW_GAP, (ARROW.y - LINE) / 2.0)
+        .arrow(r - ARROW.x, 0.0, ARROW.x, ARROW.y, Dir::Right)
+}
+
+/// The outline round a place `size` large with Sharp on: a frame [`crate::vector_menu::LINE`]
+/// thick all round it, in a box that much larger on every side (its top left `LINE` up and
+/// left of the place's).
+fn sharp_mark(size: Vec2) -> crate::vector_menu::Drawing {
+    let t = crate::vector_menu::LINE;
+    let (w, h) = (size.x + 2.0 * t, size.y + 2.0 * t);
+    crate::vector_menu::Drawing::new(w, h).frame(0.0, 0.0, w, h)
 }
 
 fn marks(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Session, g: &Game) {
@@ -869,6 +944,49 @@ pub fn fade(mut commands: Commands, screen: Res<CaravanScreen>, time: AidTime, r
 #[cfg(test)]
 mod value_colour_tests {
     use super::*;
+
+    /// A drawing's parts as rectangles (`None` for a triangle).
+    fn rects(d: &crate::vector_menu::Drawing) -> Vec<Option<Rect>> {
+        d.parts
+            .iter()
+            .map(|p| match &p.form {
+                crate::vector_hud::Form::Rect(r) => Some(*r),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_sharp_deck_line_runs_between_its_arrows_on_their_middle() {
+        use crate::vector_menu::{ARROW, ARROW_GAP, LINE};
+        let d = sharp_deck_line();
+        let r = rects(&d);
+        assert_eq!((r[0], r[2]), (None, None), "a triangle at each end");
+        let line = r[1].unwrap();
+        // The line's middle on the arrows' (the box's), and on the picture's line.
+        assert!((line.center().y - ARROW.y / 2.0).abs() < 1e-4);
+        assert!((DECK_LINE_MID - ARROW.y / 2.0 + line.center().y - 481.0).abs() < 1e-4);
+        assert_eq!((line.min.x, line.max.x), (33.0 + ARROW.x + ARROW_GAP, FRAME_W - 33.0 - ARROW.x - ARROW_GAP));
+        assert!((line.height() - LINE).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_sharp_mark_closes_round_the_place() {
+        use crate::vector_menu::LINE;
+        let d = sharp_mark(CARD);
+        assert_eq!(d.size, CARD + Vec2::splat(2.0 * LINE));
+        // Drawn LINE up and left of the place: the inner edges are the place's.
+        let inner = d.parts.iter().filter_map(|p| match &p.form {
+            crate::vector_hud::Form::Rect(r) => Some(*r),
+            _ => None,
+        });
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        for r in inner {
+            lo = lo.min(r.min);
+            hi = hi.max(r.max);
+        }
+        assert_eq!((lo, hi), (Vec2::ZERO, CARD + Vec2::splat(2.0 * LINE)));
+    }
 
     #[test]
     fn sold_values_are_white_and_over_26_red() {

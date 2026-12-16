@@ -125,7 +125,8 @@ impl Game<'_> {
     /// scene asked for, a reload, a blow under way).
     pub fn stimpak_wanted(&mut self, actor: FormId, free: bool) -> Option<(FormId, FormId)> {
         let npc = crate::functions::base_of(self, actor).and_then(|b| self.data.sig(b)) == Some(*b"NPC_");
-        if actor == FormId::PLAYER_REF || !npc {
+        // SetNoWeaponSearch: it uses no aid in combat (`Game::no_weapon_search`).
+        if actor == FormId::PLAYER_REF || !npc || self.no_weapon_search(actor) {
             return None;
         }
         let now = self.time;

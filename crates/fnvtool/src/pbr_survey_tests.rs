@@ -448,8 +448,10 @@ fn a_fixture_pack_reports_every_group() {
     // The text report names each group, and shows a stray newline escaped.
     let text = s.text();
     assert!(text.contains(r"rock_p.dds\n"), "{text}");
-    // A ground height found: the report says anti-tiling keeps it from loading (#5135).
-    assert!(text.contains("with terrain anti-tiling on, these heights are not loaded"), "{text}");
+    // A ground height found: since #7343 anti-tiling no longer keeps it from loading, so the
+    // report has no such caveat (#5135 had one).
+    assert!(text.contains("alpha read as terrain height (Terrain parallax and Authored materials on): 1"), "{text}");
+    assert!(!text.contains("these heights are not loaded"), "{text}");
     for group in ["1. Textures", "2. Game height maps", "3. Ground packs", "4. Authored sets", "5. Files nothing reads"] {
         assert!(text.contains(group), "{group}\n{text}");
     }
@@ -543,6 +545,24 @@ fn the_load_check_follows_the_loader() {
     let whole = dx10_dds(BC4_UNORM, 8, 8, 4, 0);
     assert_eq!(load_check(&whole[..148], whole.len() as u64, &[Role::Linear]).1, Loads::Yes);
     assert!(matches!(load_check(b"not a dds", 9, &[Role::Colour]).1, Loads::No(_)));
+    // Uncompressed 24-bit (`R8G8B8`), 5x3 with three levels of tight rows (45 + 6 + 3 bytes):
+    // taken in every role, as the engine's loader takes it; a byte short is cut off.
+    let mut rgb = vec![0u8; 128];
+    rgb[..4].copy_from_slice(b"DDS ");
+    for (at, v) in [(4usize, 124u32), (8, 0x2_1007), (12, 3), (16, 5), (28, 3), (76, 32), (80, 0x40), (88, 24), (92, 0xFF_0000), (96, 0xFF00), (100, 0xFF), (108, 0x1000)] {
+        rgb[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    rgb.resize(128 + 54, 0x40);
+    let (header, loads) = load_check(&rgb, rgb.len() as u64, &[Role::Colour, Role::Normal, Role::Linear]);
+    assert_eq!((header.unwrap().format, loads), ("R8G8B8".to_string(), Loads::Yes));
+    assert_eq!(check(&rgb, &[]), Loads::Yes);
+    assert!(matches!(load_check(&rgb, rgb.len() as u64 - 1, &[Role::Colour]).1, Loads::No(_)));
+    assert_eq!(fnv_pbr::orm_refusal(fnv_dds::Format::R8G8B8), None, "the survey lists no 24-bit `_orm` as refused");
+    // The DX10 codes of the legacy uncompressed layouts load as those layouts (dds.md §6.2).
+    for (code, name) in [(85, "B5G6R5_UNORM"), (86, "B5G5R5A1_UNORM"), (88, "B8G8R8X8_UNORM"), (93, "B8G8R8X8_UNORM_SRGB"), (115, "B4G4R4A4_UNORM")] {
+        let (header, loads) = load_check(&dx10_dds(code, 5, 3, 3, 0), dx10_dds(code, 5, 3, 3, 0).len() as u64, &[Role::Colour, Role::Normal, Role::Linear]);
+        assert_eq!((header.unwrap().format, loads), (name.to_string(), Loads::Yes), "dxgi {code}");
+    }
 }
 
 /// A pack installed loose into Data (the surveyed folder is the Data folder): replacers are

@@ -55,6 +55,27 @@ pub fn built_in_label(name: &str) -> &'static str {
     label(name, fnv_ui::strings::built_in(name).unwrap_or_default())
 }
 
+/// The setting `name`'s text when the load order defines it, else `ours` in the language
+/// NVForever's own words are shown in (`lang/`): for the HUD, the prompts and the menus that
+/// a localized install names in its language plugin and an English one leaves to our words
+/// (#5956) [design].
+pub fn word(name: &str, ours: &'static str) -> &'static str {
+    label(name, fnv_util::words::tr(ours))
+}
+
+/// A prompt's verb as [`word`], without the `:` a localized install's setting ends with
+/// (`sTargetTypeOpen`, `sTargetTypeTake`, `sSteal`, `sSearch` … end with one) [observed:
+/// the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956]: the prompt puts the name on the line below the verb [design; hypothesis:
+/// the colon joins verb and name on one line in the original].
+pub fn verb(name: &str, ours: &'static str) -> &'static str {
+    no_colon(word(name, ours))
+}
+
+fn no_colon(w: &str) -> &str {
+    let t = w.trim_end();
+    t.strip_suffix(':').map_or(t, str::trim_end)
+}
+
 fn label_in<'a>(defined: Option<&'a HashMap<String, String>>, name: &str, ours: &'a str) -> &'a str {
     defined.and_then(|m| m.get(&name.to_ascii_lowercase())).map_or(ours, String::as_str)
 }
@@ -77,6 +98,16 @@ mod tests {
         assert_eq!(label_in(Some(&m), "fSomething", "x"), "x");
         // Before the settings are read (tests, the viewer): our word.
         assert_eq!(label_in(None, "sInventoryWeight", "Wg"), "Wg");
+    }
+
+    #[test]
+    fn a_verb_drops_the_settings_colon() {
+        assert_eq!(no_colon("Xyzzy:"), "Xyzzy");
+        assert_eq!(no_colon("Plugh: "), "Plugh");
+        assert_eq!(no_colon("Open"), "Open");
+        assert_eq!(no_colon("Open: Goodsprings"), "Open: Goodsprings");
+        // Before the settings are read: our word.
+        assert_eq!(verb("sTargetTypeOpen", "Open"), "Open");
     }
 
     #[test]

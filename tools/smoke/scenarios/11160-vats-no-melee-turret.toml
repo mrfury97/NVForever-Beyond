@@ -1,0 +1,13 @@
+[[scenario]]
+name = "vats-no-melee-turret"
+source = "ESM gap audit medium group 3 (docs/spec-notes/actor-flags.md §1): no VATS melee mark on an actor flagged No VATS Melee (the ceiling turrets)"
+note = "a ceiling turret (CrTurretCeiling01) placed at the player (GOD) at 3 s (PlaceAtMe puts it at the player); with a machete drawn, V and a click on it: the mark is refused"
+areas = ["vats", "combat"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "crates/fnv-game/src/actor_values.rs", "crates/fnv-game/src/data.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:CrTurretCeiling01:1:200:0", NVF_PLAY_TEST_EQUIP = "000CE569", NVF_PLAY_TEST_CONTROL = "4:weapon,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,11:v", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'vats mode: [0-9A-F]{8} is flagged No VATS Melee: not marked with a melee weapon', label = "the melee mark on the turret is refused" },
+]
+forbid = [{ re = 'vats mode: marked ', label = "the turret is marked" }]

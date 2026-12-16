@@ -1,0 +1,13 @@
+[[scenario]]
+name = "marker-found-write"
+source = "issue #1571: a save made inside a found map marker's radius pays nothing for it on load; the first half: Goodsprings is found, then saved (marker-found-load reads this save, so run them together)"
+areas = ["save", "map"]
+paths = ["engine/nvf-play/src/compass.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "marker-found-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "18:save marker-found;19:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 22
+expect = [
+  { re = 'compass: discovered .*\+10 XP', label = "the town is found, 10 XP" },
+  { re = 'save: wrote .*marker-found\.nvfsave', label = "the save is written" },
+]
+order = [["compass: discovered", "save: wrote"]]

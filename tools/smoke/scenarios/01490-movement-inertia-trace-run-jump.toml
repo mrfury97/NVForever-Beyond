@@ -1,0 +1,13 @@
+[[scenario]]
+name = "movement-inertia-trace-run-jump"
+source = "owner 2026-11-17 (\"when holding W - moving forward and jumping, the landing animation has a lag/hitch\"; engine/nvforever/src/player_body.rs MotionTrace): a frame-by-frame trace of jumps while running east down Goodsprings' main street with the rifle out (10/12.5/15 s) and back west with it put away (23/25.5/28 s), the street clear ahead both ways (the cell's start ran into a house), for finding a hitch at the landing (tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/head_bob.rs", "engine/nvforever/src/view_sway.rs", "engine/nvf-play/src/inertia.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-run-jump.csv", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "4:weapon,10:jump,12.5:jump,15:jump,19:weapon,23:jump,25.5:jump,28:jump", NVF_PLAY_TEST_MOVE = "8:1:0,17:0:0,21:1:0,30:0:0", NVF_PLAY_TEST_LOOK = "18.5:270:0", NVF_PLAY_TEST_SHOTS = "7.5:run_jump_east.png,14:run_jump_east_mid.png,20.5:run_jump_west.png,27:run_jump_west_mid.png" }
+args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 32
+expect = [
+  { re = 'motion trace: writing', label = "the trace of the running jumps is written" },
+  { re = 'player body summary: [4-9] falls', label = "the running jumps: the jumps were taken" },
+  { re = 'player body summary: weapon sway on', label = "the running jumps: the run reached its end" },
+]

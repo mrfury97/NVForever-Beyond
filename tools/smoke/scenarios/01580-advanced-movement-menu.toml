@@ -1,0 +1,14 @@
+[[scenario]]
+name = "advanced-movement-menu"
+source = "owner 2026-11-15 (\"simplify the Advanced Movement menu\"; engine/nvf-play/src/settings_layout.rs, settings_view.rs; docs/design/player-body.md §1.4a.3): the NVF Features tab lists the Global Toggle and Movement Weight (owner 2026-11-15) under Advanced Movement, then an empty line, Gameplay's three switches, an empty line and Visual Only's three, in the owner's order"
+note = "With Sprint (#3000) the tab is 24 lines and Sprint's row: 25; with Light campfires (#4885) 26; with Poker tables and Pip-Boy glance after Sprint (the owner's word, 2026-11-27) 28; with Third-person body motion's eight rows after Camera Motion (owner 2026-12-07, #6536, #6510) 36. The window is 11 lines, but `settings_view::drawn_slots` leaves off its last lines while they are an empty line or a heading whose rows would only start in the next window (#2377: a heading is drawn with its first row): line 11 is the Pip-Boy glance row, so lines 1-11 are drawn, ending at it"
+areas = ["player-body", "settings"]
+paths = ["engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/player.rs", "engine/nvforever/src/settings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:tab:NVF Features", NVF_PLAY_TEST_PAUSE_MENU = "12:inspect", NVF_PLAY_TEST_SHOTS = "13:advanced_movement_menu.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'pause menu: inspect: shown \[NVF Features > Advanced Movement\], advanced-movement, movement-weight, , \[NVF Features > Gameplay\], movement-inertia, weapon-handling, advanced-recoil, sprint, poker-tables, PipBoyGlance$', label = "the Global Toggle, Movement Weight, an empty line, Gameplay with Sprint (#3000) and then Poker tables (2026-11-27), in the owner's order, and nothing after it in this window (the note: why ten lines of eleven)" },
+  { re = 'pause menu: inspect: NVF Features, .*lines 1-11 of 37$', label = "thirty-seven lines in the tab (24, Sprint, Light campfires, Poker tables, Pip-Boy glance, Third-person body motion's eight and Seamless doors, #6118); lines 1 to 11 drawn (the note)" },
+  { text = "pause menu: inspect: window 11 lines, 11 drawn", label = "an 11-line window (the menu overhaul, #2804) drawing all eleven: its last is the Pip-Boy glance row" },
+]

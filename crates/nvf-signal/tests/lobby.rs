@@ -30,6 +30,7 @@ fn create(si: &mut StandIn, max: u8, now: Instant) -> LobbyCreated {
         name: "Courier".into(),
         listing: None,
         origin: None,
+        edition: None,
     };
     let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), now, 1_000);
     assert_eq!(status, 200, "{body}");
@@ -84,6 +85,56 @@ fn info_and_gates() {
     assert_eq!(si.create("{}", t0, 0).0, 400);
 }
 
+/// #8026: each game's store edition goes through the service as it sent it (cleaned to what a
+/// notice may show): the host's in the lobby's info, a guest's in its join request. A game
+/// from before the field says nothing, and nothing is known (None, not "").
+#[test]
+fn store_editions_pass_through_the_service() {
+    let t0 = Instant::now();
+    let mut si = StandIn::new(Config::default());
+    let mut req = CreateLobby {
+        wire: WIRE_VERSION,
+        protocol: 138,
+        build: "0.8.1".into(),
+        load_order_hash: "abc123".into(),
+        max_players: 6,
+        host_key: key(1),
+        name: "Courier".into(),
+        listing: None,
+        origin: None,
+        edition: Some("GOG<b>".into()),
+    };
+    let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 0);
+    assert_eq!(status, 200, "{body}");
+    let lobby: LobbyCreated = serde_json::from_str(&body).unwrap();
+    let info: LobbyInfo = serde_json::from_str(&si.info(&lobby.code).1).unwrap();
+    assert_eq!(info.edition.as_deref(), Some("GOGb"));
+    req.edition = None;
+    let (_, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 0);
+    let quiet: LobbyCreated = serde_json::from_str(&body).unwrap();
+    let (_, text) = si.info(&quiet.code);
+    assert!(!text.contains("edition"), "{text}");
+    assert_eq!(serde_json::from_str::<LobbyInfo>(&text).unwrap().edition, None);
+
+    let mut w = Wires::default();
+    let hc = si.open(&lobby.code).unwrap();
+    let mut h = HostClient::new(&lobby.host_secret);
+    w.send(&mut si, hc, h.take_outgoing(), t0);
+    host_events(&mut h, &mut w, hc);
+    let gc = si.open(&lobby.code).unwrap();
+    let mut g = GuestClient::joining("G", &key(5), &[], None, None, Some(""));
+    w.send(&mut si, gc, g.take_outgoing(), t0);
+    guest_events(&mut g, &mut w, gc);
+    let ev = host_events(&mut h, &mut w, hc);
+    assert!(matches!(&ev[0], HostEvent::JoinRequest { edition: Some(e), .. } if e.is_empty()), "{ev:?}");
+    let oc = si.open(&lobby.code).unwrap();
+    let mut old = GuestClient::joining("O", &key(6), &[], None, None, None);
+    w.send(&mut si, oc, old.take_outgoing(), t0);
+    guest_events(&mut old, &mut w, oc);
+    let ev = host_events(&mut h, &mut w, hc);
+    assert!(matches!(&ev[0], HostEvent::JoinRequest { edition: None, .. }), "{ev:?}");
+}
+
 #[test]
 fn origins_kept_shown_and_blocked() {
     // #4939: a build's self-reported origin, the same rules as the Worker's core.test.ts.
@@ -99,6 +150,7 @@ fn origins_kept_shown_and_blocked() {
         name: "Courier".into(),
         listing: None,
         origin: Some("Bad/Fork".into()),
+        edition: None,
     };
     let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 0);
     assert_eq!(status, 403);
@@ -119,13 +171,13 @@ fn origins_kept_shown_and_blocked() {
     w.send(&mut si, hc, h.take_outgoing(), t0);
     host_events(&mut h, &mut w, hc);
     let gc = si.open(&lobby.code).unwrap();
-    let mut g = GuestClient::joining("G", &key(5), &[], None, Some("LootJunkieAzza/NVForever"));
+    let mut g = GuestClient::joining("G", &key(5), &[], None, Some("LootJunkieAzza/NVForever"), None);
     w.send(&mut si, gc, g.take_outgoing(), t0);
     assert_eq!(guest_events(&mut g, &mut w, gc), vec![GuestEvent::Waiting { peer: 1 }]);
     let ev = host_events(&mut h, &mut w, hc);
     assert!(matches!(&ev[0], HostEvent::JoinRequest { origin, .. } if origin == "lootjunkieazza/nvforever"), "{ev:?}");
     let bc = si.open(&lobby.code).unwrap();
-    let mut b = GuestClient::joining("B", &key(6), &[], None, Some("bad/fork"));
+    let mut b = GuestClient::joining("B", &key(6), &[], None, Some("bad/fork"), None);
     w.send(&mut si, bc, b.take_outgoing(), t0);
     let ev = guest_events(&mut b, &mut w, bc);
     assert!(matches!(&ev[0], GuestEvent::Error { error, .. } if error == "origin_blocked"), "{ev:?}");
@@ -150,6 +202,7 @@ fn moderation_blocks_and_closes() {
         name: "Courier".into(),
         listing: None,
         origin: None,
+        edition: None,
     };
     let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 0);
     assert_eq!(status, 403);
@@ -224,7 +277,7 @@ fn accept_decline_full_and_held_candidates() {
     w.send(&mut si, ac, a.take_outgoing(), t0);
     assert_eq!(guest_events(&mut a, &mut w, ac), vec![GuestEvent::Waiting { peer: 1 }]);
     let ev = host_events(&mut h, &mut w, hc);
-    assert_eq!(ev, vec![HostEvent::JoinRequest { peer: 1, name: "A".into(), key: key(10), candidates: vec![a_lan], origin: "unknown".into() }]);
+    assert_eq!(ev, vec![HostEvent::JoinRequest { peer: 1, name: "A".into(), key: key(10), candidates: vec![a_lan], origin: "unknown".into(), edition: None }]);
     let a_srflx = Candidate::new(Kind::ServerReflexive, "203.0.113.2:40000".parse().unwrap());
     a.add_local(a_srflx);
     assert!(a.take_outgoing().is_empty(), "held until accepted");
@@ -594,6 +647,7 @@ fn browser_listings_passwords_and_reports() {
             name: name.into(),
             listing,
             origin: None,
+            edition: None,
         };
         let (status, body) = si.create(&serde_json::to_string(&req).unwrap(), t0, 1_000);
         assert_eq!(status, 200, "{body}");
@@ -630,7 +684,7 @@ fn browser_listings_passwords_and_reports() {
     // Locked, no password yet: every join is declined.
     let try_join = |si: &mut StandIn, w: &mut Wires, code: &str, pw: Option<&str>| -> Vec<GuestEvent> {
         let c = si.open(code).unwrap();
-        let mut g = GuestClient::joining("Guest", &key(9), &[], pw, None);
+        let mut g = GuestClient::joining("Guest", &key(9), &[], pw, None, None);
         w.send(si, c, g.take_outgoing(), t0);
         guest_events(&mut g, w, c)
     };
@@ -950,4 +1004,43 @@ fn relay_through_a_helper_across_nats() {
     assert!(confirmed, "a round trip C -> A -> host -> A -> C");
     assert!(host_heard.contains(&(A as u32, "direct".into())), "{host_heard:?}");
     assert!(host_heard.contains(&(C as u32, "relay".into())), "{host_heard:?}");
+}
+
+/// #7910: a create past `max_lobbies` gets the wire's JSON 429 `rate_limited`, and a slot
+/// frees when a lobby ends.
+#[test]
+fn lobbies_past_the_cap_are_refused() {
+    let now = Instant::now();
+    let mut si = StandIn::new(Config { max_lobbies: 2, grace: Duration::from_secs(5), ..Config::default() });
+    create(&mut si, 3, now);
+    create(&mut si, 3, now);
+    let req = serde_json::json!({"wire":1,"protocol":138,"build":"0.8.1","load_order_hash":"abc","max_players":3,"host_key":key(1),"name":"Courier"});
+    let (status, body) = si.create(&req.to_string(), now, 1_000);
+    assert_eq!(status, 429, "{body}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"], "rate_limited");
+    assert_eq!(si.lobbies(), 2);
+    // Neither host came: both expire, and a create fits again.
+    si.tick(now + Duration::from_secs(6));
+    assert_eq!(si.lobbies(), 0);
+    create(&mut si, 3, now);
+}
+
+/// #7910: sockets on one lobby past `max_sockets_per_lobby` are refused before the upgrade,
+/// and one closing frees its slot.
+#[test]
+fn sockets_past_the_lobby_cap_are_refused() {
+    let now = Instant::now();
+    let mut si = StandIn::new(Config { max_sockets_per_lobby: 2, ..Config::default() });
+    let a = create(&mut si, 3, now);
+    let b = create(&mut si, 3, now);
+    let first = si.open(&a.code).unwrap();
+    si.open(&a.code).unwrap();
+    let (status, body) = si.open(&a.code).unwrap_err();
+    assert_eq!(status, 429, "{body}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"], "rate_limited");
+    // Another lobby has its own room.
+    si.open(&b.code).unwrap();
+    si.close(first, now);
+    si.open(&a.code).unwrap();
+    assert_eq!(si.sockets(), 3);
 }

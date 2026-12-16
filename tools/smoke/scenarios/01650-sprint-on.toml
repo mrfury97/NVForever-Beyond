@@ -1,0 +1,13 @@
+[[scenario]]
+name = "sprint-on"
+source = "#3000 (engine/nvf-play/src/stance.rs, engine/nvf-play/src/bindings.rs; docs/design/player-body.md §1.4a.3): Sprint switched on from the command line is logged on, with no key of its own by default, and Run keeps Left Shift (the maintainer's decision on #3002)"
+note = "the switch and the keys only: sprint-run and sprint-trace check the sprint itself. A test aid (NVF_PLAY_TEST_SCRIPT_MENUS) makes it an unattended run, which reads no INI, so the defaults hold: without one the run read the player's own NVForever.ini (its switches and Run's key) and the expectations could not hold"
+areas = ["player-body", "settings"]
+paths = ["engine/nvf-play/src/stance.rs", "engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/inertia.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--sprint"]
+run_seconds = 8
+expect = [
+  { text = "advanced movement: Global Toggle on, Movement Inertia off, Weapon Handling off, Advanced Recoil on, Animation Smoothing off, Sprint on", label = "the switch on from the command line" },
+  { text = "controls: Sprint on; Sprint's key None, Run's Left Shift", label = "Sprint has no key by default and Run keeps Left Shift with Sprint on" },
+]

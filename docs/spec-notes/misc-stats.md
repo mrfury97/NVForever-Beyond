@@ -137,4 +137,4 @@ The General list shows the 43 names in code order with their counters
 - `cargo test -p fnv-game --release`: `misc_stats` unit tests (codes, ingestible kinds) and
   `functions.rs` `misc_stats_count_and_set_scale_is_kept_on_the_reference`;
   `nvforever` `actor_scale` unit test.
-- Smoke: `misc-stats-scale` (`tools/smoke/scenarios.toml`).
+- Smoke: `misc-stats-scale` (`tools/smoke/scenarios/`).

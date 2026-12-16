@@ -2,7 +2,7 @@
 //
 // Imported by the patched `bevy_pbr::pbr_functions` only under the shader def
 // `NVF_GI_RADIANCE`, which depth-writing pipelines receive when the view's mesh view
-// bind group carries `NvfGiBindings` at bindings 58-60.
+// bind group carries `NvfGiBindings` at bindings 62-64.
 //
 // Every texture read uses `textureLoad` (no implicit derivatives), safe inside
 // non-uniform control flow in `apply_pbr_lighting`.
@@ -16,9 +16,9 @@ struct NvfGiUniform {
     sky: vec4<f32>,
 }
 
-@group(0) @binding(58) var<uniform> nvf_gi: NvfGiUniform;
-@group(0) @binding(59) var nvf_gi_texture: texture_2d<f32>;
-@group(0) @binding(60) var nvf_gi_dir_depth: texture_2d<f32>;
+@group(0) @binding(62) var<uniform> nvf_gi: NvfGiUniform;
+@group(0) @binding(63) var nvf_gi_texture: texture_2d<f32>;
+@group(0) @binding(64) var nvf_gi_dir_depth: texture_2d<f32>;
 
 fn nvf_gi_bounce_strength() -> f32 {
     return nvf_gi.params.x;

@@ -1,0 +1,11 @@
+[[scenario]]
+name = "quiet-clip-probes"
+source = "#2277 (engine/nvf-assets/src/actor.rs take_clip): the player reports' most common missing_asset events were KF clips the engine looks for and the base archives do not have (a creature folder's talking.kf, its unarmed stance h2h*.kf); a clip file the game does not have is no failure and logs no warning"
+note = "the Goodsprings geckos' spot of aggro-warning-look: the nvgecko folder has an unarmed stance but no talking.kf, so talk_clips.rs asks for a file that is not there"
+areas = ["actors", "reports"]
+paths = ["engine/nvf-assets/src/actor.rs", "engine/nvforever/src/talk_clips.rs", "engine/nvforever/src/creature_stance.rs"]
+env = { NVF_PLAY_TEST_GOD = "1" }
+args = ["--play", "--pos=-66099,-24341,7400", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [{ re = 'creature stance: meshes\\creatures\\nvgecko: clips \[Equip, Aim, Unequip\]', label = "the gecko folder's stance clips were read" }]
+forbid = [{ re = 'actor file not loaded: meshes\\creatures\\[^:]*\.kf: not in any archive', label = "a warning for a creature clip the game does not have" }]

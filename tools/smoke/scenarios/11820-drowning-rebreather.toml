@@ -1,0 +1,13 @@
+[[scenario]]
+name = "drowning-rebreather"
+source = "docs/spec-notes/drowning.md: with the Rebreather's ability VMS15WaterBreathingActual (Water Breathing, magnitude 0) the player on the Lake Mead bed never runs out of breath (capture dr_rules, 2026-10-25)"
+areas = ["physics", "drowning"]
+paths = ["crates/fnv-game/src/breath.rs", "engine/nvf-play/src/drowning.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "0.5:call:player:AddSpell:VMS15WaterBreathingActual" }
+args = ["--play", "--pos=59500,38500,1820", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'drowning: head under water', label = "the head is under water" },
+  { re = 'script: test aid calls AddSpell on ', label = "the ability is given" },
+]
+forbid = [{ text = "drowning: out of breath", label = "Water Breathing: no drowning" }]

@@ -7,7 +7,7 @@ use super::{none, yes, Args, Ctx};
 use crate::awareness::State;
 use crate::game::Game;
 use fnv_script::vm::Value;
-use fnv_sim::forms::{ArmorClass, ItemKind};
+use fnv_sim::forms::ArmorClass;
 use fnv_sim::FormId;
 use std::collections::BTreeSet;
 
@@ -247,20 +247,23 @@ pub fn get_killing_blow_limb(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value
 
 /// `actor.GetArmorRating`: the total damage resistance of the armour the actor has
 /// equipped [documented: catalogue summary]: the sum of the equipped ARMO's DNAM DR
-/// (stored × 100, [documented: xEdit wbDiv(100)]), rounded down [hypothesis: an
-/// integer, as the page's return type]. New Vegas armour protects by its DT, and most
-/// armour has DR 0 [observed: `fnvtool esm decode`]; the one shipped use scales the
-/// target's rating by 0.15 (FalloutNV.esm `SCPT 0x0011D9EF`) [observed]. Equipped is the
-/// world's equipped flags; the condition of the armour is not counted [hypothesis].
+/// (stored × 100, [documented: xEdit wbDiv(100)]), each piece scaled by its condition
+/// (`Game::armour_rating`), plus the actor's Damage Resistance actor value, so a
+/// `ModAV DamageResist` counts [hypothesis: reported in #4331 from an uncommitted
+/// probe, `w6d6p3_10b_armor_rating_dr1000`: a DR 10 piece reads 10.00 at full
+/// condition, 25.00 after `ModAV DamageResist 15`, 8.00 at 25 % condition;
+/// docs/spec-notes/actor-values.md]. The result is a whole number, rounded to the
+/// nearest [hypothesis: the same report]; at the observed 0.8 condition slope (#7272) the
+/// 25 % case is 8.0 before rounding. New Vegas armour protects by its DT, and
+/// most armour has DR 0 [observed: `fnvtool esm decode`]; the one shipped use scales
+/// the target's rating by 0.15 (FalloutNV.esm `SCPT 0x0011D9EF`) [observed]. Equipped
+/// is the world's equipped flags.
 pub fn get_armor_rating(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
-    let equipped = g.world.get(r).ok().and_then(|s| s.inventory.as_ref()).map(|i| i.equipped()).unwrap_or_default();
-    let dr: f32 = equipped
-        .into_iter()
-        .filter(|&i| g.world.resolve_item(i).is_some_and(|it| it.kind == ItemKind::Armor))
-        .filter_map(|i| g.world.effective_armor_dr(i))
-        .sum();
-    Ok(Value::Num(dr.floor() as f64))
+    // The armour sum is `Game::armour_rating`, shared with the combat AI's threat ratios.
+    let armour = g.armour_rating(r);
+    let av = super::actor::actor_value(g, r, crate::actor_values::DAMAGE_RESISTANCE).unwrap_or(0.0);
+    Ok(Value::Num((armour + av).round()))
 }
 
 /// `actor.GetArmorRatingUpperBody` returns 0, 1, or 2 for no torso armour, light,

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "terrain-smoothing-near-aid"
+source = "[design, #2676] 4 x 4 near's distance from the test aid NVF_PLAY_TEST_SMOOTH_NEAR (engine/nvf-play/src/smooth_terrain.rs), for tuning it from pictures"
+note = "near 4096 (far 4608): named in the start line; once the levels settle with the camera still, at least 16 quadrants are drawn 4 x 4 (wherever the camera stands), where the default distance gives at most 9"
+areas = ["rendering", "terrain"]
+paths = ["engine/nvf-play/src/smooth_terrain.rs", "engine/nvforever/src/terrain_lod.rs"]
+env = { NVF_PLAY_TEST_SMOOTH_NEAR = "4096", NVF_PLAY_TEST_TERRAIN_LEVELS = "1" }
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--smooth-terrain", "4x4-near"]
+run_seconds = 20
+expect = [
+  { text = "drawn 4 x 4 within 4096 units of the camera, 2 x 2 beyond 4608 (4 x 4 near)", count = 1, label = "the start names the aid's distance" },
+  { re = 'terrain levels: settled: (\d+) quadrants drawn 4 x 4', range = [16, 64], label = "settled with a wider ring of 4 x 4 quadrants (at rest 4096 gives at least 16, 2048 at most 9)" },
+]
+forbid = [{ re = 'NVF_PLAY_TEST_SMOOTH_\w+=".*": expected', label = "the aid's value is taken" }, { text = "panicked", label = "no panic" }, { text = "Caught rendering error", label = "no rendering (validation) error" }]

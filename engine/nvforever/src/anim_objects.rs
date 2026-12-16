@@ -196,9 +196,12 @@ pub fn hold(
     player_body: Option<Res<PlayerBody>>,
     player_idles: Option<Res<PlayerIdles>>,
     mut players: Query<&mut ModelPlaying>,
+    fallen: Query<(), crate::furniture::Fallen>,
 ) {
     for (e, rig, idle, held) in &actors {
-        let playing = attachment_idle(idle, &objects);
+        // Shown dead, or knocked out until it has got up: it holds nothing, whatever is
+        // still in its idle slot (#7043).
+        let playing = attachment_idle(idle, &objects).filter(|_| !fallen.contains(e));
         let want = playing.map(|p| (p.idle, p.serial));
         if held.map(|h| h.serial) == want.map(|w| w.1) {
             if let (Some(h), Some(p)) = (held, playing) {
@@ -443,6 +446,68 @@ mod tests {
         queue.apply(&mut world);
         assert_eq!(bone, "Root");
         assert_eq!(world.get::<ChildOf>(fallback).unwrap().parent(), bones[0]);
+    }
+
+    /// Shown dead (`Dying`) or lying as a ragdoll (`Corpse`): the objects its idle had it
+    /// hold go, though the idle is still in its slot (#7043).
+    #[test]
+    fn a_dead_or_knocked_out_actor_lets_go_of_its_held_objects() {
+        for corpse in [false, true] {
+            let mut world = World::new();
+            crate::particles::model_ctx_resources(&mut world);
+            let bones: Vec<_> = (0..2).map(|_| world.spawn(Transform::IDENTITY).id()).collect();
+            let skel = nvf_assets::actor::PreparedSkeleton {
+                names: vec![Some("Root".into()), Some("OwnedBone".into())],
+                by_name: HashMap::from([("Root".into(), 0), ("OwnedBone".into(), 1)]),
+                bind_world: vec![Affine3A::IDENTITY; 2], ..default()
+            };
+            let rig = ActorRig { reference: 7, base: 8, body: 8, skeleton: "owned.nif".into(),
+                skel: Arc::new(skel), nodes: bones, base_scale: 1.0 };
+            let actor = world.spawn(rig.clone()).id();
+            let seq = Sequence {
+                block: 0, name: Some("OwnedIdle".into()), start_time: 0.0, stop_time: 2.0,
+                frequency: 1.0, cycle_type: 2, accum_root_name: None, text_keys: Vec::new(),
+                tracks: vec![Track {
+                    node_name: Some("OwnedGlow".into()), controller_type: Some("NiMaterialColorController".into()),
+                    controller_id: Some("SELF_ILLUM".into()), priority: Some(1), data: TrackData::Other("OwnedSynthetic".into()),
+                    bools: None, values: Some(ValueTrack::Point3(Channel::Static(Some([0.3, 0.5, 0.7])))), interpolator_id: None,
+                }],
+            };
+            let clip = Arc::new(Clip::from_sequence(&seq));
+            let prepared = PreparedModel { particles: true, root: Affine3A::IDENTITY, rig: Some(Rig {
+                nodes: vec![
+                    RigNode { name: Some("Effects".into()), parent: None, local: Transform::IDENTITY, hidden: false, billboard: None },
+                    RigNode { name: Some("OwnedGlow".into()), parent: Some(0), local: Transform::IDENTITY, hidden: false, billboard: None },
+                ],
+                shapes: vec![RigShape { node: 1, mesh: default(), material: default(), skin: None, morph: None,
+                    look: ("OwnedGlow".into(), [0.0; 3], 1.0, 1.0), refraction: 0.0, animated: true, block: 0 }],
+                idle: None, door: None, groups: Vec::new(), effect: None,
+            }), ..default() };
+            let mut queue = CommandQueue::default();
+            let (root, ..) = attach_model(&mut Commands::new(&mut queue, &world), &rig, &prepared,
+                "owned.nif", &clip, Some("OwnedBone"), 0.0, AttachLayer::World, None).unwrap();
+            queue.apply(&mut world);
+            let mut idle = ActorIdle::default();
+            let bound = Arc::new(BoundClip::bind(clip, |_| None));
+            let play = IdlePlay::new(IdleKeys::read(0.0, 2.0, &[]), Some(1)).clamped();
+            let serial = idle.0.start_group(0, bound, play);
+            let p = idle.0.cur.as_mut().unwrap();
+            p.idle = 9;
+            p.group = None;
+            world.insert_resource(AnimObjects { by_idle: HashMap::from([(9, vec![("Owned".into(), "owned.nif".into())])]), ..default() });
+            world.entity_mut(actor).insert((idle, HeldObjects { serial, entities: vec![root] }));
+            world.run_system_once(hold).unwrap();
+            assert!(world.get_entity(root).is_ok(), "held while it stands: corpse {corpse}");
+            if corpse {
+                world.entity_mut(actor).insert(crate::ragdoll::Corpse::default());
+            } else {
+                world.entity_mut(actor).insert(crate::locomotion::Dying { clip: None, t: 0.0 });
+            }
+            world.run_system_once(hold).unwrap();
+            assert!(world.get_entity(root).is_err(), "corpse {corpse}");
+            assert!(world.get::<HeldObjects>(actor).is_none(), "corpse {corpse}");
+            assert!(world.get::<ActorIdle>(actor).unwrap().0.cur.is_some(), "the idle itself is idles.rs's to stop");
+        }
     }
 
     #[test]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "ammo-type-save-write"
+source = "issue #1574: the ammo type swapped into the weapon comes back on load; the first half: 10mm Pistol (0000434F) with 10mm (00004241) and 10mm JHP (0013E43B): it loads 10mm, Ammo Swap to JHP, save (ammo-type-save-load reads this save, so run them together)"
+areas = ["save", "combat"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "ammo-type-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:40,0013E43B:40", NVF_PLAY_TEST_CONTROL = "14:weapon,17:swap", NVF_PLAY_TEST_CONSOLE = "22:save ammo-type;23:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 26
+expect = [
+  { re = 'combat: ammo swapped to ', label = "the swap loads the other type" },
+  { re = 'save: wrote .*ammo-type\.nvfsave', label = "the save is written" },
+]
+order = [["combat: ammo swapped to ", "save: wrote"]]

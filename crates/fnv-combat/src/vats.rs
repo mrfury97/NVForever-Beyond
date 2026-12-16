@@ -6,7 +6,10 @@
 //!   animation type ([`ApAttack`], `fActionPointsAttack…`) [hypothesis: which setting each
 //!   type uses, from the names].
 //! - [`MarkQueue`]: the marks in the order they were made, each reserving its AP; no more
-//!   than the AP left and the rounds loaded allow (§7.2).
+//!   than the AP left and the rounds allow (§7.2): those loaded, and with spare rounds
+//!   carried ([`MarkQueue::with_spare`]) those a reload between the marks would load.
+//! - [`magazine_step`]: what a queued shot does about the magazine when its turn comes:
+//!   fire, reload first, wait for the reload, or end the queue (§9.1, #6480).
 //! - [`Volley`]: the marked shots leaving one after another at a fixed interval, then the
 //!   end of the mode a moment after the last (§9.1); with bursts, each mark's rounds in
 //!   turn (§16.1).
@@ -115,7 +118,8 @@ pub struct Mark {
 pub enum Refusal {
     /// The AP left after the reservations does not cover another shot.
     ActionPoints,
-    /// The rounds loaded do not cover another shot.
+    /// The rounds loaded (and the spare rounds a reload would load) do not cover
+    /// another shot.
     Rounds,
 }
 
@@ -145,11 +149,31 @@ pub struct MarkQueue {
     pub shots_per_mark: u32,
     /// Rounds in the magazine.
     pub rounds: u32,
+    /// Rounds of the same ammunition carried outside the magazine, which a reload
+    /// between the marks loads (0: the marks stop at the rounds loaded) (#6480).
+    pub spare: u32,
+    /// The magazine's size: a reload fills it up to this from [`MarkQueue::spare`].
+    pub clip_size: u32,
+}
+
+/// The magazine after a reload: up to `clip_size` from `spare`; the rounds loaded and
+/// those left spare.
+fn reloaded(loaded: u32, spare: u32, clip_size: u32) -> (u32, u32) {
+    let take = clip_size.saturating_sub(loaded).min(spare);
+    (loaded + take, spare - take)
 }
 
 impl MarkQueue {
     pub fn new(cost: f32, rounds_per_shot: u32, rounds: u32) -> MarkQueue {
-        MarkQueue { marks: Vec::new(), cost: cost.max(0.0), rounds_per_shot: rounds_per_shot.max(1), shots_per_mark: 1, rounds }
+        MarkQueue { marks: Vec::new(), cost: cost.max(0.0), rounds_per_shot: rounds_per_shot.max(1), shots_per_mark: 1, rounds, spare: 0, clip_size: rounds }
+    }
+
+    /// The same queue with `spare` rounds carried for a magazine of `clip_size`: when the
+    /// rounds loaded run short, the next mark counts on a reload (§7.2, #6480).
+    pub fn with_spare(mut self, spare: u32, clip_size: u32) -> MarkQueue {
+        self.spare = spare;
+        self.clip_size = clip_size.max(self.rounds);
+        self
     }
 
     /// A burst weapon's queue: each shot takes `ammo_use` rounds, each mark fires up to
@@ -161,16 +185,46 @@ impl MarkQueue {
             rounds_per_shot: ammo_use.max(1),
             shots_per_mark: shots_per_mark.max(1),
             rounds,
+            spare: 0,
+            clip_size: rounds,
         }
     }
 
-    /// Shots the next mark would fire from the rounds not yet reserved (0 when fewer
-    /// than one shot's rounds remain).
-    pub fn next_shots(&self) -> u32 {
+    /// The magazine (loaded, spare) once the marks so far have fired, a reload coming
+    /// before each mark whose first shot found fewer rounds loaded than it takes.
+    fn magazine_after(&self, marks: &[Mark]) -> (u32, u32) {
         let per_shot = self.rounds_per_shot.max(1);
-        let max_shots = self.shots_per_mark.max(1);
-        let avail_shots = self.rounds.saturating_sub(self.rounds_needed()) / per_shot;
-        avail_shots.min(max_shots)
+        let (mut loaded, mut spare) = (self.rounds, self.spare);
+        for m in marks {
+            if loaded < per_shot {
+                (loaded, spare) = reloaded(loaded, spare, self.clip_size);
+            }
+            loaded = loaded.saturating_sub(m.shots.saturating_mul(per_shot));
+        }
+        (loaded, spare)
+    }
+
+    /// Shots a mark would fire with `loaded` and `spare` rounds before it: from those
+    /// loaded, after a reload when they do not cover one shot (0 when even that does not).
+    fn shots_from(&self, loaded: u32, spare: u32) -> u32 {
+        let per_shot = self.rounds_per_shot.max(1);
+        let loaded = if loaded < per_shot { reloaded(loaded, spare, self.clip_size).0 } else { loaded };
+        (loaded / per_shot).min(self.shots_per_mark.max(1))
+    }
+
+    /// Shots the next mark would fire from the rounds not yet reserved (0 when fewer
+    /// than one shot's rounds remain, loaded or to be loaded by a reload). A burst takes
+    /// what is loaded (a short one when fewer than a full burst remain), and only the
+    /// mark after it reloads [design].
+    pub fn next_shots(&self) -> u32 {
+        let (loaded, spare) = self.magazine_after(&self.marks);
+        self.shots_from(loaded, spare)
+    }
+
+    /// Whether mark `i`'s first shot comes after a reload: the rounds loaded once the
+    /// marks before it have fired do not cover a shot (#6480).
+    pub fn reloads_before(&self, i: usize) -> bool {
+        i < self.marks.len() && self.magazine_after(&self.marks[..i]).0 < self.rounds_per_shot.max(1)
     }
 
     /// Whether one more mark fits with `ap_now` AP (current, nothing spent yet): the AP
@@ -248,9 +302,55 @@ impl MarkQueue {
     pub fn most_costing(&self, ap_now: f32, cost: f32) -> u32 {
         let per_shot = self.rounds_per_shot.max(1);
         let max_shots = self.shots_per_mark.max(1);
-        let by_rounds = (self.rounds / per_shot).div_ceil(max_shots);
         let by_ap = if cost > 0.0 { ((ap_now + AP_EPSILON) / cost).floor().max(0.0) as u32 } else { u32::MAX };
-        by_rounds.min(by_ap)
+        if self.spare == 0 {
+            return (self.rounds / per_shot).div_ceil(max_shots).min(by_ap);
+        }
+        // With spare rounds the reloads decide: count the marks as they would be pushed
+        // from an empty queue, no further than the AP allows.
+        let (mut loaded, mut spare, mut n) = (self.rounds, self.spare, 0u32);
+        while n < by_ap {
+            let shots = self.shots_from(loaded, spare);
+            if shots == 0 {
+                break;
+            }
+            if loaded < per_shot {
+                (loaded, spare) = reloaded(loaded, spare, self.clip_size);
+            }
+            loaded -= shots * per_shot;
+            n += 1;
+        }
+        n
+    }
+}
+
+/// What a queued shot does about the magazine when its turn comes ([`magazine_step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum MagazineStep {
+    /// The rounds loaded cover the shot: it leaves.
+    Fire,
+    /// Too few rounds loaded and spare rounds carried: reload, the queue waiting.
+    Reload,
+    /// A reload is under way: the queue waits for it.
+    Reloading,
+    /// Too few rounds loaded and none to load: the queue ends here.
+    Empty,
+}
+
+/// What the next queued shot does with `loaded` rounds in the magazine, `spare` carried
+/// besides, `per_shot` rounds a shot (the weapon's Ammo Use) and a reload under way or
+/// not: fire, reload first and go on, wait for the reload, or end the queue
+/// [design: #6480; the original reloading mid-sequence is a hypothesis, observer check
+/// in the pull request]. A weapon that spends no ammunition passes `per_shot` 0.
+pub fn magazine_step(loaded: u32, spare: u32, per_shot: u32, reloading: bool) -> MagazineStep {
+    if reloading {
+        MagazineStep::Reloading
+    } else if loaded >= per_shot {
+        MagazineStep::Fire
+    } else if loaded.saturating_add(spare) >= per_shot {
+        MagazineStep::Reload
+    } else {
+        MagazineStep::Empty
     }
 }
 
@@ -924,6 +1024,61 @@ mod tests {
         // Two rounds a shot: half as many.
         let q = MarkQueue::new(10.0, 2, 5);
         assert_eq!(q.most(1000.0), 2);
+    }
+
+    #[test]
+    fn spare_rounds_let_the_marks_go_past_the_magazine_with_a_reload_between() {
+        // A .357 with 2 of 6 loaded and 10 spare, AP for any number: 2 marks from the
+        // magazine, then a reload (6 more), then the last 4 spare after another: 12 marks.
+        let mut q = MarkQueue::new(26.0, 1, 2).with_spare(10, 6);
+        assert_eq!(q.most(1000.0), 12);
+        for i in 0..12 {
+            assert_eq!(q.push(FormId(0x10), None, 1000.0), Ok(i + 1));
+        }
+        assert_eq!(q.push(FormId(0x10), None, 1000.0), Err(Refusal::Rounds));
+        // The reloads come before the 3rd mark and the 9th, not before the others.
+        let reloads: Vec<usize> = (0..12).filter(|&i| q.reloads_before(i)).collect();
+        assert_eq!(reloads, vec![2, 8]);
+        // The AP still decides first: 92 AP buys 3 marks, whatever the rounds.
+        assert_eq!(MarkQueue::new(26.0, 1, 2).with_spare(10, 6).most(92.0), 3);
+        // An empty magazine with spare rounds is enough to enter: the first mark reloads.
+        let q = MarkQueue::new(26.0, 1, 0).with_spare(4, 6);
+        assert_eq!(q.check(92.0), Ok(()));
+        // Nor loaded nor spare: refused on the rounds.
+        assert_eq!(MarkQueue::new(26.0, 1, 0).with_spare(0, 6).check(92.0), Err(Refusal::Rounds));
+    }
+
+    #[test]
+    fn a_burst_takes_what_is_loaded_and_the_next_mark_reloads() {
+        // The carbine, 7 of 24 loaded, 30 spare, bursts of 5: 5, then a short 2, then a
+        // reload and full bursts again.
+        let mut q = MarkQueue::bursts(20.0, 1, 5, 7).with_spare(30, 24);
+        for k in 1..=4 {
+            assert_eq!(q.push(FormId(0x10), None, 1000.0), Ok(k));
+        }
+        assert_eq!(q.marks().iter().map(|m| m.shots).collect::<Vec<_>>(), vec![5, 2, 5, 5]);
+        assert!(!q.reloads_before(1) && q.reloads_before(2) && !q.reloads_before(3));
+        // Two rounds a shot with one left over: the mark after reloads over it.
+        let mut q = MarkQueue::bursts(20.0, 2, 5, 5).with_spare(10, 10);
+        assert_eq!(q.push(FormId(0x10), None, 100.0), Ok(1));
+        assert_eq!(q.push(FormId(0x10), None, 100.0), Ok(2));
+        assert_eq!(q.marks()[1].shots, 5);
+        assert!(q.reloads_before(1));
+    }
+
+    #[test]
+    fn an_empty_magazine_mid_queue_reloads_with_spare_ammo_and_ends_without() {
+        // Spare rounds carried: reload, wait while it runs, then fire.
+        assert_eq!(magazine_step(0, 12, 1, false), MagazineStep::Reload);
+        assert_eq!(magazine_step(0, 12, 1, true), MagazineStep::Reloading);
+        assert_eq!(magazine_step(6, 6, 1, false), MagazineStep::Fire);
+        // None carried: the queue ends here.
+        assert_eq!(magazine_step(0, 0, 1, false), MagazineStep::Empty);
+        // One round left of a two-round shot: one spare round makes a shot after a reload.
+        assert_eq!(magazine_step(1, 1, 2, false), MagazineStep::Reload);
+        assert_eq!(magazine_step(1, 0, 2, false), MagazineStep::Empty);
+        // A weapon that spends nothing always fires.
+        assert_eq!(magazine_step(0, 0, 0, false), MagazineStep::Fire);
     }
 
     #[test]

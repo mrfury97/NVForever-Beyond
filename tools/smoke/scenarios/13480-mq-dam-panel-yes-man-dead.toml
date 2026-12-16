@@ -1,0 +1,13 @@
+[[scenario]]
+name = "mq-dam-panel-yes-man-dead"
+kind = "tool"
+source = "docs/handoff/observer check 5689-dead-talking-actor, a 0.9.0 report (2026-12-03): the headless walkthrough crates/fnv-game/walkthrough/dam-panel-yes-man-dead.actions.json, No Gods, No Masters at the control-room panel with Yes Man's body dead: the panel's talking actor is dead, so the activator spoke for itself and had no line; the dead actor's lines are now said through it and the chain reaches stage 20"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/dam-panel-yes-man-dead.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/talking_activators.rs", "crates/fnv-game/src/functions/misc.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/dam-panel-yes-man-dead.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Yes Man's body is dead at the panel.dead", equals = true, label = "Yes Man's body is dead before the panel is used" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 20.stage", equals = 20, label = "the panel still talks through its dead actor: stage 20 is set (Topic004)" },
+  { json = "observations.?label=final: VHDIndependentBattle 100.completed", equals = true, label = "and No Gods, No Masters is completed" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

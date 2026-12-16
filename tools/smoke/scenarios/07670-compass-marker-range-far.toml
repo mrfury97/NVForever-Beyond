@@ -1,0 +1,13 @@
+[[scenario]]
+name = "compass-marker-range-far"
+source = "#2348 (docs/spec-notes/hud.md §11): the compass shows map markers within iMapMarkerVisibleDistance (10000 without it), whatever the Perception; at Perception 10 a marker 11,000 units ahead is not on the compass (Perception x 2048 before #2348 gave 20,480 units and showed it)"
+note = "as compass-marker-range-near, 2,000 units farther east: the Goodsprings map marker (0x000CDF51) 11,000 units due west of the player facing west (heading 270), bare terrain at z 8055 (fnvtool phys walk); no other WastelandNV map marker within 10,600 units is within 78 degrees of the heading. Perception goes to 10 at 6 s"
+areas = ["hud", "map"]
+paths = ["engine/nvf-play/src/compass.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "6:set_av:player:Perception:10" }
+args = ["--play", "--world", "WastelandNV", "--pos=-59992,2560,8150", "--heading", "270", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+order = [[
+  { re = 'test aid: .* Perception set to 10\b', label = "Perception set to 10" },
+  { re = 'compass: map markers within 10000 units \(Perception 10\): \d+ in range, 0 on the compass', label = "at Perception 10 the range is still 10,000 and Goodsprings, 11,000 units ahead, is not on the compass" },
+]]

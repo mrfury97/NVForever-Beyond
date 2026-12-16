@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-camp-searchlight-edwards-astor"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/camp-searchlight-edwards-astor.actions.json: Arachnophobia (VMS43a): Private Edwards sent to First Sergeant Astor (15, 16, 21)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/camp-searchlight-edwards-astor.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/camp-searchlight-edwards-astor.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS43a 10.running", equals = true, label = "camp-searchlight-edwards-astor, milestone: VMS43a 10: running = true" },
+  { json = "observations.?label=milestone: VMS43a 10.stage", equals = 10, label = "camp-searchlight-edwards-astor, milestone: VMS43a 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS43a 10.done.10", equals = true, label = "camp-searchlight-edwards-astor, milestone: VMS43a 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS43a 15.stage", equals = 15, label = "camp-searchlight-edwards-astor, milestone: VMS43a 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS43a 15.done.15", equals = true, label = "camp-searchlight-edwards-astor, milestone: VMS43a 15: done.15 = true" },
+  { json = "observations.?label=milestone: VMS43a 15.var.EdwardsToAstor", equals = 1, label = "camp-searchlight-edwards-astor, milestone: VMS43a 15: var.EdwardsToAstor = 1" },
+  { json = "observations.?label=milestone: VMS43a 16.stage", equals = 16, label = "camp-searchlight-edwards-astor, milestone: VMS43a 16: stage = 16" },
+  { json = "observations.?label=milestone: VMS43a 16.done.16", equals = true, label = "camp-searchlight-edwards-astor, milestone: VMS43a 16: done.16 = true" },
+  { json = "observations.?label=final: VMS43a 21.stage", equals = 21, label = "camp-searchlight-edwards-astor, final: VMS43a 21: stage = 21" },
+  { json = "observations.?label=final: VMS43a 21.done.21", equals = true, label = "camp-searchlight-edwards-astor, final: VMS43a 21: done.21 = true" },
+  { json = "steps.*.error", count = 0, label = "camp-searchlight-edwards-astor: no step fails" },
+  { json = "given_errors.*", count = 0, label = "camp-searchlight-edwards-astor: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

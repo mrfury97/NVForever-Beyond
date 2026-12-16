@@ -1,0 +1,25 @@
+[[scenario]]
+name = "dlssg-cap-start"
+source = "#2732, #2731, docs/design/dlss-frame-generation.md \"Frame pacing\": DLSS Frame Generation and a frame rate limit of 144 (the test aid --frame-cap) both from the start: the whole limit reaches Reflex once the window's swapchain exists (sent again for the new swapchain, or as a change), and real frames hold 72 a second at 2x in play (Reflex's limit holds the frames shown), where the limit sent before the swapchain alone was lost"
+note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on. The real-frame check takes only whole ten-second lines (10.0-10.5 s) at 1.9-2.1 presented per real frame, so a line that also counts loading or menu time at the full limit is left out; each must hold at most 800 real frames (72 a second over 10.5 s, and a quarter second at 144). A GPU slower than 72 real frames a second at 1280x720 over DLSS Quality passes it without testing the limit."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/nv_low_latency.rs", "engine/vendor/wgpu-hal/src/vulkan/**"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-cap-start-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--frame-cap", "144", "--no-voice", "--no-lodgen"]
+run_seconds = 48
+expect = [
+  { re = 'DLSS-G: Reflex options( set again for a new swapchain)?: mode eLowLatency, frame limit 6944 us a frame shown: eOk \(swapchains made: [1-9]\d*', label = "the whole limit of 144 sent while a swapchain exists, before play (#2732)" },
+  { re = 'DLSS-G: 10\.[0-5] s: (?P<n>\d+) real frames, \d+ presented \((1\.9|2\.0|2\.1)\d* per real frame\), status eOk', min = 2, label = "at least two whole ten-second lines of generation at 2x" },
+  { re = 'DLSS-G: 10\.[0-5] s: (?P<n>\d+) real frames, \d+ presented \((1\.9|2\.0|2\.1)\d* per real frame\), status eOk', range = [0, 800], all = true, label = "each of them about 72 real frames a second or fewer (no floor: a slow GPU or a load stall is not a cap failure)" },
+]
+forbid = [
+  { re = '\]\[streamline\]\[error\]', label = "an error from Streamline in dlssg-cap-start (e.g. a tagged image's format it cannot read)" },
+  { text = "Validation Error", label = "a Vulkan validation error in dlssg-cap-start" },
+  { re = 'Reflex options( set again for a new swapchain)?: mode \w+, frame limit [^:]+: e(?!Ok)', label = "slReflexSetOptions refused in dlssg-cap-start" },
+  { re = 'Reflex options( set again for a new swapchain)?: mode \w+, frame limit none: eOk \(swapchains made: [1-9]', label = "no limit sent once a swapchain exists" },
+  { re = 'Reflex options( set again for a new swapchain)?: mode \w+, frame limit (?!6944 us)\d+ us', label = "a limit other than 144's whole in dlssg-cap-start (divided by the frames DLSS-G presents)" },
+  { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk in dlssg-cap-start" },
+  { text = "tried again each frame", label = "slDLSSGSetOptions or slReflexSetOptions failing in dlssg-cap-start" },
+]

@@ -11,11 +11,23 @@ use std::collections::HashMap;
 pub struct VisualRootCache {
     by_ref: HashMap<u32, Vec<Entity>>,
     by_entity: EntityHashMap<u32>,
+    /// Counts the references gaining their first entity or losing their last.
+    refs_revision: u64,
 }
 
 impl VisualRootCache {
     pub fn entities(&self, reference: u32) -> &[Entity] {
         self.by_ref.get(&reference).map_or(&[], Vec::as_slice)
+    }
+
+    /// The references with an entity, in no order.
+    pub fn references(&self) -> impl Iterator<Item = u32> + '_ {
+        self.by_ref.keys().copied()
+    }
+
+    /// Changes whenever [Self::references] would give other references.
+    pub fn refs_revision(&self) -> u64 {
+        self.refs_revision
     }
 
     fn record(&mut self, entity: Entity, reference: u32) {
@@ -24,7 +36,11 @@ impl VisualRootCache {
         }
         self.remove(entity);
         self.by_entity.insert(entity, reference);
-        self.by_ref.entry(reference).or_default().push(entity);
+        let entities = self.by_ref.entry(reference).or_default();
+        if entities.is_empty() {
+            self.refs_revision += 1;
+        }
+        entities.push(entity);
     }
 
     fn remove(&mut self, entity: Entity) {
@@ -32,6 +48,7 @@ impl VisualRootCache {
             let entities = self.by_ref.get_mut(&reference).expect("indexed reference");
             entities.retain(|&candidate| candidate != entity);
             if entities.is_empty() {
+                self.refs_revision += 1;
                 self.by_ref.remove(&reference);
             }
         }
@@ -101,5 +118,10 @@ mod tests {
         assert!(!cache.by_entity.contains_key(&last));
         assert!(cache.entities(3).is_empty());
         assert_eq!(cache.entities(4), &[replaced]);
+        let mut refs: Vec<u32> = cache.references().collect();
+        refs.sort_unstable();
+        assert_eq!(refs, [1, 4]);
+        // 1, 2, 3 and 4 came; 2 and 3 went.
+        assert_eq!(cache.refs_revision(), 6);
     }
 }

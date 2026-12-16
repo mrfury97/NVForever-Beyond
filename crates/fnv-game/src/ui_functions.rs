@@ -82,14 +82,22 @@ fn structural_childcount(g: &Game<'_>, path: &str, count: Count) -> Option<f64> 
         .map(|(_, children)| children as f64)
 }
 
+/// GetUIFloat's and GetUIFloatAlt's read. The path's tile and trait come from the tree's
+/// path cache, filled on a miss (`fnv_ui::Ui::get_counted_cached`, the cache SetUIFloat's
+/// writes already fill); `get_counted` only read that cache, so a path no setter had
+/// cached was walked from its menu's root on every read, and a cached path whose guard went
+/// stale stayed uncached [observed: 2026-12-12, the script profiler, 244-plugin load order:
+/// GetUIFloatAlt 4–8 µs × 15 calls a frame, SetUIFloatAlt 0.9 µs × 26]. The cache checks
+/// its entries against the tree's revisions (tiles injected, unloaded or reordered, traits
+/// added), so the answer is the walk's.
 fn get_float(g: &mut Game<'_>, path: &str, count: Count) -> Option<f64> {
-    g.ui_tree.get_counted(path, count).map(Value::num)
-        .or_else(|| {
-            default_visibility_tile(g, path, count)
-                .or_else(|| closed_resident_child_visibility_tile(g, path, count))
-                .map(|_| 1.0)
-        })
-        .or_else(|| structural_childcount(g, path, count))
+    let hit = g.ui_tree.get_counted_cached(path, count).map(Value::num);
+    hit.or_else(|| {
+        default_visibility_tile(g, path, count)
+            .or_else(|| closed_resident_child_visibility_tile(g, path, count))
+            .map(|_| 1.0)
+    })
+    .or_else(|| structural_childcount(g, path, count))
 }
 
 fn set_script_value(g: &mut Game<'_>, path: &str, count: Count, value: Value) -> bool {
@@ -532,6 +540,55 @@ mod tests {
         assert_eq!(script("GetUIFloat", last, XVal::Num(0.0)), XVal::Num(12.0));
         assert_eq!(script("SetUIString", label, XVal::Str("updated".into())), XVal::Num(1.0));
         assert_eq!(script("GetUIString", label, XVal::Num(0.0)), XVal::Str("updated".into()));
+    }
+
+    /// GetUIFloatAlt's reads now fill the tree's path cache (`get_float`); every answer is
+    /// still the walk's: read twice, after SetUIFloatAlt, after a sibling is injected that
+    /// `Row:0` (counted from the last) now names, after it is unloaded again, and a path
+    /// that missed before a tile with that name was injected.
+    #[test]
+    fn get_ui_float_alt_answers_follow_sets_injections_and_unloads() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+        let schema = fnv_esm::Schema::load_dir(root.join("fnv")).unwrap();
+        let load_order = fnv_esm::LoadOrder::new(&[]).unwrap();
+        let forms = fnv_sim::FormStore::build(&load_order, &schema);
+        let refs = fnv_sim::RefTable::build(&load_order, &schema);
+        let path = root.join("script/functions.json");
+        let catalog = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let table = fnv_script::FunctionTable::load(&path).unwrap();
+        let data = crate::data::GameData::build(&load_order, &schema, table, &catalog, &refs);
+        let mut game = Game::new(&data, fnv_sim::World::new(&forms, &refs, Default::default()), Default::default());
+        let src = fnv_ui::MemSource::default().with("hud.xml", r#"<menu name="HUDMainMenu">
+          <rect name="Panel">
+            <rect name="Row"><x>1</x></rect><rect name="Row"><x>2</x></rect><rect name="Row"><x>3</x></rect>
+          </rect>
+        </menu>"#);
+        game.ui_tree.load_menu(&src, "hud.xml").unwrap();
+        game.ui_tree.update();
+        game.ui_files = Some(Box::new(
+            src.with("menus/row.xml", r#"<rect name="Row"><x>7</x></rect>"#)
+                .with("menus/extra.xml", r#"<rect name="Extra"><x>5</x></rect>"#),
+        ));
+        let mut script = |name: &str, args: &[XVal]| call(&mut game, name, args).unwrap().unwrap();
+        let s = |v: &str| XVal::Str(v.into());
+        let last = "HUDMainMenu/Panel/Row:0/x";
+        let first = "HUDMainMenu/Panel/Row/x";
+        let extra = "HUDMainMenu/Panel/Extra/x";
+        assert_eq!(script("GetUIFloatAlt", &[s(last)]), XVal::Num(3.0));
+        assert_eq!(script("GetUIFloatAlt", &[s(last)]), XVal::Num(3.0));
+        assert_eq!(script("GetUIFloatAlt", &[s(first)]), XVal::Num(1.0));
+        assert_eq!(script("GetUIFloatAlt", &[s(extra)]), XVal::Num(NOT_FOUND));
+        assert_eq!(script("GetUIFloatAlt", &[s(extra)]), XVal::Num(NOT_FOUND));
+        assert_eq!(script("SetUIFloatAlt", &[s(last), XVal::Num(9.0)]), XVal::Num(1.0));
+        assert_eq!(script("GetUIFloatAlt", &[s(last)]), XVal::Num(9.0));
+        assert_eq!(script("InjectUIXML", &[s("HUDMainMenu/Panel"), s("data/menus/row.xml")]), XVal::Num(1.0));
+        assert_eq!(script("GetUIFloatAlt", &[s(last)]), XVal::Num(7.0));
+        assert_eq!(script("GetUIFloatAlt", &[s(first)]), XVal::Num(1.0));
+        assert_eq!(script("UnloadUIComponent", &[s("HUDMainMenu/Panel/Row:0")]), XVal::Num(1.0));
+        assert_eq!(script("GetUIFloatAlt", &[s(last)]), XVal::Num(9.0));
+        assert_eq!(script("InjectUIXML", &[s("HUDMainMenu/Panel"), s("data/menus/extra.xml")]), XVal::Num(1.0));
+        assert_eq!(script("GetUIFloatAlt", &[s(extra)]), XVal::Num(5.0));
+        assert_eq!(script("GetUIFloat", &[s(first)]), XVal::Num(1.0));
     }
 }
 

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "sleep-bed-first-person-body"
+source = "issue #6956: in first person with the body drawn (--first-person-body), the body's arms are hidden on a bed (getting on, lying, getting off), so the sleep clip's hand by the face no longer hangs in front of the view"
+note = "sleep-novac's aids with --first-person-body and the issue's shots. Novac's bed is a double, not a bunk: the eye's pull clear of a bunk's upper rails while getting on and off (`player view: getting on or off a bed, the eye pulled`) needs a BedFrame01Bunk ref in MojaveOutpostBarracks01, not named here. Shots: lying.png and woke.png show no hand or arm in front of the view; geton.png and gettingup.png no arms either"
+areas = ["wait"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/furniture.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_NEAR = "000CEB03", NVF_PLAY_TEST_ACTIVATE = "16,34", NVF_PLAY_TEST_WAIT = "24:hours=3,25:accept", NVF_PLAY_TEST_SHOTS = "17:geton.png,19:geton2.png,22:lying.png,31:woke.png,35:gettingup.png,38:up.png" }
+args = ["--cell", "NovacPlayersRoom", "--play", "--hour", "22", "--first-person-body"]
+run_seconds = 40
+expect = [
+  "wait menu: open as sleep",
+  { text = "player body: the camera sees Seen { body: true, head: false, arms: false, weapon: true } of the body", label = "on the bed in first person: the body without its head or arms" },
+]

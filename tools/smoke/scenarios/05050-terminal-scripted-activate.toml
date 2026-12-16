@@ -1,0 +1,16 @@
+[[scenario]]
+name = "terminal-scripted-activate"
+source = "#1532: Lucky38MrHouseTerminal's OnActivate (SCPT 0x001746C1) ends in a bare Activate: a script's default activation of a terminal opens its screen for the player, after Terminal01.NIF's Open sequence (keyboard, then screen); leaving plays Close"
+note = "Lucky38MrHouseTerminalREF (0014B0A7, base Lucky38MrHouseTerminal 0014B08E: Hard, locked, model Terminals/Terminal01.NIF with Idle/Open/Close) [observed: FalloutNV.esm]; Science 80 so the script's first branch (Science 75, not locked for good) runs Activate and the hacking game opens"
+areas = ["terminal"]
+paths = ["engine/nvf-play/src/terminal.rs", "engine/nvf-play/src/script_events.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "8:player.setav science 80", NVF_PLAY_TEST_SCRIPT = "9:moveto:player:Lucky38MrHouseTerminalREF,14:activate:Lucky38MrHouseTerminalREF", NVF_PLAY_TEST_TERMINAL = "17:exit" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 20
+expect = [
+  { text = "script: terminal 0014B0A7 opens (a script's Activate)", label = "the script's Activate opens the terminal" },
+  { text = "terminal 0x0014B0A7 plays Open before its screen", label = "the keyboard and screen come out first" },
+  { re = 'terminal: open 0x0014B0A7 \S+: hacking, Hard', label = "then the screen: the hacking game (Hard, locked)" },
+  { text = "terminal 0x0014B0A7 closes", label = "leaving plays Close" },
+]
+order = [["terminal 0x0014B0A7 plays Open before its screen", "terminal: open 0x0014B0A7", "terminal 0x0014B0A7 closes"]]

@@ -91,10 +91,12 @@ pub fn draw(
     formats: Option<Res<CompressedImageFormatSupport>>,
     glyphs: Res<crate::pad::PadGlyphs>,
     roots: Query<Entity, With<RouletteRoot>>,
-    (mut kit, mut shown): (Local<Option<Kit>>, Local<Option<String>>),
+    (mut kit, mut shown): (Local<crate::interface::Kept<Kit>>, Local<Option<String>>),
 ) {
     let view_w = view_width(window.single().ok());
-    let key = screen.0.as_ref().map(|s| view_key(s, view.is_some(), view_w));
+    // The view's pixels too: the help box's whole-pixel lines and Sharp drawings are made
+    // for them (`crate::lockpick::help`).
+    let key = screen.0.as_ref().map(|s| format!("{}:{:?}", view_key(s, view.is_some(), view_w), crate::interface::view_px()));
     if key == *shown {
         return;
     }
@@ -104,7 +106,11 @@ pub fn draw(
     *shown = key;
     let Some(s) = screen.0.as_ref() else { return };
     let bc = crate::interface::bc_supported(formats.as_deref());
-    let kit = kit.get_or_insert_with(|| Kit::load(data.as_deref(), &mut images, bc));
+    // New letters (`crate::vector_font::screen_face`): drawn again.
+    if kit.stale() {
+        *shown = None;
+    }
+    let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
     let mut c = Ctx { kit, data: data.as_deref(), images: &mut images, bc, glyphs: &glyphs };
     spawn(&mut commands, &mut c, s, view.as_deref(), view_w);
 }
@@ -156,11 +162,19 @@ fn spawn(commands: &mut Commands, c: &mut Ctx, s: &Session, view: Option<&Roulet
             let (column, info_w) = crate::casino_hud::info_fit(INFO.x, ROW_X, VALUE_X, 16.0, &widths);
             let info = Node { position_type: PositionType::Absolute, left: u(INFO_IN), bottom: u(INFO_IN), width: u(info_w), height: u(INFO.y), ..default() };
             m.spawn(info).with_children(|b| {
-                crate::casino_hud::glass(b, ROW_X, 2.0, info_w - ROW_X * 2.0, (rows.len() - 1) as f32 * ROW_STEP + 30.0);
-                c.image(b, "interface\\shared\\line\\fade_to_top.dds", at(0.0, 0.0, THICK, FADE), bright);
-                c.image(b, "interface\\shared\\line\\solid.dds", at(0.0, FADE - THICK, THICK, INFO.y - FADE), bright);
-                c.image(b, "interface\\shared\\line\\solid.dds", at(0.0, INFO.y - THICK, info_w - FADE, THICK), bright);
-                c.image(b, "interface\\shared\\line\\fade_to_right.dds", at(info_w - FADE - THICK, INFO.y - THICK, FADE, THICK), bright);
+                if crate::vector_menu::on() {
+                    // Sharp: lockpicking's bracket in vector over the boxes' backing
+                    // (`crate::lockpick::screen::sharp_info_box`) [design:
+                    // "check all box UIs and make sure they have their Sharp font
+                    // version"]. The game's font keeps upstream's glass and pictures.
+                    crate::lockpick::screen::sharp_info_box(b, c, 0.0, 0.0, info_w, INFO.y, bright);
+                } else {
+                    crate::casino_hud::glass(b, ROW_X, 2.0, info_w - ROW_X * 2.0, (rows.len() - 1) as f32 * ROW_STEP + 30.0);
+                    c.image(b, "interface\\shared\\line\\fade_to_top.dds", at(0.0, 0.0, THICK, FADE), bright);
+                    c.image(b, "interface\\shared\\line\\solid.dds", at(0.0, FADE - THICK, THICK, INFO.y - FADE), bright);
+                    c.image(b, "interface\\shared\\line\\solid.dds", at(0.0, INFO.y - THICK, info_w - FADE, THICK), bright);
+                    c.image(b, "interface\\shared\\line\\fade_to_right.dds", at(info_w - FADE - THICK, INFO.y - THICK, FADE, THICK), bright);
+                }
                 for (i, (title, value)) in rows.iter().enumerate() {
                     let y = i as f32 * ROW_STEP;
                     c.text_in(b, FontKind::Menu, title, ROW_X, y, false, bright);

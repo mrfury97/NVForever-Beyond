@@ -53,6 +53,20 @@ impl VoiceBank {
         self.file_for_voice(info, response, self.index.voice_of(speaker_base)?)
     }
 
+    /// Whether the install holds a file of a response in any voice type's folder. Some
+    /// lines were never recorded: responses whose text is only a stage direction (the
+    /// second response of most Old World Blues intro slides, e.g. INFO 0x0300372F, marked
+    /// not to be recorded), a bracketed description of what the player hears (Ramos's
+    /// lines through Hidden Valley's intercom, e.g. INFO 0x000A3D0D, 0x00164E24) or a
+    /// written sound (Snuffles' GREETING at Sloan, INFO 0x00140E1F, whose voice type is
+    /// `VoiceDoNotRecordF`, a folder no archive has) [observed: base-game and add-on
+    /// archives, #6810]. Such a response is
+    /// no file the engine failed to find; the original has none to play either
+    /// [hypothesis: it shows the text without a sound].
+    pub fn recorded(&self, info: u32, response: usize) -> bool {
+        self.index.voice_types.keys().any(|&vt| self.file_for_voice(info, response, vt).is_some())
+    }
+
     /// The file of a recording's response (a Voice note's, a holotape): as said by its
     /// speaker ([`VoiceBank::file`]), else by the line's fixed speaker (ANAM) when its
     /// voice type has the file. Dead Money's Dog Command Tape names Dog as the note's
@@ -204,6 +218,34 @@ mod tests {
         write(&dog_file);
         let bank = VoiceBank::new(bank.index.clone(), Arc::new(Vfs::open(&dir, &[]).unwrap()));
         assert_eq!(bank.recording_file(INFO, 0, DOG), Some(dog_file));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// #6810: a response is recorded when any voice type's folder has its file; a
+    /// response no folder has (an intro slide's second response marked not to be
+    /// recorded, Snuffles' written sound, INFO 0x00140E1F) is not, whoever says it.
+    #[test]
+    fn recorded_means_a_file_in_any_voice() {
+        use crate::index::{Line, Response};
+        const A: u32 = 0x0000_0101;
+        const B: u32 = 0x0000_0102;
+        const INFO: u32 = 0x0013_EC18;
+        let mut ix = VoiceIndex { plugins: vec!["FalloutNV.esm".into()], ..VoiceIndex::default() };
+        ix.voice_types.insert(A, "MaleAdult08".into());
+        ix.voice_types.insert(B, "VoiceDoNotRecordF".into());
+        ix.edids.insert(1, "vDialogueSloanGeneric".into());
+        ix.edids.insert(2, "GREETING".into());
+        let r = |number| Response { number, sound: None, chars: 10, letters: 0 };
+        ix.lines.insert(INFO, Line { quest: Some(1), topic: Some(2), speaker: None, responses: vec![r(1), r(2)] });
+        let dir = std::env::temp_dir().join(format!("fnv-voice-recorded-{}", std::process::id()));
+        let f = dir.join(crate::path::voice_path("FalloutNV.esm", "MaleAdult08", "vDialogueSloanGeneric", "GREETING", INFO, 1, "ogg").replace('\\', "/"));
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, b"OggS").unwrap();
+        let bank = VoiceBank::new(ix, Arc::new(Vfs::open(&dir, &[]).unwrap()));
+        assert!(bank.recorded(INFO, 0), "MaleAdult08 has it");
+        assert_eq!(bank.file_for_voice(INFO, 0, B), None, "not in the other voice's folder");
+        assert!(!bank.recorded(INFO, 1), "the second response has no file anywhere");
+        assert!(!bank.recorded(0x0013_EC19, 0), "an unknown line");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

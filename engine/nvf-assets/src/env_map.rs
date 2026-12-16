@@ -806,4 +806,19 @@ mod tests {
         m.extension.env_how.y = 1.0;
         assert_eq!(describe("c_e.dds", &m), "c_e.dds, scale 1.20, no mask, opaque, by received light");
     }
+
+    /// Non-window environment maps (weapons, armor, props: `env_how.z < 0.5`) apply received-light
+    /// and Fresnel attenuation in both classic and PBR lighting paths, without gating behind
+    /// `NVF_PHYSICAL_PBR`, while window glass (`env_how.z >= 0.5`) remains bright.
+    #[test]
+    fn non_window_env_map_applies_fresnel_and_received_light_in_classic_and_pbr() {
+        let shader = include_str!("nif_material.wesl").replace("\r\n", "\n");
+        let block = "            if surface.env_how.z < 0.5 {";
+        assert_eq!(shader.matches(block).count(), 1, "unconditional non-window Fresnel/received-light guard");
+        assert!(!shader.contains("@if(NVF_PHYSICAL_PBR) if surface.env_how.z < 0.5 {"), "must not be restricted to PBR only");
+        let at = shader.find(block).unwrap();
+        let after = &shader[at..at + 700];
+        assert!(after.contains("let fresnel_w = select(0.18 + 0.82 * pow(1.0 - ndotv, 3.0)"), "moderated Schlick Fresnel floor");
+        assert!(after.contains("reflection *= recv * fresnel_w;"), "applies received-light and Fresnel weight");
+    }
 }

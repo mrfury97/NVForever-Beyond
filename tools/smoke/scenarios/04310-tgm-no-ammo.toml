@@ -1,0 +1,13 @@
+[[scenario]]
+name = "tgm-no-ammo"
+source = "playtest list 5 item 49 (2026-10-16): in god mode (tgm) shots use no ammo and the weapon never needs reloading"
+note = "God mode by its test aid; the 9mm pistol (clip 13) with 3 rounds carried, fired 16 times by fresh pulls: without god mode it would run dry after 3"
+areas = ["combat"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/attack.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:3", NVF_PLAY_TEST_CONTROL = "8:weapon,11:fire,11.2:fire,11.8:fire,12:fire,12.6:fire,12.8:fire,13.4:fire,13.6:fire,14.2:fire,14.4:fire,15:fire,15.2:fire,15.8:fire,16:fire,16.6:fire,16.8:fire,17.4:fire,17.6:fire,18.2:fire,18.4:fire,19:fire,19.2:fire,19.8:fire,20:fire,20.6:fire,20.8:fire,21.4:fire,21.6:fire,22.2:fire,22.4:fire,23:fire,23.2:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages"]
+run_seconds = 28
+expect = [
+  { re = 'combat: (?P<n>\d+) shots \(', range = [12, 16], label = "about 16 shots with 3 rounds carried" },
+  { re = 'combat: \d+ shots .*, 0 reloads, 0 dry fires', label = "no reload and no dry fire" },
+]

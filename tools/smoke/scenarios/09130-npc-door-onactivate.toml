@@ -1,0 +1,16 @@
+[[scenario]]
+name = "npc-door-onactivate"
+source = "issue #2123 (crates/fnv-game/src/npc_doors.rs, docs/spec-notes/doors.md section 5.2): an NPC the AI walks through a door without a script is heard by the extender's OnActivate handlers, the door first and the NPC second, once for the walk through [documented: NVSE Event Handling; design for the once]"
+note = "the npc-door-fade run with an OnActivate handler set from the console at 1 s: Ringo (00104C7D) leaves the gas station by its door 0010903F (base OffDoorMetalSmL01, no script: XTEL to 00109040 [observed: fnvtool esm decode]); the handler prints both references The gas station's outside door GSGasStationDoorRef 0x00109040 carries XLOC level 255 and its inside door 0x0010903F none [observed: fnvtool esm decode]; since #2538 the inside door takes its partner's lock, so Ringo would be shut in. In play a Goodsprings trigger script runs `0x00109040.unlock` before the player can enter [observed: fnvtool script decompile]; the --cell start skips it, so the run unlocks the door at 1 s."
+areas = ["ai", "doors", "scripts"]
+paths = ["crates/fnv-game/src/npc_doors.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_FACE = "6.5:0010903F", NVF_PLAY_TEST_ACTIVATE = "7.5", NVF_PLAY_TEST_SCRIPT = "1:call:0x00109040:Unlock,15:info:0x00105D09", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "1:SetEventHandler \"OnActivate\" ({ref rT, ref rA} => PrintC \"nvf npc-door event %i %i\", rT, rA);1.5:close" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--hour", "10", "--npc-packages", "all,RingoRef"]
+run_seconds = 60
+expect = [
+  { re = 'script: print "nvf npc-door event 0010903F 00104C7D"', count = 1, label = "the handler hears Ringo at the unscripted door once, the door first" },
+]
+order = [[
+  { re = 'script: print "nvf npc-door event 0010903F 00104C7D"', label = "heard as he is asked at the door" },
+  { re = 'world sounds: an actor passed load door (0010903F|00109040), sound ', label = "then he goes through" },
+]]

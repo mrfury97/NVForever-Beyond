@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-emergency-radio"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/emergency-radio.actions.json: Emergency Radio (VEFR01NCRGood2EmergencyRadio): the NCR radio, a supply drop, the cache opened (stage 20)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/emergency-radio.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/quest.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/emergency-radio.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: radio operator sent.running", equals = true, label = "emergency-radio, milestone: radio operator sent: running = true" },
+  { json = "observations.?label=milestone: radio operator sent.var.bRadioOpPlaced", equals = 1.0, label = "emergency-radio, milestone: radio operator sent: var.bRadioOpPlaced = 1.0" },
+  { json = "observations.?label=milestone: radio operator sent.var.bRadioOpOscarMike", equals = 1.0, label = "emergency-radio, milestone: radio operator sent: var.bRadioOpOscarMike = 1.0" },
+  { json = "observations.?label=milestone: radio carried.count", equals = 1, label = "emergency-radio, milestone: radio carried: count = 1" },
+  { json = "observations.?label=milestone: VEFR01NCRGood2EmergencyRadio 10.stage", equals = 10, label = "emergency-radio, milestone: VEFR01NCRGood2EmergencyRadio 10: stage = 10" },
+  { json = "observations.?label=milestone: VEFR01NCRGood2EmergencyRadio 10.objective.10.displayed", equals = true, label = "emergency-radio, milestone: VEFR01NCRGood2EmergencyRadio 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VEFR01NCRGood2EmergencyRadio 10.var.iSpawnSupplyDelay", equals = 7.0, label = "emergency-radio, milestone: VEFR01NCRGood2EmergencyRadio 10: var.iSpawnSupplyDelay = 7.0" },
+  { json = "observations.?label=final: VEFR01NCRGood2EmergencyRadio 20.stage", equals = 20, label = "emergency-radio, final: VEFR01NCRGood2EmergencyRadio 20: stage = 20" },
+  { json = "observations.?label=final: VEFR01NCRGood2EmergencyRadio 20.done.20", equals = true, label = "emergency-radio, final: VEFR01NCRGood2EmergencyRadio 20: done.20 = true" },
+  { json = "observations.?label=final: VEFR01NCRGood2EmergencyRadio 20.completed", equals = true, label = "emergency-radio, final: VEFR01NCRGood2EmergencyRadio 20: completed = true" },
+  { json = "steps.*.error", count = 0, label = "emergency-radio: no step fails" },
+  { json = "given_errors.*", count = 0, label = "emergency-radio: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

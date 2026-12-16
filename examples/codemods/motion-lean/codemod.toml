@@ -1,0 +1,10 @@
+id = "motion-lean"
+name = "Motion Lean"
+version = "0.1.0"
+api = "0.4"
+component = "mod.wasm"
+authors = ["NVForever contributors"]
+license = "MIT OR Apache-2.0"
+description = "API 0.4 example: drives the player's root motion and leans the spine into turns on top of the game's own pose."
+permissions = ["anim.pose", "anim.movement", "game.read"]
+function-prefix = "MotionLean_"

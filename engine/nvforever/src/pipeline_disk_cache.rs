@@ -29,7 +29,8 @@
 //! **Composed shaders** (`<cache>\pipelines\composed-shaders.bin`): the vendored bevy_shader
 //! keeps each composition with the sources it read (`bevy::shader::nvf_composed`) and uses
 //! it again while those sources are the same, so a launch after the first composes only what
-//! changed.
+//! changed. The composed and driver cache files are read and verified on the I/O pool
+//! during plugin readiness. The first pipeline still waits for startup to install both.
 //!
 //! **The driver's pipeline cache** (`<cache>\pipelines\<key>.bin`): Bevy creates every
 //! pipeline without one [documented: bevy_render 0.20.1 `pipeline_cache.rs`, `cache:
@@ -100,14 +101,17 @@
 //! `warming` is written while the list is being built from (removed once its pool has built
 //! everything, or the first loading screen came down when there is no list, or at a normal
 //! exit): left there, the run before ended in that window, and the folder is emptied too, so
-//! a bad cache costs a player one crash, not every start. ([`prepare_dir`].)
+//! a bad cache costs a player one crash, not every start. A file that cannot be removed then
+//! (another instance holding it) is read as it is that run, and the folder is left unstamped,
+//! so the next start empties it again; the file's trailer shows its body is whole, not which
+//! build wrote it (#7549). ([`prepare_dir`].)
 //!
 //! **When they are saved:** once every pipeline asked for has been ready for
 //! [`QUIET_SECS`], at most every [`MIN_GAP_SECS`], when more were asked for since the last
 //! save (`pipeline_gate::PipelineGate`; a run that does not reach the world saves nothing),
 //! so a loading screen's and a new place's compiles are kept soon after they finish and a
-//! quiet game writes nothing. Each file is written on the I/O pool (the driver cache's
-//! contents are taken there too, not on the main thread) to a temporary file of this
+//! quiet game writes nothing. A dedicated worker serializes and writes each cache to a
+//! temporary file of this
 //! process's own (its PID and a count in the name, so two instances on one home never write
 //! the same one) that is renamed over the old one, so a crash mid-write leaves the previous
 //! one; the temporary file such a crash leaves is removed by a later run once it is
@@ -117,13 +121,13 @@
 use crate::pipeline_gate::PipelineGate;
 use bevy::prelude::*;
 use bevy::render::render_resource::{PipelineCache, PipelineManifest};
-use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
+use bevy::render::renderer::RenderDevice;
 use bevy::render::RenderApp;
 use bevy::shader::nvf_composed::ComposedStore;
-use bevy::tasks::IoTaskPool;
+use bevy::tasks::{futures::check_ready, IoTaskPool, Task};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// How long every pipeline must have been ready before a save.
@@ -146,6 +150,17 @@ const MAX_DRIVER_BYTES: usize = 128 << 20;
 /// little-endian).
 const TRAILER_MAGIC: &[u8; 8] = b"NVFPCH01";
 const TRAILER_LEN: usize = TRAILER_MAGIC.len() + 8;
+/// Pipelines made through the driver cache outside Bevy's pipeline cache (the bounce light's
+/// kernels, `rtgi_volume/entry/device.rs`, `rtgi_window/render.rs`): counted with Bevy's asked
+/// pipelines, so that a save comes after them too ([`outside_pipelines_made`]).
+static OUTSIDE: AtomicU32 = AtomicU32::new(0);
+
+/// A pipeline was made through the driver cache outside Bevy's pipeline cache: the next quiet
+/// moment saves the cache with it, as for a pipeline Bevy was asked for.
+pub(crate) fn outside_pipelines_made() {
+    OUTSIDE.fetch_add(1, Relaxed);
+}
+
 /// The composed shaders' file in the cache folder.
 const COMPOSED_FILE: &str = "composed-shaders.bin";
 /// The pipeline list's file in the cache folder.
@@ -155,12 +170,13 @@ const STAMP_FILE: &str = "build.txt";
 /// There while the list is being built from ([`prepare_dir`]).
 const WARMING_FILE: &str = "warming";
 
-/// This build, as the cache folder's stamp says it: NVForever's version, and its commit when
-/// the build carries one (`NVF_GIT_COMMIT`, as the player reports).
+/// This build, as the cache folder's stamp says it: NVForever's build (the version, a
+/// nightly's id with it: docs/design/nightly-channel.md §3), and its commit when the build
+/// carries one (`NVF_GIT_COMMIT`, as the player reports).
 fn this_build() -> String {
-    match option_env!("NVF_GIT_COMMIT") {
-        Some(commit) if !commit.is_empty() => format!("{} {commit}", env!("CARGO_PKG_VERSION")),
-        _ => env!("CARGO_PKG_VERSION").to_string(),
+    match nvf_build::commit() {
+        Some(commit) => format!("{} {commit}", nvf_build::describe()),
+        None => nvf_build::describe().to_string(),
     }
 }
 
@@ -178,8 +194,14 @@ enum Found {
 /// Before anything in `dir` is read: empty it when another build wrote it or the run before
 /// ended during its warm-up (module notes), then stamp it with `build` and mark the warm-up
 /// begun. Errors are left: a file that cannot go (another instance holding it) is read as
-/// before, and checked again next start.
-fn prepare_dir(dir: &Path, build: &str) -> (Found, usize) {
+/// before, and the folder is then not stamped, so the next start empties it again.
+fn prepare_dir(dir: &Path, build: &str) -> (Found, usize, usize) {
+    prepare_dir_with(dir, build, |path| std::fs::remove_file(path))
+}
+
+/// [`prepare_dir`] with the removal given, so a test can make one fail. Returns what was
+/// found, the files removed and the files that could not be removed.
+fn prepare_dir_with(dir: &Path, build: &str, remove: impl Fn(&Path) -> std::io::Result<()>) -> (Found, usize, usize) {
     let stamp = std::fs::read_to_string(dir.join(STAMP_FILE)).ok().map(|s| s.trim().to_string());
     let others = || std::fs::read_dir(dir).map(|r| r.flatten().any(|e| e.file_name() != STAMP_FILE && e.path().is_file())).unwrap_or(false);
     let found = if dir.join(WARMING_FILE).is_file() {
@@ -191,21 +213,34 @@ fn prepare_dir(dir: &Path, build: &str) -> (Found, usize) {
     } else {
         Found::Kept
     };
-    let mut removed = 0;
+    let (mut removed, mut left) = (0, 0);
     if found != Found::Kept {
         if let Ok(read) = std::fs::read_dir(dir) {
             for entry in read.flatten() {
                 let path = entry.path();
-                if path.is_file() && std::fs::remove_file(&path).is_ok() && entry.file_name() != WARMING_FILE && entry.file_name() != STAMP_FILE {
-                    removed += 1;
+                if !path.is_file() {
+                    continue;
+                }
+                let ours = entry.file_name() == WARMING_FILE || entry.file_name() == STAMP_FILE;
+                match remove(&path) {
+                    Ok(()) if !ours => removed += 1,
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) if !ours => left += 1,
+                    Err(_) => {}
                 }
             }
         }
     }
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(dir.join(STAMP_FILE), build);
+    // Stamped only once nothing of the old cache is left: a file that could not go keeps the
+    // folder unstamped (its old stamp was removed with the rest), so the next start finds it
+    // another build's and tries again, also after this run's warm-up ended (#7549).
+    if left == 0 {
+        let _ = std::fs::write(dir.join(STAMP_FILE), build);
+    }
     let _ = std::fs::write(dir.join(WARMING_FILE), std::process::id().to_string());
-    (found, removed)
+    (found, removed, left)
 }
 
 /// What this run keeps, and what was saved of it.
@@ -254,14 +289,44 @@ impl Kept {
     }
 }
 
+/// File preparation before the first pipeline request.
+#[derive(Resource)]
+struct StartupCache {
+    kept: Kept,
+    dir: PathBuf,
+    reads: Mutex<StartupReads>,
+}
+
+#[derive(Default)]
+enum StartupReads {
+    #[default]
+    WaitingForAdapter,
+    Reading(Task<LoadedCaches>),
+    Ready(LoadedCaches),
+}
+
+struct DriverFile {
+    data: Option<Vec<u8>>,
+    path: PathBuf,
+}
+
+struct LoadedCaches {
+    composed: Option<(Arc<ComposedStore>, PathBuf)>,
+    driver: Option<DriverFile>,
+}
+
+fn start_cache_reads(dir: PathBuf, composed: bool, driver_key: Option<String>) -> Task<LoadedCaches> {
+    IoTaskPool::get().spawn(async move {
+        let composed = composed.then(|| read_composed(dir.join(COMPOSED_FILE)));
+        let driver = driver_key.map(|key| read_driver(dir.join(format!("{key}.bin"))));
+        LoadedCaches { composed, driver }
+    })
+}
+
 pub struct PipelineDiskCachePlugin;
 
 impl Plugin for PipelineDiskCachePlugin {
-    fn build(&self, _app: &mut App) {}
-
-    /// After `RenderPlugin::finish`, which puts the device and Bevy's pipeline cache into the
-    /// render world, and before its first frame queues a pipeline.
-    fn finish(&self, app: &mut App) {
+    fn build(&self, app: &mut App) {
         let kept = Kept::parse(
             std::env::var("NVF_PIPELINE_CACHE").ok().as_deref(),
             std::env::var("NVF_PIPELINE_MANIFEST").ok().as_deref(),
@@ -275,15 +340,49 @@ impl Plugin for PipelineDiskCachePlugin {
         }
         let Some(dir) = cache_dir() else { return };
         let build = this_build();
-        match prepare_dir(&dir, &build) {
-            (Found::Kept, _) => {}
-            (Found::OtherBuild(old), n) => {
+        let prepared = prepare_dir(&dir, &build);
+        match &prepared {
+            (Found::Kept, ..) => {}
+            (Found::OtherBuild(old), n, _) => {
                 info!("pipeline cache: cleared ({n} files), written by {}; this is {build}", old.as_deref().unwrap_or("an earlier build"))
             }
-            (Found::Warming, n) => warn!(
+            (Found::Warming, n, _) => warn!(
                 "pipeline cache: cleared ({n} files): the run before ended while pipelines were being built from it (a crash in the graphics driver?, #5480)"
             ),
         }
+        if let (_, _, left @ 1..) = prepared {
+            warn!("pipeline cache: {left} files could not be removed (another instance holding them?): read as they are, cleared again next start");
+        }
+        if app.get_sub_app(RenderApp).is_some() {
+            app.insert_resource(StartupCache { kept, dir, reads: Mutex::default() });
+        }
+    }
+
+    fn ready(&self, app: &App) -> bool {
+        let Some(startup) = app.world().get_resource::<StartupCache>() else { return true };
+        let mut reads = startup.reads.lock().expect("startup pipeline cache");
+        if matches!(*reads, StartupReads::WaitingForAdapter) {
+            let driver_key = if startup.kept.driver {
+                let Some(key) = bevy::render::startup_pipeline_cache_key(app) else { return false };
+                key
+            } else {
+                None
+            };
+            *reads = StartupReads::Reading(start_cache_reads(startup.dir.clone(), startup.kept.composed, driver_key));
+        }
+        if let StartupReads::Reading(task) = &mut *reads {
+            let Some(loaded) = check_ready(task) else { return false };
+            *reads = StartupReads::Ready(loaded);
+        }
+        true
+    }
+
+    /// Install the file contents before the first pipeline is queued.
+    fn finish(&self, app: &mut App) {
+        let Some(StartupCache { kept, dir, reads }) = app.world_mut().remove_resource::<StartupCache>() else { return };
+        let StartupReads::Ready(LoadedCaches { composed, driver }) = reads.into_inner().expect("startup pipeline cache") else {
+            return;
+        };
         let stale_dir = dir.clone();
         IoTaskPool::get()
             .spawn(async move {
@@ -297,33 +396,10 @@ impl Plugin for PipelineDiskCachePlugin {
             .detach();
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
         let world = render.world_mut();
-        // The composed shaders and the driver cache are read here, not on the I/O pool as the
-        // list is: both must be in place before the first pipeline is queued (the shader cache
-        // composes through the store, and each pipeline is created with the driver cache).
-        let composed = kept.composed.then(|| {
-            let file = dir.join(COMPOSED_FILE);
-            let began = Instant::now();
-            let bytes = std::fs::read(&file).unwrap_or_default();
-            // With its trailer, as the driver cache: a damaged composition would fail its
-            // pipeline for the run, so a file whose body does not match is not used at all.
-            let body = match trailed_body(&bytes) {
-                Ok(body) => body,
-                Err(why) if !bytes.is_empty() => {
-                    info!("composed shaders: {} bytes at {}, {why}: starting anew", bytes.len(), file.display());
-                    &[][..]
-                }
-                Err(_) => &[][..],
-            };
-            let store = Arc::new(ComposedStore::from_bytes(body));
-            info!(
-                "composed shaders: {} kept at {} (read in {:.0} ms)",
-                store.len(),
-                file.display(),
-                began.elapsed().as_secs_f64() * 1000.0
-            );
-            (store, file)
-        });
-        let driver = kept.driver.then(|| driver_cache(world, &dir)).flatten();
+        let driver = driver.and_then(|file| driver_cache(world, &dir, file));
+        // Recipes with ray queries (the RT effects' aid, rt_shadows.rs) are held at load and built
+        // ahead only once the device admitted the RT effects (`PipelineManifest::admit_ray_queries`,
+        // rt_shadows/render.rs); else kept in the file, never replayed.
         let list = kept.list.then(|| {
             let file = dir.join(LIST_FILE);
             let list = Arc::new(PipelineManifest::new());
@@ -340,6 +416,9 @@ impl Plugin for PipelineDiskCachePlugin {
                                 began.elapsed().as_secs_f64() * 1000.0,
                                 path.display()
                             );
+                            if reading.held_back() > 0 {
+                                info!("pipeline list: {} of them trace rays and are held back until the RT effects are admitted on this device; kept in the list", reading.held_back());
+                            }
                         }
                         Err(_) => {
                             reading.load(&[]);
@@ -417,26 +496,41 @@ fn note_screen_end(loading: Option<Res<nvf_play::loading::Loading>>, mut disk: R
     disk.at_screen_end = Some(s);
 }
 
-/// The driver's pipeline cache, from what an earlier run saved (module notes).
-fn driver_cache(world: &World, dir: &Path) -> Option<(wgpu::PipelineCache, PathBuf)> {
-    let (device, info) = (world.get_resource::<RenderDevice>()?, world.get_resource::<RenderAdapterInfo>()?);
-    if !device.features().contains(bevy::render::settings::WgpuFeatures::PIPELINE_CACHE) {
-        info!("pipeline cache: the device has none");
-        return None;
-    }
-    let Some(key) = wgpu::util::pipeline_cache_key(info) else {
-        info!("pipeline cache: none for this backend");
-        return None;
-    };
-    let file = dir.join(format!("{key}.bin"));
+fn read_composed(file: PathBuf) -> (Arc<ComposedStore>, PathBuf) {
     let began = Instant::now();
-    let data = std::fs::read(&file).ok().and_then(|d| match driver_body(&d) {
+    let bytes = std::fs::read(&file).unwrap_or_default();
+    let body = match trailed_body(&bytes) {
+        Ok(body) => body,
+        Err(why) if !bytes.is_empty() => {
+            info!("composed shaders: {} bytes at {}, {why}: starting anew", bytes.len(), file.display());
+            &[][..]
+        }
+        Err(_) => &[][..],
+    };
+    let store = Arc::new(ComposedStore::from_bytes(body));
+    info!("composed shaders: {} kept at {} (read in {:.0} ms)", store.len(), file.display(), began.elapsed().as_secs_f64() * 1000.0);
+    (store, file)
+}
+
+fn read_driver(path: PathBuf) -> DriverFile {
+    let began = Instant::now();
+    let data = std::fs::read(&path).ok().and_then(|bytes| match driver_body(&bytes) {
         Ok(body) => Some(body.to_vec()),
         Err(why) => {
-            info!("pipeline cache: {} bytes at {}, {why}: starting a new one", d.len(), file.display());
+            info!("pipeline cache: {} bytes at {}, {why}: starting a new one", bytes.len(), path.display());
             None
         }
     });
+    match &data {
+        Some(data) => info!("pipeline cache: read {} bytes from {} in {:.0} ms", data.len(), path.display(), began.elapsed().as_secs_f64() * 1000.0),
+        None => info!("pipeline cache: none yet at {}", path.display()),
+    }
+    DriverFile { data, path }
+}
+
+/// Install the driver's pipeline cache from the verified worker result.
+fn driver_cache(world: &World, dir: &Path, DriverFile { data, path: file }: DriverFile) -> Option<(wgpu::PipelineCache, PathBuf)> {
+    let device = world.get_resource::<RenderDevice>()?;
     // SAFETY: the body is what `get_data` gave on an earlier run, byte for byte: its hash
     // in the file's trailer matched (`driver_body`). wgpu then checks its header (adapter,
     // driver, cache UUID, length) and falls back to an empty cache when any does not match
@@ -448,10 +542,6 @@ fn driver_cache(world: &World, dir: &Path) -> Option<(wgpu::PipelineCache, PathB
             fallback: true,
         })
     };
-    match &data {
-        Some(d) => info!("pipeline cache: read {} bytes from {} in {:.0} ms", d.len(), file.display(), began.elapsed().as_secs_f64() * 1000.0),
-        None => info!("pipeline cache: none yet at {}", file.display()),
-    }
     let (dir, keep) = (dir.to_path_buf(), file.clone());
     IoTaskPool::get()
         .spawn(async move {
@@ -553,13 +643,24 @@ fn driver_file(body: &[u8], hash: u64) -> Vec<u8> {
 
 /// `<cache>\pipelines` of this run's home, or `None` when this run keeps nothing (module notes).
 fn cache_dir() -> Option<PathBuf> {
-    // Unattended: a test aid drives this run (as nvf_play's test_aid::Unattended).
-    let unattended = std::env::vars_os().any(|(k, _)| k.to_str().is_some_and(nvf_play::drives_run));
-    if !keeps_cache(unattended, std::env::var_os(fnv_install::HOME_ENV).is_some_and(|h| !h.is_empty())) {
+    if !keeps() {
         info!("pipeline cache: off, an unattended run without its own home");
         return None;
     }
     Some(fnv_install::EngineHome::user()?.cache().join("pipelines"))
+}
+
+/// Whether this run keeps a cache folder (module notes).
+fn keeps() -> bool {
+    // Unattended: a test aid drives this run (as nvf_play's test_aid::Unattended).
+    let unattended = std::env::vars_os().any(|(k, _)| k.to_str().is_some_and(nvf_play::drives_run));
+    keeps_cache(unattended, std::env::var_os(fnv_install::HOME_ENV).is_some_and(|h| !h.is_empty()))
+}
+
+/// This run's cache folder, under the same rule as the pipelines' (an unattended run without its own
+/// home keeps none): for the bounce light's rooms that lost the device (rtgi_volume/entry/lost.rs).
+pub(crate) fn cache_root() -> Option<PathBuf> {
+    keeps().then(fnv_install::EngineHome::user).flatten().map(|h| h.cache())
 }
 
 /// An unattended run keeps a cache only in a home of its own, as its INI (module notes).
@@ -590,7 +691,7 @@ fn save_when_quiet(gate: Option<Res<PipelineGate>>, mut disk: ResMut<DiskCache>)
     }
     let quiet_since = *disk.quiet_since.get_or_insert(now);
     let since_save = disk.last_save.map(|t| now.duration_since(t).as_secs_f64());
-    let asked = gate.asked();
+    let asked = gate.asked().saturating_add(OUTSIDE.load(Relaxed));
     if disk.writing.load(Relaxed) || !due(asked, disk.saved_asked, Some(now.duration_since(quiet_since).as_secs_f64()), since_save) {
         return;
     }
@@ -744,6 +845,182 @@ fn write_replacing(file: &Path, data: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    fn wait_for_startup_reads(app: &App) {
+        let give_up = Instant::now() + std::time::Duration::from_secs(5);
+        while !PipelineDiskCachePlugin.ready(app) {
+            assert!(Instant::now() < give_up, "startup cache worker timed out");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn startup_cache_worker_checks_the_driver_trailer() {
+        use bevy::tasks::{block_on, TaskPool};
+        IoTaskPool::get_or_init(TaskPool::new);
+        let dir = std::env::temp_dir().join(format!("nvf-pipeline-startup-read-test-{}", std::process::id()));
+        let body = b"verified driver bytes";
+        let trailer = driver_file(body, bevy::shader::nvf_composed::source_hash(body));
+        write_replacing(&dir.join("gpu.bin"), &trailer).unwrap();
+        let caches = block_on(start_cache_reads(dir.clone(), true, Some("gpu".into())));
+        assert_eq!(caches.driver.unwrap().data.as_deref(), Some(b"verified driver bytes".as_slice()));
+        assert!(caches.composed.unwrap().0.is_empty());
+
+        write_replacing(&dir.join("gpu.bin"), b"truncated").unwrap();
+        let caches = block_on(start_cache_reads(dir.clone(), false, Some("gpu".into())));
+        assert!(caches.driver.unwrap().data.is_none());
+        assert!(caches.composed.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn startup_plugin_installs_cache_hits_and_corrupt_fallback_before_pipeline_requests() {
+        use bevy::render::render_resource::ComputePipelineDescriptor;
+        use bevy::tasks::{block_on, TaskPool};
+
+        IoTaskPool::get_or_init(TaskPool::new);
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::NOOP,
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: default(),
+            display: None,
+            backend_options: wgpu::BackendOptions {
+                noop: wgpu::NoopBackendOptions { enable: true, ..default() },
+                ..default()
+            },
+        });
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let (device, _) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let device = RenderDevice::from(device);
+        let dir = std::env::temp_dir().join(format!("nvf-cache-plugin-test-{}", std::process::id()));
+        let store = ComposedStore::default();
+        store.put("fixture".into(), "@compute @workgroup_size(1) fn main() {}".into(), default());
+        let body = store.to_bytes();
+
+        for corrupt in [false, true] {
+            let mut bytes = driver_file(&body, bevy::shader::nvf_composed::source_hash(&body));
+            if corrupt {
+                bytes[0] ^= 1;
+            }
+            write_replacing(&dir.join(COMPOSED_FILE), &bytes).unwrap();
+            let mut app = App::new();
+            let mut render = bevy::app::SubApp::new();
+            render.insert_resource(PipelineCache::new(device.clone(), true));
+            app.insert_sub_app(RenderApp, render);
+            app.insert_resource(StartupCache {
+                kept: Kept { composed: true, driver: false, list: false },
+                dir: dir.clone(),
+                reads: Mutex::default(),
+            });
+
+            wait_for_startup_reads(&app);
+            PipelineDiskCachePlugin.finish(&mut app);
+            assert!(!app.world().contains_resource::<StartupCache>());
+            let composed = &app.world().resource::<DiskCache>().composed.as_ref().unwrap().0;
+            assert_eq!(composed.len(), usize::from(!corrupt));
+            assert_eq!(Arc::strong_count(composed), 2, "the render pipeline cache retained the startup store");
+
+            let render = app.sub_app_mut(RenderApp);
+            let cache = render.world().resource::<PipelineCache>();
+            let pipeline = cache.queue_compute_pipeline(ComputePipelineDescriptor::default());
+            assert!(matches!(cache.get_compute_pipeline_state(pipeline), bevy::render::render_resource::CachedPipelineState::Queued));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn startup_plugin_installs_driver_cache_and_corrupt_fallback_before_pipeline_requests() {
+        use bevy::render::renderer::RenderAdapterInfo;
+        use bevy::render::render_resource::{CachedPipelineState, ComputePipelineDescriptor};
+        use bevy::tasks::{block_on, TaskPool};
+
+        IoTaskPool::get_or_init(TaskPool::new);
+        let check_vulkan = std::env::var_os("NVF_TEST_VULKAN_PIPELINE_CACHE").is_some();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: if check_vulkan { wgpu::Backends::VULKAN } else { wgpu::Backends::NOOP },
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: default(),
+            display: None,
+            backend_options: wgpu::BackendOptions {
+                noop: wgpu::NoopBackendOptions { enable: !check_vulkan, ..default() },
+                ..default()
+            },
+        });
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let (device, _) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::PIPELINE_CACHE,
+            ..default()
+        })).unwrap();
+        let mut info = adapter.get_info();
+        let body = if check_vulkan {
+            assert_eq!(info.backend, wgpu::Backend::Vulkan);
+            // SAFETY: A new cache requests no input bytes.
+            let seed = unsafe { device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                label: None, data: None, fallback: false,
+            }) };
+            seed.get_data().expect("Vulkan supplies the cache bytes to reload")
+        } else {
+            // Exercise the Vulkan key on headless CI. The noop backend creates the
+            // cache handle; the worker verifies the synthetic bytes.
+            info.backend = wgpu::Backend::Vulkan;
+            info.vendor = 123;
+            info.device = 456;
+            b"driver cache fixture".to_vec()
+        };
+        let key = wgpu::util::pipeline_cache_key(&info).unwrap();
+        let adapter_info = RenderAdapterInfo::new(info);
+        let device = RenderDevice::from(device);
+        let dir = std::env::temp_dir().join(format!("nvf-driver-cache-plugin-test-{}", std::process::id()));
+        let file = dir.join(format!("{key}.bin"));
+
+        for corrupt in [false, true] {
+            let mut bytes = driver_file(&body, bevy::shader::nvf_composed::source_hash(&body));
+            if corrupt {
+                bytes[0] ^= 1;
+            }
+            write_replacing(&file, &bytes).unwrap();
+            let mut app = App::new();
+            app.insert_resource(device.clone()).insert_resource(adapter_info.clone());
+            let mut render = bevy::app::SubApp::new();
+            render.insert_resource(device.clone());
+            render.insert_resource(PipelineCache::new(device.clone(), true));
+            app.insert_sub_app(RenderApp, render);
+            app.insert_resource(StartupCache {
+                kept: Kept { composed: false, driver: true, list: false },
+                dir: dir.clone(),
+                reads: Mutex::default(),
+            });
+
+            wait_for_startup_reads(&app);
+            {
+                let startup = app.world().resource::<StartupCache>();
+                let reads = startup.reads.lock().unwrap();
+                let StartupReads::Ready(LoadedCaches { driver: Some(driver), .. }) = &*reads else {
+                    panic!("startup worker must read the adapter's cache file");
+                };
+                assert_eq!(driver.path, file);
+                assert_eq!(driver.data.as_deref(), (!corrupt).then_some(body.as_slice()));
+            }
+            let validation = device.wgpu_device().push_error_scope(wgpu::ErrorFilter::Validation);
+            PipelineDiskCachePlugin.finish(&mut app);
+            assert!(block_on(validation.pop()).is_none(), "pipeline cache creation must validate");
+            assert!(!app.world().contains_resource::<StartupCache>());
+            let disk = app.world().resource::<DiskCache>();
+            let (installed, installed_file) = disk.driver.as_ref().expect("driver cache installed");
+            assert_eq!(installed_file, &file);
+            if check_vulkan {
+                assert!(installed.get_data().is_some(), "Vulkan cache remains readable");
+            }
+
+            let render = app.sub_app(RenderApp);
+            let cache = render.world().resource::<PipelineCache>();
+            assert_eq!(cache.wgpu_pipeline_cache(), Some(installed));
+            let pipeline = cache.queue_compute_pipeline(ComputePipelineDescriptor::default());
+            assert!(matches!(cache.get_compute_pipeline_state(pipeline), CachedPipelineState::Queued));
+        }
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
     use super::*;
 
     #[test]
@@ -799,29 +1076,173 @@ mod tests {
             n
         };
         // A new install: nothing to clear; stamped, warm-up marked.
-        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Kept, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Kept, 0, 0));
         assert_eq!(names(&dir), ["build.txt", "warming"]);
         // The run's caches, then its warm-up ends (end_warming).
         std::fs::write(dir.join(LIST_FILE), b"list").unwrap();
         std::fs::write(dir.join("key.bin"), b"driver").unwrap();
         std::fs::remove_file(dir.join(WARMING_FILE)).unwrap();
         // The same build: kept.
-        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Kept, 0));
+        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Kept, 0, 0));
         assert!(dir.join(LIST_FILE).is_file() && dir.join("key.bin").is_file());
         // That run crashed during its warm-up: emptied, whatever the build.
-        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Warming, 2));
+        assert_eq!(prepare_dir(&dir, "0.9.1"), (Found::Warming, 2, 0));
         assert_eq!(names(&dir), ["build.txt", "warming"]);
         // Another build's cache: emptied, and stamped with this one.
         std::fs::write(dir.join(LIST_FILE), b"list").unwrap();
         std::fs::remove_file(dir.join(WARMING_FILE)).unwrap();
-        assert_eq!(prepare_dir(&dir, "0.9.2 abc123"), (Found::OtherBuild(Some("0.9.1".into())), 1));
+        assert_eq!(prepare_dir(&dir, "0.9.2 abc123"), (Found::OtherBuild(Some("0.9.1".into())), 1, 0));
         assert_eq!(std::fs::read_to_string(dir.join(STAMP_FILE)).unwrap(), "0.9.2 abc123");
         // A cache from before the stamp (v0.9.0 and earlier): emptied.
         std::fs::remove_file(dir.join(WARMING_FILE)).unwrap();
         std::fs::remove_file(dir.join(STAMP_FILE)).unwrap();
         std::fs::write(dir.join(COMPOSED_FILE), b"composed").unwrap();
-        assert_eq!(prepare_dir(&dir, "0.9.2 abc123"), (Found::OtherBuild(None), 1));
+        assert_eq!(prepare_dir(&dir, "0.9.2 abc123"), (Found::OtherBuild(None), 1, 0));
         assert!(!dir.join(COMPOSED_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A disposable cache folder for the two-startup tests (#7549), emptied first.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nvf-pipeline-cache-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// A folder as build `build` leaves it after a run whose warm-up ended: stamped, its three
+    /// caches written, no warm-up mark.
+    fn left_by(dir: &Path, build: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(STAMP_FILE), build).unwrap();
+        std::fs::write(dir.join(COMPOSED_FILE), format!("composed by {build}")).unwrap();
+        std::fs::write(dir.join(LIST_FILE), format!("list by {build}")).unwrap();
+        std::fs::write(dir.join("wgpu_pipeline_cache_vulkan_1_2.bin"), format!("driver by {build}")).unwrap();
+    }
+
+    /// The run's warm-up ends (`end_warming`).
+    fn warm_up_ends(dir: &Path) {
+        std::fs::remove_file(dir.join(WARMING_FILE)).unwrap();
+    }
+
+    /// BUG-0252 (#7549): an update's cleanup that could not remove one file (another instance
+    /// holding it) leaves it to be read that run, but must try again at the next start of the
+    /// same build, also after the warm-up ended normally. Controls: every file removed (the
+    /// next start keeps the folder), and the warm-up mark left (the next start empties it).
+    #[test]
+    fn a_cleanup_that_could_not_remove_a_file_is_tried_again_next_start() {
+        let stuck_name = std::ffi::OsString::from(COMPOSED_FILE);
+        let stuck = |p: &Path| {
+            if p.file_name() == Some(stuck_name.as_os_str()) {
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            } else {
+                std::fs::remove_file(p)
+            }
+        };
+
+        // The failed deletion: 0.9.1's folder, first start of 0.9.2.
+        let dir = scratch("retry");
+        left_by(&dir, "0.9.1");
+        let first = prepare_dir_with(&dir, "0.9.2", stuck);
+        assert_eq!(first, (Found::OtherBuild(Some("0.9.1".into())), 2, 1), "the list and the driver cache go; the compositions stay");
+        // What this start reads: 0.9.1's compositions (their trailer would pass: it proves the
+        // body, not the build), no list and no driver cache.
+        assert_eq!(std::fs::read_to_string(dir.join(COMPOSED_FILE)).unwrap(), "composed by 0.9.1");
+        assert!(!dir.join(LIST_FILE).exists() && !dir.join("wgpu_pipeline_cache_vulkan_1_2.bin").exists());
+        // The run writes its list and driver cache, not the compositions (a hit-only run,
+        // the lock still held), and its warm-up ends.
+        std::fs::write(dir.join(LIST_FILE), "list by 0.9.2").unwrap();
+        warm_up_ends(&dir);
+        // Second start of 0.9.2, the lock released: the cleanup is tried again.
+        let second = prepare_dir(&dir, "0.9.2");
+        assert_ne!(second.0, Found::Kept, "the file the first start could not remove is not kept");
+        assert_eq!(second.2, 0);
+        assert!(!dir.join(COMPOSED_FILE).exists(), "0.9.1's compositions are gone");
+        assert_eq!(std::fs::read_to_string(dir.join(STAMP_FILE)).unwrap(), "0.9.2", "stamped once the folder is clean");
+        // Third start: clean and stamped, so kept.
+        std::fs::write(dir.join(COMPOSED_FILE), "composed by 0.9.2").unwrap();
+        warm_up_ends(&dir);
+        assert_eq!(prepare_dir(&dir, "0.9.2"), (Found::Kept, 0, 0));
+        assert!(dir.join(COMPOSED_FILE).is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Control: every file removed. The second start keeps what the first run wrote.
+        let dir = scratch("retry-ok");
+        left_by(&dir, "0.9.1");
+        assert_eq!(prepare_dir(&dir, "0.9.2"), (Found::OtherBuild(Some("0.9.1".into())), 3, 0));
+        std::fs::write(dir.join(LIST_FILE), "list by 0.9.2").unwrap();
+        warm_up_ends(&dir);
+        assert_eq!(prepare_dir(&dir, "0.9.2"), (Found::Kept, 0, 0));
+        assert_eq!(std::fs::read_to_string(dir.join(LIST_FILE)).unwrap(), "list by 0.9.2");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Control: the warm-up mark left (the run ended during it). The second start empties
+        // the folder whatever the first could remove.
+        let dir = scratch("retry-warming");
+        left_by(&dir, "0.9.1");
+        assert_eq!(prepare_dir_with(&dir, "0.9.2", stuck).2, 1);
+        std::fs::write(dir.join(LIST_FILE), "list by 0.9.2").unwrap();
+        let second = prepare_dir(&dir, "0.9.2");
+        assert_eq!(second, (Found::Warming, 2, 0), "the stuck compositions and the run's list");
+        assert!(!dir.join(COMPOSED_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// BUG-0291 (#7549), an open question, recorded not decided: a cache hit only bumps its
+    /// composition's recency (`ComposedStore::get`, `used`), and nothing saves on that alone.
+    /// A hit at 20 s after the run's first save is still unsaved at 70 s unless another
+    /// pipeline is asked for. No flush requirement for recency is established [design: an
+    /// entry is dropped only after `UNUSED_RUNS` runs without use, so a lost bump costs at
+    /// most a recomposition], so this test keeps today's rule; change it with the rule.
+    #[test]
+    fn a_hit_only_recency_bump_waits_for_another_asked_pipeline() {
+        let first = ComposedStore::from_bytes(&[]);
+        first.put("k".into(), "fn main() {}".into(), vec![("m".into(), Some(1))]);
+        let next = ComposedStore::from_bytes(&first.to_bytes());
+        // The run's first save at 5 s (10 pipelines asked) wrote the compositions.
+        let _ = next.to_bytes();
+        assert!(!next.changed());
+        // 20 s: a hit, no new pipeline asked.
+        assert!(next.get("k", |p| (p == "m").then_some(1)).is_some());
+        assert!(next.changed() && next.pending_new() == 0, "dirty: a recency bump, not a new composition");
+        // 70 s, nothing more asked: no save is due, the bump stays unsaved.
+        let (saved_asked, quiet_for, since_save) = (10, Some(65.0), Some(65.0));
+        assert!(!due(10, saved_asked, quiet_for, since_save));
+        assert!(next.changed(), "still dirty at 70 s");
+        // 70 s with another pipeline asked: the save runs and takes the compositions along.
+        assert!(due(11, saved_asked, quiet_for, since_save));
+        assert!(composed_save_due(next.changed(), next.pending_new(), Some(65.0)));
+        // 25 s with another asked: a save, but the compositions wait for their own gap.
+        assert!(due(11, saved_asked, Some(QUIET_SECS), Some(20.0)));
+        assert!(!composed_save_due(next.changed(), next.pending_new(), Some(20.0)));
+    }
+
+    /// PERF-0190 (#7549): an unchanged driver cache is fetched (`get_data`, done by the
+    /// caller) and hashed, then not written. Within a run the second save writes nothing; the
+    /// first save of the next run writes the same contents again, as the hash of what was
+    /// written lives only in the run (`DiskCache::driver_saved`). Recorded, not judged:
+    /// whether `get_data` gives back the very bytes it was loaded with is not known
+    /// [hypothesis], so this keeps today's behaviour until a cache-capable backend measures it.
+    #[test]
+    fn an_unchanged_driver_save_fetches_but_writes_only_once_a_run() {
+        let dir = scratch("fetched-written");
+        let file = dir.join("wgpu_pipeline_cache_vulkan_1_2.bin");
+        let data = vec![7u8; 4096];
+        // A write leaves the trailed file; a skipped one leaves the sentinel put in its place.
+        let written = |f: &Path| {
+            let w = std::fs::read(f).unwrap() != b"sentinel";
+            std::fs::write(f, b"sentinel").unwrap();
+            w
+        };
+        let run_one = AtomicU64::new(0);
+        save_driver(&data, &file, &run_one, 10);
+        assert!(written(&file), "run one, first save: 4096 bytes fetched, written");
+        save_driver(&data, &file, &run_one, 11);
+        assert!(!written(&file), "run one, unchanged: 4096 bytes fetched and hashed, none written");
+        let run_two = AtomicU64::new(0);
+        save_driver(&data, &file, &run_two, 10);
+        assert!(written(&file), "run two, first save: the same contents written again");
+        save_driver(&data, &file, &run_two, 11);
+        assert!(!written(&file));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

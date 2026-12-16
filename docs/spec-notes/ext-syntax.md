@@ -33,7 +33,12 @@ Expression]. It is used:
   `GetAV (s)` and `GetAV ($s)` read Strength, `SetAV ("Luck") 7` sets Luck, `GetPos
   ("Z")` is `GetPos Z`; an unknown name (`GetAV ("NoSuchAV")`) raises no error the
   script stops on, but a `let` assigns nothing; a bare `GetAV s` does not compile
-  [observed: #2276 job A, save nvfairport];
+  [observed: #2276 job A, save nvfairport]. A name the compiler takes for an actor value
+  is taken from a string too: the needs (`"Dehydration"`, `"Hunger"`,
+  `"SleepDeprivation"`, also with its space) and the script names that differ from the
+  display names (`"CritChance"`, `"IgnoreCrippledLimbs"`) [hypothesis: the run-time
+  lookup and the compiler share one list; Nuclear Sunset's NS.esp passes
+  `"Dehydration"` from a string variable];
 - **in a whole block whose type has a leading underscore** (the compiler override,
   deprecated): see §8.
 

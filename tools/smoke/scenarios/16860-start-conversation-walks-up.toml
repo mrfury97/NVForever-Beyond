@@ -1,0 +1,14 @@
+[[scenario]]
+name = "start-conversation-walks-up"
+source = "issue #1544 (owner): a script's StartConversation from far off opened the conversation at once. With the AI running, the speaker now walks up first (fnv_game Game::walk_up_greet, fnv_ai Ai::walk_up_step). First checked with Nelson's explorer 01; since #4919 the explorers do not come (their script's evp drops the walk-up, as in the original; smoke nelson-explorers-stay), so the case is the original's own from #4919: Goodsprings settler GSSettlerAM 0x00104F0A, called by a script from 1,200 units, walked over and talked in 13 s"
+note = "the player about 1,200 units east of the settler at noon (he is at (-71492, 4001)); a test-aid script calls StartConversation player at 3 s. He walks (#4935: the original's at about 85 units/s); ours arrived after about 9 s on 2026-11-28"
+areas = ["ai", "dialogue", "scripts"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/functions/misc.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:call:0x00104F0A:StartConversation:player" }
+args = ["--world", "WastelandNV", "--pos=-70300,4000,9000", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 60
+order = [[
+  { re = 'GoodspringsSettler03Ref: walks up to the player for a script.s StartConversation: (?P<n>\d+) units away', range = [800, 1500], label = "the settler sets off instead of talking from there" },
+  { re = 'GoodspringsSettler03Ref: has walked up to the player \((?P<n>\d+) units\) and starts the conversation, line', range = [0, 150], label = "it opens the conversation once near the player (#4935; the original's from 121 units after 13 s)" },
+  { text = "conversation with GoodspringsSettler03Ref started (topic GREETING)", label = "then the conversation starts" },
+]]

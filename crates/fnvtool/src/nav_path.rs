@@ -305,6 +305,57 @@ pub fn graph_cmd(lo: &LoadOrder, schema: &Schema, only: Option<&str>) -> anyhow:
     }))
 }
 
+/// The come-and-go obstacles on the navmesh (fnv.nav.obstacles/1): per obstacle its
+/// reference, base, Initially Disabled flag, enable parent, whether it is enabled at the
+/// game's start, the share
+/// of its footprint's middle over the navmesh (`Obstacle::cover`), the triangles under it
+/// and their area over its footprint's (`ObstacleCut::spread`), whether
+/// it ever cuts and whether it cuts at the start; sorted by space and reference.
+pub fn obstacles_cmd(lo: &LoadOrder, schema: &Schema, only: Option<&str>) -> anyhow::Result<Value> {
+    let nav = Nav::open(lo, schema, false);
+    let g = &nav.graph;
+    let only = only.map(|s| nav.space_by_name(s)).transpose()?;
+    let edid = |id: u32| fnv_world::fields::winner(lo, id).and_then(|(pi, r)| fnv_world::fields::Fields::new(r, pi, schema).ok()?.string(b"EDID"));
+    let mut list: Vec<_> = fnv_nav::obstacles::obstacles(lo, schema, &nav.ix).into_iter().filter(|o| only.is_none_or(|s| o.space == s)).filter_map(|o| g.obstacles.get(&o.reference).map(|c| (o, c))).collect();
+    list.sort_by_key(|(o, _)| (nav.space_name(o.space), o.reference));
+    let rows: Vec<Value> = list
+        .iter()
+        .map(|(o, c)| {
+            let pl = fnv_world::placed::placement(lo, schema, o.reference);
+            let base = pl.as_ref().and_then(|p| p.base);
+            let parent = pl.as_ref().and_then(|p| p.enable_parent);
+            json!({
+                "reference": fid(o.reference),
+                "edid": edid(o.reference),
+                "base": base.map(fid),
+                "base_edid": base.and_then(edid),
+                "space": nav.space_name(o.space),
+                "position": o.position.map(|v| v.round()),
+                "initially_disabled": pl.as_ref().is_some_and(|p| p.initially_disabled()),
+                "enable_parent": parent.map(|(r, opposite)| json!({"reference": fid(r), "edid": edid(r), "opposite": opposite})),
+                "enabled_at_start": c.enabled,
+                "triangles": c.tris.len(),
+                "cover": (c.cover * 1000.0).round() / 1000.0,
+                "ever_cuts": c.ever_cuts(),
+                "cuts_at_start": c.cuts_now(),
+                "spread": (c.spread * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    let count = |f: &dyn Fn(&fnv_nav::obstacles::ObstacleCut) -> bool| list.iter().filter(|(_, c)| f(c)).count();
+    Ok(json!({
+        "schema": "fnv.nav.obstacles/1",
+        "covered": fnv_nav::obstacles::COVERED,
+        "max_spread": fnv_nav::obstacles::MAX_SPREAD,
+        "obstacles": list.len(),
+        "placed_enabled": count(&|c| c.placed_enabled),
+        "placed_enabled_cutting": count(&|c| c.placed_enabled && c.ever_cuts()),
+        "cutting_at_start": count(&|c| c.cuts_now()),
+        "triangles_cut_at_start": g.cut_triangles(),
+        "list": rows,
+    }))
+}
+
 /// The exterior cells the largest connected navmesh area of a worldspace lies in, with
 /// its triangles in each (fnv.nav.cells/1): where an actor can walk to from most of the
 /// world. For WastelandNV it is the playable Mojave; the landscape beyond it, which has

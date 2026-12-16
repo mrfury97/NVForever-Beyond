@@ -1,0 +1,23 @@
+[[scenario]]
+name = "difficulty-real-hits"
+source = "#3569: the difficulty scales real hits, not only the test aid's: the player's 9mm shots and Easy Pete's own attacks on the player, at Very Hard and at Custom (docs/spec-notes/difficulty.md §3.8)"
+note = "in Goodsprings, Easy Pete is brought 300 units north (3 s); the console sets Very Hard at 4 s and Pete is set on the player at 5 s (his own weapon). The player shoots him with the 9mm (no spread) at 9.1 s: x0.50; Pete's hits on the player: x2.00. Pete hits fast (13 a hit, 26 at Very Hard), so the console restores the player's Health at 13 s. Pause 15-18: Custom, Player Damage 125% (part 0.3), NPC Damage 150% (part 0.4); after it Pete's hits are x1.50 and the shots at 20.1 and 22.1 s x1.25 (two tries: a shot asked for at once after the pause was not fired). Each side is judged in its own order (Pete may hit before the first shot). Each hit the difficulty changes logs its base and scaled damage (Game::hit)"
+areas = ["combat"]
+paths = ["crates/fnv-game/src/difficulty.rs", "engine/nvf-play/src/difficulty.rs", "crates/fnv-game/src/combat.rs"]
+env = { RUST_LOG = "info,fnv_game::difficulty=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:player:0:300:0,5:combat:EasyPeteRef:player", NVF_PLAY_TEST_CONSOLE = "4:setgamedifficulty 4;4.3:close;13:player.RestoreAV Health 200;13.3:close", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "6:weapon,9:aimactor,9.1:fire,20:aimactor,20.1:fire,22:aimactor,22.1:fire", NVF_PLAY_TEST_PAUSE = "15:18", NVF_PLAY_TEST_SETTINGS = "15.5:difficulty=Custom,16:difficulty-player-damage=0.3,16.5:difficulty-npc-damage=0.4" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice"]
+run_seconds = 25
+order = [
+  [
+    "difficulty: Very Hard (4)",
+    { re = 'difficulty: a hit of [\d.]+ on 0x00104C80 by 0x00000014 is [\d.]+ \(x0\.50\)', label = "Very Hard: the player's real shot does half" },
+    "difficulty: Custom: damage by the player x1.25, to the player x1.50, kill XP x1.00",
+    { re = 'difficulty: a hit of [\d.]+ on 0x00104C80 by 0x00000014 is [\d.]+ \(x1\.25\)', label = "Custom Player Damage 125%: the shot" },
+  ],
+  [
+    "difficulty: Very Hard (4)",
+    { re = 'difficulty: a hit of [\d.]+ on 0x00000014 by 0x00104C80 is [\d.]+ \(x2\.00\)', label = "Very Hard: Pete's real hit does double" },
+    "difficulty: Custom: damage by the player x1.25, to the player x1.50, kill XP x1.00",
+    { re = 'difficulty: a hit of [\d.]+ on 0x00000014 by 0x00104C80 is [\d.]+ \(x1\.50\)', label = "Custom NPC Damage 150%: Pete's hits" },
+  ],
+]

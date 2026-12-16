@@ -187,7 +187,7 @@ pub fn sense(time: Res<Time>, player: Res<Player>, mut phys: ResMut<PhysState>, 
     let reach = FRIENDLY_REACH.max(WALL_START);
     // Actors by their hit volumes (the movement capsules are not in the ray queries);
     // corpses are not looked at.
-    let filter = || Filter { exclude_layers: fnv_phys::layers::character_ignores().union(LayerSet::from_layers(&[layers::DEAD_BIP])), ..Default::default() };
+    let filter = || Filter { exclude_layers: fnv_phys::layers::object_ignores().union(LayerSet::from_layers(&[layers::DEAD_BIP])), ..Default::default() };
     let mut wall: Option<f32> = None;
     let mut actor: Option<u32> = None;
     for from in [eye, held] {

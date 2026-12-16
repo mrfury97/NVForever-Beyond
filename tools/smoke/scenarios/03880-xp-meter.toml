@@ -1,0 +1,27 @@
+[[scenario]]
+name = "xp-meter"
+source = "[observed: private job hud_xp_limbs2, x9_level_up_long] meter fade/hold/fade about 2/2/2 s, pointer moving during hold; LEVEL UP alone at about 7.2 s, up within 0.34 s, full about 1.3 s, menu at 9.35 s; [owner 2026-10-24; design: #3438] filled-bar sound at 4.0 s and 5.35 s wait to 9.35 s menu open. The HUD's XP meter and levelling by experience (docs/spec-notes/experience.md §6): RewardXP at the console shows the meter, a second reward reaches level 2, filled-bar sound, LEVEL UP, then the level-up menu opens by itself"
+areas = ["levelup", "hud"]
+paths = ["engine/nvf-play/src/xp_meter.rs", "crates/fnv-game/src/experience.rs", "engine/nvf-play/src/hud.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "14:rewardxp 54;14.3:close;22:rewardxp 150;22.3:close", NVF_PLAY_TEST_SHOTS = "18.5:xp_meter.png,30.3:xp_level_up.png,32.5:xp_levelup_menu.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 34
+order = [[
+  { re = 'xp: level cap \d+ \(\d story add-ons\)' },
+  "xp: +54 XP from a script",
+  "xp meter: +54 XP (54 in all): level 1, 27 % to 2",
+  "xp meter: +150 XP (204 in all): level 1, 100 % to 2, next level earned",
+  "xp meter: sound UILevelUpText",
+  "xp meter: LEVEL UP (1 -> 2)",
+  { re = 'xp: level up taken: level 2 \(cap \d+\)' },
+  { re = 'levelup: menu open, level 2, \d+ skill points, perk due' },
+]]
+expect = [
+  { re = "music: level up: the default objects' level-up music DefaultSuccess has no file to play", label = "the shipped Level Up Music (DefaultSuccess) has no file, so nothing more plays (#991)" },
+  { text = "xp meter: sound UIPopUpExperienceUp", label = "a sound for each gain", count = 2 },
+  { gap = ["xp meter: +150 XP", "xp meter: LEVEL UP"], range = [7.1, 8.0], label = "LEVEL UP follows the six-second meter and gap (console holds HUD time until 22.3 s)" },
+  { text = "xp meter: sound UILevelUpText", label = "the bar filled: the level-up sound" },
+  { text = "ui sounds: level up opened: MUSSuccess", label = "the level-up screen's music" },
+  { gap = ["xp meter: sound UILevelUpText", "levelup: menu open"], range = [5.2, 6.2], label = "the menu opens 5.35 s after the filled-bar level-up sound (~9.35 s after gain)" },
+]
+manual = "xp_meter.png against the owner's screenshot (2026-10-16): the bar at the middle right, 1 at its left, 2 at its right, the pointer about a quarter along, +54 XP under its right end; xp_level_up.png LEVEL UP alone, no bracket, pointer, levels or +n XP; xp_levelup_menu.png the level-up menu"

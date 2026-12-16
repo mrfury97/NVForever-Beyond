@@ -1,0 +1,11 @@
+[[scenario]]
+name = "wind-tumbleweeds"
+source = "#1401 (docs/spec-notes/wind.md): the bodies whose model flags respond to wind (the tumbleweeds, bhkRigidBody Body Flags bit 0) start awake and roll downwind; in the original those near Goodsprings rolled north-north-west at 150-210 units a second after a load (o27_tumble)"
+areas = ["physics"]
+paths = ["engine/nvforever/src/tumble.rs", "crates/fnv-phys/src/world.rs", "crates/fnv-collide/src/nif.rs"]
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--weather", "NVWastelandClear", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  { re = 'wind summary: (?P<n>\d+) bodies respond to the wind', range = [1, 100], label = "the tumbleweeds near Goodsprings respond to the wind" },
+  { re = 'wind summary: .*the farthest went [0-9A-F]{8} (?P<n>\d+) units', range = [100, 100000], label = "one of them rolls away" },
+]

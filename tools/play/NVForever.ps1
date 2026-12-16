@@ -63,11 +63,8 @@ function Start-NVForever {
     # in, which may be a worktree that no longer exists.
     $schemas = Join-Path $script:RepoRoot 'schemas'
     $all = @('--data', $dataPath, '--esm-schema', (Join-Path $schemas 'fnv'), '--nif-schema', (Join-Path $schemas 'nif')) + $Arguments
-    # The script function catalogue the same way (scripts and the residents' AI read it).
-    $Environment = $Environment.Clone()
-    if (-not $Environment.ContainsKey('NVF_PLAY_SCRIPT_FUNCTIONS') -and -not $env:NVF_PLAY_SCRIPT_FUNCTIONS) {
-        $Environment['NVF_PLAY_SCRIPT_FUNCTIONS'] = Join-Path $schemas 'script\functions.json'
-    }
+    # The script function catalogue is built into nvforever (#7897): not passed, so a
+    # build runs with the catalogue it was built with.
 
     $saved = @{}
     foreach ($k in $Environment.Keys) {

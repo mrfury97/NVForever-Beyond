@@ -91,7 +91,7 @@ The same as Enter on that item in the Pip-Boy's ITEMS page (`pipboy/items.rs`) [
 
 | item | tap / release |
 |---|---|
-| weapon not equipped | equip it (`World::equip_at`) holstered: a weapon in hand is put away, and Ready Item draws the new one [design, the owner 2026-10-31, #1106; until then it was drawn, as RDR2's wheel readies the weapon; hypothesis: the original's hotkeys draw it] |
+| weapon not equipped | equip it (`World::equip_at`) once a weapon in hand is put away; drawn if that weapon was drawn at the press, else holstered (Ready Item draws it) [design: the owner, #5297 (2026-12-13), on the report that the original keeps a ready weapon ready across a swap [hypothesis: not checked in the original by us]; a holstered player stays holstered, the owner 2026-10-31, #1106] |
 | the equipped weapon | nothing [design: RDR2 keeps it; no accidental unequip] |
 | apparel | put on, or take off if worn (Pip-Boy behaviour) |
 | aid item | use one (`aid::use_item`) |
@@ -106,6 +106,17 @@ while that swap is pending. Ready Item can still draw the previous weapon and
 cancel the swap. A pending swap eases out NVForever's Sprint and a held Sprint
 can resume when the swap finishes. An already holstered weapon swaps without
 pausing Sprint.
+
+[design, #5419, 2026-12-13] A pick is never dropped while the swap waits:
+
+- Only the player's own Ready Item calls the swap off. Any other draw while it waits
+  (a script's SetWeaponOut, as sprint and animation mods use; V.A.T.S. putting the
+  weapon back) puts the weapon in hand away again, and the new weapon comes out drawn.
+- Another pick while one waits takes its place and keeps its wait: pressing again does
+  not restart the 4 s limit after which the swap goes ahead with the clip still busy.
+- Picking the weapon in hand's own slot while a swap to another waits calls the swap
+  off, and the weapon comes back as it was (drawn if it was).
+- The No Hotkeys While Reloading tweak still refuses a pick during a reload (opt-in).
 
 ## 5. The wheel open
 

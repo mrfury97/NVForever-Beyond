@@ -67,7 +67,7 @@ class AboveTests(unittest.TestCase):
                 Expect.parse(item)
 
     def test_scenario_matches_call_log_formats(self):
-        suite = load(Path(__file__).resolve().parent.parent / "scenarios.toml")
+        suite = load(Path(__file__).resolve().parent.parent / "scenarios")
         scenario = next(s for s in suite.scenarios if s.name == "detection-combat-target-sneak")
         lines = ["run finished", "detection summary",
                  "alert: GoodspringsSettler01Ref 00104F03 Alert → Combat: detects the player, value 12.0, 690 units away"]

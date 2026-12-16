@@ -1,0 +1,15 @@
+[[scenario]]
+name = "display-sync-write"
+source = "#1082: the settings page's Display sync choice Variable refresh keeps vsync on and caps the frame rate a few frames under the monitor's refresh rate (engine/nvforever/src/frame_pace.rs vrr_cap; docs/spec-notes/display-sync.md); the start logs the surface's present modes; the first half of a round trip (display-sync-read starts in the same home)"
+areas = ["renderer", "settings"]
+paths = ["engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVFOREVER_HOME = "display-sync-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:page,12:display-sync=Vertical sync,13:display-sync=Variable refresh" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68375,4800,8700"]
+run_seconds = 17
+expect = [
+  { re = 'frame pace: the surface \(\w+\) supports present modes \[.*Fifo.*\]; vsync presents as Fifo', label = "the surface's present modes are logged with the one vsync takes" },
+  { text = "settings: display-sync Variable refresh", label = "Variable refresh is chosen" },
+  { re = 'frame pace: variable refresh, at most \d+ fps \(the monitor.s \d+ Hz\), vsync on', label = "the cap under the monitor's refresh rate is named" },
+]
+order = [["settings: display-sync Variable refresh", "frame pace: variable refresh, at most"]]
+forbid = [{ text = "Caught rendering error", label = "no rendering (validation) error from the present-mode probe" }]

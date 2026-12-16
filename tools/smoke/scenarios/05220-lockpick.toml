@@ -1,0 +1,36 @@
+[[scenario]]
+name = "lockpick"
+source = "docs/spec-notes/lockpicking.md §7: the wall safe in GSHouseInterior02 (level 50, its key not carried), refused at Lockpick 30, picked at 55 after a pin breaks; the help message the first time"
+areas = ["lockpick"]
+paths = ["crates/fnv-game/src/lockpick.rs", "engine/nvf-play/src/lockpick*", "engine/nvf-play/src/lockpick/**", "engine/nvforever/src/lockpick_view.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00105229", NVF_PLAY_TEST_GIVE = "0000000A:3", NVF_PLAY_TEST_ACTIVATE = "12,15,32", NVF_PLAY_TEST_LOCKPICK = "1:skill:30,14:skill:55,16:help,17:off:20,17.5:torque:2,24:spot,24.5:torque:2" }
+# --no-messages added 2026-11-01 (#1274): since #1239 the corner messages wait while a box
+# or a menu is open, so the add-on packs' four "items added" notices only began after their
+# boxes closed (about 8.7 s) and still filled the queue when the lockpick menu opened (15 s);
+# the refusal (12 s) then waited behind them through the lockpicking and the container menu.
+# With the boxes closed at once, the notices are through before the refusal.
+args = ["--cell", "GSHouseInterior02", "--play", "--no-voice", "--no-messages"]
+run_seconds = 36
+order = [[
+  'lockpick: 0x00105229 Safe refused (Lockpick 30): on screen: "You need a Lockpick skill of 50 to pick this lock."',
+  "lockpick: open 0x00105229 Safe: Average lock (Lockpick 55, 3 bobby pins)",
+  { re = 'lockpick: help message 0x0000017C "Lockpicking" shown \(first use\): "[^"]+"$', label = "the help message's first line logged" },
+  "lockpick view: the lock drawn",
+  "lockpick: help message closed",
+  "lockpick: the bobby pin broke, 2 left",
+  "lockpick: a new bobby pin is in",
+  "xp: +40 XP from a picked lock",
+  "picked open (Average lock, 40 XP)",
+  "lockpick: crime hook: 0x00105229",
+  "lockpick: leaving (the game is over)",
+  "lockpick: closed (the game is over)",
+  "menu: open Container(0x00105229)",
+]]
+expect = [
+  "ui sounds: lockpick refused: DRSLocked",
+  { text = 'corner message: "You need a Lockpick skill of 50 to pick this lock."', label = "the refusal as a top-left corner message (list 5 item 45)" },
+  "ui sounds: lockpick pin broke: UILockpickingPickBreak",
+  "ui sounds: lockpick lock opened: UILockpickingUnlock",
+  { re = 'lockpick view: the lock drawn .*the pin moved Vec3\(-?[0-9.]+, 0\.0, -?[0-9.]+\) onto its axis', label = "the pin's keyhole end on the cylinder's axis (item 63)" },
+  "lockpick summary: 2 asked, 1 opened (1 refused); 1 picked, 0 forced, 0 broken by forcing; 2 torque tries, 1 pins broken, 0 times out of pins; 0 left before the end",
+]

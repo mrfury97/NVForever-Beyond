@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ncrcf-assault-no-door-loop"
+source = "#3224 player report: in I Fought the Law (VMS02) stage 50, the NCR assault on NCRCF, NCRCFGuardREF (0x000D6F51) went through load door 000D7843 every ~3 s for a flank place on the far side, each pass restarting the squad's plans (frames of 200-770 ms); #4260 keeps tactical posts in one space and the squad's plans across a short absence"
+note = "Outside NCRCF at 18:39 (game hour 18.65, as the report). At 12 s the script aid says Sergeant Lee's line INFO 0x000E5339 as PrimmSergeantLeeREF (0x000E529A) and runs its result scripts, the way the game starts the assault: VMS02 goes to stage 50, the prison locks down, the Powder Gangers turn on the player and the troopers come in [observed: fnvtool script decompile, INFO 0x000E5339]. On main f752f027c (2026-12-12), with the assault started at the console, the guard went through the door once in 60 s and did not come back; 14 actors fought; the slowest 5 s window after the start was 49 ms"
+areas = ["combat"]
+paths = ["crates/fnv-ai/src/alert.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVFOREVER_HOME = "ncrcf-assault-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "12:info:0x000E5339:PrimmSergeantLeeREF" }
+args = ["--world", "WastelandNV", "--pos=-34146,-28300,6000", "--play", "--hour", "18.65", "--no-voice", "--no-messages"]
+run_seconds = 75
+expect = [
+  { re = 'test aid: script Info\("0x000E5339", Some\("PrimmSergeantLeeREF"\)\)', label = "Sergeant Lee's line starts the assault" },
+  { text = "script: VMS02 stage 50 set", label = "the line's result script sets VMS02 stage 50" },
+  { re = 'npc combat: NCRCFGuardREF 0x000D6F51 fights VMS02Trooper0\dREF', label = "the guard fights the troopers" },
+  { re = 'npc combat: VMS02Trooper0\dREF 0x[0-9A-F]+ fights', label = "the troopers fight" },
+  { text = "actor 000D6F51 goes through load door 000D7843", max = 1, label = "the guard does not loop through the door (12 passes in 39 s before #4260)" },
+]

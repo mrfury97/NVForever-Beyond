@@ -86,9 +86,20 @@ unchanged. Single player and an ordinary hosted lobby are unchanged.
 
 - This PC's keyboard and mouse are player 1's. Player 2's game drops them before anything
   reads them (`bevy::winit::hardware_input`, the vendored bevy_winit; off unless asked).
-- Controllers are given out when split screen starts: the one player 1 last used stays
-  player 1's (or the first, for a player 1 who plays on a controller), player 2 gets the
-  next. Player 1's game relays player 2's buttons and sticks over loopback UDP, and player
+- Controllers are given out when split screen starts. A player 1 who plays on a
+  controller (the Input Device setting) keeps the one it last used, or takes the first;
+  player 2 gets the next. A player 1 on the keyboard and mouse needs none, so player 2 is
+  dealt first: any controller but the one player 1 last used, or that one when it is the
+  only one (one controller plus the keyboard and mouse: the controller is player 2's,
+  #6107); player 1 keeps its last-used one only when there is another for player 2.
+- Only real controllers are dealt: a device gilrs found no mapping for (not a driver's
+  gamepad, nothing in the controller database; a keyboard's or mouse's extra HID interface
+  can call itself a game controller [hypothesis: #6303's vendor 0x3434 device]) is not
+  given out unless it sent input. Pressing A on any controller while player 2 has none
+  makes it player 2's, a keyboard and mouse player 1's own one too. A mapped controller
+  plugged in while player 2 has none is player 2's. The dealing line in the log names each
+  connected device's vendor, product and mapping.
+- Player 1's game relays player 2's buttons and sticks over loopback UDP, and player
   2's game plays them as a controller of its own. What arrives is checked: finite values in
   range, the longest name, nothing left over, from player 1's port only, at a bounded rate
   (`PadState::decode`, `PadGuard`).

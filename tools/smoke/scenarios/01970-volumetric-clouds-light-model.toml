@@ -1,0 +1,21 @@
+[[scenario]]
+name = "volumetric-clouds-light-model"
+source = "[design, #3032 stage 2e L2] docs/design/graphics-enhanced.md §3.23, engine/nvforever/src/volumetric_clouds_light.rs and volumetric_clouds_light.wesl: the row on at Goodsprings at noon under a cloudy pinned weather with two of the light model's weights set at the start (NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_OCTAVE=2, _BACKSCATTER=0): the log names the default light (two octaves, the floor, the light from above and below) with the changed weights, and the volume's pipeline and the trace's compile with the light's leaf module and the uniform's light block, without a shader, pipeline or rendering error. The look is checked in pictures by hand"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/medium_trace.wesl"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_OCTAVE = "2", NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS_BACKSCATTER = "0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--graphics-only", "volumetric-clouds"]
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+run_seconds = 20
+expect = [
+  { re = 'volumetric clouds: light: two octaves \(.*, every colour bounded to 30000; weights: OCTAVE x2\.00, BACKSCATTER x0\.00, SUN x1\.30, LEVEL x1\.12, SUNCOLOUR 0\.00$', count = 1, label = "the default light named once, with the two weights the start variables changed and the other start defaults against the designed 1" },
+  { re = 'pipeline \d+ ready after \d+ ms: volumetric_clouds_pipeline', label = "the proxy's pipeline is ready" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_trace_tiles_refined_pipeline', label = "the trace's tile entry (the refined march's, the default since #3032 stage 2i M3) compiles with the light's leaf and block" },
+  { re = 'volumetric medium: far buffer \d+x\d+ written whole and volumetric_clouds_pipeline ready, the clouds drawn from it', label = "the clouds are drawn from the medium" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the light model" },
+  { re = 'pipeline \d+ failed after \d+ ms: (medium_|volumetric_clouds_pipeline)', label = "a pipeline of the medium or the proxy failed (the light's leaf or block does not match)" },
+  { text = "failed to process shader", label = "a shader that does not build (the light's leaf module)" },
+]

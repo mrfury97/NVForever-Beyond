@@ -46,6 +46,14 @@ fn validate(dir: &Path, home: &EngineHome) -> Result<GameInstall, String> {
 
 /// The game install to run with (module notes). `cli` is `--data` / `NVFOREVER_DATA`.
 pub fn game_install(cli: Option<&Path>, benchmark: bool) -> Result<GameInstall, String> {
+    // The launcher's Home folder setting names a folder that is gone (an unplugged drive):
+    // no new empty home is made there; the default is used and the log says so (#6080).
+    if let Some(gone) = fnv_install::home_location::current().and_then(|c| c.missing) {
+        eprintln!(
+            "warning: the chosen home folder {} cannot be used (not found); using the default home. Pick it again or reset it on the launcher's Game folder page.",
+            gone.display()
+        );
+    }
     let home = EngineHome::user().ok_or("no folder for NVForever's settings and saves could be found (set NVFOREVER_HOME)")?;
     if benchmark {
         // A benchmark process makes only what it writes into: the home, its run log's and

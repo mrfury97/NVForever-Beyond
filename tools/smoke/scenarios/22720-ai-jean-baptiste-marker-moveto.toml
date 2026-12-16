@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ai-jean-baptiste-marker-moveto"
+source = "#6806 (docs/spec-notes/packages.md §11.3): Jean-Baptiste's last package, VFSJeanBaptisteStandInPlacePackage, goes to VFSJeanBaptisteMarkerREF at (0, 0, 0) in FreesideSilverRush, off the navmesh; the data's own script (SCPT 0x001270A5, the final fight's state 7) puts him there with MoveTo, as the console does here at the player's wake-up marker 0x0017460D. Before the move he cannot reach it from his placement (the players' path_failure reports); after it he is at his package's place and stands there, without another failure"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-nav/src/path.rs", "crates/fnv-game/src/functions/refs.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "4:0010D8E5.moveto 0012411E;0010D8E5.evaluatepackage;4.5:close;30:0010D8E5.getpos x;0010D8E5.getpos y;0010D8E5.getpos z;30.5:close" }
+args = ["--cell", "FreesideSilverRush", "--play", "--pos=3792,-2938,710", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all,VFSJeanBaptisteCuttingREF"]
+run_seconds = 60
+expect = [
+  { re = 'VFSJeanBaptisteCuttingREF: cannot reach the place of VFSJeanBaptisteStandInPlacePackage: no navmesh triangle near the goal \(0, 0, 0\) in FreesideSilverRush', count = 1, label = "from his placement the marker cannot be reached, once: not again after the move" },
+  { text = "console: GetPos on VFSJeanBaptisteCuttingREF >> 0.00", count = 3, label = "26 s after the move he is still at (0, 0, 0)" },
+]
+order = [[
+  { re = 'VFSJeanBaptisteCuttingREF: put at \(0, 0, 0\) in FreesideSilverRush by a script \(MoveTo\)', label = "the MoveTo puts him on his marker" },
+  { re = 'VFSJeanBaptisteCuttingREF: package VFSJeanBaptisteStandInPlacePackage', label = "his package taken up again there" },
+  { re = 'VFSJeanBaptisteCuttingREF: is where its package wants it', label = "he is at his package's place" },
+]]

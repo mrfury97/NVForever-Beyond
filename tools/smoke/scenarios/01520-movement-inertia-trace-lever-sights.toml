@@ -1,0 +1,13 @@
+[[scenario]]
+name = "movement-inertia-trace-lever-sights"
+source = "owner 2026-11-17 (a tester's video: with Animation Smoothing on, the Trail Carbine fired down its sights takes the left hand off the gun after each shot; engine/nvforever/src/player_body.rs MotionTrace): a frame-by-frame trace of the lever-action Trail Carbine fired as fast as it cycles (a click every 0.3 s) down its sights for 4.5 s and then from the hip, with the body in first person on as in the report, for checking that the left hand stays on the gun (lhand_* against the camera node; tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-assets/src/anim_blend.rs", "engine/nvf-play/src/inertia.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-lever-sights.csv", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:WeapNVTrailCarbine:1,2:call:player:AddItem:Ammo44Magnum:60,2.5:call:player:EquipItem:WeapNVTrailCarbine", NVF_PLAY_TEST_CONTROL = "4:weapon,8:aim,10.00:fire,10.05:fire,10.30:fire,10.35:fire,10.60:fire,10.65:fire,10.90:fire,10.95:fire,11.20:fire,11.25:fire,11.50:fire,11.55:fire,11.80:fire,11.85:fire,12.10:fire,12.15:fire,12.40:fire,12.45:fire,12.70:fire,12.75:fire,13.00:fire,13.05:fire,13.30:fire,13.35:fire,13.60:fire,13.65:fire,13.90:fire,13.95:fire,14.20:fire,14.25:fire,14.50:fire,14.55:fire,15.5:aim,17.00:fire,17.05:fire,17.30:fire,17.35:fire,17.60:fire,17.65:fire,17.90:fire,17.95:fire,18.20:fire,18.25:fire,18.50:fire,18.55:fire,18.80:fire,18.85:fire,19.10:fire,19.15:fire,19.40:fire,19.45:fire", NVF_PLAY_TEST_SHOTS = "9.6:lever_on_aimed.png,10.2:lever_on_shot.png,10.45:lever_on_lever.png,18.2:lever_on_hip.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob", "--first-person-body"]
+run_seconds = 22
+expect = [
+  { re = 'motion trace: writing', label = "the trace of the lever-action shots is written" },
+  { re = 'combat: kick: shot', label = "the Trail Carbine fired" },
+  { re = 'player body summary: weapon sway on', label = "the lever-action shots: the run reached its end" },
+]

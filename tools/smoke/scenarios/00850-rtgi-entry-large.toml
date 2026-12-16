@@ -1,0 +1,33 @@
+[[scenario]]
+name = "rtgi-entry-large"
+source = "[design, #3009] docs/design/rtgi-entry.md: with the entry's switch on, the large cave by Lake Mead (LakeMeadCaveINT) from a start: published within the limit from the first frame the cave is loaded and drawn under the screen with the same key before it lifts. Expected bound: the room was measured at 49,194 probed points against the entry's 65,536 and about 695 ms estimated without its collection [observed: the step-0 GPU reach run, RTX 5070 Ti]. A slower machine may run out of the hold: then this scenario fails and says so (the cave is then admitted late and faded in, as rtgi-entry-timeout checks)"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**",
+  "engine/nvf-rtgi-live/src/**", "engine/nvf-play/src/loading.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "LakeMeadCaveINT", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+order = [[
+  "rtgi entry: the device: admitted",
+  { re = 'rtgi: cell [0-9A-F]{8}, revision 2: a solved texture of \[\d+, \d+, \d+\] bound', label = "the cave's volume bound under the screen" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "drawn with the same key under the screen" },
+  "loading screen down after",
+]]
+expect = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the cave's visit" },
+  { re = 'rtgi entry: .*visit 0: admitted.*published (?P<n>\d+) ms after arming', range = [0, 1500], label = "the cave published within the limit" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the cave falls back to the stock light" },
+  { text = "rtgi: unbound", label = "the cave's volume stays bound" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (the cave)" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads failed for good (the cave)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the entry's work on the queue (the cave)" },
+  { text = "GPU validation error", label = "a validation error with the entry's work on the queue (the cave)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the cave)" },
+]

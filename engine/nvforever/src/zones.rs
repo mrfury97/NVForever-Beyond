@@ -60,18 +60,106 @@ fn sync_actor_lists(script: Option<Res<ScriptState>>, actor_world: Option<ResMut
     last.accept(g, &mut aw.actors);
 }
 
-/// What the copy was made from: the zones entered, the player's level and the fixed
-/// references.
+type LevelMap = std::collections::BTreeMap<fnv_sim::FormId, fnv_sim::zones::LevelAt>;
+
+/// What the copy of the levels was made from. A reference not fixed reads its zone's level
+/// or the player's (`World::level_at_with_zone_lock`), changed by its level modifier, so
+/// between full passes only the references whose fixed level changed, and those of the
+/// zones whose level changed, can read another level.
 #[derive(Default)]
 struct LevelSync {
-    key: Option<(usize, u16, bool)>,
-    fixed: std::collections::BTreeMap<fnv_sim::FormId, fnv_sim::zones::LevelAt>,
+    /// The player's level, whether zone levels are locked, the run-time settings' state and
+    /// which reference and form tables the world reads: any change asks every actor again.
+    key: Option<(u16, bool, u64, usize, usize)>,
+    /// The session's zone overrides the zones below were found with (a change: full pass).
+    overrides: fnv_sim::world::ZoneSession,
+    zones: std::collections::BTreeMap<fnv_sim::FormId, u16>,
+    fixed: LevelMap,
+    /// The placed actors by the zone governing each (`World::zone_of`), at the last full pass.
+    by_zone: HashMap<fnv_sim::FormId, Vec<fnv_sim::FormId>>,
+}
+
+/// How the copy changes: made anew, or some references read again (`None`: back to the
+/// display level, so left out of the copy).
+enum LevelUpdate {
+    Full(HashMap<u32, fnv_sim::zones::LevelAt>),
+    Some(Vec<(u32, Option<fnv_sim::zones::LevelAt>)>),
 }
 
 /// The references whose fixed level was added, changed or removed between `old` and `new`.
-fn fixed_changes<'a>(old: &'a std::collections::BTreeMap<fnv_sim::FormId, fnv_sim::zones::LevelAt>, new: &'a std::collections::BTreeMap<fnv_sim::FormId, fnv_sim::zones::LevelAt>) -> impl Iterator<Item = fnv_sim::FormId> + 'a {
+fn fixed_changes<'a>(old: &'a LevelMap, new: &'a LevelMap) -> impl Iterator<Item = fnv_sim::FormId> + 'a {
     new.iter().filter(|(r, l)| old.get(r) != Some(l)).map(|(r, _)| *r)
         .chain(old.keys().filter(|r| !new.contains_key(r)).copied())
+}
+
+/// The zones whose level was set, changed or forgotten between `old` and `new`.
+fn zone_changes<'a>(old: &'a std::collections::BTreeMap<fnv_sim::FormId, u16>, new: &'a std::collections::BTreeMap<fnv_sim::FormId, u16>) -> impl Iterator<Item = fnv_sim::FormId> + 'a {
+    new.iter().filter(|(z, l)| old.get(z) != Some(l)).map(|(z, _)| *z)
+        .chain(old.keys().filter(|z| !new.contains_key(z)).copied())
+}
+
+/// Every placed actor's level as the game gives it, those above the display level only:
+/// what the copy holds.
+fn full_levels(w: &fnv_sim::World<'_>, player: u16, lock: bool) -> HashMap<u32, fnv_sim::zones::LevelAt> {
+    let display = fnv_sim::zones::LevelAt::plain(fnv_actor::resolve::DISPLAY_LEVEL);
+    w.placed.refs.iter()
+        .filter(|(_, p)| matches!(&p.sig, b"ACHR" | b"ACRE"))
+        .map(|(&r, _)| (r.0, w.level_at_with_zone_lock(r, player, lock)))
+        .filter(|(_, l)| *l != display)
+        .collect()
+}
+
+impl LevelSync {
+    /// What changed in the copy since the last call, `None` when nothing did. `player` and
+    /// `lock` are those `SimState::leveled_at` reads the levels with.
+    fn sync(&mut self, w: &fnv_sim::World<'_>, player: u16, lock: bool) -> Option<LevelUpdate> {
+        let key = (player, lock, w.settings_generation(), std::ptr::from_ref(w.placed) as usize, std::ptr::from_ref(w.forms) as usize);
+        let display = fnv_sim::zones::LevelAt::plain(fnv_actor::resolve::DISPLAY_LEVEL);
+        let is_actor = |r: fnv_sim::FormId| w.placed.get(r).is_some_and(|p| matches!(&p.sig, b"ACHR" | b"ACRE"));
+        if self.key == Some(key) && w.zone_overrides() == &self.overrides {
+            // [design] #2956 follow-up and #2866: every placed actor of the game again at
+            // each cell load, and at each zone entered, was 9-10 ms of the frame
+            // [observed 2026-11-19, `profile hitch`; #2866: 10.2-10.8 ms].
+            let zones_same = w.zone_levels() == &self.zones;
+            let fixed_same = w.fixed_levels() == &self.fixed;
+            if zones_same && fixed_same { return None; }
+            let mut again: std::collections::BTreeSet<fnv_sim::FormId> = fixed_changes(&self.fixed, w.fixed_levels()).filter(|r| is_actor(*r)).collect();
+            for z in zone_changes(&self.zones, w.zone_levels()) {
+                again.extend(self.by_zone.get(&z).into_iter().flatten().copied());
+            }
+            self.zones.clone_from(w.zone_levels());
+            self.fixed.clone_from(w.fixed_levels());
+            let changed = again.into_iter().map(|r| {
+                let at = w.level_at_with_zone_lock(r, player, lock);
+                (r.0, (at != display).then_some(at))
+            }).collect();
+            return Some(LevelUpdate::Some(changed));
+        }
+        self.key = Some(key);
+        self.overrides.clone_from(w.zone_overrides());
+        self.zones.clone_from(w.zone_levels());
+        self.fixed.clone_from(w.fixed_levels());
+        self.by_zone.clear();
+        for (&r, p) in w.placed.refs.iter() {
+            if !matches!(&p.sig, b"ACHR" | b"ACRE") { continue; }
+            if let Some(z) = w.zone_of(r) { self.by_zone.entry(z).or_default().push(r); }
+        }
+        Some(LevelUpdate::Full(full_levels(w, player, lock)))
+    }
+}
+
+impl LevelUpdate {
+    fn apply(self, levels: &mut HashMap<u32, fnv_sim::zones::LevelAt>) {
+        match self {
+            LevelUpdate::Full(all) => {
+                debug!("zones: {} actor reference(s) read leveled lists above the display level", all.len());
+                *levels = all;
+            }
+            LevelUpdate::Some(changed) => for (r, at) in changed {
+                match at { Some(at) => { levels.insert(r, at); } None => { levels.remove(&r); } }
+            },
+        }
+    }
 }
 
 fn sync_levels(script: Option<Res<ScriptState>>, sim: Option<Res<nvf_play::sim::SimState>>, actor_world: Option<Res<ActorWorld>>, mut last: Local<LevelSync>) {
@@ -80,43 +168,18 @@ fn sync_levels(script: Option<Res<ScriptState>>, sim: Option<Res<nvf_play::sim::
     let (Some(aw), Some(sim)) = (actor_world, sim) else { return };
     let g = &rt.game;
     // The world played is the simulation's: outside a game turn `g.world` is an empty
-    // stand-in (`nvf_play::script::with_world`) with no fixed levels.
+    // stand-in (`nvf_play::script::with_world`) with no fixed levels. The level and lock
+    // are those `SimState::leveled_at` reads with.
     let w = &sim.world;
     let player = g.player.level.map_or(w.config().player_level, |l| l.clamp(1, i32::from(u16::MAX)) as u16);
-    let key = (w.zone_levels().len(), player, g.tweaks.no_lock_encounter_zone_levels);
-    let display = fnv_sim::zones::LevelAt::plain(fnv_actor::resolve::DISPLAY_LEVEL);
-    let is_actor = |r: fnv_sim::FormId| w.placed.get(r).is_some_and(|p| matches!(&p.sig, b"ACHR" | b"ACRE"));
-    if last.key == Some(key) {
-        // [design] #2956 follow-up: a reference not fixed reads its zone's level or the
-        // player's (`World::level_at`), neither changed, so only the references whose fixed
-        // level changed can read another level. Every placed actor of the game again at
-        // each cell load was 9-10 ms of the frame [observed 2026-11-19, `profile hitch`].
-        if w.fixed_levels() == &last.fixed { return; }
-        let changed: Vec<_> = fixed_changes(&last.fixed, w.fixed_levels()).filter(|r| is_actor(*r)).collect();
-        if let Ok(mut l) = aw.levels.lock() {
-            for r in changed {
-                let at = sim.leveled_at(g, r);
-                if at == display { l.remove(&r.0); } else { l.insert(r.0, at); }
-            }
-        }
-        last.fixed.clone_from(w.fixed_levels());
-        return;
-    }
-    last.key = Some(key);
-    last.fixed.clone_from(w.fixed_levels());
-    let levels: HashMap<u32, fnv_sim::zones::LevelAt> = w
-        .placed
-        .refs
-        .iter()
-        .filter(|(_, p)| matches!(&p.sig, b"ACHR" | b"ACRE"))
-        .map(|(&r, _)| (r.0, sim.leveled_at(g, r)))
-        .filter(|(_, l)| *l != display)
-        .collect();
-    debug!("zones: {} actor reference(s) read leveled lists above the display level", levels.len());
+    let Some(update) = last.sync(w, player, !g.tweaks.no_lock_encounter_zone_levels) else { return };
     if let Ok(mut l) = aw.levels.lock() {
-        *l = levels;
+        update.apply(&mut l);
     };
 }
 
 #[cfg(test)]
 mod actor_list_tests;
+
+#[cfg(test)]
+mod level_sync_tests;

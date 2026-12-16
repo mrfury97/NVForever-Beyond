@@ -7,9 +7,16 @@ survey, not committed].
 
 ## 1. ACBS flags (built)
 
-Read from the actor's Base Data source (template flag "Base Data") [documented: GECK
-wiki Category:NPC, Template Data: Base Data supplies the configuration flags except No
-Knockdowns, No VATS Melee and a few others] (`fnv_game::data::GameData::minor_flags`).
+Read from the actor's Model/Animation source (template flag "Model/Animation")
+(`fnv_game::data::GameData::minor_flags`, `fnv_game::Game::runtime_minor_flags` with the
+session's SetActorBaseFlags overrides; head tracking, pushing and dismemberment all read
+the latter). Not Pushable and No Rotating To Head-track are on the Animation tab, No Head
+and No Left/Right Arm on the creatures' Model List tab, and each template checkbox
+supplies its own tabs, "Use Model/Animation" the Animation and Model List ones
+[documented: GECK wiki Category:NPC and Category:Creatures, Template Data, "Each
+checkbox corresponds to a tab"; Animation Tab; Model List Tab; as cited in issue #7380,
+the pages were not re-read from this machine]. Until #7380 they were read from the Base
+Data source, a misreading: Base Data's configuration flags are the Base Data tab's.
 
 - **Not Pushable** (bit 27, NPC_ and CREA [documented: GECK wiki ActorHasBaseFlag flag
   table]): 25 creatures, 26 placed; no NPC. The player and walking actors do not push it

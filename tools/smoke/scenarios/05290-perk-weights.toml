@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-weights"
+source = "perk audit 2026-10-23 §3.3, owner 2026-10-24: Pack Rat halves items of 2 or less, Heavyweight weapons of 10 or more (docs/spec-notes/perk-entry-points.md §7)"
+note = "the perks PackRat and NVDLC01HeavyWeight given by the console at 12 s and taken back at 15 s, as perk-skill-points does (a first try with script aids at 3 and 6 s ran before the game had started) (Hoarder's + 25 capacity is checked by fnv-game perk_combat weight_perks_change_the_players_load)"
+areas = ["perks", "inventory"]
+paths = ["crates/fnv-game/src/perks.rs", "crates/fnv-sim/src/inventory.rs", "crates/fnv-sim/src/world.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "12:player.addperk PackRat;12.3:player.addperk NVDLC01HeavyWeight;15:player.removeperk PackRat;15.3:player.removeperk NVDLC01HeavyWeight" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  "perks: the player's item weights: items of 2 or less x 0.5, weapons of 10 or more x 0.5",
+  "perks: the player's item weights: light items as they are, heavy weapons as they are",
+]]

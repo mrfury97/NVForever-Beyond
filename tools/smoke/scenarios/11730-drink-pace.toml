@@ -1,0 +1,17 @@
+[[scenario]]
+name = "drink-pace"
+source = "#5896 (player report R-HWHRFS88; docs/spec-notes/activators.md §9): drinking from a water source is paced, one sip a second, and goes on while Activate is held; tapping faster drinks no faster, and no \"nothing happens\" line follows a drink [hypothesis: the pace; observer check 5896-drinking-pace]"
+note = "Doc Mitchell's sink (0x00103E58), the player stood facing it; E held 3.5 s from 8 s (a sip at the press and one each second: 4), then four taps 0.1 s apart from 14 s (one sip). Before the fix the hold drank once and every tap drank"
+areas = ["activation", "aid"]
+paths = ["engine/nvf-play/src/activate.rs", "engine/nvf-play/src/activate/outcome.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NEAR = "00103E58", NVF_PLAY_TEST_KEYS = "8:e:3.5,14:e,14.1:e,14.2:e,14.3:e" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { re = 'activate 0x00103E58 .*: the player drinks from it', count = 5, label = "five sips: four held, one of the four taps" },
+  { re = 'activate 0x00103E58 .*: Activate held, the player drinks again', count = 3, label = "the hold drinks on, once a second" },
+]
+forbid = [
+  { re = 'message: .*: nothing happens', label = "no \"nothing happens\" after a drink" },
+  { text = "panicked", label = "no panic" },
+]

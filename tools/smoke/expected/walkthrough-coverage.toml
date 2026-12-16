@@ -1,6 +1,6 @@
 # The totals `fnvtool script cover <Data> <the ten masters> --schema schemas/fnv --actions
 # crates/fnv-game/walkthrough` must print (its "summary"): the smoke scenario
-# walkthrough-coverage (tools/smoke/scenarios.toml) expects each value below, by its JSON
+# walkthrough-coverage (tools/smoke/scenarios/) expects each value below, by its JSON
 # path, to equal the run's (docs/handoff/mq-walkthrough-2026-10-27.md §5).
 #
 # A branch that adds a chain or makes one reach further raises these numbers and changes
@@ -92,14 +92,23 @@ total = 28896
 # 2510 -> 2515 (#5948): main dbe5def64 runs more since 3c64e25a9, merged through dialogue,
 # runner and walkthrough changes (#5761 the Hoover Dam panel's dead actor, #5479 Crocker's
 # force greet, #5482 Edwards's escort, #5494, #5472 and others); not traced line by line.
-said = 2515
+# 2515 -> 2512 (#7324): c47bd5779 (#7195, a script's Say on a dead or disabled speaker is
+# refused up front) no longer starts three lines the next frame cut unheard: 0x00106502
+# (SSHQJacklyn's ref 0x00106515: nipton, cold-cold-heart, fail-nipton, fail-killed-givers-2)
+# and 0x000BAF83 / 0x000BAF88 (the nightkin ref 0x000B9A2D: doctors, companion-arcade); the
+# old engine logged each as line_started then line_ended cut in the next frame [measured:
+# fnvtool script run on b93e6d606 against c47bd5779]. fail-killed-givers-2 now says
+# 0x00175180 where it said 0x00175187 (same count).
+said = 2512
 
 [summary.actors]
 with_lines = 704
 # 267 -> 268: #2687's new chain there-stands-the-grass-spore-purge (Keely's line 0x000F43F8 said,
 # V22TrapGasSCRIPT 0x000EF405's OnHitWith and OnDestructionStageChange run on the purge gas).
 # 269 -> 270: #5013's two audio-log lines above (companion-ede): one more actor says a line (#5129).
-touched = 270
+# 270 -> 268 (#7324): SSHQJacklyn and LvlChupacabraNightkin, whose only lines said were the
+# three unheard ones under summary.lines (#7195 refuses them).
+touched = 268
 
 [summary.results.info]
 total = 8639

@@ -1,0 +1,10 @@
+[[scenario]]
+name = "hdr-fp16-no-scrgb"
+source = "#6256, docs/design/hdr-output.md Requirements: HDR asked for (NVF_HDR=1) on a surface that offers Rgba16Float in plain sRGB only (forced by the test aid NVF_PLAY_TEST_NO_SCRGB=1, so on any machine) stays SDR: the log names the colour spaces and the configured one, the corner text says the screen offers no HDR, and no HDR surface is made"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/hdr.rs", "engine/vendor/bevy_render/src/view/window/**"]
+env = { NVF_HDR = "1", NVF_PLAY_TEST_NO_SCRGB = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 12
+expect = [{ re = 'hdr: this surface offers Rgba16Float only in .*not extended linear sRGB \(scRGB\); staying SDR', label = "fp16 without scRGB is no HDR (#6256)" }, { re = 'hdr: window surface configured as \w+ in colour space Auto', label = "the configured format and colour space are logged (an SDR format, Auto)" }, { re = 'hdr: HDR asked for, but (this screen|an X11 window) offers no HDR', label = "the corner text says the screen offers no HDR" }]
+forbid = ["hdr: window surface Rgba16Float (scRGB)", "ExtendedSrgbLinear", "Caught rendering error"]

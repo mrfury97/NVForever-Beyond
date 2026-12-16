@@ -1,0 +1,12 @@
+[[scenario]]
+name = "patrol-point-furniture"
+source = "owner's playtest list 7 item 30: a patrol point that is furniture is used for its idle time (fnv_ai arrived)"
+note = "Gomorrah: a courtesan (0011A2FB, template vGOMVarProstitutes) patrols to her linked DanceMarker03 (0011A2F8, 800 s of idle time)"
+areas = ["ai", "furniture"]
+paths = ["crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "Gomorrah00", "--play", "--hour", "21", "--npc-packages", "0011A2FB", "--no-voice"]
+run_seconds = 45
+expect = [
+  { re = 'furniture: 0011A2FB is on 0011A2F8', label = "the courtesan uses her dance marker" },
+]

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "gore-shake-on"
+source = "owner 2026-11-17: the Gore Shake setting turned on brings the shake back for a body part's own blast (engine/nvf-play/src/shake.rs)"
+note = "as gore-shake-off, with the settings page's Gore Shake switch flipped on in the pause menu first (its own home, so the stored switch reaches no other scenario)"
+areas = ["combat", "settings"]
+paths = ["engine/nvf-play/src/shake.rs", "crates/nvf-settings-layout/"]
+env = { NVFOREVER_HOME = "gore-shake-on-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PAUSE = "4:6.5", NVF_PLAY_TEST_SETTINGS = "4.5:page,5:gore-shake", NVF_PLAY_TEST_HIT = "9:GSChetRef:500:WeapSniperRifle:limb=PerceptionCondition", NVF_PLAY_TEST_GOTO = "7:-583:440:700", NVF_PLAY_TEST_LOOK = "7.5:0:-10" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 16
+order = [[
+  { text = "settings: gore-shake on", label = "the switch is turned on" },
+  { re = 'dismember: .* 0x00104C79: Head exploded \(overkill', label = "the head is blown apart" },
+  { re = "shake: a body part's blast \\S+ \\d+ units away shakes the view \\(Gore Shake on\\)", label = "its blast shakes the view" },
+]]

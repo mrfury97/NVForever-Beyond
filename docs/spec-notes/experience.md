@@ -220,7 +220,7 @@ XP factor on every load with `RewardXP -1000` and gives it back (#6977). Logged
 
 - Unit tests: the totals and the cap (`fnv_game::experience`), the meter's model (gains,
   adding up, LEVEL UP, the cap, resets, the pointer's bounds) (`nvf_play::xp_meter`).
-- Smoke test `xp-meter` (tools/smoke/scenarios.toml): `rewardxp 54` then `rewardxp 150`
+- Smoke test `xp-meter` (tools/smoke/scenarios/): `rewardxp 54` then `rewardxp 150`
   at the console in Doc Mitchell's house; the meter, LEVEL UP, the three sounds, and the
   level-up menu opening by itself at level 2; screenshots `xp_meter.png`,
   `xp_level_up.png`, `xp_levelup_menu.png`.

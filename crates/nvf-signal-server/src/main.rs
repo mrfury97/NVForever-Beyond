@@ -6,14 +6,14 @@ use nvf_signal_server::{parse_args, Server};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (listen, cfg) = match parse_args(&args) {
+    let (listen, cfg, limits) = match parse_args(&args) {
         Ok(r) => r,
         Err(msg) => {
             eprintln!("{msg}");
             std::process::exit(2);
         }
     };
-    let server = match Server::start(listen, cfg) {
+    let server = match Server::start_with(listen, cfg, limits) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("nvf-signal-server: cannot listen on {listen}: {e}");

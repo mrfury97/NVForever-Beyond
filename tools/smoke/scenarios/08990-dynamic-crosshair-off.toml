@@ -1,0 +1,21 @@
+[[scenario]]
+name = "dynamic-crosshair-off"
+source = "owner 2026-10-25: the dynamic crosshair is a switch of the settings page's Gameplay group (engine/nvf-play/src/reticle.rs, docs/spec-notes/reticle.md §6)"
+note = "The settings page turns Dynamic crosshair off at 6 s, before the 10mm Pistol is drawn; the run of shots blooms the combat model's cone as in combat-bloom-recoil, but the arrows never part"
+areas = ["hud", "settings"]
+paths = ["engine/nvf-play/src/reticle.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_PAUSE = "5:7", NVF_PLAY_TEST_SETTINGS = "6:dynamic-crosshair", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "8:weapon,11.00:fire,11.20:fire,11.55:fire,11.75:fire,12.10:fire,12.30:fire,12.65:fire,12.85:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-69850,5700,8650", "--hour", "12", "--size", "1280x720"]
+run_seconds = 15
+expect = [
+  { re = 'combat: kick: shot [4-8] in a row, .*crosshair cone now (?P<n>[0-9.]+) deg', range = [2.0, 15.0], label = "the shots still widen the combat model's cone" },
+]
+order = [[
+  "reticle: dynamic crosshair on",
+  "reticle: dynamic crosshair off: the arrows stay together",
+  { re = 'combat: kick: shot 1 in a row' },
+]]
+forbid = [
+  { re = 'reticle: \w+ spread [1-9]', label = "the arrows part with the switch off" },
+  { text = "reticle: gun cross (four bars)", label = "no gun cross with the switch off" },
+]

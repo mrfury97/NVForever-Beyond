@@ -1,0 +1,14 @@
+[[scenario]]
+name = "first-person-riot-gear-arms"
+source = "#6044 (player report R-4AVZG86F): with Lonesome Road's Riot Gear worn the first-person arms had no forearms or upper arms: its `Arms2:0` labels the arms as the torso (body part 0, beside the shoulders 5000 and 3000), and a mixed `Arms` shape gave the arms rig only its arm-labelled partitions (#4977); a body partition more than half weighted to arm bones now counts as an arm (fnv_actor::first_person::arm_weighted)"
+note = "the player wears the Riot Gear (NVDLC04ArmorRiotGear, 0x04008855 in the ten masters' load order) with the Pip-Boy 3000 in Goodsprings; the Pip-Boy comes up at 4 s, a frame at 7 s: the dark sleeves whole from the shoulder to the gloves, no gap between glove and sleeve. Needs LonesomeRoad.esm (the ten masters)"
+areas = ["actors", "player-body", "lonesome-road"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "04008855", NVF_PLAY_TEST_PIPBOY = "4:open", NVF_PLAY_TEST_SHOTS = "7:first_person_riot_gear_arms.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 9
+expect = [
+  { re = 'player body: armour drawn \[[^\]]*"NVDLC04ArmorRiotGear"', label = "the Riot Gear is worn" },
+  { re = '(?i)player First rig part \S+ \S*nvdlc04riotgeararmoroutfit\.nif: Arms2:0.s body part\(s\) \[0\] weighted to the arms: drawn as arms', label = "its torso-labelled arm partition is drawn on the arms rig" },
+  { re = '(?i)player First rig part armor \S+ \S*nvdlc04riotgeararmoroutfit\.nif: shapes \[[^\]]*"Arms2:0"', label = "among the arms rig's shapes" },
+]

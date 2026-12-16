@@ -1,0 +1,15 @@
+[[scenario]]
+name = "corpse-left-falling-lies-down"
+source = "#6602: corpses the player made were drawn standing after the player left and came back (player report, 0.9.1): a ragdoll taken out of the world still falling was put back at rest in that pose. Two feral ghouls by McBride House are killed by test hits, the player leaves at once (coc into the Prospector Saloon, before the bodies land) and comes back (cow). Fixed with #6140's Ragdolls::falling start (engine/nvforever/src/ragdoll.rs); dead actors drawn again are no longer paced (creature_pace.rs) or set limping (limping.rs)"
+areas = ["world"]
+paths = ["engine/nvforever/src/ragdoll.rs", "engine/nvforever/src/creature_pace.rs", "engine/nvforever/src/limping.rs", "crates/fnv-phys/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_HIT = "8:0x000CEA65:900:WeapSniperRifle,8.2:0x000CEA66:900:WeapSniperRifle", NVF_PLAY_TEST_CONSOLE = "8.6:coc GSProspectorSaloonInterior;8.9:close;20:cow WastelandNV 1 -9;20.3:close" }
+args = ["--play", "--world", "WastelandNV", "--pos=4700,-35300,7950", "--heading", "130", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  { re = 'combat: Feral Ghoul 0x000CEA6[56] killed', count = 2, label = "both ghouls are killed" },
+  { text = "console: Travelling to WastelandNV (1, -9)", label = "the player comes back" },
+  { re = 'ragdoll: actor 000CEA6[56] at rest at .*, trunk (\d+) units over its lowest bone', range = [0, 40], all = true, label = "both corpses lie down: a lying trunk height, not a standing or mid-fall one (#6602)" },
+  { re = 'ragdoll: actor 000CEA6[56] at rest at .*after (\d+\.\d) s of physics', range = [0.5, 30], all = true, label = "each falls on from where it was taken out, not held at rest at once" },
+  { re = 'creature pace: LvlFeralGhoul 0x000CEA6[56] walks', count = 2, label = "paced while alive only, not again as corpses drawn again" },
+]

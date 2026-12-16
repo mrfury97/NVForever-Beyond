@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mq-tops-swank"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/tops-swank.actions.json: branch of Ring-a-Ding-Ding: Swank talked round about Benny and asked to distract him while the player searches the suite (VMQTops 15)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/tops-swank.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/tops-swank.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQTops 15.stage", equals = 15, label = "tops-swank, milestone: VMQTops 15: stage = 15" },
+  { json = "observations.?label=milestone: VMQTops 15.done.15", equals = true, label = "tops-swank, milestone: VMQTops 15: done.15 = true" },
+  { json = "observations.?label=final: VMQTops 15 (search the suite while Swank distracts Benny).objective.40.displayed", equals = true, label = "tops-swank, final: VMQTops 15 (search the suite while Swank distracts Benny): objective.40.displayed = true" },
+  { json = "observations.?label=final: VMQTops 15 (search the suite while Swank distracts Benny).var.SwankHelp", equals = 4.0, label = "tops-swank, final: VMQTops 15 (search the suite while Swank distracts Benny): var.SwankHelp = 4.0" },
+  { json = "steps.*.error", count = 0, label = "tops-swank: no step fails" },
+  { json = "given_errors.*", count = 0, label = "tops-swank: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

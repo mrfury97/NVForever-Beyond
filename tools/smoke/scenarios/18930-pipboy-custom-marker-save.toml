@@ -1,0 +1,14 @@
+[[scenario]]
+name = "pipboy-custom-marker-save"
+source = "#1954 (docs/spec-notes/pipboy.md §5.3, Place Marker): the first half of the marker's round trip: a marker placed on the World Map goes into a save; pipboy-custom-marker-load reads it, so run them together"
+note = "the home is shared with pipboy-custom-marker-load, which runs after this one (smoke runs launches of one NVFOREVER_HOME in order); the console saves once the Pip-Boy is down"
+areas = ["pipboy", "save"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/marker.rs", "engine/nvf-play/src/save.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-marker-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=1,14:point=527:350,15:placemarker,16:key=use,17:close", NVF_PLAY_TEST_CONSOLE = "20:save smoke-marker;21:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice"]
+run_seconds = 23
+expect = [
+  { re = 'pipboy map: custom marker placed at \(-?\d+, -?\d+\)', label = "the marker is placed" },
+  { re = 'save: wrote .*smoke-marker\.nvfsave \(manual, ', label = "the save is written" },
+]
+order = [["pipboy map: custom marker placed at", { re = 'save: wrote .*smoke-marker\.nvfsave' }]]

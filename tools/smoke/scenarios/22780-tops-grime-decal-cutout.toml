@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tops-grime-decal-cutout"
+source = "issue #5823 (player report R-R8YJJG7Z, 0.9.0): the grime drips above the Tops' marquee (nv_thetops-casino01.nif shape NV_TheTops-Casino01:10, GrimeDecals256.dds, alpha-tested at 70.5/255) drew as a black panel. They lie in the plane of the plaster wall :7; with multisampling the alpha-tested main pass drew only by the depth prepass's equality, which the wall's equal depth passed under the clear texels. The main pass now drops a fragment the prepass covered no sample of (engine/nvf-assets/src/nif_material.wesl PREPASS_COVERAGE, nif_material.rs prepass_coverage)"
+note = "The report's spot in front of the Tops at 21:00, looking up at the drum over the marquee with the default 4x multisampling. On main the drips were already whole through #5798's offset for a shape on an earlier one of its model (the log line below); with that offset switched off for a test, the frame showed the report's black panel before this fix and whole drips after it [observed 2026-12-10]. So this scenario cannot catch the bug coming back: with #5798's offset on, as here, the drips draw whole with or without the fix, and the run passes either way; it checks only that the drips still lie in the wall's plane, that the alpha-tested main pass with PREPASS_COVERAGE compiles and that the frame is saved for a look"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/coverage.wesl", "engine/nvf-assets/src/nif_prepass.wesl"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "3:234:27", NVF_PLAY_TEST_SHOTS = "9:tops_grime_night.png" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=-546,2317,1012", "--hour", "21", "--no-voice", "--no-messages"]
+run_seconds = 12
+manual = "tops_grime_night.png: the rust-brown drips hang from the drum's top rim over the bare plaster, no dark panel behind them; the cracks (crackdecal03, decal-flagged) and the marquee neon as before"
+expect = [
+  { re = 'nv_thetops-casino01\.nif: \d+ shape\(s\) drawn over an earlier shape they lie on: NV_TheTops-Casino01:10 ', label = "the grime drips lie on the wall in its plane" },
+  { re = 'test aid: screenshot .*tops_grime_night\.png', label = "the frame is saved" },
+  { re = 'failed to process shader', count = 0, label = "the alpha-tested main pass with the prepass's sample count compiles" },
+]

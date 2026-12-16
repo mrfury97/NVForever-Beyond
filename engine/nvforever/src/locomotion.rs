@@ -276,7 +276,13 @@ impl ClipSet {
         let s = fnv_vfs::normalize(skeleton);
         let folder = s.rfind('\\').map_or("", |i| &s[..i]).to_string();
         let found = LocomotionSet::find(&folder, body, stance, |p| ctx.data().vfs.exists(p));
-        let (mut set, report) = ClipSet::bind_moves(ctx, skel, found);
+        let (mut set, mut report) = ClipSet::bind_moves(ctx, skel, found);
+        if stance == STANCE && !set.clips.contains_key(&Move::Idle) {
+            let present: Vec<String> = fnv_actor::locomotion::idle_fallbacks(&folder, body).into_iter().filter(|p| ctx.data().vfs.exists(p)).collect();
+            if let Some(path) = set.fill_missing_idle(ctx, skel, &present) {
+                report.push(format!("Idle stood in for by {path}"));
+            }
+        }
         set.jump = JumpClips::load(ctx, &folder, skel, stance);
         if stance == SNEAK_STANCE {
             // Crouched jumps have no plain loop (`sneakmtjump{loop,land}<dir>.kf` only,
@@ -334,6 +340,26 @@ impl ClipSet {
             set.clips.insert(m, SetClip { bound: Arc::new(bind_move(skel, clip, m)), info, path });
         }
         (set, report)
+    }
+
+    /// Give a set without an idle the first of `candidates` (VFS paths that exist, in the
+    /// order of `fnv_actor::locomotion::idle_fallbacks`) that loads, as its idle. A set
+    /// without an idle is dropped (`actors::ActorWorld::clip_set_stance`), and a creature
+    /// left with no set stands in its bind pose, the T-pose, until an attack or aim clip
+    /// covers it (#2980) [design: another of its own idles holds a pose of the creature's
+    /// instead]. Returns the path taken, `None` when the set has an idle already or no
+    /// candidate loads.
+    pub fn fill_missing_idle(&mut self, ctx: &mut impl ClipSource, skel: &PreparedSkeleton, candidates: &[String]) -> Option<String> {
+        if self.clips.contains_key(&Move::Idle) {
+            return None;
+        }
+        for path in candidates {
+            let Some(clip) = ctx.clip(path) else { continue };
+            let info = ClipInfo::from_parts(clip.start, clip.stop, &clip.text_keys, clip.accum_track());
+            self.clips.insert(Move::Idle, SetClip { bound: Arc::new(bind_move(skel, clip, Move::Idle)), info, path: path.clone() });
+            return Some(path.clone());
+        }
+        None
     }
 
     /// `base` with the clips of `top` in place of its own for the moves `top` has that
@@ -2437,39 +2463,85 @@ mod tests {
         assert_eq!(lo.blend, lo2.blend);
     }
 
+    /// Clips by lower-case path, for the loaders that only call `clip()`.
+    struct MockClips {
+        clips: std::collections::HashMap<String, Arc<nvf_assets::anim_play::Clip>>,
+    }
+    impl ClipSource for MockClips {
+        fn data(&self) -> &nvf_assets::data::GameData {
+            unreachable!("the loaders tested only call clip()")
+        }
+        fn clip(&mut self, path: &str) -> Option<Arc<nvf_assets::anim_play::Clip>> {
+            self.clips.get(&path.to_ascii_lowercase()).cloned()
+        }
+    }
+    fn dummy_clip(name: &str) -> Arc<nvf_assets::anim_play::Clip> {
+        Arc::new(nvf_assets::anim_play::Clip {
+            name: name.into(),
+            start: 0.0,
+            stop: 1.0,
+            frequency: 1.0,
+            cycle_type: 0,
+            tracks: vec![],
+            priorities: vec![],
+            skipped: 0,
+            accum_root: None,
+            text_keys: vec![],
+            visibility: vec![],
+            emitters: vec![],
+            materials: vec![],
+            free: vec![],
+            free_visibility: vec![],
+            lights: vec![],
+        })
+    }
+
+    #[test]
+    fn a_creature_without_a_plain_idle_stands_in_another_of_its_idles() {
+        // The lakelurk's case as #2980 supposes it [hypothesis]: walks and turns, no
+        // `mtidle.kf` that loads. Without an idle the set was dropped and the creature
+        // stood in its bind pose.
+        let mut calm = ClipSet::clone(&set());
+        calm.clips.remove(&Move::Idle);
+        let skel = PreparedSkeleton::default();
+        let folder = r"meshes\creatures\mirelurkking";
+        let candidates: Vec<String> = fnv_actor::locomotion::idle_fallbacks(folder, Body::Male);
+        // Only the swimming idle there: it holds the pose.
+        let mut src = MockClips { clips: std::collections::HashMap::from([(format!(r"{folder}\swimidle.kf"), dummy_clip("Idle_Swim"))]) };
+        let mut s = calm.clone();
+        assert_eq!(s.fill_missing_idle(&mut src, &skel, &candidates).as_deref(), Some(r"meshes\creatures\mirelurkking\swimidle.kf"));
+        assert_eq!(s.clips[&Move::Idle].path, r"meshes\creatures\mirelurkking\swimidle.kf");
+        // A standing one too: the standing one wins, whatever order the files load in.
+        src.clips.insert(format!(r"{folder}\h2hidle.kf"), dummy_clip("H2HIdle"));
+        let mut s = calm.clone();
+        assert_eq!(s.fill_missing_idle(&mut src, &skel, &candidates).as_deref(), Some(r"meshes\creatures\mirelurkking\h2hidle.kf"));
+        // A candidate that does not load is passed over.
+        let listed = vec![format!(r"{folder}\sneakmtidle.kf"), format!(r"{folder}\swimidle.kf")];
+        let mut s = calm.clone();
+        assert_eq!(s.fill_missing_idle(&mut src, &skel, &listed).as_deref(), Some(r"meshes\creatures\mirelurkking\swimidle.kf"));
+        // Standing still, the creature plays it on layer 0 at full weight.
+        let mut lo = Locomotion::new(Arc::new(s), 0.0);
+        for _ in 0..30 {
+            lo.step(1.0 / 60.0);
+        }
+        assert_eq!((lo.blend.cur.mv, lo.blend.prev, lo.blend.weight()), (Move::Idle, None, 1.0));
+        assert_eq!(path(&lo, Move::Idle), r"meshes\creatures\mirelurkking\swimidle.kf");
+        // No other idle: nothing to stand in.
+        let mut s = calm.clone();
+        assert_eq!(s.fill_missing_idle(&mut MockClips { clips: Default::default() }, &skel, &candidates), None);
+        assert!(!s.clips.contains_key(&Move::Idle));
+    }
+
+    #[test]
+    fn a_set_with_its_idle_keeps_it() {
+        let mut s = ClipSet::clone(&set());
+        let mut src = MockClips { clips: std::collections::HashMap::from([(r"x\h2hidle.kf".to_string(), dummy_clip("H2HIdle"))]) };
+        assert_eq!(s.fill_missing_idle(&mut src, &PreparedSkeleton::default(), &[r"x\h2hidle.kf".to_string()]), None);
+        assert_eq!(s.clips[&Move::Idle].path, "mtIdle.kf");
+    }
+
     #[test]
     fn swim_stance_replacements_match_both_swimmt_and_swim_prefixes() {
-        struct MockClips {
-            clips: std::collections::HashMap<String, Arc<nvf_assets::anim_play::Clip>>,
-        }
-        impl ClipSource for MockClips {
-            fn data(&self) -> &nvf_assets::data::GameData {
-                unreachable!("with_replacements_for_stances only calls clip()")
-            }
-            fn clip(&mut self, path: &str) -> Option<Arc<nvf_assets::anim_play::Clip>> {
-                self.clips.get(&path.to_ascii_lowercase()).cloned()
-            }
-        }
-        let dummy_clip = |name: &str| {
-            Arc::new(nvf_assets::anim_play::Clip {
-                name: name.into(),
-                start: 0.0,
-                stop: 1.0,
-                frequency: 1.0,
-                cycle_type: 0,
-                tracks: vec![],
-                priorities: vec![],
-                skipped: 0,
-                accum_root: None,
-                text_keys: vec![],
-                visibility: vec![],
-                emitters: vec![],
-                materials: vec![],
-                free: vec![],
-                free_visibility: vec![],
-                lights: vec![],
-            })
-        };
         let mut src = MockClips {
             clips: std::collections::HashMap::from([
                 ("meshes\\custom\\swimmtforward.kf".into(), dummy_clip("SwimMTForward")),

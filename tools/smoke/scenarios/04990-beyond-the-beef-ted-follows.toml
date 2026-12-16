@@ -1,0 +1,16 @@
+[[scenario]]
+name = "beyond-the-beef-ted-follows"
+source = "#5175: the quest pilot's beyond-the-beef run, step 64: VMS18TedGundersonREF did not come to the player in 60 s once the player was put at VMS18TedReturnTriggerREF on the casino floor. VMS18TedFollowPlayer (Follow, target the player, condition VMS18.bTedFollowing == 1) [documented: FalloutNV.esm, fnvtool ai show]"
+note = "In the Ultra-Luxe kitchen: Ted is enabled (as INFO 0x0010FB10 does), the player put beside him, VMS18.bTedFollowing set to 1 and Ted's packages chosen again (as his follow-me topic does); then the player is put on the return trigger in ULCasino, as the pilot does. On main 2026-12-12 Ted comes along as a follower, walks to Heck and says his returned line (INFO 0x00119500)"
+areas = ["ai", "followers"]
+paths = ["crates/fnv-game/src/followers.rs", "engine/nvforever/src/residents.rs"]
+env = { NVFOREVER_HOME = "ted-follows-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "5:call:VMS18TedGundersonREF:Enable,6:moveto:player:VMS18TedGundersonREF:120:0:0,8:var:VMS18:bTedFollowing:1,8.2:call:VMS18TedGundersonREF:EvaluatePackage,20:moveto:player:VMS18TedReturnTriggerREF:0:0:0" }
+args = ["--cell", "ULKitchen", "--play", "--no-voice", "--no-messages"]
+run_seconds = 60
+expect = [
+  { text = "script: VMS18TedGundersonREF entered trigger VMS18TedReturnTriggerREF", label = "he is on the return trigger" },
+]
+order = [[
+  { re = 'VMS18TedGundersonREF: put at .+ in ULCasino with the player \(follower\)', label = "Ted comes along to the casino floor with the player" },
+  { text = "VMS18TedGundersonREF says 0x00119500", label = "he goes to his father and says his returned line" },
+]]

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "warning-guard-draws"
+source = "owner 2026-10-25 (crates/fnv-game/src/aggro.rs, engine/nvforever/src/alert.rs Warning, crates/fnv-game/src/awareness.rs detection_bark): a person warning the player draws its weapon and holds it (the original drew and holstered in turn; owner: draw and hold), says a GuardTrespass line at each warning (no bark cooldown between them), then attacks"
+note = "Gomorrah's cash-room guard 0x00127950 (vGOMCashroomGuard: Aggressive, his own aggro radius 128, vGomorrahGuardPackage); the player is put 90 units from him, where the original's guard warned (capture warnings, cashroom_near, 2026-10-24)"
+areas = ["combat", "alert"]
+paths = ["crates/fnv-game/src/aggro.rs", "crates/fnv-game/src/awareness.rs", "engine/nvforever/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--cell", "Gomorrah01", "--pos=4461,4021,6420", "--play", "--hour", "12", "--no-messages"]
+run_seconds = 45
+order = [[
+  { re = 'provocation: .*0x00127950 warns the player inside its aggro radius \(warning 1;', label = "the guard's first warning" },
+  { re = 'alert: .*00127950 draws its weapon \(it warns the player\)', label = "he draws his weapon to warn" },
+  { re = 'alert: .*00127950 says GuardTrespass line', label = "he says a warning line" },
+  { re = 'provocation: .*0x00127950 warns the player inside its aggro radius \(warning 2;', label = "his second warning" },
+  { re = 'alert: .*00127950 says GuardTrespass line', label = "a line for the second warning too" },
+  { re = 'provocation: .*0x00127950 attacks the player, who stayed inside its aggro radius', label = "then he attacks" },
+]]
+forbid = [{ re = 'alert: .*00127950 holsters its weapon', label = "no holstering while he warns" }]

@@ -16,15 +16,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 fn data_dir() -> Option<PathBuf> {
-    let dir = ["NVFOREVER_DATA", "FNVLAB_DATA_DIR"].iter().find_map(std::env::var_os).map(PathBuf::from)?;
-    dir.join("FalloutNV.esm").is_file().then_some(dir)
+    nvf_test_data::data_dir()
 }
 
-fn with_bank(test: &str, f: impl FnOnce(&VoiceBank)) {
-    let Some(dir) = data_dir() else {
-        eprintln!("{test}: skipped (no game data: set NVFOREVER_DATA to the game's Data folder)");
-        return;
-    };
+fn with_bank(f: impl FnOnce(&VoiceBank)) {
+    let Some(dir) = data_dir() else { return };
     let plugins: Vec<Plugin> = DEFAULT_PLUGINS.iter().map(|n| Plugin::open(dir.join(n)).unwrap()).collect();
     let lo = LoadOrder::new(&plugins).unwrap();
     let order = Vfs::archive_order(&dir, &DEFAULT_ARCHIVE_LIST, &DEFAULT_PLUGINS);
@@ -34,7 +30,7 @@ fn with_bank(test: &str, f: impl FnOnce(&VoiceBank)) {
 
 #[test]
 fn coverage_of_the_ten_masters() {
-    with_bank("coverage_of_the_ten_masters", |bank| {
+    with_bank(|bank| {
         let c = fnv_voice::coverage::coverage(bank, false);
         let f = &c["files"];
         assert_eq!(f["by_extension"], serde_json::json!({"lip": 60702, "ogg": 61290, "wav": 40}));
@@ -60,7 +56,7 @@ fn coverage_of_the_ten_masters() {
 
 #[test]
 fn doc_mitchells_first_line() {
-    with_bank("doc_mitchells_first_line", |bank| {
+    with_bank(|bank| {
         let ix = &bank.index;
         // The first line of VCG01Intro, said by Doc Mitchell's NPC_ record.
         let (line, doc) = (0x0010_4BEE, 0x0010_4C0C);
@@ -76,7 +72,7 @@ fn doc_mitchells_first_line() {
 
 #[test]
 fn the_wav_copies_are_as_long_as_their_ogg_files() {
-    with_bank("the_wav_copies_are_as_long_as_their_ogg_files", |bank| {
+    with_bank(|bank| {
         let wavs = bank.vfs().paths(|p| p.ends_with(".wav") && parse_voice_path(p).is_some());
         assert_eq!(wavs.len(), 40);
         for w in wavs {
@@ -92,7 +88,7 @@ fn the_wav_copies_are_as_long_as_their_ogg_files() {
 /// `fnv_voice::lip`, and the consonant channels follow the letters of the text.
 #[test]
 fn every_lip_file_decodes() {
-    with_bank("every_lip_file_decodes", |bank| {
+    with_bank(|bank| {
         let c = fnv_voice::lip_coverage::lip_coverage(bank, true);
         assert_eq!(c["files"], 60702);
         assert_eq!(c["decoded_without_residue"], 60702);
@@ -142,7 +138,7 @@ fn every_lip_file_decodes() {
 
 #[test]
 fn doc_mitchells_first_line_has_a_lip_file() {
-    with_bank("doc_mitchells_first_line_has_a_lip_file", |bank| {
+    with_bank(|bank| {
         let path = bank.file(0x0010_4BEE, 0, 0x0010_4C0C).expect("the line has a sound");
         let lip = bank.lip(&path).expect("and a lip file");
         assert_eq!((lip.version, lip.flag, lip.start_frame, lip.frames.len()), (1, 1, -4, 127));

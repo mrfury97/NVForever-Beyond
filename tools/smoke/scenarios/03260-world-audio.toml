@@ -1,0 +1,42 @@
+# ------------------------------------------------------------------ audio
+
+[[scenario]]
+name = "world-audio"
+kind = "tool"
+source = "CLAUDE.md: after music, placed sound or background loop changes, fnvtool world audio (docs/spec-notes/audio.md)"
+areas = ["audio", "music"]
+paths = ["crates/fnv-world/src/audio.rs", "crates/fnvtool/src/world_audio.rs"]
+commands = [["world", "audio", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv"]]
+# The counts of docs/spec-notes/audio.md §1, §3 and §5 (FalloutNV.esm alone).
+expect = [
+  { json = "counts.music_types", equals = 20 },
+  { json = "counts.media_sets.total", equals = 140 },
+  { json = "counts.media_sets.location", equals = 81 },
+  { json = "counts.media_sets.battle", equals = 32 },
+  { json = "counts.media_sets.dungeon", equals = 23 },
+  { json = "counts.media_sets.incidental", equals = 4 },
+  { json = "counts.controllers", equals = 89 },
+  { json = "counts.controllers_with_location_set", equals = 83 },
+  { json = "counts.controllers_with_several_location_sets", equals = 29 },
+  { json = "counts.controllers_with_faction", equals = 8 },
+  { json = "counts.controllers_with_faction_and_location_set", equals = 4 },
+  { json = "counts.controllers_without_any_set", equals = 2 },
+  { json = "counts.acoustic_spaces", equals = 113 },
+  { json = "world.cells_with_music_type", equals = 297 },
+  { json = "world.cells_with_acoustic_space", equals = 17485 },
+  { json = "world.audio_markers.total", equals = 572 },
+  { json = "world.audio_markers.interior", equals = 363 },
+  { json = "world.audio_markers.use_controller_values", equals = 426 },
+  { json = "world.audio_markers.radius_min", equals = 1000.0 },
+  { json = "world.audio_markers.radius_max", equals = 18000.0 },
+  { json = "world.audio_markers.initially_disabled", equals = 0 },
+  { json = "world.cells_with_audio_markers", equals = 372 },
+  { json = "world.cells_with_music_type_and_audio_markers", equals = 264 },
+  { json = "world.sound_markers.total", equals = 1178 },
+  { json = "world.sound_markers.interior", equals = 706 },
+  { json = "world.sound_markers.distinct_sounds", equals = 311 },
+  { json = "world.sound_markers.loop", equals = 607 },
+  { json = "world.sound_markers.play_at_random", equals = 550 },
+  { json = "world.sound_markers.random_location", equals = 151 },
+]
+manual = "on a failure, explain the change against the counts in docs/spec-notes/audio.md"

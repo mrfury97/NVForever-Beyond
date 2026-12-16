@@ -429,7 +429,16 @@ pub fn update_terrain_lod(
         None => {
             if let Ok(cam) = camera.single() {
                 let g = bevy_to_game(cam.translation());
+                let started = nvf_play::perf_probe::on().then(Instant::now);
                 let plan = lod.plan(Vec2::new(g.x, g.y));
+                if let Some(t) = started {
+                    use nvf_play::perf_probe::{add, K};
+                    add(K::TerrainNs, t.elapsed().as_nanos() as u64);
+                    add(K::TerrainPlans, 1);
+                    add(K::TerrainEmpty, plan.is_empty() as u64);
+                    add(K::TerrainQuadrants, lod.cells.len() as u64 * 4);
+                    add(K::TerrainJobs, plan.len() as u64);
+                }
                 if !plan.is_empty() {
                     let jobs = plan
                         .into_iter()

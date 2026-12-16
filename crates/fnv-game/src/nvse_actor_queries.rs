@@ -74,6 +74,7 @@ mod tests {
         let mut data = GameData::build(&lo, &schema, FunctionTable::load(&path).unwrap(), &catalogue, &refs);
         data.package_defs.insert(FormId(0x840), PackageDef { target: Some(Target { kind: TargetKind::Reference(Some(FormId(0x305))), count_distance: 0 }), ..Default::default() });
         data.package_defs.insert(FormId(0x841), PackageDef { target: Some(Target { kind: TargetKind::LinkedReference, count_distance: 0 }), ..Default::default() });
+        data.package_defs.insert(FormId(0x842), PackageDef { ty: crate::package::PackageType::Dialogue, target: Some(Target { kind: TargetKind::Reference(Some(FormId(0x305))), count_distance: 0 }), ..Default::default() });
         Fixture { data, forms, refs }
     }
 
@@ -174,6 +175,77 @@ mod tests {
             look: crate::game::LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: false, remote: false, leads_on: false, through: None });
         assert_eq!(query(&mut g, "GetPackageTarget", Some(0x301)), XVal::Ref(0x303));
         assert_eq!(query(&mut g, "GetPackageTarget", Some(0x303)), XVal::Ref(0x301));
+    }
+
+    /// GetDialogueTarget, GetDialogueSubject and GetDialogueSpeaker on `who` (#7074).
+    fn dialogue_roles(g: &mut Game, who: u32) -> [XVal; 3] {
+        ["GetDialogueTarget", "GetDialogueSubject", "GetDialogueSpeaker"].map(|f| query(g, f, Some(who)))
+    }
+
+    fn conversation(actor: u32, through: Option<u32>) -> crate::dialogue::Conversation {
+        crate::dialogue::Conversation { actor: FormId(actor), through: through.map(FormId), line: None, choices: vec![], topic_list: false, lines: 0, then: None, ending: false }
+    }
+
+    const PLAYER: u32 = FormId::PLAYER_REF.0;
+    const NONE: [XVal; 3] = [XVal::Ref(0), XVal::Ref(0), XVal::Ref(0)];
+
+    #[test]
+    fn dialogue_roles_outside_a_conversation_are_none_but_a_dialogue_packages_target() {
+        let f = fixture(); let mut g = game(&f);
+        // nvse-third: all none on the player without a conversation.
+        assert_eq!(dialogue_roles(&mut g, PLAYER), NONE);
+        assert_eq!(dialogue_roles(&mut g, 0x301), NONE);
+        // A Travel package's target is not a dialogue target.
+        g.extra.entry(FormId(0x301)).or_default().current_package = Some(FormId(0x840));
+        assert_eq!(dialogue_roles(&mut g, 0x301), NONE);
+        // A Dialogue package's target is, even furniture or a container.
+        g.extra.entry(FormId(0x301)).or_default().current_package = Some(FormId(0x842));
+        assert_eq!(dialogue_roles(&mut g, 0x301), [XVal::Ref(0x305), XVal::Ref(0), XVal::Ref(0)]);
+    }
+
+    #[test]
+    fn dialogue_roles_follow_the_calling_side_of_the_players_conversation() {
+        let f = fixture(); let mut g = game(&f);
+        g.dialogue = Some(conversation(0x301, None));
+        assert_eq!(dialogue_roles(&mut g, PLAYER), [XVal::Ref(0x301), XVal::Ref(PLAYER), XVal::Ref(0x301)]);
+        assert_eq!(dialogue_roles(&mut g, 0x301), [XVal::Ref(PLAYER), XVal::Ref(PLAYER), XVal::Ref(0x301)]);
+        // An actor outside it reads nothing of it, but its own Dialogue package.
+        assert_eq!(dialogue_roles(&mut g, 0x303), NONE);
+        g.extra.entry(FormId(0x303)).or_default().current_package = Some(FormId(0x842));
+        assert_eq!(dialogue_roles(&mut g, 0x303), [XVal::Ref(0x305), XVal::Ref(0), XVal::Ref(0)]);
+        // A force greet: the actor started it.
+        g.force_greeter = Some(FormId(0x301));
+        assert_eq!(dialogue_roles(&mut g, PLAYER), [XVal::Ref(0x301), XVal::Ref(0x301), XVal::Ref(0x301)]);
+        assert_eq!(dialogue_roles(&mut g, 0x301), [XVal::Ref(PLAYER), XVal::Ref(0x301), XVal::Ref(0x301)]);
+        // Saved with the conversation.
+        let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
+        let saved: crate::game::GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+        let world = World::restore(&f.forms, &f.refs, &saved.sim).unwrap();
+        let mut back = Game::restore(&f.data, world, g.cfg, &saved).unwrap();
+        assert_eq!(query(&mut back, "GetDialogueSubject", Some(0x301)), XVal::Ref(0x301));
+    }
+
+    #[test]
+    fn dialogue_roles_count_the_talking_activator_as_the_players_partner() {
+        let f = fixture(); let mut g = game(&f);
+        g.dialogue = Some(conversation(0x301, Some(0x310)));
+        assert_eq!(dialogue_roles(&mut g, 0x310), [XVal::Ref(PLAYER), XVal::Ref(PLAYER), XVal::Ref(0x301)]);
+        assert_eq!(dialogue_roles(&mut g, PLAYER), [XVal::Ref(0x301), XVal::Ref(PLAYER), XVal::Ref(0x301)]);
+    }
+
+    #[test]
+    fn dialogue_roles_read_a_conversation_between_actors_from_either_side() {
+        let f = fixture(); let mut g = game(&f);
+        g.speech.push(crate::game::Speech { speaker: FormId(0x301), target: Some(FormId(0x303)), topic: FormId(0), info: FormId(0), remaining: 1.0,
+            say_to: false, greeting: false, farewell: false, conversation: Some(2), earlier_topics: vec![], hello: false,
+            look: crate::game::LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: false, remote: false, leads_on: false, through: Some(FormId(0x310)) });
+        // The conversation comes before the listener's own Dialogue package.
+        g.extra.entry(FormId(0x303)).or_default().current_package = Some(FormId(0x842));
+        assert_eq!(dialogue_roles(&mut g, 0x301), [XVal::Ref(0x303), XVal::Ref(0x301), XVal::Ref(0x301)]);
+        assert_eq!(dialogue_roles(&mut g, 0x310), [XVal::Ref(0x303), XVal::Ref(0x301), XVal::Ref(0x301)]);
+        assert_eq!(dialogue_roles(&mut g, 0x303), [XVal::Ref(0x301), XVal::Ref(0x301), XVal::Ref(0x301)]);
+        assert_eq!(dialogue_roles(&mut g, 0x302), NONE);
+        assert_eq!(dialogue_roles(&mut g, PLAYER), NONE);
     }
 
     #[test]

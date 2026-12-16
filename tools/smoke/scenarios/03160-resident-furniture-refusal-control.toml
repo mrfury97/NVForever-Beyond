@@ -1,0 +1,23 @@
+# The same run without the settler: nothing refuses, he sits at his first order.
+
+[[scenario]]
+name = "resident-furniture-refusal-control"
+source = "issue #1506: the control of resident-furniture-refusal-retry, without the occupant"
+areas = ["ai", "residents", "furniture"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvforever/src/furniture.rs", "crates/fnv-actor/src/furniture_retry.rs"]
+args = ["--cell", "Goodsprings", "--play", "--hour", "15", "--size", "1280x720", "--no-voice", "--no-messages", "--npc-packages", "EasyPeteRef"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_NEAR = "00106349", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "0:call:EasyPeteRef:SetActorsAI:0,25:call:GoodspringsSettler01Ref:GetSitting,26:call:EasyPeteRef:SetActorsAI:1,45:call:GoodspringsSettler01Ref:GetSitting,45.1:call:EasyPeteRef:GetSitting,60:call:GoodspringsSettler01Ref:GetSitting,60.1:call:EasyPeteRef:GetSitting,60.2:call:EasyPeteRef:GetCurrentAIPackage,60.3:call:EasyPeteRef:GetCurrentAIProcedure,95:call:GoodspringsSettler01Ref:GetSitting,95.1:call:EasyPeteRef:GetSitting,105:call:GoodspringsSettler01Ref:GetSitting,105.1:call:EasyPeteRef:GetSitting,105.2:call:EasyPeteRef:GetCurrentAIPackage,105.3:call:EasyPeteRef:GetCurrentAIProcedure,115:call:GoodspringsSettler01Ref:GetSitting,115.1:call:EasyPeteRef:GetSitting" }
+run_seconds = 125
+order = [[
+  'test aid: script Call("EasyPeteRef", "SetActorsAI", ["1"])',
+  "furniture: 00104C80 goes to 0010634A",
+  "furniture: 00104C80 is on 0010634A",
+  "script: test aid calls GetSitting on EasyPeteRef = 3",
+]]
+expect = [
+  { text = "furniture: 00104C80 cannot use", count = 0, label = "no refusal" },
+  { text = "furniture refusals:", count = 0, label = "no refusal in the summary" },
+  { text = "furniture: 00104C80 goes to 0010634A", count = 1, label = "one order is enough" },
+  { gap = ['test aid: script Call("EasyPeteRef", "SetActorsAI", ["1"])', "furniture: 00104C80 is on 0010634A"], range = [0, 20], label = "seated soon after his AI resumes" },
+  { text = "script: test aid calls GetSitting on EasyPeteRef = 3", min = 5, label = "sitting at every probe" },
+]

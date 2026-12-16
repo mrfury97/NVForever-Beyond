@@ -1,0 +1,11 @@
+[[scenario]]
+name = "fsr-night-lights"
+ends = "Screenshot saved to fsr-night-lights.png"
+source = "docs/design/fsr-upscaling.md: clustered point/spot lights use normalized main-pass viewport coordinates at reduced render resolution"
+areas = ["graphics", "lights"]
+paths = ["engine/vendor/bevy_pbr/src/render/clustered_forward.wesl", "engine/nvforever/src/fsr*", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/lights.rs"]
+env = { WGPU_BACKEND = "vulkan" }
+args = ["--world", "TheStripWorldNew", "--pos=-250,8600,1150", "--heading", "185", "--pitch", "0", "--hour", "21", "--graphics", "enhanced", "--size", "1280x720", "--fsr", "quality", "--no-voice", "--no-lodgen", "--screenshot", "fsr-night-lights.png", "--screenshot-delay", "6"]
+run_seconds = 20
+expect = ["FSR dispatch active: 3.1.4, 853x480 -> 1280x720"]
+forbid = ["FSR dispatch failed", "FSR 3.1 unavailable", "Shader validation error", "Validation Error"]

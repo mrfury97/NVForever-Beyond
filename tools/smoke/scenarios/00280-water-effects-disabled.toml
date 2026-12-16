@@ -1,0 +1,14 @@
+[[scenario]]
+name = "water-effects-disabled"
+source = "[design, #2674] Vanilla graphics leave the optional water effects off while the existing reflection-lake noon camera still draws the lake. This checks the default configuration; pixel identity is a manual before/after check."
+areas = ["renderer", "graphics", "water"]
+paths = ["engine/nvforever/src/water*", "engine/nvforever/src/caustics.wesl", "engine/nvforever/src/underwater*", "engine/nvforever/src/graphics.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_LOOK = "4:90:-10" }
+args = ["--play", "--pos=56992,37536,2745", "--hour", "12", "--no-voice", "--no-messages", "--graphics", "vanilla"]
+run_seconds = 20
+expect = ["water reflection: on (the water of cell 13,9 on screen)"]
+forbid = [
+  { text = "water caustics and river flow", label = "optional water effects must stay off in vanilla" },
+  { text = "Caught rendering error", label = "disabled water shader validation" },
+  { text = "failed and will not be tried again", label = "disabled water pipeline compilation" },
+]

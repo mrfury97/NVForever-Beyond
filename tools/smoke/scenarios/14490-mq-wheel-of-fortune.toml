@@ -1,0 +1,29 @@
+[[scenario]]
+name = "mq-wheel-of-fortune"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/wheel-of-fortune.actions.json: Wheel of Fortune (VMS44): Logan's radiation suits and the station searches (50)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/wheel-of-fortune.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/wheel-of-fortune.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS44 10.running", equals = true, label = "wheel-of-fortune, milestone: VMS44 10: running = true" },
+  { json = "observations.?label=milestone: VMS44 10.stage", equals = 10, label = "wheel-of-fortune, milestone: VMS44 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS44 10.done.10", equals = true, label = "wheel-of-fortune, milestone: VMS44 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS44 15.stage", equals = 15, label = "wheel-of-fortune, milestone: VMS44 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS44 15.done.15", equals = true, label = "wheel-of-fortune, milestone: VMS44 15: done.15 = true" },
+  { json = "observations.?label=milestone: VMS44 20.stage", equals = 20, label = "wheel-of-fortune, milestone: VMS44 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS44 20.done.20", equals = true, label = "wheel-of-fortune, milestone: VMS44 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS44 30.stage", equals = 30, label = "wheel-of-fortune, milestone: VMS44 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS44 30.done.30", equals = true, label = "wheel-of-fortune, milestone: VMS44 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS44 35.stage", equals = 35, label = "wheel-of-fortune, milestone: VMS44 35: stage = 35" },
+  { json = "observations.?label=milestone: VMS44 35.done.35", equals = true, label = "wheel-of-fortune, milestone: VMS44 35: done.35 = true" },
+  { json = "observations.?label=milestone: VMS44 40.stage", equals = 40, label = "wheel-of-fortune, milestone: VMS44 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS44 40.done.40", equals = true, label = "wheel-of-fortune, milestone: VMS44 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS44 45.stage", equals = 45, label = "wheel-of-fortune, milestone: VMS44 45: stage = 45" },
+  { json = "observations.?label=milestone: VMS44 45.done.45", equals = true, label = "wheel-of-fortune, milestone: VMS44 45: done.45 = true" },
+  { json = "observations.?label=final: VMS44 50.stage", equals = 50, label = "wheel-of-fortune, final: VMS44 50: stage = 50" },
+  { json = "observations.?label=final: VMS44 50.done.50", equals = true, label = "wheel-of-fortune, final: VMS44 50: done.50 = true" },
+  { json = "steps.*.error", count = 0, label = "wheel-of-fortune: no step fails" },
+  { json = "given_errors.*", count = 0, label = "wheel-of-fortune: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

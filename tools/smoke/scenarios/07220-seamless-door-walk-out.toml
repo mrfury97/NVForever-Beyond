@@ -1,0 +1,30 @@
+[[scenario]]
+name = "seamless-door-walk-out"
+source = "#5771 (docs/design/seamless-doors.md §5; the owner, 2026-12-05: everything still grey walking out): with the Seamless doors row on, walking out of an interior into an exterior never drawn in the run holds the screen black while the exterior's cells around the arrival load whole and its pipelines are made, then clears it; E back in and out again cut straight there; no frame on the way is grey, no loading screen"
+note = "the Goodsprings General Store (GSGeneralStore, 0x001057F1): its door 0x00105BD6 and the outside door 0x00106373 in Goodsprings. The player starts inside, 95 units from the door, facing it, with the row on from the start; the aids count from when the game is fully loaded (the store drawn, Goodsprings loaded ahead around the outside door: 3 x 3 cells). E at 0.5 s (Goodsprings never drawn in the run: black while its cells around the arrival load and their pipelines are made, then the black clears); the face aid puts the player in front of the outside door at 11 s, E at 12 s (the store drawn before: a cut); in front of the inside door at 14 s, E at 15 s (Goodsprings drawn now: a cut). Frames every 0.3 s through the first black and right after each cut, each judged for a flat bright view"
+areas = ["activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/test_aid.rs", "engine/nvforever/src/world.rs", "engine/nvforever/src/pipeline_gate.rs", "engine/nvforever/src/pipeline_prewarm.rs", "engine/nvforever/src/lod.rs", "engine/nvforever/src/sky.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_ACTIVATE = "0.5,12,15", NVF_PLAY_TEST_FACE = "11:00106373,14:00105BD6", NVF_PLAY_TEST_SHOTS = "0.6:seamless_walk_out_01.png,0.9:seamless_walk_out_02.png,1.2:seamless_walk_out_03.png,1.5:seamless_walk_out_04.png,1.8:seamless_walk_out_05.png,2.1:seamless_walk_out_06.png,2.4:seamless_walk_out_07.png,2.7:seamless_walk_out_08.png,3:seamless_walk_out_09.png,3.3:seamless_walk_out_10.png,3.6:seamless_walk_out_11.png,3.9:seamless_walk_out_12.png,4.2:seamless_walk_out_13.png,4.5:seamless_walk_out_14.png,4.8:seamless_walk_out_15.png,5.1:seamless_walk_out_16.png,5.4:seamless_walk_out_17.png,5.7:seamless_walk_out_18.png,6:seamless_walk_out_19.png,6.3:seamless_walk_out_20.png,6.6:seamless_walk_out_21.png,6.9:seamless_walk_out_22.png,7.2:seamless_walk_out_23.png,12.02:seamless_walk_out_in_01.png,12.15:seamless_walk_out_in_02.png,12.4:seamless_walk_out_in_03.png,15.02:seamless_walk_out_again_01.png,15.15:seamless_walk_out_again_02.png,15.4:seamless_walk_out_again_03.png" }
+args = ["--play", "--cell", "GSGeneralStore", "--pos=-14,599,560", "--heading", "139", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 17
+manual = "seamless_walk_out_*.png: black, Goodsprings clearing out of it, or Goodsprings drawn whole (ground, buildings, sky), never grey or half drawn; seamless_walk_out_in_01.png: the store, drawn whole in the first frames after E; seamless_walk_out_again_01.png: Goodsprings, drawn whole"
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, Goodsprings loaded ahead (walk out)" },
+  { re = 'seamless: door 0x00105BD6 holds black into .* \(not drawn before this run: its pipelines to make\)', label = "walking out into Goodsprings, never drawn, holds black (walk out)" },
+  { re = 'seamless: 0x00105BD6 into .*: faded \(not drawn before this run: its pipelines to make\), black \d+ ms: (?P<n>\d+) ms to the swap, then \d+ ms for pipelines [1-9]\d* compiling, cells [1-9]\d* streaming', range = [180, 600000], label = "the swap at full black (the fade-out at least), then the black clears once Goodsprings' cells around the arrival are in and its pipelines made, both waited for; not bounded in time, which the machine's load decides (walk out)" },
+  { re = 'seamless: door 0x00106373 cuts to ', label = "E back into the store cuts: it was drawn before (walk out)" },
+  { re = 'seamless: 0x00106373 into .*: cut, drawn at once', label = "the store drawn at once after the cut (walk out)" },
+  { re = 'seamless: door 0x00105BD6 cuts to ', label = "E out again cuts: Goodsprings was drawn by now and stayed loaded (walk out)" },
+  { re = 'seamless: 0x00105BD6 into .*: cut, drawn at once', label = "Goodsprings drawn at once after the cut (walk out)" },
+  { re = 'seamless_walk_out_.*\.png: \d+ % of the view is one colour', count = 29, label = "every frame was judged (walk out)" },
+]
+order = [[
+  { re = 'seamless: 0x00105BD6 into .*: faded', label = "out behind black" },
+  { re = 'seamless: 0x00106373 into .*: cut', label = "then back in, a cut" },
+  { re = 'seamless: 0x00105BD6 into .*: cut', label = "then out again, a cut" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for worldspace', label = "a loading screen out into Goodsprings (walk out)" },
+  { re = 'seamless: the cut through 0x', label = "a cut into a place not drawn yet (walk out)" },
+  { re = 'seamless_walk_out_.*\.png: (?P<n>\d+) % of the view is one colour \(level (?:6[4-9]|[7-9]\d|1\d\d|2\d\d) of 255\)', range = [41, 100], label = "a grey frame: the world not drawn into the view (walk out)" },
+]

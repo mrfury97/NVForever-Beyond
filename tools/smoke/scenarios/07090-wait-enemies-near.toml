@@ -1,0 +1,13 @@
+[[scenario]]
+name = "wait-enemies-near"
+source = "playtest list 5 item 44 (2026-10-16): the Wait menu refused with a hostile actor near shows its line as a top-left corner message (docs/spec-notes/corner-messages.md §5, wait-menu.md)"
+note = "the Very Aggressive geckos 0x00157B3D and 0x00157B3E at creature-names' spot; god mode so that they do not kill the player before the Wait key at 10 s; 30 s because the start-up tutorial corner message (the VATS hint, 15 s) is shown first and the refusal waits behind it"
+areas = ["wait", "corner-messages", "hud"]
+paths = ["engine/nvf-play/src/wait.rs", "engine/nvf-play/src/wait/**", "engine/nvf-play/src/corner_messages.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "5:00157B3D", NVF_PLAY_TEST_WAIT = "10:open" }
+args = ["--play", "--pos=-69100,-17219,9000", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 30
+order = [[
+  { re = 'wait menu: refused \(wait\): .* is hostile and within', label = "the wait refused: a hostile actor near" },
+  { re = 'corner message: "[^"]+" for .*\[setting sNoWaitHostilActorsNear\]$', label = "the refusal as a top-left corner message (list 5 item 44), sNoWaitHostilActorsNear's line" },
+]]

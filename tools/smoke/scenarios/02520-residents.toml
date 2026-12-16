@@ -1,0 +1,19 @@
+[[scenario]]
+name = "residents"
+source = "CLAUDE.md: after changes to fnv-ai or the engine's residents, the residents smoke test"
+areas = ["ai", "residents"]
+paths = ["crates/fnv-ai/", "engine/nvforever/src/residents.rs", "crates/fnv-game/src/ai.rs", "crates/fnv-game/src/package.rs"]
+args = ["--cell", "Goodsprings", "--npc-packages", "EasyPeteRef,GSChetRef,GoodspringsSettler04Ref", "--hour", "21.9", "--follow-npc"]
+run_seconds = 150
+expect = [
+  "ai summary … 3 residents, 6 packages chosen, 4 trips, 4 arrivals, 0 unreachable",
+  # PR #229 (NPC turn rate, owner-review "Playtest fixes: …" C §3): walking turns at most 180°/s.
+  { re = 'turn summary: the fastest turn of a drawn resident was (?P<n>\d+)°/s', range = [0, 180], label = "turn summary: fastest turn at most 180°/s" },
+  { re = 'turn summary: .*; 0 frames with a turn faster than', label = "turn summary: no frame with a snap turn" },
+]
+# The furniture lines name Easy Pete by his reference, 00104C80 (EasyPeteRef).
+order = [[
+  { text = "furniture: 00104C80 is on 0010634A", label = "Easy Pete sitting on 0010634A" },
+  { text = "furniture: 00104C80 gets off 0010634A", label = "getting off it" },
+  { text = "furniture: 00104C80 is on 00176ACE", label = "on his bed 00176ACE" },
+]]

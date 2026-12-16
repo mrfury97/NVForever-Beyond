@@ -1,0 +1,10 @@
+[[scenario]]
+name = "sharp-font-hud-scale"
+source = "[design] docs/design/sharp-interface.md: the crosshair prompt level with the HP and AP decorations at every HUD scale (reticle::prompt_drop)"
+note = "Reads sharp-font-hud-scale-write's home: the HUD at 50% in the sharp letters, the player before the refrigerator (its prompt with Weight and Value); the shot sharp_hud_scale_50.png for a look by eye beside sharp_font_hud.png (100%): the prompt's lines level with the HP and AP decorations in both"
+areas = ["hud"]
+paths = ["engine/nvf-play/src/reticle.rs"]
+env = { NVFOREVER_HOME = "sharp-hud-scale-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00105658", NVF_PLAY_TEST_SHOTS = "12:sharp_hud_scale_50.png" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [{ re = 'interface: UI scale 50% \(the HUD drawn at 50%', label = "the HUD at 50%, read from the home" }]

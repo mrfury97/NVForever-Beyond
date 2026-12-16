@@ -1,0 +1,23 @@
+[[scenario]]
+name = "settings-headings"
+source = "#1953: headings inside a tab, chosen by Up/Down (the menu overhaul, owner 2026-11-15), jumped between with Page Up/Page Down (the aid's heading-down/heading-up press them); Tab the next tab (tab-down)"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:19", NVF_PLAY_TEST_SETTINGS = "11:tab:Gameplay", NVF_PLAY_TEST_PAUSE_MENU = "12:heading-down,13:heading-down,14:heading-up,15:tab-down,16:heading-down,17:inspect,17.5:up,18:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 21
+order = [[
+  { text = "pause menu: tab Gameplay; selected difficulty", label = "Gameplay opens on its first row, under Game" },
+  { text = "pause menu: heading Gameplay > V.A.T.S.; selected vats-style", label = "Page Down: the first row under V.A.T.S." },
+  { text = "pause menu: heading Gameplay > Camera; selected detached-camera", label = "Page Down again: under Camera" },
+  { text = "pause menu: heading Gameplay > V.A.T.S.; selected vats-style", label = "Page Up: back under V.A.T.S." },
+  { text = "pause menu: tab Display; selected monitor", label = "Tab: Display, on its first row" },
+  { text = "pause menu: heading Display > Frame Rate; selected display-sync", label = "Page Down: under Frame Rate" },
+  { text = "pause menu: inspect: Display, keys on the rows, selected display-sync", label = "the row is chosen with the keys on the rows" },
+  { re = 'pause menu: inspect: shown .*\[Display > Frame Rate\], display-sync', label = "the heading is drawn over its first row" },
+  { text = "pause menu: inspect: Display, keys on the rows, selected [Display > Frame Rate]", label = "Up from the heading's first row chooses the heading (a category opens and closes from it)" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+  { re = 'nvf_play::settings: settings: [a-zA-Z][\w-]* \S', label = "moving between headings and tabs changes no setting (a row's change is logged `settings: <key> <state>`)" },
+]

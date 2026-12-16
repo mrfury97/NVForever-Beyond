@@ -1,0 +1,23 @@
+[[scenario]]
+name = "volumetric-light-no-aids"
+source = "[design, #3032 stage 3] engine/nvforever/src/dev_aids.rs, medium_air_demand.rs, medium_air_grid.rs, medium_air_light.rs and solid_cores.rs: the light's developer aids are not in a release build. The light by its row at a fixed 1280x720 with every aid of the light set (its strength and switch, the view, the grid, the depth, the occluders, the walk, the tune file, the solid cores off): a release exe draws it as without them, the row alone asking, the default grid to 48,000 units at strength 1, no view, the cores drawn, no line of an aid"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/dev_aids.rs", "engine/nvforever/src/medium_air*", "engine/nvforever/src/solid_cores.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "1:176:0", NVF_PLAY_DEBUG_MEDIUM_LIGHT = "0.5", NVF_PLAY_DEBUG_MEDIUM_LIGHT_VIEW = "slice", NVF_PLAY_DEBUG_MEDIUM_LIGHT_GRID = "32,16,16", NVF_PLAY_DEBUG_MEDIUM_LIGHT_DEPTH = "2000", NVF_PLAY_DEBUG_MEDIUM_LIGHT_OCCLUDERS = "none", NVF_PLAY_DEBUG_MEDIUM_LIGHT_WALK = "serial", NVF_PLAY_DEBUG_MEDIUM_LIGHT_TUNE = "{repo}/target/smoke-no-such-tune.txt", NVF_PLAY_DEBUG_SOLID_CORES = "off" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68354,2129,8372", "--hour", "7", "--weather", "NVWastelandHazy", "--size", "1280x720", "--msaa", "4", "--sun-shadows", "--graphics-only", "volumetric-light"]
+note = "for a release exe: skipped with NVF_SMOKE_DEV_AIDS set (an exe built with --features dev-aids obeys the aids)."
+requires = ["!NVF_SMOKE_DEV_AIDS"]
+run_seconds = 45
+expect = [
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light" },
+  { re = 'volumetric medium: light in the air on: grid 160x88x64 to 48000 units, .*, strength 1, ', label = "the default grid, depth and the slider's strength" },
+  { re = 'volumetric medium: light in the air: grid 160x88x64 to 48000 units \(', label = "the volume is the default one" },
+  { re = 'solid cores: [1-9]\d* \(draws of [1-9]\d* materials', label = "the solid cores are drawn" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, ", label = "the light was composed, no view" },
+]
+forbid = [
+  { text = "light in the air wanted (debug aid", label = "the light's aid was read" },
+  { re = 'grid walk .* \(the debug aid', label = "the walk's aid was read" },
+  { text = "light in the air tune:", label = "the tune file was looked for" },
+  { text = "solid cores: off", label = "the solid cores' aid was read" },
+]

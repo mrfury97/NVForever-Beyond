@@ -1,0 +1,25 @@
+[[scenario]]
+name = "tiles-stats-general"
+source = "[design] pipboy.md section 5.1.2, issue 1513: with [UI] TileMenus=StatsMenu the General tab is drawn from stats_menu.xml: the reputations first, then the statistics with the karma's side by the file's switch, one list and side at a time, the statistics scrolling"
+note = "the aid gives fame with a reputation (RepNVGoodsprings, reputation.md); the points are canvas units on the page as run [the original's places: rows 52 from y 100, the switch, the list's bar]; the switch at 30 s, a row at 31.3 s, the wheel at 32 s, the page area at 33 s, R back at 36 s. Shots: compare tiles_general_* with tiles_general_off_* at the same times."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY_STATS = "20:fame=00104C22=4", NVF_PLAY_TEST_KEYS = "32:wheel-down,36:r", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=4,28.3:point=250:126,29.5:point=off,30:click=840:120,31.3:point=250:230,33:click=56:300,39:close", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_SHOTS = "29:tiles_general_reputation.png,31:tiles_general_statistics.png,35:tiles_general_scrolled.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 42
+expect = [
+  { re = 'tiles: StatsMenu General \(Reputation\) from tiles: 1 rows, "[^"]+" selected, value none, .*switch General, device$', min = 2, label = "the file's first mode, one reputation, no number, the switch's word the setting's; and again after R" },
+  { text = "tiles: StatsMenu Switch on its tiles", count = 1, label = "the switch through its tile; the physical R does not click it as well" },
+  { re = 'tiles: StatsMenu General \(General\) from tiles: 43 rows, .*karma picture .*karma_[a-z]+\.dds, karma title \S[^,]*, switch Reputation, device$', min = 1, label = "the statistics, the karma's picture, a title from a setting, and NVForever's word on the switch" },
+  { re = 'tiles: pointer over StatsMenu/\S*stats_general_container/People Killed \(id -1\)', min = 1, label = "row 2 at y 100 + 2.5 rows, the file's place for this list" },
+  { text = "&-s", count = 0, label = "no setting's name left unresolved in what the log says of the page" },
+  { re = 'tiles: StatsMenu General \(Reputation\) from tiles: 1 rows, .*reputation picture , switch General', min = 1, label = "nothing on the side until a row is pointed at" },
+  { re = 'tiles: StatsMenu General \(Reputation\) from tiles: 1 rows, .*reputation picture \S.*\.dds, switch General', min = 1, label = "a row pointed at shows its picture" },
+  { re = 'tiles: StatsMenu list marker 32(\.0+)? high, 14\.\d+ a step', min = 1, label = "General's marker has the file's floor [observed: the original's reads 32 and 14.48]" },
+  { re = 'tiles: StatsMenu list scrolled to 1 of 33$', min = 1, label = "the wheel scrolls the list, the value read back from the tree" },
+  { text = "tiles: StatsMenu ListBar(PageDown) on its tiles", count = 1, label = "the list's page area, through its tile" },
+  { re = 'tiles: StatsMenu list scrolled to ([2-9]|[1-9]\d+) of 33$', min = 1, label = "by the file's own jump, in a range the file's height gives: ten whole rows of 43" },
+  { re = 'pipboy stats: General \(General\): Quests Completed \d+ selected', label = "the model's log line in the new mode" },
+  { text = "StatsMenu drawn by hand", count = 0, label = "the file has every name the tab needs" },
+]
+order = [[{ re = 'General \(Reputation\) from tiles: 1 rows' }, { text = "tiles: StatsMenu Switch on its tiles" }, { re = 'General \(General\) from tiles: 43 rows' }, { re = 'list scrolled to 1 of [1-9]' }, { re = 'General \(Reputation\) from tiles: 1 rows', label = "R back, once" }, "pipboy: down"]]

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "quick-loot-container"
+source = "[design] #2933, docs/design/quick-loot.md: with Quick Loot on, a container under the crosshair lists its items beside it without pausing; the wheel moves the selection, E takes the stack, R takes all; drawn in the game's font (Menu Font Original) with nothing overlapping"
+note = "the Refrigerator of container-e-key; Quick Loot is turned on through the settings page (pause at 10 s, the row flipped at 10.5 s, resumed at 12 s); the player starts looking at it (NEAR); a shot at 13.5 s for a look by eye (quick_loot_original.png)"
+areas = ["activate", "menus", "hud"]
+paths = ["engine/nvf-play/src/quick_loot.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/menu/model.rs", "engine/nvf-play/src/reticle.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00105658", NVF_PLAY_TEST_PAUSE = "10:12", NVF_PLAY_TEST_SETTINGS = "10.5:quick-loot", NVF_PLAY_TEST_SHOTS = "13.5:quick_loot_original.png", NVF_PLAY_TEST_KEYS = "14:wheel-down,15:e,17:r" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 20
+order = [[
+  "settings: quick-loot on",
+  { re = 'quick loot: shown on 0x00105658 "Refrigerator" \(Container', label = "the list shows on the refrigerator" },
+  { re = 'quick loot: drawn "Refrigerator" \(\d+ rows, columns Columns \{ weight: false, value: false, per_weight: false, chance: false \}, font Original, .*\): no overlaps', label = "drawn in the game's font, nothing overlapping" },
+  { re = 'quick loot: (Stack|TakeAll) on 0x00105658 "Refrigerator": (Took|Nothing)', label = "E or R takes from it" },
+  { re = 'world sounds: \S+ taken from the container', label = "the take sounds as the container menu's (only a take does, review 2026-11-17)" },
+]]
+forbid = [
+  { re = 'quick loot: drawn .*overlaps: ', label = "something overlaps" },
+  { re = 'menu: open Container\(0x00105658\)', label = "E opened the full menu instead of taking" },
+]

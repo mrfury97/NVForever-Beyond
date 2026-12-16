@@ -1,0 +1,18 @@
+[[scenario]]
+name = "vats-kill-cam-off"
+source = "owner's playtest request #1037: the settings page's Kill camera row turns the VATS kill camera off (engine/nvf-play/src/kill_cam.rs, docs/design/vats-mode.md §19)"
+note = "vats-kill-cam's setup with the settings page's Kill camera set to Off at 6.5 s (the pause menu open 6 to 7.5 s): the shot kills the dog and no kill camera plays"
+areas = ["combat", "vats", "settings"]
+paths = ["engine/nvf-play/src/kill_cam.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_VATS_ROLL = "hit", NVF_PLAY_TEST_SCRIPT = "3:set_av:0x000F573F:Health:1,3:set_av:0x0013E5BB:Health:1", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.36:e", NVF_PLAY_TEST_PAUSE = "6:7.5", NVF_PLAY_TEST_SETTINGS = "6.5:kill-camera=Off", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: kill-camera=Off", label = "the row is set to Off" },
+  { re = 'vats mode: shot 1 of 1 at .*, 26 AP spent; \d+% to hit: hit', label = "the roll hits (forced)" },
+  { text = "kill camera: off in the settings", label = "the kill shows no camera: the setting is off" },
+]]
+expect = [{ re = 'kill camera summary: 0 shown, 0 skipped, 1 off', label = "none shown, one kill with the setting off" }]
+forbid = [
+  { re = 'kill camera: shot \d+ of', label = "a kill camera shot plays" },
+]

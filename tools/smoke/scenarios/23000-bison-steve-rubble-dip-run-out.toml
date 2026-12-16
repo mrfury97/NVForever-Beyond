@@ -1,0 +1,12 @@
+[[scenario]]
+name = "bison-steve-rubble-dip-run-out"
+source = "issue #7876 (player reports: player_stuck 5 times on 2 installs at (1050, -3150, 550) in BisonSteve02, builds 0.9.1-0.9.2; docs/spec-notes/physics.md §6.9.5): a dip in the rubble pile 0x000D7145 under the fallen floor slab 0x000D7141 (HtlRmFloorHolePlatform01), closed to the north by the rubble chunk 0x000E4500, 9 high under the slab's lower edge. Before #7815 every way out held the head under the slab; the head give lets the player step up onto the chunk and out"
+areas = ["physics", "controls"]
+paths = ["crates/fnv-phys/src/character.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "7:1071:-3130:580", NVF_PLAY_TEST_LOOK = "7:0:0", NVF_PLAY_TEST_MOVE = "8:1:0,11:0:0" }
+args = ["--cell", "BisonSteve02", "--play", "--pos=1071,-3130,580", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'test aid: movement keys forward 1 right 0, feet at \(10[67]\d, -31[23]\d, 55\d\)', label = "the player starts in the dip under the slab" },
+  { re = 'test aid: movement keys forward 0 right 0, feet at \(10\d\d, -(2\d{3}|30[0-4]\d), 54\d\)', label = "running north, over the chunk and out to the hallway floor (y past -3050, z 544)" },
+]

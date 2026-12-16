@@ -1,0 +1,23 @@
+[[scenario]]
+name = "physical-skin-shadow"
+source = "#6466 (engine/nvforever/src/sss.wesl `nvf_skin_shadow_physical`, the Physical lighting branch of `nvf_skin_eval`): with --graphics-only physical-pbr,subsurface-scattering and sun shadows at Goodsprings at noon (the default multisampling, so the skin keeps the pre-integration and no screen-space pass runs), Sunny Smiles is put in front of the player and talked to, and the dialogue camera's close view of her face, lit from above with her brow, nose and chin casting shadows on it, is shot. The skin shaders compile and draw without a rendering error. Whether a cast shadow on skin is neutral inside and warm only at its edge is checked in the picture by hand"
+note = "Written 2026-12-08 for #6466, not yet run. Sunny (SunnyRef) is moved 120 units to the player's front at 3 s, as in upright-talk-from-the-side, and talked to at 5 s; the choices stay 8 s for the shot at 10 s. A before/after pair: the same run on main and on the branch, skin_shadow_face.png from each"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/sss.wesl", "engine/nvforever/src/sss.rs", "engine/nvforever/src/sss/hook.rs"]
+env = { NVFOREVER_HOME = "physical-skin-shadow-home", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:SunnyRef:player:120:0:0", NVF_PLAY_TEST_TALK = "5:SunnyRef=", NVF_PLAY_TEST_TALK_DELAY = "8", NVF_PLAY_TEST_SHOTS = "10:skin_shadow_face.png" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--graphics-only", "physical-pbr,subsurface-scattering", "--sun-shadows", "--no-voice", "--no-messages"]
+run_seconds = 20
+manual = "skin_shadow_face.png in the run's folder: Sunny's face close up; the shadows under her brow, nose and chin dim and neutral like the rest of her skin in shade, a thin warm line at most where each meets the lit skin, no dark red or maroon inside them"
+expect = [
+  { text = "physical PBR: on", count = 1, label = "the run's switch is on" },
+  { text = "subsurface scattering: on", count = 1, label = "the skin row is on under Physical lighting" },
+  { text = "lights: subsurface scattering hook installed", label = "the skin's light loop is in place" },
+  { re = 'graphics: .*physical PBR lighting, subsurface scattering', label = "the graphics line names both rows" },
+  { text = "dialogue: conversation with SunnyRef started", label = "the conversation frames her face" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error in the skin's draws" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (a skin shader that does not compile)" },
+  { text = "not as expected (Bevy changed?)", label = "a physical or skin patch's anchors missing" },
+  { text = "DeviceLost", label = "the GPU device was lost under the skin row" },
+]

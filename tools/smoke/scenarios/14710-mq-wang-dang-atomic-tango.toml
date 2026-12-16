@@ -1,0 +1,29 @@
+[[scenario]]
+name = "mq-wang-dang-atomic-tango"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/wang-dang-atomic-tango.actions.json: Wang Dang Atomic Tango (VFSAtomicPimp): Fisto, Santiago and Beatrix recruited and reported (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/wang-dang-atomic-tango.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/wang-dang-atomic-tango.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VFSAtomicPimp started.running", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp started: running = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp started.objective.10.displayed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp started: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp started.objective.20.displayed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp started: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp started.objective.30.displayed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp started: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp three recruited.objective.10.completed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp three recruited: objective.10.completed = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp three recruited.objective.15.displayed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp three recruited: objective.15.displayed = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp three recruited.objective.20.completed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp three recruited: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp three recruited.objective.25.displayed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp three recruited: objective.25.displayed = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp three recruited.objective.30.completed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp three recruited: objective.30.completed = true" },
+  { json = "observations.?label=milestone: VFSAtomicPimp three recruited.objective.35.displayed", equals = true, label = "wang-dang-atomic-tango, milestone: VFSAtomicPimp three recruited: objective.35.displayed = true" },
+  { json = "observations.?label=final: VFSAtomicPimp 100.stage", equals = 100, label = "wang-dang-atomic-tango, final: VFSAtomicPimp 100: stage = 100" },
+  { json = "observations.?label=final: VFSAtomicPimp 100.done.100", equals = true, label = "wang-dang-atomic-tango, final: VFSAtomicPimp 100: done.100 = true" },
+  { json = "observations.?label=final: VFSAtomicPimp 100.completed", equals = true, label = "wang-dang-atomic-tango, final: VFSAtomicPimp 100: completed = true" },
+  { json = "observations.?label=final: VFSAtomicPimp 100.objective.15.completed", equals = true, label = "wang-dang-atomic-tango, final: VFSAtomicPimp 100: objective.15.completed = true" },
+  { json = "observations.?label=final: VFSAtomicPimp 100.objective.25.completed", equals = true, label = "wang-dang-atomic-tango, final: VFSAtomicPimp 100: objective.25.completed = true" },
+  { json = "observations.?label=final: VFSAtomicPimp 100.objective.35.completed", equals = true, label = "wang-dang-atomic-tango, final: VFSAtomicPimp 100: objective.35.completed = true" },
+  { json = "observations.?label=santiago's debt settled.objective.20.completed", equals = true, label = "wang-dang-atomic-tango, santiago's debt settled: objective.20.completed = true" },
+  { json = "steps.*.error", count = 0, label = "wang-dang-atomic-tango: no step fails" },
+  { json = "given_errors.*", count = 0, label = "wang-dang-atomic-tango: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

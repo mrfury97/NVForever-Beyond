@@ -1,19 +1,24 @@
-"""The scenario file (tools/smoke/scenarios.toml): smoke tests as data.
+"""The smoke scenarios (tools/smoke/scenarios/, one file each) and the runner's settings
+(tools/smoke/suite.toml): smoke tests as data.
 
-Top-level tables:
+suite.toml's tables:
 
 - `[timed.<ENV VAR>]` `sep`, `shift`: a test aid whose value is a list of timed items
   (`<seconds>:<what>`). Lists of scenarios sharing a launch are joined with `sep`; a
   member's `offset` moves its items by that many seconds (`shift`: "lead" the first
   field of each item, "all" every field, "value" the whole value is one time).
 - `[[check]]` the "checks before every push": `name`, `paths` (globs), `cmd`, `cwd`.
-- `[[scenario]]` one smoke test (see `Scenario`).
+- `masters`, `untimed` (below, `Suite`).
 
-A scenario's `expect_file` (a path from the scenario file's folder) adds a JSON expectation
-`{ json = "<path>", equals = <value> }` for every value in that TOML file, its tables
-giving the path (`[summary.by_status]` `no_op = 4` is `summary.by_status.no_op` = 4).
-Totals that many branches change live there, in a file of their own, so a text merge of
-two changes to them conflicts in a few lines instead of mangling scenarios.toml.
+Each file of scenarios/ holds one `[[scenario]]` (see `Scenario`), named
+`<number>-<name>.toml` after it (`load_folder`, scenarios/README.md): the numbers give the
+order everything runs and is reported in, which scenarios sharing an NVFOREVER_HOME rely
+on (the one that writes the save before the one that loads it).
+
+A scenario's `expect_file` (a path from tools/smoke/, the scenario folder's parent) adds a
+JSON expectation `{ json = "<path>", equals = <value> }` for every value in that TOML file,
+its tables giving the path (`[summary.by_status]` `no_op = 4` is `summary.by_status.no_op`
+= 4). Totals that many branches change live there, in a file of their own.
 
 A game scenario's `serve` (`{ status = 404 }`, optionally `body = "..."`) starts a small
 HTTP server on the loopback address for its launch, answering every request with that
@@ -29,6 +34,7 @@ boxes (opens, closes, buttons, MenuMode 1001) sets `messages = true` to keep the
 """
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +48,12 @@ SCENARIO_KEYS = {
     "expect", "expect_file", "order", "forbid", "manual", "requires", "data_files", "platforms", "commands", "exit", "note",
     "timeout", "ends", "front", "serve", "messages", "exit_known_failing", "known_exit", "xpass_note",
 }
+SUITE_FILE = "suite.toml"  # beside the scenario folder: timed, check, untimed, masters
+SUITE_KEYS = {"timed", "check", "untimed", "masters"}
+# A scenario's name: also its file's and its log's (`<name>.log`), so letters, digits, `.`,
+# `_` and `-` only; unique without regard to case (Windows' files).
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+FILE = re.compile(r"(?P<number>[0-9]+)-(?P<name>.+)\.toml")
 NO_MESSAGES = "--no-messages"  # added to every `--play` game scenario without `messages = true`
 SERVE_KEYS = {"status", "body"}
 
@@ -63,6 +75,7 @@ class Check:
 @dataclass
 class Scenario:
     name: str
+    file: str = field(default="", compare=False)  # its file in the scenario folder ("" from a text)
     kind: str = GAME
     source: str = ""  # where the check came from (CLAUDE.md paragraph, doc section)
     areas: list[str] = field(default_factory=list)
@@ -238,21 +251,17 @@ def parse_scenario(d: dict, base: Path | None = None) -> Scenario:
     return s
 
 
-def load_text(text: str, base: Path | None = None) -> Suite:
-    """`base`: the folder `expect_file` paths start from (the scenario file's)."""
-    data = tomllib.loads(text)
+def _suite(data: dict, scenarios: list[Scenario]) -> Suite:
+    """The suite of these settings (suite.toml's tables) and scenarios: the checks every
+    scenario set must pass together (unique names, launches that can be shared)."""
     try:
         timed = {k: Timed(**v) for k, v in data.get("timed", {}).items()}
         checks = [Check(**c) for c in data.get("check", [])]
     except TypeError as e:
         raise ScenarioError(f"timed or check table: {e}") from e
-    extra = set(data) - {"timed", "check", "scenario", "untimed", "masters"}
-    if extra:
-        raise ScenarioError(f"unknown top-level keys {sorted(extra)}")
     for k, t in timed.items():
         if t.shift not in ("lead", "all", "value"):
             raise ScenarioError(f"timed.{k}: shift must be lead, all or value")
-    scenarios = [parse_scenario(d, base) for d in data.get("scenario", [])]
     names = [s.name for s in scenarios]
     dup = {n for n in names if names.count(n) > 1}
     if dup:
@@ -270,6 +279,76 @@ def load_text(text: str, base: Path | None = None) -> Suite:
     return suite
 
 
+def load_text(text: str, base: Path | None = None) -> Suite:
+    """One TOML text holding settings and scenarios together (the tests' samples, and the
+    single file the scenarios once were). `base`: the folder `expect_file` paths start from."""
+    data = tomllib.loads(text)
+    extra = set(data) - SUITE_KEYS - {"scenario"}
+    if extra:
+        raise ScenarioError(f"unknown top-level keys {sorted(extra)}")
+    return _suite(data, [parse_scenario(d, base) for d in data.get("scenario", [])])
+
+
+def scenario_files(folder: Path) -> list[tuple[int, str, Path]]:
+    """The scenario folder's files as (number, name, path), in run order: by number, then by
+    name. Every `.toml` file there must be named `<number>-<name>.toml`; other files (the
+    README) are not read."""
+    out = []
+    for p in Path(folder).iterdir():
+        if p.suffix != ".toml" or not p.is_file():
+            continue
+        m = FILE.fullmatch(p.name)
+        if not m or not NAME.fullmatch(m["name"]):
+            raise ScenarioError(f"{p.name}: a scenario file is named <number>-<scenario name>.toml, the name "
+                                "of letters, digits, '.', '_' and '-' (scenarios/README.md)")
+        out.append((int(m["number"]), m["name"], p))
+    out.sort(key=lambda x: (x[0], x[1], x[2].name))
+    return out
+
+
+def parse_file(path: Path, text: str, base: Path | None) -> Scenario:
+    """The one scenario of a scenario file, whose name must be the file's."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ScenarioError(f"{path.name}: {e}") from e
+    found = data.get("scenario")
+    if set(data) != {"scenario"} or not isinstance(found, list) or len(found) != 1:
+        raise ScenarioError(f"{path.name}: a scenario file holds one [[scenario]] and nothing else "
+                            f"(found {sorted(data)}{f', {len(found)} scenarios' if isinstance(found, list) else ''})")
+    s = parse_scenario(found[0], base)
+    m = FILE.fullmatch(path.name)
+    if not m or m["name"] != s.name:
+        raise ScenarioError(f"{path.name}: holds the scenario {s.name!r}; the file is named after it")
+    s.file = path.name
+    return s
+
+
+def load_folder(folder: Path) -> Suite:
+    """The scenario folder (tools/smoke/scenarios/) with suite.toml beside it. `expect_file`
+    paths start from the folder's parent (tools/smoke/)."""
+    folder = Path(folder)
+    base = folder.parent
+    config = base / SUITE_FILE
+    try:
+        data = tomllib.loads(config.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise ScenarioError(f"{SUITE_FILE}: {e}") from e
+    extra = set(data) - SUITE_KEYS
+    if extra:
+        raise ScenarioError(f"{SUITE_FILE}: unknown top-level keys {sorted(extra)} (scenarios go in {folder.name}/)")
+    scenarios = [parse_file(p, p.read_text(encoding="utf-8"), base) for _, _, p in scenario_files(folder)]
+    folded: dict[str, str] = {}
+    for s in scenarios:
+        other = folded.setdefault(s.name.lower(), s.name)
+        if other != s.name:
+            raise ScenarioError(f"scenario names {other!r} and {s.name!r} differ only in case (one file on Windows)")
+    return _suite(data, scenarios)
+
+
 def load(path: Path) -> Suite:
+    """A scenario folder (`load_folder`), or one TOML file of settings and scenarios."""
     path = Path(path)
+    if path.is_dir():
+        return load_folder(path)
     return load_text(path.read_text(encoding="utf-8"), path.parent)

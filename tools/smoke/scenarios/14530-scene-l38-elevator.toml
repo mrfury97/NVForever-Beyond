@@ -1,0 +1,20 @@
+[[scenario]]
+name = "scene-l38-elevator"
+source = "the Lucky 38 elevator ride in play, which the headless walkthrough crates/fnv-game/walkthrough/house.actions.json stands in (its conversation by StartConversation, soft stall 6 of docs/handoff/mq-walkthrough-2026-10-27.md)"
+note = "the casino-floor elevator Lucky38VictorElevatorREF (0x0015725F) is a creature, one reference per floor. Activated, its OnActivate block (SCPT 0x0015725D) adds the Dialogue package Lucky38VictorElevatorTalkToPlayer (AddScriptPackage); the package starts the conversation, the MenuMode 1009 block notes it, and once it is over the GameMode block shows the floor box Lucky38ElevatorMessageVictor (six buttons, four hidden by their conditions in a new game). The aid picks button 5 (Penthouse); the script moves the player to the penthouse marker 0x00116A55 in Lucky38World, where the penthouse elevator's reference greets the player (SayTo GREETING). The player starts 150 units in front of the elevator"
+areas = ["quests", "scripts", "dialogue", "dialogue-packages"]
+paths = ["crates/fnv-game/src/functions/actor.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-ai/src/carry.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/script_hud.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "120", NVF_PLAY_TEST_SCRIPT = "12:activate:Lucky38VictorElevatorREF,45:button:5" }
+args = ["--cell", "Lucky38CasinoFloor01", "--play", "--pos=1087,-2290,7690", "--heading", "50", "--npc-packages", "Lucky38VictorElevatorREF", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 70
+order = [[
+  { text = "script: OnActivate of FalloutNV.esm|SCPT 0x0015725D ran on Some(0x0015725F)", label = "the player activates the elevator: its OnActivate block runs" },
+  { text = "Lucky38VictorElevatorREF: package Lucky38VictorElevatorTalkToPlayer", label = "which adds the Dialogue package" },
+  { text = "dialogue: conversation with Lucky38VictorElevatorREF started", label = "the package starts the conversation" },
+  { text = "dialogue: conversation with Lucky38VictorElevatorREF ended", label = "the conversation ends" },
+  { re = 'script: message Lucky38ElevatorMessageVictor .*buttons .*\(hidden by their conditions: \[1, 2, 3, 4\]\)', label = "then the elevator's GameMode block shows the floor box" },
+  { text = "script: menu 1001 (message Lucky38ElevatorMessageVictor) answered (button 5)", label = "Penthouse is picked" },
+  { re = 'script: 0x00000014 moved to Some\(0x0016DBE3\) \[-2376\.\d+, 6057\.\d+', label = "the script moves the player to the penthouse marker in Lucky38World" },
+  { re = 'loading screen down after', label = "the penthouse is loaded" },
+  { re = 'script: Lucky38VictorElevatorPenthouseREF says ', label = "and the penthouse elevator greets the player" },
+]]

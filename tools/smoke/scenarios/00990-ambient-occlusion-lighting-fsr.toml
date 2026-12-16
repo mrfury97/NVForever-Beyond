@@ -1,0 +1,33 @@
+[[scenario]]
+name = "ambient-occlusion-lighting-fsr"
+source = "#2897 stage b, docs/design/graphics-enhanced.md §3.1.2: the default placement under FSR Quality in Doc Mitchell's house: the occlusion at the render size (engine/nvforever/src/upscaler/prep.rs) between the prepass and the main pass, which draws at that size"
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/ssao*", "engine/nvforever/src/ssao_lighting/**", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/vendor/bevy_pbr/src/render/mesh*.rs",
+  "engine/nvforever/src/water.rs", "engine/nvforever/src/grass.rs", "engine/nvforever/src/tree.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-shader-tests/**", "engine/nvforever/src/upscaler/prep.rs",
+]
+env = { WGPU_BACKEND = "vulkan" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--fsr", "quality", "--graphics-only", "ambient-occlusion", "--no-voice", "--no-lodgen"]
+run_seconds = 16
+order = [
+  [
+    { text = "ambient occlusion: ground-truth estimate (GTAO), 2 slices x 4 steps a side at half resolution, depth-aware denoise, variant soft+thin, strength 0.92, in the lighting: on the ambient light and on lamps without a shadow by 1, exponent 1", label = "the default: in the lighting, with the player's strength, remedies, lamps and exponent (FSR)" },
+    { text = "FSR dispatch active: 3.1.4, 853x480 -> 1280x720", label = "FSR draws at the render size after the occlusion said where it runs (the estimate line comes with the camera, FSR's with its first dispatch)" },
+  ],
+  [
+    "lights: ambient occlusion hook installed",
+    { text = "ambient occlusion: on the ambient light in the lighting (main camera)", label = "the bindings on the main camera once the hook is in (FSR)" },
+  ],
+]
+expect = [
+  { text = "ambient occlusion: on the ambient light in the lighting (main camera)", count = 1, label = "said once: it stays in the lighting (FSR)" },
+  { re = 'ambient occlusion: (ground-truth|old) estimate', count = 1, label = "the estimate said once (FSR)" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the occlusion in the lighting (FSR)" },
+  { text = "Shader validation error", label = "a material shader with NVF_AMBIENT_OCCLUSION (or ssao.wesl's denoise) does not compile (FSR)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (FSR)" },
+  { text = "hook's anchors not found", label = "the lighting hooks (sun visibility, ambient occlusion) apply (FSR)" },
+  { text = "lighting hook is not installed", label = "the occlusion goes into the lighting, not the fallback (FSR)" },
+  { text = "ambient occlusion: off the lighting", label = "it stays in the lighting while the switch stays on (FSR)" },
+]

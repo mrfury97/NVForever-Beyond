@@ -1,0 +1,18 @@
+[[scenario]]
+name = "benchmark-flags-ignores-stored-settings"
+source = "[design, #5085 #5229] docs/design/benchmark-mode.md (Stored settings): without --benchmark-settings stored a benchmark reads no INI"
+note = "The same fixture home as benchmark-stored-settings, without the option: its anti-aliasing=Off is not read"
+areas = ["benchmark"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/settings.rs", "tools/smoke/fixtures/benchmark-stored-settings-home/**"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-stored-settings-home" }
+args = ["--benchmark", "saloon-interior", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { text = "benchmark saloon-interior: multisampling 4x, settings from the command line", label = "the command line's multisampling, no stored rows" },
+  { re = '^\| vanilla \| saloon-interior \| [1-9][0-9]* \|', label = "report contains measured frames" },
+]
+forbid = [
+  { re = 'settings: \d+ of \d+ switch\(es\) read from', label = "the INI was read" },
+  { text = "stored graphics and display rows", label = "stored rows were used" },
+]

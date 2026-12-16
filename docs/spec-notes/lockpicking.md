@@ -162,6 +162,24 @@ has them.
   it wears out (health 1 to 0), two sines of 23 and 37 Hz; none while the lock turns
   freely or rests. The original's amount is not measured.
 
+### 2.2 A controller (#5255)
+
+What the original's controller does in this menu is not in the files NVForever reads: the
+help message names the keyboard's movement controls only (§2.0), and the menu file's
+buttons are PC buttons [documented: lockpick_menu.xml]. Players expected the right stick
+to turn the pin and the left stick to turn the screwdriver [observed: issue #5255 and its
+comments, three players on 0.8.1 to 0.9.2]. Observer check 5255-lockpick-controller-sticks
+asks the original.
+
+NVForever [design, #5255; `engine/nvf-play/src/lockpick/stick.rs`]: the right stick's push
+left or right turns the pin at a rate, the push squared, a full push 90° a second (the
+arrow keys' rate); let go, the pin stays. The right trigger past 0.55 holds torque, as do
+the movement controls (the left stick). The right stick's dead zone is the game's for that
+stick (the Controller Dead Zones tweak's, else 0.12). After the menu opens or its help box
+closes, the stick and trigger do nothing until both have been let go once. The D-pad's
+Left and Right turn the pin as the arrow keys. On Android, besides, left-stick X turns the
+pin and the left stick holds no torque (the touch controls, #2436).
+
 ## 3. The rules
 
 | What | Value | Source |
@@ -243,7 +261,7 @@ when forcing breaks it; `DRSLocked` when the menu does not open [hypothesis]. Th
 ## 7. Checks
 
 Test aid `NVF_PLAY_TEST_LOCKPICK` (`nvf-play/src/lockpick.rs`). The smoke scenario
-`lockpick` (`tools/smoke/scenarios.toml`): the wall safe 0x00105229 in GSHouseInterior02
+`lockpick` (`tools/smoke/scenarios/`): the wall safe 0x00105229 in GSHouseInterior02
 (level 50, its key `VZKeyDirtyGSHome2SafeKey` not carried, simulation.md §5), the player
 given three bobby pins and standing at it: at Lockpick 30 the activation is refused, at
 55 the menu opens; a pin 20° off the sweet spot strains and breaks; the next, in the

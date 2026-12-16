@@ -1,0 +1,19 @@
+[[scenario]]
+name = "owb-intro-slides-view"
+source = "#6596 (player report): in the Old World Blues intro slideshow a dark head-and-shoulders silhouette covered the slide. It was the player's own shadow with ALCS on (an NVForever addition): the slide room's lamp NVDLC03SlideShowLight (0x0100C6E6) stands 96 units behind the head of a player on the trigger's XMarkerHeading (fnvtool world refs --cell NVDLC03Slideshow), and the unseen first-person body cast its light's shadow onto the screen. The trigger's OnTriggerEnter runs DisablePlayerControls 1 1 1 1 1 1 1; with the POV control off the body casts no placed light's shadow (light_shadows.rs body_casts). Third person first, so the lock forcing first person is seen too"
+areas = ["scripts", "rendering"]
+paths = ["engine/nvforever/src/light_shadows.rs", "engine/nvf-play/src/control.rs", "engine/nvf-play/src/script_trigger.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONTROL = "2:view", NVF_PLAY_TEST_CONSOLE = "3:startquest NVDLC03Intro;3.3:close;4:player.MoveTo NVDLC03SlideShowTriggerREF;4.3:close", NVF_PLAY_TEST_SHOTS = "7:owb_intro_slide_a.png,11:owb_intro_slide_b.png" }
+args = ["--cell", "NVDLC03Slideshow", "--play", "--no-voice", "--size", "1280x720", "--light-shadows=quality", "--first-person-body"]
+run_seconds = 13
+note = "Run without the fix: the slides showed a black head and shoulders over their middle (owb_intro_slide_a.png). With --first-person-body the body is drawn headless in first person, and still no part of it stands in the view"
+manual = "owb_intro_slide_a.png and owb_intro_slide_b.png: the slide (FALLOUT:NEW VEGAS, then OLD WORLD BLUES under it) fills the view with no dark silhouette over it"
+order = [[
+  "test aid: control View: sneak false weapon out false aiming None view Third",
+  "script: player entered trigger NVDLC03SlideShowTriggerREF",
+  "player controls: movement, Pip-Boy, fighting, POV, looking, rollover text, sneaking disabled by scripts",
+  "light shadows: the player's body casts no light's shadow while scripts hold the view (POV control off",
+  "crosshair: the eye's view",
+  'SwapTexture: reference … shape nvdlc03_intromovie00:0: textures\nvdlc03\interface\intromovie\nvdlc03_intromovie01.dds',
+]]
+expect = [{ re = 'SwapTexture: .* not found', count = 0, label = "no swapped texture missing" }]

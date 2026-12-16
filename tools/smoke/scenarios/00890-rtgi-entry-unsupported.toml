@@ -1,0 +1,32 @@
+[[scenario]]
+name = "rtgi-entry-unsupported"
+source = "[design, #3009] docs/design/rtgi-entry.md: with the entry's switch on and stage one refused (test aid NVF_PLAY_DEBUG_RTGI_ENTRY_UNSUPPORTED, as a device without ray queries): nothing taken, nothing warmed or bound, the screen not held; one line for the visit"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch); any GPU."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**",
+  "engine/nvf-rtgi-live/src/**", "engine/nvf-play/src/loading.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_ENTRY_UNSUPPORTED = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 10
+order = [[
+  "rtgi entry: the device: refused, test aid NVF_PLAY_DEBUG_RTGI_ENTRY_UNSUPPORTED",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: refused, the device: test aid NVF_PLAY_DEBUG_RTGI_ENTRY_UNSUPPORTED; stock light for the visit; nothing taken; the screen held 0\.00 s', label = "no capture, no hold" },
+  "loading screen down after",
+]]
+expect = [
+  { re = 'rtgi: 0 allocations, 0 uploads, 0 binds, 0 dispatches; ', label = "nothing made, sent or bound for the volume" },
+]
+forbid = [
+  { text = "rtgi: cell", label = "a texture is bound" },
+  { re = 'loading screen phases: .*the bounce light', label = "the screen waited for it" },
+  { text = "rtgi entry: the kernels", label = "kernels made for a refused device" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (stage one refused)" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads failed for good (stage one refused)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the entry's work on the queue (stage one refused)" },
+  { text = "GPU validation error", label = "a validation error with the entry's work on the queue (stage one refused)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (stage one refused)" },
+]

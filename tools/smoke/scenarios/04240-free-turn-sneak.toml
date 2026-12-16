@@ -1,0 +1,27 @@
+[[scenario]]
+name = "free-turn-sneak"
+source = "owner 2026-12-07, #6536 (engine/nvf-play/src/control.rs detach_camera, free_mode; player.rs; Gameplay › Camera): with Detached third-person camera on, sneaking with the weapon away turns the body to the way it sneaks (360 while sneaking is Full by default), so sneaking back towards the camera and to the right plays the forward sneak; set to Off on the page, crouched, the body turns to face where the camera looks, the camera goes behind it, and sneaking back plays the backward sneak"
+note = "In a home of its own: the page changes a row there (set to Full first, in case an earlier run left Off). Detached third-person camera on from the start; third person at 4 s, crouched at 5 s; sneaking back from 6 s, to the right from 9 s, stopped at 11 s; 360 while sneaking Off at 12.5 s; back again from 15 s to 17.5 s. Shots: free_turn_sneak_back.png at 8.5 s (facing the camera, sneaking towards it), free_turn_sneak_right.png at 10.5 s (side on), free_turn_sneak_off.png at 17 s (its back to the camera, sneaking backwards)"
+areas = ["controls", "player-body", "settings"]
+paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/player.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVFOREVER_HOME = "free-turn-sneak-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_START_SETTINGS = "detached-camera", NVF_PLAY_TEST_PAUSE = "2:3.5,12:14", NVF_PLAY_TEST_SETTINGS = "2.5:detached-camera-sneak=Full,12.5:detached-camera-sneak=Off", NVF_PLAY_TEST_CONTROL = "4:view,5:sneak", NVF_PLAY_TEST_MOVE = "6:-1:0,9:0:1,11:0:0,15:-1:0,17.5:0:0", NVF_PLAY_TEST_SHOTS = "8.5:free_turn_sneak_back.png,10.5:free_turn_sneak_right.png,17:free_turn_sneak_off.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 19
+order = [[
+  "third-person camera: detached, the player turns to the way they move",
+  { re = 'player Third rig: Move\(Sneak, \w+, \w+, Forward, None, false, false\) plays', label = "sneaking back and to the right plays the forward sneak" },
+  "settings: detached-camera-sneak Off",
+  { text = "detached camera: the body turns to face where the camera looks (sneaking, weapon away)", label = "360 while sneaking Off: crouched, the body turns to the camera's way" },
+  { re = "detached camera: the body faces the camera's way after (?P<n>[\\d.]+) s", range = [0.15, 0.9], label = "a quarter turn at a fifth each 60th of a second (about 0.4 s)" },
+  "third-person camera: behind the player again",
+  { re = 'player Third rig: Move\(Sneak, \w+, \w+, Backward, None, false, false\) plays', label = "the backward sneak is first wanted now: with 360 every way played the forward one" },
+]]
+expect = [
+  { re = 'detached camera summary: travel turns \d+ frames \(sneaking (?P<n>\d+),', range = [120, 1e9], label = "crouched, the body turned to the way it went (Full)" },
+  { re = "detached camera summary: .*most off the camera's way while moving \\d+ degrees \\(sneaking (?P<n>\\d+),", range = [170, 181], label = "sneaking back towards the camera the body faced it" },
+]
+forbid = [
+  { re = 'NVF_PLAY_TEST_SETTINGS: ("|no switch|\S+ is a (list|slider):)', label = "every settings step is understood" },
+  { re = 'NVF_PLAY_TEST_SETTINGS: \S+ is greyed now', label = "the detached camera is on before its list is set" },
+  { re = 'panicked', label = "nothing panics" },
+]

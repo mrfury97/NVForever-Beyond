@@ -43,7 +43,10 @@ on screen).
   GetKnockedState is meant [documented: GECK wiki GetUnconscious]. **GetDead** does not
   read 1 for an essential actor knocked out [documented: GECK wiki GetDead notes].
 - **IsFacingUp** (bipeds) and **IsLeftUp** (quadrupeds) are the idle manager's checks of
-  a knocked-down actor's side [documented: GECK wiki].
+  a knocked-down actor's side [documented: GECK wiki]. They are different sides: IsLeftUp
+  "returns 1 if the quadruped is knocked down with its left side facing up", and
+  "Bipeds should use IsFacingUp instead" [documented: GECK wiki IsLeftUp, as cited in
+  issue #7380].
 - **KOed** combat topic: "said when an actor loses all their fatigue points and becomes
   unconscious" [documented: GECK wiki Combat Tab].
 - **Combat style**: "Unconscious Bonus to Attack / to Power Attack" are added when the
@@ -156,6 +159,20 @@ on screen).
 3. **Fatigue at zero**: whenever an actor's Fatigue is lowered (DamageAV, a fatigue
    effect) and its current Fatigue is 0 or less, it is knocked out (cause fatigue) and
    says its KOed line [documented: §1 Stats Tab and KOed].
+3a. **No Knockdowns and Immobile spare a fatigue or paralysis knockout** (#7393): an
+   actor whose own record has No Knockdowns (ACBS bit 26, never a template's) and a
+   creature flagged Immobile (bit 23) are not knocked out when their Fatigue drops to 0
+   or less, and a Paralysis effect does not lay them down (magic-archetypes.md §2); the
+   same refusal as a knockdown's (§5.2 rule 2; `Game::knockout_flags_allow`). In an
+   unmodified FNV 1.4.0.525 (with xNVSE 6.4.9 and JIP LN 57.30 to read the values), four
+   spawned actors had `DamageAV Fatigue 500` (Fatigue −30), then `RestoreAV Fatigue 500`
+   and `SetAV Paralysis 1`: `GSSettlerAAM` (no flag) read GetKnockedState 1 from the
+   frame after the damage through the paralysis; `CrTurret01` (0x0007B235, Immobile),
+   `VHDNCRTurret01` (0x0013920F, both) and `NVCRTumbleweed` (0x0016938D, No Knockdowns)
+   read 0 through both phases [observed: #7393's 2026-12-11 capture]. An essential
+   brought to zero health is knocked out whatever these flags (rule 1 unchanged)
+   [hypothesis: an essential flagged No Knockdowns was not captured]; the player's
+   paralysis is unchanged (§5.4).
 4. **Fatigue returns** by `FATIGUE_RETURN` = 10 points a second of game time for every
    actor whose Fatigue is damaged [design: no setting in the data, §1].
 5. **Getting up** [owner rules 2026-10-17]:
@@ -192,9 +209,9 @@ on screen).
    [observed: 2026-11-25, Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730) + JohnnyGuitarNVSE 528 + ShowOffNVSE 184, 10 official base masters, GSDocMitchellHouse (0x00103DF9), isolated clean-room staging (read-only PrintToConsole; zero writes to game install or Saves), committed catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`, `w6d8_10_set_unconscious_knocked_lifestate_resurrect`:
    `PROBE|w6d8_10_set_unconscious_knocked_lifestate_resurrect|u0=0 k0=0 l0=0 u1=1 k1=0 l1=3 d1=0 u2=1 k2=0 l2=3 d2=0 u3=0 k3=0 l3=0 u4=0`;
    no DLL, PDB, or third-party source consulted]; GetUnconscious
-   reads only SetUnconscious; GetDead is 0 for a knocked-out essential; IsFacingUp and
-   IsLeftUp read the side the engine saw the body come to rest on (§4), 1 before that
-   [hypothesis]. ResurrectActor ends a knockout as well. GetOwnerLastTarget is the actor
+   reads only SetUnconscious; GetDead is 0 for a knocked-out essential; IsFacingUp reads
+   whether the engine saw the body's front come to rest facing up, IsLeftUp whether its
+   left side did (§4; apart since #7380), each 1 before that [hypothesis]. ResurrectActor ends a knockout as well. GetOwnerLastTarget is the actor
    the calling item's holder (or the calling actor) last hit [hypothesis: the hit target
    is the "target" the summary means].
 9. **Weapon OnHit**: when an actor hits another with a weapon whose script has an OnHit
@@ -223,8 +240,27 @@ on screen).
   npc-behaviour-compare.md §16.5].
 - An actor unconscious by SetUnconscious detects no one (`Game::detect`;
   perk-activation.md §2) [hypothesis].
+- A knocked-out NPC (any cause, a knockdown or paralysis too) detects no one either,
+  from the tick it goes down until it is up (#7361) [design]. The engine stops measuring
+  a body on the ground (it is ragdolled as a corpse), so without this its last readings
+  stood for up to 1 s: the sneak word kept [DETECTED], GetDetected read 1 and sneak
+  criticals were refused. `Game::knock` hides what it detected in place
+  (`Game::forget_detected_by`, as SetUnconscious does) rather than removing the pairs
+  (`Detections::forget_detector`, as a death does): a knockout ends, the pair keeps its
+  sight for GetLineOfSight, GetDetectionLevel reads 1 (unseen) not 0 (lost), and the
+  queries (GetDetected, GetDetectedActors, GetDetectingActors, the sneak detectors) need
+  no knockout check of their own, since they read the Detected band. `Game::detect`
+  holds a knocked-out detector's measurements at Hidden, so one taken while it lies or
+  gets up changes nothing; once the knockout is over its next measurement decides.
+  Other actors' detections of the body are kept. The player, only ever knocked down or
+  paralysed, keeps its own detections [design].
 - Crime witnesses, aggression (`aggro.rs`) and the AI's movement (`fnv-ai` carry.rs)
-  treat a knocked-out actor as they treat SetUnconscious's.
+  treat a knocked-out actor as they treat SetUnconscious's, but for furniture: a
+  knocked-out (or dead) actor is off its chair or bed and the AI lets go of it
+  (`RefExtra::fallen`, furniture.md), while one SetUnconscious alone holds stays on it,
+  as the scheduled sleepers of §5.1 lie in bed [hypothesis, from those scripts]. Neither
+  plays its package's or idle marker's idle collection, and a knocked-out actor's idles
+  stop but for one a script asked for (`idles.rs`, #7043).
 - Dialogue: `Game::start_dialogue` refuses a knocked-out or SetUnconscious actor; the
   player's activation shows "<Name> is unconscious." in the corner (the GMST's text after
   the name) [hypothesis: what the setting's name says it is for].
@@ -243,7 +279,12 @@ on screen).
 - **Lying**: it stays a ragdoll while unconscious; the ragdoll rests; the engine reads the side the body lies on from the
   ragdoll's pose — face up when the body's front (left upper arm → right upper arm
   crossed with pelvis → head, signs as in the bind pose) points up — and tells the game
-  (IsFacingUp) [design].
+  (IsFacingUp) [design]. It also reads whether the left side is up: the sum of left −
+  right over the skeleton's bones paired by " L " / " R " in their names points up,
+  which creature skeletons have as well (`knockouts::left_up`), and tells the game
+  (IsLeftUp) [design]. Which get-up clip a quadruped plays still follows the front
+  (§1's hypothesis that its "right" clip is the face-up one); which clip goes with the
+  left side up is not known (#7380).
 - **Getting up**: the ragdoll leaves the physics world and the get-up clip of that side
   plays once from its first frame (`mt_knockdownfaceup.kf` or `…facedown.kf` from the
   skeleton's `idleanims` folder, the creature names of §1 for creatures). The actor is
@@ -297,7 +338,8 @@ Code: `crates/fnv-game/src/unconscious.rs` (`Game::push_actor_away`, `Game::knoc
    §5.5; an explosion's is assumed the same]. No KOed or Wake line, no corner message, no fatigue or health
    restored [design: a knockdown is no unconsciousness].
 2. Refused (nothing happens) for dead actors, actors whose own record has No Knockdowns,
-   and Immobile creatures [documented: §5.1], and for the player on furniture or in a
+   and Immobile creatures [documented: §5.1] (a fatigue or paralysis knockout too, §2
+   rule 3a), and for the player on furniture or in a
    conversation [design]; the player is knocked down otherwise (§5.4).
 3. **Order**: an essential knockout replaces a fatigue one, and either replaces a
    knockdown (its time starts again); a knockdown never replaces a knockout. Knocked again

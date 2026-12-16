@@ -1,0 +1,17 @@
+[[scenario]]
+name = "lod-missing-diffuse"
+source = "#3096: with every level-8 terrain chunk's diffuse reading as missing (test aid NVF_PLAY_TEST_BROKEN_FILES), those chunks are still drawn, with the neutral fallback colour instead of white, each logged once with the texture's path and error, and they cover their areas like any other (engine/nvforever/src/lod.rs fallback_material, world.md §7)"
+note = "UNRUN when written (2026-11-21). The texture names come from an asset listing of the archives (world.md §7): textures\\landscape\\lod\\<world>\\diffuse\\<world>.n.level<L>.x<X>.y<Y>.dds"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/lod.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_BROKEN_FILES = "missing:diffuse/wastelandnv.n.level8.", NVF_PLAY_TEST_LOOK = "4:30:2", NVF_PLAY_TEST_SHOTS = "14:lod_missing_level8.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67758,2867,8900", "--hour", "23"]
+run_seconds = 18
+expect = [
+  { re = 'distant LOD: terrain chunk level 8 x-?\d+ y-?\d+ drawn with the fallback colour \(shape \d+ bound to base colour sRGB 0\.45 0\.42 0\.38, no base texture\): .*diffuse.*level8.*: not in any archive', label = "a level-8 chunk without its diffuse is spawned bound to the fallback copy (its colour read back from the bound material, no base texture), the path the model named and the error given" },
+  { re = 'distant LOD terrain surfaces: (\d+) chunks drawn with the fallback colour', range = [1, 100000], label = "level-8 chunks take the fallback colour" },
+  { re = 'distant LOD at the end: LOD chunks \d+ \(levels 4/8/16/32: \d+/(\d+)/', range = [1, 100000], label = "the level-8 chunks are drawn at the end (no holes)" },
+  { re = 'distant LOD terrain surfaces: .*, (\d+) shapes drawn without a diffuse texture', range = [0, 0], label = "none drawn while its diffuse is still loading" },
+]
+forbid = ["drawn without its diffuse texture"]
+manual = "lod_missing_level8: the level-8 band of distant terrain flat brownish grey (the fallback colour, shaded by its normal map), no white hills, no holes"

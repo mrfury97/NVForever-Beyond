@@ -406,6 +406,19 @@ impl RefusalWords {
             (Refusal::NotSeated, _) => &self.not_seated,
         }
     }
+
+    /// The game setting whose text [`RefusalWords::line`] is (or stands in for); none for
+    /// the lines that are NVForever's only. For the log (`script_events::Note::source`).
+    pub fn setting(why: Refusal, sleep: bool) -> Option<&'static str> {
+        match (why, sleep) {
+            (Refusal::Forbidden, _) => Some("sNoWaitInCell"),
+            (Refusal::UnderWater, _) => Some("sNoWaitUnderWater"),
+            (Refusal::HostilesNear, false) => Some("sNoWaitHostilActorsNear"),
+            (Refusal::HostilesNear, true) => Some("sNoSleepHostileActorsNear"),
+            (Refusal::OwnedBed, _) => Some("sNoSleepInOwnedBed"),
+            (Refusal::Falling | Refusal::Radiation | Refusal::Trespassing | Refusal::NotSeated, _) => None,
+        }
+    }
 }
 
 #[cfg(test)]

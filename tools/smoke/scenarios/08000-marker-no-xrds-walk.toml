@@ -1,0 +1,14 @@
+[[scenario]]
+name = "marker-no-xrds-walk"
+source = "issue #2338: a map marker without XRDS (Coyote Den 0x00154A69) is found by walking up to it, within iMapMarkerRevealDistance (1000 by default; docs/spec-notes/pipboy.md section 5.3)"
+note = "The start is 1750 units south-west of the marker on flat ground (heights 7944-7984 along the line, fnvtool world land), facing it (heading 45). The start-up message boxes (the DLC packs' items added) are closed after 0.05 s each, and the keys go down at 14 s, after them: on the first run (SCRIPT_MENUS 1, keys at 8 s) the boxes opened one after another and the player hardly moved. Running at about 344 units/s for 5 s (about 1720 units) the player crosses 1000 units from the marker about 2 s after the keys go down and stops near it. Nothing is found before the keys go down (the order)."
+areas = ["map", "hud"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/read.rs", "engine/nvf-play/src/compass.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_MOVE = "14:1:0,19:0:0" }
+args = ["--play", "--world", "WastelandNV", "--pos=-30141,-78629,8000", "--heading", "45", "--hour", "12", "--no-voice"]
+run_seconds = 26
+expect = [
+  { re = 'test aid: movement keys forward 1 right 0', label = "the player runs towards Coyote Den" },
+  { re = 'compass: discovered Coyote Den \(.*\+10 XP', count = 1, label = "Coyote Den (no XRDS) is found on the way, 10 XP" },
+]
+order = [["test aid: movement keys forward 1 right 0", "compass: discovered Coyote Den"]]

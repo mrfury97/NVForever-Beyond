@@ -4,11 +4,12 @@ use bevy_camera::{MainPassResolutionOverride, Viewport};
 use bevy_core_pipeline::core_3d::Transparent3d;
 use bevy_ecs::prelude::*;
 use bevy_image::ToExtents;
+use bevy_math::{UVec2, Vec4Swizzles};
 use bevy_render::{
     camera::ExtractedCamera,
     diagnostic::RecordDiagnostics,
     render_phase::ViewSortedRenderPhases,
-    render_resource::{RenderPassDescriptor, StoreOp},
+    render_resource::{Extent3d, Origin3d, RenderPassDescriptor, StoreOp},
     renderer::{RenderContext, ViewQuery},
     view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
 };
@@ -134,6 +135,26 @@ pub fn main_transmissive_pass_3d(
                         occlusion_query_set: None,
                         multiview_mask: None,
                     }));
+                } else if let Some(resolution_override) = resolution_override {
+                    // NVForever transmission copy region (#6506): the main passes drew
+                    // only the main-pass viewport, and the game's readers sample only
+                    // that part (`transmission_uv`), so only it is copied, at the same
+                    // place in both textures (they are the same size).
+                    let (origin, size) = transmission_copy_region(
+                        physical_target_size,
+                        extracted_view.viewport.xy(),
+                        **resolution_override,
+                    );
+                    let origin = Origin3d { x: origin.x, y: origin.y, z: 0 };
+                    let mut source = target.main_texture().as_image_copy();
+                    source.origin = origin;
+                    let mut destination = transmission.texture.as_image_copy();
+                    destination.origin = origin;
+                    ctx.command_encoder().copy_texture_to_texture(
+                        source,
+                        destination,
+                        Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
+                    );
                 } else {
                     // Copy the main texture to the transmission texture
                     ctx.command_encoder().copy_texture_to_texture(
@@ -182,6 +203,23 @@ pub fn main_transmissive_pass_3d(
     }
 }
 
+/// NVForever transmission copy region (#6506, engine/vendor/README.md): the part of the
+/// main texture the transmission copy takes under a [`MainPassResolutionOverride`], as
+/// `(origin, size)` in texels. The main passes draw the main-pass viewport: the camera
+/// viewport's origin (`viewport_origin`) with the override's size (`override_size`), as
+/// `ExtractedView::main_pass_viewport`. The region is that rectangle cut to the target
+/// (`target_size`, which is also the transmission texture's size), so a copy never reads
+/// or writes past either texture; an origin outside the target gives an empty copy.
+fn transmission_copy_region(
+    target_size: UVec2,
+    viewport_origin: UVec2,
+    override_size: UVec2,
+) -> (UVec2, UVec2) {
+    let origin = viewport_origin.min(target_size);
+    let size = override_size.min(target_size - origin);
+    (origin, size)
+}
+
 /// Splits a [`Range`] into at most `max_num_splits` sub-ranges without overlaps
 ///
 /// Properly takes into account remainders of inexact divisions (by adding extra
@@ -207,4 +245,67 @@ fn split_range(range: Range<usize>, max_num_splits: usize) -> impl Iterator<Item
         start = end;
         result
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transmission_copy_region;
+    use bevy_math::UVec2;
+
+    #[test]
+    fn override_inside_the_target_is_copied_from_the_corner() {
+        let (origin, size) =
+            transmission_copy_region(UVec2::new(1920, 1080), UVec2::ZERO, UVec2::new(960, 540));
+        assert_eq!(origin, UVec2::ZERO);
+        assert_eq!(size, UVec2::new(960, 540));
+    }
+
+    #[test]
+    fn override_the_size_of_the_target_copies_all_of_it() {
+        let target = UVec2::new(1920, 1080);
+        assert_eq!(transmission_copy_region(target, UVec2::ZERO, target), (UVec2::ZERO, target));
+    }
+
+    #[test]
+    fn override_larger_than_the_target_is_cut_to_it() {
+        let (origin, size) =
+            transmission_copy_region(UVec2::new(1280, 720), UVec2::ZERO, UVec2::new(1920, 1080));
+        assert_eq!(origin, UVec2::ZERO);
+        assert_eq!(size, UVec2::new(1280, 720));
+    }
+
+    #[test]
+    fn viewport_offset_keeps_its_origin() {
+        // The right half of a split screen, drawn at half its size.
+        let (origin, size) = transmission_copy_region(
+            UVec2::new(1920, 1080),
+            UVec2::new(960, 0),
+            UVec2::new(480, 540),
+        );
+        assert_eq!(origin, UVec2::new(960, 0));
+        assert_eq!(size, UVec2::new(480, 540));
+    }
+
+    #[test]
+    fn viewport_offset_is_cut_at_the_far_edges() {
+        let (origin, size) = transmission_copy_region(
+            UVec2::new(1920, 1080),
+            UVec2::new(1600, 900),
+            UVec2::new(960, 540),
+        );
+        assert_eq!(origin, UVec2::new(1600, 900));
+        assert_eq!(size, UVec2::new(320, 180));
+        assert!((origin + size).cmple(UVec2::new(1920, 1080)).all());
+    }
+
+    #[test]
+    fn origin_outside_the_target_copies_nothing() {
+        let (origin, size) = transmission_copy_region(
+            UVec2::new(1920, 1080),
+            UVec2::new(2000, 1200),
+            UVec2::new(960, 540),
+        );
+        assert_eq!(origin, UVec2::new(1920, 1080));
+        assert_eq!(size, UVec2::ZERO);
+    }
 }

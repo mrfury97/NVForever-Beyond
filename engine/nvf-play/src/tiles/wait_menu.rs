@@ -40,12 +40,18 @@ const WAIT_BUTTON: &str = "SleepWaitMenu/NOGLOW_BRANCH/SWM_MainRect/SWM_WaitButt
 const SLIDER: &str = "SleepWaitMenu/NOGLOW_BRANCH/SWM_MainRect/SWM_Scrollbar";
 
 /// [design] Every fixed path the model writes or input reads is part of a successful build;
-/// a file a mod restructured keeps the hand-built menu.
+/// a file a mod restructured keeps the hand-built menu. The slider's marker is one of them:
+/// the pointer's hours are read from its place and step ([`slider_left`], [`hours_at`]), so
+/// a slider without it would be drawn from tiles and own the pointer while a click or a drag
+/// on it chose no hours (#7552).
 pub fn built(ui: &Ui) -> Tiled {
     for path in [SLEEP_WAIT_MENU, MAIN, BACKGROUND, TITLE, HOURS, TIME, WAIT_BUTTON, SLIDER] {
         if ui.find_tile(path).is_none() {
             return Tiled::No(format!("{path} missing"));
         }
+    }
+    if marker(ui).is_none() {
+        return Tiled::No(format!("{SLIDER}/{MARKER_NAME} missing"));
     }
     Tiled::Yes
 }
@@ -171,8 +177,11 @@ pub fn slider_left(ui: &Ui) -> Option<f64> {
 
 fn marker(ui: &Ui) -> Option<TileId> {
     let bar = ui.find_tile(SLIDER)?;
-    ui.tile(bar).children.iter().copied().find(|&c| ui.is_live(c) && ui.tile(c).name.eq_ignore_ascii_case("scrollbar_horiz_marker"))
+    ui.tile(bar).children.iter().copied().find(|&c| ui.is_live(c) && ui.tile(c).name.eq_ignore_ascii_case(MARKER_NAME))
 }
+
+/// The slider's marker, a child of the slider [documented: scrollbar_horiz.xml].
+const MARKER_NAME: &str = "scrollbar_horiz_marker";
 
 /// The hours under the pointer `x` (interface units) on the slider whose left edge is
 /// `left` ([`slider_left`]): the value whose marker, `_step_width` apart and `width` wide,
@@ -369,6 +378,56 @@ mod tests {
             assert_eq!(ui.get_float(&format!("{SLIDER}/_SetInCode")), None, "nothing written");
         }
         assert_eq!(built(&menu()), Tiled::Yes);
+    }
+
+    /// A pointer press on `tile` at `x`, then a drag to `to`, as `super::input` follows them
+    /// (`follow_wait` at the press, the left edge kept while it drags): the commands made.
+    fn press_and_drag(ui: &Ui, tile: TileId, x: f64, to: f64) -> (Option<Command>, Option<u32>) {
+        let what = wait_tile(ui, tile).expect("a slider piece");
+        let left = slider_left(ui);
+        let click = slider_command(what, left.and_then(|l| hours_at(ui, l, x)));
+        let drag = left.and_then(|l| hours_at(ui, l, to));
+        (click, drag)
+    }
+
+    #[test]
+    fn the_whole_slider_takes_a_click_and_a_drag() {
+        // [design] #7552's control: the unchanged fixture is tiled, and a press on the
+        // marker or on the slider where no piece is chooses the hours under the pointer;
+        // a drag goes on choosing them from the edge found at the press.
+        let mut ui = menu();
+        write(&mut ui, &view(1));
+        ui.update();
+        assert_eq!(built(&ui), Tiled::Yes);
+        let at = |v: f64| LEFT + MARKER / 2.0 + v * STEP;
+        let marker = ui.find_tile(&format!("{SLIDER}/{MARKER_NAME}")).unwrap();
+        let slider = ui.find_tile(SLIDER).unwrap();
+        assert_eq!(press_and_drag(&ui, marker, at(0.0), at(9.0)), (Some(Command::Hours(1)), Some(10)));
+        assert_eq!(press_and_drag(&ui, slider, at(4.0), at(20.0)), (Some(Command::Hours(5)), Some(21)));
+    }
+
+    #[test]
+    fn a_slider_without_its_marker_keeps_the_hand_built_menu() {
+        // [design] #7552: the marker gives the slider's left edge and its step, so without
+        // it a press on the slider chooses no hours. Such a file is not tiled: the hand-built
+        // menu draws and takes the pointer, and the model writes nothing into the tree.
+        let missing = Tiled::No(format!("{SLIDER}/{MARKER_NAME} missing"));
+        let renamed = menu_changed(|xml| xml.replace("name=\"scrollbar_horiz_marker\"", "name=\"Modded\""));
+        // Moved out of the slider: a marker elsewhere does not give the slider's edge.
+        let moved = menu_changed(|xml| {
+            let start = xml.find("<image name=\"scrollbar_horiz_marker\">").unwrap();
+            let end = start + xml[start..].find("</image>").unwrap() + "</image>".len();
+            let piece = xml[start..end].to_string();
+            xml.replacen(&piece, "", 1).replace("<text name=\"SWM_HowManyText\"/>", &format!("<text name=\"SWM_HowManyText\"/>{piece}"))
+        });
+        assert!(moved.find_tile(&format!("{MAIN}/{MARKER_NAME}")).is_some(), "the fixture moved it");
+        for mut ui in [renamed, moved] {
+            assert_eq!(built(&ui), missing);
+            assert!(ui.find_tile(SLIDER).is_some(), "the slider itself is still there");
+            assert_eq!(slider_left(&ui), None, "what a press would have met");
+            write(&mut ui, &view(3));
+            assert_eq!(ui.get_float(&format!("{SLIDER}/_SetInCode")), None, "nothing written");
+        }
     }
 
     #[test]

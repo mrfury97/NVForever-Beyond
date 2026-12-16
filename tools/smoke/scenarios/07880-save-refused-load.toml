@@ -1,0 +1,18 @@
+[[scenario]]
+name = "save-refused-load"
+source = "#1590, owner 2026-11-01 (#1357): a save whose game snapshot is refused opens the main menu with the message saying why, before the world starts at its place; no new game goes on there"
+areas = ["save"]
+paths = ["engine/nvf-play/src/save.rs", "engine/nvf-play/src/script.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/handoff.rs", "crates/fnv-game/src/game.rs", "crates/fnv-sim/src/world.rs"]
+env = { NVFOREVER_HOME = "save-refused-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--load", "smoke-refused", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 12
+expect = [
+  { re = 'load: --load smoke-refused: .*unsupported snapshot format "fnv\.game\.state/2"; opening the main menu', count = 1, label = "the save is refused and the main menu opens instead" },
+  { re = 'main menu: open \(', label = "the main menu is open" },
+  { re = 'load: message box not shown \(unattended run\): the save could not be loaded: --load smoke-refused: .*unsupported snapshot format', count = 1, label = "the player is told why" },
+  { re = 'smoke-refused\.nvfsave .*starting at', count = 0, label = "the world does not start at the save's place" },
+  { re = 'load: restored ', count = 0, label = "nothing is restored" },
+  { re = 'load: engine state of ', count = 0, label = "the save's engine part is not put back" },
+  { re = 'console: Loaded ', count = 0, label = "nothing says it loaded" },
+]

@@ -10,17 +10,38 @@
 //! FalloutNV.esm places 59,925 obstacle references, mostly rocks and cliffs whose bounds
 //! are far larger than their shape, and 149 that can come and go: sandbags, guard rails,
 //! force fields, box cars, observed 2026-10-24], and cuts for one only while it is
-//! enabled and was placed Initially Disabled: one placed enabled stood there when the
-//! navmesh was made, so the navmesh already goes round it (or through it, where its
-//! bounds are larger than its shape) [hypothesis; observed 2026-10-28: the sandbag
-//! 0x00168F64 at Hoover Dam, placed enabled under the enable parent
-//! VMQ03aGrahamRadioREF, has navmesh triangles under its bounds that join Colonel
-//! Moore's patrol points 0x001377C5 and 0x001377C6 on her way to Kimball's podium; cut,
-//! they split the deck and she never reached it]. The cut takes the
-//! triangles under the reference's bounds (OBND, placed and scaled), seen from above,
-//! whose heights meet the bounds from 64 units under the base to [`TOP_CLEAR`] under the
-//! top [engine choice: a triangle near the top is on the object, not under it]
-//! (docs/spec-notes/navmesh.md §7).
+//! enabled and the navmesh was made without it:
+//!
+//! - one placed Initially Disabled was not there;
+//! - one placed enabled (under an enable parent: it comes and goes with the parent,
+//!   whatever state the parent starts in) stood there when the navmesh was made, so the
+//!   navmesh already goes round it (or through it, where its bounds are larger than its
+//!   shape) [hypothesis; observed 2026-10-28: the sandbag 0x00168F64 at Hoover Dam,
+//!   placed enabled under the enable parent VMQ03aGrahamRadioREF, has navmesh triangles
+//!   under its bounds that join Colonel Moore's patrol points 0x001377C5 and 0x001377C6
+//!   on her way to Kimball's podium; cut, they split the deck and she never reached it],
+//! - unless the navmesh runs unbroken under the middle of its footprint and is fine
+//!   enough there that it would have had a hole for it: then it was made for the time
+//!   the object is gone. "The middle": at least [`COVERED`] of a grid of points over the
+//!   middle of its placed bounds seen from above (a box a quarter as wide and as deep,
+//!   [`MIDDLE`]) lie on the triangles it would cut; "fine enough": those triangles
+//!   together are at most [`MAX_SPREAD`] times its footprint's area [engine choice,
+//!   issue #5341; observed 2026-12-11 over FalloutNV.esm and its add-ons with
+//!   `fnvtool nav obstacles`: Lonesome Road's car wrecks `CarStack04` 0x04008914 and
+//!   `Car01HulkBodyStatic` 0x04003EFE, placed enabled under the warhead
+//!   `NVDLC04Road01ExitBarrierWarhead01REF` whose script disables it when it is blown
+//!   up, have the Divide's road navmesh under their middles, spread 2.4 and 1.1. Of
+//!   the 33 Hoover Dam obstacles placed and starting enabled none has more than 0.44 of
+//!   its middle on the navmesh but `SandbagStraight` 0x0013BC20 (spread 7.3); the
+//!   toxic barrels of the REPCONN basement with their middles on it lie in triangles
+//!   15.7 and 16.3 times their footprint, one more and Dead Money's force-field volumes
+//!   stand upright in the bounds' frame, so their footprints are lines and their spread
+//!   has no bound (docs/spec-notes/navmesh.md §4c)].
+//!
+//! The cut takes the triangles under the reference's bounds (OBND, placed and scaled),
+//! seen from above, whose heights meet the bounds from 64 units under the base to
+//! [`TOP_CLEAR`] under the top [engine choice: a triangle near the top is on the object,
+//! not under it] (docs/spec-notes/navmesh.md §7).
 //!
 //! An obstacle whose placed bounds are wider than an exterior cell ([`MAX_SIDE`]) cuts
 //! nothing [engine choice; observed 2026-11-17: of the 197 come-and-go obstacles of
@@ -49,6 +70,22 @@ pub const TOP_CLEAR: f32 = 32.0;
 /// nothing (module notes) [engine choice].
 pub const MAX_SIDE: f32 = 4096.0;
 
+/// The share of [`Obstacle::cover`]'s points on the navmesh from which an obstacle present
+/// at the game's start may be taken as absent when the navmesh was made, so it cuts while
+/// enabled (module notes, with [`MAX_SPREAD`]) [engine choice, issue #5341].
+pub const COVERED: f32 = 0.9;
+
+/// The most [`ObstacleCut::spread`] of an obstacle present at the game's start that cuts
+/// (module notes) [engine choice, issue #5341].
+pub const MAX_SPREAD: f32 = 4.0;
+
+/// [`Obstacle::cover`] looks at the middle of the footprint: a box this share of its
+/// width and depth, with the same centre [engine choice].
+pub const MIDDLE: f32 = 0.25;
+
+/// [`Obstacle::cover`] samples a grid of this many points along each side [engine choice].
+const COVER_GRID: usize = 4;
+
 /// How far under the bounds' base a triangle is still cut [engine choice, as a door's
 /// triangles, `crate::doors`].
 const BELOW: f32 = 64.0;
@@ -64,7 +101,8 @@ pub struct Obstacle {
     pub scale: f32,
     /// The base's OBND corners in the model's frame.
     pub bounds: Bounds,
-    /// Not Initially Disabled.
+    /// Not Initially Disabled (its own flag; under an enable parent its state follows the
+    /// parent's, [`NavGraph::learn_obstacles`]).
     pub initially_enabled: bool,
 }
 
@@ -89,6 +127,39 @@ impl Obstacle {
         let s = self.shape();
         box_overlaps(s.footprint(), s.z_range(), t, BELOW, TOP_CLEAR)
     }
+
+    /// The share of a [`COVER_GRID`]-square grid of points over the middle of its
+    /// footprint ([`MIDDLE`]; seen from above, each point in the middle of its square)
+    /// that lie on one of the triangles `tris` (corners): 1 when the navmesh runs
+    /// unbroken under it, less where it has a hole for the object (module notes).
+    pub fn cover(&self, tris: &[[[f32; 3]; 3]]) -> f32 {
+        let f = self.shape().footprint();
+        let (u, v) = ([f[1][0] - f[0][0], f[1][1] - f[0][1]], [f[3][0] - f[0][0], f[3][1] - f[0][1]]);
+        let mut on = 0;
+        for i in 0..COVER_GRID {
+            for j in 0..COVER_GRID {
+                let at = |k: usize| 0.5 + MIDDLE * ((k as f32 + 0.5) / COVER_GRID as f32 - 0.5);
+                let (a, b) = (at(i), at(j));
+                let p = [f[0][0] + a * u[0] + b * v[0], f[0][1] + a * u[1] + b * v[1]];
+                on += tris.iter().any(|t| in_triangle(p, t)) as usize;
+            }
+        }
+        on as f32 / (COVER_GRID * COVER_GRID) as f32
+    }
+
+    /// The area of its footprint seen from above (placed and scaled).
+    pub fn footprint_area(&self) -> f32 {
+        let f = self.shape().footprint();
+        ((f[1][0] - f[0][0]) * (f[3][1] - f[0][1]) - (f[1][1] - f[0][1]) * (f[3][0] - f[0][0])).abs()
+    }
+}
+
+/// Whether point `p` lies on triangle `t` seen from above (edges included).
+fn in_triangle(p: [f32; 2], t: &[[f32; 3]; 3]) -> bool {
+    let side = |a: [f32; 3], b: [f32; 3]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+    let eps = 1e-3;
+    s.iter().all(|&x| x >= -eps) || s.iter().all(|&x| x <= eps)
 }
 
 /// An obstacle the graph knows: the triangles it cuts and whether it is enabled now.
@@ -96,15 +167,29 @@ impl Obstacle {
 pub struct ObstacleCut {
     pub tris: Vec<u32>,
     pub enabled: bool,
-    /// Placed enabled (not Initially Disabled): the navmesh was made with it standing,
-    /// so it never cuts (module notes).
+    /// Not Initially Disabled ([`Obstacle::initially_enabled`]): the navmesh was made
+    /// with it standing, so it never cuts, unless the navmesh runs under its
+    /// footprint's middle in triangles not much larger than it ([`ObstacleCut::cover`],
+    /// [`ObstacleCut::spread`]; module notes).
     pub placed_enabled: bool,
+    /// [`Obstacle::cover`] of its triangles.
+    pub cover: f32,
+    /// The area of its triangles seen from above over its footprint's
+    /// ([`Obstacle::footprint_area`]).
+    pub spread: f32,
 }
 
 impl ObstacleCut {
+    /// Whether the navmesh was made without it, so it cuts while enabled: Initially
+    /// Disabled, or not with the navmesh under its footprint's middle
+    /// ([`COVERED`]) in triangles not much larger than it ([`MAX_SPREAD`]).
+    pub fn ever_cuts(&self) -> bool {
+        !self.placed_enabled || (self.cover >= COVERED && self.spread <= MAX_SPREAD)
+    }
+
     /// Whether it cuts its triangles now: enabled, and absent when the navmesh was made.
     pub fn cuts_now(&self) -> bool {
-        self.enabled && !self.placed_enabled
+        self.enabled && self.ever_cuts()
     }
 }
 
@@ -201,16 +286,21 @@ impl NavGraph {
             let tris: Vec<u32> = self.triangles_near(o.space, o.position[0], o.position[1], reach).into_iter().filter(|&t| o.cuts(self.corners(t))).collect();
             if !tris.is_empty() {
                 let on = enabled(&o);
-                self.obstacles.insert(o.reference, ObstacleCut { tris, enabled: on, placed_enabled: o.initially_enabled });
+                let live: Vec<[[f32; 3]; 3]> = tris.iter().filter(|&&t| !self.tris[t as usize].has(crate::record::tri_flags::DELETED)).map(|&t| self.corners(t)).collect();
+                let cover = o.cover(&live);
+                let spread = live.iter().map(|t| 0.5 * ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs()).sum::<f32>() / o.footprint_area().max(1.0);
+                self.obstacles.insert(o.reference, ObstacleCut { tris, enabled: on, placed_enabled: o.initially_enabled, cover, spread });
             }
         }
         self.recut();
     }
 
-    /// [`NavGraph::set_obstacles`] with the load order's obstacles, each as placed
-    /// (enabled unless Initially Disabled).
+    /// [`NavGraph::set_obstacles`] with the load order's obstacles, each enabled as at the
+    /// game's start: its own flag, or under an enable parent the chain's root as placed,
+    /// turned over by each "opposite" link (`crate::graph::authored_enabled`, the rule of
+    /// `fnv_sim::World::is_enabled`; the engine's poll keeps it in line after).
     pub fn learn_obstacles(&mut self, lo: &LoadOrder, schema: &Schema, ix: &WorldIndex) {
-        self.set_obstacles(obstacles(lo, schema, ix), |o| o.initially_enabled);
+        self.set_obstacles(obstacles(lo, schema, ix), |o| crate::graph::authored_enabled(lo, schema, o.reference));
     }
 
     /// Bring the obstacles' enabled states in line with `states` (reference, enabled);
@@ -224,7 +314,7 @@ impl NavGraph {
                 if o.enabled != on {
                     o.enabled = on;
                     changed.push(r);
-                    may_recut |= !o.placed_enabled;
+                    may_recut |= o.ever_cuts();
                 }
             }
         }

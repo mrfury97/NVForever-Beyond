@@ -1,0 +1,24 @@
+[[scenario]]
+name = "settings-heading-pointer"
+source = "#1953 points 2 and 6: a click on \"Next heading\" over the rows jumps to the next heading as Page Down does, and a click on the rail's Changed opens the Changed list, empty in a clean run"
+note = "point:<target> puts the pointer on the middle of what is drawn for it (as laid out the frame before), press and release the left button; both go through the pointer's real handling"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/ui_pointer.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:19", NVF_PLAY_TEST_SETTINGS = "11:tab:Gameplay", NVF_PLAY_TEST_PAUSE_MENU = "12:point:heading-down,12.2:press,12.4:release,13:inspect,14:point:changed,14.2:press,14.4:release,15:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 21
+order = [[
+  "pause menu: tab Gameplay; selected difficulty",
+  "pause menu: the pointer on heading-down",
+  { text = "pause menu: heading Gameplay > V.A.T.S.; selected vats-style", label = "a click on Next heading: the first row under V.A.T.S." },
+  "pause menu: inspect: Gameplay, keys on the rows, selected vats-style",
+  "pause menu: the pointer on changed",
+  { text = "pause menu: list Changed; selected none", label = "a click on Changed opens the list" },
+  { text = "pause menu: changed 0 row(s); keys", label = "nothing changed in a clean run" },
+  "pause menu: inspect: Changed, keys on the rows, selected none, lines 0-0 of 0",
+  { re = 'pause menu: inspect: words .*\| No changed settings\.$', label = "the empty list says so" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood, every target drawn" },
+  { re = 'nvf_play::settings: settings: [a-zA-Z][\w-]* \S', label = "the clicks change no setting" },
+]

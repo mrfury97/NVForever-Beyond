@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-tops"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md: the headless main-quest walkthrough crates/fnv-game/walkthrough/tops.actions.json, the Strip gate's credit check (2000 caps unlock the north gate) and Ring-a-Ding-Ding to stage 80 (Benny killed in the presidential suite, the Platinum Chip's OnAdd)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/tops.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/tops.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Strip gate unlocked.value", equals = 0.0, label = "milestone: Strip gate unlocked: value = 0.0" },
+  { json = "observations.?label=milestone: Strip gate passport.var.playerpassport", equals = 1.0, label = "milestone: Strip gate passport: var.playerpassport = 1.0" },
+  { json = "observations.?label=milestone: Strip gate passport.var.securitronsangry", equals = 1.0, label = "milestone: Strip gate passport: var.securitronsangry = 1.0" },
+  { json = "observations.?label=milestone: VMQTops on the Strip.done.5", equals = false, label = "milestone: VMQTops on the Strip: done.5 = false" },
+  { json = "observations.?label=milestone: VMQTops on the Strip.done.10", equals = true, label = "milestone: VMQTops on the Strip: done.10 = true" },
+  { json = "observations.?label=milestone: VMQTops 20 (invited to the suite).done.20", equals = true, label = "milestone: VMQTops 20 (invited to the suite): done.20 = true" },
+  { json = "observations.?label=milestone: VMQTops 20 (invited to the suite).stage", equals = 20, label = "milestone: VMQTops 20 (invited to the suite): stage = 20" },
+  { json = "observations.?label=milestone: VMQTops 43 (Benny dead).done.43", equals = true, label = "milestone: VMQTops 43 (Benny dead): done.43 = true" },
+  { json = "observations.?label=milestone: VMQTops 43 (Benny dead).stage", equals = 43, label = "milestone: VMQTops 43 (Benny dead): stage = 43" },
+  { json = "observations.?label=final: VMQTops 80.done.80", equals = true, label = "final: VMQTops 80: done.80 = true" },
+  { json = "observations.?label=final: VMQTops 80.stage", equals = 80, label = "final: VMQTops 80: stage = 80" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

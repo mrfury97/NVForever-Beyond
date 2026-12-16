@@ -1,0 +1,12 @@
+[[scenario]]
+name = "teammate-perk"
+source = "playtest list 7 item 44 (gap audit 2026-10-23; docs/spec-notes/perk-entry-points.md §6): a perk given to the player's teammates (player.AddPerk CalmHeart 1, Cass's quest reward) gives its ability to a teammate, and the ability ends when the actor leaves the team"
+areas = ["perks", "followers", "scripts"]
+paths = ["crates/fnv-game/src/perks.rs", "crates/fnv-game/src/abilities.rs", "crates/fnv-game/src/functions/player.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "10:DocMitchellREF.setplayerteammate 1;10.3:player.addperk CalmHeart 1;10.6:close;14:DocMitchellREF.setplayerteammate 0;14.3:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+order = [[
+  { re = "perks: .*Mitchell.*: Calm ?Heart's ability .+ on", label = "the teammate takes the teammate perk's ability" },
+  { re = "perks: .*Mitchell.*'s ability .+ off", label = "out of the team, the ability ends" },
+]]

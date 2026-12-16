@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-gun-runners-arsenal-vendortron"
+kind = "tool"
+source = "addon-gra-report.md: the headless walkthrough crates/fnv-game/walkthrough/gun-runners-arsenal-vendortron.actions.json, the set-up's safeguard branch: with Mick, Cliff Briscoe and Torres dead and the Van Graffs killed, their add-on containers go to the Gun Runners' Vendortron"
+areas = ["quests", "scripts"]
+paths = ["crates/fnv-game/walkthrough/gun-runners-arsenal-vendortron.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/challenges.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "GunRunnersArsenal.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/gun-runners-arsenal-vendortron.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: set-up done up to the messages (nDLCSetup 4).running", equals = true, label = "gun-runners-arsenal-vendortron milestone: set-up done up to the messages (nDLCSetup 4): running = true" },
+  { json = "observations.?label=milestone: set-up done up to the messages (nDLCSetup 4).var.ndlcsetup", equals = 4.0, label = "gun-runners-arsenal-vendortron milestone: set-up done up to the messages (nDLCSetup 4): var.ndlcsetup = 4.0" },
+  { json = "observations.?label=the Vendortron's place.cell", equals = "0x000DAC02", label = "gun-runners-arsenal-vendortron the Vendortron's place: cell = 0x000DAC02" },
+  { json = "observations.?label=Mick and Ralph's add-on container moved to the Vendortron.cell", equals = "0x000DAC02", label = "gun-runners-arsenal-vendortron Mick and Ralph's add-on container moved to the Vendortron: cell = 0x000DAC02" },
+  { json = "observations.?label=Cliff Briscoe's unique add-on container moved to the Vendortron.cell", equals = "0x000DAC02", label = "gun-runners-arsenal-vendortron Cliff Briscoe's unique add-on container moved to the Vendortron: cell = 0x000DAC02" },
+  { json = "observations.?label=the Brotherhood's add-on container moved to the Vendortron.cell", equals = "0x000DAC02", label = "gun-runners-arsenal-vendortron the Brotherhood's add-on container moved to the Vendortron: cell = 0x000DAC02" },
+  { json = "observations.?label=the Van Graffs' add-on container moved to the Vendortron.cell", equals = "0x000DAC02", label = "gun-runners-arsenal-vendortron the Van Graffs' add-on container moved to the Vendortron: cell = 0x000DAC02" },
+  { json = "observations.?label=final: set-up quest stopped after its messages, the lost vendors' stock at the Vendortron.found", equals = true, label = "gun-runners-arsenal-vendortron final: set-up quest stopped after its messages, the lost vendors' stock at the Vendortron: found = true" },
+  { json = "steps.*.error", count = 0, label = "gun-runners-arsenal-vendortron: no step fails" },
+  { json = "given_errors.*", count = 0, label = "gun-runners-arsenal-vendortron: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the findings are in the Gun Runners' Arsenal / Hardcore walkthrough report (addon-gra-report.md)"

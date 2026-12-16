@@ -1,0 +1,10 @@
+[[scenario]]
+name = "interior-clip"
+source = "ESM audit group 7 (docs/spec-notes/world.md §6 Interior clip distance): indoors the camera's far plane is the cell's fog clip distance; Doc Mitchell's house stores one"
+areas = ["sky", "world"]
+paths = ["engine/nvforever/src/sky.rs"]
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { re = '''sky: the camera's far plane at (?P<n>\d+) units \(the cell's fog clip distance\)''', range = [500, 100000], label = "the camera clips at the cell's fog clip distance" },
+]

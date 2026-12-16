@@ -1,0 +1,23 @@
+[[scenario]]
+name = "full-detail-ring"
+source = "[design, #2701] docs/design/graphics-enhanced.md §3.20 (engine/nvforever/src/full_detail.rs): started with --graphics-only full-detail-9x9 at Goodsprings noon, the full-detail ring comes on at 9 x 9 (radius 4) once, streams draw-only cells beyond the loaded 5 x 5 and draws their references; the exit summary counts its cells and references drawn, without a rendering or validation error. Whether the ring meets the loaded cells and the LOD without holes or doubling is checked in pictures by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/full_detail.rs", "engine/nvforever/src/lod.rs", "engine/nvforever/src/treelod.rs", "engine/nvforever/src/destroyed.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "full-detail-9x9"]
+run_seconds = 30
+order = [[
+  { text = "full detail: 9 x 9 ring (radius 4)", label = "the ring comes on at 9 x 9 from the start" },
+  { re = 'full detail summary: 9x9, (?P<n>\d+) cells', range = [1, 500], label = "the exit summary: the ring spawned cells beyond the loaded ones (56 around a player standing still)" },
+]]
+expect = [
+  { re = 'graphics: .*full-detail scenery 9 x 9', label = "the graphics line names the ring" },
+  { text = "full detail: 9 x 9 ring (radius 4)", count = 1, label = "on once" },
+  { re = 'full detail summary: 9x9, \d+ cells, (?P<n>\d+) references drawn', range = [50, 1000000], label = "the ring drew its cells' references" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the ring's cells" },
+  { text = "Shader validation error", label = "a shader of the ring's cells that does not validate" },
+  { text = "Validation Error", label = "a graphics API validation error with the ring on from the start" },
+  { text = "panicked", label = "a panic with the ring on from the start" },
+]

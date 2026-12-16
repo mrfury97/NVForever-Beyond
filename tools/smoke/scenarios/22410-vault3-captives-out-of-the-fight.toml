@@ -1,0 +1,19 @@
+[[scenario]]
+name = "vault3-captives-out-of-the-fight"
+source = "#5018 (player report R-GBGVEB32): in Vault 3 Boone fought and killed the four caged captives (Unaggressive, Helps Nobody, FiendFriendFaction) during the player's fight with the Fiends"
+note = "Vault3b from its COC marker; Boone is brought to the player at 1 s and hired by his recruit line at 2 s; the player, god mode, shoots at the nearest actor from 6 s on while the Fiends around the cages come at them. Boone must not fight a captive, and no captive may fight anyone"
+areas = ["followers", "combat"]
+paths = ["crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/combat_group.rs"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:400", NVF_PLAY_TEST_SCRIPT = "1:moveto:0x00096BCE:player:0:-120:0,2:info:0x0015F30D:CraigBooneREF", NVF_PLAY_TEST_CONTROL = "5:weapon,6:aimactor,6.1:fire,20:fire,21:aimactor,21.1:fire,40:fire,41:aimactor,41.1:fire,60:fire,61:aimactor,61.1:fire,80:fire,81:aimactor,81.1:fire,100:fire" }
+args = ["--cell", "Vault3b", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 150
+expect = [
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayerDEFAULT', label = "Boone hired: his Follow package" },
+  { re = 'npc combat: CraigBooneREF \S+ fights (?!the player)', label = "Boone joins the fight" },
+]
+forbid = [
+  { re = 'npc combat: CraigBooneREF \S+ fights V3Prisoner', label = "Boone fights a captive" },
+  { re = 'npc combat: V3Prisoner\S* \S+ fights', label = "a captive fights" },
+  { re = 'combat group: \S+ \S+ alarms V3Prisoner', label = "a Fiend's alarm reaches a captive (Unaggressive, Helps Nobody, kin by FiendFriendFaction)" },
+  { re = 'alert: Vault3Prisoner\S* \S+ Normal → Alert: saw an ally fight', label = "a captive takes up a Fiend's fight" },
+]

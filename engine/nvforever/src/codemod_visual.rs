@@ -54,7 +54,10 @@ pub(crate) fn install(app: &mut App, launch: &mut nvf_play::codemods::Launch) {
         .map(|(i, id)| (id, i))
         .collect();
     launch.set_visual_host(Arc::new(adapter.clone()));
-    app.add_plugins(BoneOverridePlugin);
+    // The 0.4 motion plugin may have added it already.
+    if !app.is_plugin_added::<BoneOverridePlugin>() {
+        app.add_plugins(BoneOverridePlugin);
+    }
     install_systems(
         app,
         VisualRuntime {

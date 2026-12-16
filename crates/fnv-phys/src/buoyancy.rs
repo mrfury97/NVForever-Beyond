@@ -111,6 +111,9 @@ impl PhysWorld {
         let g = self.params.gravity * self.k * dt;
         let mut changes = Vec::new();
         for h in self.w.islands.active_bodies() {
+            if self.is_vehicle_body(h) {
+                continue;
+            }
             let Some(b) = self.w.bodies.get(h).filter(|b| b.is_dynamic() && !b.is_sleeping()) else { continue };
             let Some(lift) = self.lift_of(b) else { continue };
             if let Some(f) = self.submerged(h) {

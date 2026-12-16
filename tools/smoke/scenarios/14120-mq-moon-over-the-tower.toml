@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-moon-over-the-tower"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/moon-over-the-tower.actions.json, The Moon Comes Over the Tower (vfreeformlucky38): Emily's bug (10), the Lucky 38 mainframe's message box (20, its bug button hidden until then), Emily (25)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/moon-over-the-tower.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/misc.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/moon-over-the-tower.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: vfreeformlucky38 10.stage", equals = 10, label = "moon-over-the-tower milestone: vfreeformlucky38 10: stage = 10" },
+  { json = "observations.?label=milestone: vfreeformlucky38 10.done.10", equals = true, label = "moon-over-the-tower milestone: vfreeformlucky38 10: done.10 = true" },
+  { json = "observations.?label=milestone: vfreeformlucky38 10.var.bGivenBug", equals = 1.0, label = "moon-over-the-tower milestone: vfreeformlucky38 10: var.bGivenBug = 1.0" },
+  { json = "observations.?label=milestone: vfreeformlucky38 20.stage", equals = 20, label = "moon-over-the-tower milestone: vfreeformlucky38 20: stage = 20" },
+  { json = "observations.?label=milestone: vfreeformlucky38 20.done.20", equals = true, label = "moon-over-the-tower milestone: vfreeformlucky38 20: done.20 = true" },
+  { json = "observations.?label=milestone: vfreeformlucky38 20.var.bBuggedTower", equals = 1.0, label = "moon-over-the-tower milestone: vfreeformlucky38 20: var.bBuggedTower = 1.0" },
+  { json = "observations.?label=final: vfreeformlucky38 25.stage", equals = 25, label = "moon-over-the-tower final: vfreeformlucky38 25: stage = 25" },
+  { json = "observations.?label=final: vfreeformlucky38 25.done.25", equals = true, label = "moon-over-the-tower final: vfreeformlucky38 25: done.25 = true" },
+  { json = "observations.?label=final: vfreeformlucky38 25.completed", equals = true, label = "moon-over-the-tower final: vfreeformlucky38 25: completed = true" },
+  { json = "steps.*.error", count = 0, label = "moon-over-the-tower: no step fails" },
+  { json = "given_errors.*", count = 0, label = "moon-over-the-tower: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and data notes are in the walk4 main-quest/faction group's report (issue #918)"

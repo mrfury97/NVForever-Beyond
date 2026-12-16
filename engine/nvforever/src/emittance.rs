@@ -57,6 +57,8 @@ pub struct EmittanceState {
     shown: Option<(u32, Option<u32>, f32)>,
     /// Canonical light record revision used by cached light-backed sources.
     light_revision: Option<u64>,
+    /// Each source's factor as display values, as the last update put it on the lights.
+    applied: HashMap<u32, [f32; 3]>,
     /// Peak linear luminance (0..1) of active weather-backed (`Source::Weather`) emittance
     /// sources in the current scene (`0.0` at night or when no weather XEMI is active).
     pub weather_daylight_luma: f32,
@@ -86,6 +88,14 @@ pub struct LightEmittance {
 }
 
 impl EmittanceState {
+    /// The factor (display values) a region's weather, a source that follows the clock, puts on a
+    /// light's own colour: the one the last update actually put on the lights (it skips a step of
+    /// less than a game minute); none of a light-backed source (its colour is as the game's light
+    /// records and scripts leave it), one not resolved, or before the first update.
+    pub(crate) fn weather_factor(&self, source: u32) -> Option<[f32; 3]> {
+        matches!(self.sources.get(&source)?.as_ref()?, Source::Weather(..)).then(|| self.applied.get(&source).copied())?
+    }
+
     /// The material copies the light emittance writes (the profile aid's `profile change
     /// sources:` line).
     pub fn copies(&self) -> impl Iterator<Item = AssetId<NifMaterial>> + '_ {
@@ -186,12 +196,11 @@ impl EmittanceState {
 /// their model was let go of (its material's id is never asked for again). Without this
 /// every copy, its textures and its bindless slot stayed for the session, and each was
 /// recoloured every game minute (issue #904). A reference drawn again gets a fresh copy.
-fn release_copies(time: Res<Time<Real>>, mut state: ResMut<EmittanceState>, mut since: Local<f32>) {
-    *since += time.delta_secs();
-    if *since < nvf_assets::release::SWEEP_SECS {
+/// On a travel trim's frames at once, whatever the timer (`TravelTrim::sweep_due`, #5439).
+fn release_copies(time: Res<Time<Real>>, mut state: ResMut<EmittanceState>, trim: Option<Res<nvf_assets::release::TravelTrim>>, mut since: Local<f32>) {
+    if !nvf_assets::release::TravelTrim::sweep_due(&mut since, time.delta_secs(), trim.as_deref()) {
         return;
     }
-    *since = 0.0;
     let s = &mut *state;
     if nvf_assets::release::retain_held(&mut s.copies, 2) > 0 {
         let kept: std::collections::HashSet<AssetId<NifMaterial>> = s.copies.values().map(Handle::id).collect();
@@ -283,6 +292,7 @@ pub(crate) fn update_emittance(
     state.shown = Some(shown);
     let colors: HashMap<u32, (LinearRgba, LinearRgba)> =
         state.sources.iter().filter_map(|(&k, s)| Some((k, color(s.as_ref()?, &sky)))).collect();
+    state.applied = colors.iter().map(|(&k, (_, d))| (k, [d.red, d.green, d.blue])).collect();
     for d in &state.driven {
         let Some(&(e, _)) = colors.get(&d.source) else { continue };
         // Only a colour that changes is written: taking the material mutably marks it

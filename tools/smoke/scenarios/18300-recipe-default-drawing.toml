@@ -1,0 +1,17 @@
+[[scenario]]
+name = "recipe-default-drawing"
+source = "[design] crafting.md section 4: with the tile switch empty the hand-built recipe menu stays the default and no adapter runs; Accept, the prompt, the filter and Exit keep their behaviour"
+note = "The gives and size of tiles-recipe through the model's test aid, with no pointer. At 1280x720 its shots are the comparison set."
+areas = ["crafting", "menus"]
+paths = ["engine/nvf-play/src/tiles/recipe_menu.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/crafting.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_GIVE = "0002210F:10,0013B2B8:10", NVF_PLAY_TEST_CONSOLE = "5:player.setav survival 60;5.3:close", NVF_PLAY_TEST_SCRIPT = "10:call:player:ShowRecipeMenu:CampfireRecipes", NVF_PLAY_TEST_RECIPE = "13:down,13.5:up,14:accept,15:more,16:accept,18:filter,20:exit", NVF_PLAY_TEST_SHOTS = "12:default_recipe_open.png,14.5:default_recipe_prompt.png,19:default_recipe_filtered.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { text = "tiles: RecipeMenu", count = 0, label = "no recipe adapter runs" },
+  { text = "tile menu blur:", count = 0, label = "no tile blur" },
+  { re = 'recipe menu: how many\? 1 of ([2-9]|\d\d+) \("Antivenom"\)', label = "Accept asks how many" },
+  { text = 'recipe menu: made 2 x "Antivenom"', count = 1, label = "the amount from the prompt" },
+  "ui sounds: recipe category changed: UIMenuPrevNext",
+  "recipe menu: closed",
+]

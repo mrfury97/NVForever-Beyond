@@ -1,0 +1,16 @@
+[[scenario]]
+name = "environment-radiation"
+source = "[observed: private job hud_radiation2, r_in_000-r_in_990] pointer x = 15 + 0.3 * rads (linear to 998; above 1000 held at 315 [hypothesis]); docs/spec-notes/radiation.md §2-§6: the player in the nuclear test site's shack (SLNuclearTestShackINT), 693.65 units from its radiation marker (ref 00154611, 15 rads a second at the marker falling linearly to 0 at its 2000-unit radius: 9.8 there, 9.01 after Rad Resistance 8, the original's GetRadiationLevel 9.0138 and HUD +9, issue #894): the level, the rads taken after Rad Resistance, the Geiger counter's burst, radiation sickness once the rads pass 200, and the run's summary"
+areas = ["radiation", "aid", "hud", "sound"]
+paths = ["crates/fnv-game/src/radiation.rs", "engine/nvf-play/src/radiation.rs", "crates/fnv-game/src/needs.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "27:radiation_meter.png" }
+args = ["--cell", "SLNuclearTestShackINT", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+manual = "radiation_meter.png: the meter at the top right, its bracket the mirror of the corner messages' at the top left, +9 RAD/SEC under the notches and the pointer's tip just under them at x = 15 + 0.3 * the current rads (200 rads means x 75; long notches are not 200-rad steps)"
+expect = [
+  { re = 'radiation: level 9\.8 rads/s \(marker 0x00154611 9\.8\), taking 9\.0\d/s \(Rad Resistance 8 %\)', label = "the marker's level falling off with distance, cut by Rad Resistance (issue #894)" },
+  { re = 'geiger: UIPipBoyRadiationB \(level 9\.8\)', label = "the counter's burst for under 10 rads a second" },
+  { re = 'needs: Rad Level 2\d\d(\.\d)?: Radiation200', label = "radiation sickness from 200 rads" },
+  { re = 'script: message CGTutorialRadiation', label = "the game's own script sees the sickness (its tutorial box)" },
+  { re = 'radiation summary: .*\(\+(?P<n>[\d.]+)\)', range = [150, 1000], label = "rads taken over the run" },
+]

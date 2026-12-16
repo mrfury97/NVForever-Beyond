@@ -1,0 +1,24 @@
+[[scenario]]
+name = "mq-beggar"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/beggar.actions.json, Don't Make a Beggar of Me (VMS04): Melissa (10), the suitcase (20), Chomps Lewis (30), Tyrone by Speech (40), Melissa (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/beggar.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/beggar.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS04 10.stage", equals = 10, label = "beggar milestone: VMS04 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS04 10.done.10", equals = true, label = "beggar milestone: VMS04 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS04 20.stage", equals = 20, label = "beggar milestone: VMS04 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS04 20.done.20", equals = true, label = "beggar milestone: VMS04 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS04 30.stage", equals = 30, label = "beggar milestone: VMS04 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS04 30.done.30", equals = true, label = "beggar milestone: VMS04 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS04 40.stage", equals = 40, label = "beggar milestone: VMS04 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS04 40.done.40", equals = true, label = "beggar milestone: VMS04 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS04 40.objective.40.displayed", equals = true, label = "beggar milestone: VMS04 40: objective.40.displayed = true" },
+  { json = "observations.?label=final: VMS04 100.stage", equals = 100, label = "beggar final: VMS04 100: stage = 100" },
+  { json = "observations.?label=final: VMS04 100.done.100", equals = true, label = "beggar final: VMS04 100: done.100 = true" },
+  { json = "observations.?label=final: VMS04 100.completed", equals = true, label = "beggar final: VMS04 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "beggar: no step fails" },
+  { json = "given_errors.*", count = 0, label = "beggar: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and data notes are in the walk4 main-quest/faction group's report (issue #918)"

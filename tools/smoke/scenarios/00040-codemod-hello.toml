@@ -1,0 +1,26 @@
+# ------------------------------------------------------------------ renderer, sky, image space
+
+[[scenario]]
+name = "codemod-hello"
+source = "[design] Code-mod gameplay lifecycle and the SDK hello example (docs/design/code-mods.md §9.1, §10.3–10.4, §14–16)."
+note = "Build examples/codemods/hello in place with fnvtool codemod build, then set NVF_SMOKE_CODEMOD_HELLO=1. The handoff restores the save in a fresh game process using the same dev package."
+requires = ["NVF_SMOKE_CODEMOD_HELLO"]
+areas = ["codemod", "save", "console"]
+paths = ["crates/fnv-codemod/**", "engine/nvf-play/src/codemods.rs", "engine/nvf-play/src/console.rs", "engine/nvf-play/src/save.rs", "engine/nvf-play/src/script.rs", "engine/nvforever/src/main.rs", "examples/codemods/hello/**", "schemas/codemod/wit/**"]
+env = { NVFOREVER_HOME = "codemod-hello-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "16:Hello_Add 2 3;18:save codemod-hello;19:close;24:load codemod-hello", NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--codemod", "{repo}/examples/codemods/hello"]
+run_seconds = 90
+ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its world is in"
+expect = [
+  { text = "codemod[hello]: Hello_Add >> 5", count = 1, label = "the registered function returns five" },
+  { text = "codemod[hello]: Hello_Add: saved calls 1, instance calls 1", count = 1, label = "one call updates storage" },
+  { text = "codemod[hello]: game-loaded: saved calls 1", count = 1, label = "a fresh instance reads the saved counter" },
+]
+forbid = ["codemod[hello]: gameplay stopped", "codemod[hello]: init failed", "codemod[hello]: game-loaded: saved calls 0"]
+order = [[
+  { text = "codemod[hello]: Hello from hello 0.1.0", label = "the guest initializes" },
+  { text = "codemod[hello]: Hello_Add >> 5", label = "the console calls it" },
+  { re = 'save: wrote .*codemod-hello\.nvfsave', label = "the save is written" },
+  { re = 'load: restored .*codemod-hello\.nvfsave', label = "the successor loads the save" },
+  { text = "codemod[hello]: game-loaded: saved calls 1", label = "the guest sees its restored storage" },
+]]

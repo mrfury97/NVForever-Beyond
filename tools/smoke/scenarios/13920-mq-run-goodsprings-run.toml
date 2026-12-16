@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mq-run-goodsprings-run"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/run-goodsprings-run.actions.json: Joe Cobb's side of Ghost Town Gunfight, VMS16 failed (110) by his deal, Run Goodsprings Run (VMS16b) from 10 to Goodsprings taken (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/run-goodsprings-run.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/run-goodsprings-run.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS16 5.stage", equals = 5, label = "run-goodsprings-run, milestone: VMS16 5: stage = 5" },
+  { json = "observations.?label=milestone: VMS16b 10.stage", equals = 10, label = "run-goodsprings-run, milestone: VMS16b 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS16 failed (110), Joe Cobb helped.done.110", equals = true, label = "run-goodsprings-run, milestone: VMS16 failed (110): done.110 = true" },
+  { json = "observations.?label=milestone: VMS16b 30.stage", equals = 30, label = "run-goodsprings-run, milestone: VMS16b 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS16b 70.stage", equals = 70, label = "run-goodsprings-run, milestone: VMS16b 70: stage = 70" },
+  { json = "observations.?label=final: VMS16b 100.done.100", equals = true, label = "run-goodsprings-run, final: VMS16b 100: done.100 = true" },
+  { json = "observations.?label=final: VMS16b 100.completed", equals = true, label = "run-goodsprings-run, final: VMS16b 100: completed = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the early side-quest walkthrough report"

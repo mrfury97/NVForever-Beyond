@@ -41,12 +41,15 @@
 //!   assigned to a window when split screen starts]. Player 1's game reads every controller
 //!   and gives them out on split screen's first frame, however it started (Add Player 2,
 //!   the main menu's entry, `--split`, a load's restart; [`assign_pads`]): the keyboard and
-//!   mouse are player 1's; so is the controller player 1 last used ([`LastPad`]), or, for a
-//!   player 1 who plays on a controller (the Input Device setting) and used none yet, the
-//!   first connected; player 2 gets the next connected one. A load's new run gives player 2
+//!   mouse are player 1's. A player 1 who plays on a controller (the Input Device setting)
+//!   keeps the one it last used ([`LastPad`]) or takes the first connected, and player 2
+//!   gets the next. A player 1 on the keyboard and mouse leaves player 2 the first pick: the
+//!   only controller is player 2's even if player 1 used it before (#6107). Only real
+//!   controllers are dealt: one gilrs found no mapping for is not, unless it sent input
+//!   ([`Dealt::dealable`], #6303). A load's new run gives player 2
 //!   the controller it had (`p2pad` in `p1.txt`). One plugged in later while player 2 has
-//!   none is player 2's ([`plugged_in_goes_to`]); the first other one that presses A
-//!   (South) while player 2 has none is too, a fallback. The assignment is logged and shown
+//!   none is player 2's ([`plugged_in_goes_to`]); the first one that presses A
+//!   (South) while player 2 has none is too, a fallback ([`pressed_goes_to`]). The assignment is logged and shown
 //!   in player 1's corner messages. Player 1's game never acts on player 2's controller (its
 //!   `Gamepad` is taken off, so nothing in this game reads it) and relays its buttons and
 //!   sticks to player 2's game every frame (127.0.0.1 UDP, [`PadState`]). Player 2's game
@@ -455,30 +458,100 @@ struct PadRoute {
 
 /// The controller this game's player last used (a button pressed, or a stick or trigger
 /// pushed well past its dead zone), before and during split screen: player 1's at split
-/// screen's start ([`assign_pads`]).
+/// screen's start ([`assign_pads`]). Also every controller that was used so far: one with no
+/// mapping counts as a controller once it was ([`Dealt::dealable`]).
 #[derive(Resource, Default)]
-struct LastPad(Option<Entity>);
+struct LastPad {
+    last: Option<Entity>,
+    used: Vec<Entity>,
+}
 
 /// A controller's name, vendor and product.
 type PadKind = (String, Option<u16>, Option<u16>);
 
+/// A connected controller as split screen deals it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Dealt {
+    pad: Entity,
+    /// Its buttons and sticks have a known layout (gilrs found a mapping, or its driver gives
+    /// one): `gilrs::connected_without_mapping` is false.
+    mapped: bool,
+    /// It sent input in this game (a button pressed, a stick pushed: [`LastPad`]).
+    used: bool,
+}
+
+impl Dealt {
+    /// Whether split screen gives it out unasked: a controller with no mapping that never
+    /// sent input is likely no controller at all (a keyboard's or mouse's extra HID
+    /// interface that calls itself one [hypothesis: #6303's vendor 0x3434 device]), so it is
+    /// never dealt ahead of, or instead of, a real one; pressing A on it still claims it.
+    fn dealable(self) -> bool {
+        self.mapped || self.used
+    }
+}
+
 /// Who gets which controller when split screen starts (module notes, Controllers): the
-/// keyboard and mouse are always player 1's. Player 1 keeps the controller it last used
-/// (`last`); a player 1 who plays on a controller (`pad_player`: the Input Device setting)
-/// and used none yet takes the first one. Player 2 takes the next one connected. `connected`
-/// is in the order the controllers were connected; `kept` is player 2's from before a
-/// load's restart ([`kept_p2_pad`]), which stays player 2's. Returns (player 1's, player 2's).
-fn assign_pads(connected: &[Entity], last: Option<Entity>, pad_player: bool, kept: Option<Entity>) -> (Option<Entity>, Option<Entity>) {
-    let kept = kept.filter(|k| connected.contains(k));
-    let p1 = last.filter(|l| connected.contains(l) && Some(*l) != kept).or_else(|| if pad_player { connected.iter().copied().find(|e| Some(*e) != kept) } else { None });
-    let p2 = kept.or_else(|| connected.iter().copied().find(|e| Some(*e) != p1));
+/// keyboard and mouse are always player 1's, and only dealable controllers
+/// ([`Dealt::dealable`]) are given out. A player 1 who plays on a controller (`pad_player`:
+/// the Input Device setting) keeps the one it last used (`last`), or takes the first. A
+/// player 1 on the keyboard and mouse needs none: player 2 is dealt first, any controller
+/// but the one player 1 last used, or that one if it is the only one (#6107); player 1
+/// keeps it only when there is another for player 2. `connected` is in the order the
+/// controllers were connected; `kept` is player 2's from before a load's restart
+/// ([`kept_p2_pad`]), which stays player 2's. Returns (player 1's, player 2's).
+fn assign_pads(connected: &[Dealt], last: Option<Entity>, pad_player: bool, kept: Option<Entity>) -> (Option<Entity>, Option<Entity>) {
+    let kept = kept.filter(|k| connected.iter().any(|d| d.pad == *k));
+    let dealable: Vec<Entity> = connected.iter().filter(|d| d.dealable()).map(|d| d.pad).collect();
+    let last = last.filter(|l| dealable.contains(l) && Some(*l) != kept);
+    if pad_player {
+        let p1 = last.or_else(|| dealable.iter().copied().find(|e| Some(*e) != kept));
+        let p2 = kept.or_else(|| dealable.iter().copied().find(|e| Some(*e) != p1));
+        return (p1, p2);
+    }
+    let p2 = kept.or_else(|| dealable.iter().copied().find(|e| Some(*e) != last)).or(last);
+    let p1 = last.filter(|l| Some(*l) != p2);
     (p1, p2)
+}
+
+/// Who takes a press of `pressed` (a button past half way) on a controller that is not
+/// player 2's while split screen is on: player 2 when it presses A (South) while player 2 has
+/// none, unless it is the controller of a player 1 who plays on one (a keyboard and mouse
+/// player 1 hands its controller over this way, #6107); player 1 when it has none and plays
+/// on a controller, or player 2 has one already; otherwise no one (it stays this game's,
+/// unassigned, so player 2 can still claim it).
+fn pressed_goes_to(south: bool, is_p1s: bool, p1_has: bool, p2_has: bool, pad_player: bool) -> PluggedIn {
+    if south && !p2_has && !(is_p1s && pad_player) {
+        PluggedIn::PlayerTwo
+    } else if !p1_has && (pad_player || p2_has) {
+        PluggedIn::PlayerOne
+    } else {
+        PluggedIn::NoOne
+    }
+}
+
+/// How the dealing line names a controller: its name, entity, vendor and product, and
+/// whether it has a mapping (a phantom device shows in a log, #6303).
+fn pad_line(kind: &PadKind, d: &Dealt) -> String {
+    let hex = |v: Option<u16>| v.map_or_else(|| "?".to_string(), |v| format!("{v:04x}"));
+    let mapping = match (d.mapped, d.used) {
+        (true, _) => "mapped",
+        (false, true) => "no mapping, used",
+        (false, false) => "no mapping, not given out",
+    };
+    format!("{} ({}, vendor {} product {}, {mapping})", kind.0, d.pad, hex(kind.1), hex(kind.2))
+}
+
+/// Whether gilrs connected a controller of this kind with no mapping (the vendored gilrs
+/// notes them, `engine/vendor/README.md`).
+fn without_mapping(kind: &PadKind) -> bool {
+    gilrs::connected_without_mapping(&kind.0, kind.1, kind.2)
 }
 
 /// Who takes a controller plugged in while split screen is on: player 1 when it plays on
 /// a controller (`pad_player`) and has none, else player 2 when it has none; otherwise no
 /// one (it stays this game's, as an unassigned one does, and pressing A on it gives it to
-/// player 2 once player 2 has none).
+/// player 2 once player 2 has none). A controller with no mapping goes to no one
+/// ([`Dealt::dealable`]; `mapped` false).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PluggedIn {
     PlayerOne,
@@ -486,8 +559,10 @@ enum PluggedIn {
     NoOne,
 }
 
-fn plugged_in_goes_to(p1_has: bool, p2_has: bool, pad_player: bool) -> PluggedIn {
-    if pad_player && !p1_has {
+fn plugged_in_goes_to(p1_has: bool, p2_has: bool, pad_player: bool, mapped: bool) -> PluggedIn {
+    if !mapped {
+        PluggedIn::NoOne
+    } else if pad_player && !p1_has {
         PluggedIn::PlayerOne
     } else if !p2_has {
         PluggedIn::PlayerTwo
@@ -917,7 +992,10 @@ fn note_last_pad(mut last: ResMut<LastPad>, mut raw: MessageReader<RawGamepadEve
             _ => None,
         };
         if let Some(g) = used.filter(|g| Some(*g) != p2) {
-            last.0 = Some(g);
+            last.last = Some(g);
+            if !last.used.contains(&g) {
+                last.used.push(g);
+            }
         }
     }
 }
@@ -958,9 +1036,10 @@ fn p1_route_pads(
         connected.sort_by_key(|(e, _)| e.index_u32());
         let kinds: Vec<PadKind> = connected.iter().map(|(_, k)| k.clone()).collect();
         let entities: Vec<Entity> = connected.iter().map(|(e, _)| *e).collect();
+        let dealt: Vec<Dealt> = connected.iter().map(|(e, k)| Dealt { pad: *e, mapped: !without_mapping(k), used: last.used.contains(e) }).collect();
         // A load's new run: player 2's game is still running, with the controller it had.
         let kept = kept_from_file(&p1.dir).and_then(|(place, kind)| kept_p2_pad(&kinds, place, &kind)).map(|i| entities[i]);
-        let (mine, theirs) = assign_pads(&entities, last.0, pad_player, kept);
+        let (mine, theirs) = assign_pads(&dealt, last.last, pad_player, kept);
         let kind_of = |e: Entity| entities.iter().position(|x| *x == e).map(|i| kinds[i].clone()).unwrap_or_default();
         r.p1 = mine;
         if let Some(e) = theirs {
@@ -971,11 +1050,13 @@ fn p1_route_pads(
         }
         let p1_part = mine.map_or_else(|| "the keyboard and mouse".to_string(), |e| format!("the keyboard and mouse and {} ({e})", kind_of(e).0));
         let p2_part = theirs.map_or_else(|| "no controller yet (plug one in, or press A on one)".to_string(), |e| format!("{} ({e}){}", kind_of(e).0, if kept.is_some() { ", as before the load" } else { "" }));
+        let devices = dealt.iter().zip(&kinds).map(|(d, k)| pad_line(k, d)).collect::<Vec<_>>().join("; ");
         info!(
-            "split: controllers assigned ({} connected, player 1 last used {:?}, plays on {}): player 1 has {p1_part}; player 2 has {p2_part}",
+            "split: controllers assigned ({} connected, player 1 last used {:?}, plays on {}): player 1 has {p1_part}; player 2 has {p2_part}; connected: {}",
             entities.len(),
-            last.0,
-            if pad_player { "a controller" } else { "the keyboard and mouse" }
+            last.last,
+            if pad_player { "a controller" } else { "the keyboard and mouse" },
+            if devices.is_empty() { "none" } else { &devices }
         );
         let p1_says = mine.map_or_else(|| "keyboard and mouse".to_string(), |e| format!("keyboard, mouse and {}", kind_of(e).0));
         let p2_says = theirs.map_or_else(|| "press A on a controller".to_string(), |e| kind_of(e).0);
@@ -993,7 +1074,8 @@ fn p1_route_pads(
                         r.state.connected = true;
                         say(format!("Player 2's controller is back ({name})"), fill(tr("Player 2's controller is back ({name})"), &[("name", name)]));
                     } else if r.p1 != Some(c.gamepad) && r.p2 != Some(c.gamepad) {
-                        match plugged_in_goes_to(r.p1.is_some(), r.p2.is_some(), pad_player) {
+                        let mapped = !without_mapping(&(name.clone(), *vendor_id, *product_id));
+                        match plugged_in_goes_to(r.p1.is_some(), r.p2.is_some(), pad_player, mapped) {
                             PluggedIn::PlayerTwo => {
                                 r.state = PadState { name: name.clone(), vendor: *vendor_id, product: *product_id, connected: true, ..default() };
                                 r.p2 = Some(c.gamepad);
@@ -1004,7 +1086,11 @@ fn p1_route_pads(
                                 r.p1 = Some(c.gamepad);
                                 info!("split: player 1's controller is {name} ({}): plugged in", c.gamepad);
                             }
-                            PluggedIn::NoOne => {}
+                            PluggedIn::NoOne => {
+                                if !mapped {
+                                    info!("split: {name} ({}) plugged in with no mapping: not given out (press A on it to make it player 2's)", c.gamepad);
+                                }
+                            }
                         }
                     }
                 }
@@ -1032,16 +1118,26 @@ fn p1_route_pads(
                     }
                 } else if *value > 0.5 {
                     // The fallback for a controller that came without being given: one that
-                    // presses A while player 2 has none, and isn't player 1's, is player 2's.
-                    if r.p2.is_none() && !r.state.connected && *button == GamepadButton::South && r.p1 != Some(*gamepad) {
-                        let (name, vendor, product) = pads.get(*gamepad).map_or_else(|_| PadKind::default(), |(_, g, n)| pad_kind(g, n));
-                        say(format!("Player 2's controller is {name} ({gamepad}): A pressed"), fill(tr("Player 2's controller is {name}: A pressed"), &[("name", &name)]));
-                        r.state = PadState { name, vendor, product, connected: true, ..default() };
-                        r.p2 = Some(*gamepad);
-                        r.p2_place = None;
-                    } else if r.p1.is_none() {
-                        r.p1 = Some(*gamepad);
-                        info!("split: player 1's controller is {gamepad}: player 1 used it");
+                    // presses A while player 2 has none is player 2's, a keyboard and mouse
+                    // player 1's own too ([`pressed_goes_to`]).
+                    let p2_has = r.p2.is_some() || r.state.connected;
+                    match pressed_goes_to(*button == GamepadButton::South, r.p1 == Some(*gamepad), r.p1.is_some(), p2_has, pad_player) {
+                        PluggedIn::PlayerTwo => {
+                            let (name, vendor, product) = pads.get(*gamepad).map_or_else(|_| PadKind::default(), |(_, g, n)| pad_kind(g, n));
+                            say(format!("Player 2's controller is {name} ({gamepad}): A pressed"), fill(tr("Player 2's controller is {name}: A pressed"), &[("name", &name)]));
+                            if r.p1 == Some(*gamepad) {
+                                r.p1 = None;
+                                info!("split: player 1 plays on the keyboard and mouse: its controller is player 2's now");
+                            }
+                            r.state = PadState { name, vendor, product, connected: true, ..default() };
+                            r.p2 = Some(*gamepad);
+                            r.p2_place = None;
+                        }
+                        PluggedIn::PlayerOne => {
+                            r.p1 = Some(*gamepad);
+                            info!("split: player 1's controller is {gamepad}: player 1 used it");
+                        }
+                        PluggedIn::NoOne => {}
                     }
                 }
             }
@@ -2411,7 +2507,7 @@ pub(crate) mod test_pads {
         let t = &mut *t;
         if t.pads.len() < t.count {
             for n in 0..t.count {
-                let e = commands.spawn_empty().id();
+                let e = commands.spawn(nvf_play::AidPad).id();
                 let c = GamepadConnectionEvent::new(e, GamepadConnection::Connected { name: format!("Test controller {}", n + 1), vendor_id: Some(VENDOR), product_id: Some(n as u16) });
                 connections.write(c);
                 t.pads.push(e);
@@ -2492,36 +2588,94 @@ mod tests {
         (0..n).map(|i| Entity::from_raw_u32(10 + i).unwrap()).collect()
     }
 
+    /// Synthetic controllers as split screen deals them: mapped, not used yet.
+    fn dealt(c: &[Entity]) -> Vec<Dealt> {
+        c.iter().map(|&pad| Dealt { pad, mapped: true, used: false }).collect()
+    }
+
     #[test]
     fn controllers_are_assigned_when_split_screen_starts() {
         let c = pads(3);
+        let d = dealt(&c);
         // Keyboard and mouse player 1, no controller used: the first controller is player 2's.
-        assert_eq!(assign_pads(&c, None, false, None), (None, Some(c[0])));
+        assert_eq!(assign_pads(&d, None, false, None), (None, Some(c[0])));
         // Player 1 last used the second one: it keeps it; player 2 takes the next connected.
-        assert_eq!(assign_pads(&c, Some(c[1]), false, None), (Some(c[1]), Some(c[0])));
-        assert_eq!(assign_pads(&c, Some(c[0]), false, None), (Some(c[0]), Some(c[1])));
+        assert_eq!(assign_pads(&d, Some(c[1]), false, None), (Some(c[1]), Some(c[0])));
+        assert_eq!(assign_pads(&d, Some(c[0]), false, None), (Some(c[0]), Some(c[1])));
         // Only controllers (player 1 plays on one): the first is player 1's, the second player 2's.
-        assert_eq!(assign_pads(&c[..2], None, true, None), (Some(c[0]), Some(c[1])));
-        // One controller, player 1's own: player 2 has none yet.
-        assert_eq!(assign_pads(&c[..1], Some(c[0]), false, None), (Some(c[0]), None));
-        assert_eq!(assign_pads(&c[..1], None, true, None), (Some(c[0]), None));
+        assert_eq!(assign_pads(&d[..2], None, true, None), (Some(c[0]), Some(c[1])));
+        assert_eq!(assign_pads(&d[..2], Some(c[1]), true, None), (Some(c[1]), Some(c[0])));
+        // One controller and a player 1 on a controller: player 1's; player 2 has none yet.
+        assert_eq!(assign_pads(&d[..1], None, true, None), (Some(c[0]), None));
+        assert_eq!(assign_pads(&d[..1], Some(c[0]), true, None), (Some(c[0]), None));
         // None connected.
         assert_eq!(assign_pads(&[], None, true, None), (None, None));
+        assert_eq!(assign_pads(&[], None, false, None), (None, None));
         // A controller last used but unplugged since is no one's.
-        assert_eq!(assign_pads(&c[1..], Some(c[0]), false, None), (None, Some(c[1])));
+        assert_eq!(assign_pads(&d[1..], Some(c[0]), false, None), (None, Some(c[1])));
         // A load's new run: player 2 keeps the one it had, even if player 1 used it last.
-        assert_eq!(assign_pads(&c, Some(c[2]), true, Some(c[2])), (Some(c[0]), Some(c[2])));
-        assert_eq!(assign_pads(&c, Some(c[0]), false, Some(c[1])), (Some(c[0]), Some(c[1])));
+        assert_eq!(assign_pads(&d, Some(c[2]), true, Some(c[2])), (Some(c[0]), Some(c[2])));
+        assert_eq!(assign_pads(&d, Some(c[0]), false, Some(c[1])), (Some(c[0]), Some(c[1])));
+    }
+
+    /// #6107: keyboard and mouse plus one controller. Player 1 on the keyboard and mouse
+    /// gives the only controller to player 2, whatever it used before split screen started.
+    #[test]
+    fn keyboard_and_mouse_player_1_leaves_the_only_controller_to_player_2() {
+        let c = pads(1);
+        let d = dealt(&c);
+        assert_eq!(assign_pads(&d, Some(c[0]), false, None), (None, Some(c[0])), "used by player 1 before");
+        assert_eq!(assign_pads(&d, None, false, None), (None, Some(c[0])), "never used");
+        // Pressing A on it hands it over to a player 2 with none, from a keyboard and mouse
+        // player 1 holding it; a player 1 who plays on it keeps it.
+        assert_eq!(pressed_goes_to(true, true, true, false, false), PluggedIn::PlayerTwo);
+        assert_eq!(pressed_goes_to(true, true, true, false, true), PluggedIn::NoOne);
+        // Another button: a keyboard and mouse player 1 does not take it while player 2 has none.
+        assert_eq!(pressed_goes_to(false, false, false, false, false), PluggedIn::NoOne);
+        assert_eq!(pressed_goes_to(true, false, false, false, false), PluggedIn::PlayerTwo);
+        // Player 2 has one: the next one used is player 1's, if it has none.
+        assert_eq!(pressed_goes_to(true, false, false, true, false), PluggedIn::PlayerOne);
+        assert_eq!(pressed_goes_to(false, false, false, false, true), PluggedIn::PlayerOne);
+        assert_eq!(pressed_goes_to(false, false, true, true, false), PluggedIn::NoOne);
+    }
+
+    /// #6303: a device with no mapping that never sent input (a phantom HID "controller") is
+    /// not dealt; a real pad connected after it is player 2's.
+    #[test]
+    fn a_controller_with_no_mapping_is_not_dealt_unasked() {
+        let c = pads(3);
+        let phantom = Dealt { pad: c[0], mapped: false, used: false };
+        let xbox = Dealt { pad: c[1], mapped: true, used: false };
+        // The report's setup: the phantom first, then an Xbox pad; player 1 on the keyboard.
+        assert_eq!(assign_pads(&[phantom, xbox], None, false, None), (None, Some(c[1])));
+        // Only the phantom: no one gets it (pressing A on it would still claim it).
+        assert_eq!(assign_pads(&[phantom], None, false, None), (None, None));
+        assert_eq!(assign_pads(&[phantom], None, true, None), (None, None));
+        // A controller player: the real pad is player 1's, the phantom is not player 2's.
+        assert_eq!(assign_pads(&[phantom, xbox], None, true, None), (Some(c[1]), None));
+        // One with no mapping that was used is a controller after all.
+        let used = Dealt { used: true, ..phantom };
+        assert_eq!(assign_pads(&[used, xbox], None, false, None), (None, Some(c[0])));
+        assert_eq!(assign_pads(&[used, xbox], Some(c[0]), true, None), (Some(c[0]), Some(c[1])));
+        // Player 2's from before a load's restart stays player 2's.
+        assert_eq!(assign_pads(&[phantom, xbox], None, false, Some(c[0])), (None, Some(c[0])));
+        // Plugged in later: no one's, while a mapped one is player 2's.
+        assert_eq!(plugged_in_goes_to(false, false, false, false), PluggedIn::NoOne);
+        assert_eq!(plugged_in_goes_to(false, false, false, true), PluggedIn::PlayerTwo);
+        // The log names each device's vendor, product and mapping.
+        let kind = ("HID-compliant game controller".to_string(), Some(0x3434), Some(0xd030));
+        assert_eq!(pad_line(&kind, &phantom), format!("HID-compliant game controller ({}, vendor 3434 product d030, no mapping, not given out)", c[0]));
+        assert!(pad_line(&("Xbox".into(), None, None), &xbox).ends_with("vendor ? product ?, mapped)"));
     }
 
     #[test]
     fn a_controller_plugged_in_later_goes_to_player_2_while_it_has_none() {
-        assert_eq!(plugged_in_goes_to(false, false, false), PluggedIn::PlayerTwo);
-        assert_eq!(plugged_in_goes_to(true, false, true), PluggedIn::PlayerTwo);
-        assert_eq!(plugged_in_goes_to(false, true, false), PluggedIn::NoOne);
+        assert_eq!(plugged_in_goes_to(false, false, false, true), PluggedIn::PlayerTwo);
+        assert_eq!(plugged_in_goes_to(true, false, true, true), PluggedIn::PlayerTwo);
+        assert_eq!(plugged_in_goes_to(false, true, false, true), PluggedIn::NoOne);
         // A controller player with none yet takes it first (the "only controllers" rule).
-        assert_eq!(plugged_in_goes_to(false, false, true), PluggedIn::PlayerOne);
-        assert_eq!(plugged_in_goes_to(true, true, true), PluggedIn::NoOne);
+        assert_eq!(plugged_in_goes_to(false, false, true, true), PluggedIn::PlayerOne);
+        assert_eq!(plugged_in_goes_to(true, true, true, true), PluggedIn::NoOne);
     }
 
     #[test]

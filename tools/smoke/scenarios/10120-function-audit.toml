@@ -1,0 +1,21 @@
+[[scenario]]
+name = "function-audit"
+source = "docs/design/script-function-audit.md: script functions answered from what the engine tells the rules, against the original (captures fa_batch1_queries, fa_batch3_actions): Ringo's weapon type 4 once he is loaded (outfitted), his weapon out after SetAlert 1 and away after SetAlert 0, the player in run mode while standing, a closed safe 3 and an actor 0 for GetOpenState"
+areas = ["scripts"]
+paths = [
+  "crates/fnv-game/src/functions/actor.rs", "crates/fnv-game/src/functions/refs.rs", "crates/fnv-game/src/functions/senses.rs", "crates/fnv-game/src/functions/misc.rs",
+  "crates/fnv-sim/src/world.rs", "engine/nvforever/src/idles.rs", "engine/nvforever/src/alert.rs", "engine/nvforever/src/detection.rs", "engine/nvf-play/src/doors.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "6:call:RingoRef:GetWeaponAnimType,6.5:call:player:IsRunning,7:call:0x0010B2D4:GetOpenState,7.5:call:RingoRef:GetOpenState,8:call:RingoRef:IsWeaponOut,8.5:call:RingoRef:SetAlert:1,14:call:RingoRef:IsWeaponOut,14.5:call:RingoRef:GetAnimAction,15:call:RingoRef:SetAlert:0,21:call:RingoRef:IsWeaponOut" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--hour", "10"]
+run_seconds = 24
+order = [[
+  "script: test aid calls GetWeaponAnimType on … = 4",
+  "script: test aid calls IsRunning on … = 1",
+  "script: test aid calls GetOpenState on … = 3",
+  "script: test aid calls GetOpenState on … = 0",
+  "script: test aid calls SetAlert on …",
+  "script: test aid calls IsWeaponOut on … = 1",
+  "script: test aid calls GetAnimAction on … = -1",
+  "script: test aid calls IsWeaponOut on … = 0",
+]]

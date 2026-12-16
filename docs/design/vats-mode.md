@@ -93,7 +93,8 @@ drawn); the refusal sound tells the player]:
    thrown weapon (§16); not a mine. Message: "VATS mode needs a weapon to aim."
    (Until 2026-10-20 guns only: "VATS mode needs a gun.")
 3. It is not reloading or jammed. Message: "Not while reloading."
-4. It has a round loaded. Message: "Out of ammo."
+4. It has a round loaded, or spare rounds of its ammunition to load (the first shot then
+   reloads first, §9.1; #6480). Message: "Out of ammo."
 5. The player has the AP for one shot (§7). Message: "Not enough action points."
 
 With the weapon away, V draws it and enters as soon as it is out [design: a press that
@@ -243,10 +244,18 @@ change the AP cost [hypothesis].
   (`UIVATSInsufficientAP`, logged "Not enough action points") when `reserved + cost`
   would exceed the AP left now.
 - **Ammunition**: a mark is refused (the same sound, logged "No more rounds loaded") when
-  the marks would need more rounds than the magazine holds now: `marks × ammo_use ≤
-  magazine` [design: the rounds loaded, not those carried; Dead Eye does not reload
-  mid-sequence either]. God mode (a full magazine always) keeps the magazine's size as
-  the limit.
+  the marks would need more rounds than the magazine holds now and the spare rounds of
+  its ammunition carried could load (`fnv_combat::vats::MarkQueue::with_spare`). A mark
+  whose first shot would find fewer rounds loaded than the weapon's Ammo Use counts on a
+  reload before it, up to the magazine's size from the spare rounds; a burst takes what
+  is loaded (a short one when fewer than a full burst remain, §16.1) and the mark after
+  it reloads [design: #6480, the player's report "VATS will not reload gun itself after
+  chamber empty even still have many AP left"; until then `marks × ammo_use ≤ magazine`,
+  "Dead Eye does not reload mid-sequence either"]. That the original reloads within a
+  VATS sequence is [hypothesis: observer check 6480-vats-reload-mid-queue]. A weapon
+  that regenerates its rounds (no reload by hand) and god mode (a full magazine always)
+  keep the magazine's size as the limit. Classic VATS shows the rounds the queue
+  reserves past the magazine off the spare count.
 - **Unmarking** frees that mark's reservation.
 - **Each shot fired spends** its cost (damage on Action Points), so a sequence cut short
   (§9.3) spends only what it fired. Leaving without firing spends nothing.
@@ -260,8 +269,22 @@ change the AP cost [hypothesis].
   and needs (`Game::tick`), so the AP waits with them; logged `vats mode: AP regeneration
   held … / goes on at <n> of <max> AP (<spent> spent)` when AP is spent [design: issue
   #7009; the original's menus stopped script time and the world clock, layer5-captures.md
-  §10.1 [observed]; the AP bar itself in the original's Pip-Boy is
-  [hypothesis], observer check `docs/handoff/observer-checks/7009-ap-regen-in-pipboy.md`].
+  §10.1 [observed]].
+  The original holds them the same way [observed: capture job `o38b_pipboy_hold_7009`,
+  2026-12-11, save `nvfairport`, outdoors, not in Hardcore, one sample a frame]:
+  - **AP**: 60 AP spent, the Pip-Boy opened on its Stats page (`GetActiveMenuMode` 1003)
+    for 10 real seconds: the AP read 25.92 in every sample in the menu, and went on from
+    there once it closed. The first frame after closing gave +1.80 AP, about six frames'
+    worth (+0.30 a frame after that); a first run gave +1.95 [observed: `o38a`]. Nothing
+    is owed for the time in the menu.
+  - **Health regeneration** (Rad Child at rads 450, Health damaged by 300): Health stood at
+    600.0 for 10 s while a message box (`GetActiveMenuMode` 1001) was up, and the first
+    frame after it closed gave +0.13, the usual +0.25 a frame after that: no catch-up.
+    That run's menu was the message box, not the Pip-Boy [observed].
+  - **A chem's timer**: Jet (+15 AP, duration 240) lasted 240 real seconds with no menu,
+    and 271 s with the Pip-Boy up for about 31 s of them: the effect's clock stood
+    still in the Pip-Boy (14,362 frames from the cast to the end without the menu, 14,329
+    from closing the Pip-Boy to the end with it) [observed].
 
 ### 7.3 The pure rules
 
@@ -311,6 +334,20 @@ On E with at least one mark (`UIVATSReady`):
    - the shot leaves along the line from the eye to the point with **no spread, bloom or
      recoil** (owner: 100 % accuracy) and never jams [design];
    - the shot's AP is spent (§7.2).
+   Before each shot of a gun (single or burst) the magazine is looked at
+   (`fnv_combat::vats::magazine_step`, `VatsMode::magazine_holds`) [design: #6480]:
+   - fewer rounds loaded than the shot takes and spare rounds carried: the queue waits
+     and asks combat for the reload (`VatsMode::take_reload`, as the player's Reload
+     would, which the mode holds, §11.5) every frame until it begins; it plays at the
+     player's reload rate in the mode's slow time and is waited for however long it
+     takes, then the queue goes on. A reload that has not begun within
+     `RELOAD_PATIENCE` (5 real seconds) ends the sequence ("the weapon did not
+     reload"). Log: `vats mode: <n> rounds loaded, <k> a shot; reloading from <s>
+     spare`, then `vats mode: reloaded, <n> rounds loaded; the queue goes on`;
+   - none to load (the queue's count can be outrun, for instance by ammunition taken
+     from the inventory meanwhile): the sequence ends ("out of ammo"), the marks left
+     unfired and their AP not spent (§9.3).
+   Nothing is reloaded after the last shot: the magazine stays as the sequence left it.
 3. After the last shot, `AFTER_LAST = 0.3 s` of game time (0.6 s real) [design], the
    mode is Off, the clock back at 1
    (`UIVATSExit`) and the grade fades out.
@@ -435,7 +472,8 @@ not overlap.
     `vats mode: sights up while marking in R s real time (G s game time, first person)`.
 - Movement, looking and the camera (Toggle POV too) keep working, slowed with
   the world (but for the aim while marking, above); sneaking ends the mode since 2026-10-25 (§11.8). Ready Item's reload and Ammo Swap are held while the mode is on [design: no
-  reload or ammunition change mid-mode].
+  ammunition change mid-mode; the only reload is the queue's own when the magazine runs
+  short, §9.1, #6480].
 - Controller: the same controls on their pad bindings (`Bindings::pad`), nothing extra.
 - `DisablePlayerControls` with the fighting group off refuses entering and ends the mode
   (§3, §9.3).
@@ -552,7 +590,7 @@ each frame. The `in_vats` flag in `fnv_combat::damage::Attacker` is the hit side
   - `vats mode: off (<n> shots fired, <ap> AP spent; <why>)`
   - at exit: `vats mode summary: entered <e> times, <m> marks, <s> shots, <ap> AP spent, <r> refused, <h> hit, <x> missed`
   - the hit chance's lines: §17.6
-- Scenarios in `tools/smoke/scenarios.toml`: `vats-mode-two-marks` (the Goodsprings dogs,
+- Scenarios in `tools/smoke/scenarios/`: `vats-mode-two-marks` (the Goodsprings dogs,
   a .357: enter, mark both, accept, two shots, 52 AP), `vats-mode-unmark` (mark, unmark,
   right click again: off with nothing fired or spent) and `vats-mode-ammo-limit` (one
   round loaded: the second mark is refused), `vats-mode-aim-realtime` and
@@ -589,8 +627,8 @@ nothing here is matched to it. The weapon's kind is decided on entering
 
 | Kind | Which weapons | A mark is | Rounds limit | Mark reach |
 |---|---|---|---|---|
-| Single | guns without the WEAP "Is Automatic" flag (shotguns: one shot of all their pellets) | one shot | rounds loaded (§7.2) | projectile range, else 8,192 |
-| Burst | guns with "Is Automatic" | one burst (§16.1) | rounds loaded | as Single |
+| Single | guns without the WEAP "Is Automatic" flag (shotguns: one shot of all their pellets) | one shot | rounds loaded and the spare rounds a reload loads (§7.2) | projectile range, else 8,192 |
+| Burst | guns with "Is Automatic" | one burst (§16.1) | as Single | as Single |
 | Melee | melee and unarmed weapons, the Fists | a teleport beside the mark and one swing (§16.2) | none | `MELEE_MARK_REACH` 350 (5 m) |
 | Thrown | weapons that spend themselves (Grenade Throw, Thrown; not mines) | one throw (§16.3) | the count carried | projectile range, no farther than the throw reaches (§16.3) |
 

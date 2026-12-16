@@ -1,0 +1,44 @@
+[[scenario]]
+name = "rtgi-window-goodsprings"
+source = "[design, #3009 exterior S4] docs/design/rtgi-volume.md \"The exterior window: driver\": with NVF_PLAY_DEBUG_RTGI_WINDOW=1 (engine/nvforever/src/rtgi_window/), outdoors at Goodsprings at noon: the empty texture under the start's screen, the window's scene taken and built (its line with the take's milliseconds on the main thread), the window's cleared texture asked for and bound, and points solved into it a frame at a time (the line every ~5 s with the kernel's validity and the GPU's milliseconds)"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid). The sky's removal is seen under porches and overhangs; NVF_PLAY_DEBUG_RTGI_SKY_VIEW=3 shows V."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rtgi_volume/plan.rs",
+  "engine/nvforever/src/rtgi_collect/**", "engine/nvf-rtgi-live/src/**", "engine/nvf-rtgi/src/**",
+]
+# As rtgi-made-sky: no pipeline or composed shader of another run, no scripts (the visit is the
+# same from its first frame).
+env = { NVF_PLAY_SCRIPTS = "0", NVF_PLAY_DEBUG_RTGI_WINDOW = "1", NVF_PIPELINE_CACHE = "0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 45
+order = [[
+  "rtgi window: on (NVF_PLAY_DEBUG_RTGI_WINDOW=1)",
+  { re = 'rtgi: exterior [0-9A-F]{8}, revision 1: the empty texture of \[3, 3, 12\] bound', label = "the empty texture is bound outdoors under the start's screen" },
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: scene 1 around .*; take [0-9.]+ ms on the main thread, build', label = "the window's scene is taken and built" },
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: the window from \[-?\d+, -?\d+, -?\d+\] asked for, revision 4', label = "the window's cleared texture is asked for" },
+  { re = 'rtgi: exterior [0-9A-F]{8}, revision 4: a solved texture of \[66, 26, 264\] bound', label = "the window's texture takes the empty one's place" },
+  { re = 'rtgi window: (?P<n>\d+) points solved in', range = [1, 1000000000], label = "points are solved into it" },
+]]
+expect = [
+  "rtgi window: the device: admitted",
+  { re = 'rtgi window: the kernel: [0-9.]+ ms on a thread of its own \(made\)', label = "the window's kernel is made" },
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: scene \d+ around', count = 1, label = "one scene: the player stands" },
+  { re = 'rtgi window: \d+ points solved in [0-9.]+ s, sweep \d+ % \(pass \d+\), (?P<n>\d+) valid', range = [20000, 1000000000], label = "the kernel says a good share of the window's 98,304 points is valid (those over the ground)" },
+  { re = 'rtgi window: \d+ points solved in [0-9.]+ s, sweep \d+ % \(pass \d+\), \d+ valid, (?P<n>\d+) inside', range = [1, 1000000000], label = "and some are inside (the window reaches 512 units under the camera, under the ground)" },
+  { re = 'rtgi: pipelines that read the volume: (?P<n>\d+) there, 0 to come, 0 failed', range = [1, 100000], label = "at least one pipeline that reads is there and none failed" },
+]
+forbid = [
+  { text = "rtgi window: recentred", label = "the window stays while the player stands" },
+  { re = 'rtgi window: .*(refused|not taken|not started|a panic)', label = "the window's scene, points or texture refused" },
+  { re = 'rtgi window: .*ended', label = "the window stays for the visit" },
+  { text = "rtgi: unbound", label = "the driven window stays bound while the player stands" },
+  { text = "asked for with no screen up", label = "the driven window's empty texture is bound under the start's screen" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads the driven window failed for good" },
+  { re = 'rtgi: .*; the stock light', label = "the hook or the device refused the driven window" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the window solved" },
+  { text = "GPU validation error", label = "a validation error with the window solved" },
+  { text = "Shader validation error", label = "a shader that reads the driven window does not compile" },
+  { text = "failed and will not be tried again", label = "any pipeline that failed for good with the window driven" },
+]

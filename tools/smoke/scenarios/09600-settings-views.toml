@@ -1,0 +1,18 @@
+[[scenario]]
+name = "settings-views"
+source = "#7674 and the owner's word 2026-12-13: the settings page's Simple view is the single list beside the pause column, every tab on its rail under the View line; F2 switches to Advanced, where the rows stand in two columns at 16:9 beside the pause column, the rail in a row across the top"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:18", NVF_PLAY_TEST_SETTINGS = "11:page,12:tab:Gameplay", NVF_PLAY_TEST_PAUSE_MENU = "13:inspect,14:view,15:inspect,16:wheel-down,16.5:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { text = "pause menu: settings list in 2 column(s)", count = 1, label = "two columns at 16:9, in Advanced only" },
+  { re = 'pause menu: settings window of \d+ lines in 2 columns', label = "the window counts a column's lines" },
+  { re = 'pause menu: inspect: words Advanced View \| Search \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| NVF Features \| Tweaks \| Debug \| ', label = "Simple: every tab, the View line first, naming Advanced" },
+  { text = "pause menu: Advanced view", count = 1, label = "F2 switches" },
+  { re = 'pause menu: inspect: words Simple View \| Search \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| NVF Features \| Tweaks \| Debug \| ', label = "Advanced: every tab, the View line naming Simple" },
+  { re = 'pause menu: rows 13-36 of \d+ shown', label = "a notch of the wheel moves the window a column (12 lines in two columns at 1280x720, the rows spaced apart, owner 2026-12-14)" },
+]
+order = [["pause menu: inspect: words Advanced View | Search", "pause menu: Advanced view", "pause menu: inspect: words Simple View | Search"]]
+forbid = [{ re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" }]

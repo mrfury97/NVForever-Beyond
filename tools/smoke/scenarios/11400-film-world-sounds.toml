@@ -1,0 +1,15 @@
+[[scenario]]
+name = "film-world-sounds"
+source = "PlayBink's muteAudio 0 (docs/spec-notes/bink-films.md §2): in Goodsprings at noon a console film with muteAudio 0 holds the game but leaves the world's sounds going: the loops in earshot are not paused under it (film-console checks that muteAudio 1 holds them)"
+areas = ["film", "audio"]
+paths = ["engine/nvf-play/src/intro.rs", "engine/nvf-play/src/ambient.rs", "engine/nvf-play/src/radio.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_FILMS = "1", NVF_PLAY_TEST_CONSOLE = '14:playbink "fnvintro.bik" 0 0 0 0;14.3:close', NVF_PLAY_TEST_INTRO_SKIP = "4" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-69000,3500,8900", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 24
+order = [[
+  { re = 'film: playing video\\fnvintro\.bik \(1280x720, \d+ frames, PlayBink, world sounds go on, stretched\)$', label = "muteAudio 0 named in the film's line; pauseMusic 0 leaves the music playing" },
+  { re = 'ambient: world sounds go on under the film \(PlayBink muteAudio 0, [1-9]\d* loops\)', label = "the loops in earshot keep playing under the film" },
+  { re = 'film: skipped at 4\.\d s \(test aid NVF_PLAY_TEST_INTRO_SKIP\)' },
+  "film: the game goes on",
+]]
+forbid = [{ text = "ambient: world sounds held (a film", label = "the film held the world's sounds" }]

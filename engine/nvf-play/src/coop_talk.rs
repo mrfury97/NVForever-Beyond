@@ -25,8 +25,13 @@
 //!   as for the host, and the host for a guest.
 //! - **The wait ends with the talk.** Another player waits for it, so a talk this game
 //!   has ends here when its player is down, a loading screen comes, or the
-//!   two are [`WALKED_AWAY`] farther apart than when the talk began ([`talk_ends`]); its
-//!   end is told at once (0), as a goodbye's is. The start counts because a script's
+//!   player walked [`WALKED_AWAY`] farther from the speaker than when the talk began
+//!   ([`talk_ends`]); its end is told at once (0), as a goodbye's is. Walking away is the
+//!   player's: the gap counts from where the speaker stood when the talk began, so a speaker
+//!   that moves (its package, a script) does not end it [design, #7792: Sunny's walk to the
+//!   saloon in her own reward line ended it]. A line being said when the player walks off
+//!   finishes first and its end script runs, as before a fight
+//!   (`fnv_game::Game::break_off_after_line`). The start counts because a script's
 //!   actor may open a talk from afar: the Strip's Securitron messenger starts Victor's
 //!   welcome about 1200 units from the player [observed: buckallobill, in game, NVForever
 //!   co-op], and its Goodbye lines put its own face back, so ending the talk at once left
@@ -67,9 +72,9 @@ pub struct TalkGuard {
     /// The actors the other players talk to, with the name of the player talking
     /// (the wait prompt names them, `crate::activate`).
     pub talkers: HashMap<u32, String>,
-    /// This player's conversation: its actor and how far apart the two were when it
-    /// began (the walked-away measure starts there).
-    began: Option<(FormId, f32)>,
+    /// This player's conversation: its actor, how far apart the two were when it began
+    /// (the walked-away measure starts there) and where the actor stood then.
+    began: Option<(FormId, f32, Option<[f32; 3]>)>,
 }
 
 impl Default for TalkGuard {
@@ -92,18 +97,25 @@ fn talking(own: u32, heard: &HashMap<u8, (u32, f32)>, now: f32) -> BTreeSet<Form
     heard.values().filter(|(_, at)| now - at < STALE).map(|(a, _)| *a).chain([own]).filter(|a| *a != 0).map(FormId).collect()
 }
 
+/// The reason [`talk_ends`] gives when the player walked away; that end waits for the line
+/// being said (`Game::break_off_after_line`).
+pub const WALKED_AWAY_WHY: &str = "walked away";
+
 /// Why this player's co-op conversation ends now, if it does (module notes): its player
-/// is down, a loading screen is up, or the two are
-/// `apart` more than [`WALKED_AWAY`] beyond the distance the talk `began` at. A fight is not
+/// is down, a loading screen is up, or the player walked away: the two are `apart` more
+/// than [`WALKED_AWAY`] beyond the distance the talk `began` at, and the player is that far
+/// from where the speaker stood when it began (`left`; unknown, `apart` stands for it). A
+/// speaker that walks off on its own is not the player walking away (#7792). A fight is not
 /// one of them: the line being said finishes first and `fnv_game` then closes the talk
 /// (`Game::break_off_for_combat`), so its end script runs.
-pub fn talk_ends(down: bool, loading: bool, apart: Option<f32>, began: f32) -> Option<&'static str> {
+pub fn talk_ends(down: bool, loading: bool, apart: Option<f32>, left: Option<f32>, began: f32) -> Option<&'static str> {
+    let far = |d: Option<f32>| d.is_some_and(|d| d > began + WALKED_AWAY);
     if down {
         Some("this player is down")
     } else if loading {
         Some("a loading screen")
-    } else if apart.is_some_and(|d| d > began + WALKED_AWAY) {
-        Some("walked away")
+    } else if far(apart) && far(left.or(apart)) {
+        Some(WALKED_AWAY_WHY)
     } else {
         None
     }
@@ -111,8 +123,25 @@ pub fn talk_ends(down: bool, loading: bool, apart: Option<f32>, began: f32) -> O
 
 /// Whether the world ends the conversation of `g` now: [`talk_ends`] with the game's own player
 /// state. Combat never does (see `talk_ends`).
-fn world_ends_talk(g: &Game, loading: bool, apart: Option<f32>, began: f32) -> Option<&'static str> {
-    talk_ends(g.is_dead(FormId::PLAYER_REF), loading, apart, began)
+fn world_ends_talk(g: &Game, loading: bool, apart: Option<f32>, left: Option<f32>, began: f32) -> Option<&'static str> {
+    talk_ends(g.is_dead(FormId::PLAYER_REF), loading, apart, left, began)
+}
+
+/// The world ends this player's talk for `why` ([`talk_ends`]): walked away, after the line
+/// being said (`Game::break_off_after_line`), else at once. Logged once.
+fn end_talk(g: &mut Game, actor: FormId, why: &'static str) {
+    if why != WALKED_AWAY_WHY {
+        if g.break_off_dialogue() {
+            info!("co-op talk: this player's conversation with {actor} ends: {why}");
+        }
+        return;
+    }
+    let asked = g.breaks_off_after_line().is_some();
+    if g.break_off_after_line(why) {
+        info!("co-op talk: this player's conversation with {actor} ends: {why}");
+    } else if !asked && g.breaks_off_after_line().is_some() {
+        info!("co-op talk: this player's conversation with {actor} ends after the line being said: {why}");
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -140,15 +169,18 @@ pub(crate) fn share(
     let now = time.elapsed_secs();
     // This player's talk ends when the world it runs in takes the player away.
     if let Some(actor) = g.dialogue.as_ref().map(|c| c.actor) {
-        let apart = player.as_deref().zip(sim.as_deref().and_then(|s| s.world.peek(actor))).map(|(p, a)| (0..3).map(|i| (p.feet[i] - a.pos[i]).powi(2)).sum::<f32>().sqrt());
-        if st.began.map(|(a, _)| a) != Some(actor) {
-            st.began = Some((actor, apart.unwrap_or(0.0)));
+        let dist = |p: [f32; 3], a: [f32; 3]| (0..3).map(|i| (p[i] - a[i]).powi(2)).sum::<f32>().sqrt();
+        let at = sim.as_deref().and_then(|s| s.world.peek(actor)).map(|a| a.pos);
+        let feet = player.as_deref().map(|p| p.feet);
+        let apart = feet.zip(at).map(|(p, a)| dist(p, a));
+        if st.began.map(|(a, ..)| a) != Some(actor) {
+            st.began = Some((actor, apart.unwrap_or(0.0), at));
         }
-        let began = st.began.map_or(0.0, |(_, d)| d);
-        if let Some(why) = world_ends_talk(g, loading.as_deref().is_some_and(|l| l.active()), apart, began) {
-            if g.break_off_dialogue() {
-                info!("co-op talk: this player's conversation with {actor} ends: {why}");
-            }
+        let (began, from) = st.began.map_or((0.0, None), |(_, d, at)| (d, at));
+        // How far the player is from where the speaker stood when the talk began.
+        let left = feet.zip(from).map(|(p, a)| dist(p, a));
+        if let Some(why) = world_ends_talk(g, loading.as_deref().is_some_and(|l| l.active()), apart, left, began) {
+            end_talk(g, actor, why);
         }
     }
     let own = g.dialogue.as_ref().map_or(0, |c| c.actor.0);
@@ -194,17 +226,32 @@ mod tests {
     #[test]
     fn a_talk_ends_when_its_player_is_taken_from_it() {
         // Talking, near, no fight: it goes on (a goodbye ends it in fnv_game).
-        assert_eq!(talk_ends(false, false, Some(120.0), 0.0), None);
-        assert_eq!(talk_ends(false, false, None, 0.0), None);
+        assert_eq!(talk_ends(false, false, Some(120.0), Some(120.0), 0.0), None);
+        assert_eq!(talk_ends(false, false, None, None, 0.0), None);
         // Down, a loading screen, walked away.
-        assert_eq!(talk_ends(true, false, Some(120.0), 0.0), Some("this player is down"));
-        assert_eq!(talk_ends(false, true, Some(120.0), 0.0), Some("a loading screen"));
-        assert_eq!(talk_ends(false, false, Some(WALKED_AWAY + 1.0), 0.0), Some("walked away"));
+        assert_eq!(talk_ends(true, false, Some(120.0), Some(120.0), 0.0), Some("this player is down"));
+        assert_eq!(talk_ends(false, true, Some(120.0), Some(120.0), 0.0), Some("a loading screen"));
+        assert_eq!(talk_ends(false, false, Some(WALKED_AWAY + 1.0), Some(WALKED_AWAY + 1.0), 0.0), Some("walked away"));
+        // Where the speaker stood is not known: the gap alone says it.
+        assert_eq!(talk_ends(false, false, Some(WALKED_AWAY + 1.0), None, 0.0), Some("walked away"));
         // A talk a script's actor opens from afar (the Strip messenger, ~1200 units) goes
         // on at that distance and ends only once the player is WALKED_AWAY farther off.
-        assert_eq!(talk_ends(false, false, Some(1196.0), 1196.0), None);
-        assert_eq!(talk_ends(false, false, Some(1196.0 + WALKED_AWAY - 1.0), 1196.0), None);
-        assert_eq!(talk_ends(false, false, Some(1196.0 + WALKED_AWAY + 1.0), 1196.0), Some("walked away"));
+        assert_eq!(talk_ends(false, false, Some(1196.0), Some(1196.0), 1196.0), None);
+        assert_eq!(talk_ends(false, false, Some(1196.0 + WALKED_AWAY - 1.0), Some(1196.0 + WALKED_AWAY - 1.0), 1196.0), None);
+        assert_eq!(talk_ends(false, false, Some(1196.0 + WALKED_AWAY + 1.0), Some(1196.0 + WALKED_AWAY + 1.0), 1196.0), Some("walked away"));
+    }
+
+    /// #7792: the speaker walking off (Sunny's package taking her to the saloon in the middle
+    /// of her reward line) is not the player walking away: the player still stands where the
+    /// talk began, so the talk goes on however far the speaker went.
+    #[test]
+    fn a_speaker_walking_off_is_not_the_player_walking_away() {
+        // Begun 80 units apart; Sunny is now 900 units off, the player 80 from where she stood.
+        assert_eq!(talk_ends(false, false, Some(900.0), Some(80.0), 80.0), None);
+        // The player followed her: near her, far from her old place. Not walked away either.
+        assert_eq!(talk_ends(false, false, Some(100.0), Some(900.0), 80.0), None);
+        // The player left her old place and is far from her: walked away.
+        assert_eq!(talk_ends(false, false, Some(900.0), Some(900.0), 80.0), Some(WALKED_AWAY_WHY));
     }
 
     /// A speaker in combat does not end the talk here: the line it is saying finishes (its end
@@ -233,7 +280,7 @@ mod tests {
         g.dialogue = Some(Conversation { actor, through: None, line: None, choices: Vec::new(), topic_list: false, lines: 0, then: None, ending: false });
         g.awareness.actors.entry(actor).or_default().state = fnv_game::awareness::State::Combat;
         assert!(g.awareness.state(actor).in_combat());
-        assert_eq!(world_ends_talk(&g, false, Some(100.0), 100.0), None, "the fight leaves the talk to the game");
-        assert_eq!(world_ends_talk(&g, true, Some(100.0), 100.0), Some("a loading screen"));
+        assert_eq!(world_ends_talk(&g, false, Some(100.0), Some(100.0), 100.0), None, "the fight leaves the talk to the game");
+        assert_eq!(world_ends_talk(&g, true, Some(100.0), Some(100.0), 100.0), Some("a loading screen"));
     }
 }

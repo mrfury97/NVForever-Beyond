@@ -1,0 +1,23 @@
+[[scenario]]
+name = "tiles-hud-notices"
+source = "[design] T12 leftovers (docs/spec-notes/hud.md §14.11; read with JIP's GetUIFloatAlt, whose `*:N` counts from the last child as the observed paths were read, #2298): corner-messages and quest-messages with [UI] TileMenus=HUDMainMenu: the hand-built queues' lines drawn from Messages' code-made copies (*:0 bracket, *:1 text at x 130 y 5 depth 2, *:2 icon [observed]) and QuestReminder's (the banner and the objectives with their boxes at the hand-built places), the hand-built areas hidden"
+note = "45 s as quest-messages: the add-ons' six quest notices queue before VCG02's completed line, which comes on screen at about 41 s; the corner messages at 1 s as corner-messages, the quest lines as quest-messages; the console's read at 15 s comes after both shots"
+areas = ["ui", "hud", "corner-messages", "quest-messages"]
+paths = ["engine/nvf-play/src/tiles/notices.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/corner_messages.rs", "engine/nvf-play/src/quest_messages.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "1:message:FactionReminderNCR,1.1:message:AbilityWellRestedStartMsg,3:objective:VCG02:3,9:objective_done:VCG02:3,9.1:objective:VCG02:5", NVF_PLAY_TEST_CONSOLE = "15:PrintC \"tiles notices %g %g %g %g\", (GetUIFloatAlt \"HUDMainMenu/Messages/*:1/x\"), (GetUIFloatAlt \"HUDMainMenu/Messages/*:1/depth\"), (GetUIFloatAlt \"HUDMainMenu/Messages/*:0/width\"), (GetUIFloatAlt \"HUDMainMenu/Subtitles/*:0/x\");15.4:close", NVF_PLAY_TEST_SHOTS = "5:tiles_hud_notices_banner.png,12.5:tiles_hud_notices_objectives.png" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 45
+order = [[
+  { re = 'tiles: Messages text "[^"]+" \[message 00173898\]$', label = "FactionReminderNCR" },
+  { re = 'tiles: Messages text "[^"]+" \[message 00062747\]$', label = "AbilityWellRestedStartMsg" },
+]]
+expect = [
+  { re = 'tiles: HUDMainMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\); hand-built HUD hidden\s*$', label = "the messages, quest notices and subtitles are no longer kept hand-built" },
+  { re = 'corner message: "[^"]+" for 10 s, icon default \(\d+ waiting\) \[message 00062747\]$', label = "AbilityWellRestedStartMsg, no icon and 10 s" },
+  "tiles: QuestReminder banner Quest added: BACK IN THE SADDLE",
+  { re = 'tiles: QuestReminder 1 objectives: (?!COMPLETED: )[^|]+', label = "VCG02's objective 3, open" },
+  { re = 'tiles: QuestReminder 2 objectives: COMPLETED: [^|]+ \| (?!COMPLETED: )[^|]+', label = "objective 3 completed over objective 5" },
+  { re = 'script: print "tiles notices 130 2 470 400"', label = "the copies at the original's observed paths: the text *:1 at x 130 depth 2, the bracket *:0 470 wide, the subtitle text at x 400" },
+]
+manual = "tiles_hud_notices_banner.png: \"Quest added\" over BACK IN THE SADDLE at the left, the Well Rested message beside its icon and bracket at the top left, drawn once (no hand-built copy under them); tiles_hud_notices_objectives.png: the two objectives with a filled and an open square, the message still at the top left; compare with quest-messages' and corner-messages' frames"

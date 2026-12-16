@@ -1,0 +1,17 @@
+[[scenario]]
+name = "terrain-wireframe-near"
+source = "[design, #2676] under 4 x 4 near the terrain wireframe (engine/nvforever/src/terrain_wireframe.rs) shows each quadrant as drawn, outlined again when it is redrawn"
+note = "on from the start with 4 x 4 near: the loaded cells are outlined, and once the levels have settled and every outline shows its quadrants as drawn at that revision, the wireframe says so with the 4 x 4 quadrants it outlined"
+areas = ["rendering", "terrain"]
+paths = ["engine/nvforever/src/terrain_wireframe.rs", "engine/nvforever/src/terrain_lod.rs"]
+env = { NVF_PLAY_TEST_TERRAIN_LEVELS = "1" }
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--smooth-terrain", "4x4-near", "--terrain-wireframe"]
+run_seconds = 20
+expect = [
+  { text = "terrain wireframe: on (mode=detail(2:6) subdiv=4 bound=8 land-shift=4)", count = 1, label = "on from the start, on the run's 4 x 4 surface" },
+  { re = 'terrain wireframe: (\d+) cells outlined', range = [9, 100000], label = "the loaded cells are outlined" },
+]
+order = [[
+  { re = 'terrain wireframe: settled terrain revision [1-9]\d* outlined: (\d+) quadrants 4 x 4, [1-9]\d* cells', range = [1, 16], label = "a settled revision after a redraw outlined, with its 4 x 4 quadrants (the cell count is checked by the line above: cells may stream in after the revision is outlined)" },
+]]
+forbid = [{ text = "terrain wireframe: off", label = "it stays on" }, { text = "panicked", label = "no panic" }, { text = "Caught rendering error", label = "no rendering (validation) error" }]

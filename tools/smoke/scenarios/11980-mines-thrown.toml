@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mines-thrown"
+source = "owner 2026-10-19: the player's own mines arm as soon as they leave the hand, can be disarmed and taken like the placed ones, and never go off for the player (docs/spec-notes/combat-rules.md §11a)"
+note = "God mode, in Goodsprings, the player is given three frag mines, draws them, throws one and walks over where it landed"
+areas = ["combat"]
+paths = ["engine/nvf-play/src/mines.rs", "crates/fnv-combat/src/mine.rs", "crates/fnv-combat/src/projectile.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "0000433C:3", NVF_PLAY_TEST_EQUIP = "0000433C", NVF_PLAY_TEST_CONTROL = "14:weapon,17:fire,18:fire", NVF_PLAY_TEST_MOVE = "21:1:0:walk,25:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 28
+expect = [
+  { re = 'mines: 0x00000014 put down mine 0xFF[0-9A-F]{6} \(0x000043FA\) at .*armed', label = "the thrown mine comes to rest and is armed" },
+  { re = 'mines: 0xFF[0-9A-F]{6} drawn with its light parts', label = "it is drawn with its light" },
+  { re = 'mines: [1-9]\d* live mine\(s\) in the loaded cells', label = "it counts as a live mine" },
+]
+forbid = [{ re = 'mines: 0x00000014 sets off mine 0xFF', label = "the player sets off its own mine" }]

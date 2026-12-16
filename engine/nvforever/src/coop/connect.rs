@@ -74,13 +74,21 @@ pub const TITLE_ENV: &str = "NVF_COOP_TITLE";
 pub const PASSWORD_ENV: &str = "NVF_COOP_PASSWORD";
 
 /// The load order's hash, given to the matchmaking service by a host and compared by a guest
-/// before it connects (`nvf_coop::online`), and how many plugins it has (the browser's
-/// listing shows the count).
-static LOAD_ORDER: std::sync::OnceLock<(String, u32)> = std::sync::OnceLock::new();
+/// before it connects (`nvf_coop::online`), how many plugins it has (the browser's listing
+/// shows the count), and this game's store edition: both without the record-less store files
+/// at its end (`super::edition`, #8026).
+static LOAD_ORDER: std::sync::OnceLock<(String, u32, String)> = std::sync::OnceLock::new();
 
 /// Note the load order (main.rs, once the plugins are opened).
-pub fn set_load_order(plugins: &[String]) {
-    let _ = LOAD_ORDER.set((load_order_hash(plugins), plugins.len() as u32));
+pub fn set_load_order(plugins: &[super::edition::LoadOrderEntry]) {
+    let c = super::edition::compared(plugins);
+    for f in &c.left_out {
+        info!("co-op: {f} is a store edition's own file with no records: left out of the load-order check (edition {})", c.edition);
+    }
+    for f in &c.kept {
+        info!("co-op: {f} is a store edition's own file, but plugins load after it (their form IDs follow its slot): kept in the load-order check");
+    }
+    let _ = LOAD_ORDER.set((load_order_hash(&c.plugins), c.plugins.len() as u32, c.edition));
 }
 
 /// FNV-1a (64-bit) of the plugins' names, lower case, one per line, in order, in hex: the same
@@ -96,12 +104,17 @@ fn load_order_hash(plugins: &[String]) -> String {
 
 /// This game's load order hash (empty before the plugins are opened).
 pub(super) fn load_order() -> String {
-    LOAD_ORDER.get().map(|(h, _)| h.clone()).unwrap_or_default()
+    LOAD_ORDER.get().map(|(h, _, _)| h.clone()).unwrap_or_default()
 }
 
 /// How many plugins this game's load order has.
 pub(super) fn plugin_count() -> u32 {
-    LOAD_ORDER.get().map_or(0, |(_, n)| *n)
+    LOAD_ORDER.get().map_or(0, |(_, n, _)| *n)
+}
+
+/// This game's store edition (`super::edition`; `""` for none of the store files).
+pub(super) fn edition() -> String {
+    LOAD_ORDER.get().map(|(_, _, e)| e.clone()).unwrap_or_default()
 }
 
 /// A host's choices from the environment: a lobby a load restarted, or a scripted run.
@@ -187,7 +200,7 @@ pub(super) fn forget_lobby() {
 
 /// The online lobby's information for the service.
 fn host_info(name: &str, o: &HostOptions, place: &str, friendly_fire: bool) -> HostInfo {
-    HostInfo { name: name.into(), load_order_hash: load_order(), listing: super::browse::listing_for(o, name, place, friendly_fire, plugin_count()), password: o.password.clone() }
+    HostInfo { name: name.into(), load_order_hash: load_order(), listing: super::browse::listing_for(o, name, place, friendly_fire, plugin_count()), password: o.password.clone(), edition: edition() }
 }
 
 /// A host's link on `port`, every network, and its control, with the host's choices.
@@ -249,7 +262,7 @@ pub(super) fn guest_link(at: &str, name: &str, password: &str) -> Result<(Link, 
         let me = identity();
         let token = stack::token_of(&me.public());
         let fp = me.fingerprint();
-        let (stack, control) = Stack::join_online(&service, code, name, &load_order(), password, me).map_err(|e| trf("Cannot open a connection: {e}", &[("e", &e)]).to_string())?;
+        let (stack, control) = Stack::join_online(&service, code, name, &load_order(), &edition(), password, me).map_err(|e| trf("Cannot open a connection: {e}", &[("e", &e)]).to_string())?;
         info!("co-op: joining online code {at} through {service} as {name} (encrypted; this game's key {fp})");
         let admission = stack.admission();
         let s = Session::join_on(Box::new(stack), Box::new(admission), &[stack::ONLINE_HOST], 0, name, token);
@@ -407,6 +420,10 @@ pub(super) fn online_event(coop: &mut Coop, e: OnlineEvent, notes: &mut Vec<Stri
         }
         OnlineEvent::HostedOpen { relay, side, .. } => info!("co-op: a session on the hosted relay {relay} ({side:?} side)"),
         OnlineEvent::Note(n) => info!("co-op: online: {n}"),
+        OnlineEvent::OtherEdition { name, mine, theirs } => {
+            info!("co-op: another store edition: {} {theirs:?}, this game {mine:?} (joining goes on)", name.as_deref().unwrap_or("the host"));
+            notes.push(super::edition::notice(name.as_deref(), &mine, &theirs));
+        }
     }
 }
 

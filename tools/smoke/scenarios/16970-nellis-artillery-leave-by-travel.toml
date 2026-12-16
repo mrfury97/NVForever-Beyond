@@ -1,0 +1,15 @@
+[[scenario]]
+name = "nellis-artillery-leave-by-travel"
+source = "issue #2449 (owner): the Boomers' artillery kept shelling the player after they took the player in. NellisArtilleryScript counts the actors in its field in (OnTriggerEnter) and out (OnTriggerLeave); a player who fast-travelled out of the field got no OnTriggerLeave (the trigger's cell unloaded), stayed counted, and once Volare! runs the script no longer counts the player in or out, so the barrage never stopped. The player now leaves a trigger whose cell unloads with an OnTriggerLeave (engine/nvf-play/src/script_trigger.rs leave_reported)"
+note = "the player starts inside NellisArtilleryActivatorREF (0x000FF806) under fire, god mode; the console moves the player 90,000 units west (the field's cells unload), sets VMS15 stage 20 (Pearl's line), then puts the player back in the field"
+areas = ["scripts", "combat"]
+paths = ["engine/nvf-play/src/script_trigger.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "14:player.setpos x -60000;player.setpos y 121500;player.setpos z 12000;14.5:close;20:setstage 000FF5DF 20;20.5:player.setpos x 28955;player.setpos y 121500;player.setpos z 6000;21:close" }
+args = ["--world", "WastelandNV", "--pos=28955,121500,6000", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+order = [[
+  { text = "script: player entered trigger NellisArtilleryActivatorREF", label = "the player is in the artillery's trigger" },
+  { re = 'combat: explosion NellisArtilleryExplosion at', label = "shells land around the player" },
+  { text = "script: player left trigger NellisArtilleryActivatorREF", label = "travelling away (the field's cells unload) runs the trigger's OnTriggerLeave: the script counts the player out" },
+  { text = "script: player entered trigger NellisArtilleryActivatorREF", label = "back in the field once Volare! runs" },
+]]

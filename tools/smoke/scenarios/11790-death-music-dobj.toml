@@ -1,0 +1,13 @@
+[[scenario]]
+name = "death-music-dobj"
+source = "ESM audit group 8 (docs/spec-notes/default-objects.md §1): the default objects' Death Music (DefaultDeath, special\\death.mp3) is not shipped, so when the player dies the SOUN MUSDeath plays as before"
+areas = ["audio", "music"]
+paths = ["engine/nvf-play/src/music.rs", "crates/fnv-world/src/audio.rs"]
+env = { NVFOREVER_HOME = "death-music-dobj-recovery-delay-home", NVF_PLAY_TEST_CONSOLE = "7:setgs fPlayerDeathReloadTime 120;7.5:close;8:player.kill;8.3:close" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'console: fPlayerDeathReloadTime: \S+ -> 120', count = 1, label = "explicit loaded-GMST camera-only fixture delay is applied", known_failing = "#3283: no plugin of the base game holds fPlayerDeathReloadTime, so setgs answers 'No game setting'; the run starts no death recovery anyway (assisted-run policy)" },
+  { re = 'music: the player died: the music stops, MUSDeath \(0x[0-9A-F]{8}\) plays', label = "the SOUN fallback plays: the DOBJ's death music names no shipped file" },
+]
+forbid = [{ text = "death recovery:", label = "camera-only fixture does not dispatch recovery during its unchanged observation window" }, { text = "the default objects' death music", label = "no default objects' death music file in the shipped data" }]

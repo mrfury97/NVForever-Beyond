@@ -1,0 +1,12 @@
+[[scenario]]
+name = "goodbye-topic-unflagged"
+kind = "tool"
+source = "issue #3477: the GOODBYE topic's line ends the conversation when it is over without the Goodbye flag too, unless it leads on (fnv-game dialogue.rs ends_conversation; docs/spec-notes/dialogue.md §5). Keith (Aerotech Suite 200) says 0x0014E019, one of FalloutNV.esm's two unflagged GOODBYE lines; before, his topic list came back"
+areas = ["dialogue"]
+paths = ["crates/fnv-game/src/dialogue.rs"]
+commands = [["dialogue", "talk", "--schema", "schemas/fnv", "--actions", "tools/smoke/actions/keith-goodbye.actions.json", "{data}", "FalloutNV.esm"]]
+expect = [
+  { json = "events.?kind=choice_made.info", equals = "0x0014E019" },
+  { json = "events.?kind=choices_offered.actor", count = 1, label = "his topic list does not come back" },
+  { json = "events.?kind=dialogue_ended.reason", equals = "goodbye" },
+]

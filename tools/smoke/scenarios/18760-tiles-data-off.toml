@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-data-off"
+source = "[design] pipboy.md section 5.3.1: without the switch the DATA page is the hand-built one: nothing of the tile page runs, and its quests, hints, clicks and log lines work as before"
+note = "the same steps and times as tiles-data-quests, at the hand-built places (the X hint about 860, 145 and the quest about 200, 150 there too). Shots to compare with it."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,14:tab=2,16:point=200:150,17:click=200:150,18:point=off,19:click=860:145,21:tab=2,23:close,25:open,27:close", NVF_PLAY_TEST_SHOTS = "15.5:tiles_data_off.png,20:tiles_data_off_world.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 30
+expect = [
+  { re = 'tiles: MapMenu|MapMenu drawn by hand', count = 0, label = "switch off: nothing of the tile page runs without its switch" },
+  { re = 'pipboy hints: data quests: Show Location \[X\]$', min = 1, label = "switch off: the Quests hint as before" },
+  { re = 'pipboy data: active quest ', min = 1, label = "switch off: the click on the quest makes it active, as before" },
+  { text = "pipboy: DATA World Map", min = 1, label = "switch off: the Show Location hint's click shows the World Map, as before" },
+]
+order = [["pipboy: DATA Quests", "pipboy: DATA World Map", "pipboy: DATA Quests", "pipboy: down", "pipboy: up, page DATA tab Quests"]]

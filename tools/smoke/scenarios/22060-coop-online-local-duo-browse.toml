@@ -1,0 +1,27 @@
+[[scenario]]
+name = "coop-online-local-duo-browse"
+source = "[design, #3795] docs/design/coop-networking.md section 12 (the online duo offline) and docs/design/coop-lobby-browser.md section 9 (a public host browsed): the matchmaking service runs in the game (NVF_COOP_SIGNAL=local) and a guest with no window joins (NVF_COOP_TEST_GUEST), so one launch needs no second game and no internet"
+note = "Hosts a public lobby with a title and a password on UDP port 27997 (NVF_COOP_HOST, the variable a load's restart carries the lobby in). The test guest joins by its online code through the service with the password, the host lets it in (join approval's Let In), and they connect on loopback. Then the Browse tab lists the lobby, a row opens, the Players heading sorts and the row's Report reaches the service"
+areas = ["coop", "menus"]
+paths = ["engine/nvf-coop/src/**", "engine/nvforever/src/coop/connect.rs", "engine/nvforever/src/coop/browse.rs", "engine/nvforever/src/coop/test_service.rs", "engine/nvforever/src/coop/net_settings.rs", "engine/nvf-play/src/lobby.rs", "crates/nvf-signal/**", "crates/nvf-signal-server/**", "crates/nvf-nat/**"]
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27997", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Smoke lobby", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit,19:admit,22:admit,25:admit,28:admit,32:browse,36:row=0,37:sort=players,38:report,39:report-yes" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 48
+expect = [
+  { re = 'co-op: test aid NVF_COOP_SIGNAL=local: the matchmaking service runs in this game at http://127\.0\.0\.1:\d+', label = "the service runs in the game" },
+  { re = 'co-op: hosting on UDP port 27997 \(encrypted', label = "the lobby opens on the port the environment names" },
+  { re = 'co-op: lobby code \w{3}-\w{3}', label = "the host's lobby has an online code" },
+  { re = 'lobby: LetIn\(\d+\)', label = "the host lets the guest in (join approval)" },
+  { re = "co-op connect: side=guest path=(lan|direct|ipv6) ", label = "the guest finds a direct path on loopback (IPv6 loopback counts)" },
+  { re = 'co-op test guest: SmokeGuest welcomed as player 2', label = "the guest joins as player 2, with the password" },
+  { re = '''co-op: online: guest \d+'s path: (lan|direct)''', label = "the host names the guest's path" },
+  { re = 'co-op: the lobby browser lists 1 public lobbies', label = "the Browse tab lists the public lobby" },
+  { re = 'lobby: Browse row 0: Smoke lobby \(\w{3}-\w{3}\)', label = "the row opened is the host's own, by its title" },
+  { text = "lobby: SortBy(Players)", label = "the Players heading sorts the table" },
+  { re = 'co-op: reported public lobby \S+', label = "the opened row's Report reaches the service" },
+]
+forbid = [
+  { text = "panicked", label = "no panic" },
+  { text = "co-op test guest: SmokeGuest failed to join", label = "the guest is not refused (the password matches)" },
+  { text = "co-op: the lobby browser:", label = "the Browse request does not fail" },
+]

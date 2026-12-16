@@ -42,7 +42,10 @@ come from MO2; its code does not. Only this page changes.
   numbers it [hypothesis: to confirm on a running MO2]); a higher number sits lower and wins. A locked mod or a mod with a problem gets
   an icon, and the details are in its tooltip. Separators are written as MO2's
   `Name_separator`. They can collapse, and dragging one moves its group with it. Dragging
-  works only while the list is in priority order.
+  works only while the list is in priority order. The right-click menu of any row can
+  also collapse or expand every separator at once, the ones a filter hides too; whether
+  each one is collapsed is kept in the lock file beside the list (`mod-locks.txt`, or a
+  profile's `locks.txt`), not in the list itself.
 - **Search.** The search box matches name, type, tag and note. A filter list beside it
   picks All, On, Off, Conflicts or Has plugin.
 - **Tabs.**
@@ -78,6 +81,18 @@ come from MO2; its code does not. Only this page changes.
     **Run** of each program shows a notice saying it may change files in `Data`, with **Run
     it** and **Cancel**; once a program has started it is not asked about again, unless its
     path changes (`tools-ack.txt`).
+    **Edit…** opens the tool editor as its own window, centred over the page `[design]`:
+    Name, Program (**Locate…**), Arguments, Start in (the folder the program starts in;
+    **Browse…** picks it, or off Windows opens the path box) and "Close the launcher when it
+    starts", with **Save** and **Cancel** at the bottom; Escape or the window's close button
+    is Cancel. With the close box ticked, a successful start closes the launcher the way Play
+    does when "Close the launcher when the game starts" is on `[design]`. A tool's row shows
+    its arguments, its folder and "closes the launcher" on its second line when set.
+
+    `tools.txt` (in the launcher home) holds one tool a line,
+    `name<TAB>path<TAB>arguments<TAB>folder`. A tool with the close box set takes a fifth
+    field, `…<TAB>1`; a tool without it keeps the four-field line, which older launchers still read; they skip a
+    five-field line, so a tool with the close box set is missing from their list, and lost if an older launcher saves the list `[design]`. A line with more than five fields is skipped.
   - Profile: the name box and Add profile, then the profiles as a list: a left click picks
     one, a double click loads it, and Load, Open folder, Duplicate, Rename and Delete act on
     the picked one (right-click a profile for the same menu).
@@ -118,8 +133,40 @@ come from MO2; its code does not. Only this page changes.
     it back if the swap was cut off, and removes dead copies
     ([mod-folders.md](mod-folders.md), "Folders that are never mods").
 
+### Selection (X2)
+
+`[design]` The mod list selects like a file manager's list (`src/mod_select.rs`):
+
+- A plain click selects that mod alone and makes it the anchor.
+- Ctrl (Cmd on macOS) + click adds the mod to the selection or takes it out, and makes it the anchor.
+- Shift + click selects the visible mods between the anchor and the clicked mod, in either
+  direction. Separators and rows hidden by the search or the filter are skipped. The anchor
+  stays, so a second Shift + click grows or shrinks the range from the same mod. Without a
+  visible anchor it selects the clicked mod alone.
+- Ctrl + Shift + click adds that range to the selection.
+- A right click on a mod outside the selection selects it alone; on a selected mod it keeps
+  the selection.
+- A click no longer filters the Plugins tab. The mod's context menu has **Show only its
+  plugins** (**Show all plugins** while it is the one shown); the Plugins tab's **Show every
+  plugin** button still clears it.
+
 The page is `mods_page` in `src/app.rs`; the tabs, the split and the log's line count are
 its constants there.
+
+## New, missing and refreshed mods
+
+- A listed mod whose folder is not in `mods` keeps its row, marked "missing", on the page,
+  across restarts and in a loaded profile, until the player removes it. Its plugins keep
+  their lines, and the game is not given its folder [design].
+- `mod-plugins.txt` in the launcher home records each listed mod's plugins, `mod<TAB>plugin`
+  a line, the mod's name in lower case, so this works after a restart [design].
+- A folder put into `mods` by hand is listed off. With no `mod-order.txt` yet, every folder
+  is on. A mod the launcher installs is on [design].
+- The game loads a folder `mod-order.txt` does not name, so Play, Co-Op and the benchmark
+  first list any such folder, off [design].
+- **Refresh** finds new folders and their plugins, drops the lines of plugins whose files are
+  gone (not a missing mod's) and reads the launcher's profiles again. If the open profile's
+  folder is gone, no profile is open afterwards and the lists stay on the page [design].
 
 ## A profile is a name and two lists
 

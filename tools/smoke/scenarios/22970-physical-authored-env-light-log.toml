@@ -1,0 +1,21 @@
+[[scenario]]
+name = "physical-authored-env-light-log"
+source = "[design, #6467 slice S0] docs/spec-notes/pbr-materials.md \"Measuring the environment light\": the developer aid NVF_PLAY_DEBUG_ENV_LIGHT_LOG=1 (env_light_log.rs) logs, under Physical lighting with an authored set in the mount, the sky's diffuse and specular cubes and the synthetic cube up, toward the horizon and down in one unit, and the synthetic cube against the sky; it reads no texture back, so the scene capture has no value"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/env_light_log.rs", "engine/nvforever/src/physical_ibl.rs", "engine/nvf-assets/src/reflection_cube.rs"]
+requires = ["NVF_SMOKE_DEV_AIDS"]
+env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "physical-reflect-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_DEBUG_ENV_LIGHT_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720", "--graphics-only", "physical-pbr,authored-materials,authored-reflections"]
+run_seconds = 20
+timeout = 180
+expect = [
+  { text = "env light log: on (NVF_PLAY_DEBUG_ENV_LIGHT_LOG=1): one line per change of the world camera's environment sources", count = 1, label = "the aid is added with its variable 1" },
+  { re = 'env light: outdoors, hour 12\.\d\d; world camera: diffuse map sky, specular map synthetic, intensity [\d.]+ \(light_unit [\d.]+, raw sky preset scale [\d.]+\); irradiance / pi ', label = "once the synthetic cube is on the GPU: the sky's diffuse map beside the synthetic cube's specular" },
+  { re = 'env light: outdoors, .* sky diffuse \(physical, the rebuild.s convolution before the GPU cloud pass, rebuild [1-9]\d*\) up \[[^\]]+\] L [\d.]+ horizon \[[^\]]+\] L [\d.]+ down \[[^\]]+\] L [\d.]+; sky specular level 0 \(physical, cosine mean of the texels\) up .* synthetic level 0 \(display units, cosine mean of the texels, generation [1-9]\d*\) up .*; synthetic / sky diffuse by L: up [\d.]+, horizon [\d.]+, down [\d.]+; synthetic / sky specular level 0 by L: up [\d.]+, horizon [\d.]+, down [\d.]+; scene capture: none in this run$', label = "each source's three values and the ratios, the capture absent under Physical lighting" },
+]
+forbid = [
+  { re = 'pbr mount pack: FAIL' },
+  { text = "scene capture: not available without a read-back", label = "no capture under Physical lighting" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error' },
+]
+note = "Written 2026-12-11 for #6467 slice S0, first run 2026-12-12 (passes); needs a build with the developer aids (cargo build --release -p nvforever --features dev-aids, NVF_SMOKE_DEV_AIDS set). One line per change of the sources, never during a fade of the synthetic cube; the values are the main session's to read (the ratio over the hours is what the later slices are decided from). The first lines may come before the synthetic cube is on the GPU (specular map sky, synthetic level 0: none), so only the paired line is expected."

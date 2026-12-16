@@ -1,0 +1,23 @@
+[[scenario]]
+name = "mq-beggar-expose-tyrone"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/beggar-expose-tyrone.actions.json: Don't Make a Beggar of Me (VMS04), Tyrone exposed: the suitcase and Chomps (10-30), Tyrone hands over the shipment (40), Lieutenant Hayes told (45)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/beggar-expose-tyrone.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/beggar-expose-tyrone.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS04 10.stage", equals = 10, label = "beggar-expose-tyrone, milestone: VMS04 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS04 10.done.10", equals = true, label = "beggar-expose-tyrone, milestone: VMS04 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS04 20.stage", equals = 20, label = "beggar-expose-tyrone, milestone: VMS04 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS04 20.done.20", equals = true, label = "beggar-expose-tyrone, milestone: VMS04 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS04 30.stage", equals = 30, label = "beggar-expose-tyrone, milestone: VMS04 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS04 30.done.30", equals = true, label = "beggar-expose-tyrone, milestone: VMS04 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS04 40.stage", equals = 40, label = "beggar-expose-tyrone, milestone: VMS04 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS04 40.done.40", equals = true, label = "beggar-expose-tyrone, milestone: VMS04 40: done.40 = true" },
+  { json = "observations.?label=final: VMS04 45.stage", equals = 45, label = "beggar-expose-tyrone, final: VMS04 45: stage = 45" },
+  { json = "observations.?label=final: VMS04 45.done.45", equals = true, label = "beggar-expose-tyrone, final: VMS04 45: done.45 = true" },
+  { json = "observations.?label=final: VMS04 45.completed", equals = true, label = "beggar-expose-tyrone, final: VMS04 45: completed = true" },
+  { json = "steps.*.error", count = 0, label = "beggar-expose-tyrone: no step fails" },
+  { json = "given_errors.*", count = 0, label = "beggar-expose-tyrone: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "push"
+source = "CLAUDE.md: after actor collision or pushing changes (docs/spec-notes/physics.md §6.8): the player stands on Easy Pete's noon walk"
+areas = ["blocking", "physics"]
+paths = ["engine/nvf-play/src/blocking.rs", "engine/nvf-play/src/hitvol.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOTO = "1:-67790:3450:8425" }
+args = ["--cell", "Goodsprings", "--play", "--npc-packages", "EasyPeteRef", "--hour", "12"]
+run_seconds = 30
+expect = [
+  "used door 0x0010636F",
+  { re = 'actors pushed aside:.*one the player in (?P<n>\d+)', range = [150, 250], label = "one the player in about 200 steps" },
+]

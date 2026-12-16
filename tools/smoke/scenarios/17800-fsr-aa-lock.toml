@@ -1,0 +1,10 @@
+[[scenario]]
+name = "fsr-aa-lock"
+source = "docs/design/fsr-upscaling.md: Native AA explicitly disables the engine AA row, ignores edits while locked, and restores saved 8x when FSR is disabled"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "fsr-aa-lock-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:19", NVF_PLAY_TEST_SETTINGS = "11:anti-aliasing=0,14:fsr-upscaling=Off", NVF_PLAY_TEST_PAUSE_MENU = "12:shot" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--msaa", "8", "--fsr", "native-aa", "--no-voice", "--no-lodgen"]
+run_seconds = 21
+expect = ["graphics: FSR NativeAa active; native anti-aliasing off", "FSR dispatch active: 3.1.4, 1280x720 -> 1280x720", "pause menu: screenshot pause_settings.png", "settings: fsr-upscaling Off", "graphics: multisampling 8x"]
+forbid = ["settings: anti-aliasing Off", "FSR dispatch failed", "FSR 3.1 unavailable", "Shader validation error", "Validation Error"]

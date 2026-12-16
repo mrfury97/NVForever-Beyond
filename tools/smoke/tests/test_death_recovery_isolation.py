@@ -13,13 +13,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from smoke import runner
 from smoke.plan import plan
-from smoke.scenarios import load_text
+from smoke.scenarios import load
 
 
 class DeathRecoveryLaunchTests(unittest.TestCase):
     def deliver(self, name):
-        registry = Path(os.environ.get("NVF_DEATH_BOUNDARY_REGISTRY", Path(__file__).resolve().parent.parent / "scenarios.toml"))
-        suite = load_text(registry.read_bytes().decode("utf-8"), base=registry.parent)
+        registry = Path(os.environ.get("NVF_DEATH_BOUNDARY_REGISTRY", Path(__file__).resolve().parent.parent / "scenarios"))
+        suite = load(registry)
         selected = [s for s in suite.scenarios if s.name == name]
         self.assertEqual(len(selected), 1)
         launch, = plan(suite, selected, no_merge=True)
@@ -31,7 +31,7 @@ from pathlib import Path
 home = os.environ.get("NVFOREVER_HOME")
 resolved = Path(home).resolve() if home else None
 if resolved:
-    assert resolved.parent == Path.cwd(), "only an owned home is admitted by this recorder"
+    assert Path.cwd().resolve() in resolved.parents, "only an owned home (in the out folder) is admitted by this recorder"
     (resolved / "saves").mkdir(parents=True)
     (resolved / "profile.marker").write_text("authored owned profile", encoding="utf8")
 print("DEATH_BOUNDARY " + json.dumps({"argv":sys.argv[1:], "cwd":str(Path.cwd()),
@@ -61,8 +61,9 @@ print("DEATH_BOUNDARY " + json.dumps({"argv":sys.argv[1:], "cwd":str(Path.cwd())
             self.assertEqual(receipt["console"], launch.env.get("NVF_PLAY_TEST_CONSOLE"))
             self.assertEqual(receipt["hit"], launch.env.get("NVF_PLAY_TEST_HIT"))
             if receipt["home"]:
-                self.assertEqual(Path(receipt["resolved_home"]).parent, root)
+                self.assertIn(root.resolve(), Path(receipt["resolved_home"]).parents)
                 self.assertEqual(receipt["marker"], "authored owned profile")
+            receipt["out"] = str(root.absolute())
             return receipt, launch
 
     def test_recovery_positive_delivers_explicit_opt_in_to_the_owned_home(self):
@@ -76,11 +77,13 @@ print("DEATH_BOUNDARY " + json.dumps({"argv":sys.argv[1:], "cwd":str(Path.cwd())
     def test_own_hit_delivers_no_automatic_recovery_opt_in(self):
         receipt, _ = self.deliver("player-own-hit-no-credit")
         self.assertIsNone(receipt["opt_in"])
+        self.assertEqual(Path(receipt["home"]), Path(receipt["out"]) / "player-own-hit-no-credit.home", "a home of its own, never the player's (#4379, #7903)")
         self.assertEqual(receipt["hit"], "8:player:500:0x0007EA25")
 
     def test_grenade_self_kill_delivers_no_automatic_recovery_opt_in(self):
         receipt, _ = self.deliver("g5-self-kill-1")
         self.assertIsNone(receipt["opt_in"])
+        self.assertEqual(Path(receipt["home"]), Path(receipt["out"]) / "g5-self-kill-1.home", "a home of its own, never the player's (#4379, #7903)")
 
     def test_dead_save_refusal_keeps_its_owned_home_without_recovery_opt_in(self):
         receipt, _ = self.deliver("save-refused-when-dead")

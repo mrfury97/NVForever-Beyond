@@ -1,0 +1,13 @@
+[[scenario]]
+name = "talk-julie-topic-list-leave"
+source = "#1595 (docs/design/dialogue-play.md §2): Julie Farkas's top level offers no Goodbye in the data; Tab (the aid's leave) leaves a topic list without one instead of trapping the player"
+note = "the player beside Julie Farkas (VFSJulieFarkasREF 0x00115C5F) in the Old Mormon Fort at noon; the aid talks at 10 s and leaves at her topic list"
+areas = ["dialogue"]
+paths = ["engine/nvf-play/src/dialogue.rs", "crates/fnv-game/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_TALK = "10:VFSJulieFarkasREF=leave", NVF_PLAY_TEST_TALK_DELAY = "3" }
+args = ["--play", "--world", "FreesideFortWorld", "--pos=7915,2120,1000", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  { re = "dialogue: test aid .*leaves 0x00115C5F's topic list, which offers no Goodbye", count = 1, label = "the aid's leave at her top level ends the conversation", known_failing = "since #2378 (2026-11-13): a quest's conditions count for a voice type without Allow Default Dialog, and the Generic quest's list names FemaleAdult11, so Julie's top level offers Generic's Goodbye 0x00177392 and the aid picks it instead of leaving a list without one. The scenario needs another actor whose top level has no Goodbye, or observer check 127 says the original gives her none" },
+  { re = 'dialogue: Tab refused', count = 0, label = "Tab is not refused at her topic list" },
+]

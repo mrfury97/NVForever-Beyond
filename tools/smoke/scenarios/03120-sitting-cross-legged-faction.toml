@@ -1,0 +1,9 @@
+[[scenario]]
+name = "sitting-cross-legged-faction"
+source = "issue #5844: Honest Hearts' cross-legged floor sit (IDLE NVDLC02CrossLeggedSit 0x0100DFE6, under IsCurrentFurnitureObj NVDLC02FloorSitCrossMarker; its getting-on group NVDLC02FloorSitCrossDown and loop group NVDLC02FloorSitCrossDynamicIdles ask GetInFaction NVDLC02TribalsFaction 0x0100F675 == 1) is chosen for a member of that faction, as the game answers the furniture idles' GetInFaction for the actor: a Dead Horse at the Dead Horses camp (NPC NVDLC02DeadHorseEV03, ref 0x0100B826, whose record lists the faction) sits on the cross-legged marker 0x0100B818, 52 units away, with sitfloorcrossenter.kf (sequence SpecialIdle_SitFloorCrossEnter) and sitfloorcrossdynamicidle.kf (DynamicIdle_SitFloorh) [observed: fnvtool esm decode, world refs and nif anim, 2026-12-10]; before, the generic floor sit"
+note = "HonestHearts.esm is load-order index 02 among the ten masters, so the refs read 0200B826 and 0200B818"
+areas = ["furniture"]
+paths = ["engine/nvforever/src/furniture.rs", "crates/fnv-actor/src/furniture.rs", "crates/fnv-game/src/functions/actor.rs"]
+args = ["--play", "--world", "NVDLC02ZionCanyon", "--pos=27700,-29000,5100", "--hour", "12", "--no-voice", "--no-messages", "--npc-sit", "0200B826=0200B818:20"]
+run_seconds = 40
+expect = [{ re = 'furniture: 0200B826 .*; clips SpecialIdle_SitFloorCrossEnter / DynamicIdle_SitFloorh', label = "the Dead Horse sits cross-legged, by the faction's own clips" }]

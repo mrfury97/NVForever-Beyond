@@ -1,0 +1,26 @@
+[[scenario]]
+name = "dlssg-4x"
+source = "#2317, docs/design/dlss-frame-generation.md: Generated frames 4x picked on the settings page during play: three generated frames per real frame where the GPU offers them (DLSSGState::numFramesToGenerateMax), else as many as it offers"
+note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on. Tolerant of the GPU by the state line's limit: with 'frames to generate at most 1' (RTX 40 series) 4x is held back and 2x runs; from 3 up (RTX 50 series) 4x runs. The home of its own keeps the choice between runs, so the settings line is not expected."
+areas = ["graphics", "settings"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-4x-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:13", NVF_PLAY_TEST_SETTINGS = "11:frame-generation-frames=4x" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--no-voice", "--no-lodgen"]
+run_seconds = 36
+expect = [
+  { re = 'DLSS-G: options: mode On, (3 generated frame\(s\) per real frame \(at most ([3-9]|\d\d+)\)|1 generated frame\(s\) per real frame \(at most 1\)), 1280x720, depth and motion 853x480, .*: eOk', label = "on with 3 generated frames, or 1 where the GPU offers 1" },
+  { re = 'DLSS-G: state: status eOk, frames to generate at most (1, .*presented for the last frame 2|([3-9]|\d\d+), .*presented for the last frame 4);', min = 10, label = "four frames presented per real frame (two where the GPU offers one)" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok" },
+]
+forbid = [
+  { re = '\]\[streamline\]\[error\]', label = "an error from Streamline in dlssg-4x (e.g. a tagged image's format it cannot read)" },
+  { text = "Validation Error", label = "a Vulkan validation error" },
+  { text = "common constants cannot be found", label = "frame numbers out of step" },
+  { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk" },
+  { text = "tried again each frame", label = "slDLSSGSetOptions failing" },
+  { text = "Couldn't get swap chain texture", label = "an acquire timeout or failure" },
+  { re = 'present and acquire errors since last: [1-9]', label = "a VkResult error from DLSS-G's error callback" },
+  { text = "settings: frame-generation-frames has no such choice", label = "the Generated frames row without 4x" },
+]

@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-things-that-go-boom-wait"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/things-that-go-boom-wait.actions.json: Things That Go Boom (VMS23), Volare! done but the Boomers not yet asked: Crocker waits (VMS23 40)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/things-that-go-boom-wait.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/things-that-go-boom-wait.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS23 1.running", equals = true, label = "things-that-go-boom-wait, milestone: VMS23 1: running = true" },
+  { json = "observations.?label=milestone: VMS23 1.stage", equals = 1, label = "things-that-go-boom-wait, milestone: VMS23 1: stage = 1" },
+  { json = "observations.?label=milestone: VMS23 1.done.1", equals = true, label = "things-that-go-boom-wait, milestone: VMS23 1: done.1 = true" },
+  { json = "observations.?label=milestone: VMS23 10.stage", equals = 10, label = "things-that-go-boom-wait, milestone: VMS23 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS23 10.done.5", equals = true, label = "things-that-go-boom-wait, milestone: VMS23 10: done.5 = true" },
+  { json = "observations.?label=milestone: VMS23 10.done.10", equals = true, label = "things-that-go-boom-wait, milestone: VMS23 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS23 10.objective.10.displayed", equals = true, label = "things-that-go-boom-wait, milestone: VMS23 10: objective.10.displayed = true" },
+  { json = "observations.?label=final: VMS23 40.stage", equals = 40, label = "things-that-go-boom-wait, final: VMS23 40: stage = 40" },
+  { json = "observations.?label=final: VMS23 40.done.40", equals = true, label = "things-that-go-boom-wait, final: VMS23 40: done.40 = true" },
+  { json = "observations.?label=final: VMS23 40.objective.10.displayed", equals = true, label = "things-that-go-boom-wait, final: VMS23 40: objective.10.displayed = true" },
+  { json = "steps.*.error", count = 0, label = "things-that-go-boom-wait: no step fails" },
+  { json = "given_errors.*", count = 0, label = "things-that-go-boom-wait: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #1115, settable stages not walked)"

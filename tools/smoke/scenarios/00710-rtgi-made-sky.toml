@@ -1,0 +1,38 @@
+[[scenario]]
+name = "rtgi-made-sky"
+source = "[design, #3009 exterior S3] docs/design/rtgi-volume.md \"The exterior window\": an exterior window's volume made by hand (engine/nvforever/src/rtgi_volume/made.rs, NVF_PLAY_DEBUG_RTGI_MADE=sky), bound outdoors the way the window's driver will bind one: the empty texture under the start's screen, the made window (sky moments in bands) after it with the same view key; the pipelines that read it (NIF surfaces and the landscape) are there and none failed"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid). Bands of V along x at Goodsprings: look with NVF_PLAY_DEBUG_RTGI_SKY_VIEW=3."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_*", "engine/nvforever/src/rtgi_volume/**", "engine/nvforever/src/lights.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/terrain.rs",
+  "engine/nvforever/src/terrain.wesl", "engine/nvf-assets/src/nif_material*", "engine/vendor/bevy_pbr/src/render/mesh*.rs",
+]
+# As rtgi-made-volume: no pipeline or composed shader of another run, no scripts (the visit is the
+# same from its first frame).
+env = { NVF_PLAY_SCRIPTS = "0", NVF_PLAY_DEBUG_RTGI_MADE = "sky", NVF_PIPELINE_CACHE = "0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 20
+order = [[
+  "lights: RTGI volume hook installed",
+  { re = 'rtgi: exterior [0-9A-F]{8}, revision 1: the empty texture of \[3, 3, 12\] bound', label = "the empty texture is bound outdoors under the start's screen" },
+  "loading screen down after",
+  { re = 'rtgi: exterior [0-9A-F]{8}, revision 1: a solved texture of \[50, 26, 200\] bound', label = "the made window takes its place" },
+]]
+expect = [
+  { re = 'rtgi: the made window, revision 1: \[48, 24, 48\] points', count = 1, label = "the made window is made once (the player stands)" },
+  { re = 'rtgi: pipelines that read the volume: (?P<n>\d+) there, 0 to come, 0 failed', range = [1, 100000], label = "at least one pipeline that reads is there and none failed" },
+  { re = 'rtgi: \d+ allocations, \d+ uploads, \d+ binds, 0 dispatches; view bind groups \d+, with RTGI entries (?P<n>\d+)', range = [1, 100000000], label = "view bind groups were made with the three entries, and no readback" },
+]
+forbid = [
+  { text = "rtgi: the made window: ", label = "the made window is refused by its check" },
+  { text = "rtgi: unbound", label = "the window stays bound while the player stands outdoors" },
+  { text = "asked for with no screen up", label = "the window's first texture is bound under the start's screen" },
+  { text = "pipelines that read the volume failed", label = "a NIF or landscape pipeline that reads the window failed for good" },
+  { re = 'rtgi: .*; the stock light', label = "the hook or the device refused the window" },
+  { text = "hook's anchors not found", label = "the lighting hooks apply outdoors" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the window bound" },
+  { text = "GPU validation error", label = "a validation error with the window bound" },
+  { text = "Shader validation error", label = "a shader that reads the volume (NIF or landscape) does not compile" },
+  { text = "failed and will not be tried again", label = "any pipeline that failed for good outdoors" },
+]

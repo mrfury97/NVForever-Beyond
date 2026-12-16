@@ -1,0 +1,26 @@
+[[scenario]]
+name = "mq-high-times"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/high-times.actions.json: High Times (VFSHighTimes): Bill Ronte and Jacob Hoff sobered up, Julie Farkas's thanks (CompleteQuest)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/high-times.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/high-times.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VFSHighTimes started.running", equals = true, label = "high-times, milestone: VFSHighTimes started: running = true" },
+  { json = "observations.?label=milestone: VFSHighTimes started.objective.5.displayed", equals = true, label = "high-times, milestone: VFSHighTimes started: objective.5.displayed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes started.objective.15.displayed", equals = true, label = "high-times, milestone: VFSHighTimes started: objective.15.displayed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes dealer named.objective.5.completed", equals = true, label = "high-times, milestone: VFSHighTimes dealer named: objective.5.completed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes dealer named.objective.10.displayed", equals = true, label = "high-times, milestone: VFSHighTimes dealer named: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes dealer named.objective.60.displayed", equals = true, label = "high-times, milestone: VFSHighTimes dealer named: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes dealer dealt with.objective.60.completed", equals = true, label = "high-times, milestone: VFSHighTimes dealer dealt with: objective.60.completed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes Bill helped.objective.10.completed", equals = true, label = "high-times, milestone: VFSHighTimes Bill helped: objective.10.completed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes Bill helped.objective.70.completed", equals = true, label = "high-times, milestone: VFSHighTimes Bill helped: objective.70.completed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes Jacob helped.objective.20.completed", equals = true, label = "high-times, milestone: VFSHighTimes Jacob helped: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes Jacob helped.objective.80.completed", equals = true, label = "high-times, milestone: VFSHighTimes Jacob helped: objective.80.completed = true" },
+  { json = "observations.?label=milestone: VFSHighTimes Jacob helped.objective.90.displayed", equals = true, label = "high-times, milestone: VFSHighTimes Jacob helped: objective.90.displayed = true" },
+  { json = "observations.?label=final: VFSHighTimes completed.completed", equals = true, label = "high-times, final: VFSHighTimes completed: completed = true" },
+  { json = "observations.?label=final: VFSHighTimes completed.objective.90.completed", equals = true, label = "high-times, final: VFSHighTimes completed: objective.90.completed = true" },
+  { json = "steps.*.error", count = 0, label = "high-times: no step fails" },
+  { json = "given_errors.*", count = 0, label = "high-times: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

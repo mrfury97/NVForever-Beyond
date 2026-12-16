@@ -1,0 +1,14 @@
+[[scenario]]
+name = "occlusion-planes-vault21"
+source = "issue #1434 (docs/spec-notes/level-design.md §3.1-3.2): a portal wholly behind an occlusion plane is not followed"
+note = "2EOVault21 (Vault 21 hotel) has 16 rooms, 40 portals and 9 occlusion planes; from the start 1,127 meshes are behind planes and 8 portals lie wholly behind one (2026-11-06); screenshots with and without the planes at four headings were the same apart from the HUD"
+areas = ["renderer", "performance"]
+paths = ["engine/nvforever/src/occlusion.rs", "engine/nvforever/src/rooms.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1" }
+args = ["--cell", "2EOVault21", "--play", "--no-voice", "--no-messages"]
+run_seconds = 6
+expect = [
+  "occlusion: 0010FDEB: 9 planes",
+  { re = 'occlusion: 9 planes in front, (?P<n>\d+) of \d+ meshes hidden by planes', range = [200, 4000], label = "meshes behind the planes are hidden" },
+  { re = 'occlusion summary: .*, at most (?P<n>\d+) portals not followed', range = [1, 40], label = "portals behind a plane are not followed" },
+]

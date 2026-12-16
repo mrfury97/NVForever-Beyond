@@ -1,0 +1,26 @@
+[[scenario]]
+name = "radio-pipboy"
+source = "CLAUDE.md: after radio changes, the Pip-Boy radio with a script-started broadcast (radio.md §8)"
+areas = ["radio", "audio", "pipboy"]
+paths = ["crates/fnv-world/src/radio.rs", "crates/fnv-game/src/radio.rs", "engine/nvf-play/src/radio.rs", "engine/nvf-play/src/music.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "2:enable:RNVTARef,2:enable:vNCREmergencyRadioTARef,2:start:vNCREmergencyRadio", NVF_PLAY_TEST_RADIO = "4:next,12:next,20:previous,28:tune=vNCREmergencyRadioTA,52:off" }
+args = ["--cell", "Goodsprings", "--play"]
+run_seconds = 60
+expect = [
+  "pipboy radio: on, tuned to vCountryRadio",
+  { re = 'the Pip-Boy tuned to vCountryRadio playing sound\\songs\\radionv\\.*mp3' },
+  "vNCREmergencyRadioTA starts a conversation (StartRadioConversation)",
+  { re = 'the Pip-Boy tuned to vNCREmergencyRadioTA playing sound\\voice\\' },
+  { text = "subtitle: NCR Emergency Radio: ", count = 0, label = "no subtitle for the station's talk (owner, list 5 item 27; before: one was expected)" },
+  "ends its conversation: silent",
+  "ui_radio_static_lp.wav (loop",
+  "pipboy radio summary: off at exit",
+  { re = 'pipboy radio loudness \(RMS as played, before the Radio and master volumes\): songs (?P<n>[\d.]+)', range = [0.01, 1], label = "songs play at full level, not 12 dB down (#1077)" },
+  { re = '(?P<n>\d+) conversations started by scripts', range = [2, 1e9], label = "2 or more conversations started by scripts" },
+  { re = 'music summary: .*\b[1-9]\d* held by the Pip-Boy radio', label = "the Pip-Boy radio held the place's music (#3311)" },
+]
+order = [[
+  "pipboy radio: on, tuned to vCountryRadio",
+  "music: the Pip-Boy radio plays: the place's music is held",
+  "pipboy radio summary: off at exit",
+]]

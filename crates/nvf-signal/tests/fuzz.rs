@@ -40,7 +40,7 @@ fn from_service() -> impl Strategy<Value = FromService> {
     prop_oneof![
         (text(), prop::collection::vec(peer(), 0..6)).prop_map(|(code, peers)| FromService::Hosting { code, peers }),
         peer().prop_map(|peer| FromService::Waiting { peer }),
-        (peer(), text(), text(), cands(), text()).prop_map(|(peer, name, key, candidates, origin)| FromService::Join { peer, name, key, candidates, origin }),
+        (peer(), text(), text(), cands(), text(), prop::option::of(text())).prop_map(|(peer, name, key, candidates, origin, edition)| FromService::Join { peer, name, key, candidates, origin, edition }),
         (text(), text(), cands()).prop_map(|(host_key, host_name, candidates)| FromService::Accepted { host_key, host_name, candidates }),
         text().prop_map(|reason| FromService::Declined { reason }),
         (prop::option::of(peer()), cands()).prop_map(|(peer, candidates)| FromService::Candidates { peer, candidates }),
@@ -164,6 +164,7 @@ proptest! {
             name: "Courier".into(),
             listing: None,
             origin: None,
+            edition: None,
         };
         let (status, created) = si.create(&serde_json::to_string(&req).unwrap(), t0, 1_000);
         prop_assert_eq!(status, 200);

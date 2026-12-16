@@ -28,6 +28,7 @@ fnv-collide.workspace = true
 fnv-script.workspace = true
 fnv-game.workspace = true
 fnv-codemod = { path = "../../crates/fnv-codemod" }
+nvf-coop = { path = "../nvf-coop" }
 semver = "1"
 fnv-ui.workspace = true
 fnv-save.workspace = true
@@ -36,6 +37,7 @@ fnv-install.workspace = true
 fnv-util.workspace = true
 # The settings page's tabs, categories and row order, shared with the launcher (settings_layout.rs).
 nvf-settings-layout.workspace = true
+nvf-build.workspace = true
 fnv-combat.workspace = true
 fnv-actor.workspace = true
 fnv-voice.workspace = true
@@ -46,6 +48,8 @@ swash = "0.2.10"
 fnv-dds.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# A save body field that fails to read is named by its path (save/null_floats.rs, #7649).
+serde_path_to_error = "0.1"
 # Photo Mode's camera path files (photo_path.rs); the version nvforever reads TOML with.
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
 # A new hacking game on every visit to a terminal (terminal.rs); the generator
@@ -63,6 +67,12 @@ png = "0.18"
 # Photo mode names its pictures by the local date and time (photo_mode.rs); the version
 # fnv-game already builds (docs/design/dependencies.md), no second copy.
 jiff = "1"
+# The tool kit for live in-game tools (src/tool_kit/): the egui version nvforever
+# already builds its tool panel with (docs/design/dependencies.md), no second copy.
+bevy_egui.workspace = true
+# Co-op proximity voice chat (coop_voice/, #5224): the Opus codec as libopus 1.3.1 translated
+# to Rust, so no C toolchain or system library (BSD-3-Clause; docs/design/dependencies.md).
+unsafe-libopus = "0.2"
 
 # Reuse fnv-install's known-folder lookup dependency and the engine's tempfile
 # for atomic, no-replace publication of imported saves.
@@ -74,6 +84,12 @@ tempfile = "3"
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse"] }
+
+# macOS: the same rfd for Browse for save file (pause/fos_import.rs), AppKit's open panel.
+# Its macOS dependencies (objc2, objc2-app-kit, dispatch2, block2) are the objc2 0.6 family
+# winit and wgpu-hal's Metal backend already build. MIT.
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.15", default-features = false }
 
 # Linux: the same crate Bevy's clipboard builds (X11, and Wayland through its data-control
 # feature), no second copy (docs/design/dependencies.md). Text only: no image-data.
@@ -90,7 +106,7 @@ report-test-support = []
 test-fixtures = []
 default = ["intro-video"]
 # [design, #2652] Synthetic runtime fixtures for downstream engine tests.
-test-support = []
+test-support = ["fnv-codemod/test-support"]
 # The intro film before a new game (src/intro.rs); its Bink decoder is GPL-3.0-or-later,
 # as NVForever is (owner decision 2026-10-15).
 intro-video = ["dep:infinitier_bik_decoder"]

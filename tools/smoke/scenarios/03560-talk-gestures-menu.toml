@@ -1,0 +1,14 @@
+[[scenario]]
+name = "talk-gestures-menu"
+source = "docs/spec-notes/idles.md §12: an NPC in the dialogue screen plays the IDLE tree's talking gestures while it says its lines and a listening one while the player chooses"
+areas = ["idles", "dialogue"]
+paths = ["crates/fnv-game/src/idles.rs", "engine/nvforever/src/idles.rs", "crates/fnv-game/src/functions/ai_state.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "10:GSChetRef=leave", NVF_PLAY_TEST_TALK_DELAY = "4" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 40
+expect = [
+  { re = 'talk gesture: GSChetRef talks .* by DialogueIdles > TalkToPlayer > DialogTalking > ', min = 3, label = "Chet's talk clips from the dialogue screen's group, one per response at least (2026-10-16: 5 for 4 responses)" },
+  { re = 'talk gesture: GSChetRef listens .* by DialogueIdles > TalkToPlayer > DialogTalking > .*Listen', label = "a listen clip while the player chooses" },
+  { re = 'talk gesture summary: (?P<n>\d+) gestures picked while talking', range = [3, 20], label = "talk gestures counted" },
+  { re = 'idle summary: .* 0 by dialogue lines\)', label = "gestures are not counted as dialogue lines' idles (Chet's broom idle after the talk may be)" },
+]

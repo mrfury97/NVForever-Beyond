@@ -1,0 +1,18 @@
+[[scenario]]
+name = "surface-buffer-off"
+source = "[design, #6151] docs/design/graphics-enhanced.md §3.28: the thin surface buffer is off without its developer aids (engine/nvforever/src/surface_buffer.rs): one start line says so and nothing of it is made, the developer view included"
+note = "Runs in a release build too (the aids are not read there). Written 2026-12-12 for #6151 S1, S2's view added to the forbidden lines; first run on S2's branch 2026-12-13 on a dev-aids build (passes)."
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/surface_buffer.rs", "engine/nvforever/src/surface_buffer/", "engine/nvforever/src/surface_buffer_resolve.wesl", "engine/nvforever/src/surface_buffer_view.wesl", "engine/nvforever/src/surface_buffer_count.wesl", "engine/nvf-assets/src/surface_buffer.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/vendor/bevy_core_pipeline/src/core_3d/main_opaque_pass_3d_node.rs", "engine/vendor/bevy_pbr/src/material.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/vendor/bevy_pbr/src/render/forward_io.wesl", "engine/vendor/bevy_pbr/src/wireframe.rs"]
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { text = "surface buffer: off: no reader", count = 1, label = "the start line says it is off and why" },
+]
+forbid = [
+  { text = "surface buffer: on", label = "never on without the aid" },
+  { text = "surface buffer view:", label = "no developer view without its aid" },
+  { text = "surface buffer stats:", label = "no count without the view's aid" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "panicked", label = "no panic" },
+]

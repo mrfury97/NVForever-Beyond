@@ -10,7 +10,10 @@
 //!   reference's position in the simulation (a marker), at its height plus the player's
 //!   eye height [design: a marker on the floor is looked at as a person standing there
 //!   would be]. A target that is not in the world (disabled, not loaded) leaves the head
-//!   to the proximity choice: "until … the target leaves the loaded area" [documented].
+//!   to the proximity choice: "until … the target leaves the loaded area" [documented];
+//!   the game lets the Look go then (`Game::end_looks_out_of_loaded_area`). A marker in
+//!   another interior or worldspace than the actor is never aimed at, here or for the
+//!   body (#7056).
 //! - **The body.** With Look's `rotateBody` 1 "Actor will rotate his entire body to
 //!   Target ref" [documented: GECK wiki Look]. An actor the AI runs (every actor with
 //!   `--play`) is turned by `fnv_ai` at 145°/s and kept on the target, walking on along
@@ -100,7 +103,7 @@ fn show(
                 Some(LookAt::Actor(t.0))
             } else {
                 let s = sim.as_deref()?;
-                if !s.present(t.0) {
+                if !s.present(t.0) || !same_space(s, id, t) {
                     return None;
                 }
                 let pos = s.world.peek(t).map(|r| r.pos).or_else(|| s.refs.get(t).map(|p| p.pos))?;
@@ -167,8 +170,9 @@ pub(crate) fn turn_bodies(
     let by_ref: HashMap<u32, Entity> = actors.iter().map(|a| (a.1.reference, a.0)).collect();
     let name = |r: FormId| if r == FormId::PLAYER_REF { "the player".to_string() } else { game.map_or_else(|| format!("{:08X}", r.0), |g| g.data.name(r)) };
     // Where the target stands (Bevy space): the player's feet, a drawn actor, else the
-    // reference's place in the simulation (a marker); none when it is not in the world.
-    let place_of = |to: FormId| -> Option<Vec3> {
+    // reference's place in the simulation (a marker); none when it is not in the world
+    // or not in `who`'s space ([`same_space`]).
+    let place_of = |who: FormId, to: FormId| -> Option<Vec3> {
         if to == FormId::PLAYER_REF {
             return player.as_ref().map(|p| space::to_bevy(p.feet));
         }
@@ -176,7 +180,7 @@ pub(crate) fn turn_bodies(
             return Some(g.translation());
         }
         let s = sim.as_deref()?;
-        if !s.present(to.0) {
+        if !s.present(to.0) || !same_space(s, who, to) {
             return None;
         }
         s.world.peek(to).map(|r| r.pos).or_else(|| s.refs.get(to).map(|p| p.pos)).map(space::to_bevy)
@@ -215,7 +219,7 @@ pub(crate) fn turn_bodies(
             }
             continue;
         }
-        let Some(target) = place_of(to) else { continue };
+        let Some(target) = place_of(who, to) else { continue };
         let Ok(root) = transforms.get(entity).copied() else { continue };
         let Ok(parent) = globals.get(child_of.parent()).map(|g| g.affine()) else { continue };
         let off = yaw_pitch((parent * root.compute_affine()).inverse().transform_point3(target)).0;
@@ -267,11 +271,59 @@ pub(crate) fn turn_bodies(
     }
 }
 
+/// Whether `target` is in `actor`'s space in the simulation, the same interior cell or
+/// the same worldspace (`coop::space_of_ref`): a position in another space means nothing
+/// here (#7056). A reference with no cell is in no one's space.
+fn same_space(s: &SimState, actor: FormId, target: FormId) -> bool {
+    let space = crate::coop::space_of_ref(&s.world, target);
+    space != 0 && space == crate::coop::space_of_ref(&s.world, actor)
+}
+
 fn report(mut exit: MessageReader<AppExit>, looks: Res<ScriptLooks>) {
     if exit.read().next().is_some() {
         info!(
             "script look summary: {} looks started, {} stopped; {} body turns, {} bodies left to the AI, {} stayed",
             looks.started, looks.stopped, looks.body_turns, looks.by_ai, looks.stayed
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #7056: a Look's marker target is aimed at only in the actor's own interior or
+    /// worldspace; a target in another interior, or with no cell, is in no shared space.
+    #[test]
+    fn a_target_is_in_the_same_space_only_in_the_same_interior_or_worldspace() {
+        const ACTOR: u32 = 0x501;
+        const SAME_ROOM: u32 = 0x502;
+        const OTHER_ROOM: u32 = 0x503;
+        const NOWHERE: u32 = 0x504;
+        const OUTSIDE: u32 = 0x505;
+        const NEXT_DOOR_OUTSIDE: u32 = 0x506;
+        const ROOM: FormId = FormId(0x510);
+        const ROOM_2: FormId = FormId(0x511);
+        const EXTERIOR: FormId = FormId(0x512);
+        const EXTERIOR_2: FormId = FormId(0x513);
+        const WORLDSPACE: FormId = FormId(0x514);
+        let script = ScriptState::over_plugins(&[]);
+        let forms = script.rt.as_ref().unwrap().game.world.forms;
+        let mut refs = fnv_sim::RefTable::default();
+        for (id, cell) in [(ACTOR, Some(ROOM)), (SAME_ROOM, Some(ROOM)), (OTHER_ROOM, Some(ROOM_2)), (NOWHERE, None), (OUTSIDE, Some(EXTERIOR)), (NEXT_DOOR_OUTSIDE, Some(EXTERIOR_2))] {
+            let mut r = crate::outfits::tests::placed_ref(id, *b"ACHR");
+            r.cell = cell;
+            refs.refs.insert(FormId(id), r);
+        }
+        refs.cell_world.insert(EXTERIOR, WORLDSPACE);
+        refs.cell_world.insert(EXTERIOR_2, WORLDSPACE);
+        let refs = Box::leak(Box::new(refs));
+        let sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        assert!(same_space(&sim, FormId(ACTOR), FormId(SAME_ROOM)));
+        assert!(!same_space(&sim, FormId(ACTOR), FormId(OTHER_ROOM)), "another interior");
+        assert!(!same_space(&sim, FormId(ACTOR), FormId(NOWHERE)), "a target with no cell");
+        assert!(!same_space(&sim, FormId(NOWHERE), FormId(NOWHERE)), "no cell is no space, even its own");
+        assert!(!same_space(&sim, FormId(ACTOR), FormId(OUTSIDE)), "an interior and a worldspace");
+        assert!(same_space(&sim, FormId(OUTSIDE), FormId(NEXT_DOOR_OUTSIDE)), "two cells of one worldspace");
     }
 }

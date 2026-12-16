@@ -1,0 +1,11 @@
+[[scenario]]
+name = "detection-shade"
+source = "ESM audit group 6 (docs/design/detection.md §8): at noon in Goodsprings some of the people measured stand in the shade of a building or a porch, which takes the sunlight out of the light at them"
+areas = ["detection"]
+paths = ["engine/nvforever/src/detection.rs", "engine/nvforever/src/sky.rs"]
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 30
+expect = [
+  { re = 'detection summary: .*; (?P<n>\d+) of \d+ measured under the sun in shade', range = [1, 1000000], label = "someone is in shade" },
+  { re = 'detection summary: .*; \d+ of (?P<n>\d+) measured under the sun in shade', range = [10, 1000000], label = "the sun is measured" },
+]

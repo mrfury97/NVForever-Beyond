@@ -90,7 +90,22 @@ fn the_plan() {
 fn the_latch() {
     let mut latch = Latch::default();
     let frames = [(false, false), (true, false), (true, false), (true, true), (true, false), (false, false), (true, false), (true, true), (false, false)];
-    assert_eq!(frames.map(|(screen, settling)| latch.step(screen, settling)), [false, true, true, false, false, false, true, false, false]);
+    assert_eq!(frames.map(|(screen, settling)| latch.step(screen, settling, None)), [false, true, true, false, false, false, true, false, false]);
+}
+
+/// A travel that replaces one settling under the same screen opens it again for its destination.
+#[test]
+fn the_latch_opens_again_for_another_destination() {
+    let at = |cell, travels| Some(Place { cell, travels, game: Some(1) });
+    let mut latch = Latch::default();
+    assert!(latch.step(true, false, at(1, 1)));
+    assert!(!latch.step(true, true, at(1, 1)), "the first trip settles");
+    assert!(!latch.step(true, false, at(1, 1)), "and stays closed under the same screen");
+    assert!(latch.step(true, false, at(2, 2)), "a replacing travel goes out: open for its destination");
+    assert!(latch.step(true, false, at(2, 2)));
+    assert!(!latch.step(true, true, at(2, 2)));
+    assert!(latch.step(true, false, at(2, 3)), "a travel into the same cell is another destination");
+    assert!(!latch.step(false, false, at(2, 3)), "no screen, never open");
 }
 
 /// An error that is tried again is no failure; any other is.
@@ -316,7 +331,7 @@ fn the_extraction_without_a_request_and_with_one() {
     // An older result, however large, changes nothing: what is held is what is admitted.
     let large = |revision| {
         let volume = Arc::new(SolvedVolume { atlas: [256, 256, 65], ..made::made([0; 3]) });
-        RtgiRequest { place: here, revision, solved: Some(Solved { volume, fit: made::FIT, share: 1.0 }) }
+        RtgiRequest { place: here, revision, solved: Some(Solved { volume, fit: made::FIT, share: 1.0, view: 0.0, charge: None, live: false, sky: None, premade: None }), exterior: false }
     };
     app.insert_resource(large(1));
     assert_eq!(frame(&mut app), ([4, 5, 3, 0], moved, held));

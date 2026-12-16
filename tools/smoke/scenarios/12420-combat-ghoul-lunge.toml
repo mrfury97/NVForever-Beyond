@@ -1,0 +1,14 @@
+[[scenario]]
+name = "combat-ghoul-lunge"
+source = "owner's playtest list 7 item 36: feral ghouls ran too slowly and waited next to the player before swinging; creatures now attack on the run and lunge (forward power attack) from beyond their reach (npc_combat::lunge_band)"
+note = "the feral ghoul 0x000CE9E7 (follower-boone's) is put 1,500 units from the player south of Goodsprings (death-stops-character's spot, the player in god mode) and set on the player at 3, 12, 21 and 30 s (1,500 units east: north of the player there is no navmesh); each approach begins a blow on the run (a lunge by its power attack chance 50 %, else an ordinary blow). The geckos about the spot (VERGSGecko2-4REF, the three GSHunter spawns 0x00165185-87) are disabled at 1 s: since lunges carry (#1069) the ghoul's first one took it among them, they fought it and it never came back for a second approach Outside Novac (the first runs) the townsfolk fought it and it changed targets"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/creature_pace.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "1:call:0x00157B3D:Disable,1:call:0x00157B3E:Disable,1:call:0x00157B3F:Disable,1:call:0x00165185:Disable,1:call:0x00165186:Disable,1:call:0x00165187:Disable,3:moveto:0x000CE9E7:player:1500:0:0,3.5:combat:0x000CE9E7:player,12:moveto:0x000CE9E7:player:1500:0:0,12.5:combat:0x000CE9E7:player,21:moveto:0x000CE9E7:player:1500:0:0,21.5:combat:0x000CE9E7:player,30:moveto:0x000CE9E7:player:1500:0:0,30.5:combat:0x000CE9E7:player" }
+args = ["--play", "--pos=-69100,-17219,9000", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 42
+expect = [
+  { re = 'creature pace: \S+ 0x000CE9E7 walks \d+ and runs (?P<n>\d+) units/s', range = [1, 100000], label = "the ghoul's speeds" },
+  { re = 'npc combat: .*0x000CE9E7 attacks .* on the run from', label = "it begins a blow on the run" },
+  { re = 'npc combat summary:.*? (?P<n>\d+) blows', range = [2, 100000], label = "blows in the npc combat summary" },
+]

@@ -76,14 +76,14 @@ pub(crate) fn sim() -> SimState {
     )
 }
 
-fn ui_wasm(opens_box: bool) -> Vec<u8> {
+pub(crate) fn ui_wasm(opens_box: bool) -> Vec<u8> {
     wat::parse_str(
         include_str!("settings_ui.wat").replace("__OPEN__", if opens_box { "1" } else { "0" }),
     )
     .unwrap()
 }
 
-fn script_app(launch: Launch, script: ScriptState) -> App {
+pub(crate) fn script_app(launch: Launch, script: ScriptState) -> App {
     use crate::{phys::PhysState, script_hud::ScriptHud};
     let lo = Box::leak(Box::new(fnv_esm::LoadOrder::new(&[]).unwrap()));
     let schema = Box::leak(Box::<fnv_esm::Schema>::default());
@@ -214,6 +214,105 @@ fn codemod_settings_write_and_notify_the_running_guest_and_live_box_owner() {
     assert_eq!(corner.total(), 2);
     corner.step(60.0);
     assert_eq!(corner.showing().unwrap().text, "Owner answered");
+}
+
+#[test]
+fn live_toggle_retires_guest_box_and_keeps_shutdown_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = EngineHome::new(tmp.path());
+    let guest = wat::parse_str(include_str!("live_shutdown.wat").replace("__OPEN__", "1")).unwrap();
+    let folder = installed(&home, "live-owner", &["ui", "events", "config", "save"], &guest);
+    fs::write(folder.join("config.toml"), "[count]\ntype='int'\ndefault=4\nmin=1\nmax=10\n").unwrap();
+    let launch = discover(&home);
+    let mut script = ScriptState::over_no_plugins();
+    let rt = script.rt.as_mut().unwrap();
+    let globals = rt.game.ui_tree.globals();
+    rt.game.ui_tree.set_trait(globals, "x", fnv_ui::Value::Num(1.0));
+    rt.game.ui_tree.set_trait_str(globals, "string", "original");
+    let mut app = script_app(launch, script);
+    let world = app.world_mut();
+    world.resource_mut::<Launch>().set_enabled("live-owner", Some("config, events, save, ui")).unwrap();
+    assert!(sync_live_session(world));
+    assert!(!world.resource::<ScriptState>().rt.as_ref().unwrap().game.boxes.is_empty());
+    world.resource_mut::<Launch>().set_enabled("live-owner", None).unwrap();
+    assert!(sync_live_session(world));
+    {
+        let script = world.resource::<ScriptState>();
+        let rt = script.rt.as_ref().unwrap();
+        assert!(rt.game.boxes.is_empty());
+        let saved = rt.codemods.as_ref().unwrap().snapshot();
+        assert_eq!(saved["live-owner"].storage["shutdown-count"], [1]);
+    }
+    world.resource_mut::<Launch>().set_enabled("live-owner", Some("config, events, save, ui")).unwrap();
+    assert!(sync_live_session(world));
+    let script = world.resource::<ScriptState>();
+    let rt = script.rt.as_ref().unwrap();
+    let saved = rt.codemods.as_ref().unwrap().snapshot();
+    assert_eq!(saved["live-owner"].storage["shutdown-count"], [1]);
+    assert!(rt.codemods.as_ref().unwrap().loaded_version("live-owner").is_some());
+}
+
+#[test]
+fn codemod_live_toggle_syncs_session_without_save_reload() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = EngineHome::new(tmp.path());
+    let permissions = &["ui", "events", "config"];
+    let schema = "[count]\ntype='int'\ndefault=4\nmin=1\nmax=10\n";
+    let folder = installed(&home, "live-toggle", permissions, &ui_wasm(true));
+    fs::write(folder.join("config.toml"), schema).unwrap();
+    let launch = discover(&home);
+    assert!(launch.plan.order.is_empty());
+
+    let mut script = ScriptState::over_no_plugins();
+    let rt = script.rt.as_mut().unwrap();
+    let globals = rt.game.ui_tree.globals();
+    rt.game
+        .ui_tree
+        .set_trait(globals, "x", fnv_ui::Value::Num(1.0));
+    rt.game.ui_tree.set_trait_str(globals, "string", "original");
+
+    let mut app = script_app(launch, script);
+    let world = app.world_mut();
+
+    // Enable the mod in-game and sync live: should start immediately without reloading a save.
+    world
+        .resource_mut::<Launch>()
+        .set_enabled("live-toggle", Some("config, events, ui"))
+        .unwrap();
+    assert!(
+        sync_live_session(world),
+        "sync_live_session should apply live when a game is running"
+    );
+    {
+        let script = world.resource::<ScriptState>();
+        let rt = script.rt.as_ref().unwrap();
+        assert!(
+            rt.codemods
+                .as_ref()
+                .and_then(|s| s.loaded_version("live-toggle"))
+                .is_some(),
+            "enabled mod must be active immediately after live sync"
+        );
+        assert_eq!(rt.game.ui_tree.get_float("globals()/x"), Some(3.0));
+    }
+
+    // Disable the mod in-game and sync live: old session must shut down cleanly.
+    world
+        .resource_mut::<Launch>()
+        .set_enabled("live-toggle", None)
+        .unwrap();
+    assert!(sync_live_session(world));
+    {
+        let script = world.resource::<ScriptState>();
+        let rt = script.rt.as_ref().unwrap();
+        assert!(
+            rt.codemods
+                .as_ref()
+                .and_then(|s| s.loaded_version("live-toggle"))
+                .is_none(),
+            "disabled mod must be stopped immediately after live sync"
+        );
+    }
 }
 
 #[test]

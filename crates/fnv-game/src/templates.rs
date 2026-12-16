@@ -100,6 +100,12 @@ impl Picks {
     }
 }
 
+struct TemplateWalk<'a> {
+    id: FormId,
+    def: std::borrow::Cow<'a, ActorDef>,
+    last_static: Option<(FormId, &'a ActorDef)>,
+}
+
 impl GameData {
     /// The actor base `id` stands for: itself, or the entry picked from a leveled actor
     /// list, through nested lists. `None` for a form that is neither, and for a list with
@@ -111,11 +117,22 @@ impl GameData {
     /// Existing selection with optional runtime actor-list definitions.
     pub fn actor_base_with(&self, mut id: FormId, picks: &mut Picks, lists: &impl Fn(FormId) -> Option<LeveledActorDef>) -> Option<FormId> {
         for _ in 0..MAX_DEPTH {
-            if self.actors.contains_key(&id) {
+            if self.actors.contains_key(&id) || self.runtime_actor(id).is_some() {
                 return Some(id);
             }
             let edited = lists(id);
-            id = picks.pick(id, edited.as_ref().or_else(|| self.leveled_actors.get(&id))?)?;
+            let runtime_entries = self.runtime_leveled_actor_entries(id);
+            let base_list = edited.as_ref().or_else(|| self.leveled_actors.get(&id))?;
+            if runtime_entries.is_empty() {
+                id = picks.pick(id, base_list)?;
+            } else {
+                let mut merged = base_list.clone();
+                for (actor_base, level, count) in runtime_entries {
+                    merged.entries.push((level, actor_base));
+                    merged.counts.push(count);
+                }
+                id = picks.pick(id, &merged)?;
+            }
         }
         None
     }
@@ -134,20 +151,88 @@ impl GameData {
         self.template_source_at_with(base, reference, at, from_template, &|_| None)
     }
 
+    fn is_defined_actor(&self, id: FormId) -> bool {
+        self.actors.contains_key(&id) || self.runtime_overlay_actor(id).is_some()
+    }
+
+    fn actor_def_cow(&self, id: FormId) -> Option<std::borrow::Cow<'_, ActorDef>> {
+        self.runtime_overlay_actor(id)
+            .map(std::borrow::Cow::Owned)
+            .or_else(|| self.actors.get(&id).map(std::borrow::Cow::Borrowed))
+    }
+
+    fn walk_template_chain<'a>(
+        &'a self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        step: impl Fn(&ActorDef) -> Option<FormId>,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+    ) -> Option<TemplateWalk<'a>> {
+        let mut picks = Picks::at(reference, at);
+        let mut id = self.actor_base_with(base, &mut picks, lists)?;
+        let mut def = self.actor_def_cow(id)?;
+        let mut last_static = self.actors.get(&id).map(|d| (id, d));
+        for _ in 0..MAX_DEPTH {
+            let Some(next) = step(&def).and_then(|t| self.actor_base_with(t, &mut picks, lists)) else {
+                break;
+            };
+            let Some(next_def) = self.actor_def_cow(next) else {
+                break;
+            };
+            id = next;
+            def = next_def;
+            if let Some(static_def) = self.actors.get(&next) {
+                last_static = Some((next, static_def));
+            }
+        }
+        Some(TemplateWalk { id, def, last_static })
+    }
+
+    /// Resolve `base` along its flagged `TPLT` chain, including runtime-only overlay actors.
+    pub(crate) fn template_source_resolved_at_with(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        from_template: fn(&ActorDef) -> bool,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+    ) -> Option<(FormId, std::borrow::Cow<'_, ActorDef>)> {
+        self.walk_template_chain(
+            base,
+            reference,
+            at,
+            |d| d.template.filter(|_| from_template(d)),
+            lists,
+        )
+        .map(|walk| (walk.id, walk.def))
+    }
+
+    /// Like [`GameData::template_source_at_with`], returning only the resolved FormID so
+    /// runtime-only overlay actors resolve cleanly without requiring a static borrow.
+    pub fn template_source_id_at_with(
+        &self,
+        base: FormId,
+        reference: FormId,
+        at: LevelAt,
+        from_template: fn(&ActorDef) -> bool,
+        lists: &impl Fn(FormId) -> Option<LeveledActorDef>,
+    ) -> Option<FormId> {
+        self.template_source_resolved_at_with(base, reference, at, from_template, lists)
+            .map(|(id, _)| id)
+    }
+
     /// Runtime variant of template selection; actor definitions remain borrowed
     /// from the load order, while list edits affect the existing seeded choices.
     pub fn template_source_at_with(&self, base: FormId, reference: FormId, at: LevelAt, from_template: fn(&ActorDef) -> bool, lists: &impl Fn(FormId) -> Option<LeveledActorDef>) -> Option<(FormId, &ActorDef)> {
-        let mut picks = Picks::at(reference, at);
-        let mut id = self.actor_base_with(base, &mut picks, lists)?;
-        let mut def = self.actors.get(&id)?;
-        for _ in 0..MAX_DEPTH {
-            let next = def.template.filter(|_| from_template(def)).and_then(|t| self.actor_base_with(t, &mut picks, lists));
-            match next {
-                Some(t) => (id, def) = (t, &self.actors[&t]),
-                None => break,
-            }
-        }
-        Some((id, def))
+        self.walk_template_chain(
+            base,
+            reference,
+            at,
+            |d| d.template.filter(|_| from_template(d)),
+            lists,
+        )
+        .and_then(|walk| walk.last_static)
     }
 
     /// The creature whose own Is Ghost and Invulnerable flags `reference` (placed with
@@ -158,17 +243,14 @@ impl GameData {
     /// Invulnerable over `VMQTopsYesMan`) [hypothesis for the list case; observed for the
     /// actor case: docs/spec-notes/actor-flags.md §3, #6518].
     pub fn own_flags_source_at_with(&self, base: FormId, reference: FormId, at: LevelAt, lists: &impl Fn(FormId) -> Option<LeveledActorDef>) -> Option<(FormId, &ActorDef)> {
-        let mut picks = Picks::at(reference, at);
-        let mut id = self.actor_base_with(base, &mut picks, lists)?;
-        let mut def = self.actors.get(&id)?;
-        for _ in 0..MAX_DEPTH {
-            let next = def.template.filter(|t| def.template_base && !self.actors.contains_key(t)).and_then(|t| self.actor_base_with(t, &mut picks, lists));
-            match next {
-                Some(t) => (id, def) = (t, &self.actors[&t]),
-                None => break,
-            }
-        }
-        Some((id, def))
+        self.walk_template_chain(
+            base,
+            reference,
+            at,
+            |d| d.template.filter(|t| d.template_base && !self.is_defined_actor(*t)),
+            lists,
+        )
+        .and_then(|walk| walk.last_static)
     }
 
     /// The actor record a base form's NVSE getters read a group from, with no reference
@@ -188,28 +270,34 @@ impl GameData {
     /// (docs/spec-notes/actor-flags.md §1; `Game::no_vats_melee`), a leveled base read at
     /// `at` (the reference's level, `Game::leveled_at`: the actor drawn for it).
     pub fn no_vats_melee(&self, base: FormId, reference: FormId, at: LevelAt) -> bool {
-        self.template_source_at(base, reference, at, |_| false).is_some_and(|(_, d)| d.no_vats_melee)
+        self.template_source_resolved_at_with(base, reference, at, |_| false, &|_| None)
+            .is_some_and(|(_, d)| d.no_vats_melee)
     }
 
-    /// The base data source's (template flag "Base Data") ACBS flags of `reference`,
-    /// placed with `base`, for pushing, head tracking and dismemberment (actor-fields.md
-    /// §1) [documented: GECK wiki Category:NPC, Template Data: Base Data supplies the
-    /// flags but No Knockdowns, No VATS Melee and a few others]. All clear without a
-    /// definition. Leveled lists are read at `at` (the reference's level).
+    /// The Model/Animation source's (template flag "Model/Animation") ACBS flags of
+    /// `reference`, placed with `base`, for pushing, head tracking and dismemberment
+    /// (actor-fields.md §1): Not Pushable and No Rotating To Head-track sit on the
+    /// Animation tab, No Head and No Left/Right Arm on the creatures' Model List tab, and
+    /// "Use Model/Animation" supplies those tabs as it does Flies and the Blood flags
+    /// [documented: GECK wiki Category:NPC and Category:Creatures, Template Data, "Each
+    /// checkbox corresponds to a tab"; Animation Tab; Model List Tab; issue #7380]. All
+    /// clear without a definition. Leveled lists are read at `at` (the reference's level).
     pub fn minor_flags(&self, base: FormId, reference: FormId, at: LevelAt) -> MinorFlags {
-        self.template_source_at(base, reference, at, |d| d.template_base).map_or(MinorFlags::default(), |(_, d)| MinorFlags {
-            not_pushable: d.not_pushable,
-            no_head_track: d.no_head_track,
-            no_head: d.no_head,
-            no_right_arm: d.no_right_arm,
-            no_left_arm: d.no_left_arm,
-        })
+        self.template_source_resolved_at_with(base, reference, at, |d| d.template_model, &|_| None)
+            .map_or(MinorFlags::default(), |(_, d)| MinorFlags {
+                not_pushable: d.not_pushable,
+                no_head_track: d.no_head_track,
+                no_head: d.no_head,
+                no_right_arm: d.no_right_arm,
+                no_left_arm: d.no_left_arm,
+            })
     }
 
     /// Whether hits on `reference`, placed with `base`, leave no blood spray and no blood
     /// decal (actor-flags.md §2; `Game::no_blood`), leveled lists read at `at`.
     pub fn no_blood(&self, base: FormId, reference: FormId, at: LevelAt) -> (bool, bool) {
-        self.template_source_at(base, reference, at, |d| d.template_model).map_or((false, false), |(_, d)| (d.no_blood_spray, d.no_blood_decal))
+        self.template_source_resolved_at_with(base, reference, at, |d| d.template_model, &|_| None)
+            .map_or((false, false), |(_, d)| (d.no_blood_spray, d.no_blood_decal))
     }
 
     /// The actor base whose Model/Animation data `reference` (placed with `base`) has, its
@@ -217,7 +305,8 @@ impl GameData {
     /// impact data set (`CNAM`) and its sounds are read from (docs/spec-notes/actors.md
     /// §1.3). `base` itself when the chain cannot be followed.
     pub fn model_base_at(&self, base: FormId, reference: FormId, at: LevelAt) -> FormId {
-        self.template_source_at(base, reference, at, |d| d.template_model).map_or(base, |(id, _)| id)
+        self.template_source_id_at_with(base, reference, at, |d| d.template_model, &|_| None)
+            .unwrap_or(base)
     }
 
     /// The factions and ranks of `reference`, placed with `base`, as the records give
@@ -242,7 +331,8 @@ impl GameData {
 
     /// [`GameData::display_base`] at the level `at`.
     pub fn display_base_at(&self, base: FormId, reference: FormId, at: LevelAt) -> FormId {
-        self.template_source_at(base, reference, at, |d| d.template_base).map_or(base, |(id, _)| id)
+        self.template_source_id_at_with(base, reference, at, |d| d.template_base, &|_| None)
+            .unwrap_or(base)
     }
 
     /// The placed actors whose carried items are another actor base's than their own:
@@ -262,7 +352,7 @@ impl GameData {
                 continue;
             }
             let (seed, at) = pick(r);
-            if let Some((source, _)) = self.template_source_at(p.base, seed, at, |d| d.template_inventory) {
+            if let Some(source) = self.template_source_id_at_with(p.base, seed, at, |d| d.template_inventory, &|_| None) {
                 if source != p.base {
                     out.insert(r, source);
                 }
@@ -413,6 +503,303 @@ mod minor_flag_tests {
         assert!(f.lacks(3) && f.lacks(4));
         assert!(!f.lacks(5) && !f.lacks(0) && !f.lacks(7));
         assert!(!MinorFlags::default().lacks(1));
+    }
+}
+
+#[cfg(test)]
+mod runtime_overlay_template_tests {
+    use super::*;
+    use crate::game::{Game, GameConfig};
+    use fnv_esm::{LoadOrder, Schema};
+    use fnv_script::FunctionTable;
+    use fnv_sim::forms::{ActorBase, BaseData, BaseForm, Entry, Item, ItemKind};
+    use fnv_sim::refs::PlacedRef;
+    use fnv_sim::{FormStore, RefTable, SimConfig, World};
+
+    const CELL: FormId = FormId(0x9001);
+    const REF: FormId = FormId(0x9002);
+    const AUTHORED_NPC: FormId = FormId(0x9010);
+    const STATIC_TARGET: FormId = FormId(0x9011);
+    const LEVEL_LIST: FormId = FormId(0x9020);
+    const RUNTIME_NPC: FormId = FormId(0xFF00_0001);
+    const RUNTIME_ITEM: FormId = FormId(0xFF00_0002);
+    const STATIC_ITEM: FormId = FormId(0x9030);
+    const MISSING_ID: FormId = FormId(0x9999);
+
+    fn placed(id: FormId, sig: &[u8; 4], base: FormId, cell: FormId) -> PlacedRef {
+        PlacedRef {
+            id,
+            sig: *sig,
+            edid: None,
+            base,
+            cell: Some(cell),
+            stored_in: Some(cell),
+            plugin: 0,
+            flags: 0,
+            in_persistent_group: false,
+            pos: [0.0; 3],
+            rot: [0.0; 3],
+            scale: None,
+            count: None,
+            ammo: None,
+            health: None,
+            owner: None,
+            lock: None,
+            teleport: None,
+            enable_parent: None,
+            linked: None,
+            patrol_idle: None,
+            patrol_topic: None,
+            merchant_container: None,
+            marker_reputation: None,
+            open_by_default: false,
+            primitive: None,
+            activate_parents: vec![],
+            parent_activate_only: false,
+            ignored_by_sandbox: false,
+            prompt: None,
+            radiation: None,
+            radius: None,
+            encounter_zone: None,
+            level_modifier: None,
+            map_marker: None,
+            radio: None,
+        }
+    }
+
+    fn base_item(id: FormId) -> BaseForm {
+        BaseForm {
+            id,
+            sig: *b"MISC",
+            edid: None,
+            name: None,
+            script: None,
+            prompt: None,
+            voice_filter: false,
+            data: BaseData::Item(Item::minimal(ItemKind::Misc, Some(1), Some(1.0))),
+        }
+    }
+
+    fn base_actor(id: FormId, entries: Vec<Entry>) -> BaseForm {
+        BaseForm {
+            id,
+            sig: *b"NPC_",
+            edid: None,
+            name: None,
+            script: None,
+            prompt: None,
+            voice_filter: false,
+            data: BaseData::Actor(ActorBase { entries, attributes: None }),
+        }
+    }
+
+    fn empty_env() -> (GameData, FormStore, RefTable) {
+        let lo = LoadOrder::new(&[]).unwrap();
+        let schema = Schema::default();
+        let mut forms = FormStore::build(&lo, &schema);
+        let mut refs = RefTable::build(&lo, &schema);
+        let mut data = GameData::build(&lo, &schema, FunctionTable::default(), &serde_json::json!({}), &refs);
+        forms.bases.insert(STATIC_ITEM, base_item(STATIC_ITEM));
+        forms.bases.insert(
+            AUTHORED_NPC,
+            base_actor(AUTHORED_NPC, Vec::new()),
+        );
+        forms.bases.insert(
+            STATIC_TARGET,
+            base_actor(STATIC_TARGET, vec![Entry::new(STATIC_ITEM, 2)]),
+        );
+        refs.refs.insert(REF, placed(REF, b"ACHR", AUTHORED_NPC, CELL));
+        refs.by_cell.insert(CELL, vec![REF]);
+        data.actors.insert(
+            AUTHORED_NPC,
+            ActorDef {
+                sig: *b"NPC_",
+                template: Some(LEVEL_LIST),
+                template_inventory: true,
+                ..Default::default()
+            },
+        );
+        data.actors.insert(STATIC_TARGET, ActorDef { sig: *b"NPC_", ..Default::default() });
+        data.leveled_actors.insert(LEVEL_LIST, LeveledActorDef::default());
+        (data, forms, refs)
+    }
+
+    #[test]
+    fn runtime_overlay_npc_as_sole_tplt_winner_resolves_inherited_inventory_without_panic() {
+        let (data, forms, refs) = empty_env();
+        data.upsert_runtime_form_meta(
+            RUNTIME_NPC,
+            *b"NPC_",
+            Some("RuntimeWinner".to_string()),
+            Some("Runtime Winner".to_string()),
+            Some(ActorDef { sig: *b"NPC_", ..Default::default() }),
+        );
+        data.add_runtime_leveled_actor(LEVEL_LIST, 1, RUNTIME_NPC, 1, 1);
+        forms.upsert_runtime_base(base_item(RUNTIME_ITEM));
+        forms.upsert_runtime_base(base_actor(
+            RUNTIME_NPC,
+            vec![Entry::new(RUNTIME_ITEM, 3)],
+        ));
+
+        let at = LevelAt::plain(1);
+        assert_eq!(
+            data.template_source_id_at_with(AUTHORED_NPC, REF, at, |d| d.template_inventory, &|_| None),
+            Some(RUNTIME_NPC)
+        );
+        // `template_source_at_with` cannot borrow into the overlay RwLock, so it falls back
+        // safely without panicking on `self.actors[&t]`.
+        assert_eq!(
+            data.template_source_at_with(AUTHORED_NPC, REF, at, |d| d.template_inventory, &|_| None)
+                .map(|(id, _)| id),
+            Some(AUTHORED_NPC)
+        );
+        assert_eq!(data.inventory_sources(&refs).get(&REF).copied(), Some(RUNTIME_NPC));
+
+        let mut game = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+        game.fix_cell_levels(CELL);
+        assert_eq!(game.world.item_count(REF, RUNTIME_ITEM).unwrap(), 3);
+    }
+
+    #[test]
+    fn static_npc_template_control_works_identically() {
+        let (mut data, forms, refs) = empty_env();
+        data.leveled_actors.insert(
+            LEVEL_LIST,
+            LeveledActorDef {
+                entries: vec![(1, STATIC_TARGET)],
+                counts: vec![1],
+                ..Default::default()
+            },
+        );
+        let at = LevelAt::plain(1);
+        assert_eq!(
+            data.template_source_at_with(AUTHORED_NPC, REF, at, |d| d.template_inventory, &|_| None)
+                .map(|(id, _)| id),
+            Some(STATIC_TARGET)
+        );
+        assert_eq!(
+            data.template_source_id_at_with(AUTHORED_NPC, REF, at, |d| d.template_inventory, &|_| None),
+            Some(STATIC_TARGET)
+        );
+        let mut game = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+        game.fix_cell_levels(CELL);
+        assert_eq!(game.world.item_count(REF, STATIC_ITEM).unwrap(), 2);
+    }
+
+    #[test]
+    fn ineligible_runtime_overlay_entry_falls_back_to_eligible_static_or_self() {
+        let (mut data, _, _) = empty_env();
+        data.upsert_runtime_form_meta(
+            RUNTIME_NPC,
+            *b"NPC_",
+            None,
+            None,
+            Some(ActorDef { sig: *b"NPC_", ..Default::default() }),
+        );
+        data.add_runtime_leveled_actor(LEVEL_LIST, 1, RUNTIME_NPC, 10, 1);
+
+        // No eligible entry at level 1 -> keeps AUTHORED_NPC.
+        let at_low = LevelAt::plain(1);
+        assert_eq!(
+            data.template_source_id_at_with(AUTHORED_NPC, REF, at_low, |d| d.template_inventory, &|_| None),
+            Some(AUTHORED_NPC)
+        );
+
+        // Add eligible static entry at level 1 -> falls back to STATIC_TARGET at level 1.
+        data.leveled_actors.insert(
+            LEVEL_LIST,
+            LeveledActorDef {
+                entries: vec![(1, STATIC_TARGET)],
+                counts: vec![1],
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            data.template_source_id_at_with(AUTHORED_NPC, REF, at_low, |d| d.template_inventory, &|_| None),
+            Some(STATIC_TARGET)
+        );
+        assert_eq!(
+            data.template_source_at_with(AUTHORED_NPC, REF, at_low, |d| d.template_inventory, &|_| None)
+                .map(|(id, _)| id),
+            Some(STATIC_TARGET)
+        );
+        // At level 10, the higher-level runtime-only entry wins.
+        let at_high = LevelAt::plain(10);
+        assert_eq!(
+            data.template_source_id_at_with(AUTHORED_NPC, REF, at_high, |d| d.template_inventory, &|_| None),
+            Some(RUNTIME_NPC)
+        );
+    }
+
+    #[test]
+    fn missing_template_target_and_own_flags_runtime_actor_do_not_panic() {
+        let (mut data, _, _) = empty_env();
+        data.actors.insert(
+            AUTHORED_NPC,
+            ActorDef {
+                sig: *b"NPC_",
+                template: Some(MISSING_ID),
+                template_inventory: true,
+                template_base: true,
+                ..Default::default()
+            },
+        );
+        let at = LevelAt::plain(1);
+        assert_eq!(
+            data.template_source_at_with(AUTHORED_NPC, REF, at, |d| d.template_inventory, &|_| None)
+                .map(|(id, _)| id),
+            Some(AUTHORED_NPC)
+        );
+        assert_eq!(
+            data.template_source_id_at_with(AUTHORED_NPC, REF, at, |d| d.template_inventory, &|_| None),
+            Some(AUTHORED_NPC)
+        );
+        assert_eq!(
+            data.own_flags_source_at_with(AUTHORED_NPC, REF, at, &|_| None).map(|(id, _)| id),
+            Some(AUTHORED_NPC)
+        );
+        assert_eq!(
+            data.template_source_id_at_with(MISSING_ID, REF, at, |d| d.template_inventory, &|_| None),
+            None
+        );
+
+        // Runtime-only actor directly named as TPLT or via LVLC in own_flags_source_at_with
+        // must not panic on `self.actors[&t]`.
+        data.upsert_runtime_form_meta(
+            RUNTIME_NPC,
+            *b"CREA",
+            None,
+            None,
+            Some(ActorDef { sig: *b"CREA", is_ghost: true, ..Default::default() }),
+        );
+        data.actors.insert(
+            AUTHORED_NPC,
+            ActorDef {
+                sig: *b"CREA",
+                template: Some(RUNTIME_NPC),
+                template_base: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            data.own_flags_source_at_with(AUTHORED_NPC, REF, at, &|_| None).map(|(id, _)| id),
+            Some(AUTHORED_NPC)
+        );
+
+        data.actors.insert(
+            AUTHORED_NPC,
+            ActorDef {
+                sig: *b"CREA",
+                template: Some(LEVEL_LIST),
+                template_base: true,
+                ..Default::default()
+            },
+        );
+        data.add_runtime_leveled_actor(LEVEL_LIST, 1, RUNTIME_NPC, 1, 1);
+        assert_eq!(
+            data.own_flags_source_at_with(AUTHORED_NPC, REF, at, &|_| None).map(|(id, _)| id),
+            Some(AUTHORED_NPC)
+        );
     }
 }
 

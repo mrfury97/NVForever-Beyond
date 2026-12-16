@@ -38,7 +38,7 @@ use crate::model::ModelCtx;
 use crate::nif_material::NifMaterial;
 use crate::model::ModelSink;
 use crate::nif_spawn::{affine, is_editor_marker, shaded_model, shape_material_reusing_tangents, shape_material_with, shape_props, to_bevy, AdmittedShape, NumericRejections, Props};
-use crate::tangents::Tangents;
+use crate::tangents::{Shapes, Tangents};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::DynamicSkinnedMeshBounds;
 use bevy::math::Affine3A;
@@ -115,6 +115,20 @@ pub struct PartShape {
 }
 
 impl PartShape {
+    /// For tests in other crates (nvforever player_body.rs): a skinned shape named `name`
+    /// drawing mesh `cpu` (its `mesh` handle the default) with `partitions` and bones
+    /// `bones`, no material, no transform.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn fixture(name: &str, cpu: Mesh, partitions: Vec<Partition>, bones: Vec<String>) -> Self {
+        PartShape {
+            name: Some(name.into()), mesh: Handle::default(), material: Handle::default(),
+            props: Props::default(), cpu: Arc::new(cpu), skin: Some((Handle::default(), bones)), skin_blocks: Vec::new(),
+            transform: Affine3A::IDENTITY, cap: false, partitions: Arc::new(partitions),
+            ancestors: Vec::new(), own: Affine3A::IDENTITY, geometry_index: 0,
+        }
+    }
+
     /// The look its material stores, for clips that drive it (`material_anim`).
     pub fn stored_look(&self) -> crate::material_anim::StoredLook {
         let (emissive, mult) = self.props.emissive_parts();
@@ -200,6 +214,38 @@ pub struct PreparedPart {
     /// draws such a part as a model playing them on its bone, not as still shapes
     /// (nvforever `actors::spawn_creature`).
     pub plays_itself: bool,
+    /// The material tracks of the file's controllers that run by themselves
+    /// (`model::free_material_tracks`: texture transforms, alpha, emissive colour and
+    /// multiplier), skinned or not, given also to the shapes sharing the driven property
+    /// (`model::share_material_tracks`): the Valence Radii-Accentuator's scrolling ring,
+    /// the Tesla armours' arcs (#6515). Each drawn shape they name carries its own
+    /// ([`OwnMaterialTracks`]) and plays them as placed models play theirs (nvforever
+    /// `actor_materials::pose_own`).
+    pub own_materials: Arc<Vec<crate::anim_play::MaterialTrack>>,
+}
+
+/// On a drawn shape of an actor's part whose model has controllers of its own that drive
+/// the shape's material ([`PreparedPart::own_materials`]): its tracks, each on its own
+/// cycle, and the seconds they have played (nvforever `actor_materials::pose_own`).
+#[derive(Component, Debug, Clone)]
+pub struct OwnMaterialTracks {
+    pub tracks: Arc<Vec<crate::anim_play::MaterialTrack>>,
+    pub clock: f32,
+}
+
+impl OwnMaterialTracks {
+    /// Append the tracks' values at [`Self::clock`] seconds of play, each at its own
+    /// cycle's time ([`crate::anim_play::OwnCycle::time`]; a track without one reads the
+    /// clock as its time), as `(shape, member, value, weight 0)` for nvforever
+    /// `actor_materials`.
+    pub fn values<'a>(&'a self, out: &mut Vec<(&'a str, crate::anim_play::MaterialTarget, [f32; 3], f32)>) {
+        for tr in self.tracks.iter() {
+            let t = tr.cycle.map_or(self.clock, |c| c.time(self.clock));
+            if let Some(v) = tr.values.at(t) {
+                out.push((tr.shape.as_str(), tr.target, v, 0.0));
+            }
+        }
+    }
 }
 
 /// The nodes a held weapon's shots leave from, by either of their names (animation.md §9.9).
@@ -261,6 +307,12 @@ fn read_clip(data: &GameData, path: &str) -> Result<Clip, String> {
         clip.check()?;
         Ok(clip)
     })
+}
+
+/// The first controller sequence of the KF file at `path`, read now and not cached
+/// (code mods' `read-game-clip`; the actors' clips go through [`ClipSource`]).
+pub fn read_game_clip(data: &GameData, path: &str) -> Result<Clip, String> {
+    read_clip(data, path)
 }
 
 /// Where KF clips come from: the actor part cache on the main thread ([`ActorCtx`]), or a
@@ -556,6 +608,8 @@ fn decode(data: &GameData, path: &str) -> Result<(NifFile, Vec<u8>, Decoded), St
         let schema = data.schema.clone();
         let file = NifFile::parse(&bytes, Some(&schema)).map_err(|e| e.to_string())?;
         let dec = Decoded::new(&file, &bytes, &schema);
+        // Which textures this part names, by its archive (#6069: the reports' missing textures).
+        crate::texture_namers::note_mesh(data, path, &file, &dec);
         Ok((file, bytes, dec))
     })
 }
@@ -1083,7 +1137,7 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
         // External clips are sampled after shared actor parts are prepared.
         // Keep a path for named shapes so playback can request the mask on demand.
         props.actor_clip_target = o.name.as_deref().is_some_and(|name| !name.is_empty());
-        let Some(AdmittedShape { mut mesh, skin, .. }) = rejected.admit(o.block, &dec, shape, data) else { continue };
+        let Some(AdmittedShape { mut mesh, skin, stored, .. }) = rejected.admit(o.block, &dec, shape, data) else { continue };
         // Hair-shader shapes (hair, beards, eyebrows) carry a mask in their vertex
         // colours, not a colour [observed: red 0.04–0.39 with green and blue at 1 in
         // `hairbase.nif` and `beardmustachecurly.nif`; multiplied in, the hair turns
@@ -1109,7 +1163,11 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
         if caps > 0 {
             props.double_sided = true;
         }
-        let (material, missing) = shape_material_with(&props, &mut mesh, sink, Tangents::Generate);
+        // The normal map's tangents: those the file stores (crate::tangents), on the mesh
+        // as the shape-data block gives it, one vertex each; the skin below only adds joint
+        // attributes, and the partitions, the cut body (`sever_mesh`) and FaceGen carry
+        // them with their vertices [design].
+        let (material, missing) = shape_material_with(&props, &mut mesh, sink, Tangents::Stored(&stored, Shapes::ActorParts));
         if !rejected.accept_mesh(o.block, &mesh) {
             continue;
         }
@@ -1187,7 +1245,28 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
         && (!crate::model::free_material_tracks(&file, &dec).is_empty()
             || !crate::model::free_transform_tracks(&file, &dec).is_empty()
             || !crate::model::free_visibility_tracks(&file, &dec).is_empty());
+    out.own_materials = Arc::new(own_material_tracks(path, &file, &dec, &out.shapes));
     Ok(out)
+}
+
+/// The material tracks of the controllers no sequence drives in a part's file that name
+/// one of its drawn `shapes`, shared with the shapes wearing the same property
+/// ([`PreparedPart::own_materials`]); none when the tracks cannot be played (a broken
+/// file: `Clip::check`).
+fn own_material_tracks(path: &str, file: &NifFile, dec: &Decoded, shapes: &[PartShape]) -> Vec<crate::anim_play::MaterialTrack> {
+    let tracks = crate::model::free_material_tracks(file, dec);
+    if tracks.is_empty() {
+        return tracks;
+    }
+    let names: HashMap<String, String> = shapes.iter().filter_map(|s| s.name.clone()).map(|n| (n.to_ascii_lowercase(), n)).collect();
+    let mut clip = Clip::from_controllers(tracks, Vec::new(), Vec::new());
+    crate::model::share_material_tracks(&mut clip, &crate::model::material_sharers(file, dec), &crate::model::texturing_sharers(file, dec), &names);
+    if let Err(e) = clip.check() {
+        warn!("actor parts: {path}: controllers of its own not played: {e}");
+        return Vec::new();
+    }
+    clip.materials.retain(|t| names.contains_key(&t.shape.to_ascii_lowercase()));
+    clip.materials
 }
 
 /// Read only named BSBound extras attached to skeleton nodes [design, #2535].
@@ -1634,6 +1713,10 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                 // an actor's nodes by name (nvforever nif_mirror.rs, #2132).
                 if let Some(n) = &s.name {
                     commands.entity(e).insert((ShapeName(n.to_ascii_lowercase()), Name::new(n.clone()), s.stored_look()));
+                    let own: Vec<_> = u.part.own_materials.iter().filter(|t| t.shape.eq_ignore_ascii_case(n)).cloned().collect();
+                    if !own.is_empty() {
+                        commands.entity(e).insert(OwnMaterialTracks { tracks: Arc::new(own), clock: 0.0 });
+                    }
                 }
                 commands.entity(e).insert(limb.clone());
                 if u.no_shadow {
@@ -1957,6 +2040,28 @@ mod tests {
         assert_eq!((j[3], w[3]), ([0, 1, 0, 0], [0.0, 1.0, 0.0, 0.0]));
         assert_eq!((j[4], w[4]), ([1, 2, 0, 0], [0.6, 0.4, 0.0, 0.0]));
         assert_eq!((j[5], w[5]), ([1, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]));
+    }
+
+    /// A part's tangents (read from its file, `crate::tangents`, since they are given
+    /// before the skin and the partitions) go with their vertices when a cap partition is
+    /// hidden or the body is cut apart: each vertex of the result has its source's.
+    #[test]
+    fn a_parts_tangents_follow_their_vertices_through_caps_and_cuts() {
+        let tangents = vec![[1.0f32, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, -1.0], [0.0, 0.0, 1.0, 1.0], [0.6, 0.8, 0.0, -1.0]];
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 4]);
+        m.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents.clone());
+        m.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(vec![[0, 0, 0, 0], [0, 1, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0]]));
+        m.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[1.0f32, 0.0, 0.0, 0.0], [0.5, 0.5, 0.0, 0.0], [0.5, 0.5, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]);
+        let tangent_of = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_TANGENT) {
+            Some(VertexAttributeValues::Float32x4(t)) => t.clone(),
+            _ => panic!("no tangents"),
+        };
+        let parts = [Partition { body_part: 0, cap: false, indices: vec![0, 1, 2] }, Partition { body_part: 203, cap: true, indices: vec![1, 2, 3] }];
+        assert_eq!(tangent_of(&dismember_mesh(&m, &parts, |p| !p.cap)), tangents);
+        let cut = sever_mesh(&m, &[(0, vec![0, 1, 2]), (1, vec![1, 2, 3])], &[0, 1], &[None, Some(1)], &[], &[]);
+        let sources = [0, 1, 2, 1, 2, 3];
+        assert_eq!(tangent_of(&cut), sources.iter().map(|&i| tangents[i]).collect::<Vec<_>>());
     }
 
     #[test]

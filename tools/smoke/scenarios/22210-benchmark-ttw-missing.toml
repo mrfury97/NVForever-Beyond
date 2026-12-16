@@ -1,0 +1,11 @@
+[[scenario]]
+name = "benchmark-ttw-missing"
+source = "[design, #4973] docs/design/benchmark-mode.md"
+areas = ["benchmark"]
+paths = ["engine/nvforever/src/benchmark/**"]
+args = ["--benchmark", "ttw", "--plugins", "FalloutNV.esm"]
+run_seconds = 10
+ends = "benchmark complete:"
+expect = [
+  { re = '^benchmark: ttw-.* skipped\.', count = 3, label = "each TTW scene skips on the stock load order" },
+]

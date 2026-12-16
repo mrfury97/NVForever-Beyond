@@ -1,0 +1,16 @@
+[[scenario]]
+name = "pad-bindings-read"
+source = "the second half of the binding kinds' round trip: a new start in pad-bindings-write's home takes the combo, the double tap and the three timings it stored"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/pad/binding.rs"]
+env = { NVFOREVER_HOME = "pad-bindings-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 12
+expect = [
+  { re = 'controls: (\d+) of \1 line\(s\) read from .*NVForever\.ini, .*\[Controller\] Toggle Light With Menu Mode -> LB \+ A', label = "the stored combo is taken at the start, every line there" },
+  { re = 'controls: \d+ of \d+ line\(s\) read .*\[Controller\] Holster Weapon With Ready Item -> Double X', label = "the stored double tap" },
+  { re = 'controls: \d+ of \d+ line\(s\) read .*\[Controller\] Rest Back -> Hold Back', label = "the stored hold" },
+  { re = 'controls: \d+ of \d+ line\(s\) read .*\[Controller\] Hold Time 0\.5, \[Controller\] Double Tap Window 0\.25, \[Controller\] Combo Window 0\.15', label = "the stored timings" },
+  { re = 'controls: warning: A does not act as Activate while LB is held', label = "the overlap read is warned of again" },
+]
+forbid = [{ re = 'controls: .* not read|\[Controller\] .*=.* \(', label = "no stored line is refused" }]

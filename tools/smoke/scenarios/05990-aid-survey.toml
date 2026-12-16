@@ -1,0 +1,24 @@
+# ------------------------------------------------------------------ aid items (docs/spec-notes/aid-items.md)
+
+[[scenario]]
+name = "aid-survey"
+kind = "tool"
+source = "aid items (docs/spec-notes/aid-items.md §1-§5, §8): the masters' ingestibles decoded, and a Stimpak and two Buffouts on the authored player"
+areas = ["aid", "actor-values"]
+paths = ["crates/fnv-game/src/aid.rs", "crates/fnv-game/src/functions/magic.rs", "crates/fnvtool/src/actor_aid.rs"]
+commands = [["actor", "aid", "--schema", "schemas/fnv", "{data}", "FalloutNV.esm", "--use", "Stimpak", "--use", "Buffout", "--use", "Buffout", "--damage", "Health:60", "--seconds", "481"]]
+# §1-§3 counts (FalloutNV.esm, 2026-10-12); §4 Medicine 15 gives potency 1.3 (30 -> 39);
+# §5.1 the usage monitor counts 30 a dose; Buffout's +2/+3/+60 end with its 480 s.
+expect = [
+  { json = "summary.items", equals = 189 },
+  { json = "summary.with_usage_monitor", equals = 15 },
+  { json = "summary.effects_by_archetype.Value Modifier", equals = 564 },
+  { json = "summary.value_changes_whose_efit_actor_value_differs_from_the_mgef", equals = 0 },
+  { json = "use.uses.?item=Stimpak.potency", range = [1.2999, 1.3001] },
+  { json = "use.uses.?item=Stimpak.values.Health", equals = 179.0 },
+  { json = "use.uses.?item=Buffout.values.Strength", equals = 7.0, count = 2 },
+  { json = "use.uses.?item=Buffout.values.Endurance", equals = 8.0, count = 2 },
+  { json = "use.uses.?item=Buffout.usage", equals = 60.0, label = "the second Buffout's usage 60" },
+  { json = "use.values_after.Strength", equals = 5.0 },
+  { json = "use.values_after.Health", equals = 179.0 },
+]

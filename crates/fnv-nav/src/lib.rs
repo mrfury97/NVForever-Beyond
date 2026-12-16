@@ -7,6 +7,7 @@
 //! - [`load`]: every navmesh record of a load order, last definition winning
 //! - [`graph`]: the nav graph: triangles joined across cells and doors, point lookup
 //! - [`path`]: A* over the graph and the funnel algorithm
+//! - `reach`: whether any drop or door joins two walkable areas, before a costly search
 //! - [`doors`]: doors that open in place (no XTEL) standing on the navmesh
 //! - [`obstacles`]: objects flagged Obstacle that come and go, cutting the navmesh while
 //!   enabled
@@ -23,7 +24,9 @@ pub mod jump;
 pub mod load;
 pub mod obstacles;
 pub mod path;
+mod reach;
 pub mod record;
+pub mod runtime_patch;
 
 pub use follow::{Follower, SkipCandidate, Steer, WalkEvent, Walker};
 pub use doors::InPlaceDoor;
@@ -31,6 +34,7 @@ pub use graph::{CoverEdge, NavGraph, Space};
 pub use load::NavRecords;
 pub use path::{DoorStop, Leg, LedgeHop, Path, PathError, PathParams, Place};
 pub use record::{DoorLink, EdgeLink, NavInfoMap, NavMeshRecord, Triangle};
+pub use runtime_patch::{RuntimeNavRegion, MAX_RUNTIME_REGION_TRIS, MIN_WALKABLE_NORMAL_Z};
 
 #[cfg(test)]
 mod tests;

@@ -112,7 +112,8 @@ and a `pivot`; `min_angle`, `max_angle`, `max_friction`. `perp2` is axis × `per
   not converted (held as a ball joint); none is on a body an actor's ragdoll uses except
   the Protectron's two [observed].
 - `max_friction` on skeleton constraints is 100 (590), 20 (164), 40, 2, 5, … [observed].
-  Its unit is not known; it is not used (§4 damping stands in).
+  Its unit is not known [hypothesis: a torque in kg·(Havok unit)²/s², so 100 on the human
+  skeleton is 1 N·m; §4 holds it as joint friction, #2083].
 - Bodies: `linear_damping` 0.1 (most) and `angular_damping` 0.05; friction 0.3 (847 of
   957), up to 10 on a few (the human pelvis); restitution 0.8 [observed]. The GECK wiki
   says of restitution "near nonfunctional in New Vegas" [documented: Ragdoll Template].
@@ -169,8 +170,35 @@ world. Blasts reach the corpse by its ragdoll's bounds and bodies instead
   past its limit for a moment (mean worst 9° at 60, 3° at 160) and comes back. Test:
   `joints_hold_their_limits_through_hard_shoves` (a made-up figure of a person's
   proportions with stored moments), `a_ragdoll_joint_holds_its_cone_in_every_direction`.
-- Every free angular axis is damped (`JOINT_DAMPING`, 6 per second) so limbs do not
-  swing like chains; it stands in for `max_friction`. `strength` is not used.
+- **Friction** (an actor's ragdoll, since 2026-12-13, #2083). Every free angular axis of
+  a joint holds the constraint's `max_friction` as a friction torque
+  (`fnv_phys::ragdoll::joint_friction`: `max_friction` × (0.1 m × actor scale)², so the
+  human skeleton's 100 is 1 N·m [hypothesis for the unit, §3]): a stiff motor towards no
+  relative turn (`JOINT_FRICTION_STIFFNESS`) whose force is capped at that torque. A limb
+  whose weight turns its joint harder (an arm held out, a falling body's limbs) still
+  turns, slowed by the friction; a small steady push (a contact, the ground under a round
+  body) is held. A joint without stored friction, and every joint of a placed object (a
+  swinging trap), is damped instead (`JOINT_DAMPING`, 6 per second) so limbs do not
+  swing like chains. `strength` is not used.
+- **Why friction** [observed 2026-12-13, a scratch program on `fnv_phys` with the shipped
+  `_male\skeleton.nif`, not kept: 50 drops on flat ground from random headings, tilts up
+  to 0.6 rad, heights up to 20 units and sideways speeds up to 100 units/s, counted by the
+  calm rule below]. With the damping alone only 7 of 50 (60 steps a second; 9 at 120)
+  were calm by 3 s, the crowded time limit; the last body moving was the head in 22, at
+  0.7-1.2 rad/s with the trunk still, and 37 heads lay turned to their twist limit (±0.70).
+  The head is an almost round capsule (radius 7.7, 1.1 long): it rolled on the ground about
+  its own axis (with no twist limit it turned 3 rad, half a turn) and then rocked along its
+  cone's rim. Not the cause: the neck's limits (its bind pose lies 0.23 rad outside its
+  cone; with actors' joints that start outside their limits built free, 12 of 50 were calm
+  by 3 s and the last body moving was the neck in 15), the
+  damping's strength (2, 6 or 20), the bodies' own damping, twice the solver iterations;
+  without the damping motors at all the heads still rolled (42 of 50 at the twist limit).
+  With the friction: 24 of 50 calm by 3 s (25 at 120), the head last in 4, 15 at the twist
+  limit; the corpses' spread (median 102 units across), the hands' and feet's reach from the
+  pelvis (median 38 → 39 units) and the worst joint at rest (90th percentile 0.8° → 1.0°)
+  are as before. Tests: `joint_friction_holds_a_light_limb_and_lets_a_heavy_one_fall`,
+  `a_dropped_person_comes_to_rest_by_itself` (a made-up person: 7 of 16 calm by 3 s
+  before, 11 after).
 - Tests (`crates/fnv-phys/tests/ragdoll.rs`) hold an arm on a hinge and on a ragdoll
   joint under gravity and check it stops at the stored limit on the side §3 says.
 
@@ -267,7 +295,8 @@ ragdoll still rolling at 22 units/s and 2.6 rad/s when its settle began was down
 anew every step keeps most of its speed (rapier damps once a step, after the solve):
 mantis nymphs' antennae and legs were held turning at 0.3-3 rad/s, a hand at 0.15 rad/s;
 raising the joints' damping motors during the settle did not change that. That shiver is
-#2083's. A hit's shove or a blast that strikes
+#2083's; since 2026-12-13 an actor's joints hold their stored friction (§4 Joints), which
+holds such a creep instead of slowing it. A hit's shove or a blast that strikes
 it ends the settle and it moves again (a shove: 1 s). Before 2026-11-11 a ragdoll was held
 3 s after it started with no settle, and one still moving stopped dead: in the 50-a-side
 battle 53 of 58 fresh corpses were held while still moving, most with a neck or head
@@ -284,7 +313,7 @@ moves (mantis nymphs at the player's feet, frame-rate-audit.md §2), and at the 
 peak 6-7 ragdolls moved at once; the youngest 4 are most likely the ones just killed in
 view [engineering choice].
 
-**Corpses in a crowd (#2083, open).** A lone figure dropped in a test comes to rest by
+**Corpses in a crowd (#2083).** A lone figure dropped in a test comes to rest by
 about 1.2 s, but in the 50-a-side battle (upstream main 1790ab94a, 180 s) 65 of 101 rests
 were held still moving: 32 at 1 s (shoved corpses, by design) and 9 at the 3 s crowded
 limit, the fastest bone more often a hand (22) than the head (14) [observed: a battle-50
@@ -344,6 +373,19 @@ What the probe found [observed: both scenarios, one run each, 2026-11-17, logs p
   case from a fresh drop; 26 shoved corpses were still turning a head or hand at it. The 3 s
   crowded limit and `FULL_TIME` are an engineering choice (a cost guard, frame-rate-audit.md
   §5). Neither changed; whether to raise one is in owner-review.md (#2083).
+
+**Joint friction in the crowd** [observed 2026-12-13: `ragdoll-probe-battle-50` and
+`ragdoll-probe-block`, three runs on a build of upstream main 6f0181f67 and two with the
+joints' friction (§4 Joints), logs private]. The battle's fresh corpses (the wake `fresh`
+or `fresh crowded`) that came to rest by themselves (slept, held still or held calm after
+settling) went from 37 of 64, 47 of 62 and 45 of 63 (68 %) to 55 of 60 and 57 of 68
+(88 %); those held at their time limit from 32 % to 12.5 %; their mean time awake (with
+their settle) from 4.0-4.7 s to 3.7 s, and those awake under 3 s from 6, 4 and 1 a run to
+18 and 20. In the block (nine troopers falling together, the town alone) 17 of 48 came to
+rest by themselves before, 18 of 32 after. On main the head or neck was already rarely the
+bone still turning at a hold (3 of the 60 battle holds of fresh corpses turned it at 0.6
+rad/s or more: 0.67, 1.06 and 4.32), so most of the gain is in corpses calming before their
+limit at all. The battle scenario now holds it: at least 12 fresh corpses awake under 3 s.
 
 **Memory.** The bone poses of a ragdoll at rest are remembered by reference. A ragdoll
 whose ground unloads, or whose actor is no longer drawn, leaves the world and is
@@ -515,7 +557,8 @@ Observational (not a lab scenario), like `collide survey`.
 1. The sign of the plane and twist limits (§3) rests on anatomy. A capture could settle
    it: kill an NPC on flat ground and read limb bone angles (`GetNifBlockRotation`-style
    xNVSE functions on the ragdolled skeleton), or simply compare how corpses lie.
-2. `max_friction`'s unit and whether `strength` softens the limits.
+2. `max_friction`'s unit (§4 reads it as kg·(Havok unit)²/s²) and whether `strength`
+   softens the limits.
 3. Whether the original starts a ragdoll with the body's velocity at death, and how
    hard hits push (`fPushForce`-like settings were not looked for).
 4. Which layers DEAD_BIP collides with in the original.

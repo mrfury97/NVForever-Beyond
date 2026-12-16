@@ -1,0 +1,18 @@
+[[scenario]]
+name = "vats-mode-preview-menu-file"
+source = "fork owner 2026-11-10: Dead Eye's body part labels are the same element as the classic style's, the game's VATS menu file's boxes with the chance and the condition meter (docs/design/vats-classic.md §13)"
+note = "vats-mode-preview's run read for the screen: V at 10 s builds VATSMenu for Dead Eye, aimvats turns the crosshair on the dog and the file's boxes show its parts, the one under the crosshair named; no arrows, buttons or pointer (those are the classic style's); V again leaves and the menu is dropped"
+areas = ["combat", "vats", "ui"]
+paths = ["engine/nvf-play/src/tiles/vats_menu.rs", "engine/nvf-play/src/vats_mode.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:kill:0x0013E5BB", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.36:mouse-left,10.4:v", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 16
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver, 26 AP a shot', label = "V enters VATS mode with the .357" },
+  { re = 'ui: built VATSMenu \(menus\\vats_menu\.xml, \d+ tiles\)', label = "the game's VATS menu file is built for Dead Eye too" },
+  { re = 'tiles: VATSMenu drawn from tiles for Dead Eye: [1-9]\d* parts, under the crosshair ".+" \d+', label = "the dog's parts are the file's boxes, the one under the crosshair named" },
+  { re = 'vats mode: off \(0 shots fired, 0 AP spent; V pressed again\)', label = "V leaves without firing" },
+  { text = "ui: dropped VATSMenu", label = "and the menu goes" },
+]]
+expect = [{ re = 'vats highlight: [0-9A-F]{8} part', label = "the part under the crosshair is lit on the body, as in the classic style (the fork owner 2026-11-10)" }]
+forbid = [{ text = "VATSMenu drawn by hand", label = "the file fell back to the engine-drawn labels" }]

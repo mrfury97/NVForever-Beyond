@@ -20,6 +20,14 @@
 //! its designer left it in (`XRGD`, `authored_pose.rs`) is put in that pose at rest
 //! instead of falling (docs/spec-notes/dead-on-spawn.md §5); on a skeleton the poses'
 //! reading was not checked on (creatures) it starts in that pose awake and settles (#3408).
+//!
+//! A code mod that plays deaths on its physical rig (`set-death-hold`) has a killed actor
+//! held ([`DeathHeld`]) that many seconds before the corpse: the rig stays the mod's, the
+//! actor sent to it unsuspended (`codemod_p4a`), and the corpse's ragdoll then starts
+//! from the bones as the rig left them, moving as they moved [design, code-mods-0.4 §6.5].
+//! None in VATS or a kill camera (theirs is the engine's death), for a body a hit
+//! dismembers, or a body a script throws; one dismembered or filmed while held is let go
+//! at once.
 
 use crate::limbs::ActorRig;
 use crate::world::WorldData;
@@ -57,6 +65,40 @@ pub(crate) fn lay_on_back(t: &mut Transform) {
     t.rotate_local_x(-std::f32::consts::FRAC_PI_2);
 }
 
+/// A killed actor whose code mod plays its death on its rig (`set-death-hold`): its
+/// corpse waits until `until` (`Time::elapsed_secs`).
+#[derive(Component, Debug, Clone, Copy)]
+pub(crate) struct DeathHeld {
+    until: f32,
+}
+
+/// Why a held death ends now, if it does: dismembered, filmed by VATS or a kill camera,
+/// let go by its mod (its rig gone, or its hold set to 0), or its time is up.
+fn hold_ends(until: f32, now: f32, cut: bool, filmed: bool, still_held: bool) -> Option<&'static str> {
+    if cut {
+        Some("dismembered")
+    } else if filmed {
+        Some("a kill camera or VATS films it")
+    } else if !still_held {
+        Some("its mod let it go")
+    } else if now >= until {
+        Some("its hold ended")
+    } else {
+        None
+    }
+}
+
+/// The mean velocity of a rig's bodies (game units a second): what the corpse's ragdoll
+/// starts with when it takes a held death over, so the fall goes on.
+fn rig_velocity(phys: &PhysState, id: u32) -> Option<[f32; 3]> {
+    let nodes = phys.world.ragdoll_nodes(id)?;
+    let v: Vec<[f32; 3]> = nodes.iter().flatten().map(|b| b.linvel).collect();
+    (!v.is_empty()).then(|| {
+        let n = v.len() as f32;
+        [0, 1, 2].map(|i| v.iter().map(|b| b[i]).sum::<f32>() / n)
+    })
+}
+
 /// What [`show_hits_and_deaths`] reads of an actor that is not yet shown dead.
 type Living = (
     Entity,
@@ -67,6 +109,7 @@ type Living = (
     &'static mut Transform,
     &'static GlobalTransform,
     Option<&'static crate::outfits::Dressed>,
+    Option<&'static DeathHeld>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -82,14 +125,39 @@ fn show_hits_and_deaths(
     mut actors: Query<Living, Without<Dying>>,
     world: Option<Res<WorldData>>,
     actor_world: Option<Res<crate::actors::ActorWorld>>,
+    mut motion: Option<ResMut<nvf_play::codemod_p4a::MotionFrame>>,
+    (vats, kill_cam, mut dismembered): (Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play::kill_cam::KillCam>>, MessageReader<nvf_play::dismember::Dismembered>),
 ) {
+    // Actors whose code mod's rig reacts to hits in place of the engine (`codemod_rig.rs`),
+    // and those whose mod plays their deaths on it, for how long.
+    let own_reactions = motion.as_deref().map(|m| m.own_reactions.clone()).unwrap_or_default();
+    let mod_reacts = |id: u32| own_reactions.contains(&id);
+    let holds = motion.as_deref().map(|m| m.death_holds.clone()).unwrap_or_default();
+    let filmed = vats.as_deref().is_some_and(|v| v.active()) || kill_cam.as_deref().is_some_and(|k| k.active());
+    let cut: std::collections::HashSet<u32> = dismembered.read().map(|d| d.form_id).collect();
+    let mut held_now: std::collections::HashSet<u32> = std::collections::HashSet::new();
     let fresh: Vec<ActorHit> = hits.read().copied().collect();
     let forcing: Vec<ForcedHitReaction> = forced.read().copied().collect();
     let now = time.elapsed_secs();
     let tuning = combat.map(|c| c.tuning.clone()).unwrap_or_default();
-    for (e, r, rig, lo, flinch, mut t, gt, dressed) in &mut actors {
+    for (e, r, rig, lo, flinch, mut t, gt, dressed, held) in &mut actors {
         let dead = is_dead(script.as_deref(), r.0);
         if dead {
+            // Held: the mod's until the hold ends, then a corpse falling as the rig moved.
+            let mut released = None;
+            if let Some(h) = held {
+                match hold_ends(h.until, now, cut.contains(&r.0), filmed, holds.contains_key(&r.0)) {
+                    None => {
+                        held_now.insert(r.0);
+                        continue;
+                    }
+                    Some(why) => {
+                        info!("death hold: {:08X}: the corpse's ragdoll takes it ({why})", r.0);
+                        commands.entity(e).remove::<DeathHeld>();
+                        released = Some(phys.as_deref().and_then(|p| rig_velocity(p, r.0)).unwrap_or_default());
+                    }
+                }
+            }
             let templates = crate::ragdoll::worn_templates(actor_world.as_deref(), dressed.map_or(&[][..], |d| &d.worn));
             let corpse = data.as_deref().and_then(|d| ragdolls.corpse(d, rig, &templates));
             if lo.is_none() && corpse.is_none() {
@@ -98,7 +166,7 @@ fn show_hits_and_deaths(
             // Killed by any of this frame's hits on it: a blast kill sends more than one (the
             // round's impact and its blast, or several blasts), and those after the killing
             // hit landed on the corpse (`died` false) (#2218).
-            let died_now = died_this_frame(&fresh, r.0);
+            let died_now = released.is_some() || died_this_frame(&fresh, r.0);
             // Pushed and killed by the same script (`PushActorAway` then `KillActor`: the
             // Legion sniper and the Ranger on Hoover Dam's tower): it was never shown
             // knocked down, so `knockouts.rs` did not take the push's shove. The body
@@ -106,7 +174,17 @@ fn show_hits_and_deaths(
             let shove = script.as_deref_mut().and_then(|s| s.rt.as_mut()).and_then(|rt| rt.game.take_shove(fnv_sim::FormId(r.0)));
             // Killed in sight on loaded ground: the ragdoll takes the pose as it is.
             let falls = (died_now || shove.is_some()) && corpse.is_some() && phys.as_deref().is_some_and(|p| p.ready_at(nvf_play::space::to_game(gt.translation())));
+            // Killed with its mod playing deaths on its rig: held, its corpse waiting.
+            if let Some(&secs) = holds.get(&r.0).filter(|_| falls && released.is_none() && shove.is_none() && !filmed && !cut.contains(&r.0)) {
+                info!("death hold: {:08X}: killed, its code mod's rig plays the death for {secs:.1} s", r.0);
+                commands.entity(e).insert(DeathHeld { until: now + secs });
+                held_now.insert(r.0);
+                continue;
+            }
             let mut corpse = corpse;
+            if let (Some(v), Some(c)) = (released, corpse.as_mut().filter(|_| falls)) {
+                c.velocity = v;
+            }
             if let Some(v) = shove {
                 if let Some(c) = corpse.as_mut().filter(|_| falls) {
                     c.velocity = v;
@@ -132,7 +210,7 @@ fn show_hits_and_deaths(
                 c.laid_out = !falls;
                 ec.insert(c);
             }
-        } else if let Some(lo) = lo {
+        } else if let Some(lo) = lo.filter(|_| !mod_reacts(r.0)) {
             // Of this frame's hits (a shotgun's pellets), the crippling one comes first.
             let mine = || fresh.iter().rev().filter(|h| h.form_id == r.0);
             let since = flinch.map(|f| now - f.at - f.clip.clip.length());
@@ -169,6 +247,9 @@ fn show_hits_and_deaths(
                 commands.entity(e).insert(Flinch { clip: c, at: now, forced: false });
             }
         }
+    }
+    if let Some(m) = motion.as_deref_mut() {
+        m.death_held = held_now;
     }
 }
 
@@ -214,6 +295,15 @@ fn authored(ragdolls: &mut Ragdolls, script: Option<&ScriptState>, world: &World
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_death_ends_when_its_time_is_up_or_something_takes_the_body() {
+        assert_eq!(hold_ends(2.0, 1.0, false, false, true), None);
+        assert_eq!(hold_ends(2.0, 2.0, false, false, true), Some("its hold ended"));
+        assert_eq!(hold_ends(2.0, 1.0, false, false, false), Some("its mod let it go"));
+        assert_eq!(hold_ends(2.0, 1.0, false, true, true), Some("a kill camera or VATS films it"));
+        assert_eq!(hold_ends(2.0, 1.0, true, true, true), Some("dismembered"));
+    }
 
     #[test]
     fn test_kills_reach_death_handling_before_the_next_volume_sync_and_dismemberment() {

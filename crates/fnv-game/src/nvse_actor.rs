@@ -33,6 +33,54 @@ fn num(v: Option<XVal>) -> XVal {
     }
 }
 
+/// A reference's part in a conversation, as GetDialogueTarget, GetDialogueSubject and
+/// GetDialogueSpeaker read it (#7074).
+#[derive(Clone, Copy)]
+struct Roles {
+    target: FormId,
+    subject: FormId,
+    speaker: FormId,
+}
+
+/// `who`'s conversation: the player's (the player, its actor, or the talking activator
+/// that actor speaks through), else a conversation between actors (the line being said,
+/// its speaker, listener or activator); `None` outside both. A SayTo or Say line is no
+/// conversation [observed: w6d9_13, all three none during a SayTo, dialogue.md].
+///
+/// - Target: the other side; the player's partner is the actor, not the activator it
+///   speaks through [hypothesis].
+/// - Subject: the player's partner when it force-greeted the player
+///   (`Game::force_greeter`), else the player; between actors, the speaker of the line
+///   being said [hypothesis: who started a conversation between actors is not kept past
+///   its first line, whose speaker it is].
+/// - Speaker: the player's partner throughout, also while the player chooses (the player
+///   says no line of its own); between actors, the line's speaker [hypothesis: the values
+///   while the player chooses are not captured].
+fn dialogue_roles(g: &Game, who: FormId) -> Option<Roles> {
+    if let Some(c) = g.dialogue.as_ref() {
+        let partner = who == c.actor || c.through == Some(who);
+        if partner || who == FormId::PLAYER_REF {
+            let target = if partner { FormId::PLAYER_REF } else { c.actor };
+            let subject = if g.force_greeter == Some(c.actor) { c.actor } else { FormId::PLAYER_REF };
+            return Some(Roles { target, subject, speaker: c.actor });
+        }
+    }
+    let s = g.speech.iter().find(|s| s.conversation.is_some() && (s.speaker == who || s.through == Some(who) || s.target == Some(who)))?;
+    let listener = s.target?;
+    let target = if listener == who { s.speaker } else { listener };
+    Some(Roles { target, subject: s.speaker, speaker: s.speaker })
+}
+
+/// The target of the Dialogue package `actor` runs, if it runs one (GetDialogueTarget
+/// outside a conversation, #7074). The player runs none.
+fn dialogue_package_target(g: &mut Game, actor: FormId) -> Option<FormId> {
+    if actor == FormId::PLAYER_REF {
+        return None;
+    }
+    g.def_following(actor, |_| false)?;
+    let package = g.current_package(actor)?;
+    g.package_def(&package).filter(|d| d.ty == crate::package::PackageType::Dialogue).and_then(|d| g.package_target(actor, d))
+}
 
 /// The functions of this file; `None` for any other name.
 pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
@@ -183,11 +231,25 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         }
         // [documented: IsPlayerSwimming].
         "isplayerswimming" => XVal::Num(f64::from(u8::from(g.motion(FormId::PLAYER_REF).swimming))),
-        // [documented: GetDialogueTarget; GetDialogueSubject; GetDialogueSpeaker; observed:
-        // nvse-third, all none without a conversation] the player's conversation: the actor
-        // in it [hypothesis: the player's partner stands for target, subject and speaker
-        // alike during one].
-        "getdialoguetarget" | "getdialoguesubject" | "getdialoguespeaker" => XVal::Ref(g.dialogue.as_ref().map_or(0, |c| c.actor.0)),
+        // [documented: GetDialogueTarget, the one the calling reference speaks to, also its
+        // Dialogue package's target; GetDialogueSubject, who started the calling
+        // reference's conversation; GetDialogueSpeaker, who speaks in it; the Actor argument
+        // of the last two is unused; observed: nvse-third, all none on the player without a
+        // conversation] read from the calling reference's own conversation
+        // ([`dialogue_roles`]), none outside one; GetDialogueTarget then falls back to its
+        // running Dialogue package's target, which may be furniture or a marker [hypothesis:
+        // the AI observer's reader expects it, tools/capture/observe_map.py \conversations\; no
+        // recorded sample is cited] (#7074).
+        "getdialoguetarget" | "getdialoguesubject" | "getdialoguespeaker" => {
+            let caller = subject.filter(|r| r.0 != 0);
+            let roles = caller.and_then(|r| dialogue_roles(g, r));
+            let found = match name {
+                "getdialoguetarget" => roles.map(|r| r.target).or_else(|| caller.and_then(|r| dialogue_package_target(g, r))),
+                "getdialoguesubject" => roles.map(|r| r.subject),
+                _ => roles.map(|r| r.speaker),
+            };
+            XVal::Ref(found.map_or(0, |r| r.0))
+        }
         _ => return None,
     };
     Some(Ok(v))

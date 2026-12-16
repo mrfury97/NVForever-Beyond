@@ -9,7 +9,8 @@ breaks them can't be merged, however good it is.
 
 - **Report bugs and differences from the original** with the
   [issue forms](https://github.com/LootJunkieAzza/NVForever/issues/new/choose). Never
-  attach game files. Crash logs from `Documents\My Games\NVForever\logs` are fine.
+  attach game files. Crash logs from `Documents\My Games\NVForever\logs` are fine. Say which build you ran (Stable or Nightly, and the version line from the pause
+  menu or launcher).
   Report security problems privately instead: see [SECURITY.md](SECURITY.md).
 - **Fix something or build something.** [docs/status.md](docs/status.md) says what is
   built and what is partly built, and the open issues say what is left. Every pull
@@ -126,11 +127,13 @@ people building the same thing:
    (cd engine && cargo clippy --release --locked --all-targets -- -D warnings)
    cargo deny check licenses advisories bans sources
    cargo deny --manifest-path engine/Cargo.toml check licenses advisories bans sources
+   python -m unittest discover -s tools/codemod_wasm
    python -m unittest discover -s parity-lab/tests
    python -m unittest discover -s tools/capture/tests
    python -m unittest discover -s tools/smoke/tests
    python -m unittest discover -s tools/stress/tests
    python -m unittest discover -s tools/profile/tests
+   python -m unittest discover -s tools/codemods/tests
    python -m unittest discover -s tools/release/tests
    ```
 
@@ -166,14 +169,25 @@ people building the same thing:
    until it is moved out, and once it is, it is squash-merged so the copy is not in
    `main`'s history (#6538).
 
+   **When CI fails on something your change does not touch** (a lost runner, a test of
+   another system), don't push an empty commit to run it again: that starts a whole new
+   run and hides the failure. Re-run only the failed jobs: **Re-run failed jobs** on the
+   run's page, or `gh run rerun <run id> --failed` (this needs write access; without it,
+   ask in the pull request). Then open an issue (or comment on an open one) naming the
+   test and linking the run, so the flaky test gets fixed instead of retried (#7906).
+
 ### What a good pull request looks like
 
 - **One topic per pull request.** A fix and an unrelated clean-up go in separate pull
   requests, and so do two unrelated behaviours of the same extender or system. A pull
   request that bundles several is asked to split.
 - **Tests.** A new behaviour comes with a test. A user-visible feature that needs the
-  game to check comes with a `[[scenario]]` in `tools/smoke/scenarios.toml`. Never loosen
+  game to check comes with a `[[scenario]]` in a file of its own in `tools/smoke/scenarios/`
+  (its [README](tools/smoke/scenarios/README.md) says how to name it). Never loosen
   an expectation to make a run pass. Mark it `known_failing` with the reason instead.
+- **A branch from before the smoke scenarios were split** (#7965) that still adds to
+  `tools/smoke/scenarios.toml`: after merging main, `python tools/smoke migrate` moves its
+  scenarios into `tools/smoke/scenarios/` and deletes the old file; then `git add -A tools/smoke`.
 - **Follow the surrounding code**: naming, comment density and idiom. Code must pass
   clippy with no warnings.
 - **Dependencies.** A new crate needs an entry in

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "tiles-data-misc-off"
+source = "[design] pipboy.md section 5.3.1: without the switch Misc is the hand-built page: nothing of the tile page runs, and its notes, panes, clicks and log lines work as before"
+note = "the same steps and times as tiles-data-misc, at the hand-built places. Shots to compare with it."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/frame.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "8:addnote VMQ01CourierNote;addnote VMQ01BeagleJournalNote;8.3:close", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,14:tab=3,15:note=001618BF,17:point=200:150,18:click=200:150,19:point=off,20:click=880:191,22:click=880:191,23.5:click=860:145,25:tab=4,26:close", NVF_PLAY_TEST_KEYS = "16:down", NVF_PLAY_TEST_SHOTS = "16.5:tiles_data_misc_off.png,21:tiles_data_misc_challenges_off.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 29
+expect = [
+  { re = 'tiles: MapMenu|MapMenu drawn by hand', count = 0, label = "switch off: nothing of the tile page runs without its switch" },
+  { re = 'pipboy hints: data misc: Active Notes \[X\], Challenges \[R\]$', min = 1, label = "switch off: Misc's hints as before" },
+  { re = 'pipboy data: note .+ \(0x001618BF\) picked', min = 1, label = "switch off: the aid picks the voice note, as before" },
+  { text = "pipboy data: challenges shown", count = 1, label = "switch off: the Challenges hint's click, as before" },
+  { text = "pipboy data: notes shown", count = 1, label = "switch off: and the notes again" },
+]
+order = [[{ re = 'pipboy data: note .+ \(0x001618BF\) picked' }, "pipboy data: challenges shown", "pipboy data: notes shown"]]

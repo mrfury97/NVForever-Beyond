@@ -1,0 +1,15 @@
+[[scenario]]
+name = "settings-resume-unchanged"
+source = "[design] #1820: an unchanged pause session resumes immediately through the timed aid without a pipeline wait; graphics-enhanced.md section 3"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvf-play/src/graphics_resume.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings.rs", "engine/nvforever/src/pipeline_gate.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:11" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 13
+order = [[
+  "pause menu: open",
+  "test aid NVF_PLAY_TEST_PAUSE: Esc (resume)",
+  { re = 'pause menu: resume$' },
+]]
+expect = [{ re = 'pause menu: resume$', count = 1, label = "one unchanged release" }]
+forbid = [{ text = "pause menu: resume after graphics change:", label = "no graphics wait for an unchanged session" }]

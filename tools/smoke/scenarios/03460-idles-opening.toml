@@ -1,0 +1,24 @@
+[[scenario]]
+name = "idles-opening"
+source = "CLAUDE.md: after idle animation changes (docs/spec-notes/idles.md §7), the opening"
+areas = ["idles"]
+paths = ["crates/fnv-game/src/idles.rs", "crates/fnv-actor/src/idle*.rs", "engine/nvforever/src/idles.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/furniture.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--play", "--new-game", "--no-voice"]
+run_seconds = 90
+expect = [
+  "VCG01 stage 55 set",
+  "idle summary: 10 idles asked for (1 by scripts, 4 by packages' begin, end and change, 1 from collections, 4 by dialogue lines); 5 started on actors, 5 on the player; 0 for actors not drawn, 0 without a usable clip",
+  # #1429: an idle's clip is read on a worker thread, not in the frame the idle starts.
+  { re = 'idle clip summary: .*; 0 read in the frame they started after', label = "no idle clip read on the main thread after waiting for the worker (#1429)" },
+  { re = 'furniture:.*by clip SpecialIdle_DocSitLeftExit', label = "Doc Mitchell getting off his chair by clip SpecialIdle_DocSitLeftExit" },
+  # playtest list 5 item 40: that clip's Bip01 starts 52 units beside the seat; it is played from the seat.
+  { re = 'furniture: 00104C0F: SpecialIdle_DocSitLeftExit starts (?P<n>\d+) units from where the body sits: played from the seat', range = [40, 100], label = "Doc Mitchell's exit played from his seat" },
+  { text = "pointer: hidden (an idle drives the view)", label = "no mouse pointer while the wake-up drives the view (owner 2026-10-16)" },
+  # owner 2026-10-18 (idles.md §3, §10): the mirror is in Doc Mitchell's hand, moved by the idle's track, and handed over once.
+  { text = "anim object: 00104C0F VAODocGiveReflectron node ##Dummy01_Reflectron01 follows the idle's track", label = "the mirror follows the give-mirror clip's track" },
+  { re = 'idle: DocMitchellREF plays VCG01DocGiveMirror .* again: not started over \(Speaker\)', label = "the speaker idle of his line asking how the mirror went does not start the hand-over again" },
+  { re = 'anim object: 00104C0F holds .*nvpropreflectron\.nif', count = 1, label = "the mirror drawn once" },
+  # owner 2026-10-16: let go at the start marker after the stand-up, the character rose onto the bed frame (z 7381); the floor is at 7361.
+  { re = 'player view: a second after the idle the character stands at \(-?\d+, -?\d+, (?P<n>-?\d+)\)', range = [7355, 7366], label = "on the floor beside the bed after the stand-up, not on the bed frame" },
+]

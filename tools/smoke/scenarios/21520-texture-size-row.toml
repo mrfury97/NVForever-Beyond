@@ -1,0 +1,11 @@
+[[scenario]]
+name = "texture-size-row"
+source = "#3780, docs/settings-reference.md texture-size: a start in texture-size-row-pick's home reads the saved row and loads the world's textures without their largest level, with nothing failing to load or draw"
+note = "runs after texture-size-row-pick in the same home."
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/texture_size.rs", "engine/nvf-assets/src/texture.rs", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVFOREVER_HOME = "texture-size-row-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 14
+expect = [{ text = "texture size: Half (largest mip level left out)", count = 1, label = "the saved row is read at the next start" }]
+forbid = [{ text = "texture size: Full", label = "the saved row not read" }, { text = "Caught rendering error", label = "a rendering (validation) error" }]

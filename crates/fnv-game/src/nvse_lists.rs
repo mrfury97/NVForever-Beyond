@@ -168,6 +168,8 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         }
         // `code target [new] index`: -2 adds at the end (GenericAddForm); the delete and
         // replace give the form taken out [documented].
+        // Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
+        // contested-rule: generic-add-form-index [observed: core_13_generic_add_form_split, w4d_04_generic_form_neg_idx, w6t2p3_25_generic_form_real_flst] [hypothesis: which entry a negative GenericDeleteForm takes out]
         "genericgetform" | "genericaddform" | "genericdeleteform" | "genericreplaceform" => {
             let code = num(args, 0, -1.0) as i64;
             let miss = || if name == "genericaddform" { XVal::Num(-1.0) } else { XVal::Ref(0) };

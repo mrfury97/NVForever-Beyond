@@ -16,6 +16,7 @@
 @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) import bevy_pbr::prepass::bindings as prepass_bindings;
 
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::{
+    forward_io::FragmentOutput,
     mesh_view_bindings::{view, lights},
     view_transformations::position_world_to_clip,
     pbr_types,
@@ -437,7 +438,7 @@ fn outer_steep_parallax_uv(
 fn fragment(
     in: OuterVertexOutput,
     @builtin(front_facing) is_front: bool,
-) -> @location(0) vec4<f32> {
+) -> FragmentOutput {
     // Capture screen-space derivatives in uniform control flow before any dither/discard or
     // per-material branch (matches Bevy meshlet `textureSampleGrad` pattern).
     @if(NVF_RTGI_VOLUME) nvf_rtgi_face(in.world_position);
@@ -714,5 +715,7 @@ fn fragment(
         }
     }
 
-    return main_pass_post_lighting_processing(pbr_input, color);
+    var out: FragmentOutput;
+    out.color = main_pass_post_lighting_processing(pbr_input, color);
+    return out;
 }

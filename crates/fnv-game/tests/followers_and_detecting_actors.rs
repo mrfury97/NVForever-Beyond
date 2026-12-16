@@ -184,6 +184,32 @@ fn get_followers_returns_live_follow_and_accompany_actors_and_ar_null_when_empty
 }
 
 #[test]
+fn a_follow_package_on_the_linked_player_follows_the_player() {
+    // #7369: a Follow or Accompany package whose target is the actor's linked reference,
+    // linked to the player, follows the player for teammates brought along and the sneak
+    // word, as GetFollowers already counts it.
+    let f = fixture();
+    let mut g = game(&f);
+    eval(
+        &mut g,
+        "FollowerARef.AddScriptPackage PkgFollowPlayer\n\
+         FollowerBRef.SetLinkedReference player\n\
+         FollowerBRef.AddScriptPackage PkgAccompanyLinked\n\
+         WatcherARef.AddScriptPackage PkgGuard\n\
+         WatcherBRef.AddScriptPackage PkgFollowLeader",
+    );
+    for r in [FOLLOWER_A, FOLLOWER_B] {
+        assert!(g.package_follows_player(r) && g.follows_player(r), "{r:?} follows the player");
+    }
+    for r in [WATCHER_A, WATCHER_B] {
+        assert!(!g.package_follows_player(r) && !g.follows_player(r), "{r:?} does not");
+    }
+    // Linked to someone else, the same package follows them, not the player.
+    eval(&mut g, "FollowerBRef.SetLinkedReference LeaderNpcRef");
+    assert!(!g.package_follows_player(FOLLOWER_B) && !g.follows_player(FOLLOWER_B));
+}
+
+#[test]
 fn get_detecting_actors_tracks_detected_band_filters_dead_disabled_and_non_actors() {
     let f = fixture();
     let mut g = game(&f);

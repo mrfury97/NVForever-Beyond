@@ -1,0 +1,14 @@
+[[scenario]]
+name = "vfs-order-archive-list"
+kind = "tool"
+source = "#1142: an SArchiveList given (NVForever.ini [Archive] SArchiveList, here fnvtool's --archive-list) replaces the shipped base list; Update.bsa and the add-ons' archives still follow it"
+areas = ["assets"]
+paths = ["crates/fnv-vfs/", "crates/fnvtool/src/bsa_cmd.rs", "engine/nvf-play/src/game_start.rs"]
+commands = [["vfs", "order", "{data}", "--archive-list", "Fallout - Meshes.bsa, Fallout - Textures.bsa"]]
+expect = [
+  { json = "archives.0", schema = "fnv.vfs.order/1", equals = "Fallout - Meshes.bsa", label = "the given list, in its order" },
+  { json = "archives.1", schema = "fnv.vfs.order/1", equals = "Fallout - Textures.bsa" },
+  { json = "archives.2", schema = "fnv.vfs.order/1", equals = "Update.bsa", label = "then Update.bsa" },
+  { json = "archives.3", schema = "fnv.vfs.order/1", equals = "DeadMoney - Main.bsa", label = "then the first add-on's" },
+  { json = "source", schema = "fnv.vfs.order/1", equals = "SArchiveList given, Update.bsa, then each plugin's archives" },
+]

@@ -1,0 +1,22 @@
+[[scenario]]
+name = "music-under-pipboy-radio"
+source = "#3311 (audio.md §13.2 item 9): the Goodsprings music is turned down to silence while the Pip-Boy radio plays Mojave Music Radio (tuned to it by name at 12 s, as with the add-ons loaded another station comes first) and fades back in, the same track, when it is turned off (26 s)"
+areas = ["audio", "music", "radio"]
+paths = ["engine/nvf-play/src/music.rs", "engine/nvf-play/src/radio.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_RADIO = "12:tune=vCountryRadio,26:off" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-69000,3500,8900", "--hour", "12"]
+run_seconds = 45
+expect = [
+  { re = 'music summary: 1 started, .*\b1 held by the Pip-Boy radio; playing musSetLOCDesExplBothABC day', label = "music summary: 1 started (not started again), … 1 held by the Pip-Boy radio; playing musSetLOCDesExplBothABC day" },
+  { text = "musSetLOCDesExplBothABC day fades out", count = 0, label = "the track is not dropped under the radio" },
+  { re = "the Pip-Boy tuned to vCountryRadio playing ", label = "the station really plays" },
+]
+order = [[
+  "music: musSetLOCDesExplBothABC day started, layers outer+middle+inner",
+  "pipboy radio: on, tuned to vCountryRadio",
+  "music: the Pip-Boy radio plays: the place's music is held",
+  "music: the place's music is silent (Pip-Boy radio)",
+  "pipboy radio: off",
+  "music: the Pip-Boy radio stopped: the place's music comes back",
+  "music: the place's music is back at full level (Pip-Boy radio)",
+]]

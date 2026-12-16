@@ -622,7 +622,7 @@ pub mod draw {
 
     use super::{angle_of, EmoteBook, EmoteSlots, EmoteWheel, CATALOG, SLOTS};
     use fnv_util::words::{tr, trf};
-    use crate::interface::{amber, at, face, plain_font, Face, Pictures};
+    use crate::interface::{amber, at, in_menu_frame, plain_font, screen_face, Face, Pictures, MIDDLE};
     use crate::weapon_wheel::draw::{slice_uniform, text, SliceMaterial, FONT_1, FONT_3, HUB, INNER, LINE, MATTE, OUTER, RAISE, RIM, SIZE};
     use bevy::image::CompressedImageFormatSupport;
     use bevy::prelude::*;
@@ -681,7 +681,7 @@ pub mod draw {
         mut materials: ResMut<Assets<SliceMaterial>>,
         bindings: Option<Res<crate::bindings::Bindings>>,
         mut last: Local<Option<Shown>>,
-        mut kit: Local<Option<Kit>>,
+        mut kit: Local<crate::interface::Kept<Kit>>,
     ) {
         let width = windows.single().map_or(1280.0, |w| 960.0 * w.width() / w.height().max(1.0));
         let key = bindings.as_deref().map_or_else(|| "B".to_string(), |b| b.prompt(crate::bindings::Control::Emote).trim_start_matches('[').trim_end_matches(']').to_string());
@@ -691,7 +691,8 @@ pub mod draw {
             width: width.round() as i32,
             key: key.clone(),
         });
-        if now == *last {
+        // New letters (`crate::vector_font::screen_face`): drawn again.
+        if now == *last && !(now.is_some() && kit.stale()) {
             return;
         }
         *last = now.clone();
@@ -701,21 +702,25 @@ pub mod draw {
         let Some(s) = now else { return };
         let bc = crate::interface::bc_supported(formats.as_deref());
         let data = data.as_deref();
-        let kit = kit.get_or_insert_with(|| Kit {
-            large: face(FONT_1, plain_font(31.0, 12.0), data, &mut images, bc),
-            medium: face(FONT_3, plain_font(25.0, 10.0), data, &mut images, bc),
+        // In the sharp letters while the Menu Font row says Sharp, as the weapon wheel's
+        // (`crate::interface::screen_face`) [design: "check all
+        // box UIs and make sure they have their Sharp font version"].
+        let kit = kit.get_or_make(|| Kit {
+            large: screen_face(FONT_1, plain_font(31.0, 12.0), data, &mut images, bc),
+            medium: screen_face(FONT_3, plain_font(25.0, 10.0), data, &mut images, bc),
             pictures: Pictures::load(data),
         });
         let bright = amber(255.0);
         let dark = Color::srgb(0.08, 0.055, 0.025);
-        let left = (width - SIZE) / 2.0;
-        let top = (960.0 - SIZE) / 2.0 - RAISE;
+        let top = wheel_node(width).1;
         let c = SIZE / 2.0;
         let half = 180.0 / SLOTS as f32;
         let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
         let matte = kit.pictures.picture(MATTE, data, &mut images, bc);
-        commands.spawn((EmoteWheelRoot, full, BackgroundColor(Color::BLACK.with_alpha(crate::weapon_wheel::DARKEN)), GlobalZIndex(105))).with_children(|r| {
-            r.spawn(at(left, top, SIZE, SIZE)).with_children(|m| {
+        // The darkening covers the view; the wheel and its hint keep to the view's middle at
+        // the UI scale, as the weapon wheel's do (#1631).
+        commands.spawn((EmoteWheelRoot, full, BackgroundColor(Color::BLACK.with_alpha(crate::weapon_wheel::DARKEN)), GlobalZIndex(105))).with_children(|r| in_menu_frame(r, MIDDLE, |r| {
+            r.spawn(wheel_node(width).0).with_children(|m| {
                 if let Some((image, rect)) = matte {
                     m.spawn((at(0.0, 0.0, SIZE, SIZE), ImageNode { rect, color: Color::BLACK.with_alpha(0.88), image_mode: NodeImageMode::Stretch, ..ImageNode::new(image) }));
                 }
@@ -752,7 +757,16 @@ pub mod draw {
             // Above the wheel: under it the line ran into the compass and the AP bar.
             let hint = trf("Mouse: pick     Let go of {key}: play     Esc: cancel", &[("key", &s.key)]);
             text(r, &kit.medium, &hint, width / 2.0, (top - 8.0).max(4.0), 0, bright.with_alpha(0.8));
-        });
+        }));
+    }
+
+    /// The wheel's node in a view `width` units wide (960 high), centred across and raised
+    /// by [`RAISE`], and its top. The units are the menus' scale, so the node goes in a
+    /// [`crate::interface::menu_frame`] kept at the view's middle: straight in the
+    /// view-sized root, under 100% the wheel stood up and left of the middle (#1631).
+    pub(super) fn wheel_node(width: f32) -> (Node, f32) {
+        let top = (960.0 - SIZE) / 2.0 - RAISE;
+        (at((width - SIZE) / 2.0, top, SIZE, SIZE), top)
     }
 
     #[cfg(test)]
@@ -843,6 +857,41 @@ mod tests {
         assert!(!book.available(by_key("sit-cross").unwrap()), "Honest Hearts not loaded");
         assert_eq!(CATALOG[wave].candidates()[1], "meshes\\characters\\_male\\idleanims\\wavehelloshort.kf");
         assert_eq!(vanilla("sitfloorenter"), "meshes\\characters\\_male\\idleanims\\sitfloorenter.kf");
+    }
+
+    /// A length as the layout resolves it in a view `view` pixels big: `Percent` of the
+    /// parent (`parent` pixels), `Vh` of the view's height.
+    fn px(v: Val, parent: f32, view: Vec2) -> f32 {
+        match v {
+            Val::Px(p) => p,
+            Val::Percent(p) => p / 100.0 * parent,
+            Val::Vh(p) => p / 100.0 * view.y,
+            Val::Auto => 0.0,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// The wheel's middle stays the view's middle across, and its distance from the view's
+    /// middle up and down keeps to the scale, at every menu scale and aspect (#1631).
+    #[test]
+    fn the_wheel_stays_in_the_middle_at_every_scale_and_aspect() {
+        use crate::weapon_wheel::draw::RAISE;
+        for view in [Vec2::new(2000.0, 1125.0), Vec2::new(1280.0, 720.0), Vec2::new(1024.0, 768.0), Vec2::new(3440.0, 1440.0)] {
+            for scale in [0.5, 0.7, 0.8, 1.0] {
+                let _scope = crate::interface::units_at(scale);
+                let width = 960.0 * view.x / view.y;
+                let (left0, top0) = match crate::interface::menu_frame(crate::interface::MIDDLE) {
+                    Some(f) => (px(f.left, view.x, view), px(f.top, view.y, view)),
+                    None => (0.0, 0.0),
+                };
+                let (node, _) = draw::wheel_node(width);
+                let x = left0 + px(node.left, view.x, view) + px(node.width, view.x, view) / 2.0;
+                let y = top0 + px(node.top, view.y, view) + px(node.height, view.y, view) / 2.0;
+                assert!((x - view.x / 2.0).abs() < 0.01, "{view} at {scale}: across {x}");
+                let want = view.y / 2.0 - RAISE * scale * view.y / 960.0;
+                assert!((y - want).abs() < 0.01, "{view} at {scale}: down {y}, want {want}");
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "hide-backpack"
+source = "ESM audit 2026-10-24 gap 29 (docs/spec-notes/weapon-data-fields.md §7): the T-45d power armour's backpack addon (PowerArmorBackPack, Backpack slot) is not drawn while the Minigun (0000433F, Hide Backpack) is equipped"
+note = "the power-armor-training console lines: training first, then the armour (00014E13), then the minigun"
+areas = ["actors", "combat"]
+paths = ["crates/fnv-actor/src/resolve.rs", "crates/fnv-actor/src/records.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/outfits.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "14:setpccanusepowerarmor 1;14.3:player.additem 00014E13 1;14.6:player.equipitem 00014E13;16:player.additem 0000433F 1;16.3:player.equipitem 0000433F;16.6:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 24
+expect = [
+  { re = 'player body: armour drawn \[[^\]]*"PowerArmorBackPack"', label = "the power armour wears its backpack" },
+  { re = 'player body: armour drawn \[(?:(?!PowerArmorBackPack)[^\]])*"PowerArmorLeftHand"(?:(?!PowerArmorBackPack)[^\]])*\]', label = "with the minigun the backpack is not drawn" },
+]

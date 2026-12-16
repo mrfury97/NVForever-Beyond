@@ -1,0 +1,14 @@
+[[scenario]]
+name = "snow-globe-taken-particles"
+source = "#1596 (engine/nvforever/src/particles.rs): a taken snow globe's snow went on falling where it stood; a placed model's own live particles go at once when it is no longer drawn"
+note = "The Strip snow globe in Vault 21 (SnowglobeTheStrip 0x001690EC); the player starts able to take it, looking at it, and E at 10 s takes it"
+areas = ["particles", "activation"]
+paths = ["engine/nvforever/src/particles.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_NEAR = "001690EC", NVF_PLAY_TEST_ACTIVATE = "10" }
+args = ["--cell", "2EOVault21", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'activate 0x001690EC ', label = "E takes the snow globe" },
+  { re = 'particles: 001690EC is not drawn any more: its \d+ live particles go', count = 1, label = "its snow goes with it" },
+]
+order = [["activate 0x001690EC ", "particles: 001690EC is not drawn any more"]]

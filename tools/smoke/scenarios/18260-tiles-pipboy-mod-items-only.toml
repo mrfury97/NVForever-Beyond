@@ -1,0 +1,18 @@
+[[scenario]]
+name = "tiles-pipboy-mod-items-only"
+source = "[design] weapon-mods.md section 5.1, pipboy.md section 5.2.1, issue #1513: with the ITEMS page drawn from its file and ItemModMenu off, the mod menu is the hand-built one as before: the page gives way while it is open, with no warning, and is drawn from its tiles again when it closes"
+note = "As tiles-items-repair-fallback, for the mod menu; the Pip-Boy aid's keys only."
+areas = ["ui", "pipboy", "menus"]
+paths = ["engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/tiles/item_mod_menu.rs", "engine/nvf-play/src/pipboy/item_mod.rs", "engine/nvf-play/src/pipboy/frame.rs"]
+env = { NVFOREVER_HOME = "tiles-pipboy-mod-items-home", NVF_PLAY_TEST_TILE_MENUS = "InventoryMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItem:Weap10mmPistol:1,9.3:call:player:EquipItem:Weap10mmPistol,9.6:call:player:AddItem:ModNV10mmPistolExtMags:1", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=items,27:tab=0,29:mod=open,31:mod=cancel,33:close", NVF_PLAY_TEST_SHOTS = "30:tiles_items_mod_menu.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 36
+expect = [
+  { re = 'pipboy mod: open 10mm Pistol \(flags 0\): 10mm Pistol Extended Mags \(slot 1\)', label = "the aid opens the mod menu" },
+  { text = "pipboy hints: mod menu: ", min = 1, label = "the hand-built menu draws" },
+  { text = "tiles: ItemModMenu", count = 0, label = "no mod menu adapter runs" },
+  { text = "InventoryMenu drawn by hand", count = 0, label = "giving way is no failure" },
+  { re = 'tiles: InventoryMenu page from tiles: ', min = 2, label = "from its tiles before the menu and after it" },
+  "pipboy mod: cancel",
+]
+order = [[{ re = 'tiles: InventoryMenu page from tiles: ' }, "pipboy mod: open", "pipboy mod: cancel", { re = 'tiles: InventoryMenu page from tiles: ', label = "written again when the menu closes" }]]

@@ -1,0 +1,27 @@
+[[scenario]]
+name = "blackjack-coop-table-hosted"
+source = "docs/spec-notes/coop-shared-tables.md: in a co-op session the blackjack menu is at a table the host's game keeps; with no guest the host is the only player, so the table's whole path runs in one game: walk up (watching), a hand started by this player, the host's cards followed by this player's menu, a natural paid at once, a hand where the choice goes to the host and back (a hit that busts), then the player leaves"
+areas = ["coop", "blackjack", "menus"]
+paths = ["crates/fnv-game/src/blackjack.rs", "crates/fnv-game/src/blackjack/**", "engine/nvf-play/src/blackjack.rs", "engine/nvf-play/src/blackjack/**", "engine/nvf-play/src/coop_tables.rs", "engine/nvf-play/src/coop_tables/**", "engine/nvforever/src/coop/tables.rs"]
+note = "Written 2026-12-01 beside the code; first run 2026-12-03: PASS in 52 s on a release build of #5356's branch, which holds this PR's commits. One game, the host alone at the table; a guest at the table needs two games and is not covered here."
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27991", NVF_COOP_SIGNAL = "local", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_BLACKJACK = "1:seed:7,12:chips:140521:500,14:open:140521,17:help,18:stack:Ah-9c-Kd-7s,19:bet:25,20:deal,28:stack:10h-6c-5d-9s-7c,29:deal,33:hit,38:exit" }
+args = ["--cell", "GSHouseInterior02", "--play", "--no-voice"]
+run_seconds = 46
+order = [[
+  "co-op: hosting on UDP port 27991",
+  "blackjack: at the shared table 00140521: watching until joined or dealt in",
+  "blackjack: round 1: bet 25 of 500 chips",
+  "blackjack: round 1 over: blackjack (dealer 16); paid 62, net 37",
+  "blackjack: round 2: bet 25 of 537 chips",
+  "blackjack: hit (hand 1)",
+  "blackjack: round 2 over: bust (dealer 15); paid 0, net -25",
+  "blackjack: leaving (the player left",
+  "blackjack: closed (the player left",
+]]
+expect = [
+  { re = 'blackjack summary: 1 asked, 1 opened \(0 refused\); 2 rounds', label = "the summary: two rounds at the shared table" },
+]
+forbid = [
+  { text = "was refused", label = "no deal, choice or settling told for this seat was refused" },
+  { text = "panicked", label = "no panic" },
+]

@@ -36,6 +36,15 @@ fn the_sky_shader_compiles_with_the_night_sky_detail() {
         let (names, span) = sky_light_members(&compiled);
         assert_eq!(names, ["params", "glow", "sun_dir", "sun", "glare", "moon", "night", "disc", "twilight", "twilight_upper", "preset"], "{extra:?}");
         assert_eq!(span, 11 * 16, "{extra:?}");
+        // The live per-frame sun direction buffer (group 3, binding 107: sky.rs `SkyDisplay::smooth_sun`).
+        assert!(
+            compiled
+                .module
+                .global_variables
+                .iter()
+                .any(|(_, g)| g.binding.as_ref().is_some_and(|b| b.group == 3 && b.binding == 107)),
+            "{extra:?}: the smooth_sun storage buffer at group 3, binding 107"
+        );
         // The twinkle's clock: the view's globals (group 0, binding 11).
         assert!(
             compiled

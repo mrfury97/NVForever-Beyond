@@ -1,0 +1,13 @@
+[[scenario]]
+name = "ammo-type-save-load"
+source = "issue #1574: the second half: --load the save ammo-type-save-write made; the weapon comes back with the swapped type, and the first swap goes back to the plain round"
+areas = ["save", "combat"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "ammo-type-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONTROL = "12:weapon,16:swap" }
+args = ["--play", "--load", "ammo-type", "--no-voice"]
+run_seconds = 19
+expect = [
+  { re = 'load: engine state of .*ammo-type\.nvfsave put back', label = "the engine state is put back" },
+  { re = 'combat: weapon \S+ \(0x0000434F\), ammo Ammo10mmHollowPoint,', label = "the weapon comes back with the swapped type" },
+  { re = 'combat: ammo swapped to Ammo10mm(?!HollowPoint)', label = "the first swap after the load goes to the plain round" },
+]

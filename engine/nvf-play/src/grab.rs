@@ -269,6 +269,9 @@ fn find_candidate(phys: &mut PhysState, sim: &SimState, eye: [f32; 3], dir: [f32
     if !sim.present(id) {
         return Err(format!("{id:08X}, not in the world"));
     }
+    if phys.world.is_ref_mod_grabbed(id) {
+        return Err(format!("{id:08X}, held by a code mod"));
+    }
     if phys.world.grip_mass(on, hit.point).is_none() {
         return Err(format!("{id:08X} at {:.0}, no loose body", hit.distance));
     }
@@ -278,7 +281,7 @@ fn find_candidate(phys: &mut PhysState, sim: &SimState, eye: [f32; 3], dir: [f32
 /// A reference's name for the log.
 fn name_of(sim: &SimState, script: Option<&crate::script::ScriptState>, form_id: u32) -> String {
     let game = script.and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-    format!("{} ({form_id:08X})", sim.ref_name(game, form_id).unwrap_or("unnamed"))
+    format!("{} ({form_id:08X})", sim.ref_name(game, form_id).as_deref().unwrap_or("unnamed"))
 }
 
 fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {

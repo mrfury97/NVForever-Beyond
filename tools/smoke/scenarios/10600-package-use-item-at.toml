@@ -1,0 +1,14 @@
+[[scenario]]
+name = "package-use-item-at"
+source = "Use Item At packages (fnv-ai errand.rs; docs/spec-notes/packages.md §3.1): DefaultUseNearbyFurniturePackage given to a Goodsprings settler"
+note = "GoodspringsSettler04Ref, in the saloon at noon, is given DefaultUseNearbyFurniturePackage (furniture within 100 of his editor location): the stool 00106192, 46 units from it (TrudyRef and GoodspringsSettler02Ref are disabled at this point of the game)"
+areas = ["ai", "packages", "furniture"]
+paths = ["crates/fnv-ai/src/errand.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "4:call:GoodspringsSettler04Ref:AddScriptPackage:DefaultUseNearbyFurniturePackage" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler04Ref"]
+run_seconds = 40
+expect = [
+  "GoodspringsSettler04Ref: package DefaultUseNearbyFurniturePackage",
+  "GoodspringsSettler04Ref: uses 0x00106192 (DefaultUseNearbyFurniturePackage)",
+  { text = "furniture: 00104F08 is on 00106192", label = "he sits on the stool" },
+]

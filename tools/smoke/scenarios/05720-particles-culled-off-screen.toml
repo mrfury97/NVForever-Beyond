@@ -1,0 +1,16 @@
+[[scenario]]
+name = "particles-culled-off-screen"
+source = "docs/design/frame-rate-audit.md §5 \"Particle systems no camera sees\" (issue #1417): a particle system whose live particles lie outside every active camera is not rebuilt and its render entity is hidden; one coming into view is rebuilt and shown in the same frame. Gomorrah's roof fires (gomorrah-roof-fire's place) behind the player first, then turned to; gomorrah_cull_0.png is taken in the frame the look turns the view (the shot and the look fall due in the same frame, take_shots before goto_and_look in test_aid.rs), gomorrah_cull_1.png 0.1 s later (a later frame, so the two requests never fall due together and one is dropped), gomorrah_cull_2.png a second later"
+areas = ["particles", "effects", "profiling"]
+paths = ["engine/nvforever/src/particles.rs", "engine/nvforever/src/effect_particles.rs", "engine/nvforever/src/effect_shaders.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PROFILE = "2", NVF_PLAY_TEST_LOOK = "7:340:32", NVF_PLAY_TEST_SHOTS = "7:gomorrah_cull_0.png,7.1:gomorrah_cull_1.png,8.2:gomorrah_cull_2.png" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=-1100,5400,1030", "--heading", "160", "--hour", "21", "--no-voice", "--no-messages"]
+run_seconds = 11
+manual = "gomorrah_cull_0.png and gomorrah_cull_1.png (the turn's first frames) against gomorrah_cull_2.png and gomorrah-roof-fire's gomorrah_fire_0.png: wherever the view already faces the roof, the flames behind the main sign and on the side sign are there, the same kind of fire a second later, no frozen or missing flames"
+expect = [
+  { re = 'particles: model \S*nvfiregomorrah01\.nif: 1 system', label = "the first roof fire's own flames emit" },
+  { re = 'profile particles: .*per frame: regular [\d.]+ published, (?P<n>[\d.]+) culled', range = [0.01, 100000], label = "facing away, systems out of view are culled" },
+  { re = 'profile particles: .*per frame: regular (?P<n>[\d.]+) published', range = [0.01, 100000], label = "systems in view are still rebuilt" },
+  { re = 'test aid: screenshot .*gomorrah_cull_0\.png', label = "the turn's first frame is saved" },
+  { re = 'test aid: screenshot .*gomorrah_cull_1\.png', label = "the frame after it is saved" },
+]

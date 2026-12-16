@@ -1,0 +1,15 @@
+[[scenario]]
+name = "pipboy-stats-cnd-limb-pad"
+source = "[design] #1898: controller X on hand-built Status CND cycles the Stimpak target through the existing pad key routing; the middle hint uses sSwitchLimbs (engine/nvf-play/src/pipboy/stats/mod.rs, pad.rs, test_aid.rs; docs/spec-notes/pipboy.md 5.1)"
+areas = ["pipboy", "controller"]
+paths = ["engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/test_aid.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-stats-cnd-limb-pad-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PAUSE = "1:4", NVF_PLAY_TEST_SETTINGS = "2:device:Controller", NVF_PLAY_TEST_PIPBOY = "20:open,21:page=stats,22:tab=0,27:close", NVF_PLAY_TEST_PIPBOY_STATS = "23:sub=0", NVF_PLAY_TEST_KEYS = "24:pad-X,25:pad-X" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 29
+expect = [
+  { text = "test aid: real input Pad(West) pressed", count = 2, label = "two controller X presses" },
+  "pipboy stats: Status CND (head chosen)",
+  "pipboy stats: Status CND (torso chosen)",
+]
+forbid = ["pipboy stats: used", "pipboy stats: Status RAD", "pipboy stats: General"]
+order = [["test aid: real input Pad(West) pressed", "pipboy stats: Status CND (head chosen)", "pipboy stats: Status CND (torso chosen)"]]

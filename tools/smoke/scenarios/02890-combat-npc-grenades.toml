@@ -1,0 +1,14 @@
+[[scenario]]
+name = "combat-npc-grenades"
+source = "docs/design/combat-ai.md §20: only an actor holding a grenade throws one; a gunman carrying grenades keeps them (observer check 20: the original's Powder Gangers carrying dynamite threw none in 90 s)"
+note = "god mode; Violet is given three frag grenades at 14 s and put 1,200 units from the player at 15 s (within a frag grenade's throw band, 990-1,500), and fights with her gun"
+areas = ["combat"]
+paths = ["engine/nvforever/src/npc_grenades.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:call:FiendVioletRef:AddItem:WeapGrenadeFrag:3,15:moveto:FiendVioletRef:player:1200:0:0" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--npc-packages", "FiendVioletRef"]
+run_seconds = 60
+expect = [
+  { re = 'npc combat: FiendVioletRef \S+ fights the player with \S+ \(gun\)', label = "Violet fights with her gun" },
+  { re = 'npc combat: .*Violet.* throws WeapGrenadeFrag', count = 0, label = "she keeps the grenades she carries" },
+  { re = 'npc combat style summary: .*; (?P<n>\d+) grenades thrown', range = [0, 0], label = "the summary counts no throws" },
+]

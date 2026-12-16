@@ -565,6 +565,27 @@ fn cold_structural_writes_are_consumed_once_on_already_drawn_nodes() {
     }
 }
 
+/// AttachLight's node on a bone of the player's real rigs (under no reference: the rigs hang
+/// from the world's root) is marked as the player's, for the bounce light's capture; on a placed
+/// object of the room it is not.
+#[test]
+fn attached_lights_on_the_player_are_marked_as_an_actors() {
+    let (mut app, _files, third, _first) = naming_fixture();
+    let light = |r: FormId, target: &str| SceneEdit::Light { r, target: target.into(), name: "PtLight".into(), light: FormId(0x1234), offset: [0.0; 3] };
+    let edit = SceneEdit::ForModel { view: ModelView::ThirdPerson, edit: Box::new(light(FormId::PLAYER_REF, "SharedBone")) };
+    app.world_mut().resource_mut::<TestGame>().0.scene.push_edit(edit);
+    let shelf = FormId(0x936);
+    let root = app.world_mut().spawn((Name::new("OwnedRoot"), Transform::IDENTITY, RefVisual(shelf.0))).id();
+    let child = app.world_mut().spawn((Name::new("OwnedChild"), Transform::IDENTITY, ChildOf(root))).id();
+    app.world_mut().resource_mut::<TestGame>().0.scene.push_edit(light(shelf, "OwnedChild"));
+    app.update();
+    let lit = |app: &App, under: Entity| app.world().get::<Children>(under).into_iter().flatten().copied().find(|e| app.world().get::<Name>(*e).is_some_and(|n| n.as_str() == "PtLight"));
+    let on_player = lit(&app, third.1.nodes[1]).expect("the light's node is on the player's bone");
+    assert!(app.world().get::<OnActor>(on_player).is_some());
+    let on_shelf = lit(&app, child).expect("the light's node is on the shelf");
+    assert!(app.world().get::<OnActor>(on_shelf).is_none());
+}
+
 #[test]
 fn live_node_holds_survive_pose_and_pov_changes_but_not_subtree_departure() {
     let (mut app, _files, third, mut first) = naming_fixture();

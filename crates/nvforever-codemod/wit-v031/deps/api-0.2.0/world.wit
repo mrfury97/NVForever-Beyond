@@ -1,0 +1,1271 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Code-mod API 0.2. The frozen 0.1 package is the checked copy under
+// deps/api-0.1.0 and stays byte-identical to schemas/codemod/wit/world.wit.
+package nvforever:api@0.2.0;
+
+interface modifier-types {
+    enum blend-mode { add, multiply, override }
+    record layer-spec { name: string, priority: s32, weight: f32, mode: blend-mode }
+
+    enum handle-kind {
+        light,
+        beam,
+        rope,
+        particle-emitter,
+        decal,
+        mesh-instance,
+        sound,
+        input-binding,
+        tether,
+        runtime-form,
+        world-reference,
+        leveled-list-injection,
+        animation,
+        attached-prop,
+        ai-order,
+        encounter-spawner,
+        dialogue-tree,
+        vehicle,
+        hud-element,
+        projectile,
+        activator-prompt,
+        quest,
+        map-marker,
+        recipe,
+        vendor,
+        note,
+        terminal,
+        status-effect,
+        vehicle-joint,
+    }
+    record owned-handle { token: u64, kind: handle-kind }
+}
+
+// Ungated: each operation affects only resources the calling mod owns.
+interface mod-scope {
+    use nvforever:api/types@0.1.0.{error};
+    use modifier-types.{owned-handle};
+
+    clear-layer: func(name: string) -> result<bool, error>;
+    release-handle: func(handle: owned-handle) -> result<_, error>;
+}
+
+// Gated by `weather.write` (api = "0.2").
+interface weather-sky {
+    use nvforever:api/types@0.1.0.{form-id, vec3, error};
+    use modifier-types.{layer-spec};
+
+    record rgb { r: f32, g: f32, b: f32 }
+
+    enum precipitation-kind { none, rain, snow, ash, sandstorm, rad-storm }
+
+    record precipitation-spec {
+        kind: precipitation-kind,
+        density: f32,
+        speed: f32,
+        tint: rgb,
+    }
+
+    record weather-layer-patch {
+        sky-zenith: option<rgb>,
+        sky-horizon: option<rgb>,
+        sky-lower: option<rgb>,
+        sun-color: option<rgb>,
+        sun-direction: option<vec3>,
+        ambient-color: option<rgb>,
+        ambient-intensity: option<f32>,
+        directional-color: option<rgb>,
+        directional-intensity: option<f32>,
+        rtgi-tint: option<rgb>,
+        rtgi-bounce-multiplier: option<f32>,
+        fog-start: option<f32>,
+        fog-end: option<f32>,
+        fog-density: option<f32>,
+        fog-color: option<rgb>,
+        cloud-speed: option<f32>,
+        cloud-coverage: option<f32>,
+        cloud-opacity: option<f32>,
+        cloud-tint: option<rgb>,
+        wind-vector: option<vec3>,
+        wind-turbulence: option<f32>,
+        precipitation: option<precipitation-spec>,
+    }
+
+    record weather-state {
+        current-weather-id: option<form-id>,
+        outgoing-weather-id: option<form-id>,
+        transition: f32,
+        effective-wind: vec3,
+        effective-fog-start: f32,
+        effective-fog-end: f32,
+        effective-fog-density: f32,
+        effective-cloud-coverage: f32,
+        effective-precipitation: precipitation-kind,
+        is-interior: bool,
+        is-underwater: bool,
+    }
+
+    set-weather-layer: func(spec: layer-spec, patch: weather-layer-patch) -> result<_, error>;
+    clear-weather-layer: func(name: string) -> result<bool, error>;
+    get-weather-state: func() -> result<weather-state, error>;
+    trigger-lightning: func(pos: vec3, intensity: f32, color: rgb) -> result<_, error>;
+}
+
+// Gated by `vfx.draw` (api = "0.2").
+interface vfx-render {
+    use nvforever:api/types@0.1.0.{ref-id, vec3, transform, error};
+    use modifier-types.{layer-spec, owned-handle};
+    use weather-sky.{rgb};
+
+    variant beam-anchor {
+        %world(vec3),
+        bone(tuple<ref-id, string>),
+    }
+
+    variant vfx-anchor {
+        %world(vec3),
+        bone(tuple<ref-id, string, vec3>),
+    }
+
+    record beam-spec {
+        start: beam-anchor,
+        end: beam-anchor,
+        width: f32,
+        color: rgb,
+        alpha: f32,
+        sag: f32,
+        segments: u16,
+        emissive: bool,
+    }
+
+    enum light-kind { point, spot }
+
+    record light-spec {
+        kind: light-kind,
+        anchor: vfx-anchor,
+        direction: option<vec3>,
+        color: rgb,
+        intensity: f32,
+        radius: f32,
+        inner-angle: f32,
+        outer-angle: f32,
+        casts-shadows: bool,
+        flicker-amplitude: f32,
+        flicker-hz: f32,
+    }
+
+    record particle-emitter-spec {
+        anchor: vfx-anchor,
+        velocity: vec3,
+        spread-angle: f32,
+        rate: f32,
+        lifetime: f32,
+        size-start: f32,
+        size-end: f32,
+        color-start: rgb,
+        color-end: rgb,
+        alpha: f32,
+        gravity: f32,
+        texture: option<string>,
+        burst-count: u32,
+        additive: bool,
+        emit-radius: f32,
+    }
+
+    record decal-spec {
+        position: vec3,
+        normal: vec3,
+        size: f32,
+        rotation: f32,
+        color: rgb,
+        alpha: f32,
+        texture: string,
+        lifetime-secs: f32,
+    }
+
+    record post-process-patch {
+        vignette-intensity: option<f32>,
+        chromatic-aberration: option<f32>,
+        radial-blur-intensity: option<f32>,
+        grade-tint: option<rgb>,
+        saturation: option<f32>,
+        contrast: option<f32>,
+        night-vision-intensity: option<f32>,
+    }
+
+    record mesh-instance-spec {
+        asset: string,
+        transform: transform,
+        tint: option<rgb>,
+        visible: bool,
+    }
+
+    draw-beam: func(spec: beam-spec) -> result<_, error>;
+    set-rope: func(handle: option<owned-handle>, spec: beam-spec) -> result<owned-handle, error>;
+    spawn-dynamic-light: func(spec: light-spec) -> result<owned-handle, error>;
+    update-light: func(handle: owned-handle, spec: light-spec) -> result<_, error>;
+    spawn-particle-emitter: func(spec: particle-emitter-spec) -> result<owned-handle, error>;
+    update-particle-emitter: func(handle: owned-handle, spec: particle-emitter-spec) -> result<_, error>;
+    burst-particles: func(spec: particle-emitter-spec) -> result<_, error>;
+    spawn-decal: func(spec: decal-spec) -> result<owned-handle, error>;
+    set-post-process-layer: func(spec: layer-spec, patch: post-process-patch) -> result<_, error>;
+    clear-post-process-layer: func(name: string) -> result<bool, error>;
+    spawn-mesh-instance: func(spec: mesh-instance-spec) -> result<owned-handle, error>;
+    update-mesh-instance: func(handle: owned-handle, transform: transform, visible: bool) -> result<_, error>;
+}
+
+// Gated by `audio.play` (api = "0.2").
+interface audio-3d {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, vec3, error};
+    use modifier-types.{owned-handle};
+
+    variant sound-source {
+        asset(string),
+        form(form-id),
+    }
+
+    record music-layer-spec {
+        name: string,
+        source: sound-source,
+        priority: s32,
+        fade-secs: f32,
+        loop-audio: bool,
+        volume: f32,
+    }
+
+    play-sound-2d: func(source: sound-source, volume: f32, pitch: f32) -> result<owned-handle, error>;
+    play-sound-3d: func(source: sound-source, pos: vec3, volume: f32, pitch: f32, min-dist: f32, max-dist: f32) -> result<owned-handle, error>;
+    attach-sound-to-ref: func(source: sound-source, target: ref-id, volume: f32, pitch: f32, min-dist: f32, max-dist: f32, loop-audio: bool) -> result<owned-handle, error>;
+    update-sound: func(handle: owned-handle, volume: f32, pitch: f32, pos: option<vec3>) -> result<_, error>;
+    set-music-layer: func(spec: music-layer-spec) -> result<_, error>;
+    clear-music-layer: func(name: string) -> result<bool, error>;
+    stop-sound: func(handle: owned-handle) -> result<_, error>;
+}
+
+// Gated by `physics.write` (api = "0.2").
+interface physics-movement {
+    use nvforever:api/types@0.1.0.{ref-id, vec3, error};
+    use modifier-types.{layer-spec, owned-handle};
+
+    enum swing-mode { spring, pendulum }
+    enum falloff-mode { linear, quadratic }
+
+    record sweep-hit {
+        point: vec3,
+        normal: vec3,
+        distance: f32,
+        hit-ref: option<ref-id>,
+        material: option<string>,
+    }
+
+    record ledge-hit {
+        target-point: vec3,
+        surface-normal: vec3,
+        ledge-height: f32,
+    }
+
+    record ground-state {
+        grounded: bool,
+        slope-angle-deg: f32,
+        ground-distance: f32,
+        surface-material: option<string>,
+        wall-contact-normal: option<vec3>,
+    }
+
+    get-velocity: func(r: ref-id) -> result<vec3, error>;
+    set-velocity: func(r: ref-id, vel: vec3) -> result<_, error>;
+    add-impulse: func(r: ref-id, impulse: vec3) -> result<_, error>;
+    set-gravity-scale: func(spec: layer-spec, r: ref-id, scale: f32) -> result<_, error>;
+    set-air-control: func(spec: layer-spec, scale: f32) -> result<_, error>;
+    set-speed-multiplier: func(spec: layer-spec, r: ref-id, scale: f32) -> result<_, error>;
+    set-friction-scale: func(spec: layer-spec, r: ref-id, scale: f32) -> result<_, error>;
+    set-air-drag: func(spec: layer-spec, r: ref-id, drag: f32, glide-lift: f32) -> result<_, error>;
+    set-time-scale: func(spec: layer-spec, world-scale: f32, player-scale: f32) -> result<_, error>;
+    sweep-capsule: func(%from: vec3, to: vec3, radius: f32, height: f32) -> result<option<sweep-hit>, error>;
+    find-ledge: func(origin: vec3, forward: vec3, max-height: f32, max-reach: f32) -> result<option<ledge-hit>, error>;
+    ground-info: func(r: ref-id) -> result<ground-state, error>;
+    attach-tether: func(r: ref-id, anchor-pos: vec3, rest-length: f32, stiffness: f32, damping: f32, mode: swing-mode) -> result<owned-handle, error>;
+    update-tether: func(handle: owned-handle, anchor-pos: vec3, rest-length: f32) -> result<_, error>;
+    detach-tether: func(handle: owned-handle) -> result<_, error>;
+    apply-radial-impulse: func(origin: vec3, radius: f32, force: f32, falloff: falloff-mode, upward-lift: f32, affect-actors: bool) -> result<u32, error>;
+    set-ragdoll: func(r: ref-id, enabled: bool) -> result<_, error>;
+    grab-ref: func(r: ref-id, hold-point: vec3, stiffness: f32, damping: f32) -> result<owned-handle, error>;
+    update-grab: func(handle: owned-handle, hold-point: vec3) -> result<_, error>;
+    release-grab: func(handle: owned-handle, throw-impulse: option<vec3>) -> result<_, error>;
+}
+
+// Gated by `input.bind` (api = "0.2").
+interface input-camera {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use modifier-types.{layer-spec, owned-handle};
+
+    enum axis-kind { move-x, move-y, look-x, look-y }
+
+    record camera-layer-patch {
+        local-offset: option<vec3>,
+        world-target: option<vec3>,
+        override-pos: option<vec3>,
+        look-at: option<vec3>,
+        lock-player-movement: option<bool>,
+        fov-offset: option<f32>,
+        fov-multiplier: option<f32>,
+        roll-deg: option<f32>,
+        trauma-shake: option<f32>,
+        orbit-distance: option<f32>,
+        pitch-min-deg: option<f32>,
+        pitch-max-deg: option<f32>,
+    }
+
+    register-action: func(name: string, default-bind: string) -> result<owned-handle, error>;
+    is-pressed: func(name: string) -> bool;
+    just-pressed: func(name: string) -> bool;
+    just-released: func(name: string) -> bool;
+    axis: func(kind: axis-kind) -> f32;
+    consume-control: func(control-name: string) -> result<_, error>;
+    set-camera-layer: func(spec: layer-spec, patch: camera-layer-patch) -> result<_, error>;
+    clear-camera-layer: func(name: string) -> result<bool, error>;
+}
+
+// Gated by `anim.play` (api = "0.2").
+interface animations {
+    use nvforever:api/types@0.1.0.{ref-id, transform, error};
+    use modifier-types.{owned-handle};
+
+    play-anim: func(r: ref-id, asset-or-kf: string, layer: u8, blend-in: f32, speed: f32, loop-anim: bool) -> result<owned-handle, error>;
+    stop-anim: func(handle: owned-handle, blend-out: f32) -> result<_, error>;
+    attach-prop-to-bone: func(r: ref-id, bone-name: string, mesh-asset: string, local-transform: transform) -> result<owned-handle, error>;
+}
+
+// Gated by `game.read` (api = "0.2").
+interface spatial-query {
+    use nvforever:api/types@0.1.0.{ref-id, vec3, error};
+
+    record ray-hit {
+        point: vec3,
+        normal: vec3,
+        distance: f32,
+        hit-ref: option<ref-id>,
+        material: option<string>,
+    }
+
+    actors-in-radius: func(pos: vec3, radius: f32, max-count: u32) -> result<list<ref-id>, error>;
+    refs-in-radius: func(pos: vec3, radius: f32, form-types: list<string>, max-count: u32) -> result<list<ref-id>, error>;
+    find-navmesh-path: func(%from: vec3, to: vec3) -> result<list<vec3>, error>;
+    sample-terrain-height: func(x: f32, y: f32) -> option<f32>;
+    get-biome: func(pos: vec3) -> option<string>;
+    raycast: func(%from: vec3, to: vec3) -> result<option<ray-hit>, error>;
+}
+
+// Gated by `events` (api = "0.2").
+interface events-v02 {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, vec3, error};
+
+    enum event-kind-v02 {
+        weapon-fire,
+        projectile-hit,
+        jump,
+        reload,
+        footstep,
+        craft,
+        lockpick,
+        hack,
+        crosshair-target,
+        weather-tick,
+        movement-tick,
+        input-action,
+        radial-select,
+        custom-activate,
+        terminal-choice,
+        effect-tick,
+        effect-end,
+        vehicle-impact,
+        vehicle-ai-arrived,
+        vehicle-joint-broken,
+    }
+
+    record weapon-fire-info {
+        shooter: ref-id,
+        weapon: form-id,
+        projectile: form-id,
+        mods: u32,
+        origin: option<vec3>,
+        dir: option<vec3>,
+    }
+
+    record projectile-hit-info {
+        shooter: ref-id,
+        weapon: form-id,
+        projectile: option<form-id>,
+        hit-actor: option<ref-id>,
+        hit-object: option<ref-id>,
+        point: vec3,
+        normal: vec3,
+        material: option<u32>,
+        melee-ray: bool,
+    }
+
+    record jump-info {
+        actor: ref-id,
+        feet: vec3,
+    }
+
+    record reload-info {
+        actor: ref-id,
+        weapon: form-id,
+        is-jam: bool,
+    }
+
+    record footstep-info {
+        actor: ref-id,
+        feet: vec3,
+        left: bool,
+        surface-material: option<u32>,
+        running: bool,
+    }
+
+    record craft-output {
+        item: form-id,
+        count: u32,
+    }
+
+    record craft-info {
+        recipe: form-id,
+        outputs: list<craft-output>,
+        times: u32,
+    }
+
+    record lockpick-info {
+        target: ref-id,
+        owner: option<ref-id>,
+        forced: bool,
+        success: bool,
+        pin-broke: bool,
+    }
+
+    record hack-info {
+        target: ref-id,
+        granted: bool,
+        locked-out: bool,
+        guesses: u32,
+    }
+
+    record crosshair-target-info {
+        previous: option<ref-id>,
+        current: option<ref-id>,
+    }
+
+    record weather-tick-info {
+        worldspace: form-id,
+        weather: form-id,
+        outgoing-weather: option<form-id>,
+        fade: f32,
+        game-hour: f32,
+        quantized-step: u64,
+    }
+
+    record movement-tick-info {
+        actor: ref-id,
+        dt: f32,
+        feet: vec3,
+        velocity: vec3,
+        grounded: bool,
+        swimming: bool,
+        sliding: bool,
+        wall-normal: option<vec3>,
+    }
+
+    record input-action-info {
+        name: string,
+        pressed: bool,
+    }
+
+    record radial-select-info {
+        handle: u64,
+        entry-id: string,
+    }
+
+    record custom-activate-info {
+        target: ref-id,
+        actor: ref-id,
+    }
+
+    record terminal-choice-info {
+        terminal: u64,
+        page-id: string,
+        choice-id: string,
+    }
+
+    record effect-tick-info {
+        actor: ref-id,
+        effect-key: string,
+        magnitude: f32,
+        remaining-secs: f32,
+    }
+
+    enum effect-end-reason { expired, cleared, retired }
+
+    record effect-end-info {
+        actor: ref-id,
+        effect-key: string,
+        reason: effect-end-reason,
+    }
+
+    record vehicle-impact-info {
+        handle-token: u64,
+        hit-ref: option<ref-id>,
+        impulse: f32,
+        point: vec3,
+        normal: vec3,
+    }
+
+    record vehicle-ai-arrived-info {
+        handle-token: u64,
+        waypoint-index: u32,
+        completed: bool,
+    }
+
+    record vehicle-joint-broken-info {
+        handle-token: u64,
+        vehicle-a-token: u64,
+        reason: string,
+    }
+
+    variant event-v02 {
+        weapon-fire(weapon-fire-info),
+        projectile-hit(projectile-hit-info),
+        jump(jump-info),
+        reload(reload-info),
+        footstep(footstep-info),
+        craft(craft-info),
+        lockpick(lockpick-info),
+        hack(hack-info),
+        crosshair-target(crosshair-target-info),
+        weather-tick(weather-tick-info),
+        movement-tick(movement-tick-info),
+        input-action(input-action-info),
+        radial-select(radial-select-info),
+        custom-activate(custom-activate-info),
+        terminal-choice(terminal-choice-info),
+        effect-tick(effect-tick-info),
+        effect-end(effect-end-info),
+        vehicle-impact(vehicle-impact-info),
+        vehicle-ai-arrived(vehicle-ai-arrived-info),
+        vehicle-joint-broken(vehicle-joint-broken-info),
+    }
+
+    subscribe: func(kind: event-kind-v02) -> result<_, error>;
+    unsubscribe: func(kind: event-kind-v02) -> result<_, error>;
+}
+
+// Gated by `ui.overlay` (api = "0.2").
+interface hud-overlay {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use modifier-types.{owned-handle};
+
+    record rgba { r: f32, g: f32, b: f32, a: f32 }
+
+    record screen-point {
+        x: f32,
+        y: f32,
+        depth: f32,
+        on-screen: bool,
+    }
+
+    enum text-align { left, center, right }
+
+    record hud-rect-spec {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        fill: rgba,
+        border-width: f32,
+        border-color: rgba,
+        z-order: s32,
+        ttl-secs: option<f32>,
+    }
+
+    record hud-bar-spec {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        value: f32,
+        fill: rgba,
+        bg: rgba,
+        border-color: rgba,
+        label: option<string>,
+        z-order: s32,
+        ttl-secs: option<f32>,
+    }
+
+    record hud-text-spec {
+        x: f32,
+        y: f32,
+        text: string,
+        font-size: f32,
+        color: rgba,
+        align: text-align,
+        shadow: bool,
+        z-order: s32,
+        ttl-secs: option<f32>,
+    }
+
+    record hud-icon-spec {
+        asset: string,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        tint: rgba,
+        z-order: s32,
+        ttl-secs: option<f32>,
+    }
+
+    record radial-entry {
+        id: string,
+        label: string,
+        icon: option<string>,
+        color: rgba,
+    }
+
+    record radial-menu-spec {
+        center-x: f32,
+        center-y: f32,
+        inner-radius: f32,
+        outer-radius: f32,
+        entries: list<radial-entry>,
+        z-order: s32,
+    }
+
+    world-to-screen: func(pos: vec3) -> option<screen-point>;
+    draw-rect: func(spec: hud-rect-spec) -> result<owned-handle, error>;
+    update-rect: func(handle: owned-handle, spec: hud-rect-spec) -> result<_, error>;
+    draw-bar: func(spec: hud-bar-spec) -> result<owned-handle, error>;
+    update-bar: func(handle: owned-handle, spec: hud-bar-spec) -> result<_, error>;
+    draw-text: func(spec: hud-text-spec) -> result<owned-handle, error>;
+    update-text: func(handle: owned-handle, spec: hud-text-spec) -> result<_, error>;
+    draw-icon: func(spec: hud-icon-spec) -> result<owned-handle, error>;
+    draw-radial-menu: func(spec: radial-menu-spec) -> result<owned-handle, error>;
+}
+
+// Gated by `combat.write` (api = "0.2").
+interface combat-pipeline {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, vec3, error};
+    use modifier-types.{owned-handle};
+    use hud-overlay.{rgba};
+
+    enum damage-kind {
+        ballistic,
+        melee,
+        explosion,
+        projectile,
+        fall,
+        trap,
+        other,
+    }
+
+    record pre-damage-event {
+        attacker: option<ref-id>,
+        target: ref-id,
+        base-damage: f32,
+        weapon: option<form-id>,
+        damage-kind: damage-kind,
+        is-critical: bool,
+        is-headshot: bool,
+        hit-pos: option<vec3>,
+    }
+
+    record damage-decision {
+        scale: f32,
+        flat-delta: f32,
+        cancel: bool,
+        reflect-to-attacker: f32,
+    }
+
+    variant projectile-visual {
+        form(form-id),
+        asset(string),
+    }
+
+    record projectile-spec {
+        visual: projectile-visual,
+        origin: vec3,
+        direction: vec3,
+        speed: f32,
+        gravity-scale: f32,
+        homing-target: option<ref-id>,
+        homing-turn-rate: f32,
+        max-bounces: u8,
+        damage: f32,
+        shooter: option<ref-id>,
+        impact-radius: f32,
+        impact-color: rgba,
+        lifetime-secs: f32,
+    }
+
+    subscribe-pre-damage: func() -> result<_, error>;
+    unsubscribe-pre-damage: func() -> result<_, error>;
+    spawn-projectile: func(spec: projectile-spec) -> result<owned-handle, error>;
+}
+
+// Gated by `content.define` (api = "0.2").
+interface content {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, vec3, error};
+    use modifier-types.{layer-spec, owned-handle};
+
+    enum world-object-kind { %static, activator, container, light }
+
+    record weapon-def {
+        key: string,
+        clone-from: option<form-id>,
+        name: string,
+        model: option<string>,
+        damage: option<f32>,
+        fire-rate: option<f32>,
+        spread: option<f32>,
+        clip-size: option<u16>,
+        ammo: option<form-id>,
+        value: option<u32>,
+        weight: option<f32>,
+    }
+
+    record ammo-def {
+        key: string,
+        clone-from: option<form-id>,
+        name: string,
+        short-name: option<string>,
+        value: option<u32>,
+        weight: option<f32>,
+        speed: option<f32>,
+    }
+
+    record armor-def {
+        key: string,
+        clone-from: option<form-id>,
+        name: string,
+        model: option<string>,
+        dt: option<f32>,
+        dr: option<f32>,
+        value: option<u32>,
+        weight: option<f32>,
+    }
+
+    record consumable-def {
+        key: string,
+        clone-from: option<form-id>,
+        name: string,
+        model: option<string>,
+        heal-hp: option<f32>,
+        value: option<u32>,
+        weight: option<f32>,
+    }
+
+    record misc-def {
+        key: string,
+        clone-from: option<form-id>,
+        name: string,
+        model: option<string>,
+        value: option<u32>,
+        weight: option<f32>,
+    }
+
+    record perk-def {
+        key: string,
+        clone-from: option<form-id>,
+        name: string,
+        description: string,
+        min-level: u8,
+        ranks: u8,
+        playable: bool,
+    }
+
+    enum faction-disposition { neutral, ally, friend, enemy }
+
+    record faction-relation {
+        other: form-id,
+        disposition: faction-disposition,
+    }
+
+    record faction-def {
+        key: string,
+        name: string,
+        hidden: bool,
+        relations: list<faction-relation>,
+    }
+
+    record npc-item {
+        item: form-id,
+        count: u32,
+        equip: bool,
+    }
+
+    record npc-faction-rank {
+        faction: form-id,
+        rank: s8,
+    }
+
+    record npc-def {
+        key: string,
+        clone-from: option<form-id>,
+        name: string,
+        race: option<form-id>,
+        female: bool,
+        level: u16,
+        health: option<f32>,
+        factions: list<npc-faction-rank>,
+        inventory: list<npc-item>,
+    }
+
+    record world-object-def {
+        key: string,
+        clone-from: option<form-id>,
+        kind: world-object-kind,
+        name: string,
+        model: option<string>,
+        light-radius: option<f32>,
+        light-color: option<u32>,
+    }
+
+    record runtime-form-result {
+        handle: owned-handle,
+        form-id: form-id,
+    }
+
+    record spawn-ref-spec {
+        base: form-id,
+        cell: option<form-id>,
+        position: vec3,
+        rotation: vec3,
+        scale: f32,
+    }
+
+    record spawned-ref-result {
+        handle: owned-handle,
+        ref-id: ref-id,
+    }
+
+    record form-layer-patch {
+        name: option<string>,
+        damage: option<f32>,
+        fire-rate: option<f32>,
+        spread: option<f32>,
+        dt: option<f32>,
+        dr: option<f32>,
+        value: option<u32>,
+        weight: option<f32>,
+        npc-health: option<f32>,
+        npc-level: option<u16>,
+        npc-outfit: option<form-id>,
+        model: option<string>,
+    }
+
+    define-weapon: func(spec: weapon-def) -> result<runtime-form-result, error>;
+    define-ammo: func(spec: ammo-def) -> result<runtime-form-result, error>;
+    define-armor: func(spec: armor-def) -> result<runtime-form-result, error>;
+    define-consumable: func(spec: consumable-def) -> result<runtime-form-result, error>;
+    define-misc: func(spec: misc-def) -> result<runtime-form-result, error>;
+    define-perk: func(spec: perk-def) -> result<runtime-form-result, error>;
+    define-faction: func(spec: faction-def) -> result<runtime-form-result, error>;
+    define-npc: func(spec: npc-def) -> result<runtime-form-result, error>;
+    define-world-object: func(spec: world-object-def) -> result<runtime-form-result, error>;
+    resolve-runtime-form: func(key: string) -> option<form-id>;
+    spawn-world-ref: func(spec: spawn-ref-spec) -> result<spawned-ref-result, error>;
+    inject-leveled-item: func(list-id: form-id, item: form-id, level: u16, count: u16) -> result<owned-handle, error>;
+    inject-leveled-actor: func(list-id: form-id, actor-base: form-id, level: u16, count: u16) -> result<owned-handle, error>;
+    patch-form-layer: func(form: form-id, spec: layer-spec, patch: form-layer-patch) -> result<_, error>;
+    clear-form-layer: func(name: string) -> result<bool, error>;
+}
+
+// Gated by `ai.control` (api = "0.2").
+interface ai-patrols {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, vec3, error};
+    use modifier-types.{layer-spec, owned-handle};
+
+    enum move-speed { walk, jog, run }
+
+    record encounter-spawner-spec {
+        name: string,
+        center: vec3,
+        radius: f32,
+        actor-bases: list<form-id>,
+        max-alive: u16,
+        respawn-secs: f32,
+    }
+
+    order-follow: func(actor: ref-id, target: ref-id, distance: f32) -> result<owned-handle, error>;
+    order-patrol: func(actor: ref-id, waypoints: list<vec3>, loop-route: bool, speed: move-speed, wait-secs: f32) -> result<owned-handle, error>;
+    order-guard: func(actor: ref-id, pos: vec3, radius: f32) -> result<owned-handle, error>;
+    order-move-to: func(actor: ref-id, pos: vec3, speed: move-speed) -> result<owned-handle, error>;
+    order-sandbox: func(actor: ref-id, pos: vec3, radius: f32) -> result<owned-handle, error>;
+    order-attack: func(actor: ref-id, target: ref-id) -> result<owned-handle, error>;
+    clear-orders: func(actor: ref-id) -> result<bool, error>;
+    set-companion: func(actor: ref-id, enabled: bool) -> result<_, error>;
+    set-aggression: func(spec: layer-spec, actor: ref-id, value: u8) -> result<_, error>;
+    set-confidence: func(spec: layer-spec, actor: ref-id, value: u8) -> result<_, error>;
+    register-encounter-spawner: func(spec: encounter-spawner-spec) -> result<owned-handle, error>;
+}
+
+// Gated by `dialogue.write` (api = "0.2").
+interface dialogue-audio {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, error};
+    use modifier-types.{owned-handle};
+
+    variant dialogue-target {
+        actor-ref(ref-id),
+        actor-base(form-id),
+    }
+
+    variant dialogue-check {
+        skill(tuple<u16, u32>),
+        special(tuple<u16, u32>),
+        caps(u32),
+    }
+
+    record dialogue-choice {
+        id: string,
+        text: string,
+        check: option<dialogue-check>,
+        goodbye: bool,
+    }
+
+    record dialogue-choice-event {
+        npc: ref-id,
+        node-id: string,
+        choice-id: string,
+        check-passed: bool,
+    }
+
+    record dialogue-response {
+        next-node-id: string,
+        text: string,
+        choices: list<dialogue-choice>,
+        close: bool,
+        audio-asset: option<string>,
+        duration-secs: f32,
+    }
+
+    variant activator-target {
+        world-ref(ref-id),
+        base-form(form-id),
+    }
+
+    register-dialogue-root: func(target: dialogue-target, node-id: string, greeting: string, choices: list<dialogue-choice>) -> result<owned-handle, error>;
+    open-dialogue: func(npc: ref-id, node-id: string) -> result<_, error>;
+    register-activator-prompt: func(target: activator-target, prompt-text: string, verb: string) -> result<owned-handle, error>;
+    say-line: func(actor: ref-id, text: string, audio-asset: option<string>, duration-secs: f32) -> result<_, error>;
+}
+
+// Gated by `content.define` (api = "0.2").
+interface quests-world {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, vec3, error};
+    use modifier-types.{owned-handle};
+
+    enum objective-state { active, completed, failed }
+
+    variant objective-target {
+        none,
+        world-pos(tuple<form-id, vec3>),
+        ref-target(ref-id),
+    }
+
+    record quest-spec {
+        quest-key: string,
+        title: string,
+        description: string,
+        priority: u8,
+        active: bool,
+    }
+
+    record map-marker-spec {
+        marker-key: string,
+        worldspace: form-id,
+        position: vec3,
+        name: string,
+        icon-kind: u8,
+        discovered: bool,
+        fast-travel-enabled: bool,
+    }
+
+    register-quest: func(spec: quest-spec) -> result<owned-handle, error>;
+    set-quest-stage: func(quest-key: string, stage: u16, log-entry: option<string>) -> result<_, error>;
+    set-quest-objective: func(quest-key: string, obj-id: u32, text: string, target: objective-target, state: objective-state) -> result<_, error>;
+    register-map-marker: func(spec: map-marker-spec) -> result<owned-handle, error>;
+}
+
+// Gated by `content.define` (api = "0.2").
+interface rpg-economy {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, error};
+    use modifier-types.{owned-handle};
+
+    enum crafting-station { workbench, campfire, reloading-bench }
+
+    record recipe-item {
+        item: form-id,
+        count: u32,
+    }
+
+    record recipe-spec {
+        recipe-key: string,
+        name: string,
+        station: crafting-station,
+        ingredients: list<recipe-item>,
+        output: recipe-item,
+        required-skill: option<tuple<u16, u32>>,
+        required-perk: option<form-id>,
+    }
+
+    record vendor-item {
+        item: form-id,
+        count: u32,
+    }
+
+    record vendor-spec {
+        npc: ref-id,
+        stock: list<vendor-item>,
+        caps: u32,
+        restock-hours: f32,
+    }
+
+    record note-spec {
+        note-key: string,
+        title: string,
+        text: string,
+        audio-asset: option<string>,
+    }
+
+    record terminal-entry {
+        id: string,
+        label: string,
+        locked-label: option<string>,
+        enabled: bool,
+    }
+
+    record terminal-spec {
+        page-id: string,
+        title: string,
+        header: string,
+        body: string,
+        entries: list<terminal-entry>,
+    }
+
+    define-recipe: func(spec: recipe-spec) -> result<owned-handle, error>;
+    register-vendor: func(spec: vendor-spec) -> result<owned-handle, error>;
+    open-barter: func(npc: ref-id) -> result<_, error>;
+    define-note: func(spec: note-spec) -> result<owned-handle, error>;
+    open-terminal: func(spec: terminal-spec) -> result<owned-handle, error>;
+    close-terminal: func(handle: owned-handle) -> result<_, error>;
+}
+
+// Gated by `content.define` (api = "0.2").
+interface status-effects {
+    use nvforever:api/types@0.1.0.{ref-id, error};
+    use modifier-types.{owned-handle};
+
+    enum effect-category { buff, debuff, chem, disease }
+
+    record effect-av-mod {
+        av: u16,
+        delta: f32,
+    }
+
+    record status-effect-spec {
+        effect-key: string,
+        name: string,
+        category: effect-category,
+        icon: option<string>,
+        tint: option<u32>,
+        modifiers: list<effect-av-mod>,
+        tick-interval-secs: option<f32>,
+    }
+
+    define-effect: func(spec: status-effect-spec) -> result<owned-handle, error>;
+    apply-effect: func(actor: ref-id, effect-key: string, duration-secs: f32, magnitude: f32) -> result<_, error>;
+    clear-effect: func(actor: ref-id, effect-key: string) -> result<bool, error>;
+}
+
+// Gated by `vehicles.control` (api = "0.2").
+interface vehicles {
+    use nvforever:api/types@0.1.0.{ref-id, vec3, error};
+    use modifier-types.{owned-handle};
+
+    enum drive-kind { wheeled, bike, hover-boat, vtol-aircraft }
+    enum seat-role { driver, passenger, gunner }
+
+    record quat { x: f32, y: f32, z: f32, w: f32 }
+
+    record wheel-spec {
+        mount: vec3,
+        radius: f32,
+        travel: f32,
+        stiffness: f32,
+        damping: f32,
+        steerable: bool,
+        driven: bool,
+        max-steer-rad: f32,
+        grip: f32,
+    }
+
+    record seat-spec {
+        role: seat-role,
+        local-pos: vec3,
+        exit-offset: vec3,
+    }
+
+    record vehicle-tuning {
+        engine-force: f32,
+        brake-force: f32,
+        max-speed-units: f32,
+        anti-roll: f32,
+        bike-lean-max-rad: f32,
+        hover-height: f32,
+        buoyancy-strength: f32,
+        vtol-lift-force: f32,
+        vtol-torque: f32,
+        linear-drag: f32,
+        angular-drag: f32,
+    }
+
+    record vehicle-spec {
+        vehicle-key: string,
+        name: string,
+        asset: string,
+        drive-kind: drive-kind,
+        mass: f32,
+        half-extents: vec3,
+        com-offset: vec3,
+        wheels: list<wheel-spec>,
+        seats: list<seat-spec>,
+        trunk-capacity: option<f32>,
+        tuning: option<vehicle-tuning>,
+    }
+
+    record vehicle-controls {
+        throttle: f32,
+        steer: f32,
+        brake: f32,
+        handbrake: bool,
+        pitch: f32,
+        roll: f32,
+        lift: f32,
+    }
+
+    record wheel-state {
+        grounded: bool,
+        slip: f32,
+        travel: f32,
+        contact-pos: vec3,
+        spin-rad: f32,
+    }
+
+    record vehicle-state {
+        pos: vec3,
+        rot: quat,
+        linear-vel: vec3,
+        angular-vel: vec3,
+        speed-kmh: f32,
+        rpm: f32,
+        altitude: f32,
+        submerged: f32,
+        wheels: list<wheel-state>,
+    }
+
+    record ai-drive-spec {
+        waypoints: list<vec3>,
+        /// Target maximum speed in km/h (consistent with `vehicle-state.speed-kmh`).
+        max-speed: f32,
+        loop-route: bool,
+        arrival-radius: f32,
+        cruise-altitude: option<f32>,
+    }
+
+    enum vehicle-joint-kind { hitch, tow-chain, winch }
+
+    variant vehicle-joint-target {
+        vehicle(owned-handle),
+        world-ref(ref-id),
+    }
+
+    record vehicle-joint-spec {
+        kind: vehicle-joint-kind,
+        vehicle-a: owned-handle,
+        target: vehicle-joint-target,
+        anchor-a: vec3,
+        anchor-b: vec3,
+        rest-length: f32,
+        break-force: f32,
+        winch-speed: f32,
+    }
+
+    define-vehicle: func(spec: vehicle-spec) -> result<_, error>;
+    spawn-vehicle: func(vehicle-key: string, pos: vec3, rot: quat) -> result<owned-handle, error>;
+    set-controls: func(handle: owned-handle, controls: vehicle-controls) -> result<_, error>;
+    apply-force: func(handle: owned-handle, force: vec3, local-point: vec3) -> result<_, error>;
+    apply-torque: func(handle: owned-handle, torque: vec3) -> result<_, error>;
+    set-part-transform: func(handle: owned-handle, part-name: string, local-pos: vec3, local-rot: quat, local-scale: vec3) -> result<_, error>;
+    mount-actor: func(handle: owned-handle, seat-index: u32, actor: ref-id) -> result<_, error>;
+    dismount-actor: func(handle: owned-handle, actor: ref-id) -> result<_, error>;
+    open-vehicle-trunk: func(handle: owned-handle) -> result<_, error>;
+    get-vehicle-state: func(handle: owned-handle) -> result<vehicle-state, error>;
+    ai-drive-to: func(handle: owned-handle, spec: ai-drive-spec) -> result<_, error>;
+    clear-ai-drive: func(handle: owned-handle) -> result<_, error>;
+    attach-vehicle-joint: func(spec: vehicle-joint-spec) -> result<owned-handle, error>;
+    detach-vehicle-joint: func(handle: owned-handle) -> result<_, error>;
+    set-winch-length: func(handle: owned-handle, rest-length: f32) -> result<_, error>;
+}
+
+// Host link surface. Optional exports are resolved separately.
+world code-mod-host-v02 {
+    include nvforever:api/code-mod-host@0.1.0;
+    import modifier-types;
+    import mod-scope;
+    import weather-sky;
+    import vfx-render;
+    import audio-3d;
+    import physics-movement;
+    import input-camera;
+    import animations;
+    import spatial-query;
+    import events-v02;
+    import hud-overlay;
+    import combat-pipeline;
+    import content;
+    import ai-patrols;
+    import dialogue-audio;
+    import quests-world;
+    import rpg-economy;
+    import status-effects;
+    import vehicles;
+}
+
+world code-mod-v02 {
+    include nvforever:api/code-mod-gameplay-visual@0.1.0;
+    import modifier-types;
+    import mod-scope;
+    import weather-sky;
+    import vfx-render;
+    import audio-3d;
+    import physics-movement;
+    import input-camera;
+    import animations;
+    import spatial-query;
+    import events-v02;
+    import hud-overlay;
+    import combat-pipeline;
+    import content;
+    import ai-patrols;
+    import dialogue-audio;
+    import quests-world;
+    import rpg-economy;
+    import status-effects;
+    import vehicles;
+    use nvforever:api/types@0.1.0.{value};
+    use nvforever:api/script@0.1.0.{call-ctx};
+    use events-v02.{event-v02};
+    use combat-pipeline.{pre-damage-event, damage-decision};
+    use dialogue-audio.{dialogue-choice-event, dialogue-response};
+    export call-function: func(id: u32, args: list<value>, ctx: call-ctx) -> result<value, string>;
+    export on-event-v02: func(e: event-v02);
+    export on-pre-damage: func(e: pre-damage-event) -> damage-decision;
+    export on-dialogue-choice: func(e: dialogue-choice-event) -> dialogue-response;
+}

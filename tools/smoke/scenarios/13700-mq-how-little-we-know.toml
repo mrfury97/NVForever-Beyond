@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mq-how-little-we-know"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/how-little-we-know.actions.json (a tribe outcome the Yes Man / House chains give as done), How Little We Know (VMS21): the receptionist, Cachino and his journal (stage 10), Clanden dealt with, Cachino's plan (20), the bosses killed at the meeting (50, VStoryEventRacket 1)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/how-little-we-know.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/how-little-we-know.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS21 10.done.10", equals = true, label = "milestone: VMS21 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS21 10.stage", equals = 10, label = "milestone: VMS21 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS21 20.done.20", equals = true, label = "milestone: VMS21 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS21 20.stage", equals = 20, label = "milestone: VMS21 20: stage = 20" },
+  { json = "observations.?label=final: VMS21 50.done.50", equals = true, label = "final: VMS21 50: done.50 = true" },
+  { json = "observations.?label=final: VMS21 50.completed", equals = true, label = "final: VMS21 50: completed = true" },
+  { json = "observations.?label=final: VStoryEventRacket.value", equals = 1.0, label = "final: VStoryEventRacket: value = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the tribes walkthrough report (side-session notes addon-tribes-report.md)"

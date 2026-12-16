@@ -1,0 +1,18 @@
+[[scenario]]
+name = "alert-fiend"
+launch = "violet"
+note = "NVF_PLAY_TEST_SCRIPT_MENUS=1 added (CLAUDE.md gave no test aid): with none the run is attended and the add-on packs' first message box stays open all run, so Violet never reaches Combat (alone, 2026-10-12)"
+source = "CLAUDE.md: after detection state changes, the Fiend check of docs/design/alert.md §8"
+areas = ["alert", "detection"]
+paths = ["crates/fnv-game/src/awareness.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/alert.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--npc-packages", "FiendVioletRef"]
+run_seconds = 45
+expect = [
+  "1EFiendViolet 000F570B Normal → Alert: noticed the player",
+  "NormalToAlert",
+  "FiendVioletRef: searches for the player",
+  { re = 'Alert → Combat: detects the player.*?(?P<n>[\d,]+) units', range = [1987, 3313], label = "Alert → Combat: detects the player at about 2,650 units" },
+  "alert summary: 1 actors became Alert",
+]
+forbid = [{ re = '1EFiendViolet.*Lost → Combat', label = "Combat ↔ Lost flicker" }]

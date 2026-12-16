@@ -1,0 +1,22 @@
+[[scenario]]
+name = "native-crash-signal"
+source = "#2167, docs/design/player-reports.md section 3.2 (#1425, #1825): on Linux a native crash writes the signal, the fault address and the top frames into the run log, and the process still ends by the same signal (engine/nvforever/src/native_crash_unix.rs)"
+areas = ["crash"]
+paths = ["engine/nvforever/src/native_crash_unix.rs", "engine/nvforever/src/crash.rs", "engine/nvforever/src/native_crash.rs"]
+# Linux only: the signal line is the Unix handler's. On Windows the same aid ends the process
+# with 0xC0000005 and the minidump scenario above judges it, so this one must not run there
+# (nor on any later change to crash.rs, which is on both paths).
+platforms = ["linux"]
+# The same aid as the Windows check: a write to an unmapped address 5 s after the first frame.
+env = { NVFOREVER_HOME = "native-crash-signal-home", NVF_PLAY_TEST_NATIVE_CRASH = "5" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 30
+# -11: the handler re-raises SIGSEGV, so a crash still reads as a crash.
+exit = -11
+ends = "test aid NVF_PLAY_TEST_NATIVE_CRASH: an access violation now"
+expect = [
+  { re = 'native crash, signal SIGSEGV \(11\), fault address 0x[0-9a-f]+; at 0x[0-9a-f]+ .+?\+0x[0-9a-f]+', label = "the signal, the fault address and the module (a module path may hold spaces, #5352)" },
+  { re = 'frame 1: 0x[0-9a-f]+ .+?\+0x[0-9a-f]+', label = "the top frames" },
+  { re = '\+0x[0-9a-f]+; thread [0-9]+$', label = "the signal line ends with the crashing thread's id (#5282)" },
+  { re = '  thread [0-9]+: nvf-test-native$', label = "the crashing thread named on its own line (its 15-byte name, #5282)" },
+]

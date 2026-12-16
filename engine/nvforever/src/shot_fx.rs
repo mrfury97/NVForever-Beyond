@@ -135,7 +135,7 @@ const CASING_REST: f32 = 25.0;
 /// passes through. A casing thrown from the weapon starts inside the shooter's hit
 /// volume, and came to rest on it in the air where the player had stood.
 pub fn casing_filter() -> Filter {
-    Filter { no_actors: true, no_dynamic: true, exclude_layers: layers::character_ignores(), ..Default::default() }
+    Filter { no_actors: true, no_dynamic: true, exclude_layers: layers::object_ignores(), ..Default::default() }
 }
 
 /// A short-lived effect and how long it has left.
@@ -258,7 +258,7 @@ fn local(a: &Affine3A) -> Transform {
 
 /// Spawn `pm` under `parent` at `place` as its node tree, so that its billboards can
 /// turn; returns the entity above it.
-fn spawn_model(commands: &mut Commands, parent: Entity, pm: &PreparedModel, place: Transform) -> Entity {
+pub(crate) fn spawn_model(commands: &mut Commands, parent: Entity, pm: &PreparedModel, place: Transform) -> Entity {
     let holder = commands.spawn((place, Visibility::Inherited, ChildOf(parent))).id();
     let nodes: Vec<Entity> = pm
         .nodes

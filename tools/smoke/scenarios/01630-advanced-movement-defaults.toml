@@ -1,0 +1,16 @@
+[[scenario]]
+name = "advanced-movement-defaults"
+source = "owner 2026-11-16 (\"make sure all advanced movement features are off by default except the improved/advanced recoil\"), and 2026-11-30 (Weapon Inertia on by default, #4682 and #4940; engine/nvforever/src/main.rs, nvf_play::inertia::log_switches): with no switch given (an unattended run reads no INI) the Global Toggle, Advanced Recoil and Weapon Inertia are on and Movement Inertia, Weapon Handling, Animation Smoothing and Camera Motion are off: no glide, no eased crouch, the original's draw pace, the arms' sway, no head bob"
+areas = ["player-body", "settings"]
+paths = ["engine/nvforever/src/main.rs", "engine/nvf-play/src/inertia.rs", "engine/nvf-play/src/player.rs", "engine/nvforever/src/settings.rs"]
+env = { NVF_PLAY_TEST_MOVE = "5:1:0,8:0:0", NVF_PLAY_TEST_CONTROL = "10:sneak,12:sneak" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { text = "advanced movement: Global Toggle on, Movement Inertia off, Weapon Handling off, Advanced Recoil on, Animation Smoothing off, Sprint off", label = "the Global Toggle and Advanced Recoil on, the other parts off (Sprint too, #3000)" },
+  { re = 'weapon handling: draws at x1\.00 before perks.*Weapon Handling off', label = "the original's draw pace at Agility 5" },
+  { re = 'movement inertia: (up to|glided)', count = 0, label = "by default no start or glide under inertia" },
+  { re = 'eased crouch', count = 0, label = "by default the crouch follows the clips" },
+  { re = 'player body summary: weapon sway on', label = "Weapon Inertia on (the owner, 2026-11-30)" },
+  { re = 'player body summary: head bob off', label = "Camera Motion off" },
+]

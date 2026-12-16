@@ -1,0 +1,16 @@
+[[scenario]]
+name = "texture-swap-in-place"
+source = "PR #7502 (a loaded texture can be reloaded at another level in place; engine/nvforever/src/texture_swap_aid.rs, TextureCache::reload_at, the vendored bevy_render view swap): the test aid reloads 20 textures in use one level smaller and back; the materials take the new view each time and none fails [observed: 145.4 MB -> 123.4 MB -> 145.4 MB in the ledger]"
+areas = ["graphics", "streaming"]
+paths = ["engine/nvforever/src/texture_swap_aid.rs", "engine/nvf-assets/src/texture.rs", "engine/nvf-assets/src/texture/view_swap.rs", "engine/vendor/bevy_render/src/material_bind_groups.rs", "engine/vendor/bevy_render/src/render_asset.rs", "engine/vendor/bevy_render/src/texture/gpu_image.rs"]
+env = { NVF_PLAY_TEST_TEXTURE_SWAP = "20,2", NVF_TEXTURE_STREAMING = "0" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  { re = 'texture swap: 20 textures down, \d+\.\d MB before -> \d+\.\d MB after \(ledger\)', count = 1, label = "twenty textures one level smaller" },
+  { re = 'texture swap: 20 textures up, \d+\.\d MB before -> \d+\.\d MB after \(ledger\)', count = 1, label = "and back" },
+  { re = 'texture swap: [1-9]\d* material slots took the new view', count = 2, label = "the materials draw the new view each time" },
+  { text = "texture swap: done", count = 1, label = "the aid finishes" },
+]
+order = [["textures down", "textures up", "texture swap: done"]]
+forbid = [{ re = 'texture swap: .* not reloaded', label = "a reload refused or failed" }, { text = "Caught rendering error", label = "a rendering (validation) error" }]

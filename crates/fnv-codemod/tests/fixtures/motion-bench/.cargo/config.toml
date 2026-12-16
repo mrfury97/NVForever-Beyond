@@ -1,0 +1,3 @@
+# The benchmark guest uses Wasm SIMD, as a motion mod author would.
+[target.wasm32-wasip2]
+rustflags = ["-C", "target-feature=+simd128"]

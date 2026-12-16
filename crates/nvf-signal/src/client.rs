@@ -28,7 +28,9 @@ pub enum HostEvent {
     /// A guest asks to join: show the Accept / Decline prompt (or accept at once when join
     /// approval is off), then [`HostClient::accept`] or [`HostClient::decline`].
     /// `origin`: where the guest's build says it came from ([`crate::wire::clean_origin`]).
-    JoinRequest { peer: PeerNo, name: String, key: KeyHex, candidates: Vec<Candidate>, origin: String },
+    /// `edition`: its store edition ([`crate::wire::CreateLobby::edition`]), None when its
+    /// build says nothing.
+    JoinRequest { peer: PeerNo, name: String, key: KeyHex, candidates: Vec<Candidate>, origin: String, edition: Option<String> },
     /// More of a guest's candidates: add them to that guest's agent.
     Candidates { peer: PeerNo, candidates: Vec<Candidate> },
     /// Start (or restart) that guest's checks now.
@@ -67,8 +69,8 @@ impl HostClient {
     pub fn on_text(&mut self, frame: &str) -> Result<Vec<HostEvent>, BadMessage> {
         let ev = match parse(frame)? {
             FromService::Hosting { code, peers } => HostEvent::Hosting { code, peers },
-            FromService::Join { peer, name, key, candidates, origin } => {
-                HostEvent::JoinRequest { peer, name, key, candidates: from_wire(&candidates), origin }
+            FromService::Join { peer, name, key, candidates, origin, edition } => {
+                HostEvent::JoinRequest { peer, name, key, candidates: from_wire(&candidates), origin, edition: crate::wire::clean_edition(edition.as_deref()) }
             }
             FromService::Candidates { peer: Some(peer), candidates } => {
                 HostEvent::Candidates { peer, candidates: from_wire(&candidates) }
@@ -171,14 +173,16 @@ pub struct GuestClient {
 impl GuestClient {
     /// Queues the join with the candidates found so far (often just the LAN ones).
     pub fn new(name: &str, key: &KeyHex, candidates: &[Candidate]) -> Self {
-        Self::joining(name, key, candidates, None, None)
+        Self::joining(name, key, candidates, None, None, None)
     }
 
     /// [`GuestClient::new`] for a locked lobby: `password_hash` is
     /// [`crate::wire::password_hash`] of what the player typed. A wrong one comes back as
     /// [`GuestEvent::Declined`] with reason `bad_password`.
     /// `origin`: where this build came from ([`crate::wire::clean_origin`]), None to say nothing.
-    pub fn joining(name: &str, key: &KeyHex, candidates: &[Candidate], password_hash: Option<&str>, origin: Option<&str>) -> Self {
+    /// `edition`: this game's store edition ([`crate::wire::CreateLobby::edition`]), None to say
+    /// nothing.
+    pub fn joining(name: &str, key: &KeyHex, candidates: &[Candidate], password_hash: Option<&str>, origin: Option<&str>, edition: Option<&str>) -> Self {
         let join = ToService::Join {
             wire: WIRE_VERSION,
             name: name.to_owned(),
@@ -186,6 +190,7 @@ impl GuestClient {
             candidates: to_wire(candidates),
             password: password_hash.map(str::to_owned),
             origin: origin.map(str::to_owned),
+            edition: edition.map(str::to_owned),
         };
         GuestClient { accepted: false, held: Vec::new(), sent: candidates.to_vec(), out: vec![text(&join)] }
     }

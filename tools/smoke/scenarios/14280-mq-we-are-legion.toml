@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-we-are-legion"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/we-are-legion.actions.json: We Are Legion (VDeadSea): Camp Forlorn Hope's officers killed for Dead Sea (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/we-are-legion.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/we-are-legion.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VDeadSea 10.running", equals = true, label = "we-are-legion, milestone: VDeadSea 10: running = true" },
+  { json = "observations.?label=milestone: VDeadSea 10.stage", equals = 10, label = "we-are-legion, milestone: VDeadSea 10: stage = 10" },
+  { json = "observations.?label=milestone: VDeadSea 10.objective.10.displayed", equals = true, label = "we-are-legion, milestone: VDeadSea 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VDeadSea 20.stage", equals = 20, label = "we-are-legion, milestone: VDeadSea 20: stage = 20" },
+  { json = "observations.?label=milestone: VDeadSea 20.objective.20.displayed", equals = true, label = "we-are-legion, milestone: VDeadSea 20: objective.20.displayed = true" },
+  { json = "observations.?label=final: VDeadSea 100.stage", equals = 100, label = "we-are-legion, final: VDeadSea 100: stage = 100" },
+  { json = "observations.?label=final: VDeadSea 100.done.100", equals = true, label = "we-are-legion, final: VDeadSea 100: done.100 = true" },
+  { json = "observations.?label=final: VDeadSea 100.completed", equals = true, label = "we-are-legion, final: VDeadSea 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "we-are-legion: no step fails" },
+  { json = "given_errors.*", count = 0, label = "we-are-legion: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "swing-trap-log"
+source = "docs/spec-notes/traps.md §4: in the developer cell TestTraps the swinging log 00165273 (TrapMaceSCRIPT) is activated; its OnActivate starts trapUpdate, which lets the log go: the model's bodies swing on their constraints (nvforever swing_traps.rs)"
+areas = ["physics", "scripts"]
+paths = ["engine/nvforever/src/swing_traps.rs", "engine/nvf-play/src/swing_traps.rs", "crates/fnv-game/src/swing_traps.rs", "crates/fnv-phys/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "6:activate:0x00165273", NVF_PLAY_TEST_SHOTS = "5:swing_trap_0.png,7:swing_trap_1.png,9:swing_trap_2.png" }
+args = ["--cell", "TestTraps", "--pos=2960,6004,8700", "--heading", "90", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'swing traps: 00165273 is let go', label = "the first trapUpdate lets the log go" },
+  { re = 'swing traps: 00165273 let go: 16 bodies \(13 moving\), 14 joints \(1 started outside its limits and swings free of them: LinkR06 - Ram\)', label = "its 16 bodies on 14 constraints, the 3 anchors fixed; the rear chain's last joint, past its limits at rest, free of them" },
+  { re = 'swing traps: 00165273 hits 00000014 at \d+ units/s: 40 damage', label = "the log hits the player standing under it, at the script's first damage (40)" },
+]

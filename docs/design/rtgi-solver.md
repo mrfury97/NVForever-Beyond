@@ -83,10 +83,51 @@ point. What a ray brings depends on what it meets:
 
 - [design] A lit surface sends on what the lamps **add** to what it shows: the surface under
   ambient, directional and lamps, less the same under ambient and directional alone, each raised
-  to the power and clipped first. So a room without lamps bounces nothing, whatever its ambient,
+  to the power and clipped first. So a lit surface without emission or lamps bounces nothing indoors, whatever its ambient,
   and with a brighter ambient the same lamp adds more, up to the clip.
 - [design] A lamp counts where a shadow ray finds it. The directional part is taken without one,
   on both sides of the difference.
+- [design] A shadow ray starts off the surface by the lift (Numbers) and ends short of the lamp by
+  the lamp's own lift, and **nothing within half the lift of its start stops it** (#7336), in the
+  solver and in the GPU kernel alike. That holds for both kinds of shadow ray, each of which starts
+  at a hit lifted off its surface: a lamp's segment (`trace.rs` `sees`, `kernel.wgsl`
+  `clear_from_lift`) and the exterior window's sun ray towards a directional, which has no far end
+  (`sees_towards`, `clear_towards_from_lift`); both take their start from one rule (`trace.rs`
+  `free_from_lift`, `kernel.wgsl` `past_half_lift`). It does not hold for an emission sample's
+  segment from a probe point (`gather.rs` `probe_in`'s samples, `kernel.wgsl` `clear_segment` in
+  `gather_point`): a probe point is not a hit and is not lifted, and its segment starts at an open 0
+  as before; nor for the volume's reach test between two points (`trace.rs` `open`), whose ends are
+  drawn outward, not lifted.
+  Where a hit is rounded onto an edge or a corner, a neighbouring surface's plane passes through the
+  start or a float step off it; that surface meets the segment at a distance of about 0 whose sign is
+  a rounding's, which the solver's triangle test and a GPU's hardware one may take either way. What
+  is met within half the lift along the segment no longer stops it: a plane through the start
+  always, one a float step off it unless the segment grazes it at less than asin(2 x step / lift),
+  where it is met further than half the lift and a rounding can still decide. At |p| = 60,100 that
+  is asin(2 x 2^-8 / 0.2404) = asin(0.0325) = 1.86 degrees. The surface the ray leaves is a whole
+  lift away, or more along a segment that goes back through it, and still stops it.
+  - [design] What this leaves out: whatever the segment meets within half the lift of its start
+    does not stop it, a single sheet there, or a thing drawn on both sides that the start abuts and
+    that is no thicker than that along the segment (a sheet parallel to the surface counts at a
+    lower height the more the segment slants). Half the lift is half of max(0.01, 4e-6 x the hit's
+    largest coordinate): 0.005 units where no coordinate is past 2,500, 0.016 at 8,000, 0.12 at
+    60,000, 0.20 at 100,000 (the corners' limit, `tables.rs`). At 70 units a metre ([observed],
+    `combat-ai.md`), 1 unit is about 14.3 mm, so that is 0.07 mm near the origin, 0.23 mm at
+    8,000, 1.7 mm at 60,000 and 2.9 mm at the limit. In the game's scenes that is paper on a
+    surface, a decal-like sheet laid on it, or the foot of a thin panel where it meets the surface:
+    at a hit that close, a lamp behind such a thing counts as seen. What is lost is a contact
+    shadow of that width.
+  - [observed, reported on #3009] Before this rule, on an RX 9070 XT (Vulkan, AMD 26.11.2), one ray
+    of 1,024 of the checker's fixture "outgoing light, far from the origin" was in shadow on the GPU
+    and lit on the CPU, the same hit [60100, 2090, -40011.79] and start [60100, 2089.7595,
+    -40011.79] on both; the RTX 5070 Ti agreed with the CPU.
+  - [documented: the fixture in `examples/rtgi-live-check/corpus.rs`, the solver's f32 arithmetic
+    worked by hand, not run] That ray crosses the ceiling's plane at x = 60099.9974, 0.0026 inside
+    the +x wall and less than an f32 step there (1/256), so the hit's x is the wall's plane, and so
+    is the start's. The solver's test gives the wall t = -2e-10 and -0 along the two shadow rays,
+    which it does not count (t > 0).
+  - [hypothesis] The hardware's test gave the wall a t at or just above 0, which a query from 1e-30
+    counts. The rule takes the wall out on both sides; it has not been run on that card yet.
 - [design] A single-sided surface's back is black. A double-sided one is lit on the side that is met,
   by the interpolated normal turned round, and its rays leave from that side.
 - [design] A surface drawn on both sides without being double-sided keeps its front's normal. A lamp
@@ -117,6 +158,106 @@ those of each lit hit's cell of the lamps' grid, whether their spheres hold the 
 
 The same input gives the same points and the same light on any number of threads, on one machine
 and toolchain. Between toolchains that is not shown.
+
+## Glowing surfaces
+
+[design] A retained surface can light a facing wall with no lamp present. A hit samples the colour
+mip of the glow map at its transformed UV, with the map's wrap, bilinear filtering and sRGB flag.
+An absent map supplies white. The worker uses the base texture reader (colour target 64 texels
+on the longest side), shares a read when the handles match, and charges the same texture-count,
+byte and GPU table budgets. If a bound glow map cannot be read, assembly drops the explicit term.
+An unlit shape then uses its ordinary base-colour rule.
+
+[documented] `nvf-assets/src/nif_spawn.rs` resolves emissive colour and multiplier and binds the
+eligible slot-2 glow map. `nvforever/src/emittance.rs` updates the drawn material copy in
+`Update`. Weather/hour or a light's colour and fade drive an unlit base or a lit emissive colour.
+Capture takes that copy in `Last`. The NIF fragment shader also applies view-specific treatment
+(`nif_material.wesl`). [design] The solve uses the linear material term before image-space scaling,
+bloom and tonemapping. Its lit emission is independent of diffuse albedo.
+
+```text
+e = captured linear emissive RGB × glow.rgb(uv)
+lit hit, display    L = min(reflected + emission_gain × e, 1)
+lit hit, physical   L = reflected + emission_gain × e
+unlit, no explicit  L = unlit_share × clamp(albedo, 0, 1)
+unlit, explicit     L = emission_gain × clamp(albedo × e, 0, 1)
+```
+
+[design] Operations are per channel. For an explicitly emissive unlit hit the tint modulates the
+drawn base, including XEMI, as the renderer tints an unlit picture. This replaces the legacy share
+so a black glow texel stays dark. Display caps the result at one for both kinds of hit. Hidden
+backs and cut-out holes contribute as before. The exterior uses the same rules and keeps both
+textures for emitters. An opaque textured non-emitter keeps its 0.4 base approximation.
+
+[design] In display mode `reflected` is the existing difference of the two clipped `lit()` values.
+Lamp display values enter *before* the 2.2 power. Emission enters *after* it in linear outgoing-light
+units. At the default gain 0.25, a unit-white screen sends 0.25 per hit. A white diffuse surface
+with a face-on, unit-display lamp, zero ambient and unit attenuation sends 1. Actual irradiance at
+a probe also depends on the solid angle it sees. HDR emission can reach that display ceiling.
+Physical uses the existing linear reflected radiance and the same emission gain. Its half-float
+store keeps the existing overflow handling.
+
+[design] The gain is Params word 15 (zero-based). `NVF_PLAY_DEBUG_RTGI_EMISSION_GAIN` takes
+0 through 4 in a dev-aids build. Zero disables explicit emission. A material with zero emissive
+RGB takes the earlier lamp or unlit arithmetic, with no glow read, extra addition or clipping.
+The default GPU checker covers a lit quad opposite a wall, four probes opposite four glow texels
+(one bright), zero gain and a legacy unlit source. Its two opposed rays give wall irradiance
+`E = C0 + Cz = 1.5 L` for its chosen quadrature, in both source modes and window settings.
+
+[design] A source-over blended NIF surface with positive authored emission can also light probes.
+The collector uses the placed triangles, transformed area, sidedness, material UVs, vertex tint
+and continuous alpha. It groups samples by placed reference. An independent source table holds
+64 samples per scene. Simple fixtures use up to eight. A complex fixture can use spare samples
+for additional shapes and differently facing surfaces. The collector integrates 32 equal-area
+strata per shape, up to 256 shapes and 256K triangles per room. Its limits are 12 MiB of mesh
+arrays, 8 MiB of texture levels and 2 MiB of copied live arrays.
+
+[design] Each retained shape keeps its integrated RGB (area × coverage-weighted radiance). When
+each normal octant fits, compaction stays within octants. With fewer lanes, the collector orders
+all strata by their octant's decreasing flux (octant number breaks ties), then divides the whole
+shape into equal-flux intervals. Each interval uses its real midpoint stratum's position, normal
+and sidedness, the interval's summed area and its area-weighted mean RGB. Equal bids for finer
+sampling advance together, so the last few lanes cannot change identical bulbs by reference ID.
+Entire shapes that receive no lane and samples whose area rounds to zero are counted as omitted.
+The existing emission gain applies once.
+
+[design] For a sample at distance `r`, the probe weights its light by
+`min(0.5, area × facing_cosine / (4πr²))`. A segment through the ordinary ray scene checks
+visibility. The resulting RGB and its direction enter the four probe coefficients. An awning can
+therefore block a sign, while daylight and lamp shadow rays still pass through the blended artwork.
+Refracting glass, additive effects, decals and materials without authored emission use their
+existing paths. Daylight coming through a clear pane is a separate transport problem.
+
+[design] The half-sphere cap applies to each representative at each probe. Folding can make a
+nearby probe receive less than the uncapped flux. The collector logs the number of folded octants
+and the greatest face-on clipping distance of their samples, `sqrt(area / (2π))`. Actual clipping
+depends on the probe's distance and facing.
+
+[hypothesis] One eighth of the time remaining at sampler start leaves seven eighths for scene
+preparation, GPU admission and the solve. [design] At its cutoff the sampler discards all its
+sources and logs the omission. The room continues with its ordinary light. Cancelling the visit
+or reaching its give-up deadline still stops the solve.
+
+[design] In a developer build, `NVF_PLAY_DEBUG_RTGI_MUTE_TRANSLUCENT_REF` takes one hexadecimal
+placed reference. It zeroes the RGB of that source after sample allocation. The other sources
+keep the same samples and the sign still draws and animates, for a matched in-game comparison.
+
+[design] Material state lasts for one interior entry. Switching a terminal, flickering a sign,
+changing its texture or advancing an XEMI drive during the visit does not refresh the material
+tables. Lamp-triggered live rounds reuse them. Re-entry takes a fresh snapshot. Outdoors, every
+scene build captures the current driven values. A sweep, a sun/weather relight or moving the
+probe grid within the same scene reuses the snapshot. The driver normally rebuilds after moving
+more than 2,048 units from its scene centre once the relevant cells are ready. A sustained change
+in a translucent source's selected animation, activation, or a fourfold change in linear scale requests another
+exterior scene. The driver polls known shapes every half second and requires three seconds of
+persistence. Short animation cycles and UV changes keep the current samples.
+
+[hypothesis] Small emitters may appear weak when few probe rays hit them or when a bright region
+occupies less than a colour-mip texel. Outdoors the existing 50-unit shape-size filter can also
+exclude an entire fixture. More retained textures can bring a scene closer to its byte limit.
+
+[design] Authored placed lamps and emitting surfaces supply their own contributions. Calibrating
+their combined strength on a particular fixture and tracking animated texture changes remain open.
 
 ## The volume
 
@@ -328,6 +469,117 @@ Tests hold the seams to the solver on made scenes: a reach by the CPU's counts i
 `solve()`'s, `reach()`'s points packed again are `solve()`'s bytes, and the table names the lamps the
 solver's lookup names, at the grid's edges too.
 
+### Entry
+
+`nvf_rtgi_live::enter` builds the room's ray structures once. The CPU tests the segments of each
+flood wave and asks the GPU for hit and back counts. The flood admits up to 65,536 distinct
+candidates, including those it rejects. The lighting kernel then gathers every reached place in
+bounded dispatches. One 64-byte row per place comes back in a single read. `SolvedVolume::of_points`
+packs the four slabs under a 32 MiB limit. `enter_and_fit` fits that volume over the full sphere
+with the entry light, emission and offset. The caller receives the CPU atlas and the fit together.
+
+The worker checks cancellation and an absolute deadline between submits and while waiting for maps.
+A renderer can poll the device externally. The headless check uses short timed polls. The shared
+budget defaults to 512 MiB, estimates structure and scratch sizes, and keeps submitted resources
+charged through retirement. The atlas reservation travels with the result. `rtgi-live-check --entry`
+exercises both polling modes, compares the flood, packed support, box, unrounded moments and fit
+on the made rooms, and checks cancellation with a map pending. In the game it runs under the loading
+screen, behind a developer aid: [rtgi-entry](rtgi-entry.md).
+
+## The physical source
+
+[design, #3009] Under the Physical lighting row the light loop is another text (rtgi-volume.md "Under
+Physical lighting"): there is no display-value sum, the lamps fall off by a windowed inverse square and
+their colours are decoded, and the physical hook puts the volume's light on the albedo in place of the
+environment cube's diffuse light. A light state of `Source::Physical` (nvf-rtgi light.rs; nvforever
+rtgi_volume.rs `light_source`, set wherever `nvf_assets::authored::physical_pbr()` is) makes each lit
+surface's light the way that loop draws it, so that the hook's gain is 1 by construction. Derived from the
+loop's text; each constant is mirrored in nvf-rtgi light.rs and held against the loop's own text by
+nvforever lights.rs `the_rtgi_physical_source_mirrors_the_physical_loop`, and the kernel's copies against
+nvf-rtgi's by live.rs `the_kernel_parses_validates_and_becomes_spirv`.
+
+**What the loop draws of a lamp.** The capture reads a lamp's display value as `s = colour x intensity x e
+/ (4 pi^2)` (rtgi_collect/capture.rs:464, `e` the world camera's exposure, :427): lights.rs sets intensity
+`lumens(fade, unit) = 4 pi^2 fade unit` (lights.rs:517, :721) of a colour that holds the record's bytes /
+255 (lights.rs:551), with `unit = 1 / X0`, X0 Bevy's default exposure (sky.rs:440), so `s` is colour x fade.
+Bevy puts `colour x intensity / 4 pi` in the uniform (bevy_pbr 0.20.1 render/light.rs:601, :1804). The
+physical loop then gives a point lamp's diffuse light on a surface of diffuse colour a, before Bevy's
+exposure (bevy_pbr 0.20.1 render/pbr_lighting.wesl:791, `point_light`; the spot is the same times its
+cone, :839):
+
+```text
+f_d x N.L x nvf_light_colour(c) x 1.10 x att        (display_shader.rs:83)
+nvf_light_colour(c) = decode_hdr(c k) / k,  k = X / pi   (display_shader.rs:70-76; X = view.exposure)
+decode_hdr(x) = decode(x / m) m,  m = max(max channel of x, 1)   (display_shader.rs:64-68)
+decode(c) = c / 12.92 at or below 0.04045, else ((c + 0.055) / 1.055)^2.4   (display_shader.rs:261-264)
+att = (1 - u^2)_+^2 x 0.22 / (u + 0.09),  u = d^2 / range^2   (display_shader.rs:13, PHYSICAL_ATTENUATION)
+f_d = a / pi                                       (display_shader.rs:123, Fd_OrenNayar at roughness 0)
+```
+
+and Bevy multiplies the whole sum by X (bevy_pbr 0.20.1 render/pbr_functions.wesl:933). With `c k = s`
+(X the same camera exposure as e) that is, after the exposure,
+
+```text
+lamp light = a x decode_hdr(s) x 1.10 x att x cone x max(0, N.L)
+```
+
+**What the loop draws of the directional.** Under Physical lighting the interior's directional has a
+linear colour (sky.rs:2868) and illuminance `pi x unit x fade x 0.85` (sky.rs:2873,
+`PHYSICAL_INTERIOR_DIR_GAIN` sky.rs:325); Bevy's uniform is colour x illuminance (bevy_pbr 0.20.1
+render/light.rs:2557), taken as it is (pbr_lighting.wesl:925; the physical edits leave that line alone).
+The capture reads its display value as `colour x illuminance x e / pi` (capture.rs:483). After Bevy's
+exposure the loop draws `a / pi x N.L x colour x illuminance x X`, which is
+
+```text
+directional light = a x D x max(0, N.L)       (D the captured value: linear colour x fade x 0.85)
+```
+
+**The source, as built.** Per lit hit of a ray (nvf-rtgi gather.rs `leaving_physically`, light.rs
+`Lamp::physical_light`, `Lights::sun`; kernel.wgsl `lamp_physical`, `sun`, behind the `physical` word):
+
+```text
+reflected = a x ( sum over the lamps in sight: decode_hdr(s) x 1.10 x att x cone x max(0, N.L)
+        + sum over the directionals:  D x max(0, N.L) )
+```
+
+no ambient, no clip at 1 (a point a half float cannot hold is not written, as in the display mode). The
+lamps looked at, the shadow rays and what counts as in sight are the display mode's: a lamp's physical
+light is 0 exactly where its display light is (both at u >= 1). The directional is not traced, as it is
+not in the display mode: the solver's rays stop at both sides of a surface, so a ray towards it would find
+every closed room's ceiling, where Bevy's directional shadow map takes the room's meshes with their cull
+mode [hypothesis: single-sided walls seen from outside do not shadow]; it is therefore light on every
+surface that faces it. Outdoors, in the exterior window (nvf-rtgi-live `Config::window`), it is traced:
+a shadow ray towards each directional that faces a hit (from the lamps' start, half its lift left out
+as theirs, #7336), those in sight bounced in both source modes
+(rtgi-volume.md "The exterior window: the sun"; nvf-rtgi `window_gathered`). Unlit surfaces use the
+same unlit rule as in display mode. The explicit term is applied as specified in “Glowing surfaces”.
+`decode_hdr(s)` is computed once on the CPU (nvf-rtgi `physical_colour`) and packed in each lamp's row
+(tables.rs `LAMP_LINEAR`), so the kernel and the CPU have the same bits of it; the rest is in the same
+order of roundings on both (`keep`, the correctly rounded quotient).
+
+**Exposure.** The stored radiance is the main pass's display-linear light after Bevy's exposure X, and
+the hook divides by X to put it back before the multiply (rtgi_volume.wesl:226), as `nvf_light_colour`'s
+`/ k` with the BRDF's `1 / pi` does for the direct light: `a E / X x X = a E`. The capture's e and the
+hook's X are both the world camera's `Exposure`, which nothing changes in play: the eye adaptation is
+applied in the tonemapping pass (bevy_post_process 0.20.1 auto_exposure.wesl:191-193, into
+`color_grading.exposure`), not in `view.exposure`. Were the camera's exposure ever another, the loop's
+decode would see `s X / e` where the source decoded `s`; the linear part of that still cancels.
+
+**Left out** [design]: the loop's diffuse is energy-conserving Oren-Nayar times a dielectric coupling
+(display_shader.rs:106-144); at roughness 0 and without the coupling it is a / pi, which the source takes
+for every surface. The coupling `T_d` takes a few per cent off; roughness changes the view dependence.
+Ambient occlusion, the RT lamp shadows and the first-person flashlight scale are not in it either.
+
+**The fit.** A light of `Source::Physical` is not fitted (fit.rs `PHYSICAL_FITTED`: b 1, g 1, pay, least
+and pull 0): the room is refused only where no place is reached, no ray of the fit meets a lit surface, or
+nothing is bounced to any; the display sum's own refusals (a negligible ambient, a sum past 1,000,000) are
+not asked.
+
+**What it predicts** [design, by the formulas above; not measured]: for a white lamp of display value 1 a
+hit facing it sends, against the display mode's source under an ambient of 0.25 (no clip), 1.55 times as
+much at d = 0.1 range, 0.88 at 0.35 range and 0.48 at 0.7 range; of a lamp of 0.6, 1.20, 0.67 and 0.34. A
+gain of 8 looking right with the display source's light is not explained by the source alone.
+
 ## Units
 
 Bevy's world space in game units (y up, -z north), linear colour unless called a display value.
@@ -340,11 +592,13 @@ All are ours, none is a claim about the original game.
 |---|---|---|
 | alpha and colour mips (`levels_read`) | the largest level of at most 256 and of at most 64 texels a side, else the smallest there is | [design] one fixed level a lookup: a ray has no pixel to choose it by |
 | rays' lift | 0.01 units, or 4e-6 of the largest coordinate | [design] a ray does not meet the surface it leaves |
+| a shadow ray's start | half its lift left out along the segment, of a lamp's and of the window's sun ray alike | [design] a neighbouring surface whose plane passes through the start, or within half the lift of it along the ray, does not stop it by a rounding (#7336); one a float step off, met at a graze (below 1.86 degrees at 60,100) beyond half the lift, still can. Nor does a single sheet, or a thing on both sides no thicker than that, within half the lift of the start (0.005 units up to 2,500, 0.12 at 60,000). The surface left, a whole lift away, still stops it |
 | roundings | a box's far side 6e-7 of itself further, boxes kept 4e-6 of it past the nearest hit | [design] without the first, rays aimed at edges and corners slip out of a closed room; without the second a nearer hit can be passed over. A test fails without either |
 | tree | 16 bins, leaves of at most 8, halves by count below depth 48 | [design] the stack of a walk is bounded |
 | limit of a scene | 2,097,152 triangles of all instances together (`SceneLimits`) | [design] a budget for play: about 288 bytes each while they are prepared, 576 MiB for the triangles alone by their sizes, not measured (the input and its textures come on top), refused before any is made |
 | spacing | 64 units; 0.001 to 1,000,000 may be asked for | [design] a room's corners and door frames still have points of their own |
 | rays a point | 512, on a Fibonacci spiral | [design] fixed directions, the same for every point: no noise from place to place |
+| emission_gain | 0.25, 0 to 4 | [design] linear gain on explicit surface emission, in both source modes |
 | emission | 0.25, at most 1 | [design] counting an unlit surface's whole colour makes windows the brightest lamps of a room |
 | flood | 8 points around a seed, then 64; 6 neighbours | [design] a seed in a corner still finds a point; only open ways along the axes count |
 | inside geometry | more than 1/4 backs | [design] a point beside one open back still counts |
@@ -363,10 +617,13 @@ All are ours, none is a claim about the original game.
 | cap of g | 10; at most 1,000 may be asked for | [design] a room with little bounce keeps more of its ambient instead of a lamp's light made huge; g is found to 2^-24 of the cap, a small one to 2^-12 of itself |
 | least | 0.25 | [design] where no light is around, a quarter of the share still goes: dark corners get darker, not black |
 | colour pull | 0.7 | [design] a strongly coloured bounce does not turn the room's colour over |
+| knee | 1, 1/16 to 16 may be asked for | [design] a factor on `pay`, for developing the look (#7082; nvforever `NVF_PLAY_DEBUG_RTGI_FIT_KNEE`); at 1 the fit as it was, to the bit |
 | places and rays of a fit | 64 and 16; at most 4,096 places and 131,072 rays in all | [design] by equal area of the floor; "How near the fit comes" above |
 | negligible ambient | 0.5/255 | [design] half a display step: nothing to be taken |
 | largest ambient, and sum on a surface, of a fit | 1,000,000 in display values | [design] no light of a fit overflows `f32`; times a finite albedo it may, to an infinity that shows as 1, or as 0 below 0 |
 | the sRGB transfer | 0.0031308, 12.92, 1.055, 2.4, 0.055 | [documented: IEC 61966-2-1] |
+| the physical source's falloff and lamp factor | 0.22 / (u + 0.09) windowed by (1 - u^2)^2; 1.10 | [design] mirrored from the physical light loop (nvforever lights/display_shader.rs `PHYSICAL_ATTENUATION`, `PHYSICAL_SPECULAR_EDITS`), held to it by a test: "The physical source" |
+| the physical source's decode of a lamp colour | the sRGB decode (knee 0.04045) of the colour over its largest channel, at least 1, times that | [design] the loop's `nvf_srgb_to_linear_hdr`, mirrored and held to it by a test |
 | limits of a gathering | 40,000 points, reached or not; 65,536 seeds (`GatherLimits`) | [design] a budget for play; 1,024 seeds' candidates are held at a time |
 | looks at the caller's check (scene) | every 65,536 instances counted and triangles placed, tree nodes of 4,096 triangles and more | [design] cheap against the work between two of them |
 | fixed limits | 2^26 triangles, 64 threads, 4,096 rays of a point, 4,096 lamps and as many directionals, 2^24 entries of the lamps' table | [design] no count can overflow |

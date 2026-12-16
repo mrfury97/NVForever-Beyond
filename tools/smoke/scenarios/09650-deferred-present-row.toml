@@ -1,0 +1,17 @@
+[[scenario]]
+name = "deferred-present-row"
+source = "#5635: the Deferred present row (Display > Frame Generation and Latency), flipped in the page as a player does while the game runs, starts the presenter; the row is off by default, so this is how a player turns it on"
+note = "The menu aid's direct flip skips a row the page has not drawn as usable; select + pick are the player's own keys (Enter on the row). The presenter's stop when the run ends is expected: `deferred present: off (the row or latency reduction)`. The rule that keeps the row usable while frame generation and latency reduction are off lives in `crates/nvf-settings-layout` (NEEDS_CHOICE with \"Off\"), so this scenario catches it if it is inverted again"
+areas = ["settings", "graphics"]
+paths = ["engine/nvforever/src/deferred_present.rs", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:26", NVF_PLAY_TEST_SETTINGS = "11:tab:Display,13:select:deferred-present", NVF_PLAY_TEST_PAUSE_MENU = "15:pick" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 22
+expect = [
+  { text = "settings: deferred-present on", label = "the row flips in the page" },
+  { text = "deferred present: on (the window's image is taken off the render thread)", label = "the presenter starts from the row" },
+]
+forbid = [
+  { text = "deferred present: the presenter thread could not start", label = "the presenter thread starts" },
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

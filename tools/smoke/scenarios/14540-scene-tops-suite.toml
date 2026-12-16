@@ -1,0 +1,33 @@
+[[scenario]]
+name = "scene-tops-suite"
+source = "Ring-a-Ding-Ding's suite invitation in play, which the headless walkthrough crates/fnv-game/walkthrough/tops.actions.json stands in (trigger_enter for the lift, the fight as kill); docs/handoff/mq-walkthrough-2026-10-27.md"
+note = "stand-ins: VMQTops is started at 10, the first casino conversation is given as done (VDialogueBenny firsttalk 1) and Benny's Speech invitation line 0x0011984B is said by the aid (its end script: stage 20, the suite key, bennygotopresidential 1, EvaluatePackage). Then by the game's own means: Benny takes BennyGoToPresidentialPACKAGE through the locked lift door 0x0010E1CD (he carries the key) to the stool 0x001110C4 in 2ETopsPresidentialSuite, where VTopsBennyPresidentialTalk (Dialogue, GetInCell the suite, wait location the stool) takes over and he sits on the stool; the player activates the same lift door at 60 s with the key from the line, arrives inside VTopsAmbushTriggerREF (SCPT 0x0006919D completes objective 20), where Benny stays on his stool; at 95 s the player is put by the bar (walk to the next stool but one, 0x001110C2, a stand-in for walking up to him) and Benny greets the player from his seat with the suite's private forced greeting 0x00147870, without getting up (the original: the owner's frame, issue #1474). The conversation is left unanswered (unattended run); Speech 60 is not needed as the aid says the line"
+areas = ["quests", "scripts", "dialogue", "dialogue-packages", "ai", "nav"]
+paths = ["crates/fnv-ai/src/goal.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-nav/src/doors.rs", "crates/fnv-game/src/dialogue.rs", "engine/nvforever/src/residents.rs", "engine/nvf-play/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "4:start:VMQTops,5:stage:VMQTops:10,7:var:VDialogueBenny:firsttalk:1,8:info:0x0011984B:BennyREF,60:activate:0x0010E1CD,95:walk:0x001110C2" }
+args = ["--cell", "TOPSCasino", "--play", "--npc-packages", "BennyREF", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 130
+order = [[
+  { text = "script: VMQTops stage 20 set", label = "the invitation line sets VMQTops 20" },
+  { text = "BennyREF: package BennyGoToPresidentialPACKAGE", label = "Benny takes his package to the presidential suite" },
+  { re = 'BennyREF: walks to \(2592, 1970, 8057\) in 2ETopsPresidentialSuite: \d+ units, 1 doors', label = "his way goes through the lift door" },
+  { text = "BennyREF: used door 0x0010E1CD", label = "he rides up (the locked lift door, his key)" },
+  { text = "BennyREF: package VTopsBennyPresidentialTalk", label = "in the suite his Dialogue package takes over" },
+  { text = "test aid: script Activate(\"0x0010E1CD\")", label = "the player follows through the same door" },
+  { text = "script: player entered trigger VTopsAmbushTriggerREF", label = "the player steps out of the lift into the trigger" },
+  { text = "script: VMQTops objective 20 completed true", label = "whose script completes objective 20 (go to the suite)" },
+  { text = "test aid: walk to 0x001110C2", label = "the player goes up to the bar" },
+  { re = 'BennyREF: starts a conversation with 0x00000014 from \d+ units \(VTopsBennyPresidentialTalk\), line 0x00147870', label = "Benny greets the player with the suite's greeting once the player is near" },
+  { text = "dialogue: conversation with BennyREF started (topic GREETING)", label = "the conversation in the suite starts" },
+], [
+  { text = "BennyREF: package VTopsBennyPresidentialTalk", label = "his Dialogue package" },
+  { text = "BennyREF: is to use furniture 0x001110C4", label = "gives him his stool, the package's wait location" },
+  { text = "furniture: 00101CA0 is on 001110C4", label = "he sits on it" },
+  { text = "test aid: walk to 0x001110C2", label = "before the player comes up to the bar" },
+]]
+forbid = [
+  { re = 'BennyREF: cannot reach', label = "Benny finds no way to the suite" },
+  { re = 'BennyREF: (walks|runs) up to 0x00000014 to talk', label = "Benny gets up and walks over to the player (the original greets from the stool)" },
+  { text = "furniture: 00101CA0 gets off 001110C4", label = "Benny gets off his stool" },
+  { re = 'dialogue: BennyREF says \[GREETING\] 0x001194AD', label = "the first-meeting greeting in the suite (the setup lost firsttalk)" },
+]

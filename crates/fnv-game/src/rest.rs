@@ -122,8 +122,8 @@ pub fn show_sleep_wait_menu(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value,
     none()
 }
 
-/// Whether `actor` counts as a hostile actor for the menu's "enemies are nearby"
-/// refusal. The original's rule is inside its program and not described by any source
+/// Whether `actor` counts as a hostile actor for the menu's enemies-near
+/// refusal (`sNoWaitHostilActorsNear`). The original's rule is inside its program and not described by any source
 /// read (wait-menu.md §9), and NVForever's actors do not fight on their own yet, so this
 /// is what the records say an actor would do on seeing the player [engineering choice]:
 /// a living, enabled actor that is not the player's teammate, unconscious or restrained,

@@ -1,0 +1,28 @@
+[[scenario]]
+name = "mq-forgot-to-remember"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/forgot-to-remember.actions.json: I Forgot to Remember to Forget (VMS39): Boone's Bitter Springs, the ridge, the Legion raid repelled (CompleteQuest; stage 70 is set by no script)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/forgot-to-remember.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/forgot-to-remember.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS39 started.running", equals = true, label = "forgot-to-remember, milestone: VMS39 started: running = true" },
+  { json = "observations.?label=milestone: VMS39 objective 10.objective.10.displayed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 20.objective.10.completed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 20: objective.10.completed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 20.objective.20.displayed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 30.objective.20.completed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 30: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 30.objective.30.completed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 30: objective.30.completed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 40.objective.40.displayed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 40: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 40.var.bTriggerCLAttack", equals = 1.0, label = "forgot-to-remember, milestone: VMS39 objective 40: var.bTriggerCLAttack = 1.0" },
+  { json = "observations.?label=milestone: VMS39 objective 50.objective.40.completed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 50: objective.40.completed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 50.objective.50.displayed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 50: objective.50.displayed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 60.objective.50.completed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 60: objective.50.completed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 60.objective.60.displayed", equals = true, label = "forgot-to-remember, milestone: VMS39 objective 60: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VMS39 objective 60.failed", equals = false, label = "forgot-to-remember, milestone: VMS39 objective 60: failed = false" },
+  { json = "observations.?label=final: VMS39 completed.completed", equals = true, label = "forgot-to-remember, final: VMS39 completed: completed = true" },
+  { json = "observations.?label=final: VMS39 completed.failed", equals = false, label = "forgot-to-remember, final: VMS39 completed: failed = false" },
+  { json = "observations.?label=final: VMS39 completed.objective.60.completed", equals = true, label = "forgot-to-remember, final: VMS39 completed: objective.60.completed = true" },
+  { json = "steps.*.error", count = 0, label = "forgot-to-remember: no step fails" },
+  { json = "given_errors.*", count = 0, label = "forgot-to-remember: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

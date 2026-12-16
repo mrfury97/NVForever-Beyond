@@ -5,7 +5,8 @@
 //! (`nvf_play::blocking`), but the navmesh walker ([`fnv_nav::Walker`]) meets nobody: it
 //! walks the last stretch to every place, everything away from the player, and an actor
 //! the controller gave up on. So after each update ([`Ai::keep_apart`]) two living actors
-//! standing or walking closer than [`RADIUS`] each are moved apart, at no more than
+//! standing or walking closer than their widths ([`Body::radius`]: [`RADIUS`], or a
+//! wide creature's own, [`width`]) are moved apart, at no more than
 //! [`SPEED`], along the navmesh: each goes half the way, or all of it when the other may
 //! not be moved (walked by physics, rooted). Actors on furniture are left out: seats
 //! stand close together. An actor near the end of its path that touches another counts
@@ -14,12 +15,19 @@
 //!
 //! How the original keeps actors apart is not captured [hypothesis: a character
 //! controller per actor, physics.md §6.8]; nothing here depends on it.
+//!
+//! A creature as wide as a radscorpion is kept apart at its own width, the one its
+//! block has where the character controller walks it (`nvf_play::blocking::walking_radius`,
+//! the scaled skeleton BBX half-width) [design, #2535: with [`RADIUS`] for everyone, a
+//! radscorpion pair that had stopped, or was walked on the navmesh, closed to 7–39 units
+//! between their feet, physics.md §6.8]. The owner passes those widths to
+//! [`Ai::keep_apart`]; an actor without one keeps [`RADIUS`].
 
 use crate::carry::{Activity, Ai};
 use fnv_game::game::Game;
 use fnv_nav::{NavGraph, Space};
 use fnv_sim::FormId;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// An actor's radius for keeping apart, game units [design: about the player's 22 less a
 /// little, so people standing in a queue or talking may come close].
@@ -38,6 +46,14 @@ pub struct Body {
     pub feet: [f32; 3],
     /// May be moved here (else only others are moved away from it).
     pub movable: bool,
+    /// How wide it is kept, game units ([`width`]).
+    pub radius: f32,
+}
+
+/// The radius an actor is kept apart at: [`RADIUS`], or `wide` (a creature's own width,
+/// see the module) when that is larger [design, #2535].
+pub fn width(wide: Option<f32>) -> f32 {
+    wide.filter(|r| r.is_finite()).map_or(RADIUS, |r| r.max(RADIUS))
 }
 
 /// The horizontal move of each body (same order) that takes overlapping bodies apart in
@@ -46,26 +62,26 @@ pub fn separate(bodies: &[Body], dt: f32) -> (Vec<[f32; 2]>, Vec<bool>) {
     let mut moves = vec![[0.0f32; 2]; bodies.len()];
     let mut touched = vec![false; bodies.len()];
     let most = SPEED * dt;
-    const DIAMETER: f32 = 2.0 * RADIUS;
-    const DIAMETER_SQ: f32 = DIAMETER * DIAMETER;
     for i in 0..bodies.len() {
         let a = &bodies[i];
         for j in i + 1..bodies.len() {
             let b = &bodies[j];
+            // The two widths together: twice [`RADIUS`] for two people.
+            let diameter = a.radius + b.radius;
             // Different floors of one space are not in each other's way.
             if a.space != b.space || (a.feet[2] - b.feet[2]).abs() > 100.0 {
                 continue;
             }
             let d = [a.feet[0] - b.feet[0], a.feet[1] - b.feet[1]];
-            if d[0].abs() >= DIAMETER || d[1].abs() >= DIAMETER {
+            if d[0].abs() >= diameter || d[1].abs() >= diameter {
                 continue;
             }
             let dist_sq = d[0] * d[0] + d[1] * d[1];
-            if dist_sq >= DIAMETER_SQ {
+            if dist_sq >= diameter * diameter {
                 continue;
             }
             let dist = dist_sq.sqrt();
-            let overlap = DIAMETER - dist;
+            let overlap = diameter - dist;
             touched[i] = true;
             touched[j] = true;
             let (share_a, share_b) = match (a.movable, b.movable) {
@@ -133,8 +149,13 @@ impl Ai {
     /// Move apart the actors that stand or walk inside each other (see the module).
     /// `fixed`: actors whose position another system decides this frame (the character
     /// controller's, those on or getting off furniture); they are kept clear of but not
-    /// moved. Returns how many actors were moved.
-    pub fn keep_apart(&mut self, game: &Game, nav: &NavGraph, dt: f32, fixed: &HashSet<u32>) -> usize {
+    /// moved. Actors with ACBS Not Pushable are kept clear of but not moved either
+    /// [documented: GECK wiki, Animation Tab]. A moved actor's new place is the game's too
+    /// (`Game::set_actor_place`): one standing still is not walked, so nothing else would
+    /// tell GetPos, trigger volumes or a save where it was pushed to (#7377). Returns how
+    /// many actors were moved. `widths`: the actors wider than [`RADIUS`] and how wide
+    /// ([`width`]); the others keep [`RADIUS`].
+    pub fn keep_apart(&mut self, game: &mut Game, nav: &NavGraph, dt: f32, fixed: &HashSet<u32>, widths: &HashMap<u32, f32>) -> usize {
         if !self.cfg.keep_apart || dt <= 0.0 {
             return 0;
         }
@@ -142,7 +163,7 @@ impl Ai {
             .agents
             .iter()
             .filter(|(id, a)| a.using.is_none() && game.present(**id) && !game.extra.get(*id).is_some_and(|e| e.dead))
-            .map(|(id, a)| Body { id: id.0, space: a.walker.space, feet: a.walker.feet, movable: !a.rooted && !fixed.contains(&id.0) && !game.in_player_conversation(*id) })
+            .map(|(id, a)| Body { id: id.0, space: a.walker.space, feet: a.walker.feet, movable: !a.rooted && !fixed.contains(&id.0) && !game.in_player_conversation(*id) && !game.not_pushable(*id), radius: width(widths.get(&id.0).copied()) })
             .collect();
         probe::separated(bodies.len());
         let (moves, touched) = separate(&bodies, dt);
@@ -150,12 +171,14 @@ impl Ai {
         for ((b, m), t) in bodies.iter().zip(moves).zip(touched) {
             let a = self.agents.get_mut(&FormId(b.id)).expect("listed");
             if t && a.activity == Activity::Travelling {
-                // Near the end of its path and touching someone: arrived, beside them.
+                // Near the end of its path and touching someone: arrived, beside them. A
+                // wide creature touches further out: the reach grows by its own extra
+                // width on both sides, as two of a kind touch [design, #2535].
                 if let Some(f) = a.walker.follower.as_mut() {
                     let last = f.path.legs.len().checked_sub(1);
                     if let Some(leg) = last.filter(|&l| f.leg == l && f.path.legs[l].door.is_none()).map(|l| &f.path.legs[l]) {
                         let end = leg.points.last().copied().unwrap_or(b.feet);
-                        if (end[0] - b.feet[0]).hypot(end[1] - b.feet[1]) < ARRIVE_BESIDE {
+                        if (end[0] - b.feet[0]).hypot(end[1] - b.feet[1]) < ARRIVE_BESIDE + 2.0 * (b.radius - RADIUS) {
                             f.next = leg.points.len();
                         }
                     }
@@ -169,6 +192,9 @@ impl Ai {
             if let Some(tri) = nav.locate(b.space, to, 64.0) {
                 a.walker.feet = [to[0], to[1], nav.height_on(tri, to[0], to[1])];
                 a.walker.tri = tri;
+                let place = fnv_nav::Place { space: b.space, pos: a.walker.feet };
+                let cell = crate::goal::cell_of_place(game.world.placed, &place);
+                let _ = game.set_actor_place(FormId(b.id), cell, a.walker.feet, a.walker.heading);
                 moved += 1;
             }
         }
@@ -184,7 +210,7 @@ mod tests {
     const HERE: Space = Space::Interior(1);
 
     fn body(id: u32, x: f32, y: f32, movable: bool) -> Body {
-        Body { id, space: HERE, feet: [x, y, 0.0], movable }
+        Body { id, space: HERE, feet: [x, y, 0.0], movable, radius: RADIUS }
     }
 
     /// Run the rule for `steps` steps; the bodies' positions after.
@@ -241,6 +267,50 @@ mod tests {
         let (moves, touched) = separate(&[body(1, 0.0, 0.0, true), up, other], DT);
         assert_eq!(moves, vec![[0.0, 0.0]; 3]);
         assert_eq!(touched, vec![false; 3]);
+    }
+
+    /// The Radscorpion (BBX half-width 70.56 × scale 0.6) and the Giant Radscorpion (× 1.0),
+    /// as `nvf_play::hitvol` gives their widths (physics.md §6.8).
+    const RADSCORPION: f32 = 42.336;
+    const GIANT: f32 = 70.56;
+
+    fn wide(id: u32, x: f32, radius: f32) -> Body {
+        Body { radius, ..body(id, x, 0.0, true) }
+    }
+
+    #[test]
+    fn a_creature_is_as_wide_as_its_own_width_or_the_ordinary_radius() {
+        assert_eq!(width(None), RADIUS);
+        assert_eq!(width(Some(GIANT)), GIANT);
+        // A narrower width or a broken one keeps the ordinary radius.
+        assert_eq!(width(Some(5.0)), RADIUS);
+        assert_eq!(width(Some(f32::NAN)), RADIUS);
+    }
+
+    #[test]
+    fn two_radscorpions_on_one_spot_end_up_their_widths_apart() {
+        // #2535: with the ordinary radius they stopped 36 units apart, inside each other.
+        let b = run(vec![wide(0x10, 0.0, RADSCORPION), wide(0x11, 7.0, GIANT)], 240);
+        assert!((gap(&b[0], &b[1]) - (RADSCORPION + GIANT)).abs() < 0.5, "{}", gap(&b[0], &b[1]));
+    }
+
+    #[test]
+    fn a_wide_creature_overlaps_a_person_by_its_width_alone() {
+        // 60 units apart: clear of two people (36), inside a giant radscorpion and a
+        // person (70.56 + 18).
+        let (moves, touched) = separate(&[body(1, 0.0, 0.0, true), body(2, 60.0, 0.0, true)], DT);
+        assert_eq!((moves, touched), (vec![[0.0, 0.0]; 2], vec![false; 2]));
+        let b = run(vec![wide(1, 0.0, GIANT), body(2, 60.0, 0.0, true)], 120);
+        assert!((gap(&b[0], &b[1]) - (GIANT + RADIUS)).abs() < 0.5, "{}", gap(&b[0], &b[1]));
+    }
+
+    #[test]
+    fn a_fixed_creature_moves_a_wide_one_clear_of_its_width() {
+        // One the character controller walks stays; the standing one is moved all the way.
+        let fixed = Body { movable: false, ..wide(1, 0.0, GIANT) };
+        let b = run(vec![fixed, wide(2, 30.0, RADSCORPION)], 240);
+        assert_eq!(b[0].feet, [0.0, 0.0, 0.0]);
+        assert!((b[1].feet[0] - (GIANT + RADSCORPION)).abs() < 0.5, "{:?}", b[1].feet);
     }
 
     #[test]

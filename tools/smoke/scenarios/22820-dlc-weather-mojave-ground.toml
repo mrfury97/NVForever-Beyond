@@ -1,0 +1,19 @@
+[[scenario]]
+name = "dlc-weather-mojave-ground"
+source = "issue #6054 (player report: a mod climate brought Dead Money's NVDLC01EastTownWeather to the Mojave, red sky and black ground at 09:15 by Ringo's gas station; docs/spec-notes/world.md §6 \"Dead Money's East Town weather in the Mojave\"): the weather forced at the report's place and hour with the masters' records. Its adapter NVDLC01EastTownIS (every time of day) gives the red grade; the ground under the dim purple light stays drawn, not black. The log names where the light and grade come from, with the plugins carrying each record, so a report shows which plugin changed them"
+note = "Two level views (north, then south under the gas station's canopy) with the sky's and the ground's mean colours (NVF_PLAY_TEST_SHOT_LEVELS). Ours on 2026-12-11 (owner's Data, masters only): sky about (100, 50, 52), ground (15, 1, 4) north and (12, 1, 3) south; how bright the original draws that ground is observer check 6054-dead-money-weather-in-the-mojave, so the ground's bound is only 'not black'"
+areas = ["sky"]
+paths = ["crates/fnv-world/src/imagespace.rs", "crates/fnv-world/src/sky.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/imagespace.rs", "engine/nvforever/src/eye_adapt.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_LOOK = "6:0:-8,12:180:-8", NVF_PLAY_TEST_SHOT_LEVELS = "1", NVF_PLAY_TEST_SHOTS = "10:dm_weather_mojave_north.png,16:dm_weather_mojave_south.png" }
+args = ["--play", "--world", "WastelandNV", "--pos=-74588,4647,8770", "--hour", "9.25", "--weather", "NVDLC01EastTownWeather", "--no-voice", "--no-messages", "--no-actors"]
+run_seconds = 20
+expect = [
+  { re = 'sky: sources: climate NVDefaultClimate [0-9A-F]{8} from FalloutNV\.esm  weather NVDLC01EastTownWeather [0-9A-F]{2}0124C5 from DeadMoney\.esm  adapters \(every time: NVDLC01EastTownIS [0-9A-F]{2}0126C6 from DeadMoney\.esm\)  image space NVDefaultExterior 0008809D from FalloutNV\.esm', label = "the log names the weather, its one adapter and the image space with the plugins that carry them" },
+  { re = 'sky: 09:1\d  climate NVDefaultClimate  weather NVDLC01EastTownWeather  fog 350\.\.15000 power 0\.34 .*grade: saturation 0\.71 contrast 1\.33 around 0\.34 brightness 0\.85 tint \(0\.96, 0\.44, 0\.29\) x0\.57', label = "the record's fog and the adapter's red grade (saturation x0.65, brightness x0.85, its tint at 0.57)" },
+  { re = 'test aid: dm_weather_mojave_\w+\.png: levels top \((?P<n>[\d.]+),', range = [50, 255], all = true, label = "a red sky in both views" },
+  { re = 'test aid: dm_weather_mojave_\w+\.png: levels top \((?P<n>[\d.]+),', above = 'test aid: dm_weather_mojave_\w+\.png: levels top \([\d.]+, (?P<n>[\d.]+),', label = "the sky's red above its green" },
+  { re = 'test aid: dm_weather_mojave_\w+\.png: levels .*ground \((?P<n>[\d.]+),', range = [6, 255], all = true, label = "the ground is drawn, not black (the report's picture); how bright waits on the observer check" },
+]
+forbid = [
+  { text = "panicked", label = "a panic" },
+]

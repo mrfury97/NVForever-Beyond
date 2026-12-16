@@ -190,6 +190,12 @@ Off, everything above and the guest's limits are as they were.
   (`world_logic_off`, `script_trigger.rs`), and its `SetStage` of its own save is never sent to
   the host; stages reach it only as the host's offers (`Progress::Stage`, `coop_joint`).
 - A conversation is one NPC to one player (`coop_talk`, `Game::in_another_players_talk`).
+- No script of its own starts a conversation with it: a StartConversation (force greet) on a
+  guest is refused, because the host's game runs the same script with the host's player and
+  holds that talk. For `fnv_game::coop::HOST_TALK_HOLD` (60) game seconds after such a refusal, E on that actor
+  says "Wait for the host" instead of an empty prompt that does nothing (`Game::host_holds_talk`,
+  #7518: Old World Blues' Think Tank opening left a guest with Doctor Klein named and nothing
+  more) [design].
 
 **With it on**, for every guest:
 
@@ -202,6 +208,14 @@ Off, everything above and the guest's limits are as they were.
    lines (voice, subtitles, its own camera) and shows the host's choices; it runs no result script
    of them. A line the guest's own game always ran (trade, Caravan, chips) still runs there and
    brings the same choices back.
+   A script's force greet of the guest's player (StartConversation, the way a story opens a
+   talk: Old World Blues' Think Tank, #7518) is asked of the host the same way, with the topic
+   the script named (`Request::Open`'s `topic`, wire message `T_GREET`, declared as the
+   required wire feature 7518 in `engine/nvf-coop/features/party-force-greet.wire`, so builds
+   that differ on it do not join); the host runs that topic, not the greeting
+   (`Game::party_open_topic`). The host's refusal of it (busy: the host
+   or another player already talks to that NPC) is logged and not put on the guest's screen,
+   since the player asked for nothing; the script asks again as it would alone [design].
 2. **Items are the guest's.** For one request the host's game seats the guest's items in the
    player's place: a condition on the player's items is asked of what that guest carries, a script's
    RemoveItem and AddItem change the guest's items, and the change goes back to the guest in the
@@ -213,6 +227,18 @@ Off, everything above and the guest's limits are as they were.
    when the two walk 600 apart), nobody else (the host, another guest) is in a conversation with it
    (the `coop_talk` rule), the choice is one the guest was offered and can still be said with the
    guest's items now. A refusal says why on the guest's screen (busy, too far, nothing to say).
+   The host's Pip-Boy holds no guest: while one of its pages is open (inventory, stats, data,
+   repair, weapon mods) the host's game sets it aside for the length of the guest's request and
+   puts it back, sending no menu event, so the guest's lines are said through
+   (`Game::party_held`, `party_swap`). Any other host menu (a container, barter, wait, message
+   box) or a loading screen holds the request: the host answers `HostBusy` (refusal code 8,
+   declared as the required wire feature 8167 in `engine/nvf-coop/features/party-host-busy.wire`),
+   which the guest shows as "The host is busy. Try again in a moment." and may ask again; a pick
+   held this way keeps the guest's talk and its choices. "Someone else is talking to them." is
+   only for an NPC that is in another player's conversation. Before #8167 every host menu was
+   refused as that, so a host reading its Pip-Boy after a talk left the guest refused by an NPC
+   nobody was talking to [observed: player reports R-LXEATMBF and R-ZTLSEJES, the refusals came
+   exactly while the host's Pip-Boy was open; the host's own talk had ended and was not held].
 4. **Quest sync is not required.** The host's world advances whoever moves a quest; what a guest's
    own save keeps of it follows that guest's Quest sync choice, as today (a guest with it off talks
    to anyone and moves the host's quests, and its own save takes none of the stages).
@@ -243,3 +269,5 @@ Unit tests: `crates/fnv-game/tests/coop_party.rs`, `engine/nvf-play/src/coop_par
 Needs a two-player run to prove: see the pull request.
 
 Skill, S.P.E.C.I.A.L., karma, perk and fame and infamy conditions in a guest's talk read the guest, not the host: the guest tells its values (`Msg::Stats`) before each request and the host seats them for the player while it runs the guest's line (`Game::party_set_traits`, `party.stats`). The host keeps the values within the game's ranges and the perks the data knows; it cannot see the guest's save, so the guest's word stands within them. Fame and infamy (per reputation, within 0 to 100000) are told with them.
+
+The guest's perks stand for the player's only as conditions read them: while a guest's line runs (`party_swap`, and a companion leader's turn, `coop_with_leader`) the player's perk abilities and perk weights are not brought up to date (`Game::guest_acting`), so the host's own trait abilities stay on and no guest trait's ability is cast on the host's player (#8166). [documented: #6142] Old World Blues' Skilled's ability runs `player.ModActorValue` +5 on every skill in its ScriptEffectStart and never takes it back, so before this each guest open or pick that swapped left the host another +5 on every skill [observed: report R-ZTLSEJES, `perks: 0x00000014: NVDLC03TraitSkilled's ability NVDLC03TraitSkilledAE on` around a guest's `party mode: … asks to talk`]. Tests: `coop_party_perk_tests.rs`.

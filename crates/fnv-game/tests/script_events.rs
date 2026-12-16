@@ -240,8 +240,11 @@ fn plugin_bytes() -> Vec<u8> {
     hurting.extend([sub(b"EFID", HURT_FX.to_le_bytes().to_vec()), sub(b"EFIT", [u32s(&[1, 0, 0, 1]), (-1i32).to_le_bytes().to_vec()].concat())]);
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]);
     let children = group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &[placed(b"REFR", DOOR_REF, DOOR), placed(b"REFR", TRAP_REF, TRAP), placed(b"REFR", BOX_REF, BOX), placed(b"ACHR", NPC_REF, NPC), placed(b"ACHR", DAMAGED_REF, HURT_NPC), placed(b"ACHR", HIT_REF, HURT_NPC), placed(b"ACHR", KILL_ON_HIT_REF, KILL_ON_HIT_NPC), placed(b"ACHR", FAR_REF, FAR_NPC), placed(b"ACHR", NEAR_REF, NEAR_NPC)].concat()));
+    // fDyingTimer at 0, the old timing; the dying tests set it as FalloutNV.esm does (2).
+    let dying = record(b"GMST", 0, 0x880, &[sub(b"EDID", z("fDyingTimer")), sub(b"DATA", 0f32.to_le_bytes().to_vec())]);
     [
         tes4(),
+        top(b"GMST", &dying),
         top(b"MGEF", &[mgef(BURN_FX, "Burn"), mgef(OTHER_FX, "Other"), script_mgef(HURT_FX, "HurtFx", HURT_FX_SCRIPT)].concat()),
         top(b"ENCH", &[record(b"ENCH", 0, BURNING, &ench), record(b"ENCH", 0, HURTING, &hurting)].concat()),
         top(b"SCPT", &scripts),
@@ -386,6 +389,75 @@ fn on_death_of_a_damage_actor_value_waits_for_the_damaging_script_to_finish() {
     assert!(g.is_dead(FormId(DAMAGED_REF)));
     assert_eq!(count(&g, DAMAGED_REF, 1), 1.0);
     assert_eq!(count(&g, DAMAGED_REF, 2), 1.0, "OnDeath ran before the rest of the damaging block");
+}
+
+/// The test game with fDyingTimer at FalloutNV.esm's 2 s and half-second frames.
+fn dying_game(f: &Fixture) -> Game<'_> {
+    let mut g = game(f);
+    g.world.change_setting("fDyingTimer", fnv_sim::settings::Setting::Float(2.0)).unwrap();
+    g.cfg.frame_seconds = 0.5;
+    g
+}
+
+#[test]
+fn on_death_comes_when_the_dying_timer_runs_out() {
+    // In the original the OnDeath event came fDyingTimer (2 s) after a KillActor, while
+    // GetDead already read 1 (npc-behaviour-compare.md §16.3, #7372).
+    let f = fixture();
+    let mut g = dying_game(&f);
+    let npc = FormId(NPC_REF);
+    assert!(g.ref_event(npc, event::ON_ACTIVATE, None, None));
+    assert!(g.is_dead(npc) && g.is_dying(npc));
+    assert_eq!(count(&g, NPC_REF, 5), 0.0, "OnDeath ran at the death");
+    for _ in 0..3 {
+        g.tick();
+    }
+    assert!(g.is_dying(npc));
+    assert_eq!(count(&g, NPC_REF, 5), 0.0, "OnDeath ran after 1.5 s");
+    g.tick();
+    assert!(g.is_dead(npc) && !g.is_dying(npc));
+    assert_eq!(count(&g, NPC_REF, 5), 1.0, "OnDeath did not run after 2 s");
+    for _ in 0..4 {
+        g.tick();
+    }
+    assert_eq!(count(&g, NPC_REF, 5), 1.0);
+}
+
+#[test]
+fn an_actor_brought_back_while_dying_gets_no_on_death() {
+    let f = fixture();
+    let mut g = dying_game(&f);
+    let npc = FormId(NPC_REF);
+    assert!(g.ref_event(npc, event::ON_ACTIVATE, None, None));
+    g.tick();
+    g.resurrect(npc, false);
+    assert!(!g.is_dying(npc));
+    for _ in 0..6 {
+        g.tick();
+    }
+    assert_eq!(count(&g, NPC_REF, 5), 0.0);
+}
+
+#[test]
+fn a_save_made_while_an_actor_is_dying_keeps_its_on_death_to_come() {
+    let f = fixture();
+    let mut g = dying_game(&f);
+    let npc = FormId(NPC_REF);
+    assert!(g.ref_event(npc, event::ON_ACTIVATE, None, None));
+    g.tick();
+    let text = serde_json::to_string(&g.snapshot()).unwrap();
+    let back: fnv_game::game::GameSnapshot = serde_json::from_str(&text).unwrap();
+    let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
+    let mut h = Game::restore(&f.data, world, g.cfg, &back).unwrap();
+    h.set_loaded([FormId(CELL)].into_iter().collect());
+    assert!(h.is_dying(npc));
+    for _ in 0..2 {
+        h.tick();
+    }
+    assert_eq!(count(&h, NPC_REF, 5), 0.0, "OnDeath ran after 1.5 s");
+    h.tick();
+    assert!(!h.is_dying(npc));
+    assert_eq!(count(&h, NPC_REF, 5), 1.0, "the save lost the OnDeath to come");
 }
 
 #[test]

@@ -118,4 +118,11 @@ struct VertexOutput {
 
 struct FragmentOutput {
     @location(0) color: vec4<f32>,
+    // NVForever surface buffer (engine/vendor/README.md, #6151): one member a target of
+    // bevy_core_pipeline's `NVF_SURFACE_BUFFER_TARGETS`, in its order, under the def bevy_pbr's
+    // mesh pipeline pushes with `MeshPipelineKey::NVF_SURFACE_BUFFER`. Unset, it is zero.
+    @if(NVF_SURFACE_BUFFER)
+    @location(1) nvf_surface_0: vec4<f32>,
+    @if(NVF_SURFACE_BUFFER)
+    @location(2) nvf_surface_1: vec4<f32>,
 }

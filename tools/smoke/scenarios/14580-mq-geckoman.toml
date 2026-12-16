@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-geckoman"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/geckoman.actions.json: Geckoman encounter (VES02DialogueGeckoman): his plea (50), the player agrees (60), the ridge trap (70)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/geckoman.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/geckoman.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VES02DialogueGeckoman 60.running", equals = true, label = "geckoman, milestone: VES02DialogueGeckoman 60: running = true" },
+  { json = "observations.?label=milestone: VES02DialogueGeckoman 60.stage", equals = 60, label = "geckoman, milestone: VES02DialogueGeckoman 60: stage = 60" },
+  { json = "observations.?label=milestone: VES02DialogueGeckoman 60.done.50", equals = true, label = "geckoman, milestone: VES02DialogueGeckoman 60: done.50 = true" },
+  { json = "observations.?label=milestone: VES02DialogueGeckoman 60.done.60", equals = true, label = "geckoman, milestone: VES02DialogueGeckoman 60: done.60 = true" },
+  { json = "observations.?label=final: VES02DialogueGeckoman 70.stage", equals = 70, label = "geckoman, final: VES02DialogueGeckoman 70: stage = 70" },
+  { json = "observations.?label=final: VES02DialogueGeckoman 70.done.70", equals = true, label = "geckoman, final: VES02DialogueGeckoman 70: done.70 = true" },
+  { json = "steps.*.error", count = 0, label = "geckoman: no step fails" },
+  { json = "given_errors.*", count = 0, label = "geckoman: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

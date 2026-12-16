@@ -1,0 +1,14 @@
+[[scenario]]
+name = "save-weather-load"
+source = "#1609: a held weather is what the sky shows and holds after a load"
+note = "Goodsprings' list holds not this weather, so the start's roll is made, which is right: under the hold it only decides what shows after a release (docs/spec-notes/world.md section 6). So no count of roll lines here: the check is that the sky never changes to the rolled weather"
+areas = ["save", "sky", "weather"]
+paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/main.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "save-weather-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "14:GetIsCurrentWeather NVHooverDamWeather;15:close" }
+args = ["--play", "--load", "smoke-weather", "--no-voice"]
+run_seconds = 19
+order = [[{ re = 'load: the weather stays held as a script left it', label = "the hold comes back with the sky" }, { re = 'load: restored .*smoke-weather\.nvfsave', label = "the save is restored" }, { re = 'console: GetIsCurrentWeather >> 1\.00', label = "the held weather is the current one" }]]
+expect = [
+  { re = 'weather: \S+ at \d\d:\d\d', count = 0, label = "the sky never changes weather" },
+  { re = 'weather: the climate takes over', count = 0, label = "the climate does not take over" },
+]

@@ -45,6 +45,7 @@ pub mod grab;
 pub mod hull;
 mod islands;
 pub mod layers;
+pub mod movement_mod;
 pub mod placed;
 pub mod primitive;
 pub mod quarantine;
@@ -54,6 +55,7 @@ pub mod step_cores;
 pub mod swim;
 mod tapered_cylinder;
 pub mod terrain;
+pub mod vehicles;
 pub mod water;
 pub mod world;
 
@@ -64,10 +66,22 @@ pub use convert::ConvertError;
 pub use drawn::DRAWN_JUMP;
 pub use grab::{Grip, GripOn, HoldParams};
 pub use layers::LayerSet;
-pub use ragdoll::{ContactTally, RagdollContacts, RagdollReport, RagdollStart};
+pub use movement_mod::{
+    BlendOp, CapsuleSweepHit, CharacterModifiers, GroundInfo, LedgeHit, ModGrabError, ModGrabSpec,
+    ModLayer, ModLayerKey, RadialFalloff, RadialImpulseReport, ScalarLayers, TetherError,
+    TetherMode, TetherSpec, TetherState,
+};
+pub use ragdoll::{BodyMode, ContactTally, MotorTarget, RagdollContacts, RagdollReport, RagdollStart, RigTouch};
 pub use placed::{ref_collision, ref_collision_with, ModelCollision, RefCollision, RefCollisionOptions};
 pub use quarantine::{QuarantineReport, Remedy};
 pub use swim::Stroke;
+pub use vehicles::{
+    DriveKind, VehicleAiArrived, VehicleAiDrive, VehicleControls, VehicleImpact,
+    VehicleJointBreakReason, VehicleJointBroken, VehicleJointKind, VehicleJointSpec,
+    VehicleJointTarget, VehicleSpawnSpec, VehicleTelemetry, VehicleTuning, WheelSpec,
+    WheelTelemetry, MAX_AI_WAYPOINTS, MAX_VEHICLES_IN_WORLD, MAX_VEHICLE_JOINTS_IN_WORLD,
+    MAX_VEHICLE_WHEELS, VEHICLE_PHYS_ID_BASE,
+};
 pub use water::{PlacedWater, WaterArea};
 pub use world::{
     AddReport, BodyState, DirtyBy, Filter, Key, Owner, PhysParams, PhysWorld, PreparedRef, PreparedTerrain, Queries, QueryConsumer, RayHit,

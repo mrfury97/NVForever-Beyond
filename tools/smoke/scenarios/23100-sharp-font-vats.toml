@@ -1,0 +1,15 @@
+[[scenario]]
+name = "sharp-font-vats"
+source = "[design] docs/design/sharp-interface.md: with Menu Font Sharp the classic VATS screen's brackets, queue divider and arrows in vector (tiles::draw vector_decorations)"
+note = "vats-classic-menu-file's run at 1920x1080 with Menu Font Sharp set during a pause at 1-2.5 s (the aids' clock runs on); shots of the target screen before and after the first queued attack"
+areas = ["vats", "ui"]
+paths = ["engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/vector_hud.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_PAUSE = "1:2.5", NVF_PLAY_TEST_SETTINGS = "1.5:menu-font=Sharp", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:s,11.5:mouse-left,12:mouse-left,12.5:e", NVF_PLAY_TEST_VATS_STYLE = "classic", NVF_PLAY_TEST_SHOTS = "10.8:sharp_vats.png,11.8:sharp_vats_queued.png" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB", "--size", "1920x1080"]
+run_seconds = 20
+order = [[
+  "settings: menu-font Sharp",
+  { re = 'ui: built VATSMenu \(menus\\vats_menu\.xml, \d+ tiles\)', label = "the game's VATS menu file is built" },
+  { re = 'tiles: VATSMenu drawn from tiles: [1-9]\d* parts, selected ".+" \d+, 1 queued', label = "an attack queued" },
+  "vats mode: firing 2 marked shots",
+]]

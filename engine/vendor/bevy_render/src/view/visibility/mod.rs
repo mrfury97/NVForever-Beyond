@@ -3,7 +3,7 @@ use core::{any::TypeId, mem};
 use bevy_ecs::{
     change_detection::Tick,
     component::Component,
-    entity::Entity,
+    entity::{ContainsEntity, Entity},
     prelude::ReflectComponent,
     query::{Changed, Or, With},
     system::{
@@ -106,6 +106,11 @@ pub struct RenderVisibleEntitiesClass {
     /// A sorted list of all entities that were visible last frame and became
     /// invisible this frame, including those that were despawned this frame.
     pub removed_entities: Vec<(Entity, MainEntity)>,
+
+    /// Reusable double-buffer for `entities_cpu_culling` so steady-state frames
+    /// diff visible entities without allocating or freeing a `Vec` per view.
+    #[reflect(ignore)]
+    scratch_cpu_culling: Vec<(Entity, MainEntity)>,
 }
 
 /// The entities that the CPU has determined are visible from a single view or
@@ -199,12 +204,15 @@ impl RenderVisibleEntitiesClass {
         #[cfg(feature = "trace")]
         let _update_from = info_span!("update_from", name = "update_from").entered();
 
-        let old_entities_cpu_culling = mem::take(&mut self.entities_cpu_culling);
+        mem::swap(&mut self.entities_cpu_culling, &mut self.scratch_cpu_culling);
+        self.entities_cpu_culling.clear();
+        self.entities_cpu_culling
+            .reserve(visible_mesh_entities_cpu_culling.len());
 
         // March over the old and new visible CPU culling entity lists in
         // lockstep, diffing as we go to determine the added and removed
         // entities. The lists must be sorted.
-        let mut old_entity_cpu_culling_iter = old_entities_cpu_culling.iter().peekable();
+        let mut old_entity_cpu_culling_iter = self.scratch_cpu_culling.iter().peekable();
         {
             #[cfg(feature = "trace")]
             let _old_entity_cpu_culling_span =
@@ -249,6 +257,7 @@ impl RenderVisibleEntitiesClass {
             self.removed_entities
                 .extend(old_entity_cpu_culling_iter.copied());
         }
+        self.scratch_cpu_culling.clear();
     }
 
     /// Returns the list of newly-added entities.
@@ -297,12 +306,78 @@ impl RenderVisibleEntitiesClass {
     }
 }
 
+/// L1-resident bitset of main-world entity indices carrying a [`RenderEntity`].
+///
+/// Most visible 3D `Mesh3d` entities are not synced to the render world, so testing this
+/// bitset rejects ~99.9% of entities in one L1 load before ever querying ECS storage.
+#[derive(Default)]
+struct SyncedEntityBitset {
+    words: Vec<u64>,
+    dirty_words: Vec<usize>,
+}
+
+impl SyncedEntityBitset {
+    #[inline]
+    fn clear(&mut self) {
+        for word in self.dirty_words.drain(..) {
+            self.words[word] = 0;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, entity: Entity) {
+        let idx = entity.index().index() as usize;
+        let word = idx >> 6;
+        let bit = 1u64 << (idx & 63);
+        if word >= self.words.len() {
+            self.words.resize(word + 1, 0);
+        }
+        let slot = &mut self.words[word];
+        if *slot == 0 {
+            self.dirty_words.push(word);
+        }
+        *slot |= bit;
+    }
+
+    #[inline]
+    fn may_contain(&self, entity: Entity) -> bool {
+        let idx = entity.index().index() as usize;
+        let word = self.words.get(idx >> 6).copied().unwrap_or(0);
+        ((word >> (idx & 63)) & 1) != 0
+    }
+}
+
 /// A system parameter that goes on any render-world system that needs to
 /// extract entities into [`RenderVisibleEntities`].
 #[derive(SystemParam)]
 pub struct VisibilityExtractionSystemParam<'w, 's> {
     /// Maps entities in the main world to entities in the render world.
     pub mapper: Extract<'w, 's, SQuery<Read<RenderEntity>>>,
+    synced: Extract<'w, 's, SQuery<Entity, With<RenderEntity>>>,
+    bitset_cache: Local<'s, SyncedEntityBitset>,
+}
+
+impl<'w, 's> VisibilityExtractionSystemParam<'w, 's> {
+    /// Populates the L1-resident synced-entity bitset for the current extraction run.
+    pub fn prepare_lookup(&mut self) {
+        self.bitset_cache.clear();
+        for entity in self.synced.iter() {
+            self.bitset_cache.insert(entity);
+        }
+    }
+
+    /// Resolves `main_entity` to its [`RenderEntity`], or [`Entity::PLACEHOLDER`] if it is
+    /// not synced to the render world (verifying full entity generation on bitset hits).
+    #[inline]
+    pub fn resolve(&self, main_entity: Entity) -> Entity {
+        if !self.bitset_cache.may_contain(main_entity) {
+            return Entity::PLACEHOLDER;
+        }
+        match self.mapper.get(main_entity) {
+            Ok(render_entity) => render_entity.entity(),
+            Err(_) => Entity::PLACEHOLDER,
+        }
+    }
 }
 
 /// The query, part of [`VisibilityExtractionSystemParam`], that searches for
@@ -414,9 +489,14 @@ fn collect_visible_cpu_culled_entities_for_subview(
 
         // Make sure the entity list is sorted, as this is a requirement for
         // [`RenderVisibleEntitiesClass::update_from_cpu`].
-        render_view_entities
+        if !render_view_entities
             .entities
-            .sort_unstable_by_key(|(_, main_entity)| *main_entity);
+            .is_sorted_by_key(|(_, main_entity)| *main_entity)
+        {
+            render_view_entities
+                .entities
+                .sort_unstable_by_key(|(_, main_entity)| *main_entity);
+        }
 
         entities.update_cpu_culled_entities(&render_view_entities.entities);
     }
@@ -425,6 +505,45 @@ fn collect_visible_cpu_culled_entities_for_subview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_cpu_culled_entities_diffs_and_reuses_double_buffer() {
+        let mut class = RenderVisibleEntitiesClass::default();
+        let e1 = (Entity::PLACEHOLDER, MainEntity::from(Entity::from_bits(1)));
+        let e2 = (Entity::PLACEHOLDER, MainEntity::from(Entity::from_bits(2)));
+        let e3 = (Entity::PLACEHOLDER, MainEntity::from(Entity::from_bits(3)));
+
+        class.prepare_for_new_frame();
+        class.update_cpu_culled_entities(&[e1, e2]);
+        assert_eq!(class.added_entities, vec![e1, e2]);
+        assert!(class.removed_entities.is_empty());
+        let ptr_a = class.entities_cpu_culling.as_ptr();
+
+        class.prepare_for_new_frame();
+        class.update_cpu_culled_entities(&[e2, e3]);
+        assert_eq!(class.entities_cpu_culling, [e2, e3]);
+        assert_eq!(class.added_entities, vec![e3]);
+        assert_eq!(class.removed_entities, vec![e1]);
+        let ptr_b = class.entities_cpu_culling.as_ptr();
+        assert_ne!(ptr_a, ptr_b);
+
+        class.prepare_for_new_frame();
+        class.update_cpu_culled_entities(&[e2, e3]);
+        assert!(class.added_entities.is_empty());
+        assert!(class.removed_entities.is_empty());
+        assert_eq!(class.entities_cpu_culling.as_ptr(), ptr_a);
+
+        class.prepare_for_new_frame();
+        class.update_cpu_culled_entities(&[]);
+        assert!(class.entities_cpu_culling.is_empty());
+        assert_eq!(class.removed_entities, [e2, e3]);
+
+        class.prepare_for_new_frame();
+        class.update_cpu_culled_entities(&[e1]);
+        assert_eq!(class.entities_cpu_culling, [e1]);
+        assert_eq!(class.added_entities, [e1]);
+        assert!(class.removed_entities.is_empty());
+    }
 
     #[test]
     fn cpu_visible_entity_pair_lookup_uses_main_entity_sort_order() {
@@ -474,5 +593,49 @@ mod tests {
                 "expected {entity:?}/{main_entity:?} to be visible"
             );
         }
+    }
+
+    #[test]
+    fn synced_entity_bitset_rejects_unsynced_and_checks_generation_on_hit() {
+        use bevy_ecs::world::World;
+        let mut world = World::default();
+        let synced_render = world.spawn_empty().id();
+        let synced_main = world.spawn(RenderEntity::from(synced_render)).id();
+        let unsynced_mesh = world.spawn_empty().id();
+        // Flip a generation bit while keeping the exact same EntityIndex.
+        let mut stale = Entity::from_bits(synced_main.to_bits() ^ (1u64 << 32));
+        if stale.index() != synced_main.index() {
+            stale = Entity::from_bits(synced_main.to_bits() ^ 1u64);
+        }
+        assert_eq!(stale.index(), synced_main.index());
+        assert_ne!(stale.generation(), synced_main.generation());
+
+        let mut bitset = SyncedEntityBitset::default();
+        let mut synced_query = world.query_filtered::<Entity, With<RenderEntity>>();
+        for entity in synced_query.iter(&world) {
+            bitset.insert(entity);
+        }
+        assert!(bitset.may_contain(synced_main));
+        assert!(!bitset.may_contain(unsynced_mesh));
+        // Recycled index hits the bitset, then ECS lookup enforces exact generation check.
+        assert!(bitset.may_contain(stale));
+
+        let mut mapper = world.query::<&RenderEntity>();
+        let mut resolve = |entity: Entity| {
+            if !bitset.may_contain(entity) {
+                Entity::PLACEHOLDER
+            } else {
+                mapper
+                    .get(&world, entity)
+                    .map(|re| re.entity())
+                    .unwrap_or(Entity::PLACEHOLDER)
+            }
+        };
+        assert_eq!(resolve(synced_main), synced_render);
+        assert_eq!(resolve(unsynced_mesh), Entity::PLACEHOLDER);
+        assert_eq!(resolve(stale), Entity::PLACEHOLDER);
+
+        bitset.clear();
+        assert!(!bitset.may_contain(synced_main));
     }
 }

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "opening-hidden-item-lines"
+source = "owner report 2026-10-18: \"Pip-Boy 3000 removed\" showed at the start of a new game; the opening's player.RemoveItem passes HideMessageFlag 1 (docs/design/script-function-params.md)"
+areas = ["corner-messages", "script-params"]
+paths = ["crates/fnv-game/src/functions/items.rs", "crates/fnv-game/src/trace.rs", "engine/nvf-play/src/script_events.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--play", "--new-game", "--no-voice"]
+run_seconds = 14
+expect = [
+  { text = "player controls: movement, Pip-Boy, fighting, looking disabled by scripts", label = "the opening script that takes the Pip-Boy ran (its stage 0's DisablePlayerControls 1 1, whose left-out fighting is on by the observed defaults, w6d13_13, and DisablePlayerControls 0 0 0 0 1 0 0; #5596)" },
+]
+forbid = [
+  { re = 'on screen: Pip-Boy (3000|Glove) removed', label = "a corner line for the Pip-Boy the script removed silently" },
+]

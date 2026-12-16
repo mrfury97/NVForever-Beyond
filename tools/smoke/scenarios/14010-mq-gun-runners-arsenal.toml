@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-gun-runners-arsenal"
+kind = "tool"
+source = "addon-gra-report.md: the headless walkthrough crates/fnv-game/walkthrough/gun-runners-arsenal.actions.json, Gun Runners' Arsenal's set-up quest NVDLC05MQ00 (no stages: nDLCSetup 0 to 5, StopQuest after its load messages outside Doc Mitchell's house), the Vendortron's and Gloria Van Graff's shop lines (caps capped, EnterTrigger) and four challenges' reward scripts counting stars"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/gun-runners-arsenal.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/challenges.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "GunRunnersArsenal.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/gun-runners-arsenal.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: set-up done up to the messages (nDLCSetup 4), the player still in Doc Mitchell's house.running", equals = true, label = "gun-runners-arsenal milestone: set-up done up to the messages (nDLCSetup 4), the player still in Doc Mitchell's house: running = true" },
+  { json = "observations.?label=milestone: set-up done up to the messages (nDLCSetup 4), the player still in Doc Mitchell's house.var.ndlcsetup", equals = 4.0, label = "gun-runners-arsenal milestone: set-up done up to the messages (nDLCSetup 4), the player still in Doc Mitchell's house: var.ndlcsetup = 4.0" },
+  { json = "observations.?label=milestone: set-up done up to the messages (nDLCSetup 4), the player still in Doc Mitchell's house.var.nenabledlc", equals = 0.0, label = "gun-runners-arsenal milestone: set-up done up to the messages (nDLCSetup 4), the player still in Doc Mitchell's house: var.nenabledlc = 0.0" },
+  { json = "observations.?label=the Gun Runners' add-on container under the Vendortron's kiosk.cell", equals = "0x000DAC02", label = "gun-runners-arsenal the Gun Runners' add-on container under the Vendortron's kiosk: cell = 0x000DAC02" },
+  { json = "observations.?label=milestone: set-up quest stopped after its messages (nDLCSetup 5).found", equals = true, label = "gun-runners-arsenal milestone: set-up quest stopped after its messages (nDLCSetup 5): found = true" },
+  { json = "observations.?label=milestone: Vendortron's caps capped at 8000 by its shop line.count", equals = 8000, label = "gun-runners-arsenal milestone: Vendortron's caps capped at 8000 by its shop line: count = 8000" },
+  { json = "observations.?label=milestone: Gloria's caps capped at 7000 through EnterTrigger.count", equals = 7000, label = "gun-runners-arsenal milestone: Gloria's caps capped at 7000 through EnterTrigger: count = 7000" },
+  { json = "observations.?label=milestone: two two-star challenges counted.var.ntwostarchallengescompleted", equals = 2.0, label = "gun-runners-arsenal milestone: two two-star challenges counted: var.ntwostarchallengescompleted = 2.0" },
+  { json = "observations.?label=milestone: two two-star challenges counted.var.btwostarchallengeachievementgiven", equals = 0.0, label = "gun-runners-arsenal milestone: two two-star challenges counted: var.btwostarchallengeachievementgiven = 0.0" },
+  { json = "observations.?label=milestone: one one-star challenge counted.var.nonestarchallengescompleted", equals = 1.0, label = "gun-runners-arsenal milestone: one one-star challenge counted: var.nonestarchallengescompleted = 1.0" },
+  { json = "observations.?label=milestone: one one-star challenge counted.var.bonestarchallengeachievementgiven", equals = 0.0, label = "gun-runners-arsenal milestone: one one-star challenge counted: var.bonestarchallengeachievementgiven = 0.0" },
+  { json = "observations.?label=final: three two-star challenges, achievement flag set (NVDLC05MQ00 stopped, set-up 5).running", equals = false, label = "gun-runners-arsenal final: three two-star challenges, achievement flag set (NVDLC05MQ00 stopped, set-up 5): running = false" },
+  { json = "observations.?label=final: three two-star challenges, achievement flag set (NVDLC05MQ00 stopped, set-up 5).var.ndlcsetup", equals = 5.0, label = "gun-runners-arsenal final: three two-star challenges, achievement flag set (NVDLC05MQ00 stopped, set-up 5): var.ndlcsetup = 5.0" },
+  { json = "observations.?label=final: three two-star challenges, achievement flag set (NVDLC05MQ00 stopped, set-up 5).var.ntwostarchallengescompleted", equals = 3.0, label = "gun-runners-arsenal final: three two-star challenges, achievement flag set (NVDLC05MQ00 stopped, set-up 5): var.ntwostarchallengescompleted = 3.0" },
+  { json = "observations.?label=final: three two-star challenges, achievement flag set (NVDLC05MQ00 stopped, set-up 5).var.btwostarchallengeachievementgiven", equals = 1.0, label = "gun-runners-arsenal final: three two-star challenges, achievement flag set (NVDLC05MQ00 stopped, set-up 5): var.btwostarchallengeachievementgiven = 1.0" },
+  { json = "steps.*.error", count = 0, label = "gun-runners-arsenal: no step fails" },
+  { json = "given_errors.*", count = 0, label = "gun-runners-arsenal: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the findings are in the Gun Runners' Arsenal / Hardcore walkthrough report (addon-gra-report.md)"

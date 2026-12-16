@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-exploring-vault-74"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/exploring-vault-74.actions.json: Exploring Vault 74 (VT74): the vault trigger (10) and the overseer's note carried out (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/exploring-vault-74.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/exploring-vault-74.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VT74 10.running", equals = true, label = "exploring-vault-74, milestone: VT74 10: running = true" },
+  { json = "observations.?label=milestone: VT74 10.stage", equals = 10, label = "exploring-vault-74, milestone: VT74 10: stage = 10" },
+  { json = "observations.?label=milestone: VT74 10.done.10", equals = true, label = "exploring-vault-74, milestone: VT74 10: done.10 = true" },
+  { json = "observations.?label=milestone: VT74 10.objective.10.displayed", equals = true, label = "exploring-vault-74, milestone: VT74 10: objective.10.displayed = true" },
+  { json = "observations.?label=final: VT74 100.stage", equals = 100, label = "exploring-vault-74, final: VT74 100: stage = 100" },
+  { json = "observations.?label=final: VT74 100.done.100", equals = true, label = "exploring-vault-74, final: VT74 100: done.100 = true" },
+  { json = "observations.?label=final: VT74 100.completed", equals = true, label = "exploring-vault-74, final: VT74 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "exploring-vault-74: no step fails" },
+  { json = "given_errors.*", count = 0, label = "exploring-vault-74: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

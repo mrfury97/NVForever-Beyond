@@ -13,8 +13,10 @@ use super::{
 };
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+#[cfg(any(windows, target_os = "macos"))]
+use bevy::window::PrimaryWindow;
 #[cfg(windows)]
-use bevy::window::{PrimaryWindow, RawHandleWrapper};
+use bevy::window::RawHandleWrapper;
 
 use fnv_game::fos_convert::{convert_fos, ConvertOptions};
 use fnv_save::fos::{self, Fos, FosHeader};
@@ -82,6 +84,8 @@ fn unix_dirs(home: &Path, documents: Option<&Path>, wine: Option<&Path>) -> Vec<
         "Games/Heroic/Prefixes/default",
         "Games/Heroic/Prefixes",
         ".local/share/lutris/runners/wine/prefixes",
+        // CrossOver's bottles on macOS, each a prefix of its own.
+        "Library/Application Support/CrossOver/Bottles",
     ] {
         prefixes.extend(children(&home.join(root)));
     }
@@ -93,6 +97,12 @@ fn unix_dirs(home: &Path, documents: Option<&Path>, wine: Option<&Path>) -> Vec<
         }
     }
     dirs
+}
+
+/// Where the picker starts in smoke runs: the same isolated directory the scan uses.
+#[cfg(any(windows, target_os = "macos"))]
+fn test_picker_dir() -> Option<std::ffi::OsString> {
+    std::env::var_os("NVF_PLAY_TEST_ORIGINAL_SAVE_DIR").filter(|dir| dir != "off" && !dir.is_empty())
 }
 
 fn children(dir: &Path) -> impl Iterator<Item = PathBuf> {
@@ -275,7 +285,7 @@ pub(super) struct Import {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Status {
     Scanning,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Picking,
     Converting,
     Unavailable,
@@ -293,7 +303,7 @@ impl Status {
     fn lines(&self) -> Vec<String> {
         let line = match self {
             Self::Scanning => tr("Looking for original saves…"),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Self::Picking => tr("Waiting for file selection…"),
             Self::Converting => tr("Importing save…"),
             Self::Unavailable => tr("The file picker is unavailable in this session."),
@@ -341,7 +351,7 @@ impl Status {
 
 enum Outcome {
     Scanned(Vec<Original>),
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "macos", test))]
     Picked(Option<PathBuf>),
     Converted(Imported),
     Failed,
@@ -397,14 +407,39 @@ impl Import {
                 .set_parent(&owner)
                 .set_title(tr("Browse for save file..."))
                 .add_filter(tr("Fallout: New Vegas Save"), &["fos"]);
-            if let Some(dir) = std::env::var_os("NVF_PLAY_TEST_ORIGINAL_SAVE_DIR").filter(|dir| dir != "off" && !dir.is_empty()) {
+            if let Some(dir) = test_picker_dir() {
                 dialog = dialog.set_directory(dir);
             }
             Outcome::Picked(dialog.pick_file())
         });
     }
 
-    #[cfg(not(windows))]
+    /// macOS: AppKit's open panel as a sheet on the game's window, so it opens in the game's
+    /// full-screen Space and the game keeps drawing behind it. An application-modal panel
+    /// (rfd's blocking `pick_file`) opened on the desktop's Space instead, outside the game's,
+    /// and left the player there after Open [observed: macOS 27.2, borderless full screen].
+    /// rfd begins the sheet on the main thread, which runs winit's event loop, from this
+    /// worker, on the application's main window when no parent is given [documented: rfd
+    /// 0.15 `backend/macos/modal_future.rs` `ModalFuture::new`]; the worker waits for it.
+    #[cfg(target_os = "macos")]
+    fn browse(&mut self, window: bool) {
+        if !window {
+            self.status = Some(Status::Unavailable);
+            return;
+        }
+        self.start(Status::Picking, move || {
+            let mut dialog = rfd::AsyncFileDialog::new()
+                .set_title(tr("Browse for save file..."))
+                .add_filter(tr("Fallout: New Vegas Save"), &["fos"]);
+            if let Some(dir) = test_picker_dir() {
+                dialog = dialog.set_directory(dir);
+            }
+            let picked = bevy::tasks::block_on(dialog.pick_file());
+            Outcome::Picked(picked.map(|file| file.path().to_path_buf()))
+        });
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn browse(&mut self) {
         self.status = Some(Status::Unavailable);
     }
@@ -439,7 +474,9 @@ const ACTION_TOP: f32 = 28.0;
 pub(super) struct Inputs<'w, 's> {
     #[cfg(windows)]
     windows: Query<'w, 's, &'static RawHandleWrapper, With<PrimaryWindow>>,
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    windows: Query<'w, 's, (), With<PrimaryWindow>>,
+    #[cfg(not(any(windows, target_os = "macos")))]
     _state: std::marker::PhantomData<&'s ()>,
     play: Option<Res<'w, crate::PlayWorld>>,
     sim: Option<Res<'w, crate::sim::SimState>>,
@@ -478,9 +515,9 @@ fn finish(
             list.import.originals = Some(saves);
             list.import.status = None;
         }
-        #[cfg(any(windows, test))]
+        #[cfg(any(windows, target_os = "macos", test))]
         Outcome::Picked(Some(source)) => list.import.convert(source, dir.map(Path::to_owned), _context()),
-        #[cfg(any(windows, test))]
+        #[cfg(any(windows, target_os = "macos", test))]
         Outcome::Picked(None) => list.import.status = None,
         Outcome::Failed => list.import.status = Some(Status::Failed),
         Outcome::Converted(result) => {
@@ -538,7 +575,9 @@ pub(super) fn choose(
     if clicked == Some(PauseButton::BrowseImport) {
         #[cfg(windows)]
         import.browse(inputs.windows.single().ok());
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        import.browse(inputs.windows.single().is_ok());
+        #[cfg(not(any(windows, target_os = "macos")))]
         import.browse();
     } else if clicked == Some(PauseButton::OpenImport) || (import.originals.is_none() && act("import")) {
         import.open();
@@ -776,7 +815,10 @@ mod tests {
         let custom = h
             .join("Games/Heroic/Prefixes/default/FNV/drive_c/users/courier/Documents")
             .join(SAVE_PATH);
-        for dir in [&steam, &wine, &custom] {
+        let bottle = h
+            .join("Library/Application Support/CrossOver/Bottles/Fallout NV/drive_c/users/crossover/Documents")
+            .join(SAVE_PATH);
+        for dir in [&steam, &wine, &custom, &bottle] {
             fs::create_dir_all(dir).unwrap();
         }
         let older = steam.join("old.fos");
@@ -795,7 +837,7 @@ mod tests {
         fs::write(custom.join("ignore.nvse"), bytes).unwrap();
         fs::create_dir(custom.join("directory.fos")).unwrap();
         let mut dirs = unix_dirs(h, None, None);
-        assert!(dirs.contains(&steam) && dirs.contains(&wine) && dirs.contains(&custom));
+        assert!(dirs.contains(&steam) && dirs.contains(&wine) && dirs.contains(&custom) && dirs.contains(&bottle));
         dirs.push(steam);
         let saves = scan(&dirs);
         assert_eq!(saves.iter().map(|s| &s.path).collect::<Vec<_>>(), [&newer, &older]);

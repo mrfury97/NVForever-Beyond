@@ -12,7 +12,7 @@ engine's residents (`engine/nvforever/src/residents.rs`, the log) and container 
 (`a_teammate_reacts_as_if_in_the_player_faction`,
 `open_teammate_container_asks_for_the_teammates_inventory`), `crates/fnv-ai/tests/carry.rs`
 (`a_teammate_following_the_player_is_brought_along_to_another_cell`). Smoke scenario
-`follower-boone` (`tools/smoke/scenarios.toml`).
+`follower-boone` (`tools/smoke/scenarios/`).
 
 ## 1. Hiring is the game's own scripts
 
@@ -58,10 +58,12 @@ are not built.
 
 - **"Changing cells will teleport the teammate to the player."** `Game::bring_teammates`,
   run when the player goes through a load door (`Game::default_activation`) or is moved by
-  MoveTo: each teammate not told to wait (not on a Guard package, as the companions' Wait
-  packages are) is put beside the player, in
+  MoveTo: each teammate not told to wait (`Game::told_to_wait`: not on a Guard package, as
+  the companions' Wait packages are; its script's `Waiting` not set, whatever its package;
+  not paused by the script function Wait, #7370) is put beside the player, in
   the player's cell, facing the player's way, 160 units to the left (a second one to the right,
-  then 320 units …) [hypothesis: a Guard package is what "told to wait" looks like; observed
+  then 320 units …) [hypothesis: a Guard package or `Waiting` is what "told to wait" looks
+  like; od_03's Boone stayed behind on his PATROL package with `Waiting` 1; observed
   for the place: od_03 put a following Boone about 170 units left of the player and a
   little ahead through Novac's motel door, owner-decision-captures.md §7; the original also
   brought a teammate on a Patrol package along, on the player's own spot, by MoveTo and
@@ -84,6 +86,13 @@ are not built.
   else attacks a teammate exactly when it would attack the player (records, crimes, a grudge
   from being hit, StartCombat); a teammate attacks whoever would attack the player, and
   whomever its own records have it attack [design: the companion keeps its own enmities].
+  One exception (#6091, `Game::harmless_scripted_foe`): an actor whose only fight with the
+  player is a StartCombat on a player it would leave alone (no grudge, no hit by the
+  player, its records and the player's crimes leave the player alone) and that flees from
+  every fight (Cowardly) is left alone by the teammates, and that fight is not set on them
+  either [design: the Silver Rush intro's customer, given a StartCombat on the player
+  (INFO 0x0012423E) so that he runs out (#2520), drew Boone and ED-E on him and then on the Van Graffs; observer check
+  6091-companions-scripted-fights-and-console-reputation]. A brave one is fought.
   So enemies of the player are measured, detected and fought by the companion as by
   anyone (combat-ai.md), and a neutral the player shoots (which then holds a grudge against
   the player) becomes the companion's enemy too.

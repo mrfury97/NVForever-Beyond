@@ -1,0 +1,18 @@
+[[scenario]]
+name = "tiles-pipboy-mod-cut-down"
+source = "[design] weapon-mods.md section 5.1, issue #1513: a mod menu tree short of a tile the page needs keeps the whole hand-built menu, says why once, and the model's keys still attach and cancel"
+note = "The script aid unloads the description's tile from the always-loaded ItemModMenu at 10 s, before the menu opens, standing in for a mod's cut-down file: a smoke run has no such mod folder. A file missing altogether or a template lacking a piece is the unit tests'."
+areas = ["ui", "pipboy", "menus"]
+paths = ["engine/nvf-play/src/tiles/item_mod_menu.rs", "engine/nvf-play/src/pipboy/item_mod.rs", "engine/nvf-play/src/pipboy/frame.rs"]
+env = { NVFOREVER_HOME = "tiles-pipboy-mod-cut-home", NVF_PLAY_TEST_TILE_MENUS = "ItemModMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItem:Weap10mmPistol:1,9.3:call:player:EquipItem:Weap10mmPistol,9.6:call:player:AddItem:ModNV10mmPistolExtMags:1,10:call:-:UnloadUIComponent:\"ItemModMenu/GLOW_BRANCH/IMM_MainRect/IMM_ModDesc\"", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=items,13.5:tab=0,15:mod=open,19:mod=down,21:mod=use,26:mod=cancel,28:close", NVF_PLAY_TEST_SHOTS = "17:tiles_pipboy_mod_by_hand.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 31
+expect = [
+  { re = 'script: test aid calls UnloadUIComponent', label = "the tile goes" },
+  { text = "ItemModMenu drawn by hand: ItemModMenu/GLOW_BRANCH/IMM_MainRect/IMM_ModDesc missing", count = 1, label = "said once" },
+  { text = "tiles: ItemModMenu ready: drawn from tiles", count = 0, label = "never drawn from tiles" },
+  { text = "pipboy hints: mod menu: ", min = 1, label = "the hand-built menu takes over" },
+  { re = 'pipboy mod: 10mm Pistol \+ 10mm Pistol Extended Mags \(slot 1, flags 1\)', label = "the model's keys still attach" },
+  "pipboy mod: cancel",
+]
+order = [["script: test aid calls UnloadUIComponent", "pipboy mod: open", "ItemModMenu drawn by hand:", "pipboy mod: 10mm Pistol + 10mm", "pipboy mod: cancel"]]

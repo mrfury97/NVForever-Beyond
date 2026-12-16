@@ -1,0 +1,26 @@
+[[scenario]]
+name = "mq-dam-panel"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md: the headless main-quest walkthrough crates/fnv-game/walkthrough/dam-panel.actions.json, No Gods, No Masters (VHDIndependentBattle): the control-center panel (a talking activator in Yes Man's voice, stage 20), the east power-plant console (30) to stage 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/dam-panel.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/dam-panel.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQYesMan03 100.done.100", equals = true, label = "milestone: VMQYesMan03 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMQYesMan03 100.completed", equals = true, label = "milestone: VMQYesMan03 100: completed = true" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 10.done.10", equals = true, label = "milestone: VHDIndependentBattle 10: done.10 = true" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 10.stage", equals = 10, label = "milestone: VHDIndependentBattle 10: stage = 10" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 20.done.20", equals = true, label = "milestone: VHDIndependentBattle 20: done.20 = true" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 20.stage", equals = 20, label = "milestone: VHDIndependentBattle 20: stage = 20" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 30.done.30", equals = true, label = "milestone: VHDIndependentBattle 30: done.30 = true" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 30.stage", equals = 30, label = "milestone: VHDIndependentBattle 30: stage = 30" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 40.done.40", equals = true, label = "milestone: VHDIndependentBattle 40: done.40 = true" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 40.stage", equals = 40, label = "milestone: VHDIndependentBattle 40: stage = 40" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 50.done.50", equals = true, label = "milestone: VHDIndependentBattle 50: done.50 = true" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 50.stage", equals = 50, label = "milestone: VHDIndependentBattle 50: stage = 50" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 90.done.90", equals = true, label = "milestone: VHDIndependentBattle 90: done.90 = true" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 90.stage", equals = 90, label = "milestone: VHDIndependentBattle 90: stage = 90" },
+  { json = "observations.?label=final: VHDIndependentBattle 100.done.100", equals = true, label = "final: VHDIndependentBattle 100: done.100 = true" },
+  { json = "observations.?label=final: VHDIndependentBattle 100.completed", equals = true, label = "final: VHDIndependentBattle 100: completed = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

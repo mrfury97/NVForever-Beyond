@@ -1,0 +1,14 @@
+[[scenario]]
+name = "equip-lock-inventory"
+source = "docs/design/script-function-params.md §3: EquipItem's NoUnequipFlag locks the item on and UnequipItem's NoEquipFlag locks it off, for the player too (GECK wiki EquipItem, UnequipItem)"
+note = "The console gives and equips a 9mm Pistol (000E3778) locked on; the inventory's Enter on it is refused; UnequipItem 1 takes it off locked off and Enter is refused again; a plain EquipItem frees it and Enter takes it off"
+areas = ["script-params", "menus"]
+paths = ["crates/fnv-sim/src/world.rs", "crates/fnv-game/src/functions/items.rs", "engine/nvf-play/src/menu/model.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "14:player.additem 000E3778 1;14.3:player.equipitem 000E3778 1;14.6:close;19:player.unequipitem 000E3778 1;19.3:close;23:player.equipitem 000E3778;23.3:close", NVF_PLAY_TEST_DROP = "16:000E3778:use,20.5:000E3778:use,25:000E3778:use" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 29
+expect = [
+  { text = "menu: One: 9mm Pistol can't be unequipped", label = "locked on: the inventory cannot take it off" },
+  { text = "menu: One: 9mm Pistol can't be equipped", label = "locked off: the inventory cannot put it on" },
+  { text = "menu: One: Unequipped 9mm Pistol", label = "a plain EquipItem freed it" },
+]

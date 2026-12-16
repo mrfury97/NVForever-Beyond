@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-white-wash-boyd-killed"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/white-wash-boyd-killed.actions.json: The White Wash (VMS11) failed: Lieutenant Boyd killed while the quest runs (140)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/white-wash-boyd-killed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/white-wash-boyd-killed.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS11 10.running", equals = true, label = "white-wash-boyd-killed, milestone: VMS11 10: running = true" },
+  { json = "observations.?label=milestone: VMS11 10.stage", equals = 10, label = "white-wash-boyd-killed, milestone: VMS11 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS11 10.done.10", equals = true, label = "white-wash-boyd-killed, milestone: VMS11 10: done.10 = true" },
+  { json = "observations.?label=fail: VMS11 140.stage", equals = 140, label = "white-wash-boyd-killed, fail: VMS11 140: stage = 140" },
+  { json = "observations.?label=fail: VMS11 140.done.140", equals = true, label = "white-wash-boyd-killed, fail: VMS11 140: done.140 = true" },
+  { json = "observations.?label=fail: VMS11 140.failed", equals = true, label = "white-wash-boyd-killed, fail: VMS11 140: failed = true" },
+  { json = "steps.*.error", count = 0, label = "white-wash-boyd-killed: no step fails" },
+  { json = "given_errors.*", count = 0, label = "white-wash-boyd-killed: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

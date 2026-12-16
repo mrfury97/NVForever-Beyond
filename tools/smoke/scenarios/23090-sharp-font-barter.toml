@@ -1,0 +1,15 @@
+[[scenario]]
+name = "sharp-font-barter"
+source = "[design] docs/design/sharp-interface.md: with Menu Font Sharp the barter menu's headings (arrows centred on the line), cards (Weight) and prompt in the Sharp design"
+note = "barter-default-drawing's script, give and keys at 1920x1080 with the default tile menus and Menu Font Sharp set during a pause at 4-6 s; shots for a look by eye"
+areas = ["menus"]
+paths = ["engine/nvf-play/src/menu/look.rs", "engine/nvf-play/src/vector_menu.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_PAUSE = "4:6", NVF_PLAY_TEST_SETTINGS = "4.5:menu-font=Sharp", NVF_PLAY_TEST_SCRIPT = "9:call:0x00104C79:ShowBarterMenu", NVF_PLAY_TEST_GIVE = "0000000F:100,0000434F:1,00176AC4:3", NVF_PLAY_TEST_KEYS = "14.5:enter,16:right,16.2:up,16.5:enter,18:left,18.5:enter,19:enter,20.5:a,22:bracketleft,24:bracketright,29:down,30:pagedown,31:wheel-down,32:right,36.5:x", NVF_PLAY_TEST_SHOTS = "13:sharp_barter_open.png,15:sharp_barter_offered.png,19:sharp_barter_sale.png,23:sharp_barter_category.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1920x1080"]
+run_seconds = 42
+order = [[
+  "settings: menu-font Sharp",
+  "menu: a script opens the barter menu with 0x00104C79",
+  "menu: Accept: Traded",
+  "menu: close",
+]]

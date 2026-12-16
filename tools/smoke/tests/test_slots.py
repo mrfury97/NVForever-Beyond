@@ -444,9 +444,12 @@ class ParallelRunTests(unittest.TestCase):
         chosen = cli.with_home_writers([scen[2], scen[3]], scen, said.append)
         self.assertEqual([x.name for x in chosen], ["write", "read", "menus", "other"])
         self.assertTrue(any("write, read" in x for x in said))
-        # The first of a home, a fixture home and no home: nothing added.
-        for one in (scen[0], scen[6], scen[3]):
+        # The first of a home and no home: nothing added.
+        for one in (scen[0], scen[5], scen[3]):
             self.assertEqual(cli.with_home_writers([one], scen, quiet), [one])
+        # A fixture home counts too: the run shares one copy of it (runner.fresh_home), so
+        # the reader brings the launch that writes it first (pickpocket-save-write, -load).
+        self.assertEqual([x.name for x in cli.with_home_writers([scen[6]], scen, quiet)], ["fix-a", "fix-b"])
 
     def test_failed_selects_the_last_runs_fails(self):
         import json

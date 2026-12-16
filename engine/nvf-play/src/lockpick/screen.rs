@@ -20,7 +20,7 @@
 //! - As the menu leaves, all of it fades out with the lock's picture ([`fade`]).
 
 use super::{LockView, LockpickDebug, LockpickInput, LockpickScreen, Session};
-use crate::interface::{amber, at, face, plain_font, set_line, u, Face, Pictures};
+use crate::interface::{amber, at, plain_font, set_line, u, Face, Pictures};
 use crate::pause::AidTime;
 use bevy::image::CompressedImageFormatSupport;
 use bevy::prelude::*;
@@ -129,9 +129,9 @@ pub struct Kit {
 impl Kit {
     pub(crate) fn load(data: Option<&GameData>, images: &mut Assets<Image>, bc: bool) -> Kit {
         Kit {
-            font: face(FONT, plain_font(36.0, 15.0), data, images, bc),
-            title: face(TITLE_FONT, plain_font(38.0, 16.0), data, images, bc),
-            body: face(BODY_FONT, plain_font(31.0, 12.0), data, images, bc),
+            font: crate::interface::screen_face(FONT, plain_font(36.0, 15.0), data, images, bc),
+            title: crate::interface::screen_face(TITLE_FONT, plain_font(38.0, 16.0), data, images, bc),
+            body: crate::interface::screen_face(BODY_FONT, plain_font(31.0, 12.0), data, images, bc),
             pictures: Pictures::load(data),
         }
     }
@@ -196,10 +196,12 @@ pub fn draw(
     formats: Option<Res<CompressedImageFormatSupport>>,
     glyphs: Res<crate::pad::PadGlyphs>,
     roots: Query<Entity, With<LockpickRoot>>,
-    (mut kit, mut shown): (Local<Option<Kit>>, Local<Option<String>>),
+    (mut kit, mut shown): (Local<crate::interface::Kept<Kit>>, Local<Option<String>>),
 ) {
     let view_w = view_width(window.single().ok());
-    let key = screen.0.as_ref().map(|s| view_key(s, view.is_some(), view_w));
+    // The view's pixels too: the help box's whole-pixel lines and Sharp drawings are made
+    // for them (`crate::lockpick::help`).
+    let key = screen.0.as_ref().map(|s| format!("{}:{:?}", view_key(s, view.is_some(), view_w), crate::interface::view_px()));
     if key == *shown {
         return;
     }
@@ -209,7 +211,11 @@ pub fn draw(
     *shown = key;
     let Some(s) = screen.0.as_ref() else { return };
     let bc = crate::interface::bc_supported(formats.as_deref());
-    let kit = kit.get_or_insert_with(|| Kit::load(data.as_deref(), &mut images, bc));
+    // New letters (`crate::vector_font::screen_face`): drawn again.
+    if kit.stale() {
+        *shown = None;
+    }
+    let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
     let mut c = Ctx { kit, data: data.as_deref(), images: &mut images, bc, glyphs: &glyphs };
     spawn(&mut commands, &mut c, s, view.as_deref(), view_w);
 }
@@ -294,6 +300,29 @@ impl Ctx<'_> {
     }
 }
 
+/// The information box's bracket with Sharp on: the left side down the box's height and the
+/// bottom across its width, meeting in the corner (the fading ends drawn to their end).
+fn info_lines() -> crate::vector_menu::Drawing {
+    info_bracket(INFO.x, INFO.y)
+}
+
+/// An information box's bracket with Sharp on, in a box `w` by `h`: [`info_lines`]' two
+/// lines, the left side down its height and the bottom across its width, meeting in the
+/// corner. The casino games' and caravan's boxes are lockpicking's ([`sharp_info_box`])
+/// [design: "check all box UIs and make sure they have their
+/// Sharp font version"].
+pub(crate) fn info_bracket(w: f32, h: f32) -> crate::vector_menu::Drawing {
+    crate::vector_menu::Drawing::new(w, h).vline(0.0, 0.0, h).hline_up(0.0, w, h)
+}
+
+/// An information box `w` by `h` with Sharp on, its top left at `x, y`: [`info_bracket`]
+/// over the boxes' backing (`crate::vector_menu`), as lockpicking's own. The backing takes
+/// the place of the soft glass behind the rows (`crate::casino_hud::glass`), which the game's
+/// font keeps.
+pub(crate) fn sharp_info_box(p: &mut ChildSpawnerCommands, c: &mut Ctx, x: f32, y: f32, w: f32, h: f32, color: Color) {
+    crate::vector_menu::spawn(p, &info_bracket(w, h).fill(0.0, 0.0, w, h), x, y, color, c.images);
+}
+
 fn spawn(commands: &mut Commands, c: &mut Ctx, s: &Session, view: Option<&LockView>, view_w: f32) {
     let bright = amber(255.0);
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
@@ -321,10 +350,16 @@ fn spawn(commands: &mut Commands, c: &mut Ctx, s: &Session, view: Option<&LockVi
             // The information box.
             let info = Node { position_type: PositionType::Absolute, left: u(INFO_IN), bottom: u(INFO_IN), width: u(INFO.x), height: u(INFO.y), ..default() };
             m.spawn(info).with_children(|b| {
-                c.image(b, "interface\\shared\\line\\fade_to_top.dds", at(0.0, 0.0, THICK, FADE), bright);
-                c.image(b, "interface\\shared\\line\\solid.dds", at(0.0, FADE - THICK, THICK, INFO.y - FADE), bright);
-                c.image(b, "interface\\shared\\line\\solid.dds", at(0.0, INFO.y - THICK, INFO.x - FADE, THICK), bright);
-                c.image(b, "interface\\shared\\line\\fade_to_right.dds", at(INFO.x - FADE - THICK, INFO.y - THICK, FADE, THICK), bright);
+                if crate::vector_menu::on() {
+                    // Sharp: the bracket's two lines joined in the corner, ending square,
+                    // over the boxes' backing (`crate::vector_menu`).
+                    crate::vector_menu::spawn(b, &info_lines().fill(0.0, 0.0, INFO.x, INFO.y), 0.0, 0.0, bright, c.images);
+                } else {
+                    c.image(b, "interface\\shared\\line\\fade_to_top.dds", at(0.0, 0.0, THICK, FADE), bright);
+                    c.image(b, "interface\\shared\\line\\solid.dds", at(0.0, FADE - THICK, THICK, INFO.y - FADE), bright);
+                    c.image(b, "interface\\shared\\line\\solid.dds", at(0.0, INFO.y - THICK, INFO.x - FADE, THICK), bright);
+                    c.image(b, "interface\\shared\\line\\fade_to_right.dds", at(INFO.x - FADE - THICK, INFO.y - THICK, FADE, THICK), bright);
+                }
                 // The rows' titles are the file's game settings (`Words`, from the game
                 // strings table) [documented: lockpick_menu.xml].
                 let words = &s.words;
@@ -392,7 +427,7 @@ pub fn draw_debug(
     formats: Option<Res<CompressedImageFormatSupport>>,
     glyphs: Res<crate::pad::PadGlyphs>,
     roots: Query<Entity, With<LockpickDebugRoot>>,
-    (mut kit, mut shown): (Local<Option<Kit>>, Local<Option<String>>),
+    (mut kit, mut shown): (Local<crate::interface::Kept<Kit>>, Local<Option<String>>),
 ) {
     let key = screen.0.as_ref().filter(|_| debug.0).map(debug_key);
     if key == *shown {
@@ -404,7 +439,11 @@ pub fn draw_debug(
     *shown = key;
     let Some(s) = screen.0.as_ref().filter(|_| debug.0) else { return };
     let bc = crate::interface::bc_supported(formats.as_deref());
-    let kit = kit.get_or_insert_with(|| Kit::load(data.as_deref(), &mut images, bc));
+    // New letters (`crate::vector_font::screen_face`): drawn again.
+    if kit.stale() {
+        *shown = None;
+    }
+    let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
     let mut c = Ctx { kit, data: data.as_deref(), images: &mut images, bc, glyphs: &glyphs };
     let g = &s.game;
     let bright = amber(255.0);
@@ -501,6 +540,26 @@ pub fn fade(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drawing's lines as rectangles.
+    pub(crate) fn rects(d: &crate::vector_menu::Drawing) -> Vec<Rect> {
+        d.parts
+            .iter()
+            .map(|p| match &p.form {
+                crate::vector_hud::Form::Rect(r) => *r,
+                _ => panic!("a line is a rectangle"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_info_bracket_meets_in_its_corner() {
+        use crate::vector_menu::LINE;
+        let d = info_lines();
+        assert_eq!(d.size, INFO);
+        // The side runs to the box's foot, the bottom from its left edge: one corner.
+        assert_eq!(rects(&d), vec![Rect::new(0.0, 0.0, LINE, INFO.y), Rect::new(0.0, INFO.y - LINE, INFO.x, INFO.y)]);
+    }
 
     #[test]
     fn the_pointer_hides_over_the_lock_only() {

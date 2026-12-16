@@ -1,0 +1,19 @@
+[[scenario]]
+name = "load-origin-fall"
+source = "#6805: reports from four installs found the player at the world origin of WastelandNV, (0, 0, 2), in a session's first seconds, and the fall-through rule put them on the terrain there; the rule now waits for the game's placement (the start's or the save's, a travel's arrival) and puts a player found at the origin back where the game put them. A save in Goodsprings loaded while playing (the new run starts from it) places the player at the save both times, never at the origin"
+areas = ["save", "physics"]
+paths = ["engine/nvf-play/src/player.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/save.rs", "engine/nvforever/src/handoff.rs"]
+# The save waits past the add-on packs' message boxes (each held 0.3 s), as load-handoff's.
+env = { NVFOREVER_HOME = "origin-fall-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "20:save origin-fall-test;22:load origin-fall-test", NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 90
+ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its world is in"
+expect = [
+  { re = 'save: wrote .*origin-fall-test\.nvfsave', label = "the save is written" },
+  { re = 'load: restored .*origin-fall-test\.nvfsave: \d+ changed references', label = "the new run restores the save" },
+  { re = 'player placed: feet \(-68\d{3}, \d{4}, ', min = 2, label = "the start and the loaded save both place the player in Goodsprings, where the save was made" },
+  { re = 'player placed: feet \(-?0, -?0, ', count = 0, label = "no placement at the world origin" },
+  { re = 'player fell through at \(-?0, -?0, ', count = 0, label = "the fall-through rule never puts the player on the ground at the world origin" },
+  { text = "player stood at the world origin", count = 0, label = "the player is never found at the world origin" },
+  { text = "the new run took over and its world is in; ending it", label = "the new run's world comes in" },
+]

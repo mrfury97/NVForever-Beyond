@@ -1,0 +1,18 @@
+[[scenario]]
+name = "settings-quality-presets-missing"
+source = "#1966: without any of the preset files the Quality row is not registered, and the log says why once (engine/nvforever/src/quality.rs; the Enhanced effects row is gone, the menu overhaul, owner 2026-11-15)"
+note = "NVF_PLAY_TEST_QUALITY_PRESETS names a folder that does not exist; the aid's quality=Low then finds no such row"
+areas = ["settings"]
+paths = ["engine/nvforever/src/quality.rs", "engine/nvforever/src/settings.rs"]
+env = { NVF_PLAY_TEST_QUALITY_PRESETS = "{repo}/tools/smoke/fixtures/quality-presets-none", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:layout,12:quality=Low" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 17
+expect = [
+  { re = 'quality presets: none of low\.ini, medium\.ini, high\.ini, VeryHigh\.ini in .*quality-presets-none: the Quality row is not shown', count = 1, label = "said once" },
+  { re = 'settings layout: \d+ row\(s\) in 8 tab\(s\), 0 not in the table', label = "every row still has its place" },
+  { re = 'NVF_PLAY_TEST_SETTINGS: no switch "quality"', label = "there is no Quality row to take a preset" },
+]
+forbid = [
+  { text = "settings layout: quality ->", label = "no Quality row" },
+  { text = "the Quality row reads", label = "nothing to read" },
+]

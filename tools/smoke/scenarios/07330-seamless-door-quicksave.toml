@@ -1,0 +1,25 @@
+[[scenario]]
+name = "seamless-door-quicksave"
+source = "#5771 (docs/design/seamless-doors.md §4, save-load.md; review of #6118, S7): with the Seamless doors row on, QuickSave while a place is loaded ahead behind a door saves, and the place stays loaded ahead; QuickSave while the door's black moves the player is refused (save.rs blocked: a seamless door is moving you). The first half of a round trip: seamless-door-quickload loads the save"
+note = "seamless-door-instant's start: 120 units in front of the Prospector Saloon's outside door 0x0010636F, the row on from the start, the saloon loaded ahead at once. QuickSave (F5) at 1 s; E at 3 s (the saloon never drawn in the run: the black held while its pipelines are made) and F5 again at 3.1 s, under the black. NVFOREVER_HOME keeps the run off the real quicksave"
+areas = ["save", "activation"]
+paths = ["engine/nvf-play/src/save.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvforever/src/world.rs"]
+env = { NVFOREVER_HOME = "seamless-save-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_KEYS = "1:f5,3.1:f5", NVF_PLAY_TEST_ACTIVATE = "3" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 8
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, the saloon loaded ahead (quicksave)" },
+  { text = "save: QuickSave key", min = 2, label = "both F5 presses reach the save code (quicksave)" },
+  { re = 'save: wrote .*quicksave\.nvfsave', count = 1, label = "the first QuickSave, the saloon loaded ahead, is written (quicksave)" },
+  { text = "save: not now: a seamless door is moving you", count = 1, label = "the second, under the door's black, is refused (quicksave)" },
+  { re = 'seamless: crossed 0x0010636F into .* \(Held, ', label = "E on the door after the save goes in: a held crossing (quicksave)" },
+]
+order = [[
+  { re = 'save: wrote .*quicksave\.nvfsave', label = "the save written" },
+  { re = 'seamless: door 0x0010636F holds black', label = "then E holds black" },
+  { text = "save: not now: a seamless door is moving you", label = "then the save under the black refused" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for interior 00106185', label = "a loading screen into the saloon (quicksave)" },
+  { re = 'seamless: released ', label = "the saloon loaded ahead let go by the save (quicksave)" },
+]

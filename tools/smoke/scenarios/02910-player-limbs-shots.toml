@@ -1,0 +1,16 @@
+[[scenario]]
+name = "player-limbs-shots"
+source = "issue #1345; docs/spec-notes/combat-rules.md §12: NPC shots select a part on the player's capsule and damage its condition [design]"
+note = "[design] combat-violet's Hunting Rifle setup, without god mode. Health 5000 keeps the player alive while Violet fires. Six conditions are read at the end; at least one must be below 100. Not yet run."
+areas = ["combat"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-game/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "3:player.setav health 5000;3.3:close;42:player.getav PerceptionCondition;42.1:player.getav EnduranceCondition;42.2:player.getav LeftAttackCondition;42.3:player.getav RightAttackCondition;42.4:player.getav LeftMobilityCondition;42.5:player.getav RightMobilityCondition;42.8:close" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--npc-packages", "FiendVioletRef"]
+run_seconds = 45
+expect = [
+  "fights the player with WeapHuntingRifle (gun)",
+  { re = "combat: the player's (?:head|torso|left arm|right arm|left leg|right leg) takes [0-9.]+, condition (?P<n>[0-9.]+)", range = [0, 99.9], label = "a rifle shot takes player limb condition" },
+  { re = 'console: GetActorValue on player >> [0-9.]+', count = 6, label = "all six conditions after rifle hits are read" },
+  { re = 'console: GetActorValue on player >> (?P<n>[0-9.]+)', range = [0, 99.99], label = "a final condition after rifle hits is below 100" },
+]
+forbid = ["god mode: no damage taken", "combat: the player died"]

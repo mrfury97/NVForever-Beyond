@@ -1,0 +1,19 @@
+[[scenario]]
+name = "critical-stage-cull"
+source = "script-function audit 2026-10-19: SetCriticalStage GooEnd / DisintegrateEnd cull the reference's 3D and remove its Havok data [documented: GECK wiki SetCriticalStage]; it stays enabled"
+note = "in Goodsprings, Easy Pete is brought 300 units north of the player at 14 s and killed at 15 s (he drops as a ragdoll); at 19 s the console sets his critical stage to GooEnd: his body is no longer drawn and its ragdoll leaves the physics world; IsInCriticalStage GooEnd reads 1"
+areas = ["scripts", "rendering", "combat"]
+paths = ["crates/fnv-game/src/functions/objects.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:moveto:EasyPeteRef:player:0:300:0,15:kill:EasyPeteRef", NVF_PLAY_TEST_CONSOLE = "19:EasyPeteRef.setcriticalstage gooend;19.3:EasyPeteRef.isincriticalstage gooend;19.6:EasyPeteRef.getdisabled;19.9:close" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 24
+expect = [
+  { text = "culled by its critical stage", count = 1, label = "the script runtime culls Easy Pete" },
+  { re = 'reference 0x[0-9A-F]{8} culled \(critical stage\): [1-9]\d* render entities updated', label = "his body is hidden" },
+  { re = 'console: IsInCriticalStage on EasyPeteRef >> 1\.00', label = "IsInCriticalStage GooEnd reads 1" },
+  { re = 'console: GetDisabled on EasyPeteRef >> 0\.00', label = "he stays enabled" },
+]
+order = [[
+  "console: > EasyPeteRef.setcriticalstage gooend",
+  "culled by its critical stage",
+]]

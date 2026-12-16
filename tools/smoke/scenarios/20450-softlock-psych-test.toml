@@ -1,0 +1,20 @@
+[[scenario]]
+name = "softlock-psych-test"
+source = "issue #6807 (players' reports 0.8.1-0.9.2: controls_held at VCG01 80 in Doc Mitchell's house, 4 installs): the psych test's own path. Stage 80 sends Doc to his chair (VCG01DocMitchellTravelToExamSpot); the couch trigger VCG01DocMitchellCouchTriggerREF (SCPT 0x001055B4) completes objective 40 and turns movement, Pip-Boy, fighting, rollover and sneaking off when the player sits on the couch; Doc's chair trigger (SCPT 0x00105BCB) or the couch's own check starts the test (StartConversation) once both sit; the test's last answer sets stage 85 and stage 110 gives movement back [observed: fnvtool script decompile FalloutNV.esm]. The players' hold is not reproduced by this path (see the issue)"
+note = "A full new game, the opening's menus answered. After stage 55 the player is put in the Vigor Tester's trigger and uses the tester, as a player does; Doc's lines take the quest to stage 80, and a second later the player sits on the couch, before Doc reaches his chair. Every answer of the test is the first offered"
+areas = ["quests", "scripts", "dialogue", "chargen"]
+paths = ["crates/fnv-game/src/softlock.rs", "crates/fnv-game/src/ai.rs", "engine/nvf-play/src/script_trigger.rs", "engine/nvforever/src/furniture.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SOFTLOCK_SECS = "20", NVF_PLAY_TEST_TALK = "0@VCG01=80:*=0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0", NVF_PLAY_TEST_SCRIPT = "3@VCG01=55:moveto:player:0x00104C16,12@VCG01=60:activate:0x00104C13,1@VCG01=80:activate:0x00103E55" }
+args = ["--play", "--new-game", "--no-voice"]
+run_seconds = 260
+order = [[
+  "VCG01 stage 80 set",
+  { text = "furniture: the player uses 00103E55", label = "the player sits on the couch" },
+  { text = "player controls: movement, Pip-Boy, fighting, rollover text, sneaking disabled by scripts", label = "the couch trigger holds the player" },
+  { text = "furniture: 00104C0F is on 001055B8", label = "Doc sits in his chair" },
+  { text = "conversation with DocMitchellREF started (topic GREETING)", label = "the psych test starts" },
+  { text = "VCG01 stage 85 set", label = "the last answer ends the test" },
+  { text = "VCG01 stage 110 set", label = "the tag skill and trait menus and Doc's lines take the opening on" },
+  { text = "player controls: Pip-Boy, fighting, sneaking disabled by scripts", label = "movement is given back" },
+]]
+forbid = [{ re = 'softlock: controls_held', label = "the player is never left held" }]

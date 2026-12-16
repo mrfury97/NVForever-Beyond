@@ -28,6 +28,13 @@ Every non-2xx answer has the body `{"error": "<code>", "message": "<text for the
   letters, digits and `._/-`. The service lowercases it. A missing or malformed one, or one the
   word filter blocks, reads as `unknown`. It is self-reported: a label for telling builds apart
   and blocking a misbehaving one, never proof that a build is genuine.
+- `edition` (optional, #8026) is the game's store edition as its record-less store files say
+  it (`engine/nvforever/src/coop/edition.rs`): `""` for none of them, `"GOG"` for GOG's
+  `FalloutNV_lang.esp`. The service keeps at most 32 ASCII letters, digits and `+` of it
+  (`wire::clean_edition`) and passes it on as sent; a missing one stays missing (nothing is
+  known, so the game shows no notice). The `load_order_hash` already leaves those files out, so
+  a differing `edition` never refuses a join: the game only tells each player. Old services
+  ignore the field, and old games send none; both only lose the notice.
 
 - 200: `{"code":"K7QM2X","host_secret":"…","stun":["stun.cloudflare.com:3478","stun.l.google.com:19302"],"expires":1764000000}`.
   - `code` is 6 random characters of Crockford base32. The game shows it as `K7Q-M2X`.
@@ -48,9 +55,10 @@ Every non-2xx answer has the body `{"error": "<code>", "message": "<text for the
 
 - The code is accepted in any typed form: dash or not, any case, with `O`, `I` and `L` read as
   `0`, `1` and `1`.
-- 200: `{"protocol":138,"build":"0.8.1","origin":"lootjunkieazza/nvforever","load_order_hash":"…","players":2,"max_players":6,"full":false}`.
+- 200: `{"protocol":138,"build":"0.8.1","origin":"lootjunkieazza/nvforever","load_order_hash":"…","players":2,"max_players":6,"full":false,"edition":"GOG"}`.
   The game compares `protocol` and `load_order_hash` with its own and explains a mismatch
-  before it tries anything.
+  before it tries anything. `edition` is the host's (absent when the host sent none); a
+  different one than the guest's is told, never refused.
 - 404 `not_found`.
 - 429: the rate limit. A zone rate-limiting rule on `nv-forever.com` allows 10 requests per
   10 s per IP across every `/v1/lobbies` path, the socket upgrade included. Past that, it blocks
@@ -60,7 +68,10 @@ Every non-2xx answer has the body `{"error": "<code>", "message": "<text for the
   approximate per location and only a soft first check; its 429 is the JSON error body
   `rate_limited` with `Retry-After: 60`. One lobby also answers at most one info lookup a
   second (#3795 section 5), whoever asks; past that, the same JSON body with `Retry-After: 1`.
-  The stand-in has no limit.
+  The stand-in has no rate limit. It does cap what it holds (#7910): past its lobby cap a
+  create, and past its per-lobby socket cap a socket upgrade, get the same JSON
+  `rate_limited` body. `nvf-signal-server` adds `Retry-After: 5`, and answers a connection past
+  its connection caps the same way.
 
 ### `GET /v1/lobbies/{code}/ws`: the lobby socket
 
@@ -73,7 +84,7 @@ Every non-2xx answer has the body `{"error": "<code>", "message": "<text for the
 | type | From | Fields | Meaning |
 |---|---|---|---|
 | `host` | host | `wire`, `host_secret` | I am this lobby's host. Again after a reconnect: a new socket replaces the old one. |
-| `join` | guest | `wire`, `name`, `key`, `candidates`, `origin` (optional) | Let me in. `key` is 64 lowercase hex. `origin` as for `POST /v1/lobbies`. A blocked origin gets `error` `origin_blocked`, and the socket closes. |
+| `join` | guest | `wire`, `name`, `key`, `candidates`, `origin` (optional), `edition` (optional) | Let me in. `key` is 64 lowercase hex. `origin` and `edition` as for `POST /v1/lobbies`. A blocked origin gets `error` `origin_blocked`, and the socket closes. |
 | `accept` | host | `peer`, `candidates` | Let this guest in. My candidates so far. |
 | `decline` | host | `peer`, `reason` | Turn this guest away. |
 | `candidates` | either | `peer` (host only, optional), `candidates` | Found more (trickle). From the host, no `peer` means every accepted guest. |
@@ -94,7 +105,7 @@ in `docs/spec-notes/nat-traversal.md`, "Hosted relay"). A receiver skips kinds i
 |---|---|---|---|
 | `hosting` | host | `code`, `peers` | After a good `host`. `peers` lists the guests still in the lobby. |
 | `waiting` | guest | `peer` | After a good `join`. `peer` is the guest's number (1, 2, …, never reused in a lobby). |
-| `join` | host | `peer`, `name`, `key`, `candidates`, `origin` | A guest asks. `name` is the guest's, or `Courier` when the word filter blocks it. `origin` is the guest's, cleaned (`unknown` when it sent none). |
+| `join` | host | `peer`, `name`, `key`, `candidates`, `origin`, `edition` (optional) | A guest asks. `name` is the guest's, or `Courier` when the word filter blocks it. `origin` is the guest's, cleaned (`unknown` when it sent none). `edition` is the guest's, cleaned, absent when it sent none. |
 | `accepted` | guest | `host_key`, `host_name`, `candidates` | The host accepted. `host_name` is the host's `name`, or `Courier` when the word filter blocks it. |
 | `declined` | guest | `reason` | The host declined. The socket closes. A `reason` the word filter blocks arrives empty. |
 | `candidates` | either | `peer` (to the host), `candidates` | Passed on. A guest's candidates go only after it is accepted. |
@@ -236,6 +247,8 @@ The stand-in has no word filter, so it never answers `offensive_text`.
 - When the host socket closes, the lobby and its guests wait 120 s for a new `host` with the
   same secret. Then every socket gets `closed` `expired` and the code is free.
 - `bye` from the host ends the lobby at once: `closed` `host_left`.
+  A host's game that restarts for a load sends no `bye`: its socket closes and its new run
+  sends `host` with the secret within the grace (#7517).
 - A guest's socket closing is a `left` to the host.
 - `full` counts the host: players = 1 + guests. A declined guest does not count.
 

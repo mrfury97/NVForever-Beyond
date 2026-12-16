@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-back-in-your-own-backyard"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/back-in-your-own-backyard.actions.json: Back in Your Own Backyard (VNelson): the three NCR hostages freed, Milo pays (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/back-in-your-own-backyard.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/back-in-your-own-backyard.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VNelson 10.running", equals = true, label = "back-in-your-own-backyard, milestone: VNelson 10: running = true" },
+  { json = "observations.?label=milestone: VNelson 10.stage", equals = 10, label = "back-in-your-own-backyard, milestone: VNelson 10: stage = 10" },
+  { json = "observations.?label=milestone: VNelson 10.objective.10.displayed", equals = true, label = "back-in-your-own-backyard, milestone: VNelson 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VNelson 15.var.NumHostages", equals = 3.0, label = "back-in-your-own-backyard, milestone: VNelson 15: var.NumHostages = 3.0" },
+  { json = "observations.?label=milestone: VNelson 15.var.HostagesFreed", equals = 1.0, label = "back-in-your-own-backyard, milestone: VNelson 15: var.HostagesFreed = 1.0" },
+  { json = "observations.?label=milestone: VNelson 15.objective.15.displayed", equals = true, label = "back-in-your-own-backyard, milestone: VNelson 15: objective.15.displayed = true" },
+  { json = "observations.?label=final: VNelson 100.stage", equals = 100, label = "back-in-your-own-backyard, final: VNelson 100: stage = 100" },
+  { json = "observations.?label=final: VNelson 100.done.100", equals = true, label = "back-in-your-own-backyard, final: VNelson 100: done.100 = true" },
+  { json = "observations.?label=final: VNelson 100.completed", equals = true, label = "back-in-your-own-backyard, final: VNelson 100: completed = true" },
+  { json = "observations.?label=final: VNelson 100.var.MiloTalk", equals = 6.0, label = "back-in-your-own-backyard, final: VNelson 100: var.MiloTalk = 6.0" },
+  { json = "steps.*.error", count = 0, label = "back-in-your-own-backyard: no step fails" },
+  { json = "given_errors.*", count = 0, label = "back-in-your-own-backyard: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "fort-slave-packs-not-floating"
+source = "issue #2439 (owner): at the Fort two slave backpacks hung in the sky with no NPC near. They are placed references of NVSlaveBackpack (0x0013732C, 0x0013732D; ARMO 0x00127C6A, Non-Playable, no world model MOD2) 565 and 913 units above the ground; their biped model was drawn at the reference. Armour only ever worn has no world look now (fnv_world::placed::worn_only; engine/nvforever/src/world.rs spawn_model)"
+note = "the owner's spot on the rise west of the camp, looking south-east at 17:00 as in the report's screenshot; frames in target/smoke (fort_packs.png). The two backpack slaves (LvlFortSlaveBackpack 0x00154414, 0x00154415) still wear theirs"
+areas = ["world"]
+paths = ["crates/fnv-world/src/placed.rs", "engine/nvforever/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "6:120:5", NVF_PLAY_TEST_SHOTS = "14:fort_packs.png", NVF_PLAY_TEST_CONSOLE = "12:00154414.getitemcount 00127C6A;00154415.getitemcount 00127C6A;12.5:close" }
+args = ["--world", "WastelandNV", "--pos=89242,46819,8095", "--play", "--hour", "17", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { re = 'world: 0x0013732C NVSlaveBackpack: armour only ever worn', label = "the lower floating pack is not drawn on its own" },
+  { re = 'world: 0x0013732D NVSlaveBackpack: armour only ever worn', label = "the upper floating pack is not drawn on its own" },
+  { re = 'console: GetItemCount on 0x0015441[45] >> 1\.00', count = 2, label = "both backpack slaves still carry their pack" },
+]

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "look-sensitivity-read"
+source = "owner 2026-11-03 (#1451): the second half of the look round trip: a new start in look-sensitivity-write's home takes Invert Y, the mouse's and the stick's sensitivity it stored from NVForever.ini"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/bindings.rs"]
+env = { NVFOREVER_HOME = "look-sensitivity-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 12
+expect = [
+  # 162 lines: Pixel Velocity Match adds two INI lines (on top of Vanity Camera #6799 and Push to Talk).
+  { re = 'controls: 162 of 162 line\(s\) read from .*NVForever\.ini, 8 changed: Invert Y 1, Mouse Sensitivity 0\.003, Input Device Controller, \[Controller\] Stick Sensitivity 0\.5, Mouse Vertical Sensitivity 0\.8, \[Controller\] Stick Vertical Sensitivity 1\.2, Mouse Aim Sensitivity 0\.6, \[Controller\] Stick Aim Sensitivity 1\.5; input device Controller', label = "the stored Invert Y, the two sensitivities, the two vertical sensitivities (#2201) and the two aim sensitivities are taken at the start" },
+]

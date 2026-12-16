@@ -1,0 +1,13 @@
+[[scenario]]
+name = "animated-collision-load"
+source = "#1396: the second half: --load the save animated-collision-write made; the plant is drawn again at Forward's end (the last group asked of it, saved with the game) and its collision body follows Forward"
+areas = ["object-anims", "physics", "save"]
+paths = ["engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/prepare.rs", "engine/nvforever/src/object_anims.rs", "crates/fnv-game/src/anims.rs", "crates/fnv-collide/src/anim.rs"]
+env = { NVFOREVER_HOME = "animated-collision-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--load", "smoke-animated", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'load: restored .*smoke-animated\.nvfsave', label = "the save loads" },
+  "playgroup: 0x00106B2E drawn again, shows Forward at its end",
+  { re = 'phys: 0x00106B2E: 1 animated collision bodies follow Forward at 0\.0\d s', label = "its collision body follows Forward, held at the end" },
+]

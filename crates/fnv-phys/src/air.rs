@@ -87,6 +87,35 @@ pub fn air_step(v: [f32; 2], key: [f32; 2], full: bool, dt: f32) -> [f32; 2] {
     [v[0] + g * (t[0] - v[0]), v[1] + g * (t[1] - v[1])]
 }
 
+/// [`air_step`] with a layered air-control scale (`1.0` matches [`air_step`] verbatim;
+/// `0.0` preserves current velocity `v`; values `> 1.0` increase mid-air steering gain
+/// and late-press air speed towards the key velocity) [design: Code Mods 0.2 Phase 2B].
+pub fn air_step_scaled(v: [f32; 2], key: [f32; 2], full: bool, dt: f32, scale: f32) -> [f32; 2] {
+    if !scale.is_finite() || (scale - 1.0).abs() <= 1e-6 {
+        return air_step(v, key, full, dt);
+    }
+    let scale = scale.max(0.0);
+    if scale <= 1e-6 {
+        return v;
+    }
+    if is_zero(key) {
+        let gain = (AIR_GAIN * scale).min(1.0);
+        let s = 1.0 - per_step(gain, dt);
+        return [v[0] * s, v[1] * s];
+    }
+    let l = len(key);
+    let t = if full || l == 0.0 {
+        key
+    } else {
+        let cap = (AIR_CONTROL_SPEED * scale).min(l);
+        let s = cap / l;
+        [key[0] * s, key[1] * s]
+    };
+    let gain = (AIR_GAIN * scale).min(1.0);
+    let g = per_step(gain, dt);
+    [v[0] + g * (t[0] - v[0]), v[1] + g * (t[1] - v[1])]
+}
+
 /// Horizontal velocity in the air with no movement key: decays towards zero.
 pub fn release(v: [f32; 2], dt: f32) -> [f32; 2] {
     let s = 1.0 - per_step(AIR_GAIN, dt);

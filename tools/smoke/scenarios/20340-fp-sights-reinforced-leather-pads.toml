@@ -1,0 +1,16 @@
+[[scenario]]
+name = "fp-sights-reinforced-leather-pads"
+source = "#5839 (player report): with Leather Armor, Reinforced worn, aiming the 9mm Pistol down its sights showed a brown leather piece filling the bottom of the view. Its model mark2leather.nif keeps the right sleeve as partition 5 of Armor:0, beside both shoulder pads (5000, 3000) and torso (0); the arms rig drew none of Armor:0 (no right sleeve) and the third-person body kept all of it, sleeve and pads, in front of the eye with the body in first person on (first_person::limb_in_other_shape: the arms now draw that shape's partition 5 alone). The log says whether the body in first person is on"
+note = "the player wears Leather Armor, Reinforced (0x001264FE) in Goodsprings with the 9mm Pistol (0x000E3778, the report's gun) down its sights from 6 s; frames at 9 and 10 s: the rear sight and, under it across the bottom middle, the two leather-gloved hands on the grip (LeatherArmorGloveR/L), no shoulder pad. The same frame with plain Leather Armor shows the same gloves the same way (2026-12-10): the brown piece of the report is most likely the gloves (observer check 5839-reinforced-leather-first-person-sleeve)"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "001264FE,000E3778", NVF_PLAY_TEST_CONTROL = "3:weapon,6:aim", NVF_PLAY_TEST_SHOTS = "9:fp_sights_reinforced_leather.png,10:fp_sights_reinforced_leather_b.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 11
+expect = [
+  { text = "first-person body: off", label = "the log says the body in first person is off" },
+  { re = 'player body: armour drawn \[[^\]]*"ArmorLeatherReinforced"', label = "the reinforced leather armour is worn" },
+  { re = '(?i)player First rig part \S+ \S*mark2leather\.nif: Armor:0 keeps a sleeve beside other pieces: its arm partition\(s\) \[5\] alone are drawn', label = "of Armor:0 the arms draw the right sleeve (partition 5) alone, not the pads" },
+  { re = '(?i)player First rig part armor \S+ \S*mark2leather\.nif: shapes \[[^\]]*"Armor:0"', label = "the right sleeve is among the arms rig's shapes" },
+  { text = "true iron sights: the sights are on the eye", label = "the pistol is down its sights for the frames" },
+]

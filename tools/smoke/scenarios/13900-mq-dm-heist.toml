@@ -1,0 +1,34 @@
+[[scenario]]
+name = "mq-dm-heist"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/dead-money-heist.actions.json, Dead Money part 2: Put the Beast Down, Curtain Call at the Tampico, Last Luxuries, Heist of the Centuries (Elijah left in the vault, MQ03 100) and the end slides to the bunker transition"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/dead-money-heist.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/holotapes.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "DeadMoney.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/dead-money-heist.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: the casino switch thrown (MQ03a 10).done.10", equals = true, label = "milestone: the casino switch thrown (MQ03a 10): done.10 = true" },
+  { json = "observations.?label=milestone: the casino switch thrown (MQ03a 10).stage", equals = 10, label = "milestone: the casino switch thrown (MQ03a 10): stage = 10" },
+  { json = "observations.?label=milestone: NVDLC01MQ03a 100 (Put the Beast Down done).completed", equals = true, label = "milestone: NVDLC01MQ03a 100 (Put the Beast Down done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ03a 100 (Put the Beast Down done).stage", equals = 100, label = "milestone: NVDLC01MQ03a 100 (Put the Beast Down done): stage = 100" },
+  { json = "observations.?label=milestone: NVDLC01MQ03b 100 (Curtain Call at the Tampico done).completed", equals = true, label = "milestone: NVDLC01MQ03b 100 (Curtain Call at the Tampico done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ03b 100 (Curtain Call at the Tampico done).stage", equals = 100, label = "milestone: NVDLC01MQ03b 100 (Curtain Call at the Tampico done): stage = 100" },
+  { json = "observations.?label=milestone: NVDLC01MQ03c 100 (Last Luxuries done).completed", equals = true, label = "milestone: NVDLC01MQ03c 100 (Last Luxuries done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ03c 100 (Last Luxuries done).stage", equals = 100, label = "milestone: NVDLC01MQ03c 100 (Last Luxuries done): stage = 100" },
+  { json = "observations.?label=milestone: Vera's voice threaded (MQ03 20).done.20", equals = true, label = "milestone: Vera's voice threaded (MQ03 20): done.20 = true" },
+  { json = "observations.?label=milestone: Vera's voice threaded (MQ03 20).stage", equals = 20, label = "milestone: Vera's voice threaded (MQ03 20): stage = 20" },
+  { json = "observations.?label=milestone: the vault elevator opened (MQ03 30).done.30", equals = true, label = "milestone: the vault elevator opened (MQ03 30): done.30 = true" },
+  { json = "observations.?label=milestone: the vault elevator opened (MQ03 30).stage", equals = 30, label = "milestone: the vault elevator opened (MQ03 30): stage = 30" },
+  { json = "observations.?label=milestone: Elijah contacted (MQ03 40).done.40", equals = true, label = "milestone: Elijah contacted (MQ03 40): done.40 = true" },
+  { json = "observations.?label=milestone: Elijah contacted (MQ03 40).stage", equals = 40, label = "milestone: Elijah contacted (MQ03 40): stage = 40" },
+  { json = "observations.?label=milestone: Elijah locked in, escape (MQ03 50).done.50", equals = true, label = "milestone: Elijah locked in, escape (MQ03 50): done.50 = true" },
+  { json = "observations.?label=milestone: Elijah locked in, escape (MQ03 50).stage", equals = 50, label = "milestone: Elijah locked in, escape (MQ03 50): stage = 50" },
+  { json = "observations.?label=milestone: NVDLC01MQ03 100 (Heist of the Centuries done).completed", equals = true, label = "milestone: NVDLC01MQ03 100 (Heist of the Centuries done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ03 100 (Heist of the Centuries done).stage", equals = 100, label = "milestone: NVDLC01MQ03 100 (Heist of the Centuries done): stage = 100" },
+  { json = "observations.?label=milestone: the end slides started (NVDLC01Ending).running", equals = true, label = "milestone: the end slides started (NVDLC01Ending): running = true" },
+  { json = "observations.?label=milestone: the end slides started (NVDLC01Ending).var.bfailurestate", equals = 0.0, label = "milestone: the end slides started (NVDLC01Ending): var.bfailurestate = 0.0" },
+  { json = "observations.?label=milestone: the end slides said, bunker transition started.found", equals = true, label = "milestone: the end slides said, bunker transition started: found = true" },
+  { json = "observations.?label=final: the end slides over, the player back at the bunker (NVDLC01BunkerTransitionTimer faded out).running", equals = false, label = "final: the end slides over, the player back at the bunker (NVDLC01BunkerTransitionTimer faded out): running = false" },
+  { json = "observations.?label=final: the end slides over, the player back at the bunker (NVDLC01BunkerTransitionTimer faded out).var.bfadeoutdone", equals = 1.0, label = "final: the end slides over, the player back at the bunker (NVDLC01BunkerTransitionTimer faded out): var.bfadeoutdone = 1.0" },
+  { json = "events.?info=0x01011DE9.speaker", equals = "0x01010A0E", label = "the narrator says Elijah's ending intro (INFO 0x01011DE9, fixed speaker Elijah, no GetIsID; #965)" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the Dead Money walkthrough report (addon-dm-report.md)"

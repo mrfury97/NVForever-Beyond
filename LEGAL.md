@@ -113,7 +113,10 @@ NVForever follows a clean-room process, in the spirit of OpenMW.
    `schemas/script/functions.json` (names, numbers and types only, cited as `xedit_index`
    or `xedit_param_types`), which the compiler's parameter table reads. That is the
    definitions used as documentation, in data, not their code (owner decision 2026-11-18,
-   #3006).
+   #3006). Mod Organizer 2's source code (GPL-3.0, the same licence as NVForever) may also
+   be read as documentation for how MO2 lays out its instance and profile files; no code
+   from it is copied, and any claim taken from it cites the MO2 file or function
+   (maintainer decision 2026-12-10, #7251).
 2. *The data files of a lawfully purchased copy.* We read the game's own archives and
    plugins and record what is in them: counts, layouts that decode with nothing left
    over, files that can be rewritten byte for byte.

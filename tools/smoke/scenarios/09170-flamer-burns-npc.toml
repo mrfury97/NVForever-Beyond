@@ -1,0 +1,14 @@
+[[scenario]]
+name = "flamer-burns-npc"
+source = "owner's playtest 2026-10-16: the player's flamer sets an NPC on fire; the burn has No Death Dispel, so a corpse burns on for the rest of its time (docs/spec-notes/hit-effects.md §4)"
+note = "god mode; the player is given a flamer (0000432D) and its fuel (00029371), put in front of Cook-Cook (000F5704) at 5 s and holds the trigger at his head from 11 s, aimed again each second while he steps back: at his torso the flame met the flamer he holds before his chest (a hit on the held weapon wears it and leaves the actor unhurt, combat.rs strike_weapon), and no burn was put on him in some runs. Moving him there loads the scripts that open about a dozen message boxes in a row (the pre-order packs, the add-ons' load messages: seen since 2026-10-26 at the latest); the trigger does nothing while one is up, so they close after 0.3 s and the weapon, aim and trigger wait until 9.5 s. The aim names Cook-Cook: aimed at the nearest NPC, it took a Fiend standing nearer in some runs, out of the flame's reach (#5726)"
+areas = ["combat", "effects"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/combat/**", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/aid.rs", "engine/nvforever/src/effect_particles.rs", "engine/nvforever/src/effect_shaders.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "0000432D", NVF_PLAY_TEST_GIVE = "00029371:400", NVF_PLAY_TEST_FACE = "5:000F5704", NVF_PLAY_TEST_CONTROL = "9.5:weapon,10.5:aimnpc=0.92:000F5704,11:fire,12:aimnpc=0.92:000F5704,13:aimnpc=0.92:000F5704,14:fire", NVF_PLAY_TEST_SHOTS = "13:npc_burning.png,16:npc_burning2.png" }
+args = ["--cell", "Goodsprings", "--pos=-43200,73000,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'hit effect: EnchFlamerEffect on \S+ by the player: FlamerFireDamage', label = "the player's flamer burns an NPC" },
+  { re = 'effect particles: Flames01 on ', label = "the NPC's flames drawn" },
+  { re = 'hit effect: EnchFlamerEffect on \S+ ends', label = "a burn ends" },
+]

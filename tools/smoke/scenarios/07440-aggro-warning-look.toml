@@ -1,0 +1,27 @@
+[[scenario]]
+name = "aggro-warning-look"
+source = "owner's playtest 2026-10-24, \"baby geckos were not showing the aggressive stay away from me warnings\" (crates/fnv-game/src/aggro.rs \"The look\", crates/fnv-ai/src/alert.rs Warnings, engine/nvforever/src/idles.rs creatures' combat idles): a young gecko warning the player stops and faces the player and draws its unarmed stance and holds it (owner 2026-10-25; the original drew and put it away every 2 s, capture `warnings`), not alerted, then attacks 15 s after its first warning; standing in the fight it plays its idle tree's combat idles (hiss, side hops)"
+note = "VERGSGecko6REF 0x00157B3C (VSpawnTier1GeckoSmall, a Young Gecko: Unaggressive, aggro radius 500, DefaultSandboxEditorLocation512 all day, which allows it); the player starts about 350 units east of its editor spot. The two GS02 gecko hunters 0x0016518B/0x0016518C (within 600 units) and the geckos 0x00157B3F, 0x00157B40, 0x00157B41 (within 5,000) are disabled so that no other fight is joined. At 3 s the player is moved 300 units from the gecko (#2011): at 12:00 the gecko is in a rolled lunch window, and before #2011 it stood there through a meal with no seat, about 350 units from the player; now it goes on wandering within 512 of its editor spot, as a sandboxer does, and could wander out of its 500-unit aggro radius before warning. From 4 s to 6 s the player runs a few short steps back and forth there (#2286): until #2286 the player's settling after the move counted as running and the gecko heard that; a player standing still is no footstep, so the steps are the noise it hears"
+areas = ["combat", "alert", "idles"]
+paths = ["crates/fnv-game/src/aggro.rs", "crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/idles.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/idles.rs", "engine/nvforever/src/creature_stance.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_MOVE = "4:0:1,4.4:0:-1,4.8:0:1,5.2:0:-1,5.6:0:0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:moveto:player:VERGSGecko6REF:300:0:0,1:call:0x0016518B:Disable,1:call:0x0016518C:Disable,1:call:0x00157B3F:Disable,1:call:0x00157B40:Disable,1:call:0x00157B41:Disable" }
+args = ["--play", "--pos=-66099,-24341,7400", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 50
+# The stop and the first warning come in the same frame, the AI thread's line first or
+# second (#5716): each is ordered before the second warning and the attack.
+order = [[
+  { re = 'provocation: VERGSGecko6REF 0x00157B3C warns the player inside its aggro radius \(warning 1;', label = "the gecko's first warning" },
+  { re = 'provocation: VERGSGecko6REF 0x00157B3C warns the player inside its aggro radius \(warning 2;', label = "its second warning" },
+  { re = 'provocation: VERGSGecko6REF 0x00157B3C attacks the player, who stayed inside its aggro radius', label = "then it attacks" },
+], [
+  { re = 'VERGSGecko6REF: stops and faces the player to warn it', label = "it stops and turns to the player" },
+  { re = 'provocation: VERGSGecko6REF 0x00157B3C warns the player inside its aggro radius \(warning 2;', label = "its second warning (after the stop)" },
+  { re = 'provocation: VERGSGecko6REF 0x00157B3C attacks the player, who stayed inside its aggro radius', label = "then it attacks (after the stop)" },
+]]
+expect = [
+  { re = 'creature stance: .*00157B3C draws \(warning the player\)', label = "warning, it draws its unarmed stance (the hiss) and holds it" },
+  { re = 'creature stance: .*00157B3C draws \(alerted\)', label = "fighting, it draws its stance and keeps it" },
+  { re = 'idle: .*VERGSGecko6REF.* plays .*NVgecko(Hiss|HopLeft|HopRight).*\(CombatIdle\)', label = "standing in the fight, it plays a gecko combat idle" },
+  { re = 'creature combat idle summary: (?P<n>[1-9]\d*) combat idles started', label = "combat idles in the idle summary" },
+  { re = 'npc combat: VERGSGecko6REF 0x00157B3C holds its attacks while its idle 0011E73F plays \(No attacking\)', label = "its hiss (IDLE flag No attacking) holds its attacks until it has played (docs/spec-notes/idles.md §9)" },
+]

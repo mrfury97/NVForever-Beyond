@@ -1,0 +1,27 @@
+[[scenario]]
+name = "rt-shadows-movables-bounce"
+source = "[design, #3009 RT look S2] docs/design/rt-shadows.md \"S2\": the bounce light unchanged with the effects' own structure on: rtgi-live-lamp's run (the lamp nearest the camera out of sight at 10 s and back at 18 s, each round read back and checked) with NVF_PLAY_DEBUG_RT_SHADOWS=hard: both rounds pass, the second giving the entry's volume again, beside the effects' structure built"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/rtgi_collect/assemble.rs", "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/live.rs", "engine/nvforever/src/rtgi_volume/entry/live/render.rs", "engine/nvf-rtgi/src/trace.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_CHECK = "1", NVF_PLAY_DEBUG_RTGI_LIVE_LAMP = "10:18", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  { re = 'rt shadows: [0-9A-F]{8} visit 0: the effects. structure built: ', label = "the effects' own structure built (rt-shadows-movables-bounce)" },
+  { re = 'rtgi live: check: [0-9A-F]{8} visit 0 round 1: PASS', label = "the bounce light's first round written whole (rt-shadows-movables-bounce)" },
+  { re = "rtgi live: check: [0-9A-F]{8} visit 0 round 2: PASS: .*the entry's light: within .*: yes", label = "the entry's volume again, within the gates (rt-shadows-movables-bounce)" },
+]]
+expect = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', count = 1, label = "the house lit at its entry (rt-shadows-movables-bounce)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: round \d+: ', count = 2, label = "a bounce round for each change, and no other (rt-shadows-movables-bounce)" },
+]
+forbid = [
+  { re = 'rtgi live: check: .*(FAIL|INCOMPLETE)', label = "a bounce round not written whole, or not read back (rt-shadows-movables-bounce)" },
+  { text = "the effects' structure was not made", label = "the effects' structure refused (rt-shadows-movables-bounce)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-movables-bounce)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-movables-bounce)" },
+]

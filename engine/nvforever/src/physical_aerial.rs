@@ -288,7 +288,8 @@ pub(crate) fn update_physical_aerial(
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
     let preset = presets.as_deref().map_or(Vec4::new(1.0, 1.0, 0.0, 0.0), |t| {
         let v = t.effective_values(in_studio);
-        Vec4::new(v.lighting.resolve(false, sky.sun_elevation()).sky, v.atmosphere.sky_saturation, 0.0, 0.0)
+        let sun_elev = sky.sun_elevation();
+        Vec4::new(v.lighting.resolve(false, sun_elev).sky, v.atmosphere.resolve(false, sun_elev).sky_saturation, 0.0, 0.0)
     });
 
     let aerial_strength = aerial_tuning.as_deref().map_or(1.0, |t| t.strength_scale.clamp(0.0, 4.0));

@@ -1,0 +1,26 @@
+[[scenario]]
+name = "mq-companion-ede"
+kind = "tool"
+source = "addon-companions report (2026-10-28): the headless companion walkthrough crates/fnv-game/walkthrough/companion-ede.actions.json, ED-E My Love (vDialogueEDE), the Followers path: ED-E repaired and hired, two logs (10, 20), the radio calls, April Martimer's upgrade, ED-E back, CompleteQuest"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/companion-ede.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/perks.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/companion-ede.actions.json"]]
+expect = [
+  { json = "observations.?label=ed-e greets.info", equals = "0x001579D7", label = "companion-ede, ED-E says its first greeting (voice type without Allow Default Dialog, the quest names the speaker: #2378)" },
+  { json = "observations.?label=milestone: controls back after the greeting.value", equals = 0.0, label = "companion-ede, milestone: controls back after the greeting: GetPlayerControlsDisabled = 0.0 (the repair script turned them off)" },
+  { json = "observations.?label=milestone: ED-E hired.var.bEDEHired", equals = 1.0, label = "companion-ede, milestone: ED-E hired: var.bEDEHired = 1.0" },
+  { json = "observations.?label=milestone: ED-E hired.var.bCritterInParty", equals = 1.0, label = "companion-ede, milestone: ED-E hired: var.bCritterInParty = 1.0" },
+  { json = "observations.?label=milestone: vDialogueEDE 10 (first log due).stage", equals = 10, label = "companion-ede, milestone: vDialogueEDE 10 (first log due): stage = 10" },
+  { json = "observations.?label=milestone: vDialogueEDE 10 (first log due).var.fLastLogDay", equals = 6.0, label = "companion-ede, milestone: vDialogueEDE 10 (first log due): var.fLastLogDay = 6.0" },
+  { json = "observations.?label=milestone: vDialogueEDE 20 (second log due).stage", equals = 20, label = "companion-ede, milestone: vDialogueEDE 20 (second log due): stage = 20" },
+  { json = "observations.?label=milestone: radio call heard.objective.5.completed", equals = true, label = "companion-ede, milestone: radio call heard: objective.5.completed = true" },
+  { json = "observations.?label=milestone: radio call heard.objective.10.displayed", equals = true, label = "companion-ede, milestone: radio call heard: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: April's call heard.objective.7.displayed", equals = true, label = "companion-ede, milestone: April's call heard: objective.7.displayed = true" },
+  { json = "observations.?label=milestone: ED-E with the Followers.var.iFolUpgrade", equals = 2.0, label = "companion-ede, milestone: ED-E with the Followers: var.iFolUpgrade = 2.0" },
+  { json = "observations.?label=milestone: ED-E with the Followers.var.iEDEOut", equals = 2.0, label = "companion-ede, milestone: ED-E with the Followers: var.iEDEOut = 2.0" },
+  { json = "observations.?label=milestone: upgraded ED-E back.var.iEDEOut", equals = 4.0, label = "companion-ede, milestone: upgraded ED-E back: var.iEDEOut = 4.0" },
+  { json = "observations.?label=milestone: upgraded ED-E back.objective.35.completed", equals = true, label = "companion-ede, milestone: upgraded ED-E back: objective.35.completed = true" },
+  { json = "observations.?label=final: ED-E My Love completed.completed", equals = true, label = "companion-ede, final: ED-E My Love completed: completed = true" },
+  { json = "observations.?label=final: ED-E My Love completed.var.iEDEOut", equals = 5.0, label = "companion-ede, final: ED-E My Love completed: var.iEDEOut = 5.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the companions report (handoff doc section to be added by the coordinator)"

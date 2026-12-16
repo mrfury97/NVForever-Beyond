@@ -346,6 +346,15 @@ the bullet and note the ruling in the spec it links to.
 
 ## Tier 3: rules where we chose to differ, or that the original has no answer for
 
+- **A save made inside a trigger does not enter the trigger again on load (#7353).**
+  [design] Ours keeps who is inside each trigger with the save
+  ([script_trigger.rs](../engine/nvf-play/src/script_trigger.rs) `SAVE_HOOK`). The
+  original does not: a player saved inside the Boomers' artillery field before Volare!
+  read the field's ActorCount 1 before the save and 2 after the load [observed: o43g,
+  2026-12-13], which is how ours left the barrage aimed at the player for good before
+  #7353. If you rule for the original's way, saves stop keeping trigger occupancy and
+  the Nellis barrage bug can come back.
+
 - **A companion's stray shots are forgiven like your own in a fight, Neutrals included
   (#6310).** [design] A companion's hit on someone it is not fighting counts as your
   friendly fire, judged by how that actor stands to you, always with the in-combat
@@ -367,14 +376,17 @@ the bullet and note the ruling in the spec it links to.
   The strength (10.5 dB, 1 kHz) is a first guess to tune by ear
   ([audio §14.8](spec-notes/audio.md)).
 
-- **Quick Loot says "X added" in the corner for every take (#5498).** [design] A take
-  through the Quick Loot box is said as a script's AddItem says it: "Stimpak added" for
-  each stack, or "N items added (M in all)" for four stacks or more in one take. Two
-  player reports (0.9.0) ask for no message: the Quick Loot mod shows none, and many
-  single takes queue messages that stay in the corner for minutes. Ways to go: (a) no
-  message for Quick Loot takes (an ordinary pick-up from the world still says it);
-  (b) one summary per take, as now for four or more; (c) a setting. Until you rule,
-  nothing changes ([Quick Loot](design/quick-loot.md) §3).
+- **Companions leave alone a coward a script set on you (#6091).** [design] When a
+  script starts a Cowardly actor's fight with you and you did nothing to it (the Silver
+  Rush intro's customer, made to run out that way), Boone, ED-E and the others no longer
+  shoot it, and it is not set on them either, so its friends (the Van Graffs) are not
+  drawn into a fight with your companions. A brave actor a script sets on you (General
+  Oliver) is still fought, and one you hit is fair game. Choices: (a) keep it; (b)
+  companions fight anyone a script sets on you, as before. Powder Gangers stay hostile
+  after a console reputation change: their enmity is the game's own one-shot script
+  (Vilified), not ours. Observer check 6091-companions-scripted-fights-and-console-reputation
+  asks the original ([followers §3](design/followers.md)).
+
 - **Killing soldiers of a side you started a fight with costs karma (#3401).** [design:
   your earlier ask that killing innocents cost karma] A Neutral NPC killed in a fight the
   player started is a murder, −25 karma each (a quarter of `fKarmaModKillingEvilActor`).
@@ -416,7 +428,10 @@ the bullet and note the ruling in the spec it links to.
   In battle-50, 34 corpses were held still moving at their time limit: 26 shot corpses
   at the 1 s `MAX_AWAKE_SHOVED` (your item 51), 8 fresh ones (7 at the 3 s
   `MAX_AWAKE_CROWDED`, an engineering choice kept as a cost guard when `MAX_AWAKE` went
-  to 8 s), with a head, hand or foot turning 0.7-4 rad/s. Neither changed. Longer limits
+  to 8 s), with a head, hand or foot turning 0.7-4 rad/s. Neither changed. Since
+  2026-12-13 actors' joints hold their stored friction (the cause: a round head rolling on
+  the ground under viscous damping alone), and in battle-50 88 % of fresh corpses come to
+  rest by themselves (68 % before), 12.5 % are held at their limit (32 %). Longer limits
   would let more settle, at the solver cost they guard against. Keep both, or raise the
   crowded one? ([ragdoll §4](spec-notes/ragdoll.md), "Corpses in a crowd")
 - [design, #2659] **Selected-part mesh boundary:** mixed-mesh triangles are selected at
@@ -609,8 +624,9 @@ the bullet and note the ruling in the spec it links to.
     icon setting `sCriticalStrikeIcon`. Show a message or the icon?
     ([combat-rules §4](spec-notes/combat-rules.md))
 33. **3D scopes (test version built, off by default).** The gun stays on screen and the
-    zoomed world shows in its scope's lens: "3D scopes (test)" on the settings page, or
-    `--scope-3d`. It works for 17 scope models (sniper, hunting, varmint/Ratslayer, 9mm,
+    zoomed world shows in its scope's lens: `--scope-3d` on the command line
+    (its settings-page row was removed at the owner's request, #7806). It works for 17 scope models
+    (sniper, hunting, varmint/Ratslayer, 9mm,
     laser, trail carbine); other scoped guns keep the original overlay. It costs about
     1.7 ms a frame while aiming (5.7 → 7.4 ms in Goodsprings). Keep it, make it the default, and should the view around
     the lens zoom a little (now 0.2 of the way) or not at all? ([scope-3d-lens](design/scope-3d-lens.md))
@@ -639,11 +655,6 @@ the bullet and note the ruling in the spec it links to.
    killed in one spot: if corpses lying inside each other look wrong, the size limit can
    come down or the rule go. [ragdoll.md](spec-notes/ragdoll.md), "Corpse against corpse".
 
-40. **Hotkeyed weapons come in holstered (your ruling, #1106).** A weapon picked by a
-   number key or the weapon wheel is equipped holstered; a weapon in hand is put away
-   first, and Ready Item draws the new one. The original may draw it. Kept here only so
-   it is on record as a difference; if you want a drawn weapon to stay drawn on a swap,
-   it is one function (`holster_for_new_weapon`). [weapon-wheel.md §4](design/weapon-wheel.md)
 42. **Cheaper moon shadows (#1369, #1371): a look by eye.** By night the moon's shadows
    reach 3,000 units in one cascade at 2048² (by day: the settings' cascades and reach,
    2048² since #1367), and while the light is under a tenth of its strength at the
@@ -985,6 +996,24 @@ the bullet and note the ruling in the spec it links to.
   seen. Ruling otherwise: such corpses are shown dead without a ragdoll (no physics, no
   fall-through warnings from them) ([physics §4.3](spec-notes/physics.md),
   [dead-on-spawn §3](spec-notes/dead-on-spawn.md))
+- **Trudy and Joe Cobb appear only once Sunny's tutorial is over (#7257).** [observed:
+  FalloutNV.esm] Both start disabled; only Sunny's last line (0x0015F8B6, reached from every
+  way out of Back in the Saddle and the campfire) or Sunny's death enables them. A player who
+  skips Sunny, or takes the campfire part and never brings the ingredients, finds no Trudy,
+  so Ghost Town Gunfight never starts (a player report). NVForever keeps the data's rule;
+  smoke `trudy-after-sunny-declined`/`-night` show the chain works. Ruling otherwise: enable
+  them on the player's first entry into the saloon after leaving Doc Mitchell. Observer check
+  7257-trudy-before-sunny asks the original ([dialogue §5.1](spec-notes/dialogue.md)).
+
+- **`[UI] TileMenus=StartMenu,-StartMenu` turns the start menu's Mods page off (#7552).**
+  [design] A list naming both the Mods page and its opt-out, in either order and any case,
+  used to keep the page on (the name set it, the opt-out only cleared a default). It now
+  turns it off: the opt-out wins, as #976's "on unless the list names `-StartMenu`" reads.
+  Each name alone and the empty list are unchanged. If you rule that the name should win,
+  or the last of the two, only `TileMenus::for_run` changes
+  ([ui-tile-tree.md](design/ui-tile-tree.md) §6).
+
+- **Co-op hosts whose skills already climbed from a guest's Skilled are not repaired (#8166).** The fix stops a Party-mode guest's traits being cast on the host's player, but a host save that already took the extra +5s keeps them; the save records them per ability (`ability_mods` under NVDLC03TraitSkilledAE, a trait the host does not hold). Chosen: no repair, since the original keeps Skilled's +5 after a plain RemovePerk and the record cannot tell the two apart. Ruled otherwise: on load, take back a held-by-no-perk ability's recorded mods for co-op hosts ([coop-quest-sync.md](design/coop-quest-sync.md), `crate::revision::take_back_trait_mods`).
 
 ## Not a gameplay decision: what the extender work needs from you (2026-10-25)
 

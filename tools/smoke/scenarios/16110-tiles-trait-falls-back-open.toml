@@ -1,0 +1,21 @@
+[[scenario]]
+name = "tiles-trait-falls-back-open"
+source = "chargen.md §4.1: a tile the model needs going while the menu shows: the hand-built menu comes back whole with what was taken, without opening again or resetting its sheet, and the blur goes"
+note = "the aid takes the description out at 25 s, after Kamikaze was taken on the tile menu"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/selection_menu.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "TraitMenu", NVF_PLAY_TEST_TRAIT_TILES = "25:cut:TM_DescriptionText", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:menu:1084", NVF_PLAY_TEST_CHARGEN = "23:pick:Kamikaze,27:pick:Small Frame,30:done", NVF_PLAY_TEST_SHOTS = "24:tiles_trait_fallback_before.png,28:tiles_trait_fallback_after.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 34
+expect = [
+  { text = "chargen: trait menu open", count = 1, label = "the sheet is not made again" },
+  { text = "chargen: done, traits: Kamikaze, Small Frame", count = 1, label = "what was taken on the tiles stays" },
+  { text = "tile menu blur: off", min = 1, label = "the blur goes with the tiles" },
+]
+order = [[
+  { re = 'tiles: TraitMenu drawn from tiles \(', label = "drawn from tiles first" },
+  { text = "Kamikaze chosen", label = "taken there" },
+  { re = 'TraitMenu drawn by hand: .*TM_DescriptionText missing', label = "the tile goes" },
+  { text = "Small Frame chosen", label = "the hand-built menu goes on" },
+  "chargen: done, traits: Kamikaze, Small Frame",
+]]

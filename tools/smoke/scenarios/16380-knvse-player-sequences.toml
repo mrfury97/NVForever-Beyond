@@ -1,0 +1,13 @@
+[[scenario]]
+name = "knvse-player-sequences"
+source = "kNVSE on the player (docs/design/knvse-anim.md §5): PlayAnimationPath's and ActivateAnim's sequences are requests the player's rigs play beside locomotion (script_sequences.rs, #2395); DeactivateAnim takes each back"
+areas = ["scripts", "player"]
+paths = ["crates/fnv-game/src/nvse_anim.rs", "engine/nvforever/src/script_sequences.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:player.PlayAnimationPath \"characters/_male/idleanims/specialidle_nvopen_benny_smoking.kf\";9.5:player.ActivateAnim \"characters/_male/idleanims/eatidle.kf\";10:close;13:player.DeactivateAnim \"characters/_male/idleanims/eatidle.kf\";player.DeactivateAnim \"characters/_male/idleanims/specialidle_nvopen_benny_smoking.kf\";13.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 16
+expect = [
+  { re = 'script sequence: player (first|third) "characters/_male/idleanims/specialidle_nvopen_benny_smoking[.]kf", priority', label = "PlayAnimationPath's sequence is played on the player" },
+  { re = 'script sequence: player (first|third) "characters/_male/idleanims/eatidle[.]kf", priority', label = "ActivateAnim's sequence is played on the player" },
+  { text = "could not load; not rendered", count = 0, label = "both clips load" },
+]

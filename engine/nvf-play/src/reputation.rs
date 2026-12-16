@@ -88,10 +88,30 @@ const MIXED_FACE: &str = "textures\\interface\\icons\\message icons\\glow_messag
 /// (the load order's GMST, else NVForever's own label; LEGAL.md) [design, #1183].
 const OK_SETTING: &str = "sOk";
 
-const NUMBERS: [&str; 4] = ["Zero", "One", "Two", "Three"];
+/// The levels' words in the settings' names: zero is `None` [observed: the setting names
+/// (only the names) in the game-setting file of a Brazilian Portuguese NVSD translation,
+/// docs/spec-notes/reputation.md "Sources"].
+const NUMBERS: [&str; 4] = ["None", "One", "Two", "Three"];
 
+/// The title, in the chosen language (`lang/`).
 pub fn title(fame: usize, infamy: usize) -> &'static str {
-    TITLES[fame.min(3)][infamy.min(3)]
+    fnv_util::words::tr(TITLES[fame.min(3)][infamy.min(3)])
+}
+
+/// The title shown: the game setting `sRepTitlePos<fame>Neg<infamy>` when the load order
+/// has it (a localized master holds them), else [`title`] in the chosen language
+/// [design].
+pub fn title_shown(fame: usize, infamy: usize, setting: impl Fn(&str) -> Option<String>) -> String {
+    let (f, i) = (fame.min(3), infamy.min(3));
+    setting(&format!("sRepTitlePos{}Neg{}", NUMBERS[f], NUMBERS[i])).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| fnv_util::words::tr_str(TITLES[f][i]).to_string())
+}
+
+/// A string game setting of the load order, by name.
+pub fn string_setting(settings: &std::collections::HashMap<String, fnv_sim::settings::Setting>, name: &str) -> Option<String> {
+    match settings.get(&name.to_ascii_lowercase()) {
+        Some(fnv_sim::settings::Setting::Str(s)) => Some(s.clone()),
+        _ => None,
+    }
 }
 
 /// The description of a title: the game setting `sRepTitlePos<fame>Neg<infamy>Desc`
@@ -125,14 +145,11 @@ pub fn name(g: &fnv_game::Game, rep: FormId) -> String {
 /// The box for reputation `rep` (the front of the game's box queue).
 pub fn panel(g: &fnv_game::Game, sim: &SimState, rep: FormId) -> PanelView {
     let (fame, infamy) = levels(g, rep);
-    let setting = |n: &str| match sim.forms.settings.get(&n.to_ascii_lowercase()) {
-        Some(fnv_sim::settings::Setting::Str(s)) => Some(s.clone()),
-        _ => None,
-    };
+    let setting = |n: &str| string_setting(&sim.forms.settings, n);
     let name = name(g, rep);
     PanelView {
         title: Some(name),
-        text: format!("{}\n{}", title(fame, infamy), description(fame, infamy, setting)),
+        text: format!("{}\n{}", title_shown(fame, infamy, setting), description(fame, infamy, setting)),
         buttons: vec![fnv_game::ui_loading::game_string(g, OK_SETTING)],
         icon: Some(face(fame, infamy).into()),
     }
@@ -246,5 +263,8 @@ mod tests {
         let one = |n: &str| (n == "sRepTitlePosTwoNegThreeDesc").then(|| "Theirs.".to_string());
         assert_eq!(description(2, 3, one), "Theirs.");
         assert!(description(3, 2, one).starts_with("People here see you"));
+        let zero = |n: &str| (n == "sRepTitlePosNoneNegThree").then(|| "Theirs".to_string());
+        assert_eq!(title_shown(0, 3, zero), "Theirs");
+        assert_eq!(title_shown(0, 2, zero), "Despised");
     }
 }

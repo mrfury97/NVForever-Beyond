@@ -1,0 +1,12 @@
+[[scenario]]
+name = "compass-quest-target"
+source = "playtest list 7 item 44 (gap audit 2026-10-23; docs/spec-notes/hud.md §11): the active quest's marked targets are marks on the HUD's compass, at any distance; VCG03 objective 10's two targets outdoors (as quest-target-conditions) are both placed, and one after AddItem BrocFlower takes the Broc Flower's mark away"
+areas = ["hud", "quests"]
+paths = ["engine/nvf-play/src/compass.rs", "crates/fnv-game/src/quest_targets.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "10:startquest VCG03;10.5:setobjectivedisplayed VCG03 10 1;11:forceactivequest VCG03;11.5:close;14:player.additem BrocFlower 1;14.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 18
+order = [[
+  { re = 'compass: 2 quest target\(s\) placed, [0-2] on the compass', label = "both targets placed on the compass" },
+  { re = 'compass: 1 quest target\(s\) placed, [01] on the compass', label = "the Broc Flower's mark gone, the Xander Root's kept" },
+]]

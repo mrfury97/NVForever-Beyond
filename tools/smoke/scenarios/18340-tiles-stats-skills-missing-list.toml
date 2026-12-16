@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-stats-skills-missing-list"
+source = "[design] pipboy.md section 5.1.2: a file short of a tab's list keeps that tab hand-built, says why once, and draws no tile of it"
+note = "NVF_PLAY_TEST_STATS_TILE_CUT takes the list as missing, so no changed game file is needed; the hand-built places, as tiles-stats-skills-off."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_KEYS = "29:s", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=2,30.5:point=250:240,33:close", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_STATS_TILE_CUT = "stats_skills_container" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 36
+expect = [
+  { text = "StatsMenu drawn by hand: stats_skills_container missing", count = 1, label = "the reason, once" },
+  { text = "tiles: StatsMenu Skills from tiles", count = 0, label = "not drawn from tiles" },
+  { re = 'pipboy stats: Skills: Energy Weapons \d+\S* ?\S* ?selected', label = "a key selects, the page's own keys and log line" },
+  { re = 'pipboy stats: Skills: Explosives \d+\S* ?\S* ?selected', label = "the pointer moved onto row 2 selects it, on the hand-built page" },
+]

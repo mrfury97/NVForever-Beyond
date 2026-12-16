@@ -121,8 +121,9 @@ scripts do the work [observed, FalloutNV.esm]:
     Melee Only (nvforever `npc_combat::arm_of`). The style also picks the weapon held
     [documented: GECK wiki Combat Style, "If Melee Only is selected, the combatant will
     always use melee/hand-to-hand as their primary weapon", and Ranged Only likewise]:
-    while it fights, an NPC (a companion or any other) holding a weapon its style rules
-    out takes up the carried weapon its style allows with the highest damage (a gun's
+    while it fights, an NPC (a companion or any other), or a creature that takes up
+    people's weapons (`Game::rearms`: a super mutant, such as Lily; #7379), holding a
+    weapon its style rules out takes up the carried weapon its style allows with the highest damage (a gun's
     explosion counted, actors.md §9.3), the first carried on ties [hypothesis: which one is not documented; the outfitting's own
     rule]; with none allowed it keeps what it holds (a Melee Only actor with only guns
     fights with its fists). Melee is Hand to Hand, Melee (1 Hand) and Melee (2 Hand);
@@ -173,6 +174,11 @@ scripts do the work [observed, FalloutNV.esm]:
   Left/Right (A/D) step round the usable buttons; a click, Enter or Space uses one; E, Esc
   or Exit closes [documented: E is the cancel button; design: the rest]. The screenshot's
   small arrow from the hub towards the picked slice is not drawn.
+- With a controller the left stick points at a slice: pushed at least half way, it picks
+  the slice in its direction, as the pointer at that angle would, and the pick stays when
+  it is let go; A uses it, B closes, the D-pad's left and right step round (the shared menu
+  keys, Enter, Esc and the arrows) [design, #7350; how the original takes the stick is not
+  checked] (`companion_wheel::aimed`).
 
 ## 6. Companions sneaking with the player
 
@@ -189,7 +195,7 @@ scripts do the work [observed, FalloutNV.esm]:
 
 ## 7. Not built
 
-- The Xbox controller callouts and the controller's stick on the wheel; the menu's
+- The Xbox controller callouts on the wheel; the menu's
   sounds; the blur behind it; the arrow from the hub.
 - Hardcore's essential teammates, the companions' perks' effects, the Pip-Boy map
   marker for teammates.

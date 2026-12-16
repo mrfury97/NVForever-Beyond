@@ -1,0 +1,12 @@
+[[scenario]]
+name = "doctors-addiction-cure"
+source = "issue #1110, observer check 42 (o5_03): the doctors' cure, VDoctors stage 20, calls RemoveSpell with no reference in a stage result; in the original it takes the player's withdrawal. Jet withdrawal (WithdrawalJet 00033067) given by the console, then SetStage VDoctors (000CE959) 20"
+areas = ["scripts", "quests", "items"]
+paths = ["crates/fnv-game/src/functions/magic.rs", "crates/fnv-game/src/functions/mod.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "8:player.addspell 00033067;9:player.isspelltarget 00033067;9.5:setstage 000CE959 20;11:player.isspelltarget 00033067;11.5:close" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--hour", "10"]
+run_seconds = 14
+order = [[
+  "console: IsSpellTarget on player >> 1.00",
+  "console: IsSpellTarget on player >> 0.00",
+]]

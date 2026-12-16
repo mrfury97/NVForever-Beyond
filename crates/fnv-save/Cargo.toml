@@ -7,7 +7,8 @@ license.workspace = true
 
 [dependencies]
 fnv-util = { path = "../fnv-util" }
+nvf-build = { path = "../nvf-build" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 fnv-install = { path = "../fnv-install" }

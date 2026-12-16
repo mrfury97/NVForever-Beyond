@@ -49,6 +49,7 @@
 //!     ambient: V3([0.3; 3]),
 //!     directionals: Vec::new(),
 //!     lamps: vec![Lamp { position: V3::new(30.0, 150.0, -20.0), display: V3([0.8; 3]), range: 300.0, cone: None }],
+//!     ..LightState::default()
 //! };
 //! let reached = reach(&scene, &light, &[eye], &GatherConfig { rays: 64, ..GatherConfig::default() }, &|| false)?;
 //! assert!(reached.coverage.parts == 1 && reached.points.len() == 27);
@@ -91,17 +92,18 @@ mod volume;
 
 pub use bvh::{Corners, Ray};
 pub use export::{bounces, classified, meet, Bounce, Export, Near, Sheared, VolumePoint};
+pub use export::{gathered, window_gathered};
 pub use failed::{Cancel, Failed, Reason};
-pub use fit::{FitConfig, FitOutcome, Fitted, Met, Population, Solution, Stock};
+pub use fit::{FitConfig, FitOutcome, Fitted, Met, Population, Solution, Stock, MOST_KNEE, PHYSICAL_FITTED};
 pub use floor::{Floor, FloorLimits, Room, EYE};
-pub use gather::{directions, Moments, Probe};
+pub use gather::{directions, sky, Moments, Probe, Sky};
 pub use grid::{Classify, Coverage, Place};
-pub use light::{Cone, Directional, Lamp, LampTable, LightState};
+pub use light::{physical_colour, Cone, Directional, Lamp, LampTable, LightState, Source, PHYSICAL_CORE, PHYSICAL_LAMP_GAIN, PHYSICAL_SCALE, SRGB_KNEE, SRGB_LINEAR, SRGB_OFFSET, SRGB_POWER, SRGB_SCALE};
 pub use reach::{GatherConfig, GatherLimits, Reached, ReachedBy, MOST_RAYS};
 pub use scene::{Cull, Instance, Level, Material, Mesh, SceneInput, Texture, Wrap};
 pub use solve::{Counts, Seeds, SolveConfig, SolvedVolume, Stats};
-pub use texture::{levels_read, Lookup, Texels};
-pub use trace::{lift, Face, Hit, PreparedScene, SceneLimits, SceneStats, MOST_THREADS};
+pub use texture::{levels_read, Lookup, Sampler, Texels};
+pub use trace::{lift, EmissionSample, Face, Hit, PreparedScene, SceneLimits, SceneStats, MAX_EMISSION_SAMPLES, MOST_THREADS};
 pub use vec3::V3;
 pub use volume::{Read, Reader, SLABS, THIN};
 

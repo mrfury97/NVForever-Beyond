@@ -1,0 +1,28 @@
+[[scenario]]
+name = "surface-reflections-view"
+source = "[design, #6151] docs/design/graphics-enhanced.md §3.28 \"The reader\", the filter and the developer view: on a single-sample view without temporal anti-aliasing the pass stratifies its march and filters the change (one line says so, with the filter's texture), and with NVF_PLAY_DEBUG_SSR_VIEW=1 it traces again into a texture of its own, draws it over the screen after the post-processing (red trust, green level, blue where the guard holds the change, dim blue a miss) and counts the pixels traced, hit and held; with the generated panel (NVF_PLAY_DEBUG_SSR_PANEL=1) pixels are traced"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids. Written 2026-12-12 for #6151 S3's fourth fix round; first run 2026-12-13 on a dev-aids build of this branch (passes). No anti-aliasing (--msaa 1, without which the played game takes 4x; no taa in --graphics-only), so the view is single-sample and filtered. Run it with the Vulkan validation layers on as well."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/surface_buffer.rs", "engine/nvforever/src/surface_buffer/", "engine/nvforever/src/surface_reflections.wesl", "engine/nvforever/src/surface_reflections_view.wesl", "engine/nvforever/src/surface_reflections_downsample.wesl", "engine/nvf-assets/src/surface_buffer.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/pbr_field/reflect.rs"]
+env = { NVF_PLAY_DEBUG_SSR_VIEW = "1", NVF_PLAY_DEBUG_SSR_PANEL = "1", NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "surface-reflections-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SHOTS = "14:surface_reflections_view.png" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--msaa", "1", "--no-voice", "--no-messages", "--graphics-only", "authored-materials,authored-reflections,screen-space-reflections"]
+run_seconds = 22
+timeout = 180
+manual = "surface_reflections_view.png in the run's folder: the panel in red and green (its hits' trust and level) with dim blue where it misses, the rest of the screen dark purple; no blue speckle where the guard holds"
+expect = [
+  { text = "screen-space reflections: developer view on (developer aid NVF_PLAY_DEBUG_SSR_VIEW); the count every 3 s", count = 1, label = "the aid is read (view)" },
+  { re = 'screen-space reflections: active \(single-sample; the buffer [0-9.]+ MB and the colour pyramid \(\d levels\) [0-9.]+ MB at \d+x\d+\)', count = 1, label = "the pass draws (view)" },
+  { re = 'screen-space reflections: filtered \(no temporal anti-aliasing on this view: the march.s start stratified over 3 x 3 pixels, the change smoothed by an edge-aware 3 x 3 filter; its texture [0-9.]+ MB at \d+x\d+\)', count = 1, label = "no anti-aliasing: the view is filtered (view)" },
+  { re = 'screen-space reflections view: [1-9]\d* of [1-9]\d* pixels traced, \d+ hit; the guard held \d+', label = "the view's count is read back with the panel traced (view)" },
+]
+forbid = [
+  { text = "screen-space reflections: not filtered", label = "a view without anti-aliasing taken as temporal (view)" },
+  { text = "screen-space reflections view: a readback of", label = "the count's readback has its 32 bytes (view)" },
+  { text = "screen-space reflections self-test", label = "no self-test without its aid (view)" },
+  { text = "screen-space reflections: no test panel", label = "the panel could not be made (is the mount pack mounted?)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (view)" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error', label = "no shader or validation error (view)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (view)" },
+  { text = "panicked", label = "no panic (view)" },
+]

@@ -1,28 +1,28 @@
-"""Checks that a text merge of scenarios.toml did not quietly damage it.
+"""Checks that a text merge did not quietly damage a scenario file.
 
-git's line merge of the file has dropped the `]` and `[[scenario]]` between two scenarios,
-spliced one scenario's expectations into another's, and doubled blocks (2026-10-16 to
--18). A damaged file that still parses is caught here:
+When every scenario was a block of one file (tools/smoke/scenarios.toml, until #7965),
+git's line merge of it dropped the `]` and `[[scenario]]` between two scenarios, spliced one
+scenario's expectations into another's, and doubled blocks (2026-10-16 to -18). With one
+file per scenario (tools/smoke/scenarios/) two branches meet in a file only when both
+change that scenario, and loading the folder already finds a file holding anything but one
+scenario named as the file is, and two files of one name. What a line merge of one file can
+still do and leave it parsing is caught here:
 
 - `problems(text)`: rules every healthy file keeps. A tool scenario expects JSON (fnvtool
-  prints JSON), a game scenario expects log lines; no run of three expectation lines
-  appears twice (a splice copies lines); every `[[scenario]]` header starts a table with
-  its own `name`.
-- `merge_problems(base, ours, theirs, result)`: scenario by scenario, the merge result
-  must equal the side that changed it (or both sides, when both changed it the same way);
-  none may be lost unless one side removed it. A scenario both sides changed differently
-  is left to the person who merged.
+  prints JSON), a game scenario expects log lines; no run of expectation lines appears twice
+  (a splice copies lines); every `[[scenario]]` header starts a table with its own `name`.
+- `folder_problems(folder)`: `problems` for each file of the folder, and the old single
+  file, which must be gone (`python tools/smoke migrate` moves a branch's into the folder).
 
-`python tools/smoke verify [REV]` runs both (the second when REV, default HEAD, is a merge).
+Every smoke command runs both, `python tools/smoke verify` only them (CI's `tools` job).
 """
 from __future__ import annotations
 
 import re
-import subprocess
-import tomllib
 from pathlib import Path
 
-from .scenarios import GAME, TOOL, load_text
+from .migrate import OLD_FILE
+from .scenarios import GAME, TOOL, load_text, scenario_files
 
 # Expectation lines in a row that must not appear twice: two tables (`{ re = …, label = … }`
 # lines are long and particular), four of any kind (short text lines repeat in sequences).
@@ -64,64 +64,21 @@ def problems(text: str, base: Path | None = None) -> list[str]:
     return out
 
 
-def _by_name(text: str | None) -> dict[str, dict]:
-    if text is None:
-        return {}
-    return {d.get("name"): d for d in tomllib.loads(text).get("scenario", [])}
+def old_file_problem(folder: Path) -> str | None:
+    """Why the old single scenario file beside the folder stops the runner, if it is there."""
+    old = Path(folder).parent / OLD_FILE
+    if not old.exists():
+        return None
+    return (f"{old} is the old single scenario file: every scenario is now a file of its own in "
+            f"{Path(folder).name}/ (#7965). Run `python tools/smoke migrate` to move its scenarios there "
+            "and delete it (tools/smoke/scenarios/README.md)")
 
 
-def merge_problems(base: str | None, ours: str, theirs: str, result: str) -> list[str]:
-    """Scenarios the merge result got wrong, judged against both parents and their base."""
-    try:
-        r = _by_name(result)
-    except tomllib.TOMLDecodeError as e:
-        return [f"the merge result does not parse: {e}"]
-    try:
-        b, o, t = (_by_name(x) for x in (base, ours, theirs))
-    except tomllib.TOMLDecodeError as e:
-        return [f"a parent of the merge does not parse ({e}): nothing to compare with"]
-    out = []
-    for name in sorted(set(o) | set(t) | set(r), key=str):
-        bo, oo, to, ro = b.get(name), o.get(name), t.get(name), r.get(name)
-        if oo == to:
-            want = [oo]
-        elif oo == bo:
-            want = [to]
-        elif to == bo:
-            want = [oo]
-        else:
-            if ro is None and oo is not None and to is not None:
-                out.append(f"{name}: changed on both sides and lost in the merge")
-            continue  # changed differently on both sides: the merger decided
-        if ro not in want:
-            if ro is None:
-                out.append(f"{name}: lost in the merge")
-            elif want == [None]:
-                out.append(f"{name}: in the merge result but removed (or never there) on both sides")
-            else:
-                keys = sorted(set(ro) ^ set(want[0]) | {k for k in set(ro) & set(want[0]) if ro[k] != want[0][k]})
-                out.append(f"{name}: differs from the side that changed it ({', '.join(keys)})")
+def folder_problems(folder: Path) -> list[str]:
+    """`problems` of each scenario file in the folder (`base` its parent, where `expect_file`
+    paths start), each finding led by the file's name; and the old single file's presence."""
+    folder = Path(folder)
+    out = [p for p in [old_file_problem(folder)] if p]
+    for _, _, path in scenario_files(folder):
+        out += [f"{path.name}: {f}" for f in problems(path.read_text(encoding="utf-8"), folder.parent)]
     return out
-
-
-def _show(repo: Path, rev: str, path: str) -> str | None:
-    r = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True, text=True, encoding="utf-8")
-    return r.stdout if r.returncode == 0 else None
-
-
-def _git(repo: Path, *args) -> str | None:
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else None
-
-
-def merge_check(repo: Path, rev: str, path: str) -> list[str] | None:
-    """`merge_problems` for the merge commit `rev`; None when it is no merge or its parents
-    are not in this clone (a shallow CI checkout)."""
-    parents = (_git(repo, "rev-list", "--parents", "-n", "1", rev) or "").split()[1:]
-    if len(parents) != 2:
-        return None
-    ours, theirs, result = (_show(repo, p, path) for p in (*parents, rev))
-    if ours is None or theirs is None or result is None:
-        return None
-    base = _git(repo, "merge-base", *parents)
-    return merge_problems(_show(repo, base, path) if base else None, ours, theirs, result)

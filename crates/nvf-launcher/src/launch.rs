@@ -3,7 +3,7 @@
 //! launcher, so a player's run through the launcher is a player's run in every way.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 
 pub(crate) fn game_from_ini(text: &str) -> Option<fnv_install::GameInstall> {
     fnv_install::Config::from_ini(text).game_dir.and_then(|path| fnv_install::GameInstall::open(path).ok())
@@ -97,7 +97,10 @@ pub fn in_game_folder(program: &Path, game: Option<&fnv_install::GameInstall>) -
 
 /// Start `exe` with `start`'s arguments, in its own folder (it finds `schemas/` beside itself).
 /// `mod_layers` are the enabled mod folders, lowest priority first. The game does not
-/// read `mod-order.txt`; these arguments are that list.
+/// read `mod-order.txt`; these arguments are that list. Its stderr is piped for the
+/// launcher's watch ([`crate::watch`], #6520: read to its end off the window's thread, for a
+/// lost graphics device); its stdin and stdout are not used. The game's console lines are
+/// all in its run log too.
 pub fn spawn(exe: &Path, start: &Start, mod_layers: &[PathBuf]) -> std::io::Result<Child> {
     check_command_line(exe, &start.args(), mod_layers, cfg!(windows))?;
     let mut c = Command::new(exe);
@@ -109,6 +112,7 @@ pub fn spawn(exe: &Path, start: &Start, mod_layers: &[PathBuf]) -> std::io::Resu
     if let Some(dir) = exe.parent() {
         c.current_dir(dir);
     }
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     c.spawn()
 }
 

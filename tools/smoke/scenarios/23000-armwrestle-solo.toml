@@ -1,0 +1,30 @@
+[[scenario]]
+name = "armwrestle-solo"
+source = "Arm wrestling at the Prospector Saloon's table [design], an Extra co-op game (engine/nvf-play/src/extra_games.rs): a hosted session of one (the matchmaking service in the game, no guest) with the host's Extra co-op games row turned on from the Lobby page (aid), which makes the table and its two chairs in the back hall (fnv-game armwrestle_table); the player sits on the west chair, the card waits for the Goodsprings Settler to walk over and sit, the host's game calls him into the match when the player asks for it (the test aid starts the bout 2 s after he sits and taps 9 a second against his about 6), the bout is won, the Strength highlight shows, the player gets up and the end view plays (engine/nvforever/src/armwrestle_end.rs)"
+areas = ["minigames", "furniture", "coop"]
+paths = ["crates/fnv-game/src/armwrestle.rs", "crates/fnv-game/src/armwrestle_table.rs", "crates/fnv-ai/src/goal.rs", "engine/nvf-play/src/armwrestle.rs", "engine/nvf-play/src/armwrestle_coop.rs", "engine/nvforever/src/armwrestle_arm.rs", "engine/nvforever/src/armwrestle_end.rs", "engine/nvforever/src/armwrestle_view.rs", "engine/nvforever/src/coop/arm.rs"]
+env = { NVFOREVER_HOME = "armwrestle-solo-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27983", NVF_COOP_SIGNAL = "local", NVF_PLAY_TEST_LOBBY = "12:options,13:extra-games=on,14:back", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "1:350:190:3457,15:315:260:3457", NVF_PLAY_TEST_LOOK = "16:0:-20,17.5:0:-45", NVF_PLAY_TEST_ACTIVATE = "19", NVF_PLAY_TEST_ARMWRESTLE = "9:2", NVF_PLAY_TEST_SHOTS = "22:armwrestle_card.png,40:armwrestle_approach.png,47:armwrestle_bout.png,55:armwrestle_result.png,62:armwrestle_stand.png,64:armwrestle_end.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 90
+manual = "armwrestle_card.png: the card says the Settler is coming over or is ready; armwrestle_bout.png: third person over the shoulder, elbows on the table, hands clasped, the TAP prompt over the meter, the score panel with taps and STR; armwrestle_result.png: the leaderboard and the Strength highlight; armwrestle_end.png: the end view with the whole player cheering and the Settler beaten"
+expect = [
+  { text = "arm wrestle: the extra co-op games are off; the table is not made", count = 1, label = "off at the start: the table is not made" },
+  { text = "arm wrestle: the extra co-op games are on; the table is made in the saloon", count = 1, label = "the host's row on: the table is made" },
+  { re = 'armwrestle: made NVGrinderWorkbench ', label = "the table is made once the games are on" },
+  { re = 'arm wrestle: the table found: table Some', label = "the screen finds the table the game made" },
+  { text = "arm wrestle: seated on chair 0", label = "the player sits on the west chair" },
+  { re = 'armwrestle: GSSettlerCM is called to seat 1', label = "the settler is called to the other chair" },
+  { re = 'arm wrestle: opponent Goodsprings Settler Seated', label = "the card sees the settler on the other chair" },
+  { re = 'arm wrestling: the opponent [0-9A-F]{8} \(Strength [0-9.]+\) joins the match', label = "the host's game seats him in the match" },
+  { re = 'arm wrestle arm: posing the arms at', label = "the wrestlers' arms are posed from the bout" },
+  { re = 'arm wrestle: won after (?P<s>[\d.]+)s', range = [3, 30], label = "the bout is won by tapping 9 a second (3-30 s)" },
+  { text = "flourish: ArmWrestle", label = "the Strength highlight shows for the win" },
+  { text = "arm wrestle: up; closed", label = "the player is up and the screen closed" },
+  { re = 'arm end: the bout at [0-9A-F]{8} ended, this player won', label = "the end view is asked for" },
+  { text = "arm end: this player plays", label = "the player's own body cheers" },
+  { text = "arm end: black; back to the player's view", label = "the screen fades through black back to the player" },
+]
+forbid = [
+  { text = "arm wrestling: the extra co-op games are off; the matches are dropped", label = "no match is dropped while the games are on" },
+]
+note = "Checks a solo match: with the Extra co-op games on, the table is made, the player sits, the Settler joins, the bout is played and its result shown. The guest side is covered by the host rule's unit tests (engine/nvforever/src/coop/arm.rs); NVF_COOP_TEST_GUEST has no window to sit at a chair."

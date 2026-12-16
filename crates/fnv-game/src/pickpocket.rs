@@ -231,7 +231,7 @@ impl Game<'_> {
         if r == FormId::PLAYER_REF || self.is_dead(r) || !self.present(r) || self.is_ghost(r) {
             return Some(Refusal::NotAllowed);
         }
-        if self.extra.get(&r).is_some_and(|e| e.teammate || e.out_cold()) {
+        if self.has_teammate_flag(r) || self.extra.get(&r).is_some_and(|e| e.out_cold()) {
             return Some(Refusal::NotAllowed);
         }
         if let Some((id, d)) = self.base_data_source(r) {

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "combat-supermutant-club"
+source = "owner's playtest list 7 items 39 and 13: a nightkin fought with its fists, not its rebar club (creatures' weapons, engine/nvforever/src/outfits.rs); creatures stagger on their own hit-reaction clips and stand while they do (engine/nvforever/src/locomotion.rs FLINCHES)"
+note = "the Jacobstown super mutant 0x0014B0E3 (JacobstownMutant1, a creature on the smspinebreaker skeleton, carries nothing) is given a Rebar Club (WeapNVRebarClub 0x000CD50E, Melee (2 Hand)) at 3 s: AddItem makes it equip it (GECK wiki AddItem notes) and it draws it; it is put 300 units from the player at 8.5 s (from its own place the player was out of its sight) and fights (the player stands where the mutant cannot reach them, so it does not swing in this run) the player (god mode) from 9 s; at 16 s the hit aid cripples its left leg (staggers it: specialidle_hitlegleft.kf)"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/outfits.rs", "engine/nvforever/src/actors.rs", "engine/nvforever/src/creature_stance.rs", "engine/nvforever/src/locomotion.rs", "crates/fnv-sim/src/world.rs", "crates/fnv-game/src/functions/items.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:call:0x0014B0E3:AddItem:WeapNVRebarClub:1,8.5:moveto:0x0014B0E3:player:0:300:0,9:combat:0x0014B0E3:player", NVF_PLAY_TEST_HIT = "16:0x0014B0E3:2:limb=LeftMobilityCondition" }
+args = ["--play", "--pos=-108200,96700,12100", "--heading", "330", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 26
+expect = [
+  { re = 'equipment review: \S+ 0x0014B0E3 equips WeapNVRebarClub 0x000CD50E \(given an item\)', label = "AddItem: the super mutant equips the club" },
+  { re = 'creature weapons: 0014B0E3 \(.*\) holds WeapNVRebarClub 0x000CD50E \(Melee \(2 Hand\)\)', label = "the creature draws the club on its skeleton" },
+  { re = 'npc combat: \S+ 0x0014B0E3 fights the player with WeapNVRebarClub \(melee\)', label = "it fights with the club, not its own attack" },
+  { re = 'alert: 0x0014B0E3 0x0014B0E3 draws its weapon', label = "it draws the club when it fights" },
+  { re = 'hit reaction: 0014B0E3 staggers for [\d.]+ s \(location \d+, crippled now\)', label = "the crippling hit staggers the creature" },
+  { re = 'npc combat: .*0x0014B0E3 holds its attacks while it staggers', label = "it holds its blows while it staggers" },
+]
+forbid = [
+  { re = 'npc combat: \S+ 0x0014B0E3 fights the player with its own attack', label = "the super mutant fights with its own attack" },
+]

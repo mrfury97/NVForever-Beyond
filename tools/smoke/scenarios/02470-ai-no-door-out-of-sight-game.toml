@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ai-no-door-out-of-sight-game"
+source = "docs/spec-notes/packages.md §11 (#2405): in the game, with the player outside the NCR safehouse's cave door (0x001593B6, WastelandNV), Gomez in the interior behind it is out of the loaded area; his Leave package (vSafehouse variable 10, GomezGoToSleep, = 1) sends him from the side room's navmesh island to GomezDoor, which no door joins: he is put there instead of logging 'cannot reach' every game hour (players' reports, build 0.7.0)"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-nav/src/path.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "2:set vSafehouse.GomezGoToSleep to 1;2.5:close" }
+args = ["--play", "--world", "WastelandNV", "--pos=-3600,26900,5460", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all,GomezREF"]
+run_seconds = 150
+expect = [
+  { re = 'GomezREF: put at the place of SafehouseNCRRangerLeave out of sight, no door joining the two: \(2811, 951, 6438\) in SafehouseNCRINT', label = "Gomez is put at GomezDoor out of sight" },
+  "ai summary",
+]
+forbid = [
+  { re = 'GomezREF: cannot reach the place of SafehouseNCRRangerLeave', label = "Gomez's Leave is not reported unreachable" },
+]

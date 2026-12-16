@@ -1,0 +1,14 @@
+[[scenario]]
+name = "combat-style-dodge"
+source = "ESM gap audit medium group 1 (docs/design/combat-ai.md §17.1–§17.2): a melee fighter's hold also makes the combat style's maneuver decision, a dodge left, right, back or forward or an idle; rushing attacks rolled as it closes in"
+note = "the combat-block fist fight (NCR troopers against the Fiends, --actor-weapons none)"
+areas = ["combat", "combat-groups"]
+paths = ["engine/nvforever/src/npc_combat.rs", "crates/fnv-game/src/combat_style.rs", "crates/fnv-game/src/data.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000F36F5:player:-400:600:0,3:moveto:0x000F36F6:player:-200:650:0,3:moveto:0x0015CE0A:player:0:600:0,3:moveto:0x0015CE08:player:200:650:0,3:moveto:0x000FCEB1:player:400:600:0,3:moveto:0x000FD572:player:600:550:0" }
+args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice", "--actor-weapons", "none"]
+run_seconds = 90
+expect = [
+  { re = 'npc combat: .* dodges (left|right|back|forward) from .* \([\d.]+ s, \d+ units; \d+ %\)', label = "a fighter dodges" },
+  { re = 'npc combat style summary: (?P<n>\d+) dodges', range = [1, 100000], label = "dodges in the combat style summary" },
+  { re = 'npc combat style summary: .*?, (?P<n>\d+) idles', range = [1, 100000], label = "idles in the combat style summary" },
+]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mq-ghost-town-gunfight"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/ghost-town-gunfight.actions.json: Ghost Town Gunfight (VMS16), the town's side, from Joe Cobb's row with Trudy to the sixth Powder Ganger's death (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/ghost-town-gunfight.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/ghost-town-gunfight.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS16 5.stage", equals = 5, label = "ghost-town-gunfight, milestone: VMS16 5: stage = 5" },
+  { json = "observations.?label=milestone: VMS16 10.stage", equals = 10, label = "ghost-town-gunfight, milestone: VMS16 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS16 50.stage", equals = 50, label = "ghost-town-gunfight, milestone: VMS16 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS16 65.stage", equals = 65, label = "ghost-town-gunfight, milestone: VMS16 65: stage = 65" },
+  { json = "observations.?label=milestone: VMS16 70.stage", equals = 70, label = "ghost-town-gunfight, milestone: VMS16 70: stage = 70" },
+  { json = "observations.?label=final: VMS16 100.done.100", equals = true, label = "ghost-town-gunfight, final: VMS16 100: done.100 = true" },
+  { json = "observations.?label=final: VMS16 100.var.nGangerDeathCount", equals = 6.0, label = "ghost-town-gunfight, final: VMS16 100: var.nGangerDeathCount = 6.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the early side-quest walkthrough report"

@@ -204,7 +204,18 @@ pub fn load_modular_inis(mod_files: &ModFiles) -> (usize, StewieIniMap) {
 /// base INI) [design]. When no modular `.ini` files exist, reads only the base INI.
 /// Does NOT trim `key` or `section` (matching observed `StewieGetValue`/`StewVal`
 /// whitespace semantics in `w4h_08_stewie_get_value_whitespace`).
+///
+/// The merged map is read once and kept until a session write or delete or a change of
+/// the read roots (`ModFiles::stewie_merged`) [observed: 2026-12-12, the script profiler,
+/// 244-plugin load order: `StewieGetValue` 2.9 ms a call from the start's Script Runner
+/// files, each call reading and parsing the base INI and every modular INI again].
 pub fn query_value(mod_files: &ModFiles, key: &str, section: &str) -> Option<String> {
+    let merged = mod_files.stewie_merged(merge_query_files);
+    merged.entries.get(&(section.to_ascii_lowercase(), key.to_ascii_lowercase())).cloned()
+}
+
+/// The base INI with the sorted modular INIs over it, as [`query_value`] reads them.
+fn merge_query_files(mod_files: &ModFiles) -> StewieIniMap {
     let mut merged = StewieIniMap::default();
     if let Some(base) = mod_files.read_text_any_case(BASE_INI_PATH) {
         merged.parse_into(&base);
@@ -212,7 +223,7 @@ pub fn query_value(mod_files: &ModFiles, key: &str, section: &str) -> Option<Str
     for (_, text) in mod_files.read_folder_inis(MODULAR_INIS_DIR) {
         merged.parse_into(&text);
     }
-    merged.entries.get(&(section.to_ascii_lowercase(), key.to_ascii_lowercase())).cloned()
+    merged
 }
 
 /// Apply recognized modular tweak overrides from `Data\NVSE\Plugins\Tweaks\INIs\*.ini`
@@ -674,6 +685,27 @@ mod tests {
         assert_eq!(map.get("Cookable Grenades", "sSoundName"), Some("\"Beep;Tone\""));
         assert_eq!(map.get_f64("Critical Hits", "fCriticalDamageMult"), Some(2.25));
         assert_eq!(map.get("Tweaks", "bUnknown"), None);
+    }
+
+    /// `query_value` keeps its merged map between calls, and a session write or delete
+    /// of the base or a modular INI is seen by the next call, as when every call read the
+    /// files [observed: 2026-12-12, the script profiler, `StewieGetValue` 2.9 ms a call].
+    #[test]
+    fn query_value_cache_follows_session_writes_and_deletes() {
+        let mut files = ModFiles::default();
+        let base = "NVSE/Plugins/nvse_stewie_tweaks.ini";
+        let modular = "NVSE/Plugins/Tweaks/INIs/zz_cache_probe.ini";
+        assert!(files.write_bytes(base, b"[Tweaks]\nbCacheProbe = 1\n[Custom]\nsText = \"a\"\n"));
+        assert_eq!(query_value(&files, "bCacheProbe", "Tweaks").as_deref(), Some("1"));
+        assert_eq!(query_value(&files, "bcacheprobe", "tweaks").as_deref(), Some("1"), "a second call reads the kept map");
+        assert_eq!(query_value(&files, "sText", "Custom").as_deref(), Some("\"a\""));
+        assert!(files.write_bytes(modular, b"[tweaks]\nbCacheProbe = 0\n"));
+        assert_eq!(query_value(&files, "bCacheProbe", "Tweaks").as_deref(), Some("0"), "a modular write overrides the base");
+        assert!(files.write_bytes(base, b"[Tweaks]\nbOther = 2\n"));
+        assert_eq!(query_value(&files, "bOther", "Tweaks").as_deref(), Some("2"), "a base rewrite is seen");
+        assert_eq!(query_value(&files, "sText", "Custom"), None, "the old base text is gone");
+        assert!(files.delete(modular));
+        assert_eq!(query_value(&files, "bCacheProbe", "Tweaks"), None, "a deleted modular INI no longer counts");
     }
 
     #[test]

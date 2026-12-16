@@ -876,8 +876,17 @@ pub(crate) mod tests {
             ];
             let places = order.map(at);
             assert!(places.is_sorted(), "frame {frame}: {places:?} in {asked:?}");
-            // Nothing between the wait and the frame's start.
-            assert_eq!(places[2], places[1] + 1, "frame {frame}: {asked:?}");
+            // Nothing of the simulation thread's between the wait and the frame's start. With
+            // pipelined rendering the render thread submits and presents an earlier frame at
+            // the same time, so its markers for that frame may land between the two in the
+            // one shared log (#7906: CI failed here when one did); nothing else may.
+            let render_thread = [M::RENDERSUBMIT_START, M::RENDERSUBMIT_END, M::PRESENT_START, M::PRESENT_END];
+            for between in &asked[places[1] + 1..places[2]] {
+                assert!(
+                    matches!(between, Asked::Mark(7, marker, earlier) if render_thread.contains(marker) && *earlier < id),
+                    "frame {frame}: {between:?} between the wait and the start in {asked:?}"
+                );
+            }
         }
         assert!(!asked.contains(&Asked::Mark(7, M::SIMULATION_END, 1)), "{asked:?}");
         assert!(at(Asked::Mark(7, M::RENDERSUBMIT_START, 1)) < at(Asked::Mark(7, M::PRESENT_END, 1)));

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-light-step"
+source = "perk audit 2026-10-23 §3.5, owner 2026-10-24: with Light Step the player never sets off a mine (docs/spec-notes/perk-entry-points.md §8)"
+note = "mines-placed's last step (god mode, Explosives 20, the player put on the Primm bridge's frag mine 0x00172DB5, where it went off after 0.6 s) with the perk LightStep given at 4 s: the mine is not set off"
+areas = ["combat", "perks"]
+paths = ["engine/nvf-play/src/mines.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:player.setav explosives 5;4.3:player.addperk LightStep;4.6:close", NVF_PLAY_TEST_SCRIPT = "8:moveto:player:0x00172DB5:0:0:0" }
+args = ["--play", "--pos=-61200,-52600,6300", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'mines: 0x00000014 does not set off mine 0x00172DB5 at \d+ units \(Calculate Mine Explode Chance 0: Light Step\)', label = "standing on the mine, it does not go off" },
+]
+forbid = [{ re = 'mines: 0x00000014 sets off mine', label = "the player sets off a mine" }]

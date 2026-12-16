@@ -1,0 +1,17 @@
+[[scenario]]
+name = "corner-messages"
+launch = "house-messages"
+source = "CLAUDE.md: after changes to the messages at the top left (docs/spec-notes/corner-messages.md §7); the messages at 1 s, done before the add-ons' start-up message boxes (from about 5 s of the scripts' time) hold the queue"
+areas = ["corner-messages", "hud"]
+paths = ["engine/nvf-play/src/corner_messages.rs", "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/script_events.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "1:message:FactionReminderNCR,1.1:message:AbilityWellRestedStartMsg" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 20
+order = [[
+  { re = 'corner message: "[^"]+" for 2 s, icon glow_message_vaultboy_ncr\.dds \(\d+ waiting\) \[message 00173898\]$', label = "FactionReminderNCR, its icon and 2 s" },
+  { re = 'corner message: "[^"]+" for 10 s, icon default \(\d+ waiting\) \[message 00062747\]$', label = "AbilityWellRestedStartMsg, no icon and 10 s" },
+]]
+expect = [
+  { gap = [{ re = 'corner message: .*\[message 00173898\]$' }, { re = 'corner message: .*\[message 00062747\]$' }], range = [1.68, 2.82], label = "about 2.25 s apart" },
+]

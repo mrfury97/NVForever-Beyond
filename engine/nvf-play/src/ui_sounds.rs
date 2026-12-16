@@ -586,6 +586,16 @@ fn consume_sounds(lo: &LoadOrder) -> (u32, HashMap<FormId, FormId>) {
     (records, out)
 }
 
+impl UiSounds {
+    /// The Editor ID of the sound `item` makes when used (its ALCH consume sound), if it
+    /// names one that exists: what tells eating from drinking and injecting (the stand-ins'
+    /// use animations, `puppet_use.rs` in the game).
+    pub fn consume_sound_edid(&self, sfx: &Sfx, item: u32) -> Option<String> {
+        let sound = self.consume.get(&FormId(item))?;
+        sfx.forms.sounds.get(sound)?.edid.clone()
+    }
+}
+
 fn init(mut commands: Commands, d: Res<PlayWorld>) {
     let (records, consume) = consume_sounds(d.lo);
     info!("ui sounds: {records} ALCH records, {} name a consume sound", consume.len());
@@ -643,7 +653,19 @@ fn play(
     mut loops: MessageWriter<crate::sfx::LoopSound>,
 ) {
     let ui = &mut *ui;
+    let t0 = crate::hud_probe::start();
     let now = seen_now(&active, wait.as_deref(), dialogue.as_deref(), paused.is_some_and(|p| p.0), page.as_deref().copied());
+    crate::hud_probe::time(crate::hud_probe::K::SeenNs, t0);
+    if crate::hud_probe::on() {
+        crate::hud_probe::add(crate::hud_probe::K::SeenCalls, 1);
+        if let Some((labels, _)) = &now.choices {
+            crate::hud_probe::add(crate::hud_probe::K::SeenLabels, labels.len() as u64);
+            crate::hud_probe::add(crate::hud_probe::K::SeenBytes, labels.iter().map(String::len).sum::<usize>() as u64);
+        }
+        if ui.seen != now {
+            crate::hud_probe::add(crate::hud_probe::K::SeenChanged, 1);
+        }
+    }
     let mut events = watched(&ui.seen, &now);
     ui.seen = now;
     events.extend(sent.read().copied());

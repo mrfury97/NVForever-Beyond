@@ -492,8 +492,25 @@ Rules (`crates/fnv-game/src/needs.rs`):
 
   The needs tick is gated on GameMode, so the old build would reconcile the stage on
   the first eligible needs tick after Goodbye when play resumed. That timing is
-  inferred from the gate. The original game's timing for a drink used in a menu remains
-  an observer check.
+  inferred from the gate.
+
+  The original takes the stage's effect away at once, in play and in a menu alike
+  [observed: batch o43, 2026-12-13, nvf_capture console reads, nvfHardcore save, #7739]:
+  in play, the console read straight after `player.EquipItem WaterPurified` already has
+  the lower dehydration and `IsSpellTarget 0015FA1C` 0, and they stay so; with the
+  Pip-Boy open (menu 1003), the read after the drink, still in the menu, has the effect
+  gone; and the drink's own script call already reads it gone. Ours removes it on the
+  next game-mode frame in play, one frame after the original, and keeps that [design:
+  one frame cannot be seen; engine test
+  `dehydration_stage_clears_on_the_next_game_mode_frame`]; in a menu ours sets the stage
+  at once, as the original does. A drink during a conversation was not tried
+  [hypothesis: at once, as in a menu]; it is observer check
+  5305-dehydration-stage-removal-timing.
+
+  The same batch saw that after `SetAV Dehydration 230` (which puts on the first stage,
+  Minor Dehydration `0015FA1C`) a Purified Water lowers nothing, since the drink restores
+  toward the base value SetAV moved; `ModAV`, `DamageAV` and `ForceAV` by 230 each give
+  230 and the stage, and a drink then takes 80 off (230 to 150) [observed: batch o43].
 - Turning Hardcore off (SetHardcore 0, or the settings page's Gameplay switch "Hardcore
   mode", `hardcore` in `NVForever.ini`) also sets the three needs back to 0 at once, so
   their stages' effects go with them and the needs start from nothing if it is turned
@@ -608,6 +625,19 @@ the temporary modifier to zero. Separate controls cover a false condition becomi
 true, an empty ability, invalid magic-item refusal and later synchronization of a
 different actor. These are NVForever implementation regressions, not native timing
 or original-mod acceptance claims.
+
+8a. **AddSpell, AddSpellNS and RemoveSpell return values**: AddSpell and AddSpellNS
+   return 1 when they give the actor a SPEL it lacked and 0 when it already has it or
+   the form is an enchantment or ingestible; RemoveSpell returns 1 for a SPEL, a second
+   call too [observed: Fallout: New Vegas `1.4.0.525` (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy, read-only `PrintToConsole` probe `w6d12_01_addspell_addspellns_removespell_returns_and_pools` (`tools/capture/nvse/catalogs/wave6d12_magic_effects_explosions_proj.json`); zero DLL, PDB, or third-party source consulted; reported in #4615]:
+
+   ```text
+   PROBE|w6d12_01_addspell_addspellns_removespell_returns_and_pools|add(1,0,is=1)|rem(1,1,is=1)|ns(1,0,is=1,r=1)|hp0(200,200,200)|hp1(200,200,200)|hp2(200,200,200)|bad(m=10,e=10,a=10)
+   ```
+
+   The catalogue lists all three as void; the values are returned anyway, so
+   `set x to AddSpell …` reads them. RemoveSpell of a form that is no SPEL returns 0,
+   and AddSpell called on a base form 0 [hypothesis: not measured].
 
 9. **Live `SetObjectEffect` (`EITM`) overrides**: `SetObjectEffect form [effect]` sets or
    clears (when `effect` is omitted or null `0`) the object effect (`EITM`) of an `ARMO`,

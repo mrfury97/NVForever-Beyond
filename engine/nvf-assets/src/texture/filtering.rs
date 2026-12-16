@@ -41,7 +41,7 @@ impl TextureCache {
             .values()
             .chain(self.clamped.values())
             .flatten()
-            .map(|(h, _)| h.id())
+            .map(|(h, _, _)| h.id())
             .collect();
         {
             let workers = self.workers.entries.lock().expect("worker textures");

@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-beyond-the-beef"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/beyond-the-beef.actions.json (a tribe outcome the Yes Man / House chains give as done), Beyond the Beef (VMS18), Heck's side: Marjorie, Mortimer's key, the investigator, Chauncey in the steam room (objective 50), Ted found and walked back to his father (objective 80), Heck's reward (quest completed)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/beyond-the-beef.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/beyond-the-beef.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: objectives 10 and 80.objective.10.displayed", equals = true, label = "milestone: objectives 10 and 80: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: objectives 10 and 80.objective.80.displayed", equals = true, label = "milestone: objectives 10 and 80: objective.80.displayed = true" },
+  { json = "observations.?label=milestone: objective 50.var.bKnowsTedAlive", equals = 1.0, label = "milestone: objective 50: var.bKnowsTedAlive = 1.0" },
+  { json = "observations.?label=milestone: objective 50.objective.40.completed", equals = true, label = "milestone: objective 50: objective.40.completed = true" },
+  { json = "observations.?label=milestone: Ted follows.var.bTedFollowing", equals = 1.0, label = "milestone: Ted follows: var.bTedFollowing = 1.0" },
+  { json = "observations.?label=final: VMS18 objective 80.objective.80.completed", equals = true, label = "final: VMS18 objective 80: objective.80.completed = true" },
+  { json = "observations.?label=final: VMS18 objective 80.objective.90.displayed", equals = true, label = "final: VMS18 objective 80: objective.90.displayed = true" },
+  { json = "observations.?label=final: VMS18 completed.completed", equals = true, label = "final: VMS18 completed: completed = true (Heck's reward, CompleteQuest)" },
+  { json = "observations.?label=final: VMS18 completed.objective.90.completed", equals = true, label = "final: VMS18 completed: objective.90.completed = true" },
+  { json = "steps.*.error", count = 0, label = "beyond-the-beef: no step fails" },
+  { json = "given_errors.*", count = 0, label = "beyond-the-beef: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the tribes walkthrough report (side-session notes addon-tribes-report.md)"

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "sandbox-no-seat-meals"
+source = "issue #2011, docs/design/actor-behaviour.md §5.5 Choosing step 2: a sandboxer takes a meal only on a free seat; with none it goes on with its choices through the meal window (the original reported no EAT under Sandbox packages, npc-behaviour-compare.md §6a)"
+note = "Goodsprings from 06:00, the two settlers of the issue run by name. Under --play the AI's clock is the game's (the TimeScale global, 30: one game hour in 120 s; --time-scale would move only the sky), and the run's seconds count from when the loading screen comes down, so 490 s end at about 10:05: every breakfast window (start 06:00 to 09:00, fSandboxBreakfastMin/Max) begins inside the run. The headless run of main rolled settler 01's breakfast at about 07:53 and settler 03's at about 06:53, both lasting past the next hour (the rolls are the sandbox's own seeded numbers, the same in the game). The exit report's 'ai sandbox meals' line counts each settler's choices made in a meal window with no free seat: at least one each proves the case was met. Until the fix a settler without a free seat logged 'has a meal standing' and stood on the spot to the window's end"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/sandbox.rs"]
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "6", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler01Ref,GoodspringsSettler03Ref"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_GOD = "1" }
+run_seconds = 490
+expect = [
+  { re = 'ai \[[0-9:]+\] GoodspringsSettler0[13]Ref: sandbox: has a meal standing', count = 0, label = "no settler holds a meal standing" },
+  { re = 'ai \[(0[6-9]|10):[0-9:]+\] GoodspringsSettler01Ref: sandbox: (wanders|goes to idle marker|goes to sit on|has a meal on|stands)', min = 6, label = "settler 01's sandbox choices go on through the morning" },
+  { re = 'ai \[(0[6-9]|10):[0-9:]+\] GoodspringsSettler03Ref: sandbox: (wanders|goes to idle marker|goes to sit on|has a meal on|stands)', min = 6, label = "settler 03's sandbox choices go on through the morning" },
+  { re = 'ai sandbox meals: GoodspringsSettler01Ref: (?P<n>\d+) choices in a meal window with no free seat', range = [1, 100000], label = "settler 01 chose on in a meal window without a free seat" },
+  { re = 'ai sandbox meals: GoodspringsSettler03Ref: (?P<n>\d+) choices in a meal window with no free seat', range = [1, 100000], label = "settler 03 chose on in a meal window without a free seat" },
+  { re = 'ai summary at (09:[45]\d|1\d:\d\d)', label = "the run covered the morning to 09:40 or later (about 10:05 expected)" },
+]

@@ -1,7 +1,7 @@
 //! A device of the check's own, the kernels on it, and a round of batches with what it wrote.
 
 use nvf_rtgi::LightState;
-use nvf_rtgi_live::{read_back, scoped, Config, Kernel, Live, Points, Room, Tables, Target};
+use nvf_rtgi_live::{live_writes, read_back, scoped, Config, Kernel, Live, Points, Room, Tables, Target};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
@@ -31,6 +31,8 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
     kernels: Vec<(Target, Arc<Kernel>)>,
+    /// Whether live updates can write the volume's texture: the adapter's features for it and the device's limits.
+    pub writes: Result<(), String>,
     /// Errors nothing captured, and a lost device.
     errors: Arc<Mutex<Vec<String>>>,
 }
@@ -71,6 +73,7 @@ impl Gpu {
             ..Default::default()
         };
         let info = adapter.get_info();
+        let features = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
         let (device, queue) = block_on(adapter.request_device(&descriptor)).map_err(|e| Refused::Failed(format!("{}: {e}", info.name)))?;
         let errors = Arc::new(Mutex::new(Vec::new()));
         let note = |what: &'static str| {
@@ -88,7 +91,8 @@ impl Gpu {
         for &target in targets {
             kernels.push((target, Arc::new(Kernel::new(&device, target).map_err(Refused::Failed)?)));
         }
-        Ok(Gpu { device, queue, info, kernels, errors })
+        let writes = live_writes(features, &device.limits());
+        Ok(Gpu { device, queue, info, kernels, writes, errors })
     }
 
     pub fn describe(&self) -> String {
@@ -112,8 +116,12 @@ impl Gpu {
         Ok(Arc::new(room))
     }
 
+    pub fn kernel(&self, target: Target) -> Result<Arc<Kernel>, String> {
+        self.kernels.iter().find(|k| k.0 == target).map(|k| k.1.clone()).ok_or_else(|| "no such kernel".into())
+    }
+
     pub fn live(&self, target: Target, room: &Arc<Room>, points: &Points, light: &LightState, config: &Config) -> Result<Live, String> {
-        let kernel = self.kernels.iter().find(|k| k.0 == target).ok_or("no such kernel")?.1.clone();
+        let kernel = self.kernel(target)?;
         Live::new(&self.device, kernel, room.clone(), points, light, config)
     }
 

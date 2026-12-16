@@ -416,7 +416,7 @@ const CHASE_RATE: f32 = 5.0;
 /// While the body lies, hold the camera where it was when the player fell, and while the
 /// player gets up leave it to the third-person camera; a co-op revive is followed
 /// throughout (see the module notes).
-fn follow(real: Res<Time<Real>>, mut kd: ResMut<PlayerKnockdown>, mut phys: ResMut<PhysState>, globals: Query<&GlobalTransform>, mut cams: Query<&mut Transform, With<PlayerCamera>>) {
+pub(crate) fn follow(real: Res<Time<Real>>, mut kd: ResMut<PlayerKnockdown>, mut phys: ResMut<PhysState>, globals: Query<&GlobalTransform>, mut cams: Query<&mut Transform, With<PlayerCamera>>) {
     let Some(d) = kd.down.as_mut() else { return };
     let Ok(mut t) = cams.single_mut() else { return };
     // A co-op revive is followed through the getting up too.

@@ -52,6 +52,12 @@ pub fn words(code: u32) -> &'static str {
         // [observed, 2026-11-27: Ctrl+Break in the game's console] Bevy's Ctrl+C handler
         // closes the game normally and it exits with 130.
         130 => "Ctrl+C or Ctrl+Break, and the game closed normally",
+        // ERROR_PROCESS_ABORTED, "The process terminated unexpectedly." [documented:
+        // Microsoft, "System Error Codes (1000-1299)"; the same value in windows-sys's
+        // WIN32_ERROR constants, made from Microsoft's Win32 metadata]. Who ended it with
+        // that code, and why our crash handler wrote nothing, is not known [hypothesis:
+        // ended from outside, #5829].
+        1067 => "process aborted (Windows 1067)",
         0xC000_0005 => "access violation",
         0xC000_0017 => "no memory",
         0xC000_001D => "illegal instruction",
@@ -72,6 +78,11 @@ pub fn words(code: u32) -> &'static str {
         // Windows ends a program with when the player closes it from the "not responding"
         // prompt, by reports of other programs closed that way.]
         0xCFFF_FFFF => "closed while not responding, it seems (Windows' prompt to close a frozen program)",
+        // An exit code is an unsigned 32-bit value: it is what the process passed to
+        // ExitProcess or TerminateProcess, or returned from main [documented: Microsoft,
+        // "GetExitCodeProcess", "ExitProcess", "TerminateProcess"], so -1 reads back as
+        // 0xFFFFFFFF. Which program ended the game with -1 is not known [hypothesis, #5829].
+        0xFFFF_FFFF => "exit code -1",
         _ => "not a code we name",
     }
 }
@@ -257,6 +268,16 @@ mod tests {
         assert_eq!(said("20261116-101500  INFO nvforever: sky\n"), None);
         assert_eq!(words(0xDEAD_BEEF), "not a code we name");
         assert!(line(0xCFFF_FFFF).contains("0xCFFFFFFF (closed while not responding"), "#5370");
+    }
+
+    /// #5829: the two exits seen with no dump and no line of their own are named.
+    #[test]
+    fn process_aborted_and_minus_one_are_named() {
+        assert_eq!(line(1067), "run log: the process ended with exit code 1067 (process aborted (Windows 1067))");
+        assert_eq!(line(0xFFFF_FFFF), "run log: the process ended with exit code 0xFFFFFFFF (exit code -1)");
+        assert_eq!(line(-1i32 as u32), line(0xFFFF_FFFF), "-1 as the u32 GetExitCodeProcess gives");
+        let log = format!("20261201-182200  INFO nvforever: sky\n\n20261201-182201  WARN nvforever::exit_watch: {}\n", line(1067));
+        assert_eq!(said(&log), Some("1067 (process aborted (Windows 1067))"));
     }
 
     #[test]

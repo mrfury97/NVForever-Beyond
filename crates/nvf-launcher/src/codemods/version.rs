@@ -87,7 +87,7 @@ fn prerelease_cmp(a: &str, b: &str) -> Ordering {
 }
 
 pub(super) fn api_syntax(s: &str) -> bool {
-    core_parts(s).is_some_and(|(_, len)| len == 2)
+    core_parts(s).is_some_and(|(_, len)| matches!(len, 2 | 3))
 }
 
 pub(super) fn compare(a: &str, b: &str) -> Option<Ordering> {

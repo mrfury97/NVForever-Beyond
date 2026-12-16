@@ -1,0 +1,18 @@
+[[scenario]]
+name = "benchmark-stored-settings"
+source = "[design, #5085 #5229] docs/design/benchmark-mode.md (Stored settings)"
+note = "The fixture home's made-up NVForever.ini sets anti-aliasing=Off; the run must read it, draw without multisampling (the default is --msaa 4) and record the rows"
+areas = ["benchmark", "rendering"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "tools/smoke/fixtures/benchmark-stored-settings-home/**"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-stored-settings-home" }
+args = ["--benchmark", "saloon-interior", "--benchmark-settings", "stored", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { re = '^benchmark: graphics and display settings from .*NVForever\.ini \(read only; ', label = "the driver names the INI it reads" },
+  { re = 'settings: 1 of \d+ switch\(es\) read from .*NVForever\.ini, 1 changed: anti-aliasing Off', label = "the run reads the stored row and applies it" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*anti-aliasing=Off', label = "the rows as read are logged" },
+  { text = "benchmark saloon-interior: multisampling 1x, settings stored (", label = "the scene is drawn without multisampling, as stored" },
+  { re = '^\| vanilla \| saloon-interior \| [1-9][0-9]* \|', label = "report contains measured frames" },
+  { re = '^Settings: \d+ stored graphics and display rows of NVForever\.ini', label = "the summary says the stored rows were used" },
+]

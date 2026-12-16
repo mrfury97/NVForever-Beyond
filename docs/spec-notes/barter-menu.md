@@ -789,7 +789,7 @@ and its reset on close, rendered flow alpha, physical/script key arbitration, pr
 and a real model sale appearing first on the merchant's side before acceptance.
 The fixtures use their own dimensions and expressions, never the game file's (#1512).
 
-[design: `tools/smoke/scenarios.toml`] New scenarios: `tiles-barter`,
+[design: `tools/smoke/scenarios/`] New scenarios: `tiles-barter`,
 `tiles-barter-quantity` (BarterMenu alone, including Cancel and blocked underlying
 clicks), and `barter-default-drawing`, through Chet's dialogue in GSGeneralStore
 using section 6's talk/barter aids and the currency/pistol recipe. They take 1280x720

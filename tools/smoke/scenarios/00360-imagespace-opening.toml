@@ -1,0 +1,18 @@
+[[scenario]]
+name = "imagespace-opening"
+source = "CLAUDE.md: after image space modifier changes (docs/spec-notes/image-modifiers.md §6)"
+areas = ["imagespace"]
+paths = [
+  "crates/fnv-world/src/image_modifier.rs", "crates/fnv-world/src/imagespace.rs",
+  "crates/fnv-game/src/functions/misc.rs", "engine/nvforever/src/imagespace*", "engine/nvforever/src/fade.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--play", "--new-game"]
+run_seconds = 32
+order = [[
+  "image space modifiers on the screen: WhiteISFX, MQ08AllBlackedOutISFX",
+  "image space modifiers on the screen: VCG01FadeInFromBlackISFX",
+  { re = 'image space modifiers on the screen: (VCG01FadeInFromBlackISFX, VCG01PlayerStrainISFX|VCG01PlayerStrainISFX, VCG01FadeInFromBlackISFX)$', label = "that with VCG01PlayerStrainISFX" },
+  { re = 'image space modifiers on the screen: VCG01PlayerStrainISFX$' },
+  { re = 'image space modifiers on the screen: none$' },
+]]

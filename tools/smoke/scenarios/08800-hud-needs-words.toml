@@ -1,0 +1,25 @@
+[[scenario]]
+name = "hud-needs-words"
+source = "[observed: private job hud_hardcore2, hc0-hc11, hc2, hc5; hud_radiation2, r_in_200, r_in_300] fixed word places in every mode, zoom 75, faded alpha 124/255 and flashing red alpha 128/255 to 1 (period unresolved); hud.md §14.2 (observed original strings, 2026-10-29); owner 2026-10-23 (screenshot of the original): H20 FOD SLP on the HP label's line in Hardcore, RAD and LMB after them; each word faded, amber, red or flashing red by the need's or radiation's stage or the crippled limbs' count; owner 2026-10-24: nothing under the first stage (200), then faded, normal, red, flashing, RAD the same; LMB hidden with no limb crippled (engine/nvf-play/src/hud_needs.rs, docs/spec-notes/hud.md §13)"
+note = "Hardcore on at 3 s, then Dehydration 650 (Critical: red), Hunger 850 (Deadly: flashing), Sleep Deprivation 250 (Minor: faded), rads 450 (Advanced: normal); the console cripples the left arm at 10 s, the right leg at 12 s and the left leg at 14 s (LMB normal, red, flashing); Dehydration 100 at 18 s (hidden), rads 650 at 18.5 s (Critical: red), Hardcore off at 19 s (the need words hidden), rads 850 at 20 s (Deadly: flashing). RAD and LMB start hidden, as the words do, so nothing is logged for them before a change"
+areas = ["hud", "hardcore"]
+paths = ["engine/nvf-play/src/hud_needs.rs", "engine/nvf-play/src/hud.rs", "crates/fnv-game/src/needs.rs", "engine/nvf-play/src/radiation.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:hardcore:1,3.2:set_av:player:Dehydration:650,3.4:set_av:player:Hunger:850,3.6:set_av:player:SleepDeprivation:250,3.8:set_av:player:RadiationRads:450,18:set_av:player:Dehydration:100,18.5:set_av:player:RadiationRads:650,19:hardcore:0,20:set_av:player:RadiationRads:850", NVF_PLAY_TEST_CONSOLE = "10:player.DamageAV LeftAttackCondition 1000;10.5:close;12:player.DamageAV RightMobilityCondition 1000;12.5:close;14:player.DamageAV LeftMobilityCondition 1000;14.5:close", NVF_PLAY_TEST_SHOTS = "16:needs_limbs.png,21:needs_off.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 24
+manual = "needs_limbs.png: at piece (190,803), x 0/55/109/162/218 (their right ends), as tall as \"HP\" whatever their zoom 75 (T12e; the original's 17 pixels at 1280 x 720): H20 red, FOD flashing red (alpha 128/255 to 1), SLP faded (alpha 124/255), RAD amber, LMB flashing red (start-up message boxes hide the HUD before 10 s); needs_off.png: only RAD and LMB, still at x 162 and 218 of the same piece, both flashing red in alpha"
+expect = [
+  { re = 'hud needs: RAD normal \(stage 2 of 5, \w+\)', label = "Advanced radiation sickness is amber" },
+  "test aid: Hardcore mode on",
+  { re = 'hud needs: H20 red \(stage 3 of 5, \w+\)', label = "Critical dehydration is red" },
+  { re = 'hud needs: FOD flashing \(stage 4 of 5, \w+\)', label = "Deadly hunger flashes" },
+  { re = 'hud needs: SLP faded \(stage 1 of 5, \w+\)', label = "Minor sleep deprivation is faded" },
+  { re = 'hud needs: LMB normal \(1 limbs crippled\)', label = "one crippled limb shows the word" },
+  { re = 'hud needs: LMB red \(2 limbs crippled\)', label = "two crippled limbs" },
+  { re = 'hud needs: LMB flashing \(3 limbs crippled\)', label = "three crippled limbs flash" },
+  { re = 'hud needs: H20 hidden \(no stage\)', label = "dehydration under 200 hides the word" },
+  { re = 'hud needs: RAD red \(stage 3 of 5, \w+\)', label = "Critical radiation sickness is red" },
+  "test aid: Hardcore mode off",
+  { re = 'hud needs: SLP hidden \(Hardcore off\)', label = "the need words go outside Hardcore" },
+  { re = 'hud needs: RAD flashing \(stage 4 of 5, \w+\)', label = "Deadly radiation sickness flashes" },
+]

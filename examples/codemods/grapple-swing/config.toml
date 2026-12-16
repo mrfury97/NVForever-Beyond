@@ -1,0 +1,32 @@
+[swing_stiffness]
+type = "float"
+default = 55.0
+min = 10.0
+max = 150.0
+description = "Pendulum tether stiffness while grapple-swinging."
+
+[swing_fov_boost]
+type = "float"
+default = 14.0
+min = 0.0
+max = 30.0
+description = "Dynamic FOV boost (degrees) applied during a grapple swing."
+
+[swing_bank_deg]
+type = "float"
+default = 11.0
+min = 0.0
+max = 25.0
+description = "Dynamic camera bank roll (degrees) while swinging."
+
+[slowmo_scale]
+type = "float"
+default = 0.25
+min = 0.1
+max = 1.0
+description = "World time scale during layered slow-motion."
+
+[auto_demo_swing]
+type = "bool"
+default = false
+description = "Automatically launch a showcase grapple swing after loading into the world."

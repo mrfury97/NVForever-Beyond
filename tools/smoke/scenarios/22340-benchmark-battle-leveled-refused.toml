@@ -1,0 +1,18 @@
+[[scenario]]
+name = "benchmark-battle-leveled-refused"
+source = "[design, #5421] docs/design/benchmark-mode.md (Battle scenes): a side whose base takes its fighters from a leveled list fails the scene before anything is placed, naming the list"
+note = "tools/smoke/fixtures/benchmark-battle-leveled.toml: side 1 is LvlNCRTrooper, whose template is the leveled list VarNCRTrooper (fnvtool esm decode). A file given by its path fails the run (a scene-folder scene would be skipped)"
+areas = ["benchmark"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvf-play/src/stress.rs", "tools/smoke/fixtures/benchmark-battle-leveled.toml"]
+args = ["--benchmark", "{repo}/tools/smoke/fixtures/benchmark-battle-leveled.toml", "--size", "960x540"]
+run_seconds = 60
+exit = 1
+ends = "benchmark: vanilla-smoke-battle-leveled exited with"
+expect = [
+  { text = "benchmark: smoke-battle-leveled: battle side 1: LvlNCRTrooper takes its fighters from the leveled list VarNCRTrooper; give a fixed NPC or creature so every run stages the same fighters", count = 1, label = "refused, naming the side and the leveled list" },
+]
+forbid = [
+  { text = "placed around", label = "a fighter was placed before the refusal" },
+  { text = "benchmark battle: actors' AI released", label = "measuring started" },
+  { text = "benchmark complete:", label = "a report was written for the refused battle" },
+]

@@ -2367,22 +2367,35 @@ fn flat_layers_follow(shown: Res<CloudVolumeShown>, moved: Res<FlatLayersMoved>)
     shown.0 || moved.0
 }
 
+/// The weather's flat cloud layers and their render layers ([`hide_flat_layers`]).
+type FlatLayers<'w, 's> = Query<'w, 's, (Entity, &'static crate::sky::CloudLayer, Option<&'static RenderLayers>), Without<CloudVolumeProxy>>;
+
 /// After [`show_volume`] has decided whether the volume draws this frame: while it draws, the
 /// flat cloud layers move to [`FLAT_CLOUD_LAYER`] for the auxiliary views,
 /// and back to the world's layer (implicit layer 0) in the frame
-/// the volume goes, so the main view never has a frame with both or with neither. Their
-/// visibility stays the weather's (sky.rs `update_clouds`, both sets of a fade), and their
-/// entities stay (cloud_shadows.rs composes from them).
-/// The weather's flat cloud layers and their render layers ([`hide_flat_layers`]).
-type FlatLayers<'w, 's> = Query<'w, 's, (Entity, Option<&'static RenderLayers>), (With<crate::sky::CloudLayer>, Without<CloudVolumeProxy>)>;
-
-fn hide_flat_layers(mut commands: Commands, shown: Res<CloudVolumeShown>, mut moved: ResMut<FlatLayersMoved>, flat: FlatLayers) {
+/// the volume goes, so the main view never has a frame with both or with neither. A layer
+/// showing a backdrop the cover left out (cloud_shadows.rs `cover_verdict`: the night's
+/// starfield, an opaque overcast under its weather's clouds) stays on the world's layer: the
+/// volume replaces only the layers it was composed from, and draws over the backdrop (its sort
+/// key is after every flat layer's, [`SORT_BIAS`]). Their visibility stays the weather's (sky.rs
+/// `update_clouds`, both sets of a fade), and their entities stay (cloud_shadows.rs composes from
+/// them).
+fn hide_flat_layers(
+    mut commands: Commands,
+    shown: Res<CloudVolumeShown>,
+    mut moved: ResMut<FlatLayersMoved>,
+    flat: FlatLayers,
+    (cover, sky): (Option<Res<CloudCoverPublished>>, Option<Res<SkyState>>),
+) {
     let aux = RenderLayers::layer(FLAT_CLOUD_LAYER);
-    for (e, layers) in &flat {
+    let left_out = cover.as_deref().and_then(|c| c.0.as_ref()).map_or(&[][..], |c| c.left_out.as_slice());
+    for (e, cl, layers) in &flat {
+        let backdrop = !left_out.is_empty() && sky.as_deref().and_then(|s| cl.texture(s)).is_some_and(|t| left_out.iter().any(|l| l == t));
+        let hide = shown.0 && !backdrop;
         let on_aux = layers.is_some_and(|l| *l == aux);
-        if shown.0 && !on_aux {
+        if hide && !on_aux {
             commands.entity(e).insert(aux.clone());
-        } else if !shown.0 && on_aux {
+        } else if !hide && on_aux {
             commands.entity(e).remove::<RenderLayers>();
         }
     }
@@ -2413,15 +2426,18 @@ fn follow_volume(
     mut proxy: Query<&mut Transform, (With<CloudVolumeProxy>, Without<FlyCam>)>,
     mut active: ResMut<VolumeActive>,
     streamer: Option<Res<crate::world::Streamer>>,
-    (noise_set, mut state, presets, creator): (
+    (noise_set, mut state, presets, creator, governed): (
         Option<Res<CloudNoise>>,
         Local<Follow>,
         Option<Res<crate::tone_presets::TonePresets>>,
         Option<Res<nvf_play::creator::CreatorMenu>>,
+        Option<Res<crate::quality_governor::QualityOverrides>>,
     ),
     tune: Option<Res<crate::volumetric_clouds_tune::CloudTune>>,
 ) {
     let (on, level) = graphics.map_or((false, CloudLevel::default()), |g| (g.volumetric_clouds, g.volumetric_clouds_level));
+    // The adaptive quality governor's level in force, never above the row's (the row is kept).
+    let level = governed.as_deref().map_or(level, |g| g.0.cloud_level(level));
     if wanted.0 != on {
         wanted.0 = on;
     }
@@ -2595,7 +2611,7 @@ fn follow_volume(
     let reason = match (sky.as_deref(), cover.0.as_ref()) {
         (None, _) => Some("no sky"),
         _ if indoors => Some("indoors"),
-        (_, None) if refused.as_ref().is_some_and(|r| r.0.is_some()) => Some("a cloud texture without plain 2D alpha: the weather is shown flat"),
+        (_, None) if refused.as_ref().is_some_and(|r| r.0.is_some()) => Some("a cloud texture without plain 2D alpha that is no backdrop: the weather is shown flat"),
         (_, None) if cloudless => Some("a weather without cloud layers"),
         (_, None) => Some("no cloud cover"),
         _ if blended.is_none() => Some("a live weather's own cover is not composed yet: the weather is shown flat"),
@@ -2613,15 +2629,18 @@ fn follow_volume(
         return;
     }
     let (Some(sky), Some(c), Some(blended)) = (sky.as_deref(), cover.0.as_ref(), blended) else { return };
-    // A visual preset's sky brightness and saturation on the light from above (outdoors only
-    // here; `[1.0, 1.0]` without a preset, as in the character creator's studio).
+    // A visual preset's sky, sun, ambient, and sky-saturation multipliers on the clouds
+    // (outdoors only here; neutral defaults without a preset or in the character creator studio)
+    // [design, #7524].
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
-    let sky_preset = presets.as_deref().map_or([1.0, 1.0], |t| {
+    let cloud_preset = presets.as_deref().map_or([1.0, 1.0, 1.0, 1.0], |t| {
         let v = t.effective_values(in_studio);
-        [v.lighting.resolve(false, sky.sun_elevation()).sky, v.atmosphere.sky_saturation]
+        let sun_elev = sky.sun_elevation();
+        let l = v.lighting.resolve(false, sun_elev);
+        [l.sky, v.atmosphere.resolve(false, sun_elev).sky_saturation, l.sun, l.ambient]
     });
     // The live tuning's effective aids on top of the start values (#3032 stage 2e).
-    let input = inputs(sky, c, &blended, temporal, sky_preset);
+    let input = inputs(sky, c, &blended, temporal, cloud_preset);
     let input = physical_sun_hue(aids.apply(input), nvf_assets::authored::physical_pbr());
     // The level's probe spacing (the far buffer's scale is the medium's, by the request's level).
     let input = drawn_inputs(VolumeInputs { probe: Some(level.probe_factor()), ..input });
@@ -2723,6 +2742,8 @@ fn trace_above_water(submerged: Option<Res<crate::underwater::CameraSubmerged>>,
 pub(super) fn show_volume(
     request: Res<MediumRequest>,
     medium: Res<MediumOutput>,
+    presets: Option<Res<crate::tone_presets::TonePresets>>,
+    creator: Option<Res<nvf_play::creator::CreatorMenu>>,
     mut shown: ResMut<CloudVolumeShown>,
     mut materials: ResMut<Assets<CloudVolumeMaterial>>,
     mut proxy: Query<(&MeshMaterial3d<CloudVolumeMaterial>, &mut Visibility), With<CloudVolumeProxy>>,
@@ -2736,7 +2757,9 @@ pub(super) fn show_volume(
     let far_changed = materials.get(&material.0).is_some_and(|m| m.far != medium.image);
     let bound = request.trace.is_some() && medium.image.is_some() && !far_changed;
     let drawing = bound && medium.ready;
-    let compose = compose_uniform(crate::lights::tone_curve(), nvf_assets::authored::physical_pbr(), !drawing);
+    let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
+    let curve = crate::lights::active_tone_curve(presets.as_deref(), in_studio);
+    let compose = compose_uniform(curve, nvf_assets::authored::physical_pbr(), !drawing);
     let compose_changed = materials.get(&material.0).is_some_and(|m| {
         m.params.flags.x != compose.flags.x || m.params.flags.y != compose.flags.y || m.params.flags.z != compose.flags.z
     });
@@ -2850,15 +2873,17 @@ fn physical_sun_hue(input: VolumeInputs, physical: bool) -> VolumeInputs {
 }
 
 /// The uniform's inputs from the live sky, the cover and this frame's blend of the weathers'
-/// own covers (the amount and the tint shares, [`blend_covers`]). `sky_preset` is a visual
-/// preset's sky brightness and saturation (`tone_presets.rs`, `[1.0, 1.0]` for none): the light
-/// from above (SkyUpper, Horizon, or the physical sky's) follows it as the dome does (sky.rs
-/// `apply_sky_color_preset`, an exact no-op at 1); the light from below, the clouds' own
-/// colour and the sun on them do not.
-fn inputs(sky: &SkyState, c: &CloudCoverOutput, blended: &BlendedCover, temporal: bool, sky_preset: [f32; 2]) -> VolumeInputs {
-    let [sky_mult, sky_sat] = sky_preset;
+/// own covers (the amount and the tint shares, [`blend_covers`]). `cloud_preset` is a visual
+/// preset's `[sky, sky_saturation, sun, ambient]` multipliers (`tone_presets.rs`, `[1.0; 4]` for
+/// none): the light from above (SkyUpper, Horizon, or the physical sky's) follows `sky` and
+/// `sky_saturation` as the dome does (`sky.rs::apply_sky_color_preset`), direct sunlight follows
+/// `sun`, and the ground bounce from below (`sky.ambient`) follows `ambient`; neutral values are
+/// exact no-ops [design, #7524].
+fn inputs(sky: &SkyState, c: &CloudCoverOutput, blended: &BlendedCover, temporal: bool, cloud_preset: [f32; 4]) -> VolumeInputs {
+    let [sky_mult, sky_sat, sun_mult, amb_mult] = cloud_preset;
     let graded = |rgb: [f32; 3]| crate::sky::apply_sky_color_preset(rgb, sky_mult, sky_sat);
-    let (light_dir, light_strength) = direct_light(sky.sun_dir(), sky.sun_elevation(), sky.climate.has_moon());
+    let scale_rgb = |rgb: [f32; 3], s: f32| if s == 1.0 { rgb } else { rgb.map(|c| c * s) };
+    let (light_dir, light_strength) = direct_light(sky.sun_light_dir(), sky.sun_light_elevation(), sky.climate.has_moon());
     // Under Physical lighting the clouds are lit as the dome they lie on is drawn: the
     // surfaces' sun colour and the physical sky's, in linear light (sky.rs
     // `physical_cloud_light`; graphics-enhanced.md §3.25), and composed without the
@@ -2869,11 +2894,15 @@ fn inputs(sky: &SkyState, c: &CloudCoverOutput, blended: &BlendedCover, temporal
         above_ground: crate::cloud_shadows::plane_above_ground(),
         uv_scale: c.uv_scale,
         drift: c.drift,
-        amount: blended.amount,
+        amount: sky
+            .codemod_override
+            .as_deref()
+            .and_then(|o| o.cloud_coverage)
+            .unwrap_or(blended.amount),
         bias: sky_bias(sky.weather.classification, sky.prev.as_ref().filter(|_| sky.fade < 1.0).map(|w| w.classification), sky.fade),
         light_dir,
         light_strength,
-        sunlight: daylight.map_or_else(|| sky.color(ColorType::Sunlight), |d| d.sun),
+        sunlight: scale_rgb(daylight.map_or_else(|| sky.color(ColorType::Sunlight), |d| d.sun), sun_mult),
         ambient: ambient_colour(&cloud_parts(sky, &blended.layer_cover, &blended.layer_weathers)),
         sky_scale: sky.sky_scale(),
         display_clip: crate::lights::display_clip(),
@@ -2881,7 +2910,7 @@ fn inputs(sky: &SkyState, c: &CloudCoverOutput, blended: &BlendedCover, temporal
         sky: crate::volumetric_clouds_light::SkyLight {
             upper: graded(daylight.map_or_else(|| sky.color(ColorType::SkyUpper), |d| d.upper)),
             horizon: graded(daylight.map_or_else(|| sky.color(ColorType::Horizon), |d| d.horizon)),
-            ambient: daylight.map_or_else(|| sky.color(ColorType::Ambient), |d| d.ground),
+            ambient: scale_rgb(daylight.map_or_else(|| sky.color(ColorType::Ambient), |d| d.ground), amb_mult),
             elevation: sky.sun_elevation(),
         },
         moon_extra: sky.moon_brightness_multiplier() - 1.0,
@@ -4319,6 +4348,75 @@ pub(crate) mod tests {
         assert!(proxy_mesh(&Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())).is_none());
     }
 
+    /// While the volume draws, a flat layer showing a backdrop its cover left out (the night's
+    /// starfield) stays on the main view and the layers the volume replaces move to the auxiliary
+    /// views' layer, in either set of a fade; when the volume goes they all come back, and with no
+    /// cover published nothing is kept.
+    #[test]
+    fn a_left_out_backdrop_stays_on_the_main_view() {
+        let star = "sky\\NVWastelandStarfieldSky.dds";
+        let night = fnv_world::sky::Weather {
+            form_id: 7,
+            cloud_textures: [Some(star.into()), Some("sky\\alpha.dds".into()), None, Some("sky\\alpha.dds".into())],
+            ..Default::default()
+        };
+        let day = fnv_world::sky::Weather {
+            form_id: 8,
+            cloud_textures: [Some("sky\\alpha.dds".into()), None, None, Some("sky\\NVCloudlight.dds".into())],
+            ..Default::default()
+        };
+        let sky = {
+            let mut sky = crate::sky::SkyState::default();
+            (sky.weather, sky.prev, sky.fade) = (day, Some(night), 0.5);
+            sky
+        };
+        let cover = CloudCoverOutput {
+            settling: None,
+            uv_scale: Vec2::ONE,
+            drift: [0.0; 2],
+            plane_height: 0.0,
+            mean_cover: 0.3,
+            layer_cover: [[0.0; 4]; 2],
+            layer_weathers: [Some(8), Some(7)],
+            weathers: [None, None],
+            left_out: vec![star.to_string()],
+        };
+        let mut app = App::new();
+        app.insert_resource(CloudVolumeShown(true))
+            .init_resource::<FlatLayersMoved>()
+            .insert_resource(CloudCoverPublished(Some(cover)))
+            .insert_resource(sky)
+            .add_systems(Update, hide_flat_layers);
+        // Set 1 shows the night fading out: its layer 0 is the starfield.
+        let backdrop = app.world_mut().spawn(crate::sky::CloudLayer::for_test_in(0, 1)).id();
+        let others = [(0, 0), (3, 0), (1, 1), (3, 1)].map(|(layer, set)| app.world_mut().spawn(crate::sky::CloudLayer::for_test_in(layer, set)).id());
+        let aux = RenderLayers::layer(FLAT_CLOUD_LAYER);
+        let on_aux = |app: &App, e: Entity| app.world().get::<RenderLayers>(e) == Some(&aux);
+        app.update();
+        assert!(!on_aux(&app, backdrop), "the starfield stays in the main view, behind the volume");
+        assert!(others.iter().all(|&e| on_aux(&app, e)), "the layers the volume replaces leave the main view");
+        // The fade over (the night gone): the day's layer 0 is no backdrop.
+        app.world_mut().resource_mut::<crate::sky::SkyState>().prev = None;
+        app.update();
+        assert!(on_aux(&app, backdrop) && others.iter().all(|&e| on_aux(&app, e)), "set 1 shows nothing: hidden with the rest");
+        // The night again, its cover no longer published: nothing is kept.
+        let night = app.world().resource::<CloudCoverPublished>().0.clone();
+        {
+            let mut sky = app.world_mut().resource_mut::<crate::sky::SkyState>();
+            sky.prev = Some(fnv_world::sky::Weather { form_id: 7, cloud_textures: [Some(star.into()), None, None, None], ..Default::default() });
+        }
+        app.world_mut().resource_mut::<CloudCoverPublished>().0 = None;
+        app.update();
+        assert!(on_aux(&app, backdrop), "no cover, no backdrop kept");
+        app.world_mut().resource_mut::<CloudCoverPublished>().0 = night;
+        app.update();
+        assert!(!on_aux(&app, backdrop), "kept again");
+        // The volume goes: every flat layer back on the main view.
+        app.world_mut().resource_mut::<CloudVolumeShown>().0 = false;
+        app.update();
+        assert!(!on_aux(&app, backdrop) && others.iter().all(|&e| !on_aux(&app, e)));
+    }
+
     /// The flat layers and the volume change over in the same frame: switched on, the frame
     /// the volume first shows (once the medium's buffer is written: a stand-in render world
     /// answers here) hides the flat layers; switched off, the frame the volume goes shows them
@@ -4381,6 +4479,7 @@ pub(crate) mod tests {
                 layer_cover: [[0.5; 4], [0.0; 4]],
                 layer_weathers: [Some(0), None],
                 weathers: [Some(WeatherCover { id: crate::sky::SkyState::default().weather.form_id, mean: 0.5, shares: [0.5, 0.0, 0.0, 0.0] }), None],
+                left_out: Vec::new(),
             })))
             .add_systems(Update, (flat_shown, follow_volume, trace_above_water, crate::medium::follow_medium, show_volume, hide_flat_layers, render_stand_in).chain());
         app.world_mut().spawn((FlyCam { yaw: 0.0, pitch: 0.0, speed: 0.0 }, Transform::default()));
@@ -4660,6 +4759,9 @@ pub(crate) mod tests {
         assert_eq!(compose_uniform(ToneCurve::TonyMcMapface, false, true).flags.y, 1.0);
         assert_eq!(compose_uniform(ToneCurve::TonyMcMapface, false, false), CloudComposeUniform::default());
         assert_eq!(compose_uniform(ToneCurve::TonyMcMapface, true, false).flags.x, 1.0, "linear light (Physical lighting) skips the inverse");
+        assert_eq!(compose_uniform(ToneCurve::AgX, false, false).flags.x, 2.0);
+        assert_eq!(compose_uniform(ToneCurve::BlenderFilmic, false, false).flags.x, 3.0);
+        assert_eq!(compose_uniform(ToneCurve::AgX, true, false).flags.x, 1.0, "linear light skips AgX inverse too");
         let i = VolumeInputs::default();
         assert_eq!(physical_sun_hue(i, false), i);
         assert_eq!(physical_sun_hue(i, true).light_aids.sun_colour_share(), 1.0, "the physical sun's own hue");
@@ -4763,24 +4865,27 @@ pub(crate) mod tests {
             layer_cover: [[0.5; 4], [0.0; 4]],
             layer_weathers: [Some(0), None],
             weathers: [Some(WeatherCover { id: 0, mean: 0.5, shares: [0.5, 0.0, 0.0, 0.0] }), None],
+            left_out: Vec::new(),
         };
         let mut sky = crate::sky::SkyState::default();
         let blended = blend_covers(crate::cloud_shadows::live_weathers(&sky), &cover.weathers).expect("the live weather's cover");
-        let ok = inputs(&sky, &cover, &blended, false, [1.0, 1.0]);
+        let ok = inputs(&sky, &cover, &blended, false, [1.0, 1.0, 1.0, 1.0]);
         assert!(usable_values(&sky, &cover, &ok));
-        // A visual preset's sky brightness and saturation reach the light from above only, and
-        // neutral values leave every input as it was.
-        let (raw_upper, raw_horizon) = if nvf_assets::authored::physical_pbr() {
+        // A visual preset's sky, sky_saturation, sun, and ambient multipliers reach the clouds'
+        // matching light terms, while neutral values leave every input bit-identical.
+        let (raw_upper, raw_horizon, raw_sun, raw_ground) = if nvf_assets::authored::physical_pbr() {
             let d = sky.physical_cloud_light();
-            (d.upper, d.horizon)
+            (d.upper, d.horizon, d.sun, d.ground)
         } else {
-            (sky.color(ColorType::SkyUpper), sky.color(ColorType::Horizon))
+            (sky.color(ColorType::SkyUpper), sky.color(ColorType::Horizon), sky.color(ColorType::Sunlight), sky.color(ColorType::Ambient))
         };
-        assert_eq!((ok.sky.upper, ok.sky.horizon), (raw_upper, raw_horizon));
-        let dim = inputs(&sky, &cover, &blended, false, [0.5, 0.0]);
+        assert_eq!((ok.sky.upper, ok.sky.horizon, ok.sunlight, ok.sky.ambient), (raw_upper, raw_horizon, raw_sun, raw_ground));
+        let dim = inputs(&sky, &cover, &blended, false, [0.5, 0.0, 1.5, 0.75]);
         assert_eq!(dim.sky.upper, crate::sky::apply_sky_color_preset(raw_upper, 0.5, 0.0));
         assert_eq!(dim.sky.horizon, crate::sky::apply_sky_color_preset(raw_horizon, 0.5, 0.0));
-        assert_eq!((dim.sky.ambient, dim.sky.elevation, dim.sunlight, dim.ambient), (ok.sky.ambient, ok.sky.elevation, ok.sunlight, ok.ambient));
+        assert_eq!(dim.sunlight, raw_sun.map(|c| c * 1.5));
+        assert_eq!(dim.sky.ambient, raw_ground.map(|c| c * 0.75));
+        assert_eq!((dim.sky.elevation, dim.ambient), (ok.sky.elevation, ok.ambient));
         assert!(usable_values(&sky, &cover, &VolumeInputs { sky_scale: 3e38, ..ok }), "finite: kept (and bounded)");
         assert!(!usable_values(&sky, &cover, &VolumeInputs { sky_scale: f32::INFINITY, ..ok }));
         assert!(!usable_values(&sky, &cover, &VolumeInputs { sunlight: [f32::NAN, 0.0, 0.0], ..ok }));

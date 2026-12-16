@@ -1,0 +1,13 @@
+[[scenario]]
+name = "carry-two-handed"
+source = "playtest list 5 items 21 and 61 (2026-10-16): over the carry limit the player can only walk; running with a two-handed weapon drawn is slower"
+note = "40 hunting rifles (6 lb each) take the player over the 200 lb limit; one drawn is a two-handed weapon (fMove2HBigPenalty 0.1 in FalloutNV.esm)"
+areas = ["controls", "combat"]
+paths = ["engine/nvf-play/src/player.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "00004333", NVF_PLAY_TEST_GIVE = "00004333:40", NVF_PLAY_TEST_CONTROL = "8:weapon", NVF_PLAY_TEST_MOVE = "11:1:0,13:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'encumbrance: [\d.]+ / 200, over the limit: the player walks', label = "over the limit: walking only" },
+  "movement: running at 90% of the speed (a two-handed weapon drawn)",
+]

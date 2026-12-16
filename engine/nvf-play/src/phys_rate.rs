@@ -554,13 +554,35 @@ fn source(forced: Option<RateChoice>, choice: RateChoice, display: Option<u32>) 
     }
 }
 
+/// Whether Match FPS has just learned the display's rate: it follows the display, the
+/// display's rate is known, and no rate line has yet named it.
+fn learned_display(following: bool, display: Option<u32>, told: bool) -> bool {
+    following && display.is_some() && !told
+}
+
 /// The rate in effect and the step for the game's clock, before the physics steps
 /// (module notes): the choice, the guard's limit, the clock's speed.
-fn pace(virt: Res<Time<Virtual>>, forced: Option<Res<ForcedRate>>, screen: Res<DisplayPace>, mut rate: ResMut<PhysRate>, mut phys: ResMut<PhysState>, mut told: Local<Option<(f32, f32)>>) {
+#[allow(clippy::too_many_arguments)]
+fn pace(
+    virt: Res<Time<Virtual>>,
+    forced: Option<Res<ForcedRate>>,
+    screen: Res<DisplayPace>,
+    mut rate: ResMut<PhysRate>,
+    mut phys: ResMut<PhysState>,
+    mut told: Local<Option<(f32, f32)>>,
+    mut display_told: Local<bool>,
+) {
     let forced = forced.map(|f| f.0);
     let choice = forced.unwrap_or(rate.setting);
     let ceiling = choice.hz(screen.0);
     let following = choice == RateChoice::Fps;
+    if !(ceiling != rate.ceiling || following != rate.following) && learned_display(following, screen.0, *display_told) {
+        // Match FPS's rate was said before the display's was known (the frames before the
+        // window's monitor is found), and the display's rate gives the same ceiling (a 60 Hz
+        // display under the 60 Hz floor): said again, now with the display's rate (#7422).
+        info!("phys: physics rate {ceiling} Hz ({})", source(forced, choice, screen.0));
+    }
+    *display_told |= following && screen.0.is_some();
     if ceiling != rate.ceiling || following != rate.following {
         // Another choice, or Match FPS's ceiling moved: the guard and Match FPS start again
         // from it.
@@ -674,6 +696,18 @@ fn report(mut exit: MessageReader<AppExit>, rate: Res<PhysRate>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_display_rate_is_said_once_it_is_known() {
+        // #7422: before the window's monitor is found Match FPS logs "not known yet"; once a
+        // 60 Hz display is known the ceiling is still 60, and the line is said again once.
+        assert!(!learned_display(true, None, false));
+        assert!(learned_display(true, Some(60), false));
+        assert!(!learned_display(true, Some(60), true));
+        assert!(!learned_display(false, Some(60), false));
+        assert_eq!(RateChoice::Fps.hz(None), RateChoice::Fps.hz(Some(60)));
+        assert!(source(None, RateChoice::Fps, Some(60)).contains("up to the display's 60 fps"));
+    }
+
     use super::*;
 
     #[test]

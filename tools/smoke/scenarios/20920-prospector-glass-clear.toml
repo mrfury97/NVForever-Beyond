@@ -1,0 +1,16 @@
+[[scenario]]
+name = "prospector-glass-clear"
+source = "issue #5910 (player report R-XGWSXJ7S, 0.9.0): in the Prospector Saloon the drinking glasses on the bar (DrinkingGlass02, drinkingglass01.nif, e.g. 0x00107CBF; grey at alpha 0.58, SRC_ALPHA / INV_SRC_ALPHA) read milky: Bevy blended their lit colour in linear light, a pale film over the dark bar; docs/spec-notes/nif.md section 6 \"Alpha blend of lit glass\"; frames in target/smoke"
+note = "the player stands on the customers' side of the bar at hour 12, looks east and down at the glasses on the counter, then level at the broken mirrors on the wall behind it (RestroomMirror02/03, alpha-tested, unchanged). The lit blend factor is a hypothesis; observer check docs/handoff/observer-checks/5910-prospector-glass.md"
+areas = ["rendering"]
+paths = ["engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/nif_material.wesl"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "3:90:-25,9:90:0", NVF_PLAY_TEST_SHOTS = "8:prospector_glasses.png,14:prospector_bar.png" }
+args = ["--play", "--cell", "GSProspectorSaloonInterior", "--pos=-150,-40,3580", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+manual = "prospector_glasses.png: the glasses on the counter are grey and half see-through, darker than the lamp-lit counter top, the bottles and wall behind them showing through, not a pale milky film; prospector_bar.png: the broken mirrors behind the bar"
+expect = [
+  "nif material: every lit alpha blend (glass and any other; not hair, landscape layers or the Pip-Boy screen) takes the display-value blend factor (NVF_LIT_BLEND_DISPLAY, #5910)",
+  { re = 'drinkingglass01\.nif: 1 shape\(s\) with an environment map, no window flag: DrinkingGlass:0 \([^)]*weighted by alpha', label = "the glass is drawn blended, its reflection weighted by its alpha" },
+  { re = 'test aid: screenshot .*prospector_glasses\.png', label = "the glasses frame is saved" },
+  { re = 'test aid: screenshot .*prospector_bar\.png', label = "the bar frame is saved" },
+]

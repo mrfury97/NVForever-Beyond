@@ -134,7 +134,7 @@ pub fn portrait(pick: Pick) -> crate::control::Portrait {
 }
 
 pub(crate) fn filter() -> Filter {
-    Filter { no_actors: true, exclude_layers: fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() }
+    Filter { no_actors: true, exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() }
 }
 
 /// Why a spot is not good, for the log.

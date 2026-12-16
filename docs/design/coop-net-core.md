@@ -9,6 +9,58 @@ seam below.
 Tags as the charter asks. Everything here is `[design]`: co-op is NVForever's own, and the
 original game has nothing to compare it with.
 
+## Landing independent wire changes (#7432)
+
+Everything in this section is [design]. No feature reserves a place in the merge
+queue. A UI-only change needs no wire declaration. Keep actual dependencies
+(for example, a new action that calls another PR's game logic) explicit.
+
+* **Legacy branches only.** While shipping NVCO, keep exact matching. Assign
+  the next unused byte at landing, after choosing the order. Rebase onto current
+  main, reconcile IDs, field order, sizes, guard rules and tests, then rerun the
+  affected co-op checks. Draft numbers are provisional. Never reuse a distributed
+  layout's identity, including test builds. Do not wrap on exhaustion.
+* **Cutover.** The negotiated family uses five ASCII bytes NVFCO followed by
+  the kind. It cannot alias any NVCO plus byte, even an unpublished branch.
+  The directory uses family 256, outside the legacy byte range. Leave both
+  constants alone for feature PRs. Legacy and negotiated games cannot join each
+  other. The directory can explain that mismatch, direct legacy packets drop.
+  Nightly identity policy, load order and lobby admission still apply.
+* **New feature.** Add one file under engine/nvf-coop/features with suffix
+  .wire containing the dedicated issue number (nonzero u32), revision
+  (nonzero u16, initially 1), and optional or required, separated by spaces.
+  Voice retains ID 32. Never recycle IDs. Build discovery sorts declarations,
+  rejects duplicate IDs and caps the offer at 128 entries. Change only the
+  feature's revision when its own contract breaks. Check both merge orders
+  against siblings touching the same codecs.
+* **Optional.** Only for independent, safely omitted data. For example,
+  item animation could use its own lane with no animation as the default.
+  Do not append bytes to a fixed state record. Use kind 32, feature ID u32,
+  payload length u16 and exactly that many bytes (at most 1024). Give the
+  feature its own bounded codec and guard. Check agreement on send, relay
+  and receive. Unknown or unselected lanes have no effect. Voice revision 1
+  carries the existing voice body and defaults to silence.
+* **Required.** Use for any change that must agree across the lobby, including
+  authoritative item transfers or incompatible reliable records. Both builds
+  must declare the same required ID and revision. This permits independent PRs
+  to land in either order but deliberately refuses mixed gameplay semantics.
+  Check for overlapping tags and layouts even with a declaration. Reserve a
+  new core bit for incompatible changes to the common baseline itself.
+
+### Join contract
+
+Integers are little-endian. Hello appends a binding offer after the player
+name. Welcome appends the selection after the proof. Both use a nonzero u32
+core mask, u8 count, then strictly increasing (u32 ID, u16 revision, u8 mode)
+entries. Mode 0 is optional and 1 required. The current core is bit zero.
+A host pins one core for the lobby, including reconnects and late joins.
+After admission it checks that the guest offered that core and the same required
+set. It selects the intersection of exact optional revisions per peer. A guest
+consents to any valid subset by sending Hello and validates the selection
+before accepting gameplay. A lost Welcome is retried via Hello. A mismatch
+uses kind 41, refusal proof and u32 reason (zero for core, otherwise feature
+ID), without allocating a slot. Full and banned remain separate outcomes.
+
 ## What it does
 
 - A host opens a lobby and up to five guests join it (`net::MAX_GUESTS`).

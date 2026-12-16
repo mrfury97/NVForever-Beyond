@@ -14,7 +14,7 @@ from smoke.scenarios import load  # noqa: E402
 class DlssRouteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.scenarios = load(HERE / "scenarios.toml").by_name()
+        cls.scenarios = load(HERE / "scenarios").by_name()
 
     def test_latency_names_each_supported_route_explicitly(self):
         scenario = self.scenarios["latency-reduction"]

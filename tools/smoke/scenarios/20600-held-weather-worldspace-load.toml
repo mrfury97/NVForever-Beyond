@@ -1,0 +1,17 @@
+[[scenario]]
+name = "held-weather-worldspace-load"
+source = "[design, #1997: sky.rs SAVE_HOOK / restore_saved] Load the save from held-weather-worldspace-write after its Freeside-to-Strip door; the weather remains held from first placement."
+areas = ["sky", "weather", "save"]
+paths = ["engine/nvforever/src/worldspace.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/main.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "held-weather-worldspace-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "14:GetIsCurrentWeather NVHooverDamWeather;15:close" }
+args = ["--play", "--load", "smoke-weather-worldspace", "--no-voice", "--no-messages"]
+run_seconds = 19
+order = [[
+  { re = 'load: the weather stays held as a script left it', label = "the hold is restored before the first placement" },
+  { re = 'load: restored .*smoke-weather-worldspace\.nvfsave', label = "the post-door save is loaded" },
+  { re = 'console: GetIsCurrentWeather >> 1\.00', label = "the held weather remains shown after load" },
+]]
+expect = [
+  { re = 'weather: \S+ at \d\d:\d\d', count = 0, label = "the loaded sky never changes weather" },
+  { re = 'weather: the climate takes over', count = 0, label = "the loaded hold is never replaced by a roll" },
+]

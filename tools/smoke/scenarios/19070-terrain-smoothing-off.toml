@@ -1,0 +1,15 @@
+[[scenario]]
+name = "terrain-smoothing-off"
+source = "#2149: --no-smooth-terrain (the Smooth terrain setting off) draws and collides the stored LAND triangles, as before smoothing came"
+note = "the twin of terrain-smoothing with the switch off"
+areas = ["rendering", "terrain"]
+paths = ["crates/fnv-world/src/land_surface.rs", "engine/nvf-play/src/smooth_terrain.rs", "engine/nvforever/src/terrain.rs"]
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--no-smooth-terrain"]
+run_seconds = 20
+expect = [
+  "terrain: mode=stored subdiv=1 bound=0 land-shift=0; drawing, collision and queries use this surface (smoothing off",
+  { re = 'terrain summary: (\d+) cells drawn smoothed', range = [0, 0], label = "no cell is smoothed" },
+  { re = 'terrain summary: \d+ cells drawn smoothed, (\d+) on the stored triangles', range = [9, 100000], label = "the loaded cells are drawn on the stored triangles" },
+  { re = 'player placed: feet \(', label = "the player is placed on the ground" },
+]
+forbid = [{ text = "player fell through", label = "the collision is where the ground is" }, { text = "panicked", label = "no panic" }, { text = "Caught rendering error", label = "no rendering (validation) error" }]

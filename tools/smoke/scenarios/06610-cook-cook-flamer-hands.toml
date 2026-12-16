@@ -1,0 +1,21 @@
+[[scenario]]
+name = "cook-cook-flamer-hands"
+source = "owner spot check 2026-11-01 (#1309): Cook-Cook held his flamer below his hands while firing, again after PR #322 (animation.md §9.7)"
+note = "as npc-muzzle-flash-flamer, but the two Fiends that stood between the camera and Cook-Cook (0x000F9CE7, 0x000F9CE8) are disabled at 2 s, the player is put 100 units in front of him at 5 s and again half a second before each frame, and the camera is 250 units out, circled 90 degrees to his side. He fires standing, reloads, and crouches at 40 s (SetForceSneak) to fire crouched: since NPC automatic weapons fire in bursts (2bf39e51c, 2026-11-05) his 60 rounds last from about 6 s to 28-34 s (3-round bursts about a second apart, cut by his cover and step-back moves), so the crouch at 24 s came before his reload. Frames cook_flamer_hands_00..03.png (11.5, 21, 28, 44 s) show the hands; the log checks are the 'weapon grip' lines (attack_anims::grip_check): right hand 7.3 units from the Weapon node in the clips, left hand within 4 units of the equip clip's grip on every attack pose [observed: nvf-assets/examples/hand_probe.rs]"
+areas = ["combat", "animation"]
+paths = ["engine/nvforever/src/attack_anims.rs", "engine/nvforever/src/weapons.rs", "engine/nvf-assets/src/anim_play.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:call:FiendCookCookRef:EquipItem:WeapFlamer,2:call:0x000F9CE7:Disable,2:call:0x000F9CE8:Disable,3:combat:0x000F5704:player,40:call:FiendCookCookRef:SetForceSneak:1", NVF_PLAY_TEST_FACE = "5:000F5704,11:000F5704,20.5:000F5704,27.5:000F5704,43.5:000F5704", NVF_PLAY_TEST_CONTROL = "6:view,6.2:zoom=250,6.4:orbit=90:10,20.6:release,20.65:zoom=250,20.7:orbit=90:10,27.6:release,27.65:zoom=250,27.7:orbit=90:10,43.6:release,43.65:zoom=250,43.7:orbit=90:10", NVF_PLAY_TEST_SHOTS = "11.5:cook_flamer_hands_00.png,21:cook_flamer_hands_01.png,28:cook_flamer_hands_02.png,44:cook_flamer_hands_03.png" }
+args = ["--cell", "Goodsprings", "--pos=-43200,73000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F5704"]
+run_seconds = 46
+expect = [
+  { re = 'npc combat: FiendCookCookRef \S+ fights the player with WeapFlamer \(gun\)', label = "Cook-Cook fights with his flamer" },
+  { re = 'weapon grip: 000F5704 .*: right hand (?P<n>[\d.]+) units from the Weapon node', range = [0, 10], all = true, label = "his right hand stays on the flamer's rear grip while he fires" },
+  { re = 'weapon grip: 000F5704 .* left hand (?P<n>[\d.]+) units from its grip', range = [0, 6], all = true, label = "his left hand stays on the top handle while he fires (the flamer not below his hands)" },
+  { re = 'weapon grip: 000F5704 .*, crouched:', label = "the grip is checked crouched too" },
+  "Screenshot saved to cook_flamer_hands_03.png",
+]
+order = [[
+  { re = 'attack anims: 000F5704 plays \S*2hhattackspin2?\.kf', label = "he fires with the 2hh spin clip" },
+  { re = 'attack anims: 000F5704 plays \S*2hhreload\w*\.kf', label = "then reloads" },
+  { re = 'weapon grip: 000F5704 ', label = "then is checked firing again" },
+]]

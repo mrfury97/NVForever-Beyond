@@ -53,11 +53,15 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
 - **The box** [observed: the screenshots]: when a reputation's title changes the game's
   message box opens (it stops the game as message boxes do, queued with the others),
   titled with the reputation's name; the text is the new title, then its description
-  (the setting `sRepTitlePos<n>Neg<m>Desc` where the load order has it [hypothesis: the
-  pattern of the one setting], else NVForever's own); a Vault Boy face 100 × 100 at the
-  left (the message menu file's icon place); one button, the setting `sOk`. The titles
-  and the other descriptions are NVForever's own words (`nvf-play` reputation.rs
-  `TITLES`, `DESCRIPTIONS`) [design, #2982]. The face is
+  (the setting `sRepTitlePos<n>Neg<m>Desc` where the load order has it, else NVForever's
+  own); a Vault Boy face 100 × 100 at the left (the message menu file's icon place); one
+  button, the setting `sOk`. The title is the setting `sRepTitlePos<n>Neg<m>` where the
+  load order has it (a localized master holds them), else NVForever's own word in the
+  chosen language (`nvf-play` reputation.rs `TITLES`, `DESCRIPTIONS`) [design, #2982].
+  The levels' words in those names are `None`, `One`, `Two`, `Three` [observed: the
+  translation's `FalloutNV.esm.GMST.json` (Sources below) names all sixteen titles and
+  sixteen descriptions so: 31 at FormIDs 000C05 to 000C23, and
+  `sRepTitlePosTwoNegThreeDesc` at 16951C, the one FalloutNV.esm itself holds]. The face is
   `glow_message_vaultboy_very_happy` when fame's level is above infamy's and
   `glow_message_vaultboy_sad` when below [observed: fame 2 alone, infamy 3 alone];
   `glow_message_vaultboy_neutral` when equal [hypothesis]. `UIRepGood` plays when fame
@@ -82,3 +86,15 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
 
 - **Invalid positive reputation axes (`2` / `3`)** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`; no DLL, PDB, or third-party source consulted, probe `w6d8p3_33_reputation_axis_2_and_3`: `PROBE|w6d8p3_33_reputation_axis_2_and_3|get2=2(-99.0) pct2=2(-99.0) th3=2(-99.0) add2=1 addEx2=1 set2=1`]: writers (`AddReputation`, `AddReputationExact`, `SetReputation`) abort on out-of-range positive axis `2` (`add2=1 addEx2=1 set2=1`), while readers (`GetReputation`, `GetReputationPct`, `GetReputationThreshold`) do not abort (`get2=2 pct2=2 th3=2`).
 - **Seen vs unseen kill infamy baseline** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 528`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/wave6d8_ai_crime_followers_pickpocket.json`; no DLL, PDB, or third-party source consulted, probe `w6d8p2_34_seen_vs_unseen_kill_infamy`: `PROBE|w6d8p2_34_seen_vs_unseen_kill_infamy|detU=0 dInfU=0.0 detS=0 dInfS=0.0`]: killing an actor while undetected (`detU=0`) adds `0.0` infamy (`dInfU=0.0`).
+
+## Sources
+
+- **The setting names' list** (the levels' words above): `Strings/FalloutNV.esm.GMST.json`
+  of a Brazilian Portuguese translation in String Distributor (NVSD) string files. Its
+  strings are the Brazilian community translation by TheDoctorDev and DarkVinniK9
+  (Nexus Mods, Fallout: New Vegas mod 96075,
+  <https://www.nexusmods.com/newvegas/mods/96075>, page dated 2026-01-29), as ported to
+  NVSD in mod 100423 (<https://www.nexusmods.com/newvegas/mods/100423>), file version 5,
+  downloaded 2026-12-10. Read on 2026-12-12 with Python 3's standard `json` module,
+  keeping only each entry's `EDID` and `FORMID`. None of its text is used by NVForever or
+  copied here (LEGAL.md).

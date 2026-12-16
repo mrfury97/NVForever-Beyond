@@ -1,0 +1,18 @@
+[[scenario]]
+name = "goodbye-choice-holds"
+source = "owner's playtest 2026-11-11 (issue #2157; docs/spec-notes/dialogue.md §5): the last line of a conversation holds the player like the lines before it. A chosen Goodbye line is said in the conversation and ends it when it is over (Game::choose, Game::finish_line); between #1606 and #2157 it closed the conversation at once and was finished in the world (this scenario was goodbye-at-once then)"
+note = "Chet's conversation of talk-gestures-menu, left by Tab (his Goodbye choice, VFreeformGoodspringsGoodspringsChetTopic001) once he offers choices: the line ends before the conversation does, and nothing is finished in the world"
+areas = ["dialogue"]
+paths = ["crates/fnv-game/src/dialogue.rs", "engine/nvf-play/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "10:GSChetRef=leave" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 40
+order = [[
+  { re = 'dialogue: choice \d+ made: .*, GSChetRef answers with 0x00104C42', label = "Tab picks Chet's Goodbye choice" },
+  { re = 'script: GSChetRef ended line 0x00104C42', label = "the line is said to the end in the conversation" },
+  { re = 'dialogue: conversation with GSChetRef ended \(goodbye, 2 lines\)', label = "and only then the conversation ends" },
+]]
+expect = [
+  { re = 'finishes the line \S+ in the world', count = 0, label = "no line is finished in the world" },
+  { re = 'script: GSChetRef cut line', count = 0, label = "the line is not cut" },
+]

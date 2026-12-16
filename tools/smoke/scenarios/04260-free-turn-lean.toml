@@ -1,0 +1,20 @@
+[[scenario]]
+name = "free-turn-lean"
+source = "owner 2026-12-08, #6536 (engine/nvforever/src/third_motion.rs accel lean; player_body.rs; settings.rs detached-camera-lean; docs/design/player-body.md §1.4; Gameplay › Camera): with Detached third-person camera on and Lean into starts, stops and turns on (its default), Third-person body motion left off, the third-person body running with the weapon away leans forward into a start (at most 25 degrees, about 12 shown; 50 and 29 before #7657), back against a stop (at most 17.5, about 8 shown), and into the half turn of a reversal (at most 12.5, about 12 shown)"
+note = "In a home of its own (the start's switches are kept in the INI). Detached third-person camera on from the start; third person at 3 s, the camera zoomed to 250 at 3.2 s; a run to the camera's right from 5 s (the body turns a quarter turn to it, so the camera sees its side), a stop at 7 s, the run to the right again from 8.5 s, reversed to the left at 10 s (a half turn), a stop at 12 s. Shots mid-lean: free_turn_lean_start.png at 5.25 s, free_turn_lean_stop.png at 7.2 s, free_turn_lean_turn.png at 10.3 s"
+areas = ["player-body", "controls", "settings"]
+paths = ["engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/control.rs"]
+env = { NVFOREVER_HOME = "free-turn-lean-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_START_SETTINGS = "detached-camera,detached-camera-lean", RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_CONTROL = "3:view,3.2:zoom=250", NVF_PLAY_TEST_MOVE = "5:0:1,7:0:0,8.5:0:1,10:0:-1,12:0:0", NVF_PLAY_TEST_SHOTS = "5.25:free_turn_lean_start.png,7.2:free_turn_lean_stop.png,10.3:free_turn_lean_turn.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 13.5
+expect = [
+  { text = "detached camera: 360-degree movement, the body turns to the way it moves (standing, weapon away)", label = "the body turns to travel with the weapon away" },
+  { re = 'detached camera lean summary: (?P<n>\d+) frames', range = [100, 1e9], label = "the lean showed with Third-person body motion off" },
+  { re = 'detached camera lean summary: .*most lean ahead (?P<n>[\d.]+) degrees', range = [8, 16], label = "a start at a run leans the body forward, within the 25 degree most (#7657)" },
+  { re = 'detached camera lean summary: .*back (?P<n>[\d.]+) degrees', range = [5, 12], label = "a stop leans it back, within the 17.5 degree most (#7657)" },
+  { re = 'detached camera lean summary: .*to the side (?P<n>[\d.]+) degrees', range = [8, 12.51], label = "the half turn of the reversal leans it into the turn, within the 12.5 degree most (#7657)" },
+]
+forbid = [
+  { re = 'third-person motion summary', label = "Third-person body motion stays off: the lean needs no main switch" },
+  { re = 'panicked', label = "nothing panics" },
+]

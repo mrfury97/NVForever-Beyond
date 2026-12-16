@@ -1,0 +1,13 @@
+[[scenario]]
+name = "vm-literal-cap-deep-expression"
+source = "PR 7597: the one-pass number literal (crates/fnv-script/src/vm.rs literal) and the in-place operand stack past its 16 inline slots (EvalStack spill), in a real game. 'set x to 3000000000' stores 2147483647 in float and integer variables alike [observed: vm.rs literal doc, scripts.md §4.1]. A right-nested sum of 19 ones keeps 19 operands on the stack at once and gives 19"
+note = "Values are printed with %.0f, because %g would print 2147483647 in exponent form. That RunScriptSnippet's set compiles 3000000000 as a classic number token (going through literal) is a [hypothesis]"
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-script/src/vm.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/nvse_jip10.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:RunScriptSnippet 0 \"float fB%rshort sB%rset fB to 3000000000%rset sB to 3000000000%rPrintC %qnvf literal %%.0f %%.0f%q, fB, sB\";9.5:RunScriptSnippet 0 \"float fC%rset fC to 1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + 1)))))))))))))))))%rPrintC %qnvf deep %%.0f%q, fC\";10:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 12
+expect = [
+  { re = 'script: print "nvf literal 2147483647 2147483647"', label = "a literal past i32 is capped in a float and in a short" },
+  { re = 'script: print "nvf deep 19"', label = "19 operands deep: the stack spills past its inline slots and still adds up" },
+]

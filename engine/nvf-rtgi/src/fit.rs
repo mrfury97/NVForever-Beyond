@@ -16,12 +16,16 @@
 //!
 //! It is a formula on surfaces that are met, not a picture: no ambient occlusion and no shadow is in it. Of no support
 //! the light around is 0, so k is `least` there. `pay` is by the ambient alone, without what stands beside it in S.
+//!
+//! A light of [`Source::Physical`] has no display sum to fit: its volume is the physical loop's light already
+//! ([`PHYSICAL_FITTED`]). Its cell is refused only where no place is reached, no ray meets a lit surface or nothing is
+//! bounced to any; the display sum's own refusals (a negligible ambient, a sum past [`LARGEST`]) are not asked.
 
 use crate::bvh::Ray;
 use crate::failed::{go_on, unavailable, Cancel, Failed, Reason};
 use crate::gather::{own, spiral};
 use crate::grid::{point, Place};
-use crate::light::{lit, LightState, Lights, POWER};
+use crate::light::{lit, LightState, Lights, Source, POWER};
 use crate::parallel::cancellable;
 use crate::reach::{EMISSIONS, MOST_RAYS};
 use crate::solve::{Seeds, SolveConfig, SolvedVolume};
@@ -36,6 +40,8 @@ const MOST_GROUPS: usize = 4096;
 const MOST_FIT_RAYS: usize = 1 << 17;
 /// The most a bounce may be made stronger.
 const MOST_CAP: f32 = 1000.0;
+/// The most [`FitConfig::knee`] may be, and its inverse the least.
+pub const MOST_KNEE: f32 = 16.0;
 /// The largest display value of the ambient and of a surface's sum. With it no light overflows: raised to 2.2 it is
 /// below 2e13, a read of half floats times the cap below 1e9, and a product of two such is in f32's range. Light times
 /// an albedo may overflow, to an infinity and to no NaN, the albedo being finite: it shows as 1 or, below 0, as 0. So
@@ -57,6 +63,11 @@ pub struct FitConfig {
     pub least: f32,
     /// How far the colour goes back to what it was.
     pub pull: f32,
+    /// A factor on `pay` as the even fit makes it, [`MOST_KNEE`]⁻¹ to [`MOST_KNEE`]: how soon the light around makes a
+    /// surface give up the whole share. 1 is the fit as it was; above 1 sooner (a dimmer bounce takes the whole share
+    /// too), below 1 later (only where much is bounced). The mean is kept with it as with any other [design, a
+    /// developer's look aid of #7082; nvforever `NVF_PLAY_DEBUG_RTGI_FIT_KNEE`].
+    pub knee: f32,
     /// Places, 1 to 4,096, and rays of each, 1 to [`MOST_RAYS`]; 131,072 rays in all.
     pub groups: usize,
     pub rays: usize,
@@ -68,7 +79,7 @@ pub struct FitConfig {
 
 impl Default for FitConfig {
     fn default() -> FitConfig {
-        FitConfig { share: 0.75, cap: 10.0, emission: 0.25, least: 0.25, pull: 0.7, groups: 64, rays: 16, offset: 24.0, threads: 1 }
+        FitConfig { share: 0.75, cap: 10.0, emission: 0.25, least: 0.25, pull: 0.7, knee: 1.0, groups: 64, rays: 16, offset: 24.0, threads: 1 }
     }
 }
 
@@ -81,6 +92,7 @@ impl FitConfig {
             ("cap", (0.0..=MOST_CAP).contains(&self.cap)),
             ("least", share(self.least)),
             ("pull", share(self.pull)),
+            ("knee", (MOST_KNEE.recip()..=MOST_KNEE).contains(&self.knee)),
             ("groups", (1..=MOST_GROUPS).contains(&self.groups)),
             ("rays", (1..=MOST_RAYS).contains(&self.rays) && self.groups.saturating_mul(self.rays) <= MOST_FIT_RAYS),
             ("threads", (1..=MOST_THREADS).contains(&self.threads)),
@@ -116,7 +128,7 @@ pub struct Fitted {
     pub g: f32,
     /// What turns the light around into the part of the taken ambient that it pays for: where pay v is 1 or more
     /// all of the share is taken, where nothing is around the share `least` of it. 0 where the fit that is the same
-    /// everywhere takes nothing.
+    /// everywhere takes nothing. Times [`FitConfig::knee`].
     pub pay: f32,
     /// Whether g is the cap, and less of the ambient is taken than was asked for.
     pub capped: bool,
@@ -142,6 +154,11 @@ pub enum Stock {
     /// The display sum on a surface is beyond 1,000,000, or its colour is no number: no constants are made of it.
     NotFinite(Met),
 }
+
+/// The constants of a light of [`Source::Physical`] [design]: none fitted. b 1 and g 1, the rest 0: the light the
+/// display hook would take as the volume's bounce added to all of the ambient, should anything read them; the physical
+/// hook (nvforever rtgi_volume.wesl `nvf_rtgi_physical`) reads none of them.
+pub const PHYSICAL_FITTED: Fitted = Fitted { b: 1.0, g: 1.0, pay: 0.0, capped: false, least: 0.0, pull: 0.0, met: Met { population: Population::Floor, groups: 0, used: 0, with_lit: 0, lit: 0, unlit: 0, missed: 0, backs: 0, unsupported: 0, thin: 0 } };
 
 /// What a fit comes to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -426,7 +443,8 @@ pub fn fitted(scene: &PreparedScene, light: &LightState, volume: &SolvedVolume, 
     };
     let stock = |why| Ok(FitOutcome::Stock(why));
     let ambient = light.ambient;
-    if ambient.0.iter().all(|c| *c <= NO_AMBIENT) {
+    let physical = light.source == Source::Physical;
+    if !physical && ambient.0.iter().all(|c| *c <= NO_AMBIENT) {
         return stock(Stock::NegligibleAmbient);
     }
     let (from, population) = match &seeds.floor {
@@ -443,14 +461,18 @@ pub fn fitted(scene: &PreparedScene, light: &LightState, volume: &SolvedVolume, 
     if lit().next().is_none() {
         return stock(Stock::NoReceivers(met));
     }
-    if !lit().all(Patch::sound) {
+    if !physical && !lit().all(Patch::sound) {
         return stock(Stock::NotFinite(met));
     }
     if lit().all(|p| p.e == V3::ZERO) {
         return stock(Stock::NoBounce(met));
     }
+    if physical {
+        return Ok(FitOutcome::Fitted(Fitted { met, ..PHYSICAL_FITTED }));
+    }
     let (even, _) = kept(&groups, ambient, config, 1.0, 0.0, cancel)?;
-    let (v, capped) = kept(&groups, ambient, config, config.least, pay(ambient, even.b, even.g), cancel)?;
+    // At a knee of 1 the product is the pay itself, to the bit.
+    let (v, capped) = kept(&groups, ambient, config, config.least, pay(ambient, even.b, even.g) * config.knee, cancel)?;
     Ok(FitOutcome::Fitted(Fitted { b: v.b, g: v.g, pay: v.pay, capped, least: v.least, pull: v.pull, met }))
 }
 
@@ -708,6 +730,13 @@ mod tests {
         // Nothing may be taken.
         let f = of(0.4, &FitConfig { share: 0.0, ..config() });
         assert!(f.b == 1.0 && f.g < 1e-4 && f.pay == 0.0 && !f.capped, "{f:?}");
+        // The knee scales the pay: at 2, k is 1 here all the same and so is the gain; at 1/2 less is taken, and
+        // less bounce pays for it.
+        let even = of(0.4, &config());
+        let f = of(0.4, &FitConfig { knee: 2.0, ..config() });
+        assert!(f.b == 0.25 && near(f.pay, 128.0) && near(f.g, (whole - 0.1f64.powf(2.2)) / c), "{f:?}");
+        let f = of(0.4, &FitConfig { knee: 0.5, ..config() });
+        assert!(f.b == 0.25 && near(f.pay, 32.0) && f.g < even.g && !f.capped, "{f:?}");
     }
 
     /// Places under a ceiling whose field is bright, over a floor whose field is an eighth of it, that the first place
@@ -747,6 +776,28 @@ mod tests {
         let (even, pay) = (root(0.25, 1.0, |b| mean(b, 5.5, 0.0, 1.0) - plain), f64::from(f.pay));
         let g = root(0.0, 10.0, |g| mean(0.25, g, pay, 0.25) - plain);
         assert!(!f.capped && f.b == 0.25 && near(f.pay, worth(even, 5.5)) && near(f.g, g) && even > 0.26 && g < 5.5, "{f:?}, not {g} {even}");
+        // The knee (#7082) where the field varies: the floor's k is not saturated at a knee of 1 (pay / 256 < 0.5
+        // above), so at 2 it is another, more of the ambient is taken there and more bounce pays for it; at 1/2 the
+        // other way. The pay is the even fit's times the knee, g is fitted to it by hand, and the room's mean display
+        // value is the stock one still.
+        let one = of(10.0);
+        let even_g = root(0.0, 10.0, |g| mean(0.25, g, 0.0, 1.0) - plain);
+        let k = |pay: f64, v: f64| 0.25 + 0.75 * (pay * v).min(1.0);
+        for knee in [2.0f32, 0.5] {
+            let c = FitConfig { groups: 2, rays: 4, cap: 10.0, knee, ..config() };
+            let f = constants(fit(&world, &state(V3([0.4; 3]), Vec::new()), &v, &seeds, &c, NEVER).unwrap());
+            let pay = worth(0.25, even_g) * f64::from(knee);
+            let g = root(0.0, 10.0, |g| mean(0.25, g, pay, 0.25) - plain);
+            assert!(!f.capped && f.b == 0.25 && near(f.pay, pay) && near(f.g, g), "knee {knee}: {f:?}, not {g} {pay}");
+            let (floor_k, floor_one) = (k(pay, fields[1]), k(f64::from(one.pay), fields[1]));
+            if knee > 1.0 {
+                assert!(floor_k > floor_one && floor_k < 1.0 && f.g > one.g, "knee {knee}: k {floor_k} against {floor_one}, {f:?} {one:?}");
+            } else {
+                assert!(floor_k < floor_one && f.g < one.g, "knee {knee}: k {floor_k} against {floor_one}, {f:?} {one:?}");
+            }
+            let fitted = mean(f64::from(f.b), f64::from(f.g), f64::from(f.pay), f64::from(f.least));
+            assert!((fitted / plain - 1.0).abs() < 1e-4, "knee {knee}: the mean {fitted}, not the stock {plain}");
+        }
     }
 
     /// The picture stays as bright: over the same surfaces the mean is that without bounce, which a little more
@@ -843,6 +894,21 @@ mod tests {
         assert!(of.points == floor().eyes() && of.floor == Some(floor()) && Seeds::at(of.points).floor.is_none());
     }
 
+    /// A light of the physical source: no constants fitted (b 1, g 1, the rest 0) where the display sum would refuse
+    /// for a negligible ambient or none at all; refused only where no lit surface is met or nothing is bounced.
+    #[test]
+    fn a_physical_light_is_not_fitted() {
+        let physical = |l: LightState| LightState { source: Source::Physical, ..l };
+        for ambient in [AMBIENT, V3([0.5 / 255.0; 3]), V3::ZERO] {
+            let f = constants(of_room(plain(), &physical(state(ambient, light().lamps)), floor(), &config()).fit);
+            assert_eq!(Fitted { met: PHYSICAL_FITTED.met, ..f }, PHYSICAL_FITTED, "{ambient:?}");
+            assert!(f.met.lit == 160 && f.met.groups == 10, "{f:?}");
+        }
+        let why = |material: Material, light: &LightState| of_room(material, &physical(light.clone()), floor(), &config()).fit;
+        assert!(matches!(why(plain(), &state(AMBIENT, Vec::new())), FitOutcome::Stock(Stock::NoBounce(m)) if m.lit == 160));
+        assert!(matches!(why(Material { unlit: true, ..plain() }, &light()), FitOutcome::Stock(Stock::NoReceivers(_))));
+    }
+
     #[test]
     fn what_stays_as_it_is() {
         let why = |material: Material, light: &LightState| match of_room(material, light, floor(), &config()).fit {
@@ -929,6 +995,7 @@ mod tests {
         assert_eq!([1000.1, -1.0, f32::MAX, f32::INFINITY].map(|cap| why(FitConfig { cap, ..c })), ["cap"; 4]);
         assert_eq!([0.5, -0.25, f32::NAN].map(|emission| why(FitConfig { emission, ..c })), ["emission"; 3]);
         assert_eq!([4.0, f32::NAN, f32::INFINITY].map(|offset| why(FitConfig { offset, ..c })), ["offset"; 3]);
+        assert_eq!([0.0, 0.06, 16.5, f32::NAN].map(|knee| why(FitConfig { knee, ..c })), ["knee"; 4]);
         // A volume of numbers that no solve has, which the config has too.
         let of = |v: &SolvedVolume, c: &FitConfig| fit(&world, &light(), v, &seeds(floor()), c, NEVER);
         let input = |what| Err(Failed::Unavailable(Reason::Input(what)));

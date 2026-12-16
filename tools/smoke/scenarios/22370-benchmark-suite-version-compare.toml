@@ -1,0 +1,17 @@
+[[scenario]]
+name = "benchmark-suite-version-compare"
+source = "[design, #5421] docs/design/benchmark-mode.md: --benchmark-compare refuses reports of two stock suite versions before any other check"
+note = "Two made-up reports (tools/smoke/fixtures/benchmark-suite-v1.json, -v2.json; made-up numbers, no game data): v1 is written as before the field (no suite_version, one stock scene of version 1), v2 records suite_version 2 for the same scene and route. Nothing is drawn"
+areas = ["benchmark"]
+paths = ["engine/nvforever/src/benchmark/report.rs", "engine/nvforever/src/benchmark/path.rs", "tools/smoke/fixtures/benchmark-suite-v*.json"]
+args = ["--benchmark-compare", "{repo}/tools/smoke/fixtures/benchmark-suite-v1.json", "{repo}/tools/smoke/fixtures/benchmark-suite-v2.json"]
+run_seconds = 10
+exit = 1
+ends = "benchmark: benchmark reports come from different versions of the stock suite (1 and 2): their scenes differ, so compare runs of the same version"
+expect = [
+  { re = '^benchmark: benchmark reports come from different versions of the stock suite \(1 and 2\)', count = 1, label = "the version refusal is said once" },
+]
+forbid = [
+  { text = "different scene sets", label = "the scene sets were judged before the versions" },
+  { text = "| Preset | Scene | Before FPS |", label = "a comparison table was printed" },
+]

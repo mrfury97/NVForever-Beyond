@@ -1,0 +1,28 @@
+[[scenario]]
+name = "visual-preset-stage2-env"
+source = "docs/design/tonemapping-presets.md stage 2: a user preset carrying [lighting], [adaptation], and [atmosphere] sections loads, applies live under Physical lighting with AO/haze/aerial/shafts/eye-adaptation enabled, and restores cleanly to Default"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/tone_presets.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/sky.wesl", "engine/nvforever/src/aerial.rs", "engine/nvforever/src/underwater.rs", "engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/ssao.rs", "engine/nvforever/src/ssao.wesl", "engine/nvforever/src/eye_adapt.rs", "engine/nvforever/src/haze.rs", "engine/nvforever/src/shafts.rs", "engine/nvforever/src/medium_air_light.rs"]
+env = { NVFOREVER_HOME = "visual-preset-stage2-home", NVF_PLAY_TEST_TONE_PRESET = "2", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:14", NVF_PLAY_TEST_SETTINGS = "9:page,10:tonemap-preset=Default,11:tonemap-preset=Smoke Stage 2,12.5:tonemap-preset=Default" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "17.5", "--graphics-only", "physical-pbr,glow,bloom,ambient-occlusion,eye-adaptation,desert-haze,aerial-perspective,light-shafts", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 17
+order = [
+  [
+    { text = "NVF_PLAY_TEST_TONE_PRESET: wrote", label = "stage 2 test preset is written into explicit home" },
+    { text = "settings: tonemap-preset Smoke Stage 2", label = "settings row selects Smoke Stage 2" },
+    { text = "tonemapping presets: Smoke Stage 2 (curve agx, exposure +0.00 EV, contrast 1.00, highlights 0.00, bloom x1.15 halation 0.20, post sharp x0.90 warmth +0.08 vig 0.10 grain 0.02, lighting overrides, adapt -0.15 EV x1.25, atmo fog x1.10 haze x1.25 sky-sat x1.10 shafts x1.20)", label = "stage 2 preset applies all sections live" },
+    { text = "settings: tonemap-preset Default", label = "settings row selects Default" },
+    { text = "tonemapping presets: Default (exposure +0.00 EV, contrast 1.00, highlights 0.00)", label = "Default restores all neutral values" },
+  ],
+  [
+    { text = "settings: tonemap-preset Smoke Stage 2", label = "settings row selects Smoke Stage 2" },
+    { text = "preset -0.15 EV", label = "eye adaptation consumer applies the preset EV bias" },
+    { text = "eye adaptation: speed 3.75 EV/s", label = "eye adaptation consumer scales speed by the preset multiplier" },
+    { text = "settings: tonemap-preset Default", label = "settings row selects Default" },
+    { text = "eye adaptation: speed 3.00 EV/s", label = "eye adaptation speed returns to neutral on Default" },
+  ],
+]
+forbid = [
+  { re = 'tonemapping presets: .* left out: ', label = "stage 2 preset file refused" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

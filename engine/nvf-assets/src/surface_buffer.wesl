@@ -1,0 +1,88 @@
+// The thin surface buffer's encoding (#6151, slice S2; nvforever surface_buffer.rs,
+// docs/design/graphics-enhanced.md §3.28) [design]: NVForever's own, not a fact about the
+// original. Written by the NIF main pass (nif_material.wesl), read by nvforever's passes
+// (surface_buffer_view.wesl, surface_buffer_count.wesl, and the reflection pass of a later
+// slice). Every target is cleared to 0 each frame, and 0 means "no data" in each.
+//
+// Target 0, `nvf_surface_0` (Rgb10a2Unorm):
+// - r, g: the world-space normal the forward shading lit with (pbr_input.N), octahedral
+//   (Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit
+//   Vectors", JCGT 3(2)), each axis from [-1, 1] to [0, 1]: 10 + 10 bits.
+// - b: the perceptual roughness the forward shading used (0 to 1): 10 bits.
+// - a: the mark (2 bits, k / 3): which cube the forward shading reflected there. 0 nothing
+//   written (no data: the normal and roughness mean nothing); [`MARK_VIEW_CUBE`] the view's
+//   reflection cube alone; [`MARK_PROBES`] Bevy's light-probe lookup with room probes in the
+//   view (the view's cube, or a room probe whose box holds the fragment blended over it); 3 is
+//   kept for a later writer (the sky's diffuse cube along the reflection, which Physical
+//   lighting's pairing gives the materials that are not authored).
+//
+// Target 1, `nvf_surface_1` (Rgba8Unorm):
+// - r, g, b: the square root of W, the factor the forward shading multiplied the cube's
+//   radiance by on its way into the picture (before the view's exposure): its split-sum
+//   weight, the fragment's specular occlusion (the authored mark, the ORM's occlusion, the
+//   mesh's share), the screen-space ambient occlusion's factor on the cube's light where that
+//   row is on (the lighting's own, nif_material.wesl `nvf_surface_cube_ao`) and the fog's share
+//   (`nvf_surface_fog_share`). The square root gives a
+//   dielectric's F0 = 0.04 about 51 steps instead of 10. Squared back, W.
+// - a: 0, kept.
+
+const MARK_NONE: u32 = 0u;
+const MARK_VIEW_CUBE: u32 = 1u;
+const MARK_PROBES: u32 = 2u;
+
+// The sign of each axis, 1 for 0.
+fn nvf_surface_sign(v: vec2<f32>) -> vec2<f32> {
+    return select(vec2(-1.0), vec2(1.0), v >= vec2(0.0));
+}
+
+// A unit vector to [0, 1]^2.
+fn nvf_surface_encode_normal(n: vec3<f32>) -> vec2<f32> {
+    let p = n.xy / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    let folded = select((1.0 - abs(p.yx)) * nvf_surface_sign(p), p, n.z >= 0.0);
+    return saturate(folded * 0.5 + 0.5);
+}
+
+// [0, 1]^2 back to a unit vector.
+fn nvf_surface_decode_normal(e: vec2<f32>) -> vec3<f32> {
+    let f = e * 2.0 - 1.0;
+    let z = 1.0 - abs(f.x) - abs(f.y);
+    let t = saturate(-z);
+    return normalize(vec3(f - t * nvf_surface_sign(f), z));
+}
+
+// Target 0's value.
+fn nvf_surface_0(n: vec3<f32>, perceptual_roughness: f32, mark: u32) -> vec4<f32> {
+    return vec4(nvf_surface_encode_normal(n), saturate(perceptual_roughness), f32(min(mark, 3u)) / 3.0);
+}
+
+// Target 1's value for a weight W.
+fn nvf_surface_1(w: vec3<f32>) -> vec4<f32> {
+    return vec4(sqrt(saturate(w)), 0.0);
+}
+
+// The mark of target 0's value.
+fn nvf_surface_mark(t0: vec4<f32>) -> u32 {
+    return u32(round(saturate(t0.a) * 3.0));
+}
+
+// W of target 1's value.
+fn nvf_surface_weight(t1: vec4<f32>) -> vec3<f32> {
+    return t1.rgb * t1.rgb;
+}
+
+// The fog's share of W (the writer, nif_material.wesl) [design: approximate]: the
+// post-lighting step F run on white less on black, per channel, held to [0, 1] as W is
+// stored: the secant of F from black to white. Exact where F is affine in the colour: indoors
+// (a linear mix) and with the fog off (1). Outdoors it is not affine (the game's fog mixes in
+// display values, nvforever fog.rs; the aerial perspective adds a term that depends on the
+// luminance), and the secant is an approximation of the share of a reflection's change that gets
+// worse with the fog's amount (close in light fog; not measured in a run, see the design
+// note's limit). A slope at the pixel's own colour was tried and rejected: the reader adds a large
+// change (hit less the cube's term), over which the tangent misstates the share on dark glossy
+// surfaces, and its value would follow the albedo texture and the TAA jitter, where the secant
+// is one value a pixel. The developer views hooked into F's end draw a value independent of
+// the colour, so the share is 0 there. CPU mirror: nvforever surface_buffer/reflect.rs
+// `fog_share`.
+fn nvf_surface_fog_share(f_white: vec3<f32>, f_black: vec3<f32>) -> vec3<f32> {
+    return saturate(f_white - f_black);
+}

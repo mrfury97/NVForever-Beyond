@@ -153,7 +153,7 @@ struct Checked {
 /// The sounds tracked this frame, the checks by place, and the run's counts.
 #[derive(Resource, Default)]
 pub struct Occlusion {
-    tracked: Vec<(Pan, [f32; 3])>,
+    tracked: Vec<(Entity, Pan, [f32; 3])>,
     checks: HashMap<[i32; 3], Checked>,
     /// Places checked (rays cast for a place), rays cast, checks at least half blocked,
     /// checks wholly blocked.
@@ -171,8 +171,8 @@ pub struct Occlusion {
 impl Occlusion {
     /// A sound playing at `at` with `pan` this frame (sounds that are not a
     /// [`SoundAt`]); its muffle is set after this frame's updates.
-    pub fn track(&mut self, pan: &Pan, at: [f32; 3]) {
-        self.tracked.push((pan.clone(), at));
+    pub fn track(&mut self, entity: Entity, pan: &Pan, at: [f32; 3]) {
+        self.tracked.push((entity, pan.clone(), at));
     }
 
     /// The blocked share of a place, from its check when that is recent enough, else cast
@@ -207,22 +207,34 @@ fn nearer_eye(eye: [f32; 3], second: Option<&SecondListener>, at: [f32; 3]) -> [
 /// Sets each placed sound's muffle from the rays (see the module notes); runs after every
 /// sound of the frame has been started and panned, before they are handed to the output.
 #[allow(clippy::too_many_arguments)]
-fn occlude(
+pub(crate) fn occlude(
     settings: Option<Res<SfxSettings>>,
     mut occ: ResMut<Occlusion>,
     phys: Option<ResMut<PhysState>>,
     player: Option<Res<Player>>,
     second: Option<Res<SecondListener>>,
     time: Res<Time<Real>>,
-    sounds: Query<&SoundAt>,
+    sounds: Query<(Entity, &SoundAt)>,
+    mut pipeline: Option<ResMut<crate::audio_decide::AudioPipeline>>,
 ) {
-    let tracked = std::mem::take(&mut occ.tracked);
+    let mut tracked = std::mem::take(&mut occ.tracked);
+    let placed = sounds.iter().map(|(entity, s)| (entity, &s.pan, s.at))
+        .chain(tracked.iter().map(|(entity, pan, at)| (*entity, pan, *at)));
+    let mut apply = |entity, pan: &Pan, share| {
+        if let Some(pipe) = pipeline.as_deref_mut() {
+            pipe.update_occlusion_muffle(entity, pan, share);
+        } else {
+            pan.set_muffle(share);
+        }
+    };
     let on = settings.is_some_and(|s| s.occlusion);
     occ.was_on |= on;
     let (true, Some(mut phys), Some(player)) = (on, phys, player) else {
-        for p in sounds.iter().map(|s| &s.pan).chain(tracked.iter().map(|(p, _)| p)) {
-            p.set_muffle(0.0);
+        for (entity, pan, _) in placed {
+            apply(entity, pan, 0.0);
         }
+        tracked.clear();
+        occ.tracked = tracked;
         return;
     };
     let started = Instant::now();
@@ -232,10 +244,12 @@ fn occlude(
     let eye = player.eye();
     let second = second.as_deref();
     let q = phys.world.queries_no_hitvol();
-    for (pan, at) in sounds.iter().map(|s| (&s.pan, s.at)).chain(tracked.iter().map(|(p, at)| (p, *at))) {
+    for (entity, pan, at) in placed {
         let share = occ.share(&q, &filter, nearer_eye(eye, second, at), at, now);
-        pan.set_muffle(share);
+        apply(entity, pan, share);
     }
+    tracked.clear();
+    occ.tracked = tracked;
     occ.checks.retain(|_, c| now - c.used < FORGET);
     if occ.rays > rays_before {
         occ.frames += 1;
@@ -335,6 +349,57 @@ mod tests {
         };
         w.add_ref(&fnv_phys::RefPose { form_id: 1, position: [500.0, 0.0, 100.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 }, &[wall]);
         w
+    }
+
+    #[test]
+    fn tracked_voice_and_ambient_preserve_live_and_start_muffle_across_ticks() {
+        use crate::audio_decide::{AudioDecision, AudioPipeline, ControlSlot, SoundInfo, SoundParams, next_sound_id};
+        use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+        let owner = OwnerScope::new(SessionEpoch(1), "audio", InstanceGeneration(1), TierKind::Gameplay);
+        let mut app = App::new();
+        let mut phys = PhysState::default();
+        *phys.world = walled();
+        app.insert_resource(phys)
+            .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 64.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .init_resource::<Time<Real>>()
+            .init_resource::<SfxSettings>()
+            .init_resource::<Occlusion>()
+            .init_resource::<AudioPipeline>()
+            .add_systems(PostUpdate, occlude);
+        let at = [1000.0, 0.0, 84.0];
+        for category in ["voice", "ambient"] {
+            for locked in [false, true] {
+                let entity = app.world_mut().spawn_empty().id();
+                let pan = Pan::center();
+                let info = SoundInfo {
+                    id: next_sound_id(), form: None, source: None, category: category.into(),
+                    position: Some(at), path: "placed.wav".into(), looping: category == "ambient",
+                    reverb_control: 0, min_distance: 0.0, max_distance: 2000.0, distance_gain: 1.0,
+                };
+                let params = SoundParams {
+                    reverb: None, muffle: if locked { 0.75 } else { 0.0 }, muffle_scales: vec![0.5],
+                    muffle_locked_by_start: locked, level_db: 0.0, lowpass_hz: None,
+                    built_in: AudioDecision::default(),
+                };
+                let id = app.world_mut().resource_mut::<AudioPipeline>()
+                    .register_started(entity, info, pan.clone(), &params, category == "voice");
+                for (enabled, live) in [(true, false), (true, true), (false, true), (false, false), (true, false)] {
+                    if !locked {
+                        let mut pipe = app.world_mut().resource_mut::<AudioPipeline>();
+                        if live && enabled {
+                            assert!(pipe.set_live_control(&owner, 0, id, ControlSlot::Muffle, 0.25, 0));
+                        } else if !live && !enabled {
+                            assert!(pipe.clear_live_controls(&owner, id));
+                        }
+                    }
+                    app.world_mut().resource_mut::<SfxSettings>().occlusion = enabled;
+                    app.world_mut().resource_mut::<Occlusion>().track(entity, &pan, at);
+                    app.update();
+                    let expected = if locked { 0.75 } else if live { 0.25 } else if enabled { 0.5 } else { 0.0 };
+                    assert_eq!(pan.muffle(), expected, "{category} {enabled} {locked} {live}");
+                }
+            }
+        }
     }
 
     #[test]

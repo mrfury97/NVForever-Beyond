@@ -14,15 +14,19 @@
 //!   health is 80 [observed], and 80 ÷ 0.2 = 400. Every actor's weapon wears so, the
 //!   player's and an NPC's [hypothesis: the documentation names no actor; the original's
 //!   NPC weapons wear, combat-rules.md §17].
-//! - **Armour** loses `fDamageToArmorPercentage` (0.35 [observed]) of a hit's damage
-//!   before armour as health points [hypothesis: the setting's role, from its name]. A
+//! - **Armour** loses `fDamageToArmorPercentage` (0.35 [observed]) × the lesser of the
+//!   hit's damage after DT and DR (before the body part's multiplier) and the actor's
+//!   total DT, as health points ([`armor_wear`]) [observed: batch o41, #7739]. A
 //!   hit on the head wears what is worn on the head, any other hit what is worn on the
 //!   upper body, a hit with no place (an explosion) both; pieces struck together share
-//!   the loss evenly [design: the owner's rule, 2026-10-11].
+//!   the loss evenly [design: the owner's rule, 2026-10-11]. Each piece loses at most
+//!   [`Rules::damage_to_armor_max`] of its base health to one hit (JIP's
+//!   SetDamageToArmorMaxPercent, no cap until a script sets it) ([`armor_wear_capped`])
+//!   [documented: GECK wiki SetDamageToArmorMaxPercent].
 //! - **A weapon that is struck** loses the hit's damage as health points [design: the
 //!   owner's rule].
 //! - **At zero** a weapon is broken (`fnv_sim::World::equip` refuses it). Armour below
-//!   half condition protects less ([`armor_mult`]) and a weapon below 75 % deals less
+//!   half condition protects less ([`armor_mult`], at the observed slope, #7272) and a weapon below 75 % deals less
 //!   (`damage::condition_mult`) [documented: GECK wiki SetArmorConditionPenalty and
 //!   SetConditionDamagePenalty].
 
@@ -40,30 +44,55 @@ pub fn weapon_wear(r: &Rules, w: &WeaponStats, ammo_effects: &[&AmmoEffect]) -> 
     apply_effects(per_shot, ammo_effects, "Weapon Condition Mod").max(0.0)
 }
 
-/// Health points the armour struck loses, together, for a hit of `damage` before armour.
-pub fn armor_wear(r: &Rules, damage: f32) -> f32 {
-    (damage * r.damage_to_armor_percentage).max(0.0)
+/// Health points the armour struck loses, together, for a hit that deals `through`
+/// after DT and DR (before the body part's multiplier, [`crate::damage::Damage::through_armour`])
+/// to an actor whose worn armour gives `total_dt` in all: `fDamageToArmorPercentage` ×
+/// min(`through`, `total_dt`) [observed: batch o41, #7739, campaign o41_armor_wear: a 10mm
+/// hit of 16.06 took 0.35 × 5 = 1.75 off a settler's outfit (total DT 5, 11.06 through),
+/// 0.35 × 3.21 = 1.12 off combat armour (total DT 18, 3.21 through), and larger hits on
+/// combat armour 0.35 × 18 = 6.30]. It is the gunshot rule for armour without DR: with
+/// DR, and from blasts, the original wears otherwise by rules not yet found [observed:
+/// batch o44, #7739; combat-rules.md §17, open and not built], and this rule is used for
+/// them too.
+pub fn armor_wear(r: &Rules, through: f32, total_dt: f32) -> f32 {
+    (through.max(0.0).min(total_dt.max(0.0)) * r.damage_to_armor_percentage).max(0.0)
+}
+
+/// The health points one piece of armour of base `health` loses from its share `points`
+/// of a hit's wear: at most [`Rules::damage_to_armor_max`] × `health` [documented: GECK
+/// wiki SetDamageToArmorMaxPercent, "the maximum condition damage a single attack hit can
+/// inflict to any worn armor item, as a percentage of the armor base health"]. The share
+/// is 1 until a script sets it [observed: docs/spec-notes/jip-records-7.md §5], so
+/// unmodded it caps nothing a piece still has.
+pub fn armor_wear_capped(r: &Rules, points: f32, health: i32) -> f32 {
+    points.max(0.0).min(r.damage_to_armor_max.clamp(0.0, 1.0) * health.max(0) as f32)
 }
 
 /// Armour condition at and above which a piece gives all its DT and DR [documented:
 /// GECK wiki SetArmorConditionPenalty (JIP), "the 50% threshold"].
 pub const ARMOR_CONDITION_THRESHOLD: f32 = 0.5;
 /// How fast DT and DR fall below [`ARMOR_CONDITION_THRESHOLD`]: the engine's hard-coded
-/// multiplier [documented: GECK wiki SetArmorConditionPenalty, "1.0, by default"].
+/// multiplier, what `SetArmorConditionPenalty` reports [documented: GECK wiki
+/// SetArmorConditionPenalty, "1.0, by default"; observed: it read 1.0 with no argument,
+/// #7272].
 pub const ARMOR_CONDITION_PENALTY: f32 = 1.0;
+/// The original's slope below half condition, kept with the carried items' condition
+/// (`fnv_sim::inventory`) where the scripts' armour functions (`fnv_game`) read it too.
+pub use fnv_sim::inventory::ARMOR_CONDITION_SLOPE;
 
 /// The share of its DT and DR a piece of armour gives at `condition` (0..=1): all of it
-/// at or above half condition, below it `1 − (0.5 − condition) × 1.0`, half at zero
-/// [documented: GECK wiki SetArmorConditionPenalty, the formula the JIP function
-/// overrides].
+/// at or above half condition, below it `1 − (0.5 − condition) × 1.0 × 0.8`, 60 % at
+/// zero [documented: GECK wiki SetArmorConditionPenalty, the formula's shape; observed:
+/// its slope, [`ARMOR_CONDITION_SLOPE`]].
 pub fn armor_mult(condition: f32) -> f32 {
     armor_mult_with(condition, ARMOR_CONDITION_PENALTY)
 }
 
-/// [`armor_mult`] with another `penalty` in place of the hard-coded 1.0 (NVForever's
-/// Custom Armor Condition Penalty tweak, docs/design/tweaks.md), never below none.
+/// [`armor_mult`] with another `penalty` in place of the hard-coded 1.0
+/// (`SetArmorConditionPenalty`, NVForever's Custom Armor Condition Penalty tweak,
+/// docs/design/tweaks.md), never below none.
 pub fn armor_mult_with(condition: f32, penalty: f32) -> f32 {
-    (1.0 - (ARMOR_CONDITION_THRESHOLD - condition.clamp(0.0, 1.0)).max(0.0) * penalty.max(0.0)).max(0.0)
+    (1.0 - (ARMOR_CONDITION_THRESHOLD - condition.clamp(0.0, 1.0)).max(0.0) * penalty.max(0.0) * ARMOR_CONDITION_SLOPE).max(0.0)
 }
 
 /// The chance one shot jams a weapon at `condition` (the owner's playtest list 5 item 9)

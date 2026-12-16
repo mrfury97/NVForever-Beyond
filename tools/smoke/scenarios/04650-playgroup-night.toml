@@ -1,0 +1,16 @@
+# ------------------------------------------------------------------ objects' and actors' animation groups
+
+[[scenario]]
+name = "playgroup-night"
+source = "CLAUDE.md: after changes to scripts' animation groups on objects (docs/spec-notes/activators.md §5): Goodsprings at night with a plant picked"
+areas = ["object-anims"]
+paths = ["crates/fnv-game/src/anims.rs", "engine/nvforever/src/object_anims.rs", "engine/nvf-assets/src/model.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "12:activate:0x0016AF20" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "21", "--no-voice"]
+run_seconds = 25
+expect = [
+  "playgroup: 0x0016AF20 plays Forward (once, 0.47 s), flag 1",
+  { re = 'playgroup:.*0x0016B5E8.*Left', label = "a playgroup line showing 0x0016B5E8 (the saloon's lights) Left" },
+  { re = 'playgroup summary: (?P<n>\d+) asked \((?=.*Backward)(?=.*Forward)(?=.*Left)', range = [37, 63], label = "about 50 asked (Backward, Forward, Left)" },
+  { re = 'playgroup summary:.*\b0 without a sequence of that name' },
+]

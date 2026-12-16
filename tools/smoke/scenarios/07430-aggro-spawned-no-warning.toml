@@ -1,0 +1,11 @@
+[[scenario]]
+name = "aggro-spawned-no-warning"
+source = "#1341 (crates/fnv-game/src/aggro.rs \"Spawned actors do not warn\", docs/design/combat-ai.md §13.1): an actor created at run time (PlaceAtMe) attacks a player inside its aggro radius at once, without the placed one's warnings; the original's CrCoyote did so at the placed coyote's spot, 700 of 1,024 units off (capture o25_coyote, 2026-11-06)"
+note = "the setup of aggro-radius (the player about 600 units from VERGSCoyote6REF 0x00157B38, past half its 1,024 radius, where a placed one warns); the six Goodsprings coyotes are disabled and a CrCoyote (the first created reference, 0xFF0000xx) is PlaceAtMe'd at coyote 6's spot at 3 s. Coyote 6 is first set back on its editor place (-58705, -753, 8838), 595 units from the player [observed: fnvtool world refs]: it wanders in the 2.5 s before it is disabled, and the spawn followed it out of the band in 2 of 4 runs (#1162)"
+areas = ["combat", "alert"]
+paths = ["crates/fnv-game/src/aggro.rs", "engine/nvforever/src/provoked.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:call:VERGSCoyote1REF:Disable,2.1:call:VERGSCoyote2REF:Disable,2.2:call:VERGSCoyote3REF:Disable,2.3:call:VERGSCoyote4REF:Disable,2.4:call:VERGSCoyote5REF:Disable,2.5:call:VERGSCoyote6REF:Disable,2.6:call:VERGSCoyote6REF:SetPos:x:-58705,2.7:call:VERGSCoyote6REF:SetPos:y:-753,2.8:call:VERGSCoyote6REF:SetPos:z:8838,3:call:VERGSCoyote6REF:PlaceAtMe:CrCoyote:1" }
+args = ["--play", "--pos=-59300,-753,9100", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [{ re = 'provocation: .*0xFF0000[0-9A-F]{2} attacks the player, who stayed inside its aggro radius \((?P<n>\d+) of 1024 units\)', range = [513, 1024], label = "the spawned coyote attacks past half its radius" }]
+forbid = [{ re = 'provocation: .*0xFF0000[0-9A-F]{2} warns the player inside its aggro radius', label = "a warning from the spawned coyote" }]

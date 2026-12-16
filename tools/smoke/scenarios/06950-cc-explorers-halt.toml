@@ -1,0 +1,20 @@
+[[scenario]]
+name = "cc-explorers-halt"
+kind = "tool"
+source = "issue #2548: at Cottonwood Cove three of the four Legion explorers force-greeted with the generic dismissal line (0x00175608): the Halt line 0x0013AC97 names the AAM explorer as fixed speaker (ANAM) and was refused to the others, although its condition is the faction all four are in. A condition on the speaker naming a group now decides (docs/spec-notes/dialogue.md §4)"
+note = "each command is a headless new game talking to one explorer (NVCCExplorer2REF 0x00138A92, 3 0x00138A91, 4 0x00138A93); each prints its trace on one line. The Mark of Caesar choice (Topic001) is not offered: the new-game player has no Mark"
+areas = ["dialogue"]
+paths = ["crates/fnv-game/src/dialogue.rs"]
+commands = [
+  ["dialogue", "talk", "--schema", "schemas/fnv", "--actions", "tools/smoke/actions/cc-explorer2-halt.actions.json", "{data}", "FalloutNV.esm"],
+  ["dialogue", "talk", "--schema", "schemas/fnv", "--actions", "tools/smoke/actions/cc-explorer3-halt.actions.json", "{data}", "FalloutNV.esm"],
+  ["dialogue", "talk", "--schema", "schemas/fnv", "--actions", "tools/smoke/actions/cc-explorer4-halt.actions.json", "{data}", "FalloutNV.esm"],
+]
+expect = [
+  { json = "events.?kind=line_started.info", equals = "0x0013AC97", count = 3, label = "all three open with the Halt line" },
+  { json = "events.?kind=line_started.speaker", equals = "0x00138A92", count = 1, label = "Explorer 2 (CM2) speaks" },
+  { json = "events.?kind=line_started.speaker", equals = "0x00138A91", count = 1, label = "Explorer 3 (AM) speaks" },
+  { json = "events.?kind=line_started.speaker", equals = "0x00138A93", count = 1, label = "Explorer 4 (CM) speaks" },
+  { json = "events.?kind=choices_offered.choices.*.topic_edid", equals = "VFreeformCottonwoodCoveNVCCLegionaryGuardAAMExplorerTopic000", count = 3, label = "each offers the Halt line's choices (the Speech check among them)" },
+  { json = "events.?kind=line_started.info", equals = "0x00175608", count = 0, label = "none says the generic dismissal line 0x00175608" },
+]

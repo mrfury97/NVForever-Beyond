@@ -1,0 +1,18 @@
+[[scenario]]
+name = "load-refused-late"
+source = "#1590: should a restore fail after the save was read (test aid NVF_PLAY_TEST_LOAD_FAILS_LATE: no save reaches this now), no game goes on: the run starts again on the main menu and the player is told why"
+areas = ["save"]
+paths = ["engine/nvf-play/src/save.rs", "engine/nvf-play/src/script.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/handoff.rs"]
+env = { NVFOREVER_HOME = "save-refused-home", NVF_PLAY_TEST_LOAD_FAILS_LATE = "1", NVF_PLAY_TEST_HANDOFF_EXIT = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--load", "smoke-good", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 90
+ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its main menu is in"
+expect = [
+  { re = 'load: .*smoke-good\.nvfsave: test aid NVF_PLAY_TEST_LOAD_FAILS_LATE; starting again on the main menu', count = 1, label = "the restore fails" },
+  { text = "load: handing over to a new run with --menu", count = 1, label = "a new run starts on the main menu" },
+  { re = 'load: .*smoke-good\.nvfsave: test aid NVF_PLAY_TEST_LOAD_FAILS_LATE; opening the main menu', count = 1, label = "the new run opens the main menu" },
+  { text = "the new run took over and its main menu is in; ending it", label = "the main menu is open" },
+  { re = 'load: message box not shown \(unattended run\): the save could not be loaded: .*smoke-good\.nvfsave', count = 1, label = "the player is told why" },
+  { re = 'load: restored |load: engine state of |console: Loaded ', count = 0, label = "neither run restores anything, puts an engine part back or says it loaded" },
+]

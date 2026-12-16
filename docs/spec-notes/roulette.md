@@ -55,7 +55,10 @@ As blackjack.md §2, and [observed: all five casinos]:
   22 5 17 32 20 7 11 30 26 9 28 0 2 14 [observed: the picture]: the American wheel's
   order. Red: 1 3 5 7 9 12 14 16 18 19 21 23 25 27 30 32 34 36 [observed: the strip and
   the felt].
-- **Each pocket as likely** [hypothesis].
+- **Each pocket as likely** [hypothesis], but for the player's Luck: away from 5 a losing
+  (or, at low Luck, a winning) spin may be spun once more ([casino-luck.md](casino-luck.md)
+  §4; the Luck loading screen gives Luck a small effect on gambling [observed:
+  `fnvtool esm decode --edid LuckLoadScreen09`, LSCR 0x0002B39D]).
 - **The bet points**: `nv_roulette-points.nif` has 144 nodes `A01`–`F24` in a grid
   (columns 2 apart along X from −24 to 22, rows 2.67 apart along Y from −2.67 to 10.67)
   and 15 nodes `S01`–`S15` around it [observed: the file's nodes]. Read against the
@@ -159,7 +162,7 @@ As blackjack.md §2, and [observed: all five casinos]:
 
 - `fnv_game::roulette` and `fnv_game::casino` unit tests: the strip, every bet point, the
   payouts, placing, limits and paying.
-- Smoke `roulette` (tools/smoke/scenarios.toml): The Tops' table activated with 500
+- Smoke `roulette` (tools/smoke/scenarios/): The Tops' table activated with 500
   chips, the help the first time, 25 on 17 and 10 on red, the ball made to stop in 17;
   screenshots of the help, the bets, the wheel turning and the result.
 - Test aid `NVF_PLAY_TEST_ROULETTE` (nvf-play `roulette.rs`).

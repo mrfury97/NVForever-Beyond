@@ -1,0 +1,17 @@
+[[scenario]]
+name = "idle-hold-oliver"
+source = "issue #1072: an idle whose legs outrank the walk holds its NPC in place while it shows, and the NPC breaks out of it when its AI has somewhere to go (owner 2026-10-31; docs/spec-notes/idles.md §15)"
+note = "Nipton: Oliver Swanick (vNiptonSurvivorREF 0x001349B6) is enabled and given his celebrate patrol once the player is within 3,700 units; at marker 01 (1 s of patrol idle time) its script plays LooseCheeringBothArmsUp (4.7 s, 1-2 passes); the player stays some 1,300 units off, beyond the 600 that start his dialogue. Base game only, so no add-on start-up box holds the clock"
+areas = ["idles", "ai"]
+paths = ["engine/nvforever/src/idles.rs", "engine/nvforever/src/residents.rs", "crates/fnv-game/src/idles.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--play", "--plugins", "FalloutNV.esm", "--world", "WastelandNV", "--pos=-33500,-96800,6900", "--hour", "12", "--npc-packages", "001349B6", "--no-voice", "--no-messages"]
+run_seconds = 60
+expect = [
+  { re = 'idle: vNiptonSurvivorREF plays LooseCheeringBothArmsUp .*\(Script\), its legs held', label = "the cheer at marker 01 poses his legs" },
+  { re = 'idle hold: vNiptonSurvivorREF \(001349B6\) stands while its idle shows', label = "he stands while it shows" },
+  { re = 'idle hold: vNiptonSurvivorREF \(001349B6\) breaks out of its idle to walk', label = "his patrol walks on: he breaks out of it (owner 2026-10-31)" },
+  { gap = ["plays LooseCheeringBothArmsUp", "001349B6) breaks out of its idle to walk"], range = [0.8, 3], label = "when his 1 s patrol wait ends, not when the 4.7 s cheer does" },
+  { gap = ["001349B6) breaks out of its idle to walk", "001349B6) may walk again: its idle has gone"], range = [0, 1.5], label = "he walks once it has faded out (0.2 s), not sliding with it" },
+  { re = 'idle: vNiptonSurvivorREF plays LooseMiddleFinger', label = "he walks on to marker 02" },
+]

@@ -324,6 +324,10 @@ where
     /// When adding data, we preferentially overwrite these slots first before
     /// growing the buffer itself.
     free_uniform_indices: Vec<u32>,
+
+    /// Bitset mirroring `free_uniform_indices` (`1 = free, 0 = live`) so
+    /// [`Self::get`] runs in O(1) instead of scanning `free_uniform_indices`.
+    free_bitset: Vec<u64>,
 }
 
 impl<BDI> InstanceInputUniformBuffer<BDI>
@@ -338,6 +342,7 @@ where
                 Arc::from("instance input uniform buffer"),
             ),
             free_uniform_indices: vec![],
+            free_bitset: vec![],
         }
     }
 
@@ -345,6 +350,7 @@ where
     pub fn clear(&mut self) {
         self.buffer.clear();
         self.free_uniform_indices.clear();
+        self.free_bitset.clear();
     }
 
     /// Returns the [`AtomicSparseBufferVec`] corresponding to this input
@@ -359,6 +365,10 @@ where
     pub fn add(&mut self, element: BDI) -> u32 {
         match self.free_uniform_indices.pop() {
             Some(uniform_index) => {
+                let idx = uniform_index as usize;
+                if let Some(word) = self.free_bitset.get_mut(idx >> 6) {
+                    *word &= !(1u64 << (idx & 63));
+                }
                 self.buffer.set(uniform_index, element);
                 uniform_index
             }
@@ -370,15 +380,26 @@ where
     ///
     /// This simply marks the data as free.
     pub fn remove(&mut self, uniform_index: u32) {
-        self.free_uniform_indices.push(uniform_index);
+        let idx = uniform_index as usize;
+        let word = idx >> 6;
+        if word >= self.free_bitset.len() {
+            self.free_bitset.resize(word + 1, 0);
+        }
+        let mask = 1u64 << (idx & 63);
+        if (self.free_bitset[word] & mask) == 0 {
+            self.free_bitset[word] |= mask;
+            self.free_uniform_indices.push(uniform_index);
+        }
     }
 
     /// Returns the piece of buffered data at the given index.
     ///
     /// Returns [`None`] if the index is out of bounds or the data is removed.
     pub fn get(&self, uniform_index: u32) -> Option<BDI> {
-        if uniform_index >= self.buffer.len() || self.free_uniform_indices.contains(&uniform_index)
-        {
+        let idx = uniform_index as usize;
+        let is_free =
+            (self.free_bitset.get(idx >> 6).copied().unwrap_or(0) >> (idx & 63)) & 1 != 0;
+        if uniform_index >= self.buffer.len() || is_free {
             None
         } else {
             Some(self.get_unchecked(uniform_index))
@@ -1705,9 +1726,7 @@ where
     fn allocate(&mut self, count: u32) -> u32 {
         let length = self.indirect_draw_parameters.len();
         self.metadata.push_multiple_init(count as usize);
-        for _ in 0..count {
-            self.indirect_draw_parameters.add();
-        }
+        self.indirect_draw_parameters.add_multiple(count as usize);
         length as u32
     }
 
@@ -1741,13 +1760,16 @@ impl FromWorld for GpuPreprocessingSupport {
         // - We filter out Adreno 730 and earlier GPUs (except 720, as it's newer
         //   than 730).
         // - We filter out Mali GPUs with driver versions lower than 48.
-        // - We limit Pixel 10 GPUs (all versions for now) to preprocessing only (no culling)
+        // - We limit Pixel 10 GPUs (all versions for now) and newer Adreno GPUs (models
+        //   not already disabled above) to preprocessing only (no indirect culling) so
+        //   SortedRenderPhase<Transmissive3d> draws use direct draw_indexed (#7983).
         fn is_non_supported_android_device(adapter_info: &RenderAdapterInfo) -> bool {
             crate::get_adreno_model(adapter_info).is_some_and(|model| model != 720 && model <= 730)
                 || crate::get_mali_driver_version(adapter_info).is_some_and(|version| version < 48)
         }
         fn is_preprocessing_only_android_device(adapter_info: &RenderAdapterInfo) -> bool {
             crate::get_pixel10_driver_version(adapter_info).is_some()
+                || crate::get_adreno_model(adapter_info).is_some()
         }
 
         let culling_feature_support = device
@@ -3320,5 +3342,27 @@ mod tests {
 
         instance_buffer.add(TestData(5));
         assert_eq!(instance_buffer.buffer().len(), 1);
+        assert_eq!(instance_buffer.get(index), Some(TestData(5)));
+
+        // Verify bitset across word boundaries (>= 64 slots), idempotent remove, reuse, and clear.
+        let mut indices = Vec::new();
+        for i in 1..200u32 {
+            indices.push(instance_buffer.add(TestData(i + 10)));
+        }
+        for &idx in indices.iter().step_by(3) {
+            instance_buffer.remove(idx);
+            instance_buffer.remove(idx);
+            assert_eq!(instance_buffer.get(idx), None);
+        }
+        for (k, &idx) in indices.iter().enumerate() {
+            if k % 3 != 0 {
+                assert_eq!(instance_buffer.get(idx), Some(TestData((k as u32 + 1) + 10)));
+            }
+        }
+        let reused = instance_buffer.add(TestData(999));
+        assert_eq!(instance_buffer.get(reused), Some(TestData(999)));
+        instance_buffer.clear();
+        assert_eq!(instance_buffer.get(0), None);
+        assert_eq!(instance_buffer.get(reused), None);
     }
 }

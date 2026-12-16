@@ -1,0 +1,18 @@
+[[scenario]]
+name = "repair-services-default-drawing"
+source = "[design] repair.md section 3.1, issue #1468: with the tile switch empty the hand-built repair services menu stays the default; the same weapons, keys and shots as tiles-repair-services for the comparison"
+note = "The model's aid only, on the start clock, at 1280x720. No pointer aid."
+areas = ["ui", "repair", "menus"]
+paths = ["engine/nvf-play/src/tiles/repair_services_menu.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/repair.rs", "crates/fnv-game/src/repair.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "10:call:player:AddItem:Caps001:150,10.2:call:player:AddItemHealthPercent:WeapNV9mmPistol:1:0.35,10.4:call:player:AddItemHealthPercent:WeapNVVarmintRifle:1:0.34,10.6:call:player:AddItem:WeapNVStraightRazor:1,11:call:RaulREF:ShowRepairMenu", NVF_PLAY_TEST_REPAIR = "20:up,21:repair,23:down,24:all,26:done", NVF_PLAY_TEST_SHOTS = "13:default_repair_open.png,22:default_repair_repaired.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 29
+expect = [
+  { text = "tiles: RepairServicesMenu", count = 0, label = "no repair adapter runs" },
+  { text = "tile menu blur:", count = 0, label = "no tile blur" },
+  { re = 'repair menu: open, vendor RaulREF \(Repair \d+\), player caps \d+: 2 listed, [0-2] repairable', label = "the two worn weapons" },
+  { re = 'repair menu: repaired 9mm Pistol 35% -> \d+% for \d+ caps', label = "the pistol is repaired for caps" },
+  "repair menu: done",
+  "repair menu: closed",
+]
+order = [["repair menu: open", "repair menu: repaired 9mm Pistol", "repair menu: done", "repair menu: closed"]]

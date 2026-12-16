@@ -1017,7 +1017,11 @@ fn start(
             let up = if reloads { None } else { form(Aim::Up) };
             let down = if reloads { None } else { form(Aim::Down) };
             let len = clip.clip.length().max(0.05);
-            if a.melee {
+            // An ordinary blow's: a power attack's own `Hit` key goes with its power
+            // (`AttackClips` powers), and the fight's on-the-run band and next blow use
+            // this one [design, #6101: after a ghoul's lunge (hit at 0.67 s) its blow on
+            // the run was begun 232 units out, by the lunge's hit time, and missed].
+            if a.melee && a.power.is_none() {
                 times.hit.insert(id, hit_time(&clip).unwrap_or(DEFAULT_HIT).min(len));
             }
             // A creature's powers need the selected clip's timing too [design, #2535]:

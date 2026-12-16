@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-old-world-blues"
+kind = "tool"
+source = "headless add-on walkthrough crates/fnv-game/walkthrough/old-world-blues.actions.json: Old World Blues from the drive-in satellite through the Think Tank, X-2, X-8, X-13, the Forbidden Zone and the Think Tank talked down, the end slides to NVDLC03MQ05 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/old-world-blues.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/voice.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "OldWorldBlues.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/old-world-blues.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: MQ00 done (the satellite takes the player to Big MT).completed", equals = true, label = "milestone: MQ00 done: completed = true" },
+  { json = "observations.?label=milestone: MQ01 done (the Think Tank sends the player after the three technologies).completed", equals = true, label = "milestone: MQ01 done: completed = true" },
+  { json = "observations.?label=milestone: MQ02 done (X-2 antenna).completed", equals = true, label = "milestone: MQ02 done: completed = true" },
+  { json = "observations.?label=milestone: MQ03 done (X-8 Sonic Emitter frequency).found", equals = true, label = "milestone: MQ03 done: found = true" },
+  { json = "observations.?label=milestone: MQ04 done (X-13 stealth suit).completed", equals = true, label = "milestone: MQ04 done: completed = true" },
+  { json = "observations.?label=milestone: MQ05 70 (Think Tank talked down).stage", equals = 70, label = "milestone: MQ05 70: stage = 70" },
+  { json = "observations.?label=milestone: end slides said, transition to the Sink started.found", equals = true, label = "milestone: end slides said: found = true" },
+  { json = "observations.?label=final: MQ05 100 (Old World Blues complete).stage", equals = 100, label = "final: MQ05 100: stage = 100" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the owblr add-on walkthrough report"

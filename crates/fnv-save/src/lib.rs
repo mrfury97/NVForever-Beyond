@@ -117,6 +117,11 @@ pub struct SaveHeader {
     pub format: String,
     pub kind: SaveKind,
     pub nvforever_version: String,
+    /// The nightly build that made the save (`0.9.2+nightly.20261210.1`,
+    /// docs/design/nightly-channel.md §3); none, and not written, from a stable build, so a
+    /// stable build's saves are as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     /// Real time saved, seconds since the Unix epoch.
     pub saved_unix: u64,
     /// Game time played, seconds (the script clock).
@@ -154,6 +159,7 @@ impl SaveHeader {
             format: HEADER_FORMAT.into(),
             kind,
             nvforever_version: env!("CARGO_PKG_VERSION").into(),
+            build: nvf_build::nightly_describe().map(str::to_string),
             saved_unix: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
             play_seconds: 0.0,
             game_year: 0,
@@ -171,6 +177,60 @@ impl SaveHeader {
             coop: Vec::new(),
         }
     }
+
+    /// The build that made the save: its `build` field read back, or, from a stable build
+    /// (and every save made before the field), its `nvforever_version`.
+    pub fn made_by(&self) -> nvf_build::Build {
+        match self.build.as_deref() {
+            Some(b) => nvf_build::Build::parse(b),
+            None => nvf_build::Build { version: self.nvforever_version.trim().to_string(), nightly: None },
+        }
+    }
+
+    /// What the Load menu says before build `this` loads the save, when a nightly newer
+    /// than `this` made it (docs/design/nightly-channel.md §6): a stable build loading a
+    /// nightly's save of its own release or later, which may hold data it cannot read yet.
+    /// None for a nightly build (it loads anything), a stable build's save, or a nightly
+    /// made before `this` release.
+    pub fn nightly_warning(&self, this: &nvf_build::Build) -> Option<String> {
+        let made = self.made_by();
+        if this.channel() == nvf_build::Channel::Nightly || made.channel() == nvf_build::Channel::Stable {
+            return None;
+        }
+        (version_order(&made.version, &this.version) != std::cmp::Ordering::Less).then(|| format!("Made by {}; it may not load in {}.", made.display(), this.display()))
+    }
+
+    /// What the Load menu says before build `this` loads the save, when a newer build or
+    /// save format made it (#7912): [`SaveHeader::nightly_warning`]'s nightly case, a
+    /// release newer than `this` (on either channel), or a header format of a later
+    /// number than [`HEADER_FORMAT`]. A newer build may have saved state this one does not
+    /// know, which it drops, and its next save loses. None for a save of `this` release
+    /// or an older one (a nightly loading an older nightly's save, as §6 has it).
+    pub fn load_warning(&self, this: &nvf_build::Build) -> Option<String> {
+        if let Some(n) = format_number(&self.format, HEADER_FORMAT).filter(|&n| Some(n) > format_number(HEADER_FORMAT, HEADER_FORMAT)) {
+            return Some(format!("Made with save format {n}, newer than {} reads; it may not load.", this.display()));
+        }
+        if let Some(w) = self.nightly_warning(this) {
+            return Some(w);
+        }
+        let made = self.made_by();
+        (version_order(&made.version, &this.version) == std::cmp::Ordering::Greater).then(|| format!("Made by {}, newer than {}; it may not load.", made.display(), this.display()))
+    }
+}
+
+/// The number after the `/` of a format name of the same kind as `ours`
+/// (`nvf.save.header/2` against `nvf.save.header/1`); None for another kind or no number.
+fn format_number(format: &str, ours: &str) -> Option<u32> {
+    let (kind, n) = format.trim().rsplit_once('/')?;
+    (Some(kind) == ours.rsplit_once('/').map(|o| o.0)).then(|| n.parse().ok()).flatten()
+}
+
+/// `0.9.2` against `0.10.0`, part by part as numbers (a missing or non-numeric part counts
+/// as 0).
+fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let parts = |s: &str| -> Vec<u64> { s.split('.').map(|p| p.trim().parse().unwrap_or(0)).collect() };
+    let (a, b) = (parts(a), parts(b));
+    (0..a.len().max(b.len())).map(|i| a.get(i).copied().unwrap_or(0).cmp(&b.get(i).copied().unwrap_or(0))).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal)
 }
 
 /// A whole save, as read.
@@ -267,12 +327,795 @@ pub struct SaveBody<G> {
     pub engine: EngineSnapshot,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "codemod_limits::records")]
     pub codemods: BTreeMap<String, CodeModSaveState>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_runtime_forms_v1")]
+    pub runtime_forms_v1: Option<RuntimeFormsSection>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_codemod_world_v1")]
+    pub codemod_world_v1: Option<CodemodWorldSection>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_codemod_vehicles_v1")]
+    pub codemod_vehicles_v1: Option<CodemodVehiclesSection>,
 }
 
 impl<G> SaveBody<G> {
     pub fn new(game: G, engine: EngineSnapshot) -> Self {
-        Self { format: BODY_FORMAT.into(), game, engine, codemods: BTreeMap::new() }
+        Self {
+            format: BODY_FORMAT.into(),
+            game,
+            engine,
+            codemods: BTreeMap::new(),
+            runtime_forms_v1: None,
+            codemod_world_v1: None,
+            codemod_vehicles_v1: None,
+        }
     }
+}
+
+/// Save body parsed with `game` and `engine` as `serde_json::Value` for FormID
+/// remapping while decoding `codemods` directly from raw bytes (preserving `u128`
+/// RNG positions) and isolating optional Code Mods sections as raw JSON spans
+/// before whole-body `Value` materialization.
+#[derive(Debug, Deserialize)]
+pub struct RemappableSaveBody {
+    pub format: String,
+    pub game: serde_json::Value,
+    pub engine: serde_json::Value,
+    #[serde(default, deserialize_with = "codemod_limits::records")]
+    pub codemods: BTreeMap<String, CodeModSaveState>,
+    #[serde(default)]
+    runtime_forms_v1: Option<Box<serde_json::value::RawValue>>,
+    #[serde(default)]
+    codemod_world_v1: Option<Box<serde_json::value::RawValue>>,
+    #[serde(default)]
+    codemod_vehicles_v1: Option<Box<serde_json::value::RawValue>>,
+}
+
+impl RemappableSaveBody {
+    /// Decode the isolated optional Code Mods sections with the same deferred
+    /// typed recovery and warning behavior as [`SaveBody`].
+    pub fn decode_optional_sections(
+        &mut self,
+    ) -> (
+        Option<RuntimeFormsSection>,
+        Option<CodemodWorldSection>,
+        Option<CodemodVehiclesSection>,
+    ) {
+        (
+            decode_optional_raw(
+                self.runtime_forms_v1.take(),
+                "runtime_forms_v1",
+                validate_runtime_forms_section,
+            ),
+            decode_optional_raw(
+                self.codemod_world_v1.take(),
+                "codemod_world_v1",
+                validate_codemod_world_section,
+            ),
+            decode_optional_raw(
+                self.codemod_vehicles_v1.take(),
+                "codemod_vehicles_v1",
+                validate_codemod_vehicles_section,
+            ),
+        )
+    }
+}
+
+/// Base of the dedicated engine-local FormID range for Code Mods 0.2 runtime forms
+/// (`[CODEMOD_RUNTIME_FORM_BASE, CODEMOD_RUNTIME_FORM_END)` = 32,768 IDs).
+pub const CODEMOD_RUNTIME_FORM_BASE: u32 = 0xFE7F_8000;
+/// Exclusive upper bound of the Code Mods 0.2 runtime FormID range (`LAMBDA_BASE`).
+pub const CODEMOD_RUNTIME_FORM_END: u32 = 0xFE80_0000;
+
+/// Returns `true` if `id` is a Code Mods 0.2 runtime-defined FormID.
+pub const fn is_codemod_runtime_form(id: u32) -> bool {
+    id >= CODEMOD_RUNTIME_FORM_BASE && id < CODEMOD_RUNTIME_FORM_END
+}
+
+/// Maximum bindings permitted in a `runtime_forms_v1` save section (matches the 32,768 FormID range).
+pub const MAX_RUNTIME_FORM_BINDINGS: usize = (CODEMOD_RUNTIME_FORM_END - CODEMOD_RUNTIME_FORM_BASE) as usize;
+const MAX_RUNTIME_MOD_ID_LEN: usize = 128;
+const MAX_RUNTIME_KEY_LEN: usize = 128;
+const MAX_RUNTIME_KIND_LEN: usize = 32;
+const MAX_RUNTIME_NAME_LEN: usize = 256;
+
+#[cfg(test)]
+thread_local! {
+    static OPTIONAL_SECTION_TEST_WARNINGS: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn capture_optional_section_warnings<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
+    OPTIONAL_SECTION_TEST_WARNINGS.with(|slot| {
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    let out = f();
+    let warnings = OPTIONAL_SECTION_TEST_WARNINGS
+        .with(|slot| slot.borrow_mut().take())
+        .unwrap_or_default();
+    (out, warnings)
+}
+
+fn warn_dropped_optional_section(section_name: &'static str, reason: &str) {
+    let msg = format!("save: warning: dropping optional section {section_name}: {reason}");
+    eprintln!("{msg}");
+    #[cfg(test)]
+    OPTIONAL_SECTION_TEST_WARNINGS.with(|slot| {
+        if let Some(buf) = slot.borrow_mut().as_mut() {
+            buf.push(msg);
+        }
+    });
+}
+
+/// Decode a captured optional mod save section span: absent or JSON `null`
+/// returns `None` silently; syntactically valid JSON that fails typed
+/// deserialization (including out-of-range numbers, duplicate known fields,
+/// unknown version, or schema bounds) emits a warning and drops only that
+/// optional section so valid base saves and sibling sections continue loading.
+fn decode_optional_raw<T, F>(
+    raw: Option<Box<serde_json::value::RawValue>>,
+    section_name: &'static str,
+    validate: F,
+) -> Option<T>
+where
+    T: serde::de::DeserializeOwned,
+    F: FnOnce(&T) -> Result<(), String>,
+{
+    let raw = raw?;
+    match serde_json::from_str::<T>(raw.get()).and_then(|section| {
+        validate(&section)
+            .map(|()| section)
+            .map_err(serde::de::Error::custom)
+    }) {
+        Ok(section) => Some(section),
+        Err(err) => {
+            warn_dropped_optional_section(section_name, &err.to_string());
+            None
+        }
+    }
+}
+
+/// Deserialize an optional mod save section via deferred `RawValue` decoding so
+/// syntactically valid JSON (including out-of-range numbers such as `1e400` or
+/// duplicate known fields) is isolated to that section while invalid JSON
+/// syntax still fails the save.
+fn deserialize_optional_section<'de, D, T, F>(
+    deserializer: D,
+    section_name: &'static str,
+    validate: F,
+) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+    F: FnOnce(&T) -> Result<(), String>,
+{
+    let raw = Option::<Box<serde_json::value::RawValue>>::deserialize(deserializer)?;
+    Ok(decode_optional_raw(raw, section_name, validate))
+}
+
+fn validate_runtime_forms_section(section: &RuntimeFormsSection) -> Result<(), String> {
+    if section.version != RuntimeFormsSection::CURRENT_VERSION {
+        return Err(format!(
+            "unsupported runtime_forms_v1 version {}",
+            section.version
+        ));
+    }
+    if section.bindings.len() > MAX_RUNTIME_FORM_BINDINGS {
+        return Err(format!(
+            "runtime_forms_v1 bindings count {} exceeds cap {}",
+            section.bindings.len(),
+            MAX_RUNTIME_FORM_BINDINGS
+        ));
+    }
+    for (idx, b) in section.bindings.iter().enumerate() {
+        if b.mod_id.is_empty() || b.mod_id.len() > MAX_RUNTIME_MOD_ID_LEN {
+            return Err(format!("runtime_forms_v1 binding[{idx}] invalid mod_id length"));
+        }
+        if b.content_key.is_empty() || b.content_key.len() > MAX_RUNTIME_KEY_LEN {
+            return Err(format!(
+                "runtime_forms_v1 binding[{idx}] invalid content_key length"
+            ));
+        }
+        if b.kind.is_empty() || b.kind.len() > MAX_RUNTIME_KIND_LEN {
+            return Err(format!("runtime_forms_v1 binding[{idx}] invalid kind length"));
+        }
+        if b.fallback_name.as_ref().is_some_and(|n| n.len() > MAX_RUNTIME_NAME_LEN) {
+            return Err(format!(
+                "runtime_forms_v1 binding[{idx}] fallback_name exceeds {MAX_RUNTIME_NAME_LEN} bytes"
+            ));
+        }
+        if !is_codemod_runtime_form(b.form_id) {
+            return Err(format!(
+                "runtime_forms_v1 binding[{idx}] form_id {:#010X} is outside codemod runtime range [{:#010X}, {:#010X})",
+                b.form_id, CODEMOD_RUNTIME_FORM_BASE, CODEMOD_RUNTIME_FORM_END
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn deserialize_runtime_forms_v1<'de, D>(deserializer: D) -> Result<Option<RuntimeFormsSection>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_optional_section(deserializer, "runtime_forms_v1", validate_runtime_forms_section)
+}
+
+/// One durable `(mod_id, content_key) <-> form_id` binding persisted in `runtime_forms_v1`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeFormBinding {
+    pub mod_id: String,
+    pub content_key: String,
+    pub kind: String,
+    pub form_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_base: Option<u32>,
+}
+
+/// Versioned `runtime_forms_v1` section in `.nvfsave` (`docs/design/code-mods-0.2.md` §6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RuntimeFormsSection {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<RuntimeFormBinding>,
+}
+
+impl RuntimeFormsSection {
+    pub const CURRENT_VERSION: u32 = 1;
+
+    pub fn new(bindings: Vec<RuntimeFormBinding>) -> Self {
+        Self { version: Self::CURRENT_VERSION, bindings }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
+}
+
+pub const MAX_CODEMOD_WORLD_QUESTS: usize = 256;
+pub const MAX_CODEMOD_QUEST_OBJECTIVES: usize = 64;
+pub const MAX_CODEMOD_WORLD_MARKERS: usize = 512;
+pub const MAX_CODEMOD_ACTIVE_EFFECTS: usize = 256;
+const MAX_CODEMOD_LOG_LEN: usize = 4096;
+const MAX_CODEMOD_EFFECT_MAGNITUDE: f32 = 1000.0;
+const MAX_CODEMOD_EFFECT_DURATION_SECS: f32 = 86_400.0 * 7.0;
+
+fn check_no_ctrl(s: &str, allow_newlines: bool) -> bool {
+    !s.chars().any(|c| {
+        if allow_newlines && (c == '\n' || c == '\r' || c == '\t') {
+            false
+        } else {
+            c.is_control()
+        }
+    })
+}
+
+fn de_bounded_str<'de, D>(d: D, min: usize, max: usize, allow_newlines: bool) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct V {
+        min: usize,
+        max: usize,
+        allow_newlines: bool,
+    }
+    impl serde::de::Visitor<'_> for V {
+        type Value = String;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "a string of {}..={} bytes", self.min, self.max)
+        }
+        fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<String, E> {
+            if s.len() < self.min || s.len() > self.max {
+                return Err(E::invalid_length(s.len(), &self));
+            }
+            if !check_no_ctrl(s, self.allow_newlines) {
+                return Err(E::custom("string contains disallowed control characters"));
+            }
+            Ok(s.to_owned())
+        }
+    }
+    d.deserialize_str(V { min, max, allow_newlines })
+}
+
+fn de_key<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    de_bounded_str(d, 1, MAX_RUNTIME_KEY_LEN, false)
+}
+
+fn de_mod_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    de_bounded_str(d, 1, MAX_RUNTIME_MOD_ID_LEN, false)
+}
+
+fn de_obj_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    de_bounded_str(d, 0, MAX_RUNTIME_NAME_LEN, false)
+}
+
+fn de_opt_log<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    struct OptLog;
+    impl<'de> serde::de::Visitor<'de> for OptLog {
+        type Value = Option<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "null or string up to {MAX_CODEMOD_LOG_LEN} bytes")
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_some<D2: serde::Deserializer<'de>>(self, d: D2) -> Result<Self::Value, D2::Error> {
+            de_bounded_str(d, 0, MAX_CODEMOD_LOG_LEN, true).map(Some)
+        }
+    }
+    d.deserialize_option(OptLog)
+}
+
+fn de_bounded_vec<'de, T, D>(d: D, max: usize, label: &'static str) -> Result<Vec<T>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    struct BoundedSeq<T> {
+        max: usize,
+        label: &'static str,
+        _marker: std::marker::PhantomData<T>,
+    }
+    impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for BoundedSeq<T> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "at most {} {} entries", self.max, self.label)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut out = Vec::new();
+            while out.len() < self.max {
+                let Some(elem) = seq.next_element()? else {
+                    return Ok(out);
+                };
+                out.push(elem);
+            }
+            if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::custom(format!(
+                    "codemod_world_v1 {} exceeds cap {}",
+                    self.label, self.max
+                )));
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(BoundedSeq {
+        max,
+        label,
+        _marker: std::marker::PhantomData,
+    })
+}
+
+fn de_objectives<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedCodemodObjective>, D::Error> {
+    de_bounded_vec(d, MAX_CODEMOD_QUEST_OBJECTIVES, "objectives")
+}
+
+fn de_quests<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedCodemodQuest>, D::Error> {
+    de_bounded_vec(d, MAX_CODEMOD_WORLD_QUESTS, "quests")
+}
+
+fn de_markers<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedCodemodMarker>, D::Error> {
+    de_bounded_vec(d, MAX_CODEMOD_WORLD_MARKERS, "markers")
+}
+
+fn de_active_effects<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SavedCodemodEffect>, D::Error> {
+    de_bounded_vec(d, MAX_CODEMOD_ACTIVE_EFFECTS, "active_effects")
+}
+
+fn de_obj_state<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let v = u8::deserialize(d)?;
+    if v > 2 {
+        return Err(serde::de::Error::custom(format!("invalid saved objective state {v}")));
+    }
+    Ok(v)
+}
+
+fn de_nonzero_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v == 0 {
+        return Err(serde::de::Error::custom("saved FormID must be non-zero"));
+    }
+    Ok(v)
+}
+
+fn de_opt_nonzero_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let v = Option::<u32>::deserialize(d)?;
+    if v == Some(0) {
+        return Err(serde::de::Error::custom("saved optional FormID must be non-zero"));
+    }
+    Ok(v)
+}
+
+fn de_magnitude<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let v = f32::deserialize(d)?;
+    if !v.is_finite() || v <= 0.0 || v > 1000.0 {
+        return Err(serde::de::Error::custom(format!("invalid saved effect magnitude {v}")));
+    }
+    Ok(v)
+}
+
+fn de_remaining_secs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let v = f32::deserialize(d)?;
+    if !v.is_finite() || v < 0.0 || v > 86_400.0 * 7.0 {
+        return Err(serde::de::Error::custom(format!("invalid saved effect remaining_secs {v}")));
+    }
+    Ok(v)
+}
+
+fn de_tick_accum<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let v = f32::deserialize(d)?;
+    if !v.is_finite() || v < 0.0 || v > 86_400.0 {
+        return Err(serde::de::Error::custom(format!("invalid saved effect tick_accum {v}")));
+    }
+    Ok(v)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedCodemodObjective {
+    pub obj_id: u32,
+    #[serde(deserialize_with = "de_obj_text")]
+    pub text: String,
+    /// 0 = active, 1 = completed, 2 = failed.
+    #[serde(deserialize_with = "de_obj_state")]
+    pub state: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_opt_nonzero_u32")]
+    pub target_worldspace: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_pos: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_opt_nonzero_u32")]
+    pub target_ref: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedCodemodQuest {
+    #[serde(deserialize_with = "de_mod_id")]
+    pub mod_id: String,
+    #[serde(deserialize_with = "de_key")]
+    pub quest_key: String,
+    pub stage: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_opt_log")]
+    pub log_entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "de_objectives")]
+    pub objectives: Vec<SavedCodemodObjective>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedCodemodMarker {
+    #[serde(deserialize_with = "de_mod_id")]
+    pub mod_id: String,
+    #[serde(deserialize_with = "de_key")]
+    pub marker_key: String,
+    pub discovered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedCodemodEffect {
+    #[serde(deserialize_with = "de_mod_id")]
+    pub mod_id: String,
+    #[serde(deserialize_with = "de_key")]
+    pub effect_key: String,
+    #[serde(deserialize_with = "de_nonzero_u32")]
+    pub actor_ref: u32,
+    #[serde(deserialize_with = "de_magnitude")]
+    pub magnitude: f32,
+    #[serde(deserialize_with = "de_remaining_secs")]
+    pub remaining_secs: f32,
+    #[serde(default, deserialize_with = "de_tick_accum")]
+    pub tick_accum: f32,
+}
+
+/// Versioned `codemod_world_v1` section in `.nvfsave` for Phase 2C.1 quests,
+/// map markers, and active timed status effects. Entries for uninstalled mods
+/// are retained as inert tombstones without affecting gameplay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct CodemodWorldSection {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "de_quests")]
+    pub quests: Vec<SavedCodemodQuest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "de_markers")]
+    pub markers: Vec<SavedCodemodMarker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "de_active_effects")]
+    pub active_effects: Vec<SavedCodemodEffect>,
+}
+
+impl CodemodWorldSection {
+    pub const CURRENT_VERSION: u32 = 1;
+
+    pub fn is_empty(&self) -> bool {
+        self.quests.is_empty() && self.markers.is_empty() && self.active_effects.is_empty()
+    }
+}
+
+fn validate_codemod_world_section(section: &CodemodWorldSection) -> Result<(), String> {
+    if section.version != CodemodWorldSection::CURRENT_VERSION {
+        return Err(format!(
+            "unsupported codemod_world_v1 version {}",
+            section.version
+        ));
+    }
+    for q in &section.quests {
+        for o in &q.objectives {
+            if o.state > 2 {
+                return Err("codemod_world_v1 invalid objective state".into());
+            }
+            if o.target_worldspace == Some(0) || o.target_ref == Some(0) {
+                return Err("codemod_world_v1 zero objective target id".into());
+            }
+            if o.target_pos.is_some_and(|p| !p.iter().all(|v| v.is_finite())) {
+                return Err("codemod_world_v1 non-finite objective pos".into());
+            }
+        }
+    }
+    for e in &section.active_effects {
+        if e.actor_ref == 0
+            || !e.magnitude.is_finite()
+            || !e.remaining_secs.is_finite()
+            || !e.tick_accum.is_finite()
+            || e.remaining_secs < 0.0
+            || e.remaining_secs > MAX_CODEMOD_EFFECT_DURATION_SECS
+            || e.magnitude <= 0.0
+            || e.magnitude > MAX_CODEMOD_EFFECT_MAGNITUDE
+            || e.tick_accum < 0.0
+        {
+            return Err("codemod_world_v1 invalid active effect".into());
+        }
+    }
+    Ok(())
+}
+
+fn deserialize_codemod_world_v1<'de, D>(deserializer: D) -> Result<Option<CodemodWorldSection>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_optional_section(deserializer, "codemod_world_v1", validate_codemod_world_section)
+}
+
+pub const MAX_CODEMOD_SAVED_VEHICLES: usize = 128;
+pub const MAX_CODEMOD_TRUNK_ITEMS: usize = 256;
+
+fn de_saved_vehicles<'de, D>(d: D) -> Result<Vec<SavedCodemodVehicle>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded_vec(d, MAX_CODEMOD_SAVED_VEHICLES, "vehicles")
+}
+
+fn de_trunk_items<'de, D>(d: D) -> Result<Vec<SavedVehicleTrunkItem>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded_vec(d, MAX_CODEMOD_TRUNK_ITEMS, "trunk_items")
+}
+
+fn de_trunk_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v == 0 || v > i32::MAX as u32 {
+        return Err(serde::de::Error::custom(format!(
+            "codemod_vehicles_v1 trunk item count must be in 1..={}, got {v}",
+            i32::MAX
+        )));
+    }
+    Ok(v)
+}
+
+fn de_vehicle_pos<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f32; 3], D::Error> {
+    let p = <[f32; 3]>::deserialize(d)?;
+    if !p.iter().all(|x| x.is_finite()) {
+        return Err(serde::de::Error::custom(
+            "codemod_vehicles_v1 non-finite vehicle position",
+        ));
+    }
+    Ok(p)
+}
+
+fn de_vehicle_rot<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f32; 4], D::Error> {
+    let q = <[f32; 4]>::deserialize(d)?;
+    let len_sq = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if !q.iter().all(|x| x.is_finite()) || !len_sq.is_finite() {
+        return Err(serde::de::Error::custom(
+            "codemod_vehicles_v1 non-finite or overflowing vehicle rotation",
+        ));
+    }
+    Ok(q)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedVehicleTrunkItem {
+    #[serde(deserialize_with = "de_nonzero_u32")]
+    pub item: u32,
+    #[serde(deserialize_with = "de_trunk_count")]
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedCodemodVehicle {
+    #[serde(deserialize_with = "de_mod_id")]
+    pub mod_id: String,
+    #[serde(deserialize_with = "de_key")]
+    pub vehicle_key: String,
+    #[serde(deserialize_with = "de_vehicle_pos")]
+    pub pos: [f32; 3],
+    #[serde(deserialize_with = "de_vehicle_rot")]
+    pub rot: [f32; 4],
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "de_trunk_items")]
+    pub trunk_items: Vec<SavedVehicleTrunkItem>,
+}
+
+/// Versioned `codemod_vehicles_v1` section in `.nvfsave` for Phase 2D vehicle
+/// poses and persistent vehicle trunk contents. Entries for uninstalled mods
+/// remain as inert tombstones without affecting gameplay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct CodemodVehiclesSection {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "de_saved_vehicles")]
+    pub vehicles: Vec<SavedCodemodVehicle>,
+}
+
+impl CodemodVehiclesSection {
+    pub const CURRENT_VERSION: u32 = 1;
+
+    pub fn is_empty(&self) -> bool {
+        self.vehicles.is_empty()
+    }
+}
+
+fn validate_codemod_vehicles_section(section: &CodemodVehiclesSection) -> Result<(), String> {
+    if section.version != CodemodVehiclesSection::CURRENT_VERSION {
+        return Err(format!(
+            "unsupported codemod_vehicles_v1 version {}",
+            section.version
+        ));
+    }
+    for v in &section.vehicles {
+        let rot_len_sq = v.rot[0] * v.rot[0] + v.rot[1] * v.rot[1] + v.rot[2] * v.rot[2] + v.rot[3] * v.rot[3];
+        if !v.pos.iter().all(|x| x.is_finite())
+            || !v.rot.iter().all(|x| x.is_finite())
+            || !rot_len_sq.is_finite()
+        {
+            return Err("codemod_vehicles_v1 non-finite vehicle pose".into());
+        }
+        for item in &v.trunk_items {
+            if item.item == 0 || item.count == 0 || item.count > i32::MAX as u32 {
+                return Err("codemod_vehicles_v1 invalid trunk item or count".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn deserialize_codemod_vehicles_v1<'de, D>(deserializer: D) -> Result<Option<CodemodVehiclesSection>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_optional_section(deserializer, "codemod_vehicles_v1", validate_codemod_vehicles_section)
+}
+
+/// Summary of applying `runtime_forms_v1` bindings and tombstones to a loaded save body.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuntimeFormRestoreReport {
+    pub rebound_ids: usize,
+    pub tombstoned_forms: usize,
+    pub dropped_refs: usize,
+    pub dropped_items: usize,
+}
+
+/// Rebind saved runtime FormIDs to their current live FormIDs and strip references/items
+/// belonging to uninstalled mods (`tombstones`) inside a save JSON value BEFORE
+/// `GameSnapshot` / `World::restore` deserializes it.
+pub fn rebind_runtime_forms_json(
+    v: &mut serde_json::Value,
+    rebind: &BTreeMap<u32, u32>,
+    tombstones: &std::collections::BTreeSet<u32>,
+) -> RuntimeFormRestoreReport {
+    let mut report = RuntimeFormRestoreReport {
+        tombstoned_forms: tombstones.len(),
+        ..Default::default()
+    };
+    if rebind.is_empty() && tombstones.is_empty() {
+        return report;
+    }
+    fn rewrite_id(id: u32, rebind: &BTreeMap<u32, u32>, report: &mut RuntimeFormRestoreReport) -> u32 {
+        if let Some(&new_id) = rebind.get(&id) {
+            if new_id != id {
+                report.rebound_ids += 1;
+            }
+            new_id
+        } else {
+            id
+        }
+    }
+    fn walk(
+        v: &mut serde_json::Value,
+        rebind: &BTreeMap<u32, u32>,
+        tombstones: &std::collections::BTreeSet<u32>,
+        report: &mut RuntimeFormRestoreReport,
+    ) {
+        match v {
+            serde_json::Value::String(s) => {
+                if let Some(id) = form_text(s) {
+                    let next = rewrite_id(id, rebind, report);
+                    if next != id {
+                        *s = format!("0x{next:08X}");
+                    }
+                }
+            }
+            serde_json::Value::Array(arr) => {
+                // Drop inventory / list entries that reference a tombstoned runtime FormID
+                // directly (e.g. `{"item": "0xFE7F8000", ...}` or `["0xFE7F8000", ...]`).
+                let before = arr.len();
+                arr.retain(|elem| {
+                    if let Some(id) = elem.as_str().and_then(form_text) {
+                        return !tombstones.contains(&id);
+                    }
+                    if let Some(obj) = elem.as_object() {
+                        for key in ["item", "base", "form", "weapon", "ammo", "perk", "faction"] {
+                            if let Some(id) = obj.get(key).and_then(|v| v.as_str()).and_then(form_text) {
+                                if tombstones.contains(&id) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                    true
+                });
+                report.dropped_items += before.saturating_sub(arr.len());
+                for elem in arr.iter_mut() {
+                    walk(elem, rebind, tombstones, report);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                // First prune map entries whose key is a tombstoned FormID, or whose value is a
+                // placed/dynamic ref object with a tombstoned `base`.
+                let mut remove_keys = Vec::new();
+                let mut rename_keys = Vec::new();
+                for (k, val) in map.iter() {
+                    if let Some(id) = form_text(k) {
+                        if tombstones.contains(&id) {
+                            remove_keys.push(k.clone());
+                            report.dropped_refs += 1;
+                            continue;
+                        }
+                        if let Some(&new_id) = rebind.get(&id) {
+                            if new_id != id {
+                                rename_keys.push((k.clone(), format!("0x{new_id:08X}")));
+                            }
+                        }
+                    }
+                    if let Some(obj) = val.as_object() {
+                        if let Some(base_id) = obj.get("base").and_then(|b| b.as_str()).and_then(form_text) {
+                            if tombstones.contains(&base_id) {
+                                remove_keys.push(k.clone());
+                                report.dropped_refs += 1;
+                            }
+                        }
+                    }
+                }
+                for k in remove_keys {
+                    map.remove(&k);
+                }
+                // Two-phase extraction prevents parallel swaps (A->B, B->A) or chains (A->B, B->C)
+                // from clobbering each other during map key rebinding.
+                let mut extracted = Vec::with_capacity(rename_keys.len());
+                for (old_k, new_k) in rename_keys {
+                    if let Some(val) = map.remove(&old_k) {
+                        report.rebound_ids += 1;
+                        extracted.push((new_k, val));
+                    }
+                }
+                for (new_k, val) in extracted {
+                    map.insert(new_k, val);
+                }
+                for val in map.values_mut() {
+                    walk(val, rebind, tombstones, report);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(v, rebind, tombstones, &mut report);
+    report
 }
 
 /// Names Windows keeps for devices, whatever extension follows: a file `nul.nvfsave` is
@@ -561,7 +1404,7 @@ impl PluginRemap {
     /// stay; an ID whose index the save's list does not have (one already gone) is gone.
     pub fn form(&self, id: u32) -> Remapped {
         let index = (id >> 24) as u8;
-        if id == 0 || index == DYNAMIC_INDEX {
+        if id == 0 || index == DYNAMIC_INDEX || is_codemod_runtime_form(id) {
             return Remapped::Kept(id);
         }
         match self.map.get(index as usize).copied().flatten() {
@@ -580,8 +1423,10 @@ impl PluginRemap {
 }
 
 /// An ID in the [`GONE_INDEX`] slot: one of a plugin that was not loaded with the save.
+/// Excludes Code Mods 0.2 runtime-defined forms (`0xFE7F_8000..0xFE80_0000`), which are
+/// resolved separately through `runtime_forms_v1`.
 pub fn is_gone(id: u32) -> bool {
-    (id >> 24) as u8 == GONE_INDEX
+    (id >> 24) as u8 == GONE_INDEX && !is_codemod_runtime_form(id)
 }
 
 /// What [`remap_json`] did.
@@ -949,6 +1794,86 @@ mod tests {
         assert_eq!(SaveHeader::new(SaveKind::Manual).nvforever_version, env!("CARGO_PKG_VERSION"));
     }
 
+    /// A nightly's save says which nightly made it; a stable build's header has no `build`
+    /// key at all, so its saves are byte for byte as before (docs/design/nightly-channel.md §3).
+    #[test]
+    fn a_nightly_save_names_its_build_and_a_stable_one_does_not() {
+        let stable = header();
+        if option_env!("NVF_CHANNEL").is_none() {
+            assert_eq!(stable.build, None);
+        }
+        let text = serde_json::to_string(&SaveHeader { build: None, ..stable.clone() }).unwrap();
+        assert!(!text.contains("\"build\""), "{text}");
+        let back: SaveHeader = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.build, None, "a save from before the field reads as stable");
+        let nightly = SaveHeader { build: Some("0.9.2+nightly.20261210.1".into()), ..stable };
+        let d = dir("nightly-build");
+        let p = path_of(&d, "Nightly 1").unwrap();
+        write(&p, &nightly, b"png", b"{}", false).unwrap();
+        assert_eq!(read_header(&p).unwrap().header.build.as_deref(), Some("0.9.2+nightly.20261210.1"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Only a stable build loading a save of a nightly as new as itself or newer is warned
+    /// (docs/design/nightly-channel.md §6).
+    #[test]
+    fn a_stable_build_warns_before_loading_a_newer_nightly_save() {
+        use nvf_build::Build;
+        let stable = |v: &str| Build { version: v.into(), nightly: None };
+        let nightly = |v: &str, id: &str| Build { version: v.into(), nightly: Some(id.into()) };
+        let saved_by = |b: &Build| SaveHeader { nvforever_version: b.version.clone(), build: (b.nightly.is_some()).then(|| b.describe()), ..header() };
+
+        let n = saved_by(&nightly("0.9.2", "20261210.1"));
+        assert_eq!(n.nightly_warning(&stable("0.9.2")).as_deref(), Some("Made by Nightly 10 Dec 2026 (after 0.9.2); it may not load in 0.9.2."));
+        assert!(n.nightly_warning(&stable("0.9.1")).is_some(), "an older stable build");
+        assert_eq!(n.nightly_warning(&stable("0.9.3")), None, "the release after the nightly");
+        assert_eq!(n.nightly_warning(&stable("0.10.0")), None);
+        assert_eq!(n.nightly_warning(&nightly("0.9.2", "20261209.1")), None, "a nightly loads anything");
+        assert_eq!(saved_by(&stable("0.9.2")).nightly_warning(&nightly("0.9.2", "20261210.1")), None);
+        assert_eq!(saved_by(&stable("0.9.3")).nightly_warning(&stable("0.9.2")), None, "a stable save is not a nightly's");
+        assert!(saved_by(&nightly("0.9.2", "")).nightly_warning(&stable("0.9.2")).is_some(), "a nightly without an id");
+
+        // A save from before the field: stable, whatever its version.
+        let mut old = header();
+        old.build = None;
+        old.nvforever_version = "0.5.0".into();
+        assert_eq!(old.made_by(), stable("0.5.0"));
+        assert_eq!(old.nightly_warning(&stable("0.9.2")), None);
+    }
+
+    /// A save a newer build or a newer header format made asks before loading in any
+    /// channel; one of this release or an older one does not (#7912).
+    #[test]
+    fn a_newer_build_or_format_asks_before_loading() {
+        use nvf_build::Build;
+        let stable = |v: &str| Build { version: v.into(), nightly: None };
+        let nightly = |v: &str, id: &str| Build { version: v.into(), nightly: Some(id.into()) };
+        let saved_by = |b: &Build| SaveHeader { nvforever_version: b.version.clone(), build: (b.nightly.is_some()).then(|| b.describe()), ..header() };
+
+        // A newer stable release, in a stable build and in a nightly of an older release.
+        let newer = saved_by(&stable("0.9.3"));
+        assert_eq!(newer.load_warning(&stable("0.9.2")).as_deref(), Some("Made by 0.9.3, newer than 0.9.2; it may not load."));
+        assert!(newer.load_warning(&stable("0.9.10")).is_none(), "0.9.10 is after 0.9.3");
+        assert_eq!(newer.load_warning(&nightly("0.9.2", "20261210.1")).as_deref(), Some("Made by 0.9.3, newer than Nightly 10 Dec 2026 (after 0.9.2); it may not load."));
+        assert!(saved_by(&stable("0.10.0")).load_warning(&stable("0.9.9")).is_some());
+        // Same or older: no question.
+        assert_eq!(saved_by(&stable("0.9.2")).load_warning(&stable("0.9.2")), None);
+        assert_eq!(saved_by(&stable("0.9.1")).load_warning(&stable("0.9.2")), None);
+        assert_eq!(saved_by(&stable("0.9.2")).load_warning(&nightly("0.9.2", "20261210.1")), None);
+        // A nightly's save keeps §6's rule.
+        let n = saved_by(&nightly("0.9.2", "20261210.1"));
+        assert_eq!(n.load_warning(&stable("0.9.2")), n.nightly_warning(&stable("0.9.2")));
+        assert_eq!(n.load_warning(&nightly("0.9.2", "20261209.1")), None, "a nightly loads an older nightly's save");
+        assert!(saved_by(&nightly("0.9.3", "20261220.1")).load_warning(&nightly("0.9.2", "20261210.1")).is_some(), "a nightly of a later release");
+
+        // A newer header format, whatever the version says; ours and an older one load.
+        let later_format = SaveHeader { format: "nvf.save.header/2".into(), ..saved_by(&stable("0.9.2")) };
+        assert_eq!(later_format.load_warning(&stable("0.9.2")).as_deref(), Some("Made with save format 2, newer than 0.9.2 reads; it may not load."));
+        assert_eq!(SaveHeader { format: "nvf.save.header/0".into(), ..saved_by(&stable("0.9.2")) }.load_warning(&stable("0.9.2")), None);
+        assert_eq!(format_number("nvf.engine.state/9", HEADER_FORMAT), None, "another kind of format");
+        assert_eq!(format_number(HEADER_FORMAT, HEADER_FORMAT), Some(1));
+    }
+
     #[test]
     fn device_names_and_slot_names_are_refused() {
         for bad in ["con", "NUL", "Aux", "prn", "com1", "COM9", "lpt1", "LPT9"] {
@@ -1135,15 +2060,502 @@ mod tests {
         let mut engine = EngineSnapshot::new();
         engine.active_quest = Some(0x0010_4C1C);
         engine.extra.insert("sky".into(), serde_json::json!({"weather": "Clear"}));
-        let body = SaveBody::new(serde_json::json!({"format": "fnv.game.state/1"}), engine);
+        let mut header = header();
+        header.player_name = "한글 Player".into();
+        header.location = "황무지".into();
+        let body = SaveBody::new(serde_json::json!({"format": "fnv.game.state/1", "text": "한글 漢字 かな"}), engine);
         let bytes = serde_json::to_vec(&body).unwrap();
-        write(&p, &header(), b"png", &bytes, false).unwrap();
+        write(&p, &header, b"png", &bytes, false).unwrap();
         let (h, shot, back): (SaveHeader, Vec<u8>, SaveBody<serde_json::Value>) = read_body(&p).unwrap();
-        assert_eq!(h, header());
+        assert_eq!(h, header);
         assert_eq!(shot, b"png");
         assert_eq!(back, body);
         assert_eq!(back.format, BODY_FORMAT);
         assert_eq!(back.engine.format, ENGINE_FORMAT);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn rebind_runtime_forms_json_swap_and_chain_no_clobber() {
+        let a = CODEMOD_RUNTIME_FORM_BASE;
+        let b = CODEMOD_RUNTIME_FORM_BASE + 1;
+        let c = CODEMOD_RUNTIME_FORM_BASE + 2;
+        let d = CODEMOD_RUNTIME_FORM_BASE + 3;
+        let mut val = serde_json::json!({
+            "forms": {
+                format!("0x{a:08X}"): { "tag": "from_a" },
+                format!("0x{b:08X}"): { "tag": "from_b" },
+                format!("0x{c:08X}"): { "tag": "from_c" }
+            }
+        });
+        // Swap A<->B and chain C->D (and verify B->A doesn't clobber A->B).
+        let rebind = BTreeMap::from([(a, b), (b, a), (c, d)]);
+        let report = rebind_runtime_forms_json(&mut val, &rebind, &std::collections::BTreeSet::new());
+        assert_eq!(report.rebound_ids, 3);
+        let forms = val["forms"].as_object().unwrap();
+        assert_eq!(forms.len(), 3);
+        assert_eq!(forms[&format!("0x{b:08X}")]["tag"], "from_a");
+        assert_eq!(forms[&format!("0x{a:08X}")]["tag"], "from_b");
+        assert_eq!(forms[&format!("0x{d:08X}")]["tag"], "from_c");
+    }
+
+    #[test]
+    fn runtime_forms_v1_rejects_bad_version_and_oversized_fields() {
+        let bad_ver_sec = serde_json::from_value::<RuntimeFormsSection>(serde_json::json!({
+            "version": 99,
+            "bindings": []
+        }))
+        .unwrap();
+        assert!(validate_runtime_forms_section(&bad_ver_sec).is_err());
+
+        let bad_ver = serde_json::json!({
+            "format": BODY_FORMAT,
+            "game": {},
+            "engine": EngineSnapshot::new(),
+            "runtime_forms_v1": { "version": 99, "bindings": [] }
+        });
+        let (parsed, warnings) = capture_optional_section_warnings(|| {
+            serde_json::from_value::<SaveBody<serde_json::Value>>(bad_ver).unwrap()
+        });
+        assert!(parsed.runtime_forms_v1.is_none());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("runtime_forms_v1") && warnings[0].contains("version 99"));
+
+        let long_mod = "m".repeat(MAX_RUNTIME_MOD_ID_LEN + 1);
+        let bad_mod_sec = serde_json::from_value::<RuntimeFormsSection>(serde_json::json!({
+            "version": 1,
+            "bindings": [{
+                "mod_id": long_mod,
+                "content_key": "k",
+                "kind": "weapon",
+                "form_id": CODEMOD_RUNTIME_FORM_BASE
+            }]
+        }))
+        .unwrap();
+        assert!(validate_runtime_forms_section(&bad_mod_sec).is_err());
+
+        let bad_mod = serde_json::json!({
+            "format": BODY_FORMAT,
+            "game": {},
+            "engine": EngineSnapshot::new(),
+            "runtime_forms_v1": {
+                "version": 1,
+                "bindings": [{
+                    "mod_id": long_mod,
+                    "content_key": "k",
+                    "kind": "weapon",
+                    "form_id": CODEMOD_RUNTIME_FORM_BASE
+                }]
+            }
+        });
+        let (parsed_mod, warnings_mod) = capture_optional_section_warnings(|| {
+            serde_json::from_value::<SaveBody<serde_json::Value>>(bad_mod).unwrap()
+        });
+        assert!(parsed_mod.runtime_forms_v1.is_none());
+        assert_eq!(warnings_mod.len(), 1);
+        assert!(warnings_mod[0].contains("runtime_forms_v1") && warnings_mod[0].contains("mod_id"));
+
+        for bad_id in [0x0000_0014u32, 0x0000_000Fu32, CODEMOD_RUNTIME_FORM_BASE - 1, CODEMOD_RUNTIME_FORM_END] {
+            let crafted = serde_json::json!({
+                "format": BODY_FORMAT,
+                "game": {},
+                "engine": EngineSnapshot::new(),
+                "runtime_forms_v1": {
+                    "version": 1,
+                    "bindings": [{
+                        "mod_id": "crafted-mod",
+                        "content_key": "player",
+                        "kind": "npc",
+                        "form_id": bad_id
+                    }]
+                }
+            });
+            let (parsed_id, warnings_id) = capture_optional_section_warnings(|| {
+                serde_json::from_value::<SaveBody<serde_json::Value>>(crafted).unwrap()
+            });
+            assert!(
+                parsed_id.runtime_forms_v1.is_none(),
+                "runtime_forms_v1 must drop non-codemod FormID {bad_id:#010X}"
+            );
+            assert_eq!(warnings_id.len(), 1);
+            assert!(warnings_id[0].contains("runtime_forms_v1"));
+        }
+    }
+
+    #[test]
+    fn codemod_world_v1_streaming_deserializer_enforces_all_bounds() {
+        // Oversized quest list (> MAX_CODEMOD_WORLD_QUESTS) rejected during deserialization.
+        let mut quests = Vec::new();
+        for i in 0..=MAX_CODEMOD_WORLD_QUESTS {
+            quests.push(serde_json::json!({
+                "mod_id": "m",
+                "quest_key": format!("q{i}"),
+                "stage": 1
+            }));
+        }
+        let too_many_quests = serde_json::json!({
+            "version": 1,
+            "quests": quests
+        });
+        assert!(serde_json::from_value::<CodemodWorldSection>(too_many_quests).is_err());
+
+        // Negative tick_accum, excessive magnitude, excessive remaining_secs, and zero target_ref rejected.
+        let bad_tick = serde_json::json!({
+            "version": 1,
+            "active_effects": [{
+                "mod_id": "m",
+                "effect_key": "e",
+                "actor_ref": 20,
+                "magnitude": 1.0,
+                "remaining_secs": 10.0,
+                "tick_accum": -0.5
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodWorldSection>(bad_tick).is_err());
+
+        let bad_mag = serde_json::json!({
+            "version": 1,
+            "active_effects": [{
+                "mod_id": "m",
+                "effect_key": "e",
+                "actor_ref": 20,
+                "magnitude": 1001.0,
+                "remaining_secs": 10.0
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodWorldSection>(bad_mag).is_err());
+
+        let bad_rem = serde_json::json!({
+            "version": 1,
+            "active_effects": [{
+                "mod_id": "m",
+                "effect_key": "e",
+                "actor_ref": 20,
+                "magnitude": 1.0,
+                "remaining_secs": 86_400.0 * 8.0
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodWorldSection>(bad_rem).is_err());
+
+        let bad_target_ref = serde_json::json!({
+            "version": 1,
+            "quests": [{
+                "mod_id": "m",
+                "quest_key": "q",
+                "stage": 10,
+                "objectives": [{
+                    "obj_id": 1,
+                    "text": "Go",
+                    "state": 0,
+                    "target_ref": 0
+                }]
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodWorldSection>(bad_target_ref).is_err());
+
+        let bad_ctrl = serde_json::json!({
+            "version": 1,
+            "markers": [{
+                "mod_id": "m\u{0001}",
+                "marker_key": "k",
+                "discovered": true
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodWorldSection>(bad_ctrl).is_err());
+    }
+
+    #[test]
+    fn codemod_vehicles_v1_streaming_deserializer_enforces_all_bounds() {
+        let mut too_many = Vec::new();
+        for i in 0..=MAX_CODEMOD_SAVED_VEHICLES {
+            too_many.push(serde_json::json!({
+                "mod_id": "m",
+                "vehicle_key": format!("v{i}"),
+                "pos": [0.0, 0.0, 0.0],
+                "rot": [0.0, 0.0, 0.0, 1.0],
+            }));
+        }
+        let over_cap = serde_json::json!({ "version": 1, "vehicles": too_many });
+        assert!(serde_json::from_value::<CodemodVehiclesSection>(over_cap).is_err());
+
+        let ok = serde_json::json!({
+            "version": 1,
+            "vehicles": [{
+                "mod_id": "wasteland-buggy",
+                "vehicle_key": "buggy",
+                "pos": [1.0, 2.0, 3.0],
+                "rot": [0.0, 0.0, 0.0, 1.0],
+                "trunk_items": [{ "item": 15, "count": 42 }]
+            }]
+        });
+        let parsed: CodemodVehiclesSection = serde_json::from_value(ok).expect("valid vehicles section");
+        assert_eq!(parsed.vehicles.len(), 1);
+        assert_eq!(parsed.vehicles[0].trunk_items[0].count, 42);
+
+        let zero_item = serde_json::json!({
+            "version": 1,
+            "vehicles": [{
+                "mod_id": "wasteland-buggy",
+                "vehicle_key": "buggy",
+                "pos": [0.0, 0.0, 0.0],
+                "rot": [0.0, 0.0, 0.0, 1.0],
+                "trunk_items": [{ "item": 0, "count": 1 }]
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodVehiclesSection>(zero_item).is_err());
+
+        let zero_count = serde_json::json!({
+            "version": 1,
+            "vehicles": [{
+                "mod_id": "wasteland-buggy",
+                "vehicle_key": "buggy",
+                "pos": [0.0, 0.0, 0.0],
+                "rot": [0.0, 0.0, 0.0, 1.0],
+                "trunk_items": [{ "item": 15, "count": 0 }]
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodVehiclesSection>(zero_count).is_err());
+
+        let huge_count = serde_json::json!({
+            "version": 1,
+            "vehicles": [{
+                "mod_id": "wasteland-buggy",
+                "vehicle_key": "buggy",
+                "pos": [0.0, 0.0, 0.0],
+                "rot": [0.0, 0.0, 0.0, 1.0],
+                "trunk_items": [{ "item": 15, "count": (i32::MAX as u32) + 1 }]
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodVehiclesSection>(huge_count.clone()).is_err());
+
+        let huge_rot = serde_json::json!({
+            "version": 1,
+            "vehicles": [{
+                "mod_id": "wasteland-buggy",
+                "vehicle_key": "buggy",
+                "pos": [0.0, 0.0, 0.0],
+                "rot": [1e20_f32, 0.0, 0.0, 0.0]
+            }]
+        });
+        assert!(serde_json::from_value::<CodemodVehiclesSection>(huge_rot.clone()).is_err());
+
+        // SaveBody drops malformed/bad-version codemod_vehicles_v1 with a warning while loading the base save.
+        for bad_section in [huge_count, huge_rot] {
+            let body_json = serde_json::json!({
+                "format": BODY_FORMAT,
+                "game": null,
+                "engine": EngineSnapshot::default(),
+                "codemod_vehicles_v1": bad_section
+            });
+            let (parsed, warnings) = capture_optional_section_warnings(|| {
+                serde_json::from_value::<SaveBody<()>>(body_json).unwrap()
+            });
+            assert!(parsed.codemod_vehicles_v1.is_none());
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0].contains("codemod_vehicles_v1"));
+        }
+    }
+
+    #[test]
+    fn optional_sections_recover_with_warning_while_preserving_base_siblings_and_mandatory_errors() {
+        let d = dir("optional-recovery");
+        let valid_rf = RuntimeFormsSection::new(vec![RuntimeFormBinding {
+            mod_id: "good-mod".into(),
+            content_key: "rifle".into(),
+            kind: "weapon".into(),
+            form_id: CODEMOD_RUNTIME_FORM_BASE,
+            fallback_name: Some("Rifle".into()),
+            fallback_base: Some(0x0000_4344),
+        }]);
+        let valid_cw = CodemodWorldSection {
+            version: CodemodWorldSection::CURRENT_VERSION,
+            quests: vec![],
+            markers: vec![SavedCodemodMarker {
+                mod_id: "good-mod".into(),
+                marker_key: "outpost".into(),
+                discovered: true,
+            }],
+            active_effects: vec![],
+        };
+        let valid_cv = CodemodVehiclesSection {
+            version: CodemodVehiclesSection::CURRENT_VERSION,
+            vehicles: vec![SavedCodemodVehicle {
+                mod_id: "good-mod".into(),
+                vehicle_key: "buggy".into(),
+                pos: [1.0, 2.0, 3.0],
+                rot: [0.0, 0.0, 0.0, 1.0],
+                trunk_items: vec![SavedVehicleTrunkItem { item: 15, count: 3 }],
+            }],
+        };
+        let mut valid_codemods = BTreeMap::new();
+        valid_codemods.insert(
+            "good-mod".to_string(),
+            CodeModSaveState {
+                version: "1.0.0".into(),
+                storage: BTreeMap::from([("k".into(), vec![1, 2, 3])]),
+                rng: CodeModRngState {
+                    seed: [9; 32],
+                    stream: 1,
+                    word_pos: 7,
+                },
+            },
+        );
+        let mut engine = EngineSnapshot::new();
+        engine.active_quest = Some(0x0010_4C1C);
+
+        // 1. Valid round-trip through actual save writer + read_body.
+        let p_valid = path_of(&d, "valid-roundtrip").unwrap();
+        let mut full_body = SaveBody::new(serde_json::json!({"format": "fnv.game.state/1", "marker": 42}), engine.clone());
+        full_body.codemods = valid_codemods.clone();
+        full_body.runtime_forms_v1 = Some(valid_rf.clone());
+        full_body.codemod_world_v1 = Some(valid_cw.clone());
+        full_body.codemod_vehicles_v1 = Some(valid_cv.clone());
+        write(&p_valid, &header(), &[], &serde_json::to_vec(&full_body).unwrap(), false).unwrap();
+        let ((_, _, rt), rt_warnings) = capture_optional_section_warnings(|| {
+            read_body::<SaveBody<serde_json::Value>>(&p_valid).unwrap()
+        });
+        assert!(rt_warnings.is_empty());
+        assert_eq!(rt, full_body);
+
+        // 2. Bad codemod_vehicles_v1 (null pose element from NaN serialization) placed BEFORE base/siblings.
+        let p_bad_veh = path_of(&d, "bad-veh-null-pose").unwrap();
+        let bad_veh_json = serde_json::json!({
+            "codemod_vehicles_v1": {
+                "version": 1,
+                "vehicles": [{
+                    "mod_id": "good-mod",
+                    "vehicle_key": "buggy",
+                    "pos": [null, 2.0, 3.0],
+                    "rot": [0.0, 0.0, 0.0, 1.0]
+                }]
+            },
+            "runtime_forms_v1": valid_rf,
+            "codemod_world_v1": valid_cw,
+            "codemods": valid_codemods,
+            "format": BODY_FORMAT,
+            "game": {"format": "fnv.game.state/1", "marker": 42},
+            "engine": engine
+        });
+        write(&p_bad_veh, &header(), &[], &serde_json::to_vec(&bad_veh_json).unwrap(), false).unwrap();
+        let ((_, _, loaded_veh), veh_warnings) = capture_optional_section_warnings(|| {
+            read_body::<SaveBody<serde_json::Value>>(&p_bad_veh).unwrap()
+        });
+        assert!(loaded_veh.codemod_vehicles_v1.is_none());
+        assert_eq!(loaded_veh.runtime_forms_v1, Some(valid_rf.clone()));
+        assert_eq!(loaded_veh.codemod_world_v1, Some(valid_cw.clone()));
+        assert_eq!(loaded_veh.codemods, valid_codemods);
+        assert_eq!(loaded_veh.game["marker"], 42);
+        assert_eq!(loaded_veh.engine, engine);
+        assert_eq!(veh_warnings.len(), 1);
+        assert!(veh_warnings[0].contains("codemod_vehicles_v1"));
+
+        // 3. Unknown-version codemod_world_v1 and malformed runtime_forms_v1 placed before valid vehicles/base.
+        let p_bad_rf_cw = path_of(&d, "bad-rf-cw").unwrap();
+        let bad_rf_cw_json = serde_json::json!({
+            "runtime_forms_v1": "not-an-object",
+            "codemod_world_v1": { "version": 77, "markers": [] },
+            "codemod_vehicles_v1": valid_cv,
+            "codemods": valid_codemods,
+            "format": BODY_FORMAT,
+            "game": {"format": "fnv.game.state/1", "marker": 99},
+            "engine": engine
+        });
+        write(&p_bad_rf_cw, &header(), &[], &serde_json::to_vec(&bad_rf_cw_json).unwrap(), false).unwrap();
+        let ((_, _, loaded_rf_cw), rf_cw_warnings) = capture_optional_section_warnings(|| {
+            read_body::<SaveBody<serde_json::Value>>(&p_bad_rf_cw).unwrap()
+        });
+        assert!(loaded_rf_cw.runtime_forms_v1.is_none());
+        assert!(loaded_rf_cw.codemod_world_v1.is_none());
+        assert_eq!(loaded_rf_cw.codemod_vehicles_v1, Some(valid_cv.clone()));
+        assert_eq!(loaded_rf_cw.game["marker"], 99);
+        assert_eq!(rf_cw_warnings.len(), 2);
+        assert!(rf_cw_warnings.iter().any(|w| w.contains("runtime_forms_v1")));
+        assert!(rf_cw_warnings.iter().any(|w| w.contains("codemod_world_v1") && w.contains("version 77")));
+
+        // 4. Explicit JSON null stays silent (no warning) and loads as None.
+        let null_json = serde_json::json!({
+            "format": BODY_FORMAT,
+            "game": {"format": "fnv.game.state/1"},
+            "engine": engine,
+            "runtime_forms_v1": null,
+            "codemod_world_v1": null,
+            "codemod_vehicles_v1": null
+        });
+        let (loaded_null, null_warnings) = capture_optional_section_warnings(|| {
+            serde_json::from_value::<SaveBody<serde_json::Value>>(null_json).unwrap()
+        });
+        assert!(loaded_null.runtime_forms_v1.is_none());
+        assert!(loaded_null.codemod_world_v1.is_none());
+        assert!(loaded_null.codemod_vehicles_v1.is_none());
+        assert!(null_warnings.is_empty());
+
+        // 4b. Raw optional JSON preservation: a syntactically valid number outside
+        // f64 range (`1e400`) in a vehicle pose drops only that section on both the
+        // ordinary `SaveBody` path and the reordered `RemappableSaveBody` path,
+        // while base/sibling data and the Code Mods `u128` RNG word position
+        // survive; an unknown extension member still loads.
+        let big_word_pos: u128 = (1u128 << 67) + 907;
+        let mut big_codemods = valid_codemods.clone();
+        big_codemods.get_mut("good-mod").unwrap().rng.word_pos = big_word_pos;
+        let cm_raw = serde_json::to_string(&big_codemods).unwrap();
+        let rf_raw = serde_json::to_string(&valid_rf).unwrap();
+        let eng_raw = serde_json::to_string(&engine).unwrap();
+        let game_raw = r#"{"format":"fnv.game.state/1","marker":42}"#;
+        let bad_veh_raw = r#"{"version":1,"vehicles":[{"mod_id":"good-mod","vehicle_key":"buggy","pos":[1e400,0.0,0.0],"rot":[0.0,0.0,0.0,1.0]}]}"#;
+        for raw in [
+            format!(
+                r#"{{"codemod_vehicles_v1":{bad_veh_raw},"format":"{BODY_FORMAT}","game":{game_raw},"engine":{eng_raw},"codemods":{cm_raw},"runtime_forms_v1":{rf_raw}}}"#
+            ),
+            format!(
+                r#"{{"format":"{BODY_FORMAT}","game":{game_raw},"engine":{eng_raw},"codemods":{cm_raw},"runtime_forms_v1":{rf_raw},"codemod_vehicles_v1":{bad_veh_raw}}}"#
+            ),
+        ] {
+            let (loaded_raw, raw_warnings) = capture_optional_section_warnings(|| {
+                serde_json::from_slice::<SaveBody<serde_json::Value>>(raw.as_bytes()).unwrap()
+            });
+            assert!(loaded_raw.codemod_vehicles_v1.is_none(), "1e400 pose must drop only the vehicle section");
+            assert_eq!(loaded_raw.runtime_forms_v1, Some(valid_rf.clone()));
+            assert_eq!(loaded_raw.codemods, big_codemods);
+            assert_eq!(loaded_raw.game["marker"], 42);
+            assert_eq!(raw_warnings.len(), 1);
+            assert!(raw_warnings[0].contains("codemod_vehicles_v1"), "{raw_warnings:?}");
+
+            let ((split_raw, (rf_split, _, cv_split)), split_warnings) =
+                capture_optional_section_warnings(|| {
+                    let mut s: RemappableSaveBody = serde_json::from_slice(raw.as_bytes()).unwrap();
+                    let opts = s.decode_optional_sections();
+                    (s, opts)
+                });
+            assert!(cv_split.is_none(), "reordered path must also drop the 1e400 vehicle section");
+            assert_eq!(rf_split, Some(valid_rf.clone()));
+            assert_eq!(split_raw.codemods, big_codemods);
+            assert_eq!(split_warnings.len(), 1);
+            assert!(split_warnings[0].contains("codemod_vehicles_v1"), "{split_warnings:?}");
+        }
+        let ext_veh_raw = r#"{"version":1,"future_extension":{"x":[1,2]},"vehicles":[{"mod_id":"good-mod","vehicle_key":"buggy","pos":[1.0,2.0,3.0],"rot":[0.0,0.0,0.0,1.0],"trunk_items":[{"item":15,"count":3}]}]}"#;
+        let ext_raw = format!(
+            r#"{{"format":"{BODY_FORMAT}","game":{game_raw},"engine":{eng_raw},"codemod_vehicles_v1":{ext_veh_raw}}}"#
+        );
+        let (loaded_ext, ext_warnings) = capture_optional_section_warnings(|| {
+            serde_json::from_slice::<SaveBody<serde_json::Value>>(ext_raw.as_bytes()).unwrap()
+        });
+        assert_eq!(loaded_ext.codemod_vehicles_v1, Some(valid_cv.clone()));
+        assert!(ext_warnings.is_empty(), "{ext_warnings:?}");
+
+        // 5. Existing mandatory/base corruption remains an error.
+        let p_bad_engine = path_of(&d, "bad-engine").unwrap();
+        let bad_engine_json = serde_json::json!({
+            "format": BODY_FORMAT,
+            "game": {"format": "fnv.game.state/1"},
+            "engine": "corrupt",
+            "codemod_vehicles_v1": valid_cv
+        });
+        write(&p_bad_engine, &header(), &[], &serde_json::to_vec(&bad_engine_json).unwrap(), false).unwrap();
+        assert!(read_body::<SaveBody<serde_json::Value>>(&p_bad_engine).is_err());
+
+        let bad_syntax = br#"{"format":"nvf.save.body/1","game":{},"engine":{"format":"nvf.engine.state/1"},"codemod_world_v1":{"version":1"#;
+        assert!(serde_json::from_slice::<SaveBody<serde_json::Value>>(bad_syntax).is_err());
+
         let _ = fs::remove_dir_all(&d);
     }
 }

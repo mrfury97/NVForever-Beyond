@@ -1,8 +1,9 @@
 //! Tangents for normal maps read from the model files instead of generated
-//! (`Mesh::generate_tangents`, mikktspace), for the static models (`crate::model`): the
-//! generator was about 80 % of their preparation [observed: `NVF_LOADING_PROBE`, Novac
-//! start, 2.6-3.8 s of the read pool's time and 0.33-0.46 s on the main thread under the
-//! loading screen]. docs/spec-notes/nif.md §6 "Stored tangents".
+//! (`Mesh::generate_tangents`, mikktspace), for the static models (`crate::model`) and the
+//! actor parts (`crate::actor`): the generator was about 80 % of the static models'
+//! preparation [observed: `NVF_LOADING_PROBE`, Novac start, 2.6-3.8 s of the read pool's
+//! time and 0.33-0.46 s on the main thread under the loading screen]. docs/spec-notes/nif.md
+//! §6 "Stored tangents".
 //!
 //! - A shape-data block whose flags have bit 12 set stores, after its normals, an array of
 //!   "Tangents" and one of "Bitangents", a vector per vertex each [documented: nif.xml
@@ -25,11 +26,21 @@
 //!   degenerate (a zero vector, a bitangent along the normal) at a vertex a triangle uses
 //!   gets generated tangents, as before [design]. Vertices no triangle uses are not drawn,
 //!   so they take any unit tangent.
-//! - Actor parts (`crate::actor`) keep generating theirs; only `crate::model` asks for
-//!   [`Tangents::Stored`].
+//! - Actor parts (`crate::actor::prepare_part_into`) ask for them too ([`Shapes::ActorParts`]).
+//!   Their mesh is the one the static models make (`nif_spawn::NumericRejections::admit`,
+//!   `build_mesh`), one vertex per vertex of the shape-data block, and its tangents are
+//!   added before anything else touches it: the skin only adds joint attributes
+//!   (`nif_spawn::Skin::insert_into`), the partitions only pick triangles of the same
+//!   vertices (`actor::shape_partitions`, `dismember_mesh`), and a cut body copies every
+//!   attribute of a vertex with it (`actor::sever_mesh`, `Mesh::duplicate_vertices`); FaceGen
+//!   moves a head's positions only and keeps its normals and tangents (`nvforever`
+//!   `facegen::FaceGenCache::morph`) [design]. That the files of characters, armour and
+//!   creatures store their arrays in the frame nif.md §6 observed on static models is a
+//!   [hypothesis]: the same block and flag, not part of that sample.
 //!
-//! Test aid `NVF_STORED_TANGENTS=0`: every shape's tangents are generated, as before.
-//! `summary` gives the run's counts (`nvforever` logs it at exit).
+//! Test aid `NVF_STORED_TANGENTS=0`: every shape's tangents are generated, as before, the
+//! actor parts' too. [`summary`] (static models) and [`actor_summary`] give the run's
+//! counts (`nvforever` logs them at exit).
 
 use bevy::mesh::{Mesh, VertexAttributeValues};
 use bevy::prelude::*;
@@ -45,8 +56,27 @@ pub enum Tangents<'a> {
     /// generated otherwise.
     Keep,
     /// Those stored in the shape-data block (module notes) when usable and the test aid
-    /// allows them, generated otherwise.
-    Stored(&'a StoredArrays),
+    /// allows them, generated otherwise; counted with `Shapes`' kind.
+    Stored(&'a StoredArrays, Shapes),
+}
+
+/// Whose shape asks for its stored tangents: the run's counts are kept apart
+/// ([`summary`], [`actor_summary`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shapes {
+    /// The static models' (`crate::model`).
+    Models,
+    /// The actor parts' (`crate::actor`).
+    ActorParts,
+}
+
+impl Shapes {
+    fn counters(self) -> &'static Counters {
+        match self {
+            Shapes::Models => &MODELS,
+            Shapes::ActorParts => &ACTOR_PARTS,
+        }
+    }
 }
 
 /// The tangent arrays a shape-data block stores, one vector per vertex each, as
@@ -63,28 +93,33 @@ pub struct StoredArrays {
 impl Tangents<'_> {
     /// Give `mesh` its tangents; whether it has them.
     pub(crate) fn add_to(self, mesh: &mut Mesh) -> bool {
-        self.add(mesh, enabled())
+        let counts = match self {
+            Tangents::Stored(_, shapes) => shapes.counters(),
+            _ => &MODELS,
+        };
+        self.add(mesh, enabled(), counts)
     }
 
-    /// [`Self::add_to`], stored tangents allowed or not (the test aid, [`enabled`]).
-    fn add(self, mesh: &mut Mesh, stored_allowed: bool) -> bool {
+    /// [`Self::add_to`], stored tangents allowed or not (the test aid, [`enabled`]), the
+    /// stored ones' outcome counted in `counts`.
+    fn add(self, mesh: &mut Mesh, stored_allowed: bool, counts: &Counters) -> bool {
         match self {
             Tangents::Keep if mesh.attribute(Mesh::ATTRIBUTE_TANGENT).is_some() => true,
-            Tangents::Stored(data) if stored_allowed => match for_mesh(data, mesh) {
+            Tangents::Stored(data, _) if stored_allowed => match for_mesh(data, mesh) {
                 Ok(s) => {
-                    count(&STORED, 1);
-                    count(&STORED_VERTICES, s.tangents.len() as u64);
-                    count(&OPEN_SIGNS, s.open_signs as u64);
+                    count(&counts.stored, 1);
+                    count(&counts.stored_vertices, s.tangents.len() as u64);
+                    count(&counts.open_signs, s.open_signs as u64);
                     mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, s.tangents);
                     true
                 }
                 Err(why) => {
-                    count(why.counter(), 1);
+                    count(counts.unusable(why), 1);
                     mesh.generate_tangents().is_ok()
                 }
             },
-            Tangents::Stored(_) => {
-                count(&GENERATED_AID, 1);
+            Tangents::Stored(..) => {
+                count(&counts.generated_aid, 1);
                 mesh.generate_tangents().is_ok()
             }
             _ => mesh.generate_tangents().is_ok(),
@@ -105,26 +140,15 @@ pub enum Unusable {
     Degenerate,
 }
 
-impl Unusable {
-    fn counter(self) -> &'static AtomicU64 {
-        match self {
-            Unusable::Absent => &ABSENT,
-            Unusable::Count => &COUNT,
-            Unusable::NotFinite => &NOT_FINITE,
-            Unusable::Degenerate => &DEGENERATE,
-        }
-    }
-}
-
 /// Whether stored tangents are used: unless the test aid `NVF_STORED_TANGENTS=0`.
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = aid_allows(std::env::var("NVF_STORED_TANGENTS").ok().as_deref());
         if on {
-            info!("models: normal-map tangents of static models read from their files where stored and usable (NVF_STORED_TANGENTS=0 generates them all)");
+            info!("models: normal-map tangents of static models and actor parts read from their files where stored and usable (NVF_STORED_TANGENTS=0 generates them all)");
         } else {
-            info!("test aid NVF_STORED_TANGENTS=0: every model's normal-map tangents generated (mikktspace), none read from the files");
+            info!("test aid NVF_STORED_TANGENTS=0: every model's and actor part's normal-map tangents generated (mikktspace), none read from the files");
         }
         on
     })
@@ -209,14 +233,62 @@ fn vertex(normal: Vec3, tangent: Vec3, bitangent: Vec3) -> Result<([f32; 4], boo
     Ok(([x.x, x.y, x.z, if side < 0.0 { -1.0 } else { 1.0 }], side.abs() < MIN_PART))
 }
 
-static STORED: AtomicU64 = AtomicU64::new(0);
-static STORED_VERTICES: AtomicU64 = AtomicU64::new(0);
-static OPEN_SIGNS: AtomicU64 = AtomicU64::new(0);
-static ABSENT: AtomicU64 = AtomicU64::new(0);
-static COUNT: AtomicU64 = AtomicU64::new(0);
-static NOT_FINITE: AtomicU64 = AtomicU64::new(0);
-static DEGENERATE: AtomicU64 = AtomicU64::new(0);
-static GENERATED_AID: AtomicU64 = AtomicU64::new(0);
+/// The run's counts of one kind of shape ([`Shapes`]) whose normal map asked for stored
+/// tangents, by where they came from.
+struct Counters {
+    stored: AtomicU64,
+    stored_vertices: AtomicU64,
+    open_signs: AtomicU64,
+    absent: AtomicU64,
+    count: AtomicU64,
+    not_finite: AtomicU64,
+    degenerate: AtomicU64,
+    generated_aid: AtomicU64,
+}
+
+impl Counters {
+    const fn new() -> Self {
+        Self {
+            stored: AtomicU64::new(0),
+            stored_vertices: AtomicU64::new(0),
+            open_signs: AtomicU64::new(0),
+            absent: AtomicU64::new(0),
+            count: AtomicU64::new(0),
+            not_finite: AtomicU64::new(0),
+            degenerate: AtomicU64::new(0),
+            generated_aid: AtomicU64::new(0),
+        }
+    }
+
+    fn unusable(&self, why: Unusable) -> &AtomicU64 {
+        match why {
+            Unusable::Absent => &self.absent,
+            Unusable::Count => &self.count,
+            Unusable::NotFinite => &self.not_finite,
+            Unusable::Degenerate => &self.degenerate,
+        }
+    }
+
+    /// The counts as a line headed `what` ([`summary`]).
+    fn line(&self, what: &str) -> String {
+        let g = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        let generated = g(&self.absent) + g(&self.count) + g(&self.not_finite) + g(&self.degenerate) + g(&self.generated_aid);
+        format!(
+            "{what}: normal-map tangents of {} shapes read from their files ({} vertices, {} signs left open), {generated} generated (none stored {}, wrong length {}, not finite {}, degenerate {}, test aid {})",
+            g(&self.stored),
+            g(&self.stored_vertices),
+            g(&self.open_signs),
+            g(&self.absent),
+            g(&self.count),
+            g(&self.not_finite),
+            g(&self.degenerate),
+            g(&self.generated_aid)
+        )
+    }
+}
+
+static MODELS: Counters = Counters::new();
+static ACTOR_PARTS: Counters = Counters::new();
 
 fn count(c: &AtomicU64, n: u64) {
     c.fetch_add(n, Ordering::Relaxed);
@@ -225,21 +297,17 @@ fn count(c: &AtomicU64, n: u64) {
 /// The run's static-model shapes whose normal map needed tangents, by where they came
 /// from: `models: normal-map tangents of 812 shapes read from their files (95310
 /// vertices, 41 signs left open), 3 generated (none stored 1, wrong length 0, not finite 0,
-/// degenerate 2, test aid 0)`.
+/// degenerate 2, test aid 0)`. The actor parts' are [`actor_summary`].
 pub fn summary() -> String {
-    let g = |c: &AtomicU64| c.load(Ordering::Relaxed);
-    let generated = g(&ABSENT) + g(&COUNT) + g(&NOT_FINITE) + g(&DEGENERATE) + g(&GENERATED_AID);
-    format!(
-        "models: normal-map tangents of {} shapes read from their files ({} vertices, {} signs left open), {generated} generated (none stored {}, wrong length {}, not finite {}, degenerate {}, test aid {})",
-        g(&STORED),
-        g(&STORED_VERTICES),
-        g(&OPEN_SIGNS),
-        g(&ABSENT),
-        g(&COUNT),
-        g(&NOT_FINITE),
-        g(&DEGENERATE),
-        g(&GENERATED_AID)
-    )
+    MODELS.line("models")
+}
+
+/// [`summary`] for the actor parts' shapes (`crate::actor`), counted apart: `actor parts:
+/// normal-map tangents of 140 shapes read from their files (…), 2 generated (…)`. A shape
+/// is counted each time its part is prepared (`actor::prepare_part_into`; prepared parts
+/// are kept in `actor::ActorParts`), not per actor that wears it.
+pub fn actor_summary() -> String {
+    ACTOR_PARTS.line("actor parts")
 }
 
 #[cfg(test)]
@@ -373,7 +441,7 @@ mod tests {
         let mesh = quad(false);
         let want = generated(mesh.clone());
         let mut none = mesh.clone();
-        assert!(Tangents::Stored(&StoredArrays::default()).add(&mut none, true));
+        assert!(Tangents::Stored(&StoredArrays::default(), Shapes::Models).add(&mut none, true, &Counters::new()));
         let Some(VertexAttributeValues::Float32x4(got)) = none.attribute(Mesh::ATTRIBUTE_TANGENT) else { panic!() };
         assert_close(got, &want);
         assert_eq!(for_mesh(&StoredArrays::default(), &mesh), Err(Unusable::Absent));
@@ -382,7 +450,7 @@ mod tests {
         let mut broken = mesh.clone();
         let mut nan = t.clone();
         nan[0] = f32::NAN;
-        assert!(Tangents::Stored(&data(nan, b.clone())).add(&mut broken, true));
+        assert!(Tangents::Stored(&data(nan, b.clone()), Shapes::Models).add(&mut broken, true, &Counters::new()));
         let Some(VertexAttributeValues::Float32x4(got)) = broken.attribute(Mesh::ATTRIBUTE_TANGENT) else { panic!() };
         assert_close(got, &want);
         let mut no_normals = mesh.clone();
@@ -398,14 +466,14 @@ mod tests {
         b[1] = 0.2;
         t[0] = 0.1;
         let mut ours = mesh.clone();
-        assert!(Tangents::Stored(&data(t.clone(), b.clone())).add(&mut ours, true));
+        assert!(Tangents::Stored(&data(t.clone(), b.clone()), Shapes::Models).add(&mut ours, true, &Counters::new()));
         let Some(VertexAttributeValues::Float32x4(got)) = ours.attribute(Mesh::ATTRIBUTE_TANGENT) else { panic!() };
         let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!() };
         assert_eq!(got, &from_stored(normals, &t, &b, &[true; 4]).unwrap().tangents);
         assert!(Vec3::from_slice(&got[0]).dot(Vec3::from_slice(&b[..3]).normalize()) > 0.9999);
         // The test aid (`NVF_STORED_TANGENTS=0`): the same arrays, generated tangents.
         let mut aid = mesh.clone();
-        assert!(Tangents::Stored(&data(t, b)).add(&mut aid, false));
+        assert!(Tangents::Stored(&data(t, b), Shapes::Models).add(&mut aid, false, &Counters::new()));
         let Some(VertexAttributeValues::Float32x4(got)) = aid.attribute(Mesh::ATTRIBUTE_TANGENT) else { panic!() };
         assert_close(got, &generated(mesh));
     }
@@ -441,13 +509,44 @@ mod tests {
         let mesh = quad(false);
         let mut kept = mesh.clone();
         kept.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[0.0, 1.0, 0.0, 1.0]; 4]);
-        assert!(Tangents::Keep.add(&mut kept, true));
+        assert!(Tangents::Keep.add(&mut kept, true, &Counters::new()));
         let Some(VertexAttributeValues::Float32x4(k)) = kept.attribute(Mesh::ATTRIBUTE_TANGENT) else { panic!() };
         assert_eq!(k[0], [0.0, 1.0, 0.0, 1.0]);
         let mut fresh = mesh.clone();
-        assert!(Tangents::Generate.add(&mut fresh, true));
+        assert!(Tangents::Generate.add(&mut fresh, true, &Counters::new()));
         let Some(VertexAttributeValues::Float32x4(g)) = fresh.attribute(Mesh::ATTRIBUTE_TANGENT) else { panic!() };
         assert_close(g, &generated(mesh));
+    }
+
+    /// An actor part's shape (`actor::prepare_part_into`) asks with its skin weights
+    /// already read: they change nothing of the tangents, and the outcome is counted with
+    /// the actor parts, apart from the static models.
+    #[test]
+    fn a_skinned_part_takes_them_and_is_counted_apart() {
+        assert!(std::ptr::eq(Shapes::Models.counters(), &MODELS));
+        assert!(std::ptr::eq(Shapes::ActorParts.counters(), &ACTOR_PARTS));
+        let mesh = quad(true);
+        let (t, b) = stored_like_the_files(&mesh);
+        let mut skinned = mesh.clone();
+        skinned.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(vec![[0, 1, 0, 0]; 4]));
+        skinned.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[0.5f32, 0.5, 0.0, 0.0]; 4]);
+        let counts = Counters::new();
+        assert!(Tangents::Stored(&data(t.clone(), b.clone()), Shapes::ActorParts).add(&mut skinned, true, &counts));
+        let Some(VertexAttributeValues::Float32x4(got)) = skinned.attribute(Mesh::ATTRIBUTE_TANGENT) else { panic!() };
+        assert_close(got, &generated(mesh.clone()));
+        let mut nan = t.clone();
+        nan[0] = f32::NAN;
+        assert!(Tangents::Stored(&data(nan, b.clone()), Shapes::ActorParts).add(&mut mesh.clone(), true, &counts));
+        assert!(Tangents::Stored(&data(t, b), Shapes::ActorParts).add(&mut mesh.clone(), false, &counts));
+        assert!(Tangents::Generate.add(&mut mesh.clone(), true, &counts));
+        assert_eq!(
+            counts.line("actor parts"),
+            "actor parts: normal-map tangents of 1 shapes read from their files (4 vertices, 0 signs left open), 2 generated (none stored 0, wrong length 0, not finite 1, degenerate 0, test aid 1)"
+        );
+        // The static models' line keeps its head (the smoke scenarios read it); the actor
+        // parts' does not carry it.
+        assert!(Counters::new().line("models").starts_with("models: normal-map tangents of 0 shapes read from their files ("));
+        assert!(!counts.line("actor parts").contains("models:"));
     }
 
     #[test]

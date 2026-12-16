@@ -1,0 +1,15 @@
+[[scenario]]
+name = "hacking-notice-held"
+source = "issue #1239: a quest line pushed while the hacking terminal is open is not drawn under it and its time does not run there; it is shown once after the power button closes the terminal (as the rest of the HUD, hud.md §14.3)"
+areas = ["hacking", "terminal", "quest-messages", "corner-messages", "hud"]
+paths = ["engine/nvf-play/src/corner_messages.rs", "engine/nvf-play/src/quest_messages.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TERMINAL = "30:science:25,31:open:000D74D5,33:wrong,34:brackets,35:symbol,36:wrong,37:right,41:item:0,43:power", NVF_PLAY_TEST_SCRIPT = "35:objective:VCG02:3" }
+args = ["--cell", "BisonSteve01", "--play", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 52
+order = [[
+  { re = 'quest message: (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 3\]', label = "the line pushed while the terminal is open (VCG02's objective 3)" },
+  "terminal: the power button pressed",
+  { re = 'quest message on screen: (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 3\]', label = "drawn only after the terminal closes" },
+]]
+expect = [{ re = 'quest message on screen: (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 3\]', count = 1, label = "shown once" }]

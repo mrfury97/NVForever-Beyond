@@ -1,0 +1,49 @@
+[[scenario]]
+name = "mq-legion"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md: the headless main-quest walkthrough crates/fnv-game/walkthrough/legion.actions.json, the Legion path: Render Unto Caesar (Cottonwood Cove, the Fort), Et Tumor Brute?, Arizona Killer and Veni Vidi Vici (VHDLegionBattle) to stage 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/legion.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/legion.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQ02 1 (sent to the Fort).found", equals = true, label = "milestone: VMQ02 1 (sent to the Fort): found = true" },
+  { json = "observations.?label=milestone: VMQ02 2 (at the Fort).found", equals = true, label = "milestone: VMQ02 2 (at the Fort): found = true" },
+  { json = "observations.?label=milestone: gear confiscated.var.bFortEquipmentStored", equals = 1.0, label = "milestone: gear confiscated: var.bFortEquipmentStored = 1.0" },
+  { json = "observations.?label=milestone: VMQ02 3 (met Caesar).found", equals = true, label = "milestone: VMQ02 3 (met Caesar): found = true" },
+  { json = "observations.?label=milestone: VMQ02 5 (chip handed back, bunker task).found", equals = true, label = "milestone: VMQ02 5 (chip handed back, bunker task): found = true" },
+  { json = "observations.?label=milestone: VMQ02 7 (vault destroyed).found", equals = true, label = "milestone: VMQ02 7 (vault destroyed): found = true" },
+  { json = "observations.?label=milestone: VMQ02 10 (House task).found", equals = true, label = "milestone: VMQ02 10 (House task): found = true" },
+  { json = "observations.?label=milestone: VMQ02 15 (House dead).found", equals = true, label = "milestone: VMQ02 15 (House dead): found = true" },
+  { json = "observations.?label=milestone: VMQ02 20 (Boomers task).found", equals = true, label = "milestone: VMQ02 20 (Boomers task): found = true" },
+  { json = "observations.?label=milestone: Boomers resolved.var.ResolvedBoomers", equals = 1.0, label = "milestone: Boomers resolved: var.ResolvedBoomers = 1.0" },
+  { json = "observations.?label=milestone: WGS resolved.var.ResolvedWGS", equals = 1.0, label = "milestone: WGS resolved: var.ResolvedWGS = 1.0" },
+  { json = "observations.?label=milestone: VMQ02 70 (Brotherhood task).found", equals = true, label = "milestone: VMQ02 70 (Brotherhood task): found = true" },
+  { json = "observations.?label=milestone: Brotherhood resolved, private talk.var.ResolvedBrotherhood", equals = 1.0, label = "milestone: Brotherhood resolved, private talk: var.ResolvedBrotherhood = 1.0" },
+  { json = "observations.?label=milestone: Brotherhood resolved, private talk.objective.85.displayed", equals = true, label = "milestone: Brotherhood resolved, private talk: objective.85.displayed = true" },
+  { json = "observations.?label=milestone: VMS35 10 (Et Tumor, Brute? started).found", equals = true, label = "milestone: VMS35 10 (Et Tumor, Brute? started): found = true" },
+  { json = "observations.?label=milestone: VMS35 20 (tools).found", equals = true, label = "milestone: VMS35 20 (tools): found = true" },
+  { json = "observations.?label=milestone: VMS35 100 (Caesar cured).found", equals = true, label = "milestone: VMS35 100 (Caesar cured): found = true" },
+  { json = "observations.?label=final: VMS35 100.completed", equals = true, label = "final: VMS35 100: completed = true" },
+  { json = "observations.?label=final: VMS35 100.stage", equals = 100, label = "final: VMS35 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQ03b 10 (Arizona Killer started).found", equals = true, label = "milestone: VMQ03b 10 (Arizona Killer started): found = true" },
+  { json = "observations.?label=milestone: VMQ03b objective 15 (report to Cato when ready).var.iCatoPosition", equals = 1.0, label = "milestone: VMQ03b objective 15 (report to Cato when ready): var.iCatoPosition = 1.0" },
+  { json = "observations.?label=milestone: VMQ03b objective 15 (report to Cato when ready).objective.15.displayed", equals = true, label = "milestone: VMQ03b objective 15 (report to Cato when ready): objective.15.displayed = true" },
+  { json = "observations.?label=milestone: VMQ03b 20 (Kimball arrives).found", equals = true, label = "milestone: VMQ03b 20 (Kimball arrives): found = true" },
+  { json = "observations.?label=milestone: VMQ03b 100 (Kimball dead).found", equals = true, label = "milestone: VMQ03b 100 (Kimball dead): found = true" },
+  { json = "observations.?label=final: VMQ03b 100.completed", equals = true, label = "final: VMQ03b 100: completed = true" },
+  { json = "observations.?label=final: VMQ03b 100.stage", equals = 100, label = "final: VMQ03b 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQ02 objective 120 (report to Lanius).objective.120.displayed", equals = true, label = "milestone: VMQ02 objective 120 (report to Lanius): objective.120.displayed = true" },
+  { json = "observations.?label=milestone: VMQ02 100 (Render Unto Caesar complete).found", equals = true, label = "milestone: VMQ02 100 (Render Unto Caesar complete): found = true" },
+  { json = "observations.?label=final: VMQ02 100.completed", equals = true, label = "final: VMQ02 100: completed = true" },
+  { json = "observations.?label=final: VMQ02 100.stage", equals = 100, label = "final: VMQ02 100: stage = 100" },
+  { json = "observations.?label=milestone: VHDLegionBattle 10 (battle begins).found", equals = true, label = "milestone: VHDLegionBattle 10 (battle begins): found = true" },
+  { json = "observations.?label=milestone: VHDLegionBattle objective 20 (find Oliver).objective.20.displayed", equals = true, label = "milestone: VHDLegionBattle objective 20 (find Oliver): objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VHDLegionBattle objective 30 (kill Oliver).var.OliverBattleState", equals = 2.0, label = "milestone: VHDLegionBattle objective 30 (kill Oliver): var.OliverBattleState = 2.0" },
+  { json = "observations.?label=milestone: VHDLegionBattle objective 30 (kill Oliver).objective.30.displayed", equals = true, label = "milestone: VHDLegionBattle objective 30 (kill Oliver): objective.30.displayed = true" },
+  { json = "observations.?label=milestone: Oliver dead (objective 41).var.OliverFightDone", equals = 1.0, label = "milestone: Oliver dead (objective 41): var.OliverFightDone = 1.0" },
+  { json = "observations.?label=milestone: Oliver dead (objective 41).objective.30.completed", equals = true, label = "milestone: Oliver dead (objective 41): objective.30.completed = true" },
+  { json = "observations.?label=milestone: VHDLegionBattle 100 (Veni, Vidi, Vici).found", equals = true, label = "milestone: VHDLegionBattle 100 (Veni, Vidi, Vici): found = true" },
+  { json = "observations.?label=final: VHDLegionBattle 100.done.100", equals = true, label = "final: VHDLegionBattle 100: done.100 = true" },
+  { json = "observations.?label=final: VHDLegionBattle 100.stage", equals = 100, label = "final: VHDLegionBattle 100: stage = 100" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

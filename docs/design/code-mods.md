@@ -2,8 +2,8 @@
 
 **Status: approved by the owner 2026-11-02 (#1398), with every §17 recommendation taken;
 revised the same day after the review on #1399 (fuel limits, bone overrides, authoring
-tools, script host).** §17 records the rulings and the one
-open decision (item 8, not needed before M5). Implementation follows in phases
+tools, script host).** §17 records the rulings (item 8 ruled 2026-12-10: Luau is the
+script-host language). Implementation follows in phases
 (§16), each on its own issue and branch.
 
 ## 1. Goal
@@ -96,8 +96,20 @@ codemods/cape-physics/
   mod.wasm            the component (required, name set in the manifest)
   config.toml         default settings (optional, §11)
   ui/                 menu XML for the tile tree (optional, §8.10)
+  assets/             the mod's own models, textures and sounds (optional, §4.2.1)
   README.md, LICENSE  (recommended)
 ```
+
+### 4.2.1 `assets/`
+
+A mod's own models, textures and sounds live under `assets/` and are read back
+relative to the mod's folder. Both packagers (`fnvtool codemod package` and the
+source template's `generate_index.py`) include everything under `assets/`
+except hidden files and folders, OS clutter (`Thumbs.db`, `ehthumbs.db`,
+`desktop.ini`) and working files (`.blend`, `.blend1`, `.psd`, `.bak`); the
+packager reports what it left out. The existing size and file limits and path
+rules apply to the whole package, and an over-limit package stops with the
+largest files named.
 
 ### 4.3 Manifest (`codemod.toml`)
 
@@ -124,6 +136,7 @@ plugins  = ["MyCapes.esp"]             # ESPs it expects; a warning if not loade
 
 [limits]                               # requests, capped by the engine (§6.2)
 memory-mb = 32
+motion-workers = 1                     # API 0.4 motion instances (code-mods-0.4-animation.md §19)
 ```
 
 ## 5. Discovery, load order, enabling
@@ -134,7 +147,8 @@ memory-mb = 32
   `[CodeModPermissions]` in `<home>\codemods.ini`. The first stores `<id>=0|1`, the
   second the accepted permission list. An installed package needs both an enabled
   entry and approval of its current permissions in `codemods.ini`. A missing or
-  unreadable file leaves installed packages off. The explicit developer
+  unreadable file leaves installed packages off. The launcher reads the same file and
+  turns a mod off there when it installs, updates, rolls back or removes it. The explicit developer
   `--codemod` override still applies.
 - [design, M3b] On/off choices apply when the next game session starts through Load or
   New Game. Editing an enabled mod's config in an existing session updates the running
@@ -189,6 +203,9 @@ memory-mb = 32
 | `init` | 200 M fuel per store | Gameplay initializes first. A visual-enabled mod then initializes its separate instance. |
 | Time per visual tick | 1 ms target per mod | Cooperative **epoch interruption**. One shared thread advances the engine epoch every 0.5 ms during active ticks. The thread shuts down and joins when its last host lease ends. |
 | Visual scheduling budget per frame | 2 ms, `[CodeMods] VisualBudgetMs` in `NVForever.ini` | Start a tick when its full slot fits. Rotate the starting mod each frame. |
+| Motion budget per frame (API 0.4) | 4 ms, Settings › Code Mods › Motion budget › Frame time (`codemod-motion-frame-ms`) | Both motion stages and all motion mods together (code-mods-0.4-animation.md §5.2) |
+| Motion instances per mod (API 0.4) | 2, Motion instances (`codemod-motion-instances`, 1–4) | Only for a mod that asks with `motion-workers`; calls are split between them (code-mods-0.4-animation.md §19) |
+| Motion cache per mod (API 0.4) | 512 MiB, Cache per mod (`codemod-motion-cache-mb`) | `anim-assets` cache files; each file at most 64 MiB (code-mods-0.4-animation.md §17) |
 | Script-function call depth across mods | 8 | §9.2 |
 | Save data | 1 MB per mod | §10.3 |
 | Native resources | 64 instances, memories and tables per store, 100,000 elements per table | WASI has 1,024 resource handles per store and an 8,192-byte random request cap. |
@@ -273,9 +290,29 @@ cannot break a trace.
 
 ## 7. Permissions and tiers
 
-Each interface in §8 belongs to a permission. When the engine links a component, an
-import whose permission is not in the manifest **fails the load**, with a message naming
-it. Nothing traps at runtime. The settings page shows the permissions in words.
+Not every interface in §8 belongs to a permission: the always-available interfaces
+(`types`, `log`, `game-time`, `random`, `codemod`, and the 0.2-only `modifier-types`
+and `mod-scope`) are ungated. For a gated interface in a raw Wasm component, preflight
+checks each callable member against the manifest permission mapped to that member, and
+an ungranted callable import **fails the load** with a message naming the interface and
+permission. A non-empty import instance of a gated interface that contains only types
+is type-only and needs no permission; an empty or otherwise unclassified gated import
+instance still receives the conservative interface check. Runtime checks are retained
+for every path: per-call permission and stage checks in the mod's store still deny or
+trap disallowed calls at execution (for Luau, `error.denied`), in addition to the
+load-time checks in the next paragraph. The settings page shows the permissions in words.
+
+For the bundled Luau script host (§12.1), the shared host component imports the
+superset of supported APIs for all script mods, so its component imports are not
+per-package declarations and the host does not scan arbitrary Lua source. Instead, a
+Luau package declares its needed capability tokens in `codemod.toml` via
+`script-permissions = [...]`. When preparing `check`, `load`, or `reload` (before
+`init` or retiring an existing guest), any declared capability not granted in
+`permissions` (and, for installed mods, approved in `codemods.ini`) **fails the
+load** with a message naming the permission. Because undeclared dynamic API calls in
+Lua are not preflightable from `script-permissions`, per-call permission checks in the
+mod's store remain active at runtime (`error.denied`); this does not claim equivalence
+to Wasm link-time import completeness.
 
 | Permission | Tier | Interfaces | Shown as |
 |---|---|---|---|
@@ -792,28 +829,47 @@ another reload. The console lists time from the last completed script frame.
 
 ## 11. Versioning
 
-- The WIT package is semver. During `0.x`, a mod's `api = "0.1"` loads only on a `0.1.*`
-  engine. From `1.0`, a mod built for `1.n` loads on any `1.m` with `m >= n`. Additions
-  (new functions, new event kinds, new hooks) are minor releases. Changing or removing
-  anything is a major release.
+- **ZeroVer [design]** (owner decision 2026-12-11, #7401; https://0ver.org/). The API
+  stays on `0.x`; no `1.0` is planned. Each `0.n` line is its own API, picked by the
+  manifest's `api = "0.n"`, and a new line may change or remove anything. Inside a frozen line,
+  releases (`0.n.m`, the WIT package's patch number) only add or fix: they never break a
+  mod built for that line. The engine lists the lines it still loads
+  (`fnv_codemod::API_VERSIONS`); a line is dropped only after the release notes of the
+  release before say so. A mod's own `version` is its author's business (semver is
+  suggested, §4.3).
+- **Deliberate `0.1` + `0.2` compatibility window [design].** The host accepts both
+  `api = "0.1"` and `api = "0.2"` for `runtime = "wasm"`, `runtime = "luau"`, and
+  `runtime = "script-host"`.
+  `0.1` WIT and compiled `.wasm` compatibility stays frozen byte for byte
+  (`schemas/codemod/wit/world.wit` and the SDK's `wit/`) and keeps its own linker,
+  preflight policy and legacy `storage.remove` shim. `0.2` is a separate package root
+  (`schemas/codemod/wit-v02/`) that includes the `0.1` worlds unchanged, with its own linker.
+  Both `0.1` and `0.2` script mods run on the unified bundled `wasm32-wasip2` Luau
+  script host (`assets/luau_host.wasm` for `.luau`/`.lua`),
+  strictly gating `0.2` APIs on `codemod.api-version()`. Neither version falls back to the
+  other at load. See [code-mods-0.2.md](code-mods-0.2.md) for the `0.2` contract,
+  capabilities, layered modifiers, owned handles and the `runtime_forms_v1` save envelope.
 - `variant` and `enum` additions break older guests' bindings in the Component Model, so
   events and hooks are delivered only to mods whose API version knows them. The host keeps
   one binding per supported minor version [hypothesis: to confirm how wasmtime's bindgen
   handles linking older worlds; M1 checks it].
-- Deprecations stay for one major version and log once per mod.
+- **API stability [design]:** APIs `0.2` and `0.3` are unstable until a named
+  release freezes them. Mods built against them may need changes between
+  releases; only `0.1` carries the frozen compatibility window above.
+- Deprecations stay for one `0.n` line and log once per mod.
 
 ## 12. SDK and authoring
 
 - Target: `wasm32-wasip2`, which builds a component directly with stable Rust
   [documented: the Rust target's platform-support page]. No `cargo component` needed.
 - `nvforever-codemod` crate: the `wit-bindgen` output plus:
-  - `export!(MyMod)` and a `CodeMod` trait with default no-op methods;
+  - `export_codemod!(MyMod)` and a `CodeMod` trait with default no-op methods;
   - typed `Event` and hook input/output types;
   - `Value` conversions, and `FormId` helpers for `forms.resolve`.
 - Other languages: anything with a Component Model toolchain (C/C++ with
   `wit-bindgen c`, Go, JavaScript through `jco`). Only Rust is supported and tested by
   this project at first.
-- A template: `examples/codemods/hello` copied with a new id (`fnvtool codemod new`, §13).
+- A template: `fnvtool codemod new` creates a project with a copy of the SDK (§13).
 - A **GitHub template repository** whose Actions workflow builds the `.wasm`, runs
   `fnvtool codemod check` and attaches the packaged zip to every tag. Authors who never
   want a local toolchain can use it.
@@ -824,9 +880,20 @@ Most Fallout: New Vegas modders come from GECK and xNVSE script, not Rust (revie
 #1399). NVForever ships one prebuilt code mod, the **script host**. It embeds an
 interpreter and runs the script files in an author's code mod folder.
 
-- **Manifest:** the author's mod names the host (`runtime = "script-host"`) and its
-  script files. Each script mod is its own instance of the host component, with its own
-  id, permissions, storage and limits.
+- **Manifest:** the author's mod names a script runtime (`runtime = "luau"` or
+  `runtime = "script-host"`, both selecting the bundled Luau host), its
+  script files, and any declared `script-permissions` capability tokens. Each script
+  mod is its own instance of the host component, with its own id, permissions,
+  storage and limits.
+- **Permissions:** the engine links the trusted bundled interpreter's shared imports on
+  its dedicated Wasmtime engine, and checks each script package's declared
+  `script-permissions` against `permissions` at `check`, `load`, and `reload` (before
+  `init` or retiring an existing guest), failing with a message naming any ungranted
+  permission. Undeclared dynamic Lua calls cannot be preflighted without scanning
+  arbitrary scripts, so each instance also enforces its granted manifest permissions
+  per call at runtime (`error.denied`). `fnvtool codemod check` validates the manifest
+  (including `script-permissions`), rejects ungranted declared capabilities, and
+  compiles script syntax.
 - **Files:** the engine hands the host the mod's script files at `init`, as read-only
   bytes. No file-reading call is added, so the "no file system" rule of §7 stays as it is.
 - **Determinism:** the interpreter and its maths library are compiled into the
@@ -834,15 +901,25 @@ interpreter and runs the script files in an author's code mod folder.
   the interpreter's work.
 - **Scope:** events, hooks, quests, UI and config, the bulk of gameplay mods. Heavy
   per-frame work (cape physics) stays in Rust.
-- **Language:** open, owner decision §17 item 8.
+- **Language:** NVForever ships one sandboxed, deterministic `wasm32-wasip2`
+  script host: **Luau** (`assets/luau_host.wasm`, built on `mlua` + vendored Luau
+  for `.luau`/`.lua`). It serves `api = "0.1"` and `api = "0.2"` manifests with
+  strict API-version gating and ships the IDE declaration file
+  (`nvforever.d.luau`). See
+  [Script Host authoring](../codemods/script-host.md) for the supported features and
+  author workflow.
 - **Phase:** M5, after the API has settled, so the host's bindings are written once.
   Example: `hello` again in the chosen script language.
 
 ## 13. Tooling and diagnostics
 
 - `fnvtool codemod check <folder>`: reads the manifest, compiles the component, lists its
-  imports and exports, compares them with the permissions and the API version, and
-  checks the function prefix.
+  imports and exports, compares them (or a Luau package's declared
+  `script-permissions`) with the granted `permissions` and the API version, and
+  checks the function prefix. For the Script Host it also reads the declared Luau
+  files and compiles their syntax inside the bundled component before `init` (while
+  retaining per-call checks at runtime for undeclared dynamic Lua calls). Function
+  names are checked against the prefix when a mod registers them.
 - `fnvtool codemod list`: what would load, in which order, and why each mod is off.
 - Authoring commands, so making a mod does not start with learning Cargo (review on
   #1399):
@@ -863,7 +940,9 @@ interpreter and runs the script files in an author's code mod folder.
 2. **bounty**: on `hit` by the player with damage above a `config` threshold, adds caps.
    Registers a `damage` hook that scales damage by a setting. Covers events, `game.write`,
    hooks and config.
-3. **cape**: bone-chain cloth. On `load-3d` and `equip` it reads a cape's `NiFloatExtraData`
+3. **hello-script**: a Lua version of hello with an addition function, a game-load
+   greeting, and a saved counter. It uses the bundled script host.
+4. **cape**: bone-chain cloth. On `load-3d` and `equip` it reads a cape's `NiFloatExtraData`
    settings (stiffness, damping, gravity) and finds bones `Cape1..CapeN`. Each visual
    tick it runs a Verlet chain with distance constraints and body capsules, then writes
    bone overrides. Turned off in first person and beyond a camera distance. Covers the
@@ -880,7 +959,7 @@ interpreter and runs the script files in an author's code mod folder.
   and cycles, storage round trips, and re-entry refusal.
 - **Determinism test:** the same scenario run twice with the `bounty` example gives the
   same trace bit for bit.
-- **Smoke scenarios** (`tools/smoke/scenarios.toml`): `codemod-hello` (load, call from
+- **Smoke scenarios** (`tools/smoke/scenarios/`): `codemod-hello` (load, call from
   the console, save and load, counter kept) and `codemod-cape` (the cape test NIF on the
   player, bones move, no `stopped` line). Each lists the `codemod:` log lines it expects.
 - No lab goldens: code mods are not behaviour of the original game.
@@ -900,7 +979,7 @@ M1 does not depend on the extender work. M2 shares the registry-by-name change w
 extender Phase 1/2, so whichever comes first builds it. M3's events are as complete as
 the dispatcher's firing points are at the time.
 
-## 17. Owner decisions (items 1-7 ruled 2026-11-02, item 8 open)
+## 17. Owner decisions (items 1-7 ruled 2026-11-02, item 8 ruled 2026-12-10)
 
 The owner took the recommendation on items 1-7. Item 3 had no recommendation, so the
 list the spec already proposed (§8.7) stands.
@@ -932,12 +1011,15 @@ list the spec already proposed (§8.7) stands.
    builds it.
 7. **No native-DLL tier is planned.** Revisit only when a real mod cannot be done in
    WebAssembly.
-8. **Script host language** (§12.1). *Open, added 2026-11-02 after the review on #1399.*
-   - **Lua** (proposed in the review): small, widely known, easy to embed and to compile
-     to WebAssembly.
-   - **GECK/xNVSE-style script**, built from NVForever's own compiler (extender-compat
-     Phase 1) for WebAssembly: the language these modders already write. It depends on
-     the compiler being finished.
+8. **Script host language** (§12.1). *Ruled 2026-12-10 (owner).*
+   - **Luau is the script-host language.** The bundled Luau host serves both
+     `runtime = "luau"` and the `runtime = "script-host"` alias for `.lua`/`.luau`
+     scripts. It was the language proposed in the review on #1399: small, widely
+     known, easy to embed and to compile to WebAssembly.
+   - The GECK/xNVSE-style script option (built from NVForever's own compiler,
+     extender-compat Phase 1) was not taken; it depends on the compiler being
+     finished. A JavaScript/QuickJS host was also built and has been removed;
+     JavaScript is not a supported script-host language.
 
    A related option: expose hooks to ESP scripts the way extender event handlers are,
    which serves the same modders without a host. Not needed before M5.

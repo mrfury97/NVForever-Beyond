@@ -1,0 +1,16 @@
+[[scenario]]
+name = "photo-mode-camera-lock"
+source = "#5207: a camera lock and finer camera controls; the aperture is a lens f-number (docs/design/photo-mode.md)"
+areas = ["ui"]
+paths = ["engine/nvf-play/src/photo_mode.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PHOTO = "10:open,10.5:set=aperture=1,11:lock,11.5:bump=30,12:lock,12.5:set=aperture=6,13:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 16
+expect = [
+  { text = "photo mode: the camera is locked", label = "the lock toggle locks the camera" },
+  { re = 'photo mode: the camera is locked: a 30 degree bump of the mouse leaves the view where it is', label = "a bumped mouse leaves a locked view where it is" },
+  { text = "photo mode: the camera is free again", label = "the toggle frees it again" },
+  { text = "test aid NVF_PLAY_TEST_PHOTO: Aperture f/1.4", label = "the aperture is a lens f-number" },
+  { text = "test aid NVF_PLAY_TEST_PHOTO: Aperture f/8", label = "a narrower opening is chosen" },
+]
+forbid = [{ text = "panicked", label = "no panic" }]

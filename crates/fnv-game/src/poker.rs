@@ -511,7 +511,13 @@ impl Table {
         let action = match action {
             Action::Check if legal.to_call > 0 => return Err("cannot check: there is a bet".into()),
             Action::Call if legal.to_call == 0 => Action::Check,
-            Action::Raise(_) if legal.raise.is_none() => Action::Call,
+            Action::Raise(_) | Action::AllIn if legal.raise.is_none() => {
+                if legal.to_call == 0 {
+                    Action::Check
+                } else {
+                    Action::Call
+                }
+            }
             Action::Raise(to) => {
                 let (min, max) = legal.raise.unwrap_or((to, to));
                 let to = to.clamp(min, max);
@@ -1066,5 +1072,54 @@ mod tests {
             assert_eq!(total, a);
         }
         assert!(chips_for(0).is_empty());
+    }
+
+    #[test]
+    fn short_all_in_closes_raise_rights_for_all_in_action() {
+        let mut t = table(&[200, 200, 35]);
+        t.start_hand().unwrap();
+        assert_eq!(t.to_act, Some(0));
+        t.act(0, Action::Raise(30)).unwrap();
+        t.act(1, Action::Call).unwrap();
+        t.act(2, Action::AllIn).unwrap();
+        assert_eq!(t.current_bet, 35);
+        assert_eq!(t.to_act, Some(0));
+        assert_eq!(t.legal(0), Legal { to_call: 5, raise: None });
+
+        t.act(0, Action::AllIn).unwrap();
+        assert_eq!(t.seats[0].bet, 35);
+        assert_eq!(t.seats[0].stack, 165);
+        assert!(!t.seats[0].all_in);
+        assert_eq!(t.current_bet, 35);
+    }
+
+    #[test]
+    fn true_short_all_in_call_still_goes_all_in() {
+        let mut t = table(&[200, 25, 200]);
+        t.start_hand().unwrap();
+        assert_eq!(t.to_act, Some(0));
+        t.act(0, Action::Raise(50)).unwrap();
+        assert_eq!(t.to_act, Some(1));
+        assert_eq!(t.legal(1), Legal { to_call: 20, raise: None });
+
+        t.act(1, Action::AllIn).unwrap();
+        assert!(t.seats[1].all_in);
+        assert_eq!(t.seats[1].stack, 0);
+        assert_eq!(t.seats[1].bet, 25);
+        assert_eq!(t.current_bet, 50);
+    }
+
+    #[test]
+    fn open_raise_rights_still_allow_full_all_in_raise() {
+        let mut t = table(&[200, 200]);
+        t.start_hand().unwrap();
+        assert_eq!(t.to_act, Some(0));
+        assert_eq!(t.legal(0).raise, Some((20, 200)));
+
+        t.act(0, Action::AllIn).unwrap();
+        assert!(t.seats[0].all_in);
+        assert_eq!(t.seats[0].stack, 0);
+        assert_eq!(t.seats[0].bet, 200);
+        assert_eq!(t.current_bet, 200);
     }
 }

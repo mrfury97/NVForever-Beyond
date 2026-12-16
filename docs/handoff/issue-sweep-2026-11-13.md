@@ -40,7 +40,7 @@ smoke-run** after its edits. Start from the branch, finish it, verify it, open t
 
 - **#2311** (B leaving Dead Eye V.A.T.S. also opens the Pip-Boy): branch
   `claude/vats-b-pipboy-2311`. It touches `flashlight.rs` (MenuKeyHold), `vats_mode.rs`,
-  `docs/design/vats-mode.md` and a new scenario in `tools/smoke/scenarios.toml`.
+  `docs/design/vats-mode.md` and a new scenario in `tools/smoke/scenarios/`.
 - **#2313** (the left stick doesn't change SPECIAL): branch `claude/stick-special-2313`. It
   touches `pad.rs`, `chargen.rs`, `chargen/vigor.rs`, `controller.md`, `vigor-tester.md` and a
   new scenario. Builds on #2171 (D-pad points).

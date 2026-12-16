@@ -176,7 +176,7 @@ impl Game<'_> {
         let data = self.data;
         let weapon = self.player_weapon_on(victim);
         let base = crate::functions::base_of(self, victim);
-        let creature_type = self.stats_def(victim).and_then(|d| d.creature_type);
+        let creature_type = self.creature_type(victim);
         let is_creature = base.and_then(|b| self.data.sig(b)).is_some_and(|s| &s == b"CREA");
         for kind in [kind::KILL_FROM_LIST, kind::KILL_FORM, kind::KILL_CATEGORY] {
             for c in self.challenge_list(kind) {

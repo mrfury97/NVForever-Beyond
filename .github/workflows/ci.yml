@@ -16,20 +16,26 @@ name: ci
 #   reads the script-function audit) and their tests catch a rename (#2000). A *.md
 #   under tools/ is a tool's input (release notes, probe READMEs) and counts as code.
 #   Docs-only pushes to main do not run at all (a *.md under tools/ does).
-# - a newer push to the same pull request cancels its run still in progress; on main every
-#   push's run completes, so a red main can be traced to the merge that caused it (#2000).
+# - a newer push to the same pull request cancels its run still in progress. On main a run
+#   in progress is never cancelled, but GitHub keeps only one run waiting behind it, so a
+#   newer push replaces the waiting one: most pushes to main get no verdict of their own
+#   (832 of 1000 runs cancelled, 2026-12-02 to 12-13, #7890), and a run that completes
+#   judges every merge since the last one that did. main-red.yml names those merges when
+#   it fails (#7891).
 # - one Windows job, `windows-clippy`, lints both workspaces (#3143): about 35 source
 #   files carry `cfg(windows)` code (DLSS, the crash handler, the exit watch, CPU
 #   placement, the launcher) that the Linux jobs never compile, and a Windows-only clippy
 #   failure reached main that way (#3059). Clippy only, no build and no tests: it checks
-#   every Windows item at a fraction of a build's time. The tests on Windows and all of
-#   macOS are still covered by the local checks in CLAUDE.md before each push.
+#   every Windows item at a fraction of a build's time. A second, `windows-play-tests`,
+#   builds nvf-play's library tests and runs only the ones that reach Windows-only code
+#   (#7904). The rest of the tests on Windows and all of macOS are still covered by the
+#   local checks in CLAUDE.md before each push.
 on:
   push:
     branches: [main]
-    # Not for docs/ and *.md alone, except a *.md under tools/ (a tool's input; later
+    # Not for docs/ and *.md alone, except tools/*.md and the host notice (later
     # patterns override earlier ones).
-    paths: ["**", "!docs/**", "!**/*.md", "tools/**/*.md"]
+    paths: ["**", "!docs/**", "!**/*.md", "tools/**/*.md", "crates/fnv-codemod/assets/SCRIPT-HOST-NOTICES.md"]
   pull_request:
   workflow_dispatch:
 
@@ -53,20 +59,38 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.changes.outputs.code }}
+      wasm: ${{ steps.changes.outputs.wasm }}
     steps:
       - uses: actions/checkout@v7
         with:
           # A pull request checks out its merge commit; its first parent is the base.
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Which files changed
         id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "${{ github.event_name }}" != pull_request ]; then
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base=HEAD^1
+          elif [ "$EVENT_NAME" = push ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          else
+            base=
+          fi
+          if [ -n "$base" ]; then
+            wasm=$(git diff --no-renames --name-only -z "$base" HEAD | python3 tools/codemod_wasm/changes.py)
+          else
+            wasm=true
+          fi
+          echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" != pull_request ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          changed=$(git diff --name-only HEAD^1 HEAD)
+          changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
           # Code: anything but docs/ and *.md, and any *.md under tools/ (a tool's input).
-          if echo "$changed" | grep -qvE '^docs/|\.md$' || echo "$changed" | grep -qE '^tools/.*\.md$'; then
+          if grep -qvE '^docs/|\.md$' <<< "$changed" || grep -qE '^tools/.*\.md$' <<< "$changed"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "Docs-only pull request: skipping the build (the Python self-tests still run)."
@@ -82,10 +106,41 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
+          targets: wasm32-wasip2
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Core tests
         run: cargo test --workspace --release --locked
+      # The Rust SDK template end to end (#7222 nit 5): build the checked-in
+      # template as a wasm32-wasip2 component on this job's default stable
+      # toolchain, then run its one ignored host test with the component
+      # path supplied. A multi-line step, so the check-list census in
+      # tools/smoke/tests/test_check_lists.py does not count it as a second
+      # copy of the workspace test command above. The template's published
+      # dependency tracks upstream main; bind the build to the SDK in this
+      # checkout instead (its wit-bindgen is pinned =0.64.0 in
+      # crates/nvforever-codemod/Cargo.toml), so the fixture exercises the
+      # head under test, not a stale revision. The ignored test panics when
+      # NVF_RUST_SDK_COMPONENT is unset, the file check below fails the
+      # step first when the build produced no component, and the captured
+      # test output must show exactly that one test passing (cargo --exact
+      # alone would pass with zero tests selected). The template build
+      # passes --target-dir explicitly so its output path does not depend
+      # on any ambient CARGO_TARGET_DIR.
+      - name: Rust SDK template component
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_dir="$RUNNER_TEMP/rust-sdk-template"
+          cp -r templates/codemod-rust-template "$sdk_dir"
+          sed -i "s|git = \"https://github.com/LootJunkieAzza/NVForever\", branch = \"main\"|path = \"$GITHUB_WORKSPACE/crates/nvforever-codemod\"|" "$sdk_dir/Cargo.toml"
+          grep -q "path = \"$GITHUB_WORKSPACE/crates/nvforever-codemod\"" "$sdk_dir/Cargo.toml"
+          cargo build --manifest-path "$sdk_dir/Cargo.toml" --target wasm32-wasip2 --release --target-dir "$sdk_dir/target"
+          component="$sdk_dir/target/wasm32-wasip2/release/my_codemod.wasm"
+          test -f "$component"
+          NVF_RUST_SDK_COMPONENT="$component" cargo test --release --locked -p fnv-codemod --lib -- runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls --exact --ignored 2>&1 | tee "$sdk_dir/test.log"
+          grep -Eq "^test runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls \.\.\. ok$" "$sdk_dir/test.log"
+          grep -q "test result: ok\. 1 passed" "$sdk_dir/test.log"
       - name: Core clippy
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
 
@@ -136,6 +191,13 @@ jobs:
       # tests alone held about 7 GB beside nvforever's (in a sandbox with less memory than the
       # runner's 16 GB, where it was killed), so memory may explain the runner losses as well
       # as a hang [hypothesis].
+      # By 2026-12-13 (#7906), across the 40 latest green runs, this step took 18-29 minutes,
+      # the game library's 19-32 and the play library's 13-24, and no failed or cancelled
+      # job of the week ran past 40 minutes [observed: the Actions API's step times]. The
+      # 55-minute limit still fits. A whole run takes longer (73 minutes at p90) because
+      # jobs wait 0-60 minutes for a free runner before they start, and `timeout-minutes`
+      # does not count that wait. No re-run commit after 2026-12-08 (the split of #6725)
+      # names a lost runner.
       - name: Engine tests
         run: cargo test --release --locked --timings
         working-directory: engine
@@ -284,6 +346,32 @@ jobs:
         run: cargo clippy --release --locked --all-targets -- -D warnings
         working-directory: engine
 
+  # The Windows-only code paths that have tests, run on a Windows runner (#7904): the
+  # pointer warps MCM pages ask for (`script_cursor`, the Windows branches of the MCM
+  # page tests), the console's key layout, memory figures, the clipboard, the system
+  # font lookup, the FOS import's folder picker, the full-screen key, the codemod UI
+  # loader's junctions, and the Stewie profile controls (each run in a fresh process,
+  # so the path handling is checked on Windows too). Only these tests run: the same
+  # command as engine-play-tests with test names after `--`, so the build is the one
+  # cost (it is most of the Linux job too); the rest of the suite is platform-neutral
+  # and runs on Linux.
+  windows-play-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: engine -> target
+      - name: Play library tests (Windows-only paths)
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
+        working-directory: engine
+        timeout-minutes: 75
+
   # Runs on docs-only pull requests too: the Python suites catch a renamed doc (#2000).
   tools:
     needs: changes
@@ -293,6 +381,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+      # The smoke scenarios after the merge (#7908, #7965; on a pull request HEAD is its merge
+      # with its base): each file of tools/smoke/scenarios/ holds one scenario named as the
+      # file is, no name twice, the rules every healthy file keeps, no old scenarios.toml.
+      - name: Scenario files after the merge (smoke verify)
+        run: python tools/smoke verify
       - name: Licences and advisories
         if: needs.changes.outputs.code == 'true'
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
@@ -306,6 +399,9 @@ jobs:
           manifest-path: engine/Cargo.toml
           command: check licenses advisories bans sources
 
+      - name: Code Mod Wasm verification self-tests
+        run: python -m unittest discover -s tools/codemod_wasm -v
+
       - name: Lab self-tests
         run: python -m unittest discover -s parity-lab/tests -v
       - name: Capture-tool self-tests
@@ -316,21 +412,68 @@ jobs:
         run: python -m unittest discover -s tools/stress/tests -v
       - name: Profile-campaign self-tests
         run: python -m unittest discover -s tools/profile/tests -v
+      - name: Codemod-tool self-tests
+        run: python -m unittest discover -s tools/codemods/tests -v
       - name: Workflow permissions and action pins
         if: needs.changes.outputs.code == 'true'
         run: python -m unittest discover -s tools/release/tests -v
 
-  # The one required status check: passes when every job above passed or was skipped
+  # This job is skipped only when the exact changed paths cannot affect guest bytes.
+  # It is an optional, independently reported check: it is not part of the required
+  # aggregate below, so a failure here does not fail the required `ci` check (and
+  # the job has no continue-on-error, so its own result stays visible).
+  codemod-wasm:
+    needs: changes
+    if: needs.changes.outputs.wasm == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      WASI_SDK_VERSION: "34.0"
+      WASI_SDK_SHA256: b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # pinned action
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-wasip2
+      - name: Fetch and verify pinned WASI SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
+          curl --fail --location --retry 3 "$url" --output "$RUNNER_TEMP/wasi-sdk.tar.gz"
+          echo "$WASI_SDK_SHA256  $RUNNER_TEMP/wasi-sdk.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+      - name: Build clean guest outputs
+        run: bash tools/codemod_wasm/build.sh
+      - name: Compare tracked bytes and known notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t licenses < <(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*/foldhash-0.2.0/LICENSE' -type f)
+          if [ "${#licenses[@]}" -ne 1 ]; then echo "expected exactly one foldhash 0.2.0 license" >&2; exit 1; fi
+          python3 tools/codemod_wasm/verify.py --built "$RUNNER_TEMP/codemod-wasm-output" --foldhash-license "${licenses[0]}" --report "$RUNNER_TEMP/codemod-wasm-output/verification.json"
+      - name: Preserve reviewable build and comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: codemod-wasm-proposed-baseline
+          path: ${{ runner.temp }}/codemod-wasm-output/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The one required status check: passes when every mandatory job above passed or was skipped
   # (a docs-only pull request skips core, engine and the Windows lint), fails when any failed or was
-  # cancelled.
+  # cancelled. The optional codemod-wasm byte check is deliberately not included.
   ci:
-    needs: [changes, core, engine, engine-game-tests, engine-play-tests, engine-clippy, windows-clippy, tools]
+    needs: [changes, core, engine, engine-game-tests, engine-play-tests, engine-clippy, windows-clippy, windows-play-tests, tools]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Every check passed
         run: |
-          echo 'changes=${{ needs.changes.result }} core=${{ needs.core.result }} engine=${{ needs.engine.result }} engine-game-tests=${{ needs.engine-game-tests.result }} engine-play-tests=${{ needs.engine-play-tests.result }} engine-clippy=${{ needs.engine-clippy.result }} windows-clippy=${{ needs.windows-clippy.result }} tools=${{ needs.tools.result }}'
+          echo 'changes=${{ needs.changes.result }} core=${{ needs.core.result }} engine=${{ needs.engine.result }} engine-game-tests=${{ needs.engine-game-tests.result }} engine-play-tests=${{ needs.engine-play-tests.result }} engine-clippy=${{ needs.engine-clippy.result }} windows-clippy=${{ needs.windows-clippy.result }} windows-play-tests=${{ needs.windows-play-tests.result }} tools=${{ needs.tools.result }}'
           case '${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}' in
             true) exit 1 ;;
           esac

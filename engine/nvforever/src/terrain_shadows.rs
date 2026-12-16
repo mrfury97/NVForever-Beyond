@@ -147,6 +147,20 @@
 //! switched on with nothing published, the receivers get a neutral T = 1 and the pipelines
 //! stay as they are (sun_visibility.rs module notes, the cloud side's rule).
 //!
+//! **The far map** (docs/design/far-shadows.md): while the far heightfield is wanted (the
+//! row, never the light in the air alone: [`follow_far`]), the two targets are `side × 2·side`
+//! and each job writes the far map's rows `side..2·side` too: marched from the far
+//! heightfield (`FarSunHeightfield`) by the same pass ([`FarPart`]: the output row, the flag,
+//! the near window in its texels; R and G S_out, A S_all), or copied from the published target
+//! when only the near half is due. Its own cadence ([`far_update_reason`]): new far heights,
+//! the near window moved, or half a far texel of predicted edge movement, never sooner than
+//! [`FAR_MIN_INTERVAL_SECS`]. A far half is published ([`TerrainShadows::far`], [`FarMap`])
+//! only when the render world recorded it (`FarJobsDone`) and its heights are current; one
+//! line at most a second, `terrain shadows (far): marched v<n> …`. Developer aid
+//! `NVF_PLAY_DEBUG_TERRAIN_SHADOWS_FAR=off` (dev-aids builds): no far map. The row also sets
+//! `sun_heightfield::StaticsWanted` (the placed statics in the near map, far-shadows.md §9)
+//! unless `NVF_PLAY_DEBUG_TERRAIN_SHADOWS_STATICS=off` says no ([`follow_far`]).
+//!
 //! **Debug aids** (`NVF_PLAY_DEBUG_*`): `NVF_PLAY_DEBUG_TERRAIN_SHADOW_DUMP=<path.png>`
 //! reads back the first map published at least [`DUMP_AFTER_SECS`] into the run and writes
 //! it with the heightfield it was made from as greyscale PNGs, north up: `<path>.png` (S),
@@ -155,7 +169,7 @@
 //! `terrain shadows: published v<n> for sun elevation <deg> azimuth <deg>, heightfield v<m>,
 //! <steps> steps, <reason>`, at most one a second; azimuth in degrees clockwise from north.
 
-use crate::sun_heightfield::{SunHeightfield, SunHeightfieldWanted, INVALID_HEIGHT};
+use crate::sun_heightfield::{FarHeightfieldWanted, FarSunHeightfield, StaticsWanted, SunHeightfield, SunHeightfieldWanted, FAR_TEXEL_RATIO, INVALID_HEIGHT};
 use crate::world::bevy_to_game;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -166,10 +180,10 @@ use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{texture_2d, texture_storage_2d, uniform_buffer_sized};
 use bevy::render::render_resource::{
-    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BufferInitDescriptor, BufferUsages, CachedComputePipelineId, ComputePassDescriptor,
+    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferDescriptor, BufferUsages, CachedComputePipelineId, ComputePassDescriptor,
     ComputePipelineDescriptor, Extent3d, PipelineCache, ShaderStages, StorageTextureAccess, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
 };
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::render::RenderApp;
 use std::path::{Path, PathBuf};
@@ -202,15 +216,25 @@ pub const EDGE_TOLERANCE_TEXELS: f32 = 0.5;
 pub const MIN_LIGHT_SIN: f32 = 0.1 * 0.099_833_42;
 /// Below this horizontal share the light is overhead: no direction to march in.
 pub const MIN_HORIZONTAL: f32 = 1.0e-4;
-/// The output image's format: R shadow height, G caster distance, B the ground's relief
-/// ([`texel_relief`]), A unused.
-pub const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
-/// Bytes of one output texel (four `f32`).
-pub const OUTPUT_TEXEL_BYTES: usize = 16;
+/// The output image's format: R relative shadow height (`S - base_y`), G caster distance / 32,
+/// B the ground's relief ([`texel_relief`]), A near ground height (`H - base_y`) or far `S_all - base_y`.
+pub const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+/// Bytes of one output texel (four `f16`).
+pub const OUTPUT_TEXEL_BYTES: usize = 8;
+/// Finite `Rgba16Float` sentinel for "no shadow / invalid" (mirrors `terrain_shadows.wesl`).
+pub const NO_SHADOW_F16: f32 = -65_000.0;
+/// Threshold separating valid encoded relative heights from [`NO_SHADOW_F16`].
+pub const NO_SHADOW_F16_CUTOFF: f32 = -60_000.0;
+/// Scale factor dividing caster horizontal distance in `G` (`dist / 32.0`).
+pub const DIST_SCALE: f32 = 32.0;
 /// Invocations per workgroup side (`terrain_shadows.wesl` `@workgroup_size`).
 pub const WORKGROUP: u32 = 8;
-/// Bytes of the shader's `Params` uniform.
-pub const PARAMS_BYTES: usize = 48;
+/// Bytes of the shader's `Params` uniform (since the far map: its row, its flag and the skip
+/// rectangle after `max_mip`).
+pub const PARAMS_BYTES: usize = 64;
+/// The shortest time between two far marches (real seconds) [design: docs/design/far-shadows.md
+/// §4, T0's publication floor `PUBLISH_INTERVAL_SECS`; a moved near window is not held to it].
+pub const FAR_MIN_INTERVAL_SECS: f32 = 0.5;
 /// The dump aid waits this long into the run (real seconds).
 pub const DUMP_AFTER_SECS: f32 = 3.0;
 /// At most one publication log line this often (real seconds).
@@ -311,7 +335,7 @@ fn cell_entry_exit(cell_min: Vec2, cell_size: f32, p: Vec2, d: Vec2) -> (f32, f3
     (ex.max(ey).max(0.0), tx.min(ty))
 }
 
-/// CPU mirror of `terrain_shadows.wesl` `march` (Tevs 2008 max-height mipmap DDA):
+/// CPU mirror of `terrain_shadows.wesl` `march_range` (Tevs 2008 max-height mipmap DDA):
 /// `(S, caster distance in world units)` for receiver texel `(col, row)`.
 #[cfg_attr(not(test), allow(dead_code))]
 fn march_texel_with_pyramid(
@@ -320,16 +344,70 @@ fn march_texel_with_pyramid(
     p: &MarchParams,
 ) -> (f32, f32) {
     const CELL_EPS: f32 = 1.0e-4;
+    let pos = Vec2::new(col as f32 + 0.5, row as f32 + 0.5);
+    let (_, own_exit) = cell_entry_exit(Vec2::new(col as f32, row as f32), 1.0, pos, p.dir);
+    march_texel_range(pyramid, (col, row), p, own_exit + CELL_EPS, 1.0e30, NO_SHADOW)
+}
+
+/// CPU mirror of `terrain_shadows.wesl` `box_exit`: from `p` inside the box `lo..hi` (texels),
+/// the distance along `d` to where the ray leaves it.
+#[cfg_attr(not(test), allow(dead_code))]
+fn box_exit(p: Vec2, d: Vec2, lo: Vec2, hi: Vec2) -> f32 {
+    let mut t = 1.0e30f32;
+    for (p, d, lo, hi) in [(p.x, d.x, lo.x, hi.x), (p.y, d.y, lo.y, hi.y)] {
+        if d > 1.0e-6 {
+            t = t.min((hi - p) / d);
+        } else if d < -1.0e-6 {
+            t = t.min((lo - p) / d);
+        }
+    }
+    t
+}
+
+/// CPU mirror of `terrain_shadows.wesl` `SKIP_ALL_BORDER`: width (far texels) of the inside-skip
+/// border ring that feeds `S_all` into the near map's edge-fade bilinear reads.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const SKIP_ALL_BORDER: f32 = 2.0;
+
+/// CPU mirror of `terrain_shadows.wesl` `inside_skip`: texel (`col`, `row`)'s centre lies inside
+/// the skip rectangle `skip` (min, max corners in texels; empty when max <= min).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn inside_skip((col, row): (usize, usize), skip: (Vec2, Vec2)) -> bool {
+    let p = Vec2::new(col as f32 + 0.5, row as f32 + 0.5);
+    let (lo, hi) = skip;
+    hi.x > lo.x && hi.y > lo.y && p.x > lo.x && p.y > lo.y && p.x < hi.x && p.y < hi.y
+}
+
+/// CPU mirror of `terrain_shadows.wesl` `needs_skip_all`: whether an inside-skip texel lies
+/// within [`SKIP_ALL_BORDER`] far texels of the skip rectangle's boundary.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn needs_skip_all((col, row): (usize, usize), skip: (Vec2, Vec2)) -> bool {
+    let p = Vec2::new(col as f32 + 0.5, row as f32 + 0.5);
+    let (lo, hi) = skip;
+    p.x < lo.x + SKIP_ALL_BORDER || p.y < lo.y + SKIP_ALL_BORDER || p.x > hi.x - SKIP_ALL_BORDER || p.y > hi.y - SKIP_ALL_BORDER
+}
+
+/// CPU mirror of `terrain_shadows.wesl` `march_range`: walks `[t_start, t_end)` seeded with
+/// `init_best`.
+#[cfg_attr(not(test), allow(dead_code))]
+fn march_texel_range(
+    pyramid: &[(usize, Vec<f32>, Vec<u8>)],
+    (col, row): (usize, usize),
+    p: &MarchParams,
+    t_start: f32,
+    t_end: f32,
+    init_best: f32,
+) -> (f32, f32) {
+    const CELL_EPS: f32 = 1.0e-4;
     const MAX_ITERS: u32 = 384;
     let side = p.side as i64;
     let max_mip = (pyramid.len() as u32).saturating_sub(1);
     let pos = Vec2::new(col as f32 + 0.5, row as f32 + 0.5);
     let d = p.dir;
-    let reach = texel_reach(p, (col, row));
-    let (_, own_exit) = cell_entry_exit(Vec2::new(col as f32, row as f32), 1.0, pos, d);
-    let mut t = own_exit + CELL_EPS;
+    let reach = t_end.min(texel_reach(p, (col, row)));
+    let mut t = t_start;
     let mut level = 0u32;
-    let mut best = NO_SHADOW;
+    let mut best = init_best;
     let mut best_t = 0.0;
     let own = (col as i64, row as i64);
     for _ in 0..MAX_ITERS {
@@ -444,6 +522,30 @@ pub fn texel_relief(heights: &[f32], valid: &[u8], side: usize, (col, row): (usi
     axis(1, 0) + axis(0, 1)
 }
 
+/// Encode one raw world-space `(S, dist, relief, h_or_s_all)` texel into the quantized
+/// `Rgba16Float` representation written by `terrain_shadows.wesl`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn encode_texel_f16(v: Vec4, base_y: f32) -> Vec4 {
+    let q = |x: f32| half::f16::from_f32(x).to_f32();
+    let enc_h = |h: f32| {
+        if h <= NO_SHADOW * 0.5 {
+            q(NO_SHADOW_F16)
+        } else {
+            q((h - base_y).clamp(-59_000.0, 65_000.0))
+        }
+    };
+    let enc_d = |d: f32| q((d / DIST_SCALE).clamp(0.0, 65_000.0));
+    Vec4::new(enc_h(v.x), enc_d(v.y), q(v.z.min(65_000.0)), enc_h(v.w))
+}
+
+/// [`produce_output`] encoded into the quantized `Rgba16Float` texels and its `base_y`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn produce_output_f16(heights: &[f32], valid: &[u8], p: &MarchParams) -> (Vec<Vec4>, f32) {
+    let base_y = 0.5 * (p.bottom + p.top);
+    let out = produce_output(heights, valid, p).into_iter().map(|v| encode_texel_f16(v, base_y)).collect();
+    (out, base_y)
+}
+
 /// The whole output on the CPU, as the GPU writes it: (S, G, relief) per texel (tests; the
 /// receivers' mirror in sun_visibility.rs reads it).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -459,9 +561,72 @@ pub fn produce_output(heights: &[f32], valid: &[u8], p: &MarchParams) -> Vec<Vec
         .collect()
 }
 
+/// The far map's output as the GPU writes it (tests; docs/design/far-shadows.md): per texel
+/// R = S_out (casters outside `skip`, for a receiver whose centre is inside it; S_all
+/// elsewhere), G its caster's distance, B the relief, A = S_all (every caster outside `skip`
+/// and in its 2-texel border ring; S_out deep inside `skip` where receivers never read A).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn produce_far_output(heights: &[f32], valid: &[u8], p: &MarchParams, skip: (Vec2, Vec2)) -> Vec<Vec4> {
+    const CELL_EPS: f32 = 1.0e-4;
+    let side = p.side as usize;
+    let pyramid = crate::sun_heightfield::build_max_mip_pyramid(heights, valid, side);
+    (0..side * side)
+        .map(|i| {
+            let at = (i % side, i / side);
+            let relief = texel_relief(heights, valid, side, at);
+            if valid[i] == 0 || p.steps == 0 {
+                return Vec4::new(NO_SHADOW, 0.0, relief, NO_SHADOW);
+            }
+            let pos = Vec2::new(at.0 as f32 + 0.5, at.1 as f32 + 0.5);
+            let (_, own_exit) = cell_entry_exit(Vec2::new(at.0 as f32, at.1 as f32), 1.0, pos, p.dir);
+            let own_t = own_exit + CELL_EPS;
+            if inside_skip(at, skip) {
+                let exit_t = box_exit(pos, p.dir, skip.0, skip.1);
+                let (out, out_g) = march_texel_range(&pyramid, at, p, own_t.max(exit_t + CELL_EPS), 1.0e30, NO_SHADOW);
+                let all = if needs_skip_all(at, skip) {
+                    march_texel_range(&pyramid, at, p, own_t, exit_t, out).0
+                } else {
+                    out
+                };
+                Vec4::new(out, out_g, relief, all)
+            } else {
+                let (all, all_g) = march_texel_range(&pyramid, at, p, own_t, 1.0e30, NO_SHADOW);
+                Vec4::new(all, all_g, relief, all)
+            }
+        })
+        .collect()
+}
+
+/// The far map's part of the shader's `Params` (docs/design/far-shadows.md): the output row its
+/// row 0 goes to (the near map's side) and the near window in its texels (min, max corners).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FarPart {
+    pub out_row: u32,
+    pub skip_min: Vec2,
+    pub skip_max: Vec2,
+}
+
+/// The near window (south-west corner `near_origin`, game x, y; `near_span` units a side) in
+/// the texels of a far map with south-west corner `far_origin` and texels of `far_texel`
+/// units: its min and max corners. Both maps are cell-aligned and the far texel divides a cell,
+/// so the corners are whole texels [design].
+pub fn far_skip_rect(near_origin: Vec2, near_span: f32, far_origin: Vec2, far_texel: f32) -> (Vec2, Vec2) {
+    let lo = (near_origin - far_origin) / far_texel;
+    (lo, lo + Vec2::splat(near_span / far_texel))
+}
+
 /// The shader's `Params` bytes (little-endian, the WGSL uniform layout: offsets 0 dir, 8
-/// tan_texel, 12 texel, 16 top, 20 bottom, 24 side, 28 steps, 32 step_min, 36 max_mip, 40..48 padding).
+/// tan_texel, 12 texel, 16 top, 20 bottom, 24 side, 28 steps, 32 step_min, 36 max_mip, 40
+/// out_row, 44 far_map, 48 skip_min, 56 skip_max), for the near map: row 0, no far flag, an
+/// empty skip rectangle.
 pub fn params_bytes(p: &MarchParams, max_mip: u32) -> [u8; PARAMS_BYTES] {
+    params_bytes_with(p, max_mip, None)
+}
+
+/// [`params_bytes`] with the far map's part (`Some`: its row, the far flag and its skip
+/// rectangle).
+pub fn params_bytes_with(p: &MarchParams, max_mip: u32, far: Option<&FarPart>) -> [u8; PARAMS_BYTES] {
+    let part = far.copied().unwrap_or_default();
     let words = [
         p.dir.x.to_bits(),
         p.dir.y.to_bits(),
@@ -473,8 +638,12 @@ pub fn params_bytes(p: &MarchParams, max_mip: u32) -> [u8; PARAMS_BYTES] {
         p.steps,
         p.step_min.to_bits(),
         max_mip,
-        0,
-        0,
+        part.out_row,
+        u32::from(far.is_some()),
+        part.skip_min.x.to_bits(),
+        part.skip_min.y.to_bits(),
+        part.skip_max.x.to_bits(),
+        part.skip_max.y.to_bits(),
     ];
     let mut out = [0u8; PARAMS_BYTES];
     for (i, w) in words.iter().enumerate() {
@@ -532,6 +701,8 @@ pub enum Reason {
     Heights,
     /// The light moved: the predicted edge displacement in world units.
     SunMoved(f32),
+    /// The far map only: the near window moved, so the far half's skip rectangle is stale.
+    NearMoved,
 }
 
 impl std::fmt::Display for Reason {
@@ -540,6 +711,7 @@ impl std::fmt::Display for Reason {
             Reason::First => write!(f, "first"),
             Reason::Heights => write!(f, "heightfield changed"),
             Reason::SunMoved(d) => write!(f, "sun moved: edge {d:.0} units"),
+            Reason::NearMoved => write!(f, "near window moved"),
         }
     }
 }
@@ -567,6 +739,65 @@ pub fn update_reason(basis: Option<&Basis>, now: f32, version: u64, toward: Vec3
     }
     let d = edge_displacement(b.toward, toward, relief, longest);
     (d > EDGE_TOLERANCE_TEXELS * texel).then_some(Reason::SunMoved(d))
+}
+
+/// What a published far half was marched for (docs/design/far-shadows.md §4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FarBasis {
+    /// Towards the light, game and Bevy axes.
+    pub toward_game: Vec3,
+    pub toward_bevy: Vec3,
+    /// The far heightfield's version and generation.
+    pub heightfield_version: u64,
+    pub generation: u64,
+    /// The far map's south-west corner (game x, y), and the near window's it skipped.
+    pub origin: Vec2,
+    pub near_origin: Vec2,
+    /// When its march was asked for (real seconds).
+    pub requested_at: f32,
+    pub params: MarchParams,
+    pub part: FarPart,
+}
+
+/// The far map's cadence (docs/design/far-shadows.md §4): [`update_reason`]'s rule against the
+/// published far half's `basis`, with the floor [`FAR_MIN_INTERVAL_SECS`], half a far texel of
+/// predicted edge movement, and a new march at once when the near window (`near_origin`) moved.
+#[allow(clippy::too_many_arguments)]
+pub fn far_update_reason(basis: Option<&FarBasis>, now: f32, version: u64, near_origin: Vec2, toward: Vec3, relief: f32, texel: f32, longest: f32) -> Option<Reason> {
+    let Some(b) = basis else { return Some(Reason::First) };
+    if b.near_origin != near_origin {
+        return Some(Reason::NearMoved);
+    }
+    if now - b.requested_at < FAR_MIN_INTERVAL_SECS {
+        return None;
+    }
+    if b.heightfield_version != version {
+        return Some(Reason::Heights);
+    }
+    let d = edge_displacement(b.toward_game, toward, relief, longest);
+    (d > EDGE_TOLERANCE_TEXELS * texel).then_some(Reason::SunMoved(d))
+}
+
+/// The far half's march for this frame, if the far map `far` can be marched beside the near
+/// map `near`: published with valid heights, laid out with the near map's side and
+/// [`FAR_TEXEL_RATIO`] times its texel (the receivers find it from the near map's uniform), and
+/// the light above the cut-off.
+pub fn far_march(far: &SunHeightfield, near: &SunHeightfield, toward_game: Vec3) -> Option<(MarchParams, FarPart)> {
+    if far.is_empty() || far.valid_texels == 0 || far.image.is_none() || near.is_empty() {
+        return None;
+    }
+    if far.side != near.side || (far.texel - near.texel * FAR_TEXEL_RATIO as f32).abs() > 1.0e-3 {
+        return None;
+    }
+    let params = march_params(toward_game, far.texel, far.side as u32, far.min, far.max).ok()?;
+    let (skip_min, skip_max) = far_skip_rect(near.origin, near.texel * near.side as f32, far.origin, far.texel);
+    Some((params, FarPart { out_row: near.side as u32, skip_min, skip_max }))
+}
+
+/// Whether the developer aid `NVF_PLAY_DEBUG_TERRAIN_SHADOWS_FAR` (dev-aids builds only) lets
+/// the far map be built: yes unless it says off (`0`, `off`, `false`, `no`).
+pub fn far_aid_allows(value: Option<&str>) -> bool {
+    !matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
 }
 
 /// Whether terrain shadows are computed and drawn: the settings row
@@ -631,6 +862,9 @@ pub fn terrain_slot(wanted: bool, out: &TerrainShadows) -> (bool, Option<crate::
         uv_offset: out.uv_offset,
         texel: out.texel,
         side: out.side,
+        base_y: out.base_y(),
+        far_offset: out.far.as_ref().filter(|f| f.side == out.side).map(|f| f.uv_offset),
+        far_base_y: out.far.as_ref().filter(|f| f.side == out.side).map_or(0.0, |f| f.base_y),
     });
     (wanted, terrain)
 }
@@ -698,9 +932,43 @@ pub struct TerrainShadows {
     pub steps: u32,
     /// Why there is no map ("" while there is one).
     pub reason: &'static str,
+    /// The far map in rows `side..2·side` of the same image (docs/design/far-shadows.md), when
+    /// one is published with this map; `None`: the near map alone (the image may then be
+    /// `side` rows).
+    pub far: Option<FarMap>,
+}
+
+/// The far half of a publication (docs/design/far-shadows.md): the near map's side,
+/// [`FAR_TEXEL_RATIO`] times its texel, in rows `side..2·side` of [`TerrainShadows::image`];
+/// R = S_out (the casters outside the near window, for a receiver inside it), G its caster's
+/// distance, B the relief, A = S_all (every caster).
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // the receivers read the uv offset; the rest describes it (Debug, the log)
+pub struct FarMap {
+    /// Game x, y of its texel (0, 0)'s south-west corner.
+    pub origin: Vec2,
+    pub texel: f32,
+    pub side: u32,
+    /// `uv = bevy.xz · uv_scale + uv_offset` over the far map.
+    pub uv_scale: Vec2,
+    pub uv_offset: Vec2,
+    /// The far heightfield's version and generation it was marched from.
+    pub heightfield_version: u64,
+    pub heightfield_generation: u64,
+    /// The near window's south-west corner it left to the near map.
+    pub near_origin: Vec2,
+    /// The light it was marched for, towards the light, Bevy axes.
+    pub light_dir: Vec3,
+    /// Height baseline `0.5 * (bottom + top)` subtracted from `Rgba16Float` far heights.
+    pub base_y: f32,
 }
 
 impl TerrainShadows {
+    /// Height baseline `0.5 * (min + max)` subtracted from `Rgba16Float` near heights.
+    pub fn base_y(&self) -> f32 {
+        0.5 * (self.min + self.max)
+    }
+
     /// The world-to-uv transform for a map with south-west corner `origin` (game x, y) of
     /// `side` texels of `texel` units: Bevy (x, z) is game (x, −y), v grows northwards.
     pub fn uv_transform(origin: Vec2, texel: f32, side: u32) -> (Vec2, Vec2) {
@@ -723,9 +991,32 @@ impl TerrainShadows {
 #[derive(Clone, Debug)]
 struct Job {
     id: u64,
-    heights: Handle<Image>,
+    /// The near half: marched from `heights`, or copied from the published target when only the
+    /// far half is due (#8226 slice 1).
+    near: NearJob,
     target: Handle<Image>,
-    params: MarchParams,
+    side: u32,
+    /// The far half (docs/design/far-shadows.md): marched, copied from the published target, or
+    /// none (the target's far rows are not read then).
+    far: Option<FarJob>,
+}
+
+/// The near half of a [`Job`].
+#[derive(Clone, Debug)]
+enum NearJob {
+    /// March the near heightfield `heights` into rows `0..side` of the target.
+    March { heights: Handle<Image>, params: MarchParams },
+    /// Copy rows `0..side` of `from` (the published target) into the target.
+    Copy { from: Handle<Image> },
+}
+
+/// The far half of a [`Job`].
+#[derive(Clone, Debug)]
+enum FarJob {
+    /// March the far heightfield `heights` into rows `part.out_row..` of the target.
+    March { heights: Handle<Image>, params: MarchParams, part: FarPart },
+    /// Copy rows `side..2·side` of `from` (the published target) into the target.
+    Copy { from: Handle<Image> },
 }
 
 #[derive(Resource, Clone, Debug, Default)]
@@ -752,6 +1043,21 @@ impl ExtractResource<RenderApp> for TerrainShadows {
 #[derive(Resource, Clone, Default)]
 struct JobsDone(Arc<AtomicU64>);
 
+/// The last job whose far half the render world recorded (its march or its copy); stored
+/// before [`JobsDone`], so a done job's far half is known with it. A job whose far half could
+/// not be recorded (its textures did not fit) is published without a far map.
+#[derive(Resource, Clone, Default)]
+struct FarJobsDone(Arc<AtomicU64>);
+
+/// `NVF_PLAY_DEBUG_TERRAIN_SHADOWS_FAR` ([`far_aid_allows`]): whether the far map may be built.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+struct FarAid(bool);
+
+/// `NVF_PLAY_DEBUG_TERRAIN_SHADOWS_STATICS` (read as [`far_aid_allows`] reads its aid): whether
+/// the placed statics may cast (docs/design/far-shadows.md §9).
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+struct StaticsAid(bool);
+
 /// The job in flight and what it was asked for.
 #[derive(Clone, Debug)]
 struct Pending {
@@ -766,22 +1072,38 @@ struct Pending {
     origin: Vec2,
     requested_at: f32,
     reason: String,
+    /// True when the job copies the published near rows instead of marching them (#8226 slice 1):
+    /// `publish` keeps the published near metadata and `Producer::basis` unchanged.
+    near_copied: bool,
+    /// What the job's far half holds (marched now or copied), if any.
+    far: Option<FarBasis>,
+    /// Why its far half was marched (`None`: copied or none).
+    far_reason: Option<String>,
 }
 
 /// The main world's side of the producer.
 #[derive(Resource, Default)]
 struct Producer {
-    /// The two targets (made on the first job) and their side.
+    /// The two targets (made on the first job), their side and rows (`2·side` while the far
+    /// map is wanted).
     targets: Option<[Handle<Image>; 2]>,
     target_side: u32,
+    target_rows: u32,
     /// The published target.
     front: Option<usize>,
     pending: Option<Pending>,
     /// What the published map was computed for.
     basis: Option<Basis>,
+    /// What the published far half was marched for.
+    far_basis: Option<FarBasis>,
     /// The last job id given out (never reset: [`JobsDone`] keeps the last one done).
     last_id: u64,
     last_log: Option<f32>,
+    last_far_log: Option<f32>,
+    /// When a far march was last asked for (real seconds): a first far march is held to
+    /// [`FAR_MIN_INTERVAL_SECS`] too, so a far half the render world cannot record is not
+    /// asked for again every frame.
+    last_far_request: Option<f32>,
 }
 
 /// `NVF_PLAY_DEBUG_TERRAIN_SHADOW_DUMP` (module notes, "Debug aids").
@@ -806,9 +1128,21 @@ impl Plugin for TerrainShadowsPlugin {
             app.init_resource::<TerrainShadowsWanted>().init_resource::<TerrainShadowsProducerWanted>();
         }
         app.insert_resource(TerrainShadowsForced(forced));
+        let far_aid = far_aid_allows(crate::dev_aids::var("NVF_PLAY_DEBUG_TERRAIN_SHADOWS_FAR").as_deref());
+        if !far_aid {
+            info!("terrain shadows: no far map (NVF_PLAY_DEBUG_TERRAIN_SHADOWS_FAR)");
+        }
+        app.insert_resource(FarAid(far_aid));
+        let statics_aid = far_aid_allows(crate::dev_aids::var("NVF_PLAY_DEBUG_TERRAIN_SHADOWS_STATICS").as_deref());
+        if !statics_aid {
+            info!("terrain shadows: no placed statics (NVF_PLAY_DEBUG_TERRAIN_SHADOWS_STATICS)");
+        }
+        app.insert_resource(StaticsAid(statics_aid));
         let path = std::env::var_os("NVF_PLAY_DEBUG_TERRAIN_SHADOW_DUMP").filter(|v| !v.is_empty()).map(PathBuf::from);
         let done = JobsDone::default();
+        let far_done = FarJobsDone::default();
         app.insert_resource(done.clone())
+            .insert_resource(far_done.clone())
             .insert_resource(DumpAid { path, asked: false })
             .init_resource::<TerrainShadows>()
             .init_resource::<ShadowJob>()
@@ -817,7 +1151,7 @@ impl Plugin for TerrainShadowsPlugin {
             .add_systems(
                 Update,
                 (
-                    (follow_graphics.run_if(graphics_or_air_changed), follow_wanted)
+                    (follow_graphics.run_if(graphics_or_air_changed), follow_wanted, follow_far)
                         .chain()
                         .before(crate::sun_heightfield::stop_heightfield)
                         .before(crate::sun_heightfield::update_heightfield),
@@ -828,11 +1162,12 @@ impl Plugin for TerrainShadowsPlugin {
                         feed_sun_visibility.run_if(feeding_needed),
                     )
                         .chain()
-                        .after(crate::sun_heightfield::update_heightfield),
+                        .after(crate::sun_heightfield::update_heightfield)
+                        .after(crate::sun_heightfield::update_far_heightfield),
                 ),
             );
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
-        render_app.insert_resource(done).init_resource::<ProducerPipeline>().add_systems(
+        render_app.insert_resource(done).insert_resource(far_done).init_resource::<ProducerPipeline>().add_systems(
             RenderGraph,
             // Before every view's passes, so a map published later is complete on the GPU
             // before anything samples it.
@@ -862,6 +1197,28 @@ fn follow_wanted(wanted: Res<TerrainShadowsProducerWanted>, mut heightfield: Res
     }
 }
 
+/// The far map's heightfield follows the switch (the row or its override), never the light in
+/// the air alone, and the developer aid can keep it off (docs/design/far-shadows.md §8).
+fn follow_far(
+    wanted: Res<TerrainShadowsWanted>,
+    (aid, statics_aid): (Option<Res<FarAid>>, Option<Res<StaticsAid>>),
+    far: Option<ResMut<FarHeightfieldWanted>>,
+    statics: Option<ResMut<StaticsWanted>>,
+) {
+    if !wanted.is_changed() {
+        return;
+    }
+    let want = wanted.0 && aid.is_none_or(|a| a.0);
+    if let Some(mut far) = far.filter(|f| f.0 != want) {
+        far.0 = want;
+    }
+    // The placed statics follow the row too (§9), whatever the far map's aid says.
+    let want_statics = wanted.0 && statics_aid.is_none_or(|a| a.0);
+    if let Some(mut statics) = statics.filter(|s| s.0 != want_statics) {
+        statics.0 = want_statics;
+    }
+}
+
 /// Switched off: nothing published, no job, the targets freed.
 fn stop_terrain_shadows(mut producer: ResMut<Producer>, mut job: ResMut<ShadowJob>, mut out: ResMut<TerrainShadows>, mut images: ResMut<Assets<Image>>) {
     let had = producer.targets.is_some() || out.is_active() || job.0.is_some();
@@ -882,9 +1239,11 @@ fn stop_terrain_shadows(mut producer: ResMut<Producer>, mut job: ResMut<ShadowJo
     }
 }
 
-/// A target: `side` × `side`, written by the pass, sampled with loads or nearest.
-fn target_image(side: u32) -> Image {
-    let mut image = Image::new_uninit(Extent3d { width: side, height: side, depth_or_array_layers: 1 }, TextureDimension::D2, OUTPUT_FORMAT, RenderAssetUsages::RENDER_WORLD);
+/// A target of `side` columns and `rows` rows, written by the pass, sampled with loads or
+/// nearest: `side` × `side` for the near map alone, `2·side` rows with the far map under it
+/// (`Image::new_uninit` gives it COPY_SRC and COPY_DST, which the far half's copy needs).
+fn target_image_rows(side: u32, rows: u32) -> Image {
+    let mut image = Image::new_uninit(Extent3d { width: side, height: rows, depth_or_array_layers: 1 }, TextureDimension::D2, OUTPUT_FORMAT, RenderAssetUsages::RENDER_WORLD);
     image.texture_descriptor.usage |= TextureUsages::STORAGE_BINDING;
     image.sampler = ImageSampler::nearest();
     image
@@ -894,11 +1253,13 @@ fn target_image(side: u32) -> Image {
 fn go_dark(why: &'static str, producer: &mut Producer, job: &mut ResMut<ShadowJob>, out: &mut ResMut<TerrainShadows>) {
     producer.pending = None;
     producer.basis = None;
+    producer.far_basis = None;
     if job.0.is_some() {
         job.0 = None;
     }
     if out.is_active() || out.reason != why {
         out.image = None;
+        out.far = None;
         out.reason = why;
         out.version += 1;
         info!("terrain shadows: none ({why})");
@@ -907,10 +1268,10 @@ fn go_dark(why: &'static str, producer: &mut Producer, job: &mut ResMut<ShadowJo
 
 #[allow(clippy::too_many_arguments)]
 fn update_terrain_shadows(
-    field: Res<SunHeightfield>,
+    (field, far_field, far_wanted): (Res<SunHeightfield>, Option<Res<FarSunHeightfield>>, Option<Res<FarHeightfieldWanted>>),
     sun: Query<&Transform, With<crate::sky::Sun>>,
     time: Res<Time<Real>>,
-    done: Res<JobsDone>,
+    (done, far_done): (Res<JobsDone>, Option<Res<FarJobsDone>>),
     mut producer: ResMut<Producer>,
     mut job: ResMut<ShadowJob>,
     mut out: ResMut<TerrainShadows>,
@@ -918,6 +1279,10 @@ fn update_terrain_shadows(
 ) {
     let now = time.elapsed_secs();
     let producer = &mut *producer;
+    // The far map (docs/design/far-shadows.md): only while its heightfield is wanted (the row,
+    // never the light in the air alone); otherwise none of what follows touches it.
+    let far_on = far_wanted.is_some_and(|w| w.0);
+    let far_field: Option<&SunHeightfield> = far_field.as_deref().map(|f| &f.0).filter(|_| far_on);
     // T0 started over (another worldspace, an interior, switched off and on): a published
     // map or a job in flight of the earlier heights describes other terrain. Drop both and
     // show no terrain shadow (the neutral input) until a map of the new heights is complete;
@@ -927,11 +1292,23 @@ fn update_terrain_shadows(
     if stale_pending || stale_map {
         go_dark("heightfield started over", producer, &mut job, &mut out);
     }
+    // The far half alone is dropped when the far map is off or its heights started over; the
+    // near map stays.
+    if out.far.as_ref().is_some_and(|f| far_field.is_none_or(|ff| ff.generation != f.heightfield_generation)) {
+        out.far = None;
+        out.version += 1;
+        producer.far_basis = None;
+        info!("terrain shadows (far): none");
+    }
     // A job the render world has recorded becomes the publication, if it is of these heights'
     // generation (always so after the check above; checked again where it is accepted).
     if producer.pending.as_ref().is_some_and(|p| p.generation == field.generation && done.0.load(Ordering::Acquire) >= p.id) {
         if let (Some(p), Some(targets)) = (producer.pending.take(), producer.targets.as_ref()) {
-            publish(&p, targets[p.target].clone(), now, producer, &mut out);
+            // Its far half counts only if the render world recorded it and its heights are of
+            // the far map's current generation.
+            let far_recorded = far_done.as_ref().is_some_and(|d| d.0.load(Ordering::Acquire) >= p.id);
+            let far_ok = far_recorded && p.far.is_some_and(|b| far_field.is_some_and(|ff| ff.generation == b.generation));
+            publish(&p, targets[p.target].clone(), now, far_ok, producer, &mut out);
         }
         if job.0.is_some() {
             job.0 = None;
@@ -948,9 +1325,13 @@ fn update_terrain_shadows(
         Ok(p) => p,
         Err(why) => return go_dark(why, producer, &mut job, &mut out),
     };
-    // One job at a time; one asked for older heights is asked again with the new ones.
+    // One job at a time; one asked for older heights is asked again with the new ones. Its far
+    // half stays as it was asked for while the near window stands; when the near window moved,
+    // the far half's skip rectangle (or the copied half's) is of the old window, so it is
+    // marched again for the new one, or dropped when the far map cannot be marched now.
     if let Some(p) = producer.pending.as_mut() {
         if p.heightfield_version != field.version {
+            let moved = p.origin != field.origin;
             producer.last_id += 1;
             p.id = producer.last_id;
             p.params = params;
@@ -960,25 +1341,105 @@ fn update_terrain_shadows(
             p.toward_game = toward_game;
             p.requested_at = now;
             p.reason = "heightfield changed while computing".into();
+            p.near_copied = false;
+            let mut far = job.0.as_ref().and_then(|j| j.far.clone());
+            if moved && far.is_some() {
+                let plan = far_field.and_then(|ff| far_march(ff, &field, toward_game).map(|plan| (ff, plan)));
+                match plan {
+                    Some((ff, (far_params, part))) if ff.image.is_some() => {
+                        p.far = Some(FarBasis {
+                            toward_game,
+                            toward_bevy,
+                            heightfield_version: ff.version,
+                            generation: ff.generation,
+                            origin: ff.origin,
+                            near_origin: field.origin,
+                            requested_at: now,
+                            params: far_params,
+                            part,
+                        });
+                        p.far_reason = Some(Reason::NearMoved.to_string());
+                        far = Some(FarJob::March { heights: ff.image.clone().unwrap_or_default(), params: far_params, part });
+                        producer.last_far_request = Some(now);
+                    }
+                    _ => {
+                        p.far = None;
+                        p.far_reason = None;
+                        far = None;
+                    }
+                }
+            }
             if let Some(targets) = producer.targets.as_ref() {
-                job.0 = Some(Job { id: p.id, heights, target: targets[p.target].clone(), params });
+                job.0 = Some(Job { id: p.id, near: NearJob::March { heights, params }, target: targets[p.target].clone(), side, far });
             }
         }
         return;
     }
     let basis = if out.is_active() { producer.basis.as_ref() } else { None };
     let longest = field.side as f32 * field.texel * std::f32::consts::SQRT_2;
-    let Some(reason) = update_reason(basis, now, field.version, toward_game, field.max - field.min, field.texel, longest) else { return };
-    if producer.targets.is_none() || producer.target_side != side {
-        producer.targets = Some([images.add(target_image(side)), images.add(target_image(side))]);
+    let near_reason = update_reason(basis, now, field.version, toward_game, field.max - field.min, field.texel, longest);
+    // The far half's own cadence (docs/design/far-shadows.md §4).
+    let far_plan = far_field.and_then(|ff| far_march(ff, &field, toward_game).map(|plan| (ff, plan)));
+    let far_published = if out.far.is_some() { producer.far_basis.as_ref() } else { None };
+    let far_reason = far_plan.as_ref().and_then(|(ff, _)| {
+        let far_longest = ff.side as f32 * ff.texel * std::f32::consts::SQRT_2;
+        far_update_reason(far_published, now, ff.version, field.origin, toward_game, ff.max - ff.min, ff.texel, far_longest)
+    });
+    let far_floor = producer.last_far_request.is_none_or(|t| now - t >= FAR_MIN_INTERVAL_SECS);
+    let far_reason = far_reason.filter(|r| far_floor || matches!(r, Reason::NearMoved));
+    if near_reason.is_none() && far_reason.is_none() {
+        return;
+    }
+    let rows = if far_on { 2 * side } else { side };
+    if producer.targets.is_none() || producer.target_side != side || producer.target_rows != rows {
+        producer.targets = Some([images.add(target_image_rows(side, rows)), images.add(target_image_rows(side, rows))]);
         producer.target_side = side;
+        producer.target_rows = rows;
         producer.front = None;
+        producer.far_basis = None;
     }
     let Some(targets) = producer.targets.as_ref() else { return };
     let target = producer.front.map_or(0, |f| 1 - f);
+    // The near half: marched when due (or when no current front target can be copied), else
+    // copied from the published target's rows `0..side` so a far-only update does not re-march
+    // the whole near map (#8226 slice 1).
+    let can_copy_near = near_reason.is_none()
+        && out.is_active()
+        && producer.basis.is_some()
+        && out.side == side
+        && out.heightfield_version == field.version
+        && out.origin == field.origin;
+    let (near_job, near_copied) = match (can_copy_near, producer.front) {
+        (true, Some(front)) => (NearJob::Copy { from: targets[front].clone() }, true),
+        _ => (NearJob::March { heights, params }, false),
+    };
+    // The far half: marched when due, else the published one's rows copied while it is still
+    // valid for this near window, else none.
+    let (far_job, far_basis, far_why) = match (far_reason, far_plan) {
+        (Some(reason), Some((ff, (far_params, part)))) if ff.image.is_some() => {
+            let basis = FarBasis {
+                toward_game,
+                toward_bevy,
+                heightfield_version: ff.version,
+                generation: ff.generation,
+                origin: ff.origin,
+                near_origin: field.origin,
+                requested_at: now,
+                params: far_params,
+                part,
+            };
+            let heights = ff.image.clone().unwrap_or_default();
+            producer.last_far_request = Some(now);
+            (Some(FarJob::March { heights, params: far_params, part }), Some(basis), Some(reason.to_string()))
+        }
+        _ => match (producer.front, producer.far_basis.filter(|b| out.far.is_some() && b.near_origin == field.origin && rows == 2 * side)) {
+            (Some(front), Some(basis)) => (Some(FarJob::Copy { from: targets[front].clone() }), Some(basis), None),
+            _ => (None, None, None),
+        },
+    };
     producer.last_id += 1;
     let id = producer.last_id;
-    job.0 = Some(Job { id, heights, target: targets[target].clone(), params });
+    job.0 = Some(Job { id, near: near_job, target: targets[target].clone(), side, far: far_job });
     producer.pending = Some(Pending {
         id,
         target,
@@ -989,56 +1450,111 @@ fn update_terrain_shadows(
         generation: field.generation,
         origin: field.origin,
         requested_at: now,
-        reason: reason.to_string(),
+        reason: near_reason.map_or_else(|| "for the far map".to_string(), |r| r.to_string()),
+        near_copied,
+        far: far_basis,
+        far_reason: far_why,
     });
 }
 
-/// Publish a finished job's map and log it (at most one line a second).
-fn publish(p: &Pending, image: Handle<Image>, now: f32, producer: &mut Producer, out: &mut TerrainShadows) {
-    let (_, elevation, azimuth) = light_angles(p.toward_game).unwrap_or_default();
-    let (uv_scale, uv_offset) = TerrainShadows::uv_transform(p.origin, p.params.texel, p.params.side);
-    *out = TerrainShadows {
-        image: Some(image),
-        origin: p.origin,
-        texel: p.params.texel,
-        side: p.params.side,
-        uv_scale,
-        uv_offset,
-        light_dir: p.toward_bevy,
-        elevation,
-        azimuth,
-        computed_at: p.requested_at,
-        heightfield_version: p.heightfield_version,
-        heightfield_generation: p.generation,
-        version: out.version + 1,
-        min: p.params.bottom,
-        max: p.params.top,
-        steps: p.params.steps,
-        reason: "",
-    };
-    producer.front = Some(p.target);
-    producer.basis = Some(Basis { toward: p.toward_game, heightfield_version: p.heightfield_version, requested_at: p.requested_at });
-    if producer.last_log.is_none_or(|t| now - t >= LOG_INTERVAL_SECS) {
-        producer.last_log = Some(now);
-        info!(
-            "terrain shadows: published v{} for sun elevation {:.2} azimuth {:.1}, heightfield v{}, {} steps, {}",
-            out.version,
-            elevation.to_degrees(),
-            azimuth.to_degrees().rem_euclid(360.0),
-            p.heightfield_version,
-            p.params.steps,
-            p.reason
-        );
+/// Publish a finished job's map and log it (at most one line a second); its far half too when
+/// `far_ok` (recorded by the render world, of the far heights' current generation).
+fn publish(p: &Pending, image: Handle<Image>, now: f32, far_ok: bool, producer: &mut Producer, out: &mut TerrainShadows) {
+    let far_basis = p.far.filter(|_| far_ok);
+    let far = far_basis.map(|b| {
+        let (uv_scale, uv_offset) = TerrainShadows::uv_transform(b.origin, b.params.texel, b.params.side);
+        FarMap {
+            origin: b.origin,
+            texel: b.params.texel,
+            side: b.params.side,
+            uv_scale,
+            uv_offset,
+            heightfield_version: b.heightfield_version,
+            heightfield_generation: b.generation,
+            near_origin: b.near_origin,
+            light_dir: b.toward_bevy,
+            base_y: 0.5 * (b.params.bottom + b.params.top),
+        }
+    });
+    if p.near_copied {
+        out.image = Some(image);
+        out.version += 1;
+        out.reason = "";
+        out.far = far;
+        producer.front = Some(p.target);
+        producer.far_basis = far_basis;
+    } else {
+        let (_, elevation, azimuth) = light_angles(p.toward_game).unwrap_or_default();
+        let (uv_scale, uv_offset) = TerrainShadows::uv_transform(p.origin, p.params.texel, p.params.side);
+        *out = TerrainShadows {
+            image: Some(image),
+            origin: p.origin,
+            texel: p.params.texel,
+            side: p.params.side,
+            uv_scale,
+            uv_offset,
+            light_dir: p.toward_bevy,
+            elevation,
+            azimuth,
+            computed_at: p.requested_at,
+            heightfield_version: p.heightfield_version,
+            heightfield_generation: p.generation,
+            version: out.version + 1,
+            min: p.params.bottom,
+            max: p.params.top,
+            steps: p.params.steps,
+            reason: "",
+            far,
+        };
+        producer.front = Some(p.target);
+        producer.basis = Some(Basis { toward: p.toward_game, heightfield_version: p.heightfield_version, requested_at: p.requested_at });
+        producer.far_basis = far_basis;
+        if producer.last_log.is_none_or(|t| now - t >= LOG_INTERVAL_SECS) {
+            producer.last_log = Some(now);
+            info!(
+                "terrain shadows: published v{} for sun elevation {:.2} azimuth {:.1}, heightfield v{}, {} steps, {}",
+                out.version,
+                elevation.to_degrees(),
+                azimuth.to_degrees().rem_euclid(360.0),
+                p.heightfield_version,
+                p.params.steps,
+                p.reason
+            );
+        }
+    }
+    // The far half's march, at most one line a second (docs/design/far-shadows.md §4).
+    if let (Some(b), Some(why)) = (far_basis, p.far_reason.as_deref()) {
+        if producer.last_far_log.is_none_or(|t| now - t >= LOG_INTERVAL_SECS) {
+            producer.last_far_log = Some(now);
+            let (_, far_elevation, _) = light_angles(b.toward_game).unwrap_or_default();
+            info!(
+                "terrain shadows (far): marched v{} for sun elevation {:.2}, far heightfield v{}, span {:.0} units, texel {}, near window skipped at texels ({:.0},{:.0})-({:.0},{:.0}), {}",
+                out.version,
+                far_elevation.to_degrees(),
+                b.heightfield_version,
+                b.params.texel * b.params.side as f32,
+                b.params.texel,
+                b.part.skip_min.x,
+                b.part.skip_min.y,
+                b.part.skip_max.x,
+                b.part.skip_max.y,
+                why
+            );
+        }
     }
 }
 
-/// The render world's side: the pipeline (asked for on the first job) and the last job run.
+/// The render world's side: the pipeline (asked for on the first job), persistent uniform
+/// buffers for the near and far dispatches, and the last job run.
 #[derive(Resource, Default)]
 struct ProducerPipeline {
     layout: Option<BindGroupLayoutDescriptor>,
     id: Option<CachedComputePipelineId>,
+    params_buf: Option<Buffer>,
+    far_params_buf: Option<Buffer>,
     last_dispatched: u64,
     warned: bool,
+    far_warned: bool,
 }
 
 /// The pass's bindings: 0 the heightfield (`texture_2d<f32>`, unfilterable), 1 the target
@@ -1060,11 +1576,11 @@ fn layout_descriptor() -> BindGroupLayoutDescriptor {
 #[allow(clippy::too_many_arguments)]
 fn produce_terrain_shadows(
     job: Res<ShadowJob>,
-    done: Res<JobsDone>,
+    (done, far_done): (Res<JobsDone>, Option<Res<FarJobsDone>>),
     mut pipe: ResMut<ProducerPipeline>,
     cache: Res<PipelineCache>,
     gpu_images: Res<RenderAssets<GpuImage>>,
-    device: Res<RenderDevice>,
+    (device, queue): (Res<RenderDevice>, Res<RenderQueue>),
     assets: Res<AssetServer>,
     mut ctx: RenderContext,
 ) {
@@ -1089,24 +1605,53 @@ fn produce_terrain_shadows(
             id
         }
     };
-    let (Some(pipeline), Some(layout)) = (cache.get_compute_pipeline(id), pipe.layout.as_ref()) else { return };
-    let (Some(heights), Some(target)) = (gpu_images.get(&job.heights), gpu_images.get(&job.target)) else { return };
-    let side = job.params.side;
-    let fits = heights.texture.width() == side
-        && heights.texture.height() == side
-        && heights.texture.format() == crate::sun_heightfield::IMAGE_FORMAT
-        && target.texture.width() == side
-        && target.texture.height() == side
-        && target.texture.format() == OUTPUT_FORMAT
-        && target.texture.usage().contains(TextureUsages::STORAGE_BINDING);
-    if !fits {
+    let (Some(pipeline), Some(layout_desc)) = (cache.get_compute_pipeline(id), pipe.layout.as_ref()) else { return };
+    let Some(target) = gpu_images.get(&job.target) else { return };
+    // Wait for every heightfield / source image this job reads to be uploaded.
+    match &job.near {
+        NearJob::March { heights, .. } => {
+            if gpu_images.get(heights).is_none() {
+                return;
+            }
+        }
+        NearJob::Copy { from } => {
+            if gpu_images.get(from).is_none() {
+                return;
+            }
+        }
+    }
+    if let Some(FarJob::March { heights: far_heights, .. }) = &job.far {
+        if gpu_images.get(far_heights).is_none() {
+            return;
+        }
+    }
+    let side = job.side;
+    let target_ok = target.texture.width() == side
+        && (target.texture.height() == side || target.texture.height() == 2 * side)
+        && target.texture.format() == OUTPUT_FORMAT;
+    let near_fits = match &job.near {
+        NearJob::March { heights, params } => gpu_images.get(heights).is_some_and(|h| {
+            target_ok
+                && params.side == side
+                && h.texture.width() == side
+                && h.texture.height() == side
+                && h.texture.format() == crate::sun_heightfield::IMAGE_FORMAT
+                && target.texture.usage().contains(TextureUsages::STORAGE_BINDING)
+        }),
+        NearJob::Copy { from } => gpu_images.get(from).is_some_and(|src| {
+            target_ok
+                && src.texture.width() == side
+                && (src.texture.height() == side || src.texture.height() == 2 * side)
+                && src.texture.format() == OUTPUT_FORMAT
+                && src.texture.usage().contains(TextureUsages::COPY_SRC)
+                && target.texture.usage().contains(TextureUsages::COPY_DST)
+        }),
+    };
+    if !near_fits {
         if !pipe.warned {
             pipe.warned = true;
             warn!(
-                "terrain shadows: textures do not fit the job (side {side}; heights {}x{} {:?}, target {}x{} {:?}); not computed",
-                heights.texture.width(),
-                heights.texture.height(),
-                heights.texture.format(),
+                "terrain shadows: textures do not fit the job (side {side}; target {}x{} {:?}); not computed",
                 target.texture.width(),
                 target.texture.height(),
                 target.texture.format()
@@ -1114,28 +1659,108 @@ fn produce_terrain_shadows(
         }
         return;
     }
-    let layout = cache.get_bind_group_layout(layout);
-    let max_mip = crate::sun_heightfield::max_mip_level(side as usize)
-        .min(heights.texture.mip_level_count().saturating_sub(1));
-    let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("terrain_shadows_params"),
-        contents: &params_bytes(&job.params, max_mip),
-        usage: BufferUsages::UNIFORM,
-    });
-    let group = device.create_bind_group("terrain_shadows", &layout, &BindGroupEntries::sequential((&heights.texture_view, &target.texture_view, buffer.as_entire_binding())));
-    let groups = side.div_ceil(WORKGROUP);
-    let diagnostics = ctx.diagnostic_recorder();
-    let diagnostics = diagnostics.as_deref();
-    let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("terrain_shadows"), timestamp_writes: None });
-    let span = diagnostics.time_span(&mut pass, "terrain_shadows");
-    pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, &group, &[]);
-    pass.dispatch_workgroups(groups, groups, 1);
-    span.end(&mut pass);
+    let layout = cache.get_bind_group_layout(layout_desc);
+    let pipe = &mut *pipe;
+    let (near_group, near_copy) = match &job.near {
+        NearJob::March { heights, params } => {
+            let h = gpu_images.get(heights).expect("checked above");
+            let max_mip = crate::sun_heightfield::max_mip_level(side as usize).min(h.texture.mip_level_count().saturating_sub(1));
+            let buf = pipe.params_buf.get_or_insert_with(|| {
+                device.create_buffer(&BufferDescriptor {
+                    label: Some("terrain_shadows_params"),
+                    size: PARAMS_BYTES as u64,
+                    usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            });
+            queue.write_buffer(buf, 0, &params_bytes(params, max_mip));
+            let group = device.create_bind_group("terrain_shadows", &layout, &BindGroupEntries::sequential((&h.texture_view, &target.texture_view, buf.as_entire_binding())));
+            (Some((group, side.div_ceil(WORKGROUP))), None)
+        }
+        NearJob::Copy { from } => (None, gpu_images.get(from)),
+    };
+    // The far half (docs/design/far-shadows.md): its march in the same pass, with its own
+    // heights and parameters, into the target's rows under the near map; or the published
+    // target's far rows copied after the pass. Either only where the textures fit; a far half
+    // not recorded is not published (`FarJobsDone`).
+    let far_group = match &job.far {
+        Some(FarJob::March { heights: far_heights, params: far_params, part }) => gpu_images.get(far_heights).filter(|h| far_fits(h, target, far_params, part)).map(|h| {
+            let far_max_mip = crate::sun_heightfield::max_mip_level(far_params.side as usize).min(h.texture.mip_level_count().saturating_sub(1));
+            let far_buf = pipe.far_params_buf.get_or_insert_with(|| {
+                device.create_buffer(&BufferDescriptor {
+                    label: Some("terrain_shadows_far_params"),
+                    size: PARAMS_BYTES as u64,
+                    usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            });
+            queue.write_buffer(far_buf, 0, &params_bytes_with(far_params, far_max_mip, Some(part)));
+            let far_bind = device.create_bind_group("terrain_shadows_far", &layout, &BindGroupEntries::sequential((&h.texture_view, &target.texture_view, far_buf.as_entire_binding())));
+            (far_bind, far_params.side.div_ceil(WORKGROUP))
+        }),
+        _ => None,
+    };
+    let far_copy = match &job.far {
+        Some(FarJob::Copy { from }) => gpu_images.get(from).filter(|src| {
+            src.texture.width() == side && src.texture.height() == 2 * side && target.texture.height() == 2 * side && src.texture.format() == OUTPUT_FORMAT && src.texture.usage().contains(TextureUsages::COPY_SRC) && target.texture.usage().contains(TextureUsages::COPY_DST)
+        }),
+        _ => None,
+    };
+    if job.far.is_some() && far_group.is_none() && far_copy.is_none() && !pipe.far_warned {
+        pipe.far_warned = true;
+        warn!("terrain shadows (far): the far half's textures do not fit its job (side {side}, target {}x{}); published without it", target.texture.width(), target.texture.height());
+    }
+    if near_group.is_some() || far_group.is_some() {
+        let diagnostics = ctx.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
+        let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("terrain_shadows"), timestamp_writes: None });
+        let span = diagnostics.time_span(&mut pass, "terrain_shadows");
+        pass.set_pipeline(pipeline);
+        if let Some((group, groups)) = near_group.as_ref() {
+            pass.set_bind_group(0, group, &[]);
+            pass.dispatch_workgroups(*groups, *groups, 1);
+        }
+        if let Some((far_bind, far_groups)) = far_group.as_ref() {
+            pass.set_bind_group(0, far_bind, &[]);
+            pass.dispatch_workgroups(*far_groups, *far_groups, 1);
+        }
+        span.end(&mut pass);
+    }
+    if let Some(src) = near_copy {
+        let from = src.texture.as_image_copy();
+        let to = target.texture.as_image_copy();
+        ctx.command_encoder().copy_texture_to_texture(from, to, Extent3d { width: side, height: side, depth_or_array_layers: 1 });
+    }
+    if let Some(src) = far_copy {
+        let mut from = src.texture.as_image_copy();
+        from.origin.y = side;
+        let mut to = target.texture.as_image_copy();
+        to.origin.y = side;
+        ctx.command_encoder().copy_texture_to_texture(from, to, Extent3d { width: side, height: side, depth_or_array_layers: 1 });
+    }
     pipe.last_dispatched = job.id;
     // Recorded in this frame's command buffers, submitted with them: from here on anything
-    // drawn later reads a complete map.
+    // drawn later reads a complete map. The far half's mark first, so a done job's is seen.
+    if far_group.is_some() || far_copy.is_some() {
+        if let Some(far_done) = far_done.as_ref() {
+            far_done.0.store(job.id, Ordering::Release);
+        }
+    }
     done.0.store(job.id, Ordering::Release);
+}
+
+/// Whether a far march's textures fit: its heights `side × side` in T0's format, the target
+/// as wide and holding the rows from `part.out_row` down, writable as storage.
+fn far_fits(heights: &GpuImage, target: &GpuImage, params: &MarchParams, part: &FarPart) -> bool {
+    let side = params.side;
+    heights.texture.width() == side
+        && heights.texture.height() == side
+        && heights.texture.format() == crate::sun_heightfield::IMAGE_FORMAT
+        && target.texture.width() == side
+        && target.texture.height() >= part.out_row + side
+        && part.out_row > 0
+        && target.texture.format() == OUTPUT_FORMAT
+        && target.texture.usage().contains(TextureUsages::STORAGE_BINDING)
 }
 
 /// The heightfield a dumped map was made from.
@@ -1194,7 +1819,11 @@ fn write_dump(path: &Path, data: &[u8], s: &DumpSnapshot) {
         warn!("terrain shadows: dump read back {} bytes for a {side}x{side} map; nothing written", data.len());
         return;
     }
-    let shadow_at = |i: usize| f32::from_le_bytes([data[i * stride], data[i * stride + 1], data[i * stride + 2], data[i * stride + 3]]);
+    let base_y = 0.5 * (s.min + s.max);
+    let shadow_at = |i: usize| {
+        let rel = half::f16::from_le_bytes([data[i * stride], data[i * stride + 1]]).to_f32();
+        if rel <= NO_SHADOW_F16_CUTOFF { NO_SHADOW } else { rel + base_y }
+    };
     let (lo, hi) = (s.min, s.max.max(s.min + 1.0));
     let grey = |v: f32| (((v - lo) / (hi - lo)).clamp(0.0, 1.0) * 255.0).round() as u8;
     let (mut shadow, mut height, mut mask) = (vec![0u8; n], vec![0u8; n], vec![0u8; n]);
@@ -1800,7 +2429,21 @@ mod tests {
             naga::TypeInner::Struct { members, span } => {
                 assert_eq!(*span as usize, PARAMS_BYTES);
                 let offsets: Vec<(&str, u32)> = members.iter().map(|m| (m.name.as_deref().unwrap_or(""), m.offset)).collect();
-                for (name, offset) in [("dir", 0), ("tan_texel", 8), ("texel", 12), ("top", 16), ("bottom", 20), ("side", 24), ("steps", 28), ("step_min", 32), ("max_mip", 36)] {
+                for (name, offset) in [
+                    ("dir", 0),
+                    ("tan_texel", 8),
+                    ("texel", 12),
+                    ("top", 16),
+                    ("bottom", 20),
+                    ("side", 24),
+                    ("steps", 28),
+                    ("step_min", 32),
+                    ("max_mip", 36),
+                    ("out_row", 40),
+                    ("far_map", 44),
+                    ("skip_min", 48),
+                    ("skip_max", 56),
+                ] {
                     assert!(offsets.contains(&(name, offset)), "{name} at {offset}: {offsets:?}");
                 }
             }
@@ -1808,8 +2451,8 @@ mod tests {
         }
         match &module.types[binding("shadow_out").2].inner {
             naga::TypeInner::Image { class: naga::ImageClass::Storage { format, access }, .. } => {
-                assert_eq!(*format, naga::StorageFormat::Rgba32Float);
-                assert_eq!(OUTPUT_FORMAT, TextureFormat::Rgba32Float);
+                assert_eq!(*format, naga::StorageFormat::Rgba16Float);
+                assert_eq!(OUTPUT_FORMAT, TextureFormat::Rgba16Float);
                 assert_eq!(OUTPUT_FORMAT.block_copy_size(None), Some(OUTPUT_TEXEL_BYTES as u32));
                 assert!(access.contains(naga::StorageAccess::STORE));
             }
@@ -1829,6 +2472,23 @@ mod tests {
         let f = |o: usize| f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         let u = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         assert_eq!((f(0), f(4), f(8), f(12), f(16), f(20), u(24), u(28), f(32), u(36)), (0.6, -0.8, 51.2, TEXEL, 900.0, -20.0, 512, STEPS, STEP_MIN, 9));
+        // The near map: row 0, no far flag, an empty skip rectangle (all zero).
+        assert_eq!((u(40), u(44), f(48), f(52), f(56), f(60)), (0, 0, 0.0, 0.0, 0.0, 0.0));
+        // The far map's part, where the shader reads it.
+        let part = FarPart { out_row: 512, skip_min: Vec2::new(192.0, 193.0), skip_max: Vec2::new(320.0, 321.0) };
+        let bytes = params_bytes_with(&p, 9, Some(&part));
+        let f = |o: usize| f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+        let u = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+        assert_eq!((u(36), u(40), u(44), f(48), f(52), f(56), f(60)), (9, 512, 1, 192.0, 193.0, 320.0, 321.0));
+        // The far map's statements: S_out starts at box_exit, S_all in A only runs a bounded
+        // pre-exit march for the 2-far-texel border ring (seeded with S_out), and the output row
+        // is 0 for the near map so its texels land where they always did.
+        assert!(source.contains("const SKIP_ALL_BORDER: f32 = 2.0;"));
+        assert!(source.contains("let exit_t = box_exit(p, params.dir, params.skip_min, params.skip_max);"));
+        assert!(source.contains("let o = march_range(own, max(own_t, exit_t + CELL_EPS), 1.0e30, NO_SHADOW);"));
+        assert!(source.contains("if needs_skip_all(own) {"));
+        assert!(source.contains("let a = march_range(own, own_t, exit_t, o.x);"));
+        assert!(source.contains("textureStore(shadow_out, own + vec2<i32>(0, i32(params.out_row)), encoded);"));
         // B: the relief, mirrored by `texel_relief`.
         assert!(source.contains("result.z = relief(own, h0.r);"));
         assert!(source.contains("return axis_relief(own, vec2<i32>(1, 0), h0) + axis_relief(own, vec2<i32>(0, 1), h0);"));
@@ -2059,4 +2719,373 @@ mod tests {
         app.update();
         assert_eq!(state(&app), (false, false, true), "and the row going off");
     }
+
+    /// The far map's skip rectangle (docs/design/far-shadows.md §4): the near window in far
+    /// texels, whole texels in both lighting modes, centred while both maps sit on the camera's
+    /// cell and moved by whole cells when the near window moves alone.
+    #[test]
+    fn far_skip_rect_is_the_near_window() {
+        use crate::sun_heightfield::{far_spec, near_spec};
+        for physical in [false, true] {
+            let (near, far) = (near_spec(physical), far_spec(physical));
+            let mut n = HeightGrid::new(near.texel, near.side).with_recentre(near.recentre);
+            let mut f = HeightGrid::new(far.texel, far.side).with_recentre(far.recentre);
+            n.follow((5, -3));
+            f.follow((5, -3));
+            let span = near.texel * near.side as f32;
+            let (lo, hi) = far_skip_rect(n.origin().unwrap(), span, f.origin().unwrap(), far.texel);
+            let per = CELL_SIZE / far.texel;
+            assert_eq!(lo, Vec2::splat(48.0 * per), "physical {physical}");
+            assert_eq!(hi - lo, Vec2::splat(32.0 * per));
+            assert_eq!((lo + hi) * 0.5, Vec2::splat(far.side as f32 * 0.5), "centred: 64 cells west and south, 16 of the near window");
+            // The near window moves 5 cells east, the far one stays: the rectangle moves 5 cells.
+            assert!(n.follow((10, -3)) && !f.follow((10, -3)));
+            let (lo2, hi2) = far_skip_rect(n.origin().unwrap(), span, f.origin().unwrap(), far.texel);
+            assert_eq!(lo2 - lo, Vec2::new(5.0 * per, 0.0));
+            assert_eq!(hi2 - lo2, hi - lo);
+            assert_eq!(lo2.fract(), Vec2::ZERO, "whole texels");
+        }
+    }
+
+    /// A post of height h on flat ground casts a shadow of length h / tan(e): on the far map's
+    /// 512-unit texels the last shaded receiver centre lies within one texel of it, from the
+    /// max-mip march as from the brute-force reference, and A (S_all) is R where nothing is
+    /// skipped.
+    #[test]
+    fn far_post_casts_h_over_tan_e() {
+        let (side, texel) = (128usize, 512.0f32);
+        let (post, row) = (100usize, 64usize);
+        for (h, deg) in [(2_000.0f32, 10.0f32), (3_000.0, 5.0), (800.0, 30.0)] {
+            let mut heights = vec![0.0f32; side * side];
+            heights[row * side + post] = h;
+            let valid = vec![1u8; side * side];
+            // The sun in the east: shadows fall west along the post's row.
+            let light = toward(deg.to_radians(), std::f32::consts::FRAC_PI_2);
+            let p = march_params(light, texel, side as u32, 0.0, h).unwrap();
+            let out = produce_far_output(&heights, &valid, &p, (Vec2::ZERO, Vec2::ZERO));
+            let reference = shadow_height_reference(&heights, &valid, side, texel, light);
+            let length = h / deg.to_radians().tan();
+            let mut first = None;
+            for c in 0..post {
+                let o = out[row * side + c];
+                assert_eq!(o.x, o.w, "nothing skipped: S_out is S_all");
+                assert_eq!(shadowed(0.0, o.x), shadowed(0.0, reference[row * side + c]), "column {c}");
+                if shadowed(0.0, o.x) && first.is_none() {
+                    first = Some(c);
+                }
+            }
+            let c = first.expect("a shadow");
+            assert!(c > 0, "the shadow ends inside the map");
+            // From the post's west edge to the farthest shaded receiver centre.
+            let reach = (post as f32 - (c as f32 + 0.5)) * texel;
+            assert!((reach - length).abs() <= texel, "h {h} at {deg} degrees: {reach} against {length}");
+            // Nothing east of the post (towards the sun) or off its row is shaded.
+            assert!((post + 1..side).all(|c| !shadowed(0.0, out[row * side + c].x)));
+            assert!((0..side).all(|c| !shadowed(0.0, out[40 * side + c].x)));
+        }
+    }
+
+    /// S_out leaves out the casters inside the near window (the skip rectangle) for a receiver
+    /// inside it; S_all in A keeps them in the 2-texel border ring feeding the near edge blend
+    /// and repeats S_out deep inside the skip rectangle (where receivers never read A); outside
+    /// the rectangle the two are one march.
+    #[test]
+    fn far_march_skips_the_near_window() {
+        let (side, texel) = (64usize, 512.0f32);
+        let mut heights = vec![0.0f32; side * side];
+        heights[32 * side + 40] = 4_000.0; // inside the near window
+        heights[32 * side + 56] = 5_000.0; // beyond it
+        let valid = vec![1u8; side * side];
+        let light = toward(10.0f32.to_radians(), std::f32::consts::FRAC_PI_2);
+        let p = march_params(light, texel, side as u32, 0.0, 5_000.0).unwrap();
+        let skip = (Vec2::splat(16.0), Vec2::splat(48.0));
+        let out = produce_far_output(&heights, &valid, &p, skip);
+        let at = |c: usize, r: usize| out[r * side + c];
+        let s = |h: f32, entry: f32| h - entry * p.tan_texel;
+        // Deep inside the skip rectangle: S_out from the far post (entry 25.5 texels off); A
+        // repeats S_out (receivers strictly inside the near window never read A).
+        let o = at(30, 32);
+        assert!(!needs_skip_all((30, 32), skip));
+        assert!((o.x - s(5_000.0, 25.5)).abs() < 0.5, "S_out {o}");
+        assert!((o.y - 25.5 * texel).abs() < 1.0, "G is S_out's caster's distance {o}");
+        assert_eq!(o.w, o.x, "interior skips redundant S_all march");
+        // In the 2-texel border ring: S_all keeps the near post (entry 22.5 texels from col 17),
+        // S_out keeps only the far post (entry 38.5 texels from col 17).
+        let b = at(17, 32);
+        assert!(needs_skip_all((17, 32), skip));
+        assert!((b.w - s(4_000.0, 22.5)).abs() < 0.5, "border S_all {b}");
+        assert!((b.x - s(5_000.0, 38.5)).abs() < 0.5, "border S_out {b}");
+        assert!(b.w > b.x);
+        // Outside the rectangle: one march, S_out = S_all, the far post's.
+        let o = at(52, 32);
+        assert_eq!(o.x, o.w);
+        assert!((o.x - s(5_000.0, 3.5)).abs() < 0.5, "{o}");
+        // In the border ring with only a caster inside along the ray: no S_out, shaded S_all.
+        let mut near_only = heights.clone();
+        near_only[32 * side + 56] = 0.0;
+        let out = produce_far_output(&near_only, &valid, &p, skip);
+        let b = out[32 * side + 17];
+        assert!(!shadowed(0.0, b.x) && shadowed(0.0, b.w), "S_out {} S_all {}", b.x, b.w);
+        let interior = out[32 * side + 30];
+        assert!(!shadowed(0.0, interior.x) && interior.w == interior.x);
+        // The CPU mirror's skip and border tests are the shader's: strict, on texel centres.
+        assert!(inside_skip((16, 16), skip) && inside_skip((47, 47), skip));
+        assert!(needs_skip_all((16, 30), skip) && needs_skip_all((17, 30), skip));
+        assert!(!needs_skip_all((18, 30), skip) && !needs_skip_all((45, 30), skip));
+        assert!(needs_skip_all((46, 30), skip) && needs_skip_all((47, 30), skip));
+        assert!(!inside_skip((15, 30), skip) && !inside_skip((48, 30), skip));
+        assert!(!inside_skip((30, 30), (Vec2::ZERO, Vec2::ZERO)), "an empty rectangle skips nothing");
+    }
+
+    /// #8226 slice 1: every texel outside `skip` and every texel in the 2-far-texel border ring
+    /// of `skip` has A (`S_all`) matching the brute-force reference across cardinal and oblique
+    /// sun directions, proving the bounded `[own_t, exit_t)` march seeded with `S_out` is exact.
+    #[test]
+    fn far_border_ring_matches_unbounded_s_all() {
+        let (side, texel) = (64usize, 512.0f32);
+        let mut heights = vec![0.0f32; side * side];
+        // Mix of casters inside the skip box, right on its boundary, and outside it.
+        for r in 20..44 {
+            heights[r * side + 26] = 2_800.0;
+            heights[r * side + 47] = 3_200.0;
+            heights[r * side + 54] = 4_500.0;
+        }
+        for c in 18..50 {
+            heights[22 * side + c] = 2_400.0;
+            heights[12 * side + c] = 3_900.0;
+        }
+        let valid = vec![1u8; side * side];
+        let skip = (Vec2::splat(16.0), Vec2::splat(48.0));
+        for azimuth in [0.0f32, 0.7, std::f32::consts::FRAC_PI_2, 2.3, -1.9] {
+            let light = toward(8.0f32.to_radians(), azimuth);
+            let p = march_params(light, texel, side as u32, 0.0, 4_500.0).unwrap();
+            let out = produce_far_output(&heights, &valid, &p, skip);
+            let reference = shadow_height_reference(&heights, &valid, side, texel, light);
+            for r in 0..side {
+                for c in 0..side {
+                    if inside_skip((c, r), skip) && !needs_skip_all((c, r), skip) {
+                        continue;
+                    }
+                    let got = out[r * side + c].w.max(0.0);
+                    let want = reference[r * side + c].max(0.0);
+                    assert!((got - want).abs() < 0.5, "az {azimuth} ({c},{r}): got {got} vs ref {want}");
+                }
+            }
+        }
+    }
+
+    /// The far half's cadence: first, a moved near window at once (whatever the floor), else
+    /// not within FAR_MIN_INTERVAL_SECS, then new heights, then half a far texel of predicted
+    /// edge movement.
+    #[test]
+    fn far_cadence_has_its_own_floor() {
+        let texel = 512.0;
+        let light = toward(0.3, 1.0);
+        let basis = FarBasis {
+            toward_game: light,
+            toward_bevy: Vec3::ZERO,
+            heightfield_version: 4,
+            generation: 1,
+            origin: Vec2::ZERO,
+            near_origin: Vec2::new(-4096.0, 0.0),
+            requested_at: 10.0,
+            params: march_params(light, texel, 1024, 0.0, 2_000.0).unwrap(),
+            part: FarPart::default(),
+        };
+        let (relief, longest) = (2_000.0, 1024.0 * texel * std::f32::consts::SQRT_2);
+        let near = basis.near_origin;
+        assert_eq!(far_update_reason(None, 0.0, 4, near, light, relief, texel, longest), Some(Reason::First));
+        assert_eq!(far_update_reason(Some(&basis), 10.1, 4, Vec2::ZERO, light, relief, texel, longest), Some(Reason::NearMoved));
+        assert_eq!(far_update_reason(Some(&basis), 10.1, 5, near, light, relief, texel, longest), None, "the floor holds new heights back");
+        assert_eq!(far_update_reason(Some(&basis), 10.6, 5, near, light, relief, texel, longest), Some(Reason::Heights));
+        assert_eq!(far_update_reason(Some(&basis), 10.6, 4, near, light, relief, texel, longest), None, "the light stands");
+        // A movement the near map would follow (half a near texel, 64 units at 128) but not the
+        // far map (half a far texel, 256 units).
+        let small = toward(0.3 + 64.0 / (relief / 0.3f32.sin().powi(2)) * 1.5, 1.0);
+        let d = edge_displacement(light, small, relief, longest);
+        assert!(d > 64.0 && d < 256.0, "{d}");
+        assert_eq!(far_update_reason(Some(&basis), 10.6, 4, near, small, relief, texel, longest), None);
+        let big = toward(0.35, 1.0);
+        assert!(matches!(far_update_reason(Some(&basis), 10.6, 4, near, big, relief, texel, longest), Some(Reason::SunMoved(d)) if d > 0.5 * texel));
+    }
+
+    /// The far half is marched only beside a near map of the matching layout (the receivers
+    /// find it from the near map's uniform): the same side, FAR_TEXEL_RATIO times the texel.
+    #[test]
+    fn far_march_needs_the_matching_layout() {
+        let mut images = Assets::<Image>::default();
+        let field = |texel: f32, side: usize, origin: Vec2, image: Handle<Image>| SunHeightfield {
+            heights: vec![0.0; side * side],
+            valid: vec![1; side * side],
+            origin,
+            texel,
+            side,
+            version: 1,
+            generation: 1,
+            min: 0.0,
+            max: 100.0,
+            valid_texels: side * side,
+            image: Some(image),
+        };
+        let near = field(TEXEL, 16, Vec2::splat(-2.0 * CELL_SIZE), images.add(Image::default()));
+        let far = field(TEXEL * FAR_TEXEL_RATIO as f32, 16, Vec2::splat(-8.0 * CELL_SIZE), images.add(Image::default()));
+        let light = toward(0.3, 1.0);
+        let (params, part) = far_march(&far, &near, light).expect("a far march");
+        assert_eq!((params.side, params.texel, part.out_row), (16, 1024.0, 16));
+        assert_eq!((part.skip_min, part.skip_max), (Vec2::splat(24.0), Vec2::splat(28.0)));
+        assert!(far_march(&field(TEXEL * 2.0, 16, Vec2::ZERO, Handle::default()), &near, light).is_none(), "another ratio");
+        assert!(far_march(&field(1024.0, 32, Vec2::ZERO, Handle::default()), &near, light).is_none(), "another side");
+        assert!(far_march(&SunHeightfield::default(), &near, light).is_none(), "nothing published");
+        assert!(far_march(&far, &near, toward(-0.1, 1.0)).is_none(), "the light under the horizon");
+    }
+
+    #[test]
+    fn far_aid_reads_off_only() {
+        assert!(far_aid_allows(None));
+        for on in ["1", "on", "", "yes", "true"] {
+            assert!(far_aid_allows(Some(on)), "{on:?}");
+        }
+        for off in ["0", "off", " OFF ", "false", "no"] {
+            assert!(!far_aid_allows(Some(off)), "{off:?}");
+        }
+    }
+
+    /// Review of the far map, finding 4: a job pending while the near window moves is asked
+    /// again with the new heights; its far half is marched again for the new window's skip
+    /// rectangle, never published with the old one.
+    #[test]
+    fn a_moved_near_window_remarches_the_far_half() {
+        let mut app = producer_app();
+        app.insert_resource(FarHeightfieldWanted(true));
+        let side = 16usize;
+        let image = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.insert_resource(FarSunHeightfield(SunHeightfield {
+            heights: vec![0.0; side * side],
+            valid: vec![1; side * side],
+            origin: Vec2::splat(-6_144.0),
+            texel: TEXEL * FAR_TEXEL_RATIO as f32,
+            side,
+            version: 1,
+            generation: 1,
+            min: 0.0,
+            max: 500.0,
+            valid_texels: side * side,
+            image: Some(image),
+        }));
+        publish_heights(&mut app, 1, 1, 500.0);
+        app.update();
+        let skip = |app: &App| match app.world().resource::<ShadowJob>().0.as_ref().and_then(|j| j.far.clone()) {
+            Some(FarJob::March { part, .. }) => Some(part.skip_min),
+            _ => None,
+        };
+        assert_eq!(skip(&app), Some(Vec2::splat(6.0)), "the first job marches the far half");
+        // New near heights at a new origin while the job is pending.
+        publish_heights(&mut app, 1, 2, 500.0);
+        app.world_mut().resource_mut::<SunHeightfield>().origin = Vec2::new(4_096.0, 0.0);
+        app.update();
+        assert_eq!(skip(&app), Some(Vec2::new(10.0, 6.0)), "the far half follows the moved window");
+        let near_origin = app.world().resource::<Producer>().pending.as_ref().and_then(|p| p.far).map(|b| b.near_origin);
+        assert_eq!(near_origin, Some(Vec2::new(4_096.0, 0.0)));
+        // New heights at the same origin keep the far half as asked.
+        publish_heights(&mut app, 1, 3, 500.0);
+        app.world_mut().resource_mut::<SunHeightfield>().origin = Vec2::new(4_096.0, 0.0);
+        app.update();
+        assert_eq!(skip(&app), Some(Vec2::new(10.0, 6.0)));
+    }
+
+    /// #8226 slice 1: when only the far map is due (near map still current), the job copies the
+    /// published near rows (`NearJob::Copy`) instead of re-marching near, and publishing keeps
+    /// `Producer::basis` and the near publication metadata intact; if near heights change while
+    /// that copy job is pending, it upgrades to `NearJob::March`.
+    #[test]
+    fn far_only_update_copies_near_rows_and_preserves_near_basis() {
+        let mut app = producer_app();
+        app.insert_resource(FarHeightfieldWanted(true)).init_resource::<FarJobsDone>();
+        let side = 16usize;
+        let far_img_1 = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+        app.insert_resource(FarSunHeightfield(SunHeightfield {
+            heights: vec![0.0; side * side],
+            valid: vec![1; side * side],
+            origin: Vec2::splat(-6_144.0),
+            texel: TEXEL * FAR_TEXEL_RATIO as f32,
+            side,
+            version: 1,
+            generation: 1,
+            min: 0.0,
+            max: 500.0,
+            valid_texels: side * side,
+            image: Some(far_img_1),
+        }));
+        publish_heights(&mut app, 1, 1, 500.0);
+        app.update();
+        let first = job_id(&app);
+        assert!(matches!(app.world().resource::<ShadowJob>().0.as_ref().map(|j| &j.near), Some(NearJob::March { .. })));
+        app.world().resource::<FarJobsDone>().0.store(first, Ordering::Release);
+        record(&app, first);
+        app.update();
+        let saved_basis = app.world().resource::<Producer>().basis.expect("near basis");
+        let saved_computed_at = app.world().resource::<TerrainShadows>().computed_at;
+        let saved_version = app.world().resource::<TerrainShadows>().version;
+
+        // Advance past FAR_MIN_INTERVAL_SECS and bump only the far heightfield version.
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+        app.world_mut().resource_mut::<FarSunHeightfield>().0.version = 2;
+        app.update();
+        let second = job_id(&app);
+        assert!(second > first);
+        assert!(
+            matches!(app.world().resource::<ShadowJob>().0.as_ref().map(|j| &j.near), Some(NearJob::Copy { .. })),
+            "far-only job copies near rows instead of re-marching near"
+        );
+        assert!(matches!(app.world().resource::<ShadowJob>().0.as_ref().and_then(|j| j.far.as_ref()), Some(FarJob::March { .. })));
+        app.world().resource::<FarJobsDone>().0.store(second, Ordering::Release);
+        record(&app, second);
+        app.update();
+        assert_eq!(app.world().resource::<Producer>().basis, Some(saved_basis), "near basis stays untouched by a near copy");
+        let out = app.world().resource::<TerrainShadows>();
+        assert_eq!(out.version, saved_version + 1);
+        assert_eq!(out.computed_at, saved_computed_at);
+        assert_eq!(out.far.as_ref().map(|f| f.heightfield_version), Some(2));
+
+        // Another far-only copy job: if near heights change while pending, it upgrades to a march.
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+        app.world_mut().resource_mut::<FarSunHeightfield>().0.version = 3;
+        app.update();
+        assert!(matches!(app.world().resource::<ShadowJob>().0.as_ref().map(|j| &j.near), Some(NearJob::Copy { .. })));
+        publish_heights(&mut app, 1, 2, 550.0);
+        app.update();
+        assert!(
+            matches!(app.world().resource::<ShadowJob>().0.as_ref().map(|j| &j.near), Some(NearJob::March { .. })),
+            "new near heights upgrade a pending NearJob::Copy to NearJob::March"
+        );
+        assert!(!app.world().resource::<Producer>().pending.as_ref().unwrap().near_copied);
+    }
+
+    /// #8249: `Rgba16Float` relative-height encoding keeps Mojave heights within 2 world units,
+    /// fits the 741,455-unit far diagonal cleanly via `DIST_SCALE`, preserves finite `NO_SHADOW_F16`
+    /// strictly below `NO_SHADOW_F16_CUTOFF`, and clamps extreme negative relative heights above it.
+    #[test]
+    fn rgba16f_encoding_bounds_and_parity() {
+        let base_y = 0.5 * (3_376.0 + 15_112.0);
+        // Mojave extremes + far diagonal distance (524,288 * sqrt(2) ~= 741,455).
+        let far_diag = 524_288.0 * std::f32::consts::SQRT_2;
+        for &h in &[3_376.0f32, 6_250.0, base_y, 12_400.0, 15_112.0] {
+            let enc = encode_texel_f16(Vec4::new(h, far_diag, 420.0, h), base_y);
+            assert!(enc.x.is_finite() && enc.y.is_finite() && enc.z.is_finite() && enc.w.is_finite());
+            assert!(enc.x > NO_SHADOW_F16_CUTOFF && enc.w > NO_SHADOW_F16_CUTOFF);
+            assert!((enc.x + base_y - h).abs() <= 2.0, "height {h} err {}", (enc.x + base_y - h).abs());
+            assert!((enc.w + base_y - h).abs() <= 2.0);
+            assert!((enc.y * DIST_SCALE - far_diag).abs() / far_diag < 1.0e-3);
+            assert!((enc.z - 420.0).abs() <= 0.5);
+        }
+        // Unshadowed / invalid sentinel stays finite in f16 and strictly below cutoff.
+        let none = encode_texel_f16(Vec4::new(NO_SHADOW, 0.0, 0.0, NO_SHADOW), base_y);
+        assert!(none.x.is_finite() && none.w.is_finite());
+        assert!(none.x <= NO_SHADOW_F16_CUTOFF && none.w <= NO_SHADOW_F16_CUTOFF);
+        assert_eq!(none.x, half::f16::from_f32(NO_SHADOW_F16).to_f32());
+        // Extreme negative relative shadow height clamps cleanly above cutoff without colliding.
+        let deep = encode_texel_f16(Vec4::new(-100_000.0, 0.0, 0.0, -100_000.0), base_y);
+        assert!(deep.x.is_finite() && deep.x > NO_SHADOW_F16_CUTOFF);
+    }
 }
+

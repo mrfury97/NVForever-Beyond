@@ -1,0 +1,11 @@
+[[scenario]]
+name = "ranger-ghost-post"
+source = "playtest list 5 item 29: Ranger Ghost (vMORangerGhostREF, no packages) stays on her sandbagged post on top of the Mojave Outpost building, 300 units above the ground by the chain-link fence"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOD = "1" }
+args = ["--play", "--pos=-82300,-101700,11100", "--heading", "180", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all,vMORangerGhostREF"]
+run_seconds = 45
+expect = [
+  { re = 'ai summary at .*vMORangerGhostREF: no package, \S+ in \S+, walked (?P<n>\d+) units', range = [0, 50], label = "Ghost stays at her post (walked under 50 units)" },
+]

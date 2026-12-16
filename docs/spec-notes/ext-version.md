@@ -235,11 +235,16 @@ low.
   - `"Plugins+"` (listed in §2a; correspondence with `ppNVSE` is [hypothesis]), at
     `UNOBSERVED_VERSION` (`9999`) [design, #6411: exact original registered version
     remains to be observed in §6].
-  - Still not reported: `"yUI"` (its two ySI trait functions are built, its menus are
-    not; a mod that finds it goes on to read its tiles [observed: JustAssortedMods.esp
-    4.6 asks `IsPluginInstalled "yUI"` and then reads `HUDMainMenu/ySI/_ySI`]), and the
-    plugins whose registered name no page gives (ITR, One111, ppNVSE, vheyes-nvse, the
-    smaller ones; §6).
+  - `"yUI"` at `140` ONLY when yUI/ySI Data files (`NVSE\Plugins\yUI.ini`,
+    `menus\ySI\ySI.ini`, or `menus\ySI\ySI.xml`) are installed (`Game::yui_installed`),
+    keeping unmodded vanilla sessions at `0` / `-1.0` [observed: probe
+    `w4c_b4_10_optional_dll_versions` in `tools/capture/nvse/catalogs/wave4c_extenders.json`
+    (`yUI=140`) and `docs/spec-notes/ysi-filename.md`; zero yUI/ySI DLL, PDB, or
+    third-party source consulted; design: Data-file gate so unmodded vanilla installs
+    remain unchanged; note: JustAssortedMods.esp 4.6 asks `IsPluginInstalled "yUI"` and
+    then reads `HUDMainMenu/ySI/_ySI`, which is injected when `menus\ySI\ySI.xml` is
+    present and enabled]. Still not reported: the plugins whose registered name no page
+    gives (ITR, One111, ppNVSE, vheyes-nvse, the smaller ones; §6).
 - **GetIsLAA** (the 4 GB patch): 1 [design, 2026-11-08: NVForever is a 64-bit program with
   no 2 GB limit; the unpatched original answers 0, observed in the gaps4 set; TTW's check
   showed "4GB patch missing"].

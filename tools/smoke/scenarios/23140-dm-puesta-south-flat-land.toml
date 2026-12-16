@@ -1,0 +1,12 @@
+[[scenario]]
+name = "dm-puesta-south-flat-land"
+source = "#5652: Dead Money's Puesta del Sol South (NVDLC01WestTownS) cell (0, -1), beside the report's spot (-125, -2467) in (-1, -1), has a LAND (0x010071C9) with texture layers but no VHGT; before #5681's rule (a LAND without heights is flat at its worldspace's default land height, crates/fnv-world/src/land.rs load_land) a 4096-unit square of the street was neither drawn nor solid and the player fell through"
+areas = ["world", "physics"]
+paths = ["crates/fnv-world/src/land.rs", "crates/fnv-world/src/index.rs"]
+# The player stands where StreetLitter02 (0x01011646) lies at z 1026, on the default land height 1024 (WRLD DNAM).
+args = ["--world", "NVDLC01WestTownS", "--pos=1393,-2365,1300", "--play", "--hour", "23", "--no-voice", "--no-messages"]
+run_seconds = 6
+expect = [
+  { re = 'player placed: feet \(1393, -2365, 102\d\.\d\), ground z 1024\.0 \(Terrain \{ x: 0, y: -1 \}\), terrain z 1024\.0', label = "the player stands on cell (0, -1)'s flat ground at the default height" },
+  { re = 'player starts above water', count = 0, label = "no fall through the street" },
+]

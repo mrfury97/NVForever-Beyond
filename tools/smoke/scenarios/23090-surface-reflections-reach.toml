@@ -1,0 +1,27 @@
+[[scenario]]
+name = "surface-reflections-reach"
+source = "[design, #6151] docs/design/graphics-enhanced.md §3.28 \"The reach\": the Reflection reach slider (screen-space-reflections-reach, engine/nvforever/src/surface_buffer/reflect.rs) moved on the settings page to 0.30 and 0.90 and back to 0.60 while the reflections run: each move reaches the pass at once (its line), without a rendering or pipeline error"
+note = "Written 2026-12-12 for #6151 S3; first run 2026-12-13 on a dev-aids build of this branch (passes). The slider's part is what the aid sets: 0 is 0.30, 1 is 0.90, 0.5 is 0.60 (the default; set first at 11 s to put back what an interrupted run may have left in the home's INI, and last, so the INI is left at the default)."
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/surface_buffer.rs", "engine/nvforever/src/surface_buffer/", "engine/nvforever/src/surface_reflections.wesl", "engine/nvforever/src/surface_reflections_check.wesl", "engine/nvforever/src/surface_reflections_downsample.wesl", "engine/nvforever/src/surface_buffer_count.wesl", "engine/nvf-assets/src/surface_buffer.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/pbr_field/reflect.rs", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "surface-reflections-reach-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:screen-space-reflections-reach=0.5,12:screen-space-reflections-reach=0,13.5:screen-space-reflections-reach=1,15:screen-space-reflections-reach=0.5" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--no-voice", "--no-messages", "--graphics-only", "authored-materials,authored-reflections,screen-space-reflections,taa"]
+run_seconds = 22
+timeout = 180
+expect = [
+  { re = 'screen-space reflections: active \(single-sample; ', count = 1, label = "the pass draws (reach)" },
+]
+order = [[
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: screen-space-reflections-reach=0", label = "the aid moved the slider (the row is free with the reflections on)" },
+  "settings: screen-space-reflections-reach 0.30",
+  { re = 'screen-space reflections: reach 0\.30 \(full strength under 0\.15\)', label = "0.30 reaches the pass at once" },
+  "settings: screen-space-reflections-reach 0.90",
+  { re = 'screen-space reflections: reach 0\.90 \(full strength under 0\.75\)', label = "0.90 likewise" },
+  "settings: screen-space-reflections-reach 0.60",
+  { re = 'screen-space reflections: reach 0\.60 \(full strength under 0\.45\)', label = "back at the default" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the reach changes" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (reach)" },
+  { text = "panicked", label = "no panic (reach)" },
+]

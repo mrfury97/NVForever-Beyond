@@ -131,6 +131,7 @@ pub(super) struct Bridge<'w, 's> {
     flat: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<nvf_play::pipboy::FlatScreen>>,
     windows: Query<'w, 's, (Entity, &'static Window), With<bevy::window::PrimaryWindow>>,
     cameras: Query<'w, 's, (&'static Camera, &'static RenderTarget), With<nvf_play::PlayerCamera>>,
+    claim: Option<Res<'w, crate::pipboy_arm::ModelScreenClaim>>,
     recognised: Query<'w, 's, (Entity, &'static crate::pipboy_arm::PipBoyPart)>,
     touches: Option<Res<'w, Touches>>,
 }
@@ -166,13 +167,17 @@ impl Bridge<'_, '_> {
             self.state.contact = None; self.state.pending = None; self.state.scroll = None;
         }
     }
+    fn claimed_part(&self, entity: Entity, part: crate::pipboy_arm::PipBoyPart) -> bool {
+        part != crate::pipboy_arm::PipBoyPart::Screen || self.claim.as_ref().is_none_or(|c| c.0 == Some(entity))
+    }
+
     /// Map raw admission uses the same live device-source guards; its publisher
     /// additionally rejects incomplete current poses before typed edits apply.
     pub(super) fn map_projection_ready(&self)->bool {
         let (Some(pip),Some(screen))=(self.pip.as_deref(),self.screen.as_deref()) else {return false;};
         if pip.frame==Frame::Screen || !screen.on_model {return true;}
         self.state.admitted && self.geometry.screen.is_some()
-            && self.recognised.iter().all(|(entity,part)| {
+            && self.recognised.iter().filter(|(e, part)| self.claimed_part(*e, **part)).all(|(entity,part)| {
                 !matches!(part,crate::pipboy_arm::PipBoyPart::Screen|crate::pipboy_arm::PipBoyPart::Button(_)|crate::pipboy_arm::PipBoyPart::ScrollKnob)
                     || !self.visibility.visible(entity)
                     || self.geometry.entities.contains(&entity)
@@ -192,7 +197,7 @@ impl Bridge<'_, '_> {
             || self.geometry.screen.is_none()
             || !self.geometry.camera.is_some_and(|e|self.cameras.get(e).is_ok_and(|(c,t)|Geometry::camera_presented(c,t,primary)))
             || !self.geometry.entities.iter().all(|e|self.visibility.visible(*e)) {return None;}
-        if self.recognised.iter().any(|(entity,part)| {
+        if self.recognised.iter().filter(|(e, part)| self.claimed_part(*e, **part)).any(|(entity,part)| {
             matches!(part,crate::pipboy_arm::PipBoyPart::Screen|crate::pipboy_arm::PipBoyPart::Button(_)|crate::pipboy_arm::PipBoyPart::ScrollKnob)
                 && self.visibility.visible_or_unmeasured(entity) && !self.geometry.entities.contains(&entity)
         }) {return None;}
@@ -381,6 +386,27 @@ mod tests {
         for _ in 0..2 { app.update(); }
         app
     }
+    #[test]
+    fn second_unclaimed_screen_does_not_block_map_or_dismissal() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::pipboy_arm::{ModelScreenClaim, PipBoyPart};
+
+        let mut app = scene(1.0);
+        let world = app.world_mut();
+        let screen = world.query::<(Entity, &PipBoyPart)>().iter(world)
+            .find(|(_, part)| **part == PipBoyPart::Screen).unwrap().0;
+        world.insert_resource(ModelScreenClaim(Some(screen)));
+        let other = world.spawn((PipBoyPart::Screen, Visibility::Visible)).id();
+        app.update();
+        app.world_mut().run_system_once(move |bridge: Bridge| {
+            assert!(bridge.visibility.visible(other));
+            assert!(bridge.geometry.entities.contains(&screen));
+            assert!(!bridge.geometry.entities.contains(&other));
+            assert!(bridge.map_projection_ready());
+            assert!(bridge.dismissal_display().is_some());
+        }).unwrap();
+    }
+
     fn event(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
         let world=app.world_mut(); let mut windows=world.query_filtered::<Entity,With<bevy::window::PrimaryWindow>>();
         let window=windows.single(world).unwrap();

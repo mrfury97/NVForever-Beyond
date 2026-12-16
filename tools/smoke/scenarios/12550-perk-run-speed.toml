@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-run-speed"
+source = "perk audit 2026-10-23 §3.2, owner 2026-10-24: the Modify Run Speed perks (Travel Light, Implant M-5 …) speed the player up, under their conditions (docs/spec-notes/perk-entry-points.md §8)"
+note = "in Doc Mitchell's house (the player in no armour from Travel Light's bad-armour list) Travel Light at 12 s: 110 %; Implant M-5 (NVDLC03ImplantM5Perk, IsSneaking) at 13 s does nothing until the player sneaks at 15 s: 1.1 x 1.2 = 132 %. Equal-priority entries apply in reverse AddPerk order, so the later Implant M-5 is listed first (perk-entry-points.md, w6d6_13, #5597)"
+areas = ["perks", "movement"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/player.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "12:player.addperk TravelLight;12.3:close;13:player.addperk NVDLC03ImplantM5Perk;13.3:close", NVF_PLAY_TEST_CONTROL = "15:sneak" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  { re = 'movement: the Modify Run Speed perks make the player move at 110% \(TravelLight\)', label = "Travel Light: 10 % faster in no armour" },
+  { re = 'movement: the Modify Run Speed perks make the player move at 132% \(NVDLC03ImplantM5Perk, TravelLight\)', label = "sneaking adds Implant M-5's 20 %" },
+]]

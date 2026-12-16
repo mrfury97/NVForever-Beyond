@@ -1,0 +1,18 @@
+[[scenario]]
+name = "drink-contest-coop-invite"
+source = "[design] docs/spec-notes/drinking-contest.md (the stake and the invitation): in a hosted session with a guest (a test guest with no game of its own) the host's bottle opens the stake page, Enter sends the invitation to the guest, nobody answers, and the contest is the host's against the NPCs. The host's checks on a guest's messages are unit-tested (nvf-play drink_coop, nvforever coop/drink.rs)"
+areas = ["coop", "minigames"]
+paths = ["engine/nvf-play/src/drink_coop.rs", "engine/nvforever/src/coop/drink.rs", "engine/nvforever/src/coop/social.rs", "engine/nvf-play/src/coop_tables.rs"]
+env = { NVFOREVER_HOME = "drink-contest-coop-invite-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27985", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Smoke lobby", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit,19:admit,22:admit,25:admit,28:admit", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "1:215:-600:3457", NVF_PLAY_TEST_EXTRA_GAMES = "4:on", NVF_PLAY_TEST_DRINK_STAKE = "40:0", NVF_PLAY_TEST_DRINK = "9999:1:2:drift" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 160
+order = [[
+  { re = 'co-op test guest: SmokeGuest welcomed as player \d+', label = "the guest is in the session" },
+  { re = 'drink coop: the stake page opens at the bottle FF7FA102: \d+ caps, 1 other player\(s\) in the session', label = "the stake page invites the others" },
+  { re = 'drink coop: invitation 0001 sent to 1 player\(s\): stake 0 caps', label = "the invitation goes to the guest" },
+  { re = 'drink coop: nobody joined invitation 0001: the contest is against the NPCs', label = "nobody answered: the lone contest" },
+  { re = 'drink contest: starts at FF7FA102, seed \d+, stake 0, pot 0', label = "the contest's screen opens" },
+  { text = "drink contest: closed", label = "the screen closes" },
+]]
+forbid = [{ re = 'drink coop: contest [0-9A-F]{4} starts', label = "no contest of players starts without an answer" }]
+note = "Checks the host's half of an invitation in a hosted session: the stake page, the invitation sent to a guest with no game of its own, and the contest against the NPCs when nobody answers."

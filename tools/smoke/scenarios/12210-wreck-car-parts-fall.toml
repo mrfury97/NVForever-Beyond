@@ -1,0 +1,19 @@
+[[scenario]]
+name = "wreck-car-parts-fall"
+source = "issue #1410 (a player blew up a car; its doors, hood and debris hung in the air); docs/spec-notes/destruction-stages.md §4: the lone Car01 (MSTT 00014E78, 325 health) at ref 0013DA2F north of the player, taken by 200 damage to its capping stage 4 (65 %, Destroy, DMDL Vehicles\\CarHulk01.NIF), is drawn and collides as its hulk, whose six dynamic bodies (chassis, both doors, hood, trunk, CarPort01) have no constraints; they become an object ragdoll, fall and come to rest near where they started; god mode against its explosion; frames wreck_car_0..1.png in target/smoke, before and after (the doors and hood on the ground, none in the air)"
+areas = ["destruction", "physics"]
+paths = ["engine/nvforever/src/wrecks.rs", "engine/nvforever/src/destroyed.rs", "engine/nvforever/src/swing_traps.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/prepare.rs", "engine/nvf-assets/src/model.rs", "crates/fnv-phys/src/placed.rs", "crates/fnv-phys/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "8:prid 0013DA2F;8.2:damageobject 200;8.4:close", NVF_PLAY_TEST_SHOTS = "7:wreck_car_0.png,20:wreck_car_1.png" }
+args = ["--world", "WastelandNV", "--pos=-42000,36500,4500", "--heading", "0", "--pitch", "-10", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+manual = "wreck_car_1.png: the burnt car with its doors and hood lying on the ground beside it, no part hanging in the air"
+order = [[
+  { re = 'destroyed: 0013DA2F drawn with Vehicles\\CarHulk01\.NIF', label = "the destroyed car is drawn as its hulk" },
+  { re = 'wrecks: 0013DA2F \S*carhulk01\.nif: 6 parts fall \(6 moving\)', label = "the hulk's six loose bodies fall as an object ragdoll" },
+  { re = 'wrecks: 0013DA2F came to rest after \S+ s; farthest part \S+ \d{1,3} units from its start', label = "its parts come to rest within 1000 units of where they started (none falls through the ground)" },
+]]
+expect = [
+  { re = 'phys: 0x0013DA2F collides as its destruction model Vehicles\\CarHulk01\.NIF', label = "its collision is built from the hulk" },
+  "Screenshot saved to wreck_car_1.png",
+]
+forbid = [{ re = 'wrecks: \S+ .*a body.s node is not drawn', label = "a wreck's body has no drawn node" }]

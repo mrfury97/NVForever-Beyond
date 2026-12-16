@@ -213,6 +213,8 @@
     {"op": "say_info", "info": "0x00159693", "speaker": "placed:VHDLegionLegateLanius"},
     {"op": "advance_seconds", "seconds": 2},
     {"op": "get_quest", "quest": "VHDHouseBattle", "fields": ["stage", "done.50"], "label": "milestone: VHDHouseBattle 50"},
+    {"op": "note", "text": "The player walks up to General Oliver (stand-in: move_player), so the two share a space when his Topic098 line turns him on the player: a script's StartCombat across spaces does nothing (#6974), and from the zone-4 box his OnStartCombat never ran (#7324)."},
+    {"op": "move_player", "to": "placed:VHDGeneralOliver"},
     {"op": "talk", "actor": "placed:VHDGeneralOliver", "label": "oliver greeting"},
     {"op": "wait_talk", "label": "oliver choices"},
     {"op": "choose", "topic": "VFreeformHooverDamVHDGeneralOliverTopic059", "label": "oliver 059: it is House"},

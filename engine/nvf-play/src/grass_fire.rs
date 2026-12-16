@@ -563,8 +563,24 @@ fn roll(k: Key, fire: u32, what: u64) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub struct Landed {
     pub point: V3,
-    pub item: FormId,
+    /// The shot's or blast's object effect; `None` for a weapon with none whose damage
+    /// Fire Resistance resists (Tale of Two Wastelands' Flamer drops its "Burning"
+    /// object effect [observed: fnvtool esm decode, TaleOfTwoWastelands.esm WEAP
+    /// 0000432D: no EITM]): it burns with [`FALLBACK_BURN`].
+    pub item: Option<FormId>,
     pub by: Option<FormId>,
+}
+
+/// The object effect a fire weapon without one sets the grass alight with, and burns
+/// whoever stands in it with: the Flamer's "Burning" [design; observed: fnvtool esm
+/// decode, FalloutNV.esm ENCH 00044B30: EnchFlamerEffect]. Looked up by Editor ID, so a
+/// load order without it
+/// lights nothing from such weapons.
+pub const FALLBACK_BURN: &str = "EnchFlamerEffect";
+
+/// Whether a weapon's damage is resisted by Fire Resistance (WEAP DNAM resist).
+pub fn fire_weapon(resist: Option<&str>) -> bool {
+    resist.is_some_and(|r| r.eq_ignore_ascii_case("Fire Resistance"))
 }
 
 /// The grass fires and what the renderer needs of them (module notes).
@@ -574,6 +590,8 @@ pub struct GrassFires {
     /// Whether each object effect burns (one of its effects is resisted by Fire
     /// Resistance).
     burns: HashMap<FormId, bool>,
+    /// [`FALLBACK_BURN`] in the load order, looked up at the first landing that needs it.
+    fallback: Option<Option<FormId>>,
     catch_clock: f32,
     /// A landing found no grass: said once, with the nearest grass.
     told_no_grass: bool,
@@ -639,19 +657,33 @@ pub(crate) fn tick(
         return;
     }
     for l in landed {
-        let burns = match gf.burns.get(&l.item) {
+        let item = match l.item {
+            Some(i) => i,
+            None => {
+                let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) else { continue };
+                let Some(i) = *gf.fallback.get_or_insert_with(|| {
+                    let found = rt.game.data.by_edid(FALLBACK_BURN);
+                    info!("grass fire: fire weapons without an object effect burn with {FALLBACK_BURN}: {}", found.map_or("not in the load order, they light nothing".to_string(), |f| format!("{:08X}", f.0)));
+                    found
+                }) else {
+                    continue;
+                };
+                i
+            }
+        };
+        let burns = match gf.burns.get(&item) {
             Some(&b) => b,
             None => {
                 let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) else { continue };
-                let b = item_burns(&rt.game, l.item);
-                gf.burns.insert(l.item, b);
+                let b = item_burns(&rt.game, item);
+                gf.burns.insert(item, b);
                 b
             }
         };
         if !burns {
             continue;
         }
-        match gf.fires.ignite(l.point, l.item, l.by) {
+        match gf.fires.ignite(l.point, item, l.by) {
             Ok(_) => {}
             Err(Refused::NoGrass) if !gf.told_no_grass => {
                 gf.told_no_grass = true;
@@ -755,6 +787,18 @@ fn report(mut exit: MessageReader<AppExit>, gf: Res<GrassFires>) {
 
 #[cfg(test)]
 mod tests {
+    use super::fire_weapon;
+
+    #[test]
+    fn a_weapon_whose_damage_fire_resistance_resists_is_a_fire_weapon() {
+        // TTW's Flamer (WEAP 0000432D): no object effect, resist "Fire Resistance" (#7437).
+        assert!(fire_weapon(Some("Fire Resistance")));
+        assert!(fire_weapon(Some("fire resistance")));
+        assert!(!fire_weapon(Some("Energy Resistance")));
+        assert!(!fire_weapon(Some("None")));
+        assert!(!fire_weapon(None));
+    }
+
     use super::*;
 
     const ITEM: FormId = FormId(0x1234);

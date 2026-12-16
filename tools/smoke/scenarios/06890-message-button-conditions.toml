@@ -1,0 +1,14 @@
+[[scenario]]
+name = "message-button-conditions"
+source = "owner playtest list 4 item 4: message box buttons whose conditions fail are not shown (Doc Mitchell's chemistry set and broken 9mm SMG need Science / Repair 25; the player has 15)"
+areas = ["messages", "menus"]
+paths = ["crates/fnv-game/src/functions/misc.rs", "engine/nvf-play/src/script_hud.rs", "engine/nvf-play/src/script_events.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.5", NVF_PLAY_TEST_SCRIPT = "3:activate:scripted:GSChemistrySetScript,6:activate:scripted:GSBrokenSMGScript" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 12
+order = [[
+  { re = 'script: message GSChemistrySetMsg .* \(hidden by their conditions: \[1, 2\]\)' },
+  { re = 'message box shown: .* \["[^"]+"\] \[message 00105237, buttons \[0\]\]$', label = "GSChemistrySetMsg drawn with its first button only" },
+  { re = 'script: message GSBrokenSMGMsg .* \(hidden by their conditions: \[1\]\)' },
+]]

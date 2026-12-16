@@ -17,8 +17,18 @@
 //!   to snap/teleport] ([`BLEND_FROM`]). A corpse that stays down is left where it lies. It starts when the revived player's own body starts (its state stops
 //!   saying `flag::LYING`), so both screens see it get up together. Without a body, a ragdoll pose or a clip, the puppet is drawn anew
 //!   standing, as before. Log: `co-op: <name> gets up face up (<clip>, 2.3 s)`.
+//! - **Reviving one.** This player's revive waits for the downed player's game to take it
+//!   ([`Reviving`], #7747): the item is used and "You revived …" said only when that game
+//!   answers that the player is getting up (`nvf_coop::net::revive_answer::UP`). A refusal
+//!   says why and uses nothing; so does a revive with no answer in [`ANSWER_WAIT`]. While
+//!   one waits, pressing Activate again does nothing, so one revive uses one item. Before,
+//!   the item went at the press and every press used another: seven in 12 seconds on a
+//!   teammate whose game refused each one [observed: report R-RK4XHQBC, 0.9.2].
 
 use super::{label, Coop, Puppet};
+use fnv_sim::FormId;
+use fnv_util::words::{tr, trf};
+use nvf_coop::net::revive_answer;
 use crate::knockouts::{bone, face_up, pelvis_head};
 use crate::limbs::ActorRig;
 use crate::locomotion::{Dying, Locomotion};
@@ -26,6 +36,96 @@ use crate::ragdoll::{Corpse, Ragdolls};
 use bevy::prelude::*;
 use nvf_play::RefVisual;
 use std::sync::Arc;
+
+/// How long this player's revive waits for the downed player's game to answer (seconds)
+/// [design: the answer goes back through the host at most, well under a second on a
+/// working link, and is sent `nvf_coop::net::COPIES` times; past this the link is likely
+/// lost].
+pub(super) const ANSWER_WAIT: f32 = 5.0;
+/// After a revive was sent, another waits at least this long (seconds) [design: the host
+/// and the downed game take a revive, or an answer, the same as the last within
+/// `nvf_coop::net::COPY_WINDOW` (1 s) as a copy of it and drop it].
+pub(super) const AGAIN_AFTER: f32 = 1.2;
+
+/// A revive this player sent that the downed player's game has not answered yet.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Pending {
+    /// The downed player (its peer id) and its name as shown.
+    pub target: u8,
+    pub name: String,
+    /// What the revive uses once it takes (`nvf_play::coop_mates::ReviveKit`).
+    pub item: FormId,
+    pub item_name: String,
+    /// When it was sent (seconds of `Time`).
+    pub since: f32,
+}
+
+/// This player's revives of the others (module notes: Reviving one).
+#[derive(Default)]
+pub(crate) struct Reviving {
+    pending: Option<Pending>,
+    /// When the newest revive was sent ([`AGAIN_AFTER`]).
+    sent_at: Option<f32>,
+}
+
+impl Reviving {
+    /// Activate on downed player `target`'s body with `kit` (the item and its name): Ok
+    /// when a revive goes now (the caller sends it), Err with what to say when it cannot
+    /// (no item), Err(None) while one already waits or the last went just now.
+    pub(crate) fn ask(&mut self, world: &fnv_sim::World, target: u8, name: &str, kit: Option<(FormId, String)>, now: f32) -> Result<(), Option<String>> {
+        if self.pending.is_some() || self.sent_at.is_some_and(|t| now - t < AGAIN_AFTER) {
+            return Err(None);
+        }
+        let need = || Some(trf("You need a Stimpak to revive {name}", &[("name", &name)]));
+        let Some((item, item_name)) = kit else { return Err(need()) };
+        if carried(world, item) < 1 {
+            return Err(need());
+        }
+        self.pending = Some(Pending { target, name: name.to_string(), item, item_name, since: now });
+        self.sent_at = Some(now);
+        Ok(())
+    }
+
+    /// The downed player waited on, if any.
+    #[cfg(test)]
+    pub(crate) fn waiting_on(&self) -> Option<u8> {
+        self.pending.as_ref().map(|p| p.target)
+    }
+
+    /// Player `target`'s game answered this player's revive: the item used when it took,
+    /// and what to say. None for an answer to no revive waiting here (a late copy, or one
+    /// past [`ANSWER_WAIT`]).
+    pub(crate) fn answered(&mut self, world: &mut fnv_sim::World, target: u8, answer: u8) -> Option<String> {
+        let p = self.pending.take_if(|p| p.target == target)?;
+        if answer != revive_answer::UP {
+            let why = match answer {
+                revive_answer::NOT_DOWN => tr("they are not down in their game"),
+                revive_answer::REACH => tr("you are too far from them in their game"),
+                _ => tr("their game could not check it"),
+            };
+            return Some(trf("{name} was not revived: {why} (nothing used)", &[("name", &p.name), ("why", &why)]));
+        }
+        // Used now that it took. One dropped or used while waiting is not there to take:
+        // the revive stands all the same (the other game has already got up).
+        if world.remove_item(FormId::PLAYER_REF, p.item, 1).is_ok_and(|n| n == 1) {
+            let left = carried(world, p.item);
+            Some(trf("You revived {name} ({item} used, {left} left)", &[("name", &p.name), ("item", &p.item_name), ("left", &left)]))
+        } else {
+            Some(trf("You revived {name}", &[("name", &p.name)]))
+        }
+    }
+
+    /// A revive unanswered for [`ANSWER_WAIT`] is given up, nothing used: what to say.
+    pub(crate) fn expire(&mut self, now: f32) -> Option<String> {
+        let p = self.pending.take_if(|p| now - p.since >= ANSWER_WAIT)?;
+        Some(trf("{name}'s game did not answer the revive (nothing used)", &[("name", &p.name)]))
+    }
+}
+
+/// How many of `item` this player carries.
+fn carried(world: &fnv_sim::World, item: FormId) -> i32 {
+    world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map_or(0, |i| i.count(item))
+}
 
 /// A revived player's puppet getting up ([`super::Peer::rising`]).
 #[derive(Clone, Copy, Debug)]
@@ -172,6 +272,121 @@ pub(super) fn bodies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod reviving {
+        use super::super::*;
+        use fnv_sim::forms::{ActorBase, BaseData, BaseForm, Item, ItemKind};
+        use fnv_sim::{FormStore, RefTable, SimConfig};
+
+        const STIMPAK: FormId = FormId(0x00F0_0A11);
+        const WICK: u8 = 0;
+
+        fn base(id: FormId, sig: [u8; 4], data: BaseData) -> BaseForm {
+            BaseForm { id, sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data }
+        }
+
+        /// A world whose player carries `n` Stimpaks.
+        fn world(n: i32) -> fnv_sim::World<'static> {
+            let mut forms = FormStore::default();
+            let item = BaseData::Item(Item {
+                kind: ItemKind::Aid, value: Some(75), money: None, weight: Some(0.0), slots: None, projectile: None,
+                health: None, non_playable: false, cant_drop: false, armor_class: default(), power_armor: false,
+                armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: true,
+                not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None,
+                teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None,
+            });
+            for b in [base(FormId::PLAYER_BASE, *b"NPC_", BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })), base(STIMPAK, *b"ALCH", item)] {
+                forms.sigs.insert(b.id, b.sig);
+                forms.bases.insert(b.id, b);
+            }
+            let forms = Box::leak(Box::new(forms));
+            let refs = Box::leak(Box::new(RefTable::default()));
+            let mut w = fnv_sim::World::new(forms, refs, SimConfig::default());
+            if n > 0 {
+                w.add_item(FormId::PLAYER_REF, STIMPAK, n).unwrap();
+            }
+            w
+        }
+
+        fn kit() -> Option<(FormId, String)> {
+            Some((STIMPAK, "Stimpak".into()))
+        }
+
+        /// The report's case (#7747): pressed again and again on a teammate whose game
+        /// refuses each revive. Nothing is used, the reason is said, and the presses while
+        /// one waits send nothing.
+        #[test]
+        fn a_refused_revive_uses_nothing_and_says_why() {
+            let mut w = world(2);
+            let mut r = Reviving::default();
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 10.0), Ok(()));
+            assert_eq!(carried(&w, STIMPAK), 2, "nothing used at the press");
+            for t in [10.2, 10.5, 11.0, 12.0] {
+                assert_eq!(r.ask(&w, WICK, "Wick", kit(), t), Err(None), "pressed again at {t} s while it waits");
+            }
+            let said = r.answered(&mut w, WICK, revive_answer::REACH).expect("the refusal is said");
+            assert!(said.contains("Wick") && said.contains("too far") && said.contains("nothing used"), "{said}");
+            assert!(!said.contains("You revived"), "{said}");
+            assert_eq!(carried(&w, STIMPAK), 2, "a refusal uses nothing");
+            assert_eq!(r.waiting_on(), None);
+            // A late copy of the answer does nothing more.
+            assert_eq!(r.answered(&mut w, WICK, revive_answer::REACH), None);
+            // Not down there, or no state to check by: said so, nothing used.
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 13.0), Ok(()));
+            assert!(r.answered(&mut w, WICK, revive_answer::NOT_DOWN).unwrap().contains("not down"));
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 15.0), Ok(()));
+            assert!(r.answered(&mut w, WICK, revive_answer::NO_STATE).unwrap().contains("could not check"));
+            assert_eq!(carried(&w, STIMPAK), 2);
+        }
+
+        /// One revive that takes uses one item, however often Activate was pressed, and
+        /// only then says "You revived".
+        #[test]
+        fn a_revive_that_takes_uses_one_item_however_often_pressed() {
+            let mut w = world(2);
+            let mut r = Reviving::default();
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 10.0), Ok(()));
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 10.1), Err(None));
+            assert_eq!(r.ask(&w, 3, "Ada", kit(), 10.2), Err(None), "nor another body while one waits");
+            // Another player's answer is not this one's.
+            assert_eq!(r.answered(&mut w, 3, revive_answer::UP), None);
+            assert_eq!(carried(&w, STIMPAK), 2);
+            let said = r.answered(&mut w, WICK, revive_answer::UP).expect("said once it took");
+            assert_eq!(said, "You revived Wick (Stimpak used, 1 left)");
+            assert_eq!(carried(&w, STIMPAK), 1, "one item for one revive");
+            assert_eq!(r.answered(&mut w, WICK, revive_answer::UP), None, "a late copy uses nothing more");
+            assert_eq!(carried(&w, STIMPAK), 1);
+        }
+
+        /// Without an answer the revive is given up after a while, nothing used, and
+        /// another can go; a revive goes again only once the last is out of the copy window.
+        #[test]
+        fn an_unanswered_revive_is_given_up_and_uses_nothing() {
+            let mut w = world(1);
+            let mut r = Reviving::default();
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 10.0), Ok(()));
+            assert_eq!(r.expire(10.0 + ANSWER_WAIT - 0.1), None);
+            let said = r.expire(10.0 + ANSWER_WAIT).expect("given up");
+            assert!(said.contains("did not answer") && said.contains("nothing used"), "{said}");
+            assert_eq!(carried(&w, STIMPAK), 1);
+            assert_eq!(r.answered(&mut w, WICK, revive_answer::UP), None, "an answer after it was given up");
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 16.0), Ok(()));
+            assert!(r.answered(&mut w, WICK, revive_answer::REACH).is_some());
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 16.0 + AGAIN_AFTER - 0.1), Err(None), "within the copy window");
+            assert_eq!(r.ask(&w, WICK, "Wick", kit(), 16.0 + AGAIN_AFTER), Ok(()));
+        }
+
+        /// No item, or none carried: said so, and nothing goes.
+        #[test]
+        fn no_item_no_revive() {
+            let w = world(0);
+            let mut r = Reviving::default();
+            let need = r.ask(&w, WICK, "Wick", kit(), 1.0).unwrap_err().expect("said");
+            assert!(need.contains("need a Stimpak"), "{need}");
+            assert!(r.ask(&w, WICK, "Wick", None, 2.0).unwrap_err().is_some());
+            assert_eq!(r.waiting_on(), None);
+        }
+    }
 
     /// The lay-over stays while the body lies, then goes smoothly to nothing by the
     /// clip's end: no jump when the puppet follows its player again.

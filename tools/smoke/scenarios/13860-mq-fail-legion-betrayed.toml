@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-fail-legion-betrayed"
+kind = "tool"
+source = "the headless main-quest branch walkthrough crates/fnv-game/walkthrough/fail-legion-betrayed.actions.json: a Legion worker (VMQ02 10) reports two NCR tasks to Moore: the Legion's warning (VMQCaesarFail 1) and its fail (VMQCaesarFail 5, VMQ02 110); VMQ05 stays running"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-legion-betrayed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-legion-betrayed.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQCaesarFail 1 (the Legion's warning).done.1", equals = true, label = "fail-legion-betrayed, milestone: VMQCaesarFail 1 (the Legion's warning): done.1 = true" },
+  { json = "observations.?label=milestone: VMQCaesarFail 1 (the Legion's warning).stage", equals = 1, label = "fail-legion-betrayed, milestone: VMQCaesarFail 1 (the Legion's warning): stage = 1" },
+  { json = "observations.?label=fail: VMQCaesarFail 5 (in damnatio memoriae).failed", equals = true, label = "fail-legion-betrayed, fail: VMQCaesarFail 5 (in damnatio memoriae): failed = true" },
+  { json = "observations.?label=fail: VMQCaesarFail 5 (in damnatio memoriae).done.5", equals = true, label = "fail-legion-betrayed, fail: VMQCaesarFail 5 (in damnatio memoriae): done.5 = true" },
+  { json = "observations.?label=fail: VMQCaesarFail 5 (in damnatio memoriae).stage", equals = 5, label = "fail-legion-betrayed, fail: VMQCaesarFail 5 (in damnatio memoriae): stage = 5" },
+  { json = "observations.?label=fail: VMQ02 110 (Render Unto Caesar failed).failed", equals = true, label = "fail-legion-betrayed, fail: VMQ02 110 (Render Unto Caesar failed): failed = true" },
+  { json = "observations.?label=fail: VMQ02 110 (Render Unto Caesar failed).done.110", equals = true, label = "fail-legion-betrayed, fail: VMQ02 110 (Render Unto Caesar failed): done.110 = true" },
+  { json = "observations.?label=fail: VMQ02 110 (Render Unto Caesar failed).stage", equals = 110, label = "fail-legion-betrayed, fail: VMQ02 110 (Render Unto Caesar failed): stage = 110" },
+  { json = "observations.?label=final: VMQ05 still running (the NCR's line open).failed", equals = false, label = "fail-legion-betrayed, final: VMQ05 still running (the NCR's line open): failed = false" },
+  { json = "observations.?label=final: VMQ05 still running (the NCR's line open).stage", equals = 20, label = "fail-legion-betrayed, final: VMQ05 still running (the NCR's line open): stage = 20" },
+  { json = "observations.?label=final: VMQ05 still running (the NCR's line open).running", equals = true, label = "fail-legion-betrayed, final: VMQ05 still running (the NCR's line open): running = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the fail paths, their ways on and the stalls are in the fails report (handoff doc section to be added by the coordinator)"

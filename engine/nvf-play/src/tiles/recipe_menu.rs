@@ -553,7 +553,7 @@ pub(super) fn write_system(
     let word = |key| fnv_game::ui_loading::game_string(game, key);
     let pad = crate::pad::at_menu(fnv_game::crafting::RECIPE_MENU);
     let hints = [
-        crate::pad::game_hint(&word("sPCMenuHintA"), &[KeyCode::KeyA], pad),
+        crate::pad::accept_hint(&word("sPCMenuHintA"), pad, game.tweaks.wasd_as_arrow_keys),
         crate::pad::game_hint(&word("sPCMenuHintX"), &[KeyCode::KeyX, KeyCode::Escape], pad),
     ];
     if forms.is_none() {

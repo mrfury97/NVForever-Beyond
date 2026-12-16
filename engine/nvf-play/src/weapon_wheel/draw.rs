@@ -19,8 +19,8 @@
 //!   interface colour.
 
 use super::{WeaponWheel, DARKEN};
-use crate::hotkeys::{Hotkeys, AMMO_SWAP};
-use crate::interface::{amber, at, face, plain_font, set_line, Face, Pictures};
+use crate::hotkeys::Hotkeys;
+use crate::interface::{amber, at, plain_font, screen_face, set_line, Face, Pictures};
 use crate::sim::SimState;
 use crate::PlaySet;
 use bevy::image::CompressedImageFormatSupport;
@@ -127,6 +127,8 @@ struct SliceView {
     empty: bool,
     /// Its item is not carried.
     gone: bool,
+    /// The slot is Ammo Swap (`Hotkeys::is_ammo_swap`).
+    swap: bool,
 }
 
 /// What the hub shows.
@@ -159,7 +161,8 @@ struct Kit {
 
 #[derive(Resource, Default)]
 struct WheelView {
-    kit: Option<Kit>,
+    /// Made again when the letters change (`crate::vector_font::screen_face`).
+    kit: crate::interface::Kept<Kit>,
     shown: Option<Shown>,
 }
 
@@ -189,8 +192,8 @@ fn shown(hotkeys: &Hotkeys, sim: &mut SimState, combat: Option<&crate::combat::C
     let in_hand = combat.and_then(|c| c.player_weapon());
     let mut slices = Vec::new();
     for (i, slot) in hotkeys.0.iter().enumerate() {
-        if i == AMMO_SWAP {
-            slices.push(SliceView { icon: Some(SWAP.into()), ..default() });
+        if hotkeys.is_ammo_swap(i) {
+            slices.push(SliceView { icon: Some(SWAP.into()), swap: true, ..default() });
             continue;
         }
         let Some(slot) = slot else {
@@ -201,11 +204,11 @@ fn shown(hotkeys: &Hotkeys, sim: &mut SimState, combat: Option<&crate::combat::C
         let item = sim.forms.item(id);
         let (carried, _) = crate::hotkeys::carried(&mut sim.world, *slot);
         let weapon = combat.and_then(|c| c.forms.weapons.get(&id));
-        let icon = item
+        let icon = item.as_ref()
             .and_then(|_| crate::hotkeys::icon_override(id, script))
-            .or_else(|| item.and_then(|it| it.icon.clone()).filter(|p| !p.trim().is_empty()))
-            .or_else(|| item.map(|it| crate::pipboy::hotkey_panel::type_icon(it.kind, weapon.and_then(|w| w.skill.as_deref())).to_string()));
-        let n = match (item.map(|i| i.kind), combat, weapon) {
+            .or_else(|| item.as_ref().and_then(|it| it.icon.clone()).filter(|p| !p.trim().is_empty()))
+            .or_else(|| item.as_ref().map(|it| crate::pipboy::hotkey_panel::type_icon(it.kind, weapon.and_then(|w| w.skill.as_deref())).to_string()));
+        let n = match (item.as_ref().map(|i| i.kind), combat, weapon) {
             (Some(ItemKind::Weapon), Some(c), Some(w)) if !c.forms.ammo_choices(w).is_empty() => {
                 let ammo = if in_hand == Some(id) { c.player_ammo() } else { c.preferred_ammo_for(id, keep_chosen, |a| count(sim, Some(a)) > 0) };
                 Some(count(sim, ammo).to_string())
@@ -214,14 +217,14 @@ fn shown(hotkeys: &Hotkeys, sim: &mut SimState, combat: Option<&crate::combat::C
             (Some(ItemKind::Aid | ItemKind::Book), _, _) => Some(carried.max(0).to_string()),
             _ => None,
         };
-        slices.push(SliceView { icon, count: n, empty: false, gone: carried <= 0 });
+        slices.push(SliceView { icon, count: n, empty: false, gone: carried <= 0, swap: false });
     }
     let hub = hub(hotkeys, sim, combat, keep_chosen, picked);
     Shown { picked, slices, hub, width }
 }
 
 fn hub(hotkeys: &Hotkeys, sim: &mut SimState, combat: Option<&crate::combat::Combat>, keep_chosen: bool, picked: usize) -> HubView {
-    if picked == AMMO_SWAP {
+    if hotkeys.is_ammo_swap(picked) {
         let mut h = HubView { kind: "Ammo".into(), name: "Ammo Swap".into(), ..default() };
         let w = combat.and_then(|c| Some((c, c.player_weapon()?)));
         if let Some((c, stats)) = w.and_then(|(c, id)| Some((c, c.forms.weapons.get(&id)?))) {
@@ -237,8 +240,8 @@ fn hub(hotkeys: &Hotkeys, sim: &mut SimState, combat: Option<&crate::combat::Com
         return HubView { name: "Empty".into(), note: Some("Pip-Boy: select an item, press 1, 3-8".into()), ..default() };
     };
     let id = FormId(slot.item);
-    let name = crate::menu::model::display_name(sim.forms, id);
-    let Some(item) = sim.forms.item(id).cloned() else { return HubView { name, ..default() } };
+    let name = crate::menu::model::display_name(&sim.world, id);
+    let Some(item) = sim.forms.item(id) else { return HubView { name, ..default() } };
     let (carried, _) = crate::hotkeys::carried(&mut sim.world, slot);
     let mut h = HubView { kind: kind_name(item.kind).into(), name, ..default() };
     let condition = sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).and_then(|i| i.condition_in_use(id));
@@ -353,9 +356,9 @@ fn draw(
     let Some(s) = now else { return };
     let bc = crate::interface::bc_supported(formats.as_deref());
     let data = data.as_deref();
-    let kit = view.kit.get_or_insert_with(|| Kit {
-        large: face(FONT_1, plain_font(31.0, 12.0), data, &mut images, bc),
-        medium: face(FONT_3, plain_font(25.0, 10.0), data, &mut images, bc),
+    let kit = view.kit.get_or_make(|| Kit {
+        large: screen_face(FONT_1, plain_font(31.0, 12.0), data, &mut images, bc),
+        medium: screen_face(FONT_3, plain_font(25.0, 10.0), data, &mut images, bc),
         pictures: Pictures::load(data),
     });
     let bright = amber(255.0);
@@ -395,14 +398,14 @@ fn draw(
                     continue;
                 }
                 if let Some(icon) = &v.icon {
-                    let side = if i == AMMO_SWAP { SWAP_ICON } else { ICON };
+                    let side = if v.swap { SWAP_ICON } else { ICON };
                     picture(m, kit, data, &mut images, bc, icon, at(mid.x - side / 2.0, mid.y - side / 2.0 - 6.0, side, side), bright.with_alpha(strength));
                 }
                 if let Some(n) = &v.count {
                     text(m, &kit.medium, n, mid.x, mid.y + 40.0, 0, bright.with_alpha(strength.max(0.68)));
                 }
             }
-            hub_text(m, kit, &s.hub, c, bright);
+            hub_text(m, kit, &s.hub, c, bright, &mut images);
         });
         let hint = "Release: use      1-8 or mouse: pick      Esc: cancel";
         text(r, &kit.medium, hint, width / 2.0, top + SIZE - 10.0, 0, bright.with_alpha(0.8));
@@ -559,12 +562,50 @@ fn hub_layout(h: &HubView, large: &fnv_font::Font, medium: &fnv_font::Font, r: f
     Vec::new()
 }
 
-fn hub_text(m: &mut ChildSpawnerCommands, kit: &Kit, h: &HubView, c: f32, bright: Color) {
+/// The hub's rule with Sharp on, `w` long: the kit's line, square-ended with the dark glow
+/// [design: "check all box UIs and make sure they have their Sharp
+/// font version"].
+fn sharp_rule(w: f32) -> crate::vector_menu::Drawing {
+    crate::vector_menu::Drawing::new(w, crate::vector_menu::LINE).hline(0.0, w, 0.0)
+}
+
+/// A figure's bar `w` by [`BAR_H`] with Sharp on: its outline the kit's frame, and `fill` of
+/// the room inside it lit, edge to edge with the frame's lines.
+fn sharp_bar(w: f32, fill: f32) -> (crate::vector_menu::Drawing, Option<crate::vector_menu::Drawing>) {
+    let line = crate::vector_menu::LINE;
+    let frame = crate::vector_menu::Drawing::new(w, BAR_H).frame(0.0, 0.0, w, BAR_H);
+    let lit = (w - 2.0 * line) * fill.clamp(0.0, 1.0);
+    let inside = (lit > 0.0).then(|| crate::vector_menu::Drawing::new(w, BAR_H).block(line, line, line + lit, BAR_H - line));
+    (frame, inside)
+}
+
+/// A figure's bar's height (the game's font: a box this high with a 1-pixel border).
+const BAR_H: f32 = 10.0;
+
+fn hub_text(m: &mut ChildSpawnerCommands, kit: &Kit, h: &HubView, c: f32, bright: Color, images: &mut Assets<Image>) {
+    // Sharp: the rule and the figures' bars in vector ([`sharp_rule`], [`sharp_bar`]); the
+    // game's font keeps upstream's fills and borders.
+    let sharp = crate::vector_menu::on();
     for piece in hub_layout(h, &kit.large.font, &kit.medium.font, HUB - HUB_PAD) {
         match piece {
             Piece::Text { big, s, y, alpha } => text(m, if big { &kit.large } else { &kit.medium }, &s, c, c + y, 0, bright.with_alpha(alpha)),
+            Piece::Rule { y, half } if sharp => {
+                // Its middle where the fill's was.
+                crate::vector_menu::spawn(m, &sharp_rule(2.0 * half), c - half, c + y + 0.75 - crate::vector_menu::LINE / 2.0, bright.with_alpha(0.5), images);
+            }
             Piece::Rule { y, half } => {
                 m.spawn((at(c - half, c + y, 2.0 * half, 1.5), BackgroundColor(bright.with_alpha(0.5))));
+            }
+            Piece::Bar { label, fill, value, y, half } if sharp => {
+                let y = c + y;
+                text(m, &kit.medium, label, c - half, y, -1, bright.with_alpha(0.9));
+                let (x0, w) = (c - half + 54.0, 2.0 * half - 138.0);
+                let (frame, inside) = sharp_bar(w, fill);
+                crate::vector_menu::spawn(m, &frame, x0, y + 6.0, bright.with_alpha(0.45), images);
+                if let Some(inside) = inside {
+                    crate::vector_menu::spawn(m, &inside, x0, y + 6.0, bright.with_alpha(0.9), images);
+                }
+                text(m, &kit.medium, &value, c + half, y, 1, bright.with_alpha(0.9));
             }
             Piece::Bar { label, fill, value, y, half } => {
                 let y = c + y;
@@ -586,6 +627,24 @@ fn hub_text(m: &mut ChildSpawnerCommands, kit: &Kit, h: &HubView, c: f32, bright
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hotkeys::AMMO_SWAP;
+
+    #[test]
+    fn a_sharp_bar_fills_its_frame_edge_to_edge() {
+        use crate::vector_menu::LINE;
+        let rect = |p: &crate::vector_hud::Part| match &p.form {
+            crate::vector_hud::Form::Rect(r) => *r,
+            _ => panic!("a line is a rectangle"),
+        };
+        let (frame, inside) = sharp_bar(100.0, 0.5);
+        assert_eq!(frame.size, Vec2::new(100.0, BAR_H));
+        assert_eq!(frame.parts.len(), 4, "the four sides");
+        let lit = rect(&inside.unwrap().parts[0]);
+        assert_eq!(lit, Rect::new(LINE, LINE, LINE + (100.0 - 2.0 * LINE) * 0.5, BAR_H - LINE));
+        // Full: to the right side's inner edge; empty: no fill.
+        assert_eq!(rect(&sharp_bar(100.0, 1.0).1.unwrap().parts[0]).max.x, 100.0 - LINE);
+        assert!(sharp_bar(100.0, 0.0).1.is_none());
+    }
 
     #[test]
     fn the_slices_sit_inside_the_square() {

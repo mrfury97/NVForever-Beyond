@@ -328,6 +328,10 @@ impl LandCache {
 /// Who an actor is, for the checks before its feet are placed.
 type Actor = (Entity, &'static ActorRig, &'static ChildOf, &'static InheritedVisibility, Has<Dying>, Has<Corpse>, Has<OnFurniture>);
 
+/// One body whose feet [`place`] sees to this frame: (root, rig, may stand, the
+/// character's key).
+type Todo = (Entity, ActorRig, bool, Option<Key>);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place(
     time: Res<Time>,
@@ -338,26 +342,32 @@ pub(crate) fn place(
     mut phys: Option<ResMut<PhysState>>,
     world: Option<Res<WorldData>>,
     camera: Query<(&GlobalTransform, Option<&Frustum>), crate::fly::WorldCamera>,
-    posed_actors: Option<Res<crate::locomotion::PosedActorsThisFrame>>,
     actors: Query<Actor>,
     parents: Query<&ChildOf>,
     globals: Query<&GlobalTransform>,
     mut states: Query<&mut FootIk>,
     mut transforms: Query<&mut Transform>,
     mut stats: ResMut<FootIkStats>,
-    mut land: Local<LandCache>,
+    (mut land, mut todo): (Local<LandCache>, Local<Vec<Todo>>),
+    (posed_actors, bridge): (
+        Option<Res<crate::locomotion::PosedActorsThisFrame>>,
+        Option<Res<nvf_play::codemod_p4a::Phase4aBridge>>,
+    ),
 ) {
     let t0 = std::time::Instant::now();
     let ease = 1.0 - (-EASE_RATE * time.delta_secs()).exp();
     let cam_pair = camera.iter().next();
     let cam = cam_pair.map(|(g, _)| g.translation());
     let frustum = cam_pair.and_then(|(_, f)| f);
+    // Feet a code mod poses are the mod's to place (codemod_motion.rs).
+    let modded = crate::codemod_motion::mod_posed(bridge.as_deref(), "Bip01 L Thigh");
     if let Some(p) = phys.as_deref_mut() {
         p.world.update_queries();
     }
 
     // The player's body first, then the NPCs: (root, rig, may stand, the character's key).
-    let mut todo: Vec<(Entity, ActorRig, bool, Option<Key>)> = Vec::new();
+    // Kept across frames; drained below, so it starts empty.
+    todo.clear();
     if let Some((root, rig)) = body.as_deref().and_then(PlayerBody::third_rig) {
         let ch = phys.as_deref().and_then(|p| p.player.as_ref());
         let alive = !is_dead(script.as_deref(), FormId::PLAYER_REF.0);
@@ -375,7 +385,7 @@ pub(crate) fn place(
         todo.push((e, rig.clone(), stands, ch.map(|c| c.key())));
     }
 
-    for (root, rig, stands, key) in todo {
+    for (root, rig, stands, key) in todo.drain(..) {
         let Ok(mut st) = states.get_mut(root) else { continue };
         let st = &mut *st;
         let Some(legs) = st.legs else { continue };
@@ -388,7 +398,7 @@ pub(crate) fn place(
             f.intersects_sphere(&Sphere { center: (root_world + Vec3::new(0.0, 64.0, 0.0)).into(), radius: 140.0 }, false)
         });
         let near = in_view && cam.is_none_or(|c| c.distance(root_world) <= ACTIVE_RADIUS);
-        let active = settings.enabled && stands && near;
+        let active = settings.enabled && stands && near && !modded.contains(&rig.reference);
         if stands && !near {
             stats.out[3] += 1;
         }
@@ -453,7 +463,7 @@ pub(crate) fn place(
                     let ankle = Vec3::from(joints[s][2].translation);
                     let g = space::to_game(to_world.transform_point3(ankle));
                     let ground: Ground = if let Some(p) = phys.as_deref_mut() {
-                        let filter = Filter { exclude: key.into_iter().collect(), exclude_layers: layers::character_ignores().union(layers::actor_volumes()), ..Default::default() };
+                        let filter = Filter { exclude: key.into_iter().collect(), exclude_layers: layers::object_ignores().union(layers::actor_volumes()), ..Default::default() };
                         // On a model's drawn floor, not its collision when that lies lower
                         // (`PhysState::drawn_over`, floating-actors.md §7).
                         let hit = p.world.queries().ray([g[0], g[1], root_game[2] + PROBE_UP], [0.0, 0.0, -1.0], PROBE_UP + PROBE_DOWN, &filter);

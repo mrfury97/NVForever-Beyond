@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tool-panel"
+source = "[design] the panel toolkit for live in-game tools (bevy_egui, #5831): a panel opens on the player's camera, egui lays it out with the bundled font, and it closes again (engine/nvforever/src/tool_panel.rs)"
+areas = ["ui"]
+paths = ["engine/nvforever/src/tool_panel.rs", "engine/nvf-play/src/tool_kit/**", "engine/nvf-play/Cargo.toml", "engine/Cargo.toml", "engine/vendor/bevy_render/**", "engine/vendor/bevy_core_pipeline/**", "engine/vendor/bevy_winit/**"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_TOOL_PANEL = "10,13" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 16
+expect = [
+  "tool panel: open",
+  { text = "tool panel: drawn", label = "egui lays the panel out (the bundled font, no egui font)" },
+  { re = 'tool kit: look for HUD colour [0-9]+,[0-9]+,[0-9]+ at [0-9.]+ px per unit', label = "the kit's theme and scale are applied when the panel opens" },
+  "tool panel: closed",
+  { re = 'tool panel: closed \([1-9][0-9]* egui textures released\)', label = "the font atlas egui painted is freed on close" },
+]
+forbid = [{ re = 'stray entity command.*bevy_egui' }, "bevy_egui::render::systems"]

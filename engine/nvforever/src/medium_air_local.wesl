@@ -54,8 +54,11 @@ struct AirLocalLights {
     // x: Mojave ground dust sigma_t (per world unit); y: dawn/dusk valley/water mist sigma_t;
     // z: worldspace water elevation (Bevy Y; < -1e19 when none); w: max haze distance (world units)
     haze_params: vec4<f32>,
-    // xy: accumulated wind drift XZ (world units); z: dust scale height; w: mist scale height
+    // xy: unused; z: dust scale height; w: mist scale height
     haze_wind: vec4<f32>,
+    // Wind drift of the haze noise in cells, each in [0, HAZE_LATTICE_PERIOD):
+    // xy the coarse (1850-unit) layer's, zw the fine (680-unit) layer's
+    haze_drift: vec4<f32>,
     // rgb: Physical linear HDR sun/moon scatter light for dust/mist; w: local lamp dust boost
     haze_sun: vec4<f32>,
     // rgb: Physical linear HDR horizon/ambient scatter light; w: near camera clear-air fade start
@@ -76,6 +79,7 @@ const AIR_LOCAL_HDR_MAX: f32 = 60000.0;
 const AIR_LOCAL_MIE_G: f32 = 0.68;
 const HAZE_MIN_TRANS: f32 = 0.45;
 const INVALID_HEIGHT_CUTOFF: f32 = -1.0e18;
+const TERRAIN_NO_SHADOW_CUTOFF: f32 = -60000.0;
 
 fn air_local_depth_at(c: f32) -> f32 {
     let nz = max(air.grid.z, 1.0);
@@ -115,23 +119,34 @@ fn hash21(p: vec2<f32>) -> f32 {
     return fract((q.x + q.y) * q.x);
 }
 
-fn value_noise_2d(p: vec2<f32>) -> f32 {
+// The haze noise's lattice repeats every this many cells; the drift phases wrap at the same
+// count, so a wrap is invisible (#7925). Must match HAZE_LATTICE_PERIOD in medium_air_local.rs.
+const HAZE_LATTICE_PERIOD: f32 = 1024.0;
+
+// A lattice index reduced into [0, HAZE_LATTICE_PERIOD).
+fn haze_lattice(i: vec2<f32>) -> vec2<f32> {
+    return i - HAZE_LATTICE_PERIOD * floor(i / HAZE_LATTICE_PERIOD);
+}
+
+// Value noise whose lattice repeats every HAZE_LATTICE_PERIOD cells on each axis.
+fn value_noise_2d_periodic(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let a = hash21(i);
-    let b = hash21(i + vec2<f32>(1.0, 0.0));
-    let c = hash21(i + vec2<f32>(0.0, 1.0));
-    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    let a = hash21(haze_lattice(i));
+    let b = hash21(haze_lattice(i + vec2<f32>(1.0, 0.0)));
+    let c = hash21(haze_lattice(i + vec2<f32>(0.0, 1.0)));
+    let d = hash21(haze_lattice(i + vec2<f32>(1.0, 1.0)));
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
 // 2-octave wind-drifted patchiness in [0.28, 1.38] so dust and valley mist read as organic
-// drifting veils rather than a uniform horizontal sheet.
-fn haze_wisps(world_xz: vec2<f32>, wind_drift: vec2<f32>) -> f32 {
-    let p1 = (world_xz - wind_drift) * (1.0 / 1850.0);
-    let p2 = (world_xz - wind_drift * 1.45) * (1.0 / 680.0) + vec2<f32>(13.7, -9.2);
-    let n = 0.65 * value_noise_2d(p1) + 0.35 * value_noise_2d(p2);
+// drifting veils rather than a uniform horizontal sheet. `drift_cells`: the uniform's
+// haze_drift (each layer's drift already in its own cells).
+fn haze_wisps(world_xz: vec2<f32>, drift_cells: vec4<f32>) -> f32 {
+    let p1 = world_xz * (1.0 / 1850.0) - drift_cells.xy;
+    let p2 = world_xz * (1.0 / 680.0) - drift_cells.zw + vec2<f32>(13.7, -9.2);
+    let n = 0.65 * value_noise_2d_periodic(p1) + 0.35 * value_noise_2d_periodic(p2);
     return 0.28 + 1.10 * smoothstep(0.18, 0.85, n);
 }
 
@@ -155,23 +170,25 @@ fn sample_terrain_haze(p: vec3<f32>) -> vec3<f32> {
     let t01 = textureLoad(terrain_map, clamp(b + vec2<i32>(0, 1), vec2<i32>(0), max_i), 0);
     let t11 = textureLoad(terrain_map, clamp(b + vec2<i32>(1, 1), vec2<i32>(0), max_i), 0);
 
-    let w00 = (1.0 - frac.x) * (1.0 - frac.y) * select(0.0, 1.0, t00.w > INVALID_HEIGHT_CUTOFF);
-    let w10 = frac.x * (1.0 - frac.y) * select(0.0, 1.0, t10.w > INVALID_HEIGHT_CUTOFF);
-    let w01 = (1.0 - frac.x) * frac.y * select(0.0, 1.0, t01.w > INVALID_HEIGHT_CUTOFF);
-    let w11 = frac.x * frac.y * select(0.0, 1.0, t11.w > INVALID_HEIGHT_CUTOFF);
+    let base_y = air.terrain_light.w;
+    let w00 = (1.0 - frac.x) * (1.0 - frac.y) * select(0.0, 1.0, t00.w > TERRAIN_NO_SHADOW_CUTOFF);
+    let w10 = frac.x * (1.0 - frac.y) * select(0.0, 1.0, t10.w > TERRAIN_NO_SHADOW_CUTOFF);
+    let w01 = (1.0 - frac.x) * frac.y * select(0.0, 1.0, t01.w > TERRAIN_NO_SHADOW_CUTOFF);
+    let w11 = frac.x * frac.y * select(0.0, 1.0, t11.w > TERRAIN_NO_SHADOW_CUTOFF);
     let w_sum = w00 + w10 + w01 + w11;
     if w_sum <= 1e-4 {
         return vec3<f32>(-1.0e30, 1.0, 0.0);
     }
-    let ground_y = (t00.w * w00 + t10.w * w10 + t01.w * w01 + t11.w * w11) / w_sum;
+    let ground_y = (t00.w * w00 + t10.w * w10 + t01.w * w01 + t11.w * w11) / w_sum + base_y;
     let relief = (t00.z * w00 + t10.z * w10 + t01.z * w01 + t11.z * w11) / w_sum;
 
     var t_vis = 1.0;
     if air.terrain.x > 0.5 {
-        let s00 = select(1.0, smoothstep(t00.x - 45.0, t00.x + 75.0, p.y), t00.x > INVALID_HEIGHT_CUTOFF);
-        let s10 = select(1.0, smoothstep(t10.x - 45.0, t10.x + 75.0, p.y), t10.x > INVALID_HEIGHT_CUTOFF);
-        let s01 = select(1.0, smoothstep(t01.x - 45.0, t01.x + 75.0, p.y), t01.x > INVALID_HEIGHT_CUTOFF);
-        let s11 = select(1.0, smoothstep(t11.x - 45.0, t11.x + 75.0, p.y), t11.x > INVALID_HEIGHT_CUTOFF);
+        let p_rel = p.y - base_y;
+        let s00 = select(1.0, smoothstep(t00.x - 45.0, t00.x + 75.0, p_rel), t00.x > TERRAIN_NO_SHADOW_CUTOFF);
+        let s10 = select(1.0, smoothstep(t10.x - 45.0, t10.x + 75.0, p_rel), t10.x > TERRAIN_NO_SHADOW_CUTOFF);
+        let s01 = select(1.0, smoothstep(t01.x - 45.0, t01.x + 75.0, p_rel), t01.x > TERRAIN_NO_SHADOW_CUTOFF);
+        let s11 = select(1.0, smoothstep(t11.x - 45.0, t11.x + 75.0, p_rel), t11.x > TERRAIN_NO_SHADOW_CUTOFF);
         t_vis = (s00 * w00 + s10 * w10 + s01 * w01 + s11 * w11) / w_sum;
     }
     return vec3<f32>(ground_y, t_vis, relief);
@@ -324,7 +341,7 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
 
                 if need_wisp {
-                    wisp = haze_wisps(p.xz, local_lights.haze_wind.xy);
+                    wisp = haze_wisps(p.xz, local_lights.haze_drift);
                     let near_fade = smoothstep(near_start, near_start * 3.4, dist);
                     let far_fade = 1.0 - smoothstep(haze_max_dist * 0.72, haze_max_dist, dist);
                     let env = wisp * near_fade * far_fade;

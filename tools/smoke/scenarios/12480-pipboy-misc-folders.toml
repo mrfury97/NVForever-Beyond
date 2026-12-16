@@ -1,0 +1,20 @@
+[[scenario]]
+name = "pipboy-misc-folders"
+source = "owner's playtest list 7 items 6 and 8 (docs/spec-notes/pipboy.md §5, caravan.md §2): Ringo's Caravan Deck item, added to the player, moves the spare deck's 54 cards to the player with RemoveAllItems, and each card's OnAdd runs AddCardToPlayer; the Misc tab lists the keys in a Keyring row and the cards in a Caravan Cards row, each opening on its items with Back (and Backspace) to return; a game of Caravan against Ringo then opens with the 54 cards"
+areas = ["pipboy", "caravan", "menus"]
+paths = ["engine/nvf-play/src/menu/model.rs", "engine/nvf-play/src/menu.rs", "crates/fnv-game/src/functions/items.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "10:player.additem 0015F8C3 1;10.3:player.additem 0017371F 1;10.6:player.additem 00173720 1;11:close", NVF_PLAY_TEST_PIPBOY = "13:open,13.5:page=items,14:tab=3,15:key=use,16:key=use,17:key=down,18:key=use,19:key=back,20:close", NVF_PLAY_TEST_CARAVAN = "1:seed:7,24:open:104C7D:15D7A2:0.25" }
+args = ["--cell", "GSHouseInterior02", "--play", "--no-voice", "--no-messages"]
+run_seconds = 27
+expect = [
+  { re = 'pipboy items: Keyring selected', label = "the keys are one Keyring row" },
+  "menu: One: Opened Keyring",
+  "menu: One: Back to Misc",
+  { re = 'pipboy items: Caravan Cards selected', label = "the cards are one Caravan Cards row" },
+  "menu: One: Opened Caravan Cards",
+  { re = 'caravan: open against Ringo .* 54 cards owned', label = "the starter deck's 54 cards are owned" },
+]
+forbid = [
+  { re = 'caravan: refused against', label = "the game is refused for too few cards" },
+]
+order = [["menu: One: Opened Keyring", "menu: One: Back to Misc", "menu: One: Opened Caravan Cards"]]

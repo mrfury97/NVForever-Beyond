@@ -1,0 +1,20 @@
+[[scenario]]
+name = "distant-objects-with-ring"
+source = "[design, #3014] docs/design/graphics-enhanced.md §3.21 (engine/nvforever/src/distant_objects.rs, full_detail.rs): started with --graphics-only full-detail-9x9,distant-objects-12 at Goodsprings noon, the full-detail ring and the distant objects beyond it both come on and both log their exit summaries, without a rendering or validation error"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/distant_objects.rs", "engine/nvforever/src/full_detail.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "full-detail-9x9,distant-objects-12"]
+run_seconds = 30
+expect = [
+  { text = "full detail: 9 x 9 ring (radius 4)", count = 1, label = "the ring on once beside the distant objects" },
+  { text = "distant objects: reach 12 cells (ratio", count = 1, label = "the distant objects on once beside the ring" },
+  { re = 'full detail summary: 9x9, (?P<n>\d+) cells', range = [1, 500], label = "the ring's exit summary with cells beyond the loaded ones" },
+  { re = 'distant objects summary: (?P<n>\d+) cells', range = [1, 2000], label = "the distant objects' exit summary with cells beyond the ring" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the ring and the distant objects" },
+  { text = "Shader validation error", label = "a shader that does not validate with the ring and the distant objects" },
+  { text = "Validation Error", label = "a graphics API validation error with the ring and the distant objects" },
+  { text = "panicked", label = "a panic with the ring and the distant objects" },
+]

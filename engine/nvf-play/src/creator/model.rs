@@ -3,11 +3,14 @@
 //! (docs/spec-notes/character-creator.md §4–§6). Drawing is `view`'s; the Bevy systems
 //! are `super`'s.
 
+use super::presets::{self, PresetEntry, MAX_PRESET_NAME_CHARS};
 use crate::control::Portrait;
 use fnv_actor::creator::{self, Creator, RaceChoice, Randomise, Slider, Space, AGE_LABEL};
 use fnv_actor::records::FaceGen;
 use fnv_actor::Look;
 use fnv_sim::FormId;
+use fnv_util::words::{tr, trf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The tabs, in order [design].
@@ -190,6 +193,10 @@ pub enum Row {
     Race,
     /// The race's starting faces (NPC_ "Is CharGen Face Preset").
     Preset,
+    /// Saved custom face presets on disk (`face-presets/`).
+    CustomPreset,
+    /// Name input + Save/Overwrite button for custom face presets.
+    SavePreset,
     /// Which group of the tab's sliders is shown.
     Group,
     /// A slider, by its index in the sex's list.
@@ -210,6 +217,8 @@ pub enum RowView {
     Choice { label: String, value: String, at: usize, of: usize },
     Slider { label: String, low: String, high: String, value: String, fraction: f32, race: Option<f32> },
     Swatches { label: String, colours: Vec<[u8; 3]>, at: Option<usize> },
+    CustomPreset { label: String, value: String, at: usize, of: usize, has_presets: bool, confirm_delete: bool },
+    SavePreset { label: String, name: String, focused: bool, overwrite: bool, can_save: bool, status: Option<String>, status_is_error: bool },
 }
 
 /// The buttons along the bottom.
@@ -274,8 +283,26 @@ pub struct Model {
     pub view: View,
     /// Which function opened the menu: what may be changed.
     pub kind: RaceMenu,
-    /// The player's tweak: a woman may have facial hair too [design: docs/design/tweaks.md].
+    /// Player's tweak: a woman may have facial hair too [design: docs/design/tweaks.md].
     pub female_beards: bool,
+    /// `NVForever` home root (`EngineHome`), used to verify containment of `presets_dir`.
+    home_root: Option<PathBuf>,
+    /// Folder holding custom face presets (`<NVFOREVER_HOME>/face-presets/`).
+    presets_dir: Option<PathBuf>,
+    /// Active load-order plugin file names, for load-order-portable form refs.
+    plugins: Vec<String>,
+    /// Discovered custom face presets on disk, sorted by display name.
+    pub custom_presets: Vec<PresetEntry>,
+    /// Selected index into `custom_presets`.
+    pub custom_preset: usize,
+    /// Typed name in the preset save field.
+    pub preset_name: String,
+    /// Whether the preset name input field currently owns keyboard text input.
+    pub name_focused: bool,
+    /// Pending preset display name awaiting 2-step delete confirmation.
+    pub confirm_delete: Option<String>,
+    /// Last status or error message from saving/loading/deleting a custom preset.
+    pub preset_status: Option<(String, bool)>,
 }
 
 fn tab_index(t: Tab) -> usize {
@@ -318,6 +345,188 @@ impl Model {
             view: if kind == RaceMenu::Barber { View::default() } else { View::face_on(Tab::Basics) },
             kind,
             female_beards: false,
+            home_root: None,
+            presets_dir: None,
+            plugins: Vec::new(),
+            custom_presets: Vec::new(),
+            custom_preset: 0,
+            preset_name: String::new(),
+            name_focused: false,
+            confirm_delete: None,
+            preset_status: None,
+        }
+    }
+
+    /// Attach the `EngineHome` root and active load-order plugin names,
+    /// loading the current custom presets list from `<home_root>/face-presets/`.
+    pub fn attach_presets(&mut self, home_root: Option<PathBuf>, plugins: Vec<String>) {
+        self.presets_dir = home_root.as_deref().map(presets::presets_dir);
+        self.home_root = home_root;
+        self.plugins = plugins;
+        self.refresh_custom_presets();
+    }
+
+    pub fn refresh_custom_presets(&mut self) {
+        self.custom_presets = match (&self.home_root, &self.presets_dir) {
+            (Some(home), Some(dir)) => presets::list_presets_in(home, dir),
+            _ => Vec::new(),
+        };
+        if self.custom_presets.is_empty() {
+            self.custom_preset = 0;
+        } else {
+            self.custom_preset = self.custom_preset.min(self.custom_presets.len() - 1);
+        }
+        self.confirm_delete = None;
+    }
+
+    pub fn is_confirming_delete(&self) -> bool {
+        self.confirm_delete.as_deref().is_some_and(|pending| self.selected_custom_preset().is_some_and(|e| e.name == pending))
+    }
+
+    pub fn arm_delete_selected_custom_preset(&mut self) -> bool {
+        let Some(entry) = self.selected_custom_preset() else {
+            self.confirm_delete = None;
+            return false;
+        };
+        self.confirm_delete = Some(entry.name.clone());
+        true
+    }
+
+    pub fn cancel_delete_custom_preset(&mut self) -> bool {
+        self.confirm_delete.take().is_some()
+    }
+
+    pub fn selected_custom_preset(&self) -> Option<&PresetEntry> {
+        self.custom_presets.get(self.custom_preset)
+    }
+
+    pub fn type_preset_name(&mut self, s: &str) -> bool {
+        let room = MAX_PRESET_NAME_CHARS.saturating_sub(self.preset_name.chars().count());
+        let before = self.preset_name.len();
+        self.preset_name.extend(s.chars().filter(|c| !c.is_control()).take(room));
+        self.preset_name.len() != before
+    }
+
+    pub fn backspace_preset_name(&mut self) -> bool {
+        self.preset_name.pop().is_some()
+    }
+
+    /// Save (or overwrite by display name) the current look to `presets_dir`.
+    /// Returns `Ok(overwrote)` on success or `Err(status_message)` on failure.
+    pub fn save_custom_preset(&mut self) -> Result<bool, String> {
+        let (Some(home), Some(dir)) = (self.home_root.clone(), self.presets_dir.clone()) else {
+            let msg = tr("Preset folder unavailable.").to_string();
+            self.preset_status = Some((msg.clone(), true));
+            return Err(msg);
+        };
+        let look = super::game_look(&self.look);
+        match presets::save_preset_in(&home, &dir, &self.preset_name, &look, &self.plugins) {
+            Ok(outcome) => {
+                let saved_name = outcome.entry.name.clone();
+                self.refresh_custom_presets();
+                if let Some(idx) = self.custom_presets.iter().position(|e| e.name.eq_ignore_ascii_case(&saved_name)) {
+                    self.custom_preset = idx;
+                }
+                self.preset_name = saved_name.clone();
+                self.name_focused = false;
+                let msg = if outcome.overwrote {
+                    trf("Overwrote \"{name}\".", &[("name", &saved_name)])
+                } else {
+                    trf("Saved \"{name}\".", &[("name", &saved_name)])
+                };
+                self.preset_status = Some((msg, false));
+                Ok(outcome.overwrote)
+            }
+            Err(presets::PresetError::EmptyName) => {
+                let msg = presets::PresetError::EmptyName.display_reason();
+                self.preset_status = Some((msg.clone(), true));
+                Err(msg)
+            }
+            Err(e) => {
+                let name = self.preset_name.trim().to_string();
+                let msg = trf("Could not save \"{name}\": {reason}", &[("name", &name), ("reason", &e.display_reason())]);
+                self.preset_status = Some((msg.clone(), true));
+                Err(msg)
+            }
+        }
+    }
+
+    /// Load the currently selected custom preset into `self.look`, preserving undo history
+    /// and leaving `self.look` unchanged if the preset fails validation or its race is missing.
+    pub fn load_selected_custom_preset(&mut self) -> Result<Vec<String>, String> {
+        let Some(entry) = self.selected_custom_preset().cloned() else {
+            let msg = tr("No saved preset selected.").to_string();
+            self.preset_status = Some((msg.clone(), true));
+            return Err(msg);
+        };
+        let (Some(home), Some(dir)) = (self.home_root.clone(), self.presets_dir.clone()) else {
+            let msg = tr("Preset folder unavailable.").to_string();
+            self.preset_status = Some((msg.clone(), true));
+            return Err(msg);
+        };
+        let file = match presets::load_preset_in(&home, &dir, &entry.path) {
+            Ok(f) => f,
+            Err(e) => {
+                self.refresh_custom_presets();
+                let msg = trf("Cannot load \"{name}\": {reason}", &[("name", &entry.name), ("reason", &e.display_reason())]);
+                self.preset_status = Some((msg.clone(), true));
+                return Err(msg);
+            }
+        };
+        match presets::resolve_preset_look(&file, &self.plugins, &self.data.catalogue, &self.look, self.kind, self.female_beards) {
+            Ok(resolved) => {
+                self.undo.push(self.look.clone());
+                if self.undo.len() > UNDO_DEPTH {
+                    self.undo.remove(0);
+                }
+                self.last_edit = None;
+                self.look = resolved.look;
+                self.preset = 0;
+                self.preset_name = resolved.name.clone();
+                self.name_focused = false;
+                let msg = if resolved.warnings.is_empty() {
+                    trf("Loaded \"{name}\".", &[("name", &resolved.name)])
+                } else {
+                    trf("Loaded \"{name}\" ({note}).", &[("name", &resolved.name), ("note", &resolved.warnings.join(", "))])
+                };
+                self.preset_status = Some((msg, false));
+                Ok(resolved.warnings)
+            }
+            Err(e) => {
+                let msg = trf("Cannot load \"{name}\": {reason}", &[("name", &entry.name), ("reason", &e.display_reason())]);
+                self.preset_status = Some((msg.clone(), true));
+                Err(msg)
+            }
+        }
+    }
+
+    /// Delete the currently selected custom preset from disk after revalidating its identity.
+    pub fn delete_selected_custom_preset(&mut self) -> Result<String, String> {
+        let Some(entry) = self.selected_custom_preset().cloned() else {
+            let msg = tr("No saved preset selected.").to_string();
+            self.preset_status = Some((msg.clone(), true));
+            return Err(msg);
+        };
+        let (Some(home), Some(dir)) = (self.home_root.clone(), self.presets_dir.clone()) else {
+            let msg = tr("Preset folder unavailable.").to_string();
+            self.preset_status = Some((msg.clone(), true));
+            return Err(msg);
+        };
+        match presets::delete_preset_in(&home, &dir, &entry.path, &entry.name) {
+            Ok(()) => {
+                self.refresh_custom_presets();
+                self.name_focused = false;
+                let msg = trf("Deleted \"{name}\".", &[("name", &entry.name)]);
+                self.preset_status = Some((msg, false));
+                Ok(entry.name)
+            }
+            Err(e) => {
+                self.refresh_custom_presets();
+                self.name_focused = false;
+                let msg = trf("Could not delete \"{name}\": {reason}", &[("name", &entry.name), ("reason", &e.display_reason())]);
+                self.preset_status = Some((msg.clone(), true));
+                Err(msg)
+            }
         }
     }
 
@@ -410,11 +619,23 @@ impl Model {
             Tab::Basics if self.kind == RaceMenu::Surgeon => {
                 let mut r = vec![Row::Preset];
                 r.extend(age.map(Row::Slider));
+                if self.presets_dir.is_some() {
+                    if !self.custom_presets.is_empty() {
+                        r.push(Row::CustomPreset);
+                    }
+                    r.push(Row::SavePreset);
+                }
                 r
             }
             Tab::Basics => {
                 let mut r = vec![Row::Sex, Row::Race, Row::Preset];
                 r.extend(age.map(Row::Slider));
+                if self.presets_dir.is_some() {
+                    if !self.custom_presets.is_empty() {
+                        r.push(Row::CustomPreset);
+                    }
+                    r.push(Row::SavePreset);
+                }
                 r
             }
             Tab::Face => [vec![Row::Group], sliders_of(&group, Space::Shape)].concat(),
@@ -483,6 +704,8 @@ impl Model {
         let changed = self.tab != t;
         self.tab = t;
         self.on_actions = None;
+        self.name_focused = false;
+        self.confirm_delete = None;
         // A new tab frames its own part: the zoom and pan start again, the turn stays
         // [design].
         if changed {
@@ -505,6 +728,8 @@ impl Model {
             Some(_) if by < 0 => {
                 self.on_actions = None;
                 self.rows[t] = n.saturating_sub(1);
+                self.name_focused = false;
+                self.confirm_delete = None;
                 true
             }
             Some(_) => false,
@@ -512,8 +737,15 @@ impl Model {
                 let r = self.row() as i64 + i64::from(by);
                 if r >= n as i64 {
                     self.on_actions = Some(ACTIONS.len() - 1);
+                    self.name_focused = false;
+                    self.confirm_delete = None;
                 } else {
-                    self.rows[t] = r.max(0) as usize;
+                    let next = r.max(0) as usize;
+                    if next != self.rows[t] {
+                        self.name_focused = false;
+                        self.confirm_delete = None;
+                    }
+                    self.rows[t] = next;
                 }
                 true
             }
@@ -522,8 +754,13 @@ impl Model {
 
     pub fn select_row(&mut self, i: usize) -> bool {
         let t = tab_index(self.tab);
-        let changed = self.rows[t] != i || self.on_actions.is_some();
-        self.rows[t] = i.min(self.rows().len().saturating_sub(1));
+        let next = i.min(self.rows().len().saturating_sub(1));
+        let changed = self.rows[t] != next || self.on_actions.is_some();
+        if self.rows[t] != next || self.on_actions.is_some() {
+            self.name_focused = false;
+            self.confirm_delete = None;
+        }
+        self.rows[t] = next;
         self.on_actions = None;
         changed
     }
@@ -561,6 +798,18 @@ impl Model {
                 self.groups[t] = cycle(self.groups[t], by, n);
                 return n > 1;
             }
+            Row::CustomPreset => {
+                let n = self.custom_presets.len();
+                if n == 0 {
+                    return false;
+                }
+                let next = cycle(self.custom_preset, by, n);
+                let changed = next != self.custom_preset;
+                self.custom_preset = next;
+                self.confirm_delete = None;
+                return changed || n == 1;
+            }
+            Row::SavePreset => return false,
             Row::Slider(i) => {
                 let step = if fine { SLIDER_STEP / 4.0 } else { SLIDER_STEP };
                 let f = self.slider_fraction(i);
@@ -644,7 +893,7 @@ impl Model {
                     self.look.eyes = Some(e.id);
                 }
             }
-            Row::Group | Row::Slider(_) => {}
+            Row::Group | Row::Slider(_) | Row::CustomPreset | Row::SavePreset => {}
         }
         self.look != before || row == Row::Preset
     }
@@ -790,6 +1039,35 @@ impl Model {
                 let n = self.data.catalogue.presets(self.look.race, self.look.female).len();
                 let value = if self.preset == 0 { "Your own".to_string() } else { format!("Face {}", self.preset) };
                 choice("Starting face", value, self.preset, n)
+            }
+            Row::CustomPreset => {
+                let of = self.custom_presets.len();
+                let (at, value) = match self.custom_presets.get(self.custom_preset) {
+                    Some(p) => (self.custom_preset + 1, p.name.clone()),
+                    None => (0, tr("None").to_string()),
+                };
+                RowView::CustomPreset {
+                    label: tr("Saved faces").to_string(),
+                    value,
+                    at,
+                    of,
+                    has_presets: of > 0,
+                    confirm_delete: self.is_confirming_delete(),
+                }
+            }
+            Row::SavePreset => {
+                let trimmed = self.preset_name.trim();
+                let overwrite = !trimmed.is_empty() && self.custom_presets.iter().any(|p| p.name.eq_ignore_ascii_case(trimmed));
+                let can_save = presets::validate_display_name(trimmed).is_ok() && self.presets_dir.is_some();
+                RowView::SavePreset {
+                    label: tr("Preset name").to_string(),
+                    name: self.preset_name.clone(),
+                    focused: self.name_focused,
+                    overwrite,
+                    can_save,
+                    status: self.preset_status.as_ref().map(|(s, _)| s.clone()),
+                    status_is_error: self.preset_status.as_ref().is_some_and(|(_, e)| *e),
+                }
             }
             Row::Group => {
                 let g = self.groups(self.tab);
@@ -1190,5 +1468,119 @@ mod tests {
         assert!(v.turn.abs() <= std::f32::consts::PI);
         v.pan_by(500.0, -500.0);
         assert_eq!(v.pan, [PAN_SIDE, -PAN_UP]);
+    }
+
+    #[test]
+    fn model_saves_loads_overwrites_and_deletes_custom_presets() {
+        let home = tempfile::tempdir().unwrap();
+        let plugins = vec!["FalloutNV.esm".into()];
+        let mut custom = look();
+        custom.female = true;
+        custom.race = FormId(2);
+        custom.hair = Some(FormId(20));
+        custom.hair_color = Some([200, 180, 90]);
+        custom.eyes = Some(FormId(30));
+        custom.head_parts = vec![FormId(50)];
+        custom.facegen.fggs[0] = 1.75;
+
+        let mut m = Model::new(data(), custom);
+        m.attach_presets(Some(home.path().to_path_buf()), plugins.clone());
+        assert!(m.custom_presets.is_empty());
+        // Vanilla rows stay in exact order 0..4; CustomPreset stays omitted while empty.
+        assert_eq!(m.rows(), vec![Row::Sex, Row::Race, Row::Preset, Row::Slider(0), Row::SavePreset]);
+
+        m.type_preset_name("Courier Custom");
+        assert!(!m.save_custom_preset().unwrap());
+        assert_eq!(m.custom_presets.len(), 1);
+        assert_eq!(m.custom_presets[0].name, "Courier Custom");
+        assert_eq!(m.rows(), vec![Row::Sex, Row::Race, Row::Preset, Row::Slider(0), Row::CustomPreset, Row::SavePreset]);
+
+        // Change look back to default male Caucasian, then load the custom preset.
+        m.look = look();
+        let warnings = m.load_selected_custom_preset().unwrap();
+        assert!(warnings.is_empty());
+        assert!(m.look.female);
+        assert_eq!(m.look.race, FormId(2));
+        assert_eq!(m.look.hair, Some(FormId(20)));
+        assert_eq!(m.look.hair_color, Some([200, 180, 90]));
+        assert_eq!(m.look.head_parts, vec![FormId(50)]);
+        assert!((m.look.facegen.fggs[0] - 1.75).abs() < 1e-6);
+
+        // Undo reverts loading the preset.
+        assert!(m.undo());
+        assert_eq!(m.look, look());
+
+        // Overwrite with new hair colour, then delete.
+        m.look.hair_color = Some([10, 10, 10]);
+        m.preset_name = "Courier Custom".into();
+        assert!(m.save_custom_preset().unwrap());
+        assert_eq!(m.custom_presets.len(), 1);
+        m.delete_selected_custom_preset().unwrap();
+        assert!(m.custom_presets.is_empty());
+        assert_eq!(m.rows(), vec![Row::Sex, Row::Race, Row::Preset, Row::Slider(0), Row::SavePreset]);
+    }
+
+    #[test]
+    fn model_missing_race_preset_refusal_keeps_current_look() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = presets::presets_dir(home.path());
+        let plugins = vec!["FalloutNV.esm".into(), "ExtraRace.esp".into()];
+        let mut other_look = look();
+        other_look.race = FormId(0x0100_0099);
+        let saved = presets::save_preset_in(home.path(), &dir, "MissingRace", &super::super::game_look(&other_look), &plugins).unwrap();
+        assert!(saved.entry.path.exists());
+
+        let before = look();
+        let mut m = Model::new(data(), before.clone());
+        m.attach_presets(Some(home.path().to_path_buf()), vec!["FalloutNV.esm".into()]);
+        assert_eq!(m.custom_presets.len(), 1);
+        assert!(m.load_selected_custom_preset().is_err());
+        assert_eq!(m.look, before);
+        assert!(m.preset_status.as_ref().is_some_and(|(_, is_err)| *is_err));
+    }
+
+    #[test]
+    fn model_delete_refuses_replaced_preset_and_refreshes_list() {
+        let home = tempfile::tempdir().unwrap();
+        let plugins = vec!["FalloutNV.esm".into()];
+        let mut m = Model::new(data(), look());
+        m.attach_presets(Some(home.path().to_path_buf()), plugins);
+        m.preset_name = "Original".into();
+        m.save_custom_preset().unwrap();
+        let cached_path = m.custom_presets[0].path.clone();
+
+        // Replace cached file contents on disk with a different preset name.
+        let mut other = m.custom_presets[0].file.clone();
+        other.name = "Replaced".into();
+        std::fs::write(&cached_path, serde_json::to_vec(&other).unwrap()).unwrap();
+
+        assert!(m.delete_selected_custom_preset().is_err());
+        assert!(cached_path.exists(), "replaced file must not be deleted");
+        assert!(m.preset_status.as_ref().is_some_and(|(_, is_err)| *is_err));
+        assert_eq!(m.custom_presets.len(), 1);
+        assert_eq!(m.custom_presets[0].name, "Replaced", "list refreshes to disk state");
+    }
+
+    #[test]
+    fn model_load_refuses_cached_path_outside_home_root() {
+        let home = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_dir = presets::presets_dir(outside.path());
+        let plugins = vec!["FalloutNV.esm".into()];
+        let mut custom = look();
+        custom.female = true;
+        let escaped = presets::save_preset_in(outside.path(), &outside_dir, "Escaped", &super::super::game_look(&custom), &plugins).unwrap();
+
+        let before = look();
+        let mut m = Model::new(data(), before.clone());
+        m.attach_presets(Some(home.path().to_path_buf()), plugins);
+        // Simulate a stale/tampered cached entry pointing outside home_root.
+        m.custom_presets.push(escaped.entry);
+        m.custom_preset = 0;
+
+        assert!(m.load_selected_custom_preset().is_err());
+        assert_eq!(m.look, before, "failed containment check must preserve current Look");
+        assert!(m.preset_status.as_ref().is_some_and(|(_, is_err)| *is_err));
+        assert!(m.custom_presets.is_empty(), "list refreshes after containment refusal");
     }
 }

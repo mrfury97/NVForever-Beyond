@@ -463,3 +463,101 @@ fn relocated_low_process_night_raider_drops_expired_must_reach_patrol_at_0800() 
     let unreachable: Vec<_> = ai.events.iter().filter(|e| matches!(e.event, AiEvent::Unreachable { .. })).collect();
     assert!(unreachable.is_empty(), "stalker must not log Unreachable from its holding cell: {unreachable:?}");
 }
+
+/// A timed list package kept across its end for want of another (`Game::end_timed_packages`,
+/// #7046): the game forgets its goal, and the AI works it again rather than staying done at
+/// the old goal. A Once Per Day, Must Complete Travel of one game hour with no starting hour,
+/// the only package of the list, begun at its place. Before, the AI kept its finished walk,
+/// never reported the goal met again, and Must Complete held the package for good.
+#[test]
+fn a_timed_package_kept_across_its_end_is_worked_again() {
+    use fnv_ai::AiEvent;
+    use fnv_game::package::flags;
+
+    const G_DAYS: u32 = 0x905;
+    const P_TIMED: u32 = 0x925;
+    const N_ERRAND: u32 = 0x933;
+    const R_ERRAND: u32 = 0x963;
+
+    let pack_flags = flags::ONCE_PER_DAY | flags::MUST_COMPLETE;
+    let timed = record(
+        b"PACK",
+        P_TIMED,
+        &[
+            sub(b"EDID", z("TimedTravelHour")),
+            sub(b"PKDT", [&pack_flags.to_le_bytes()[..], &[TRAVEL, 0, 0, 0], &[0; 4]].concat()),
+            sub(b"PLDT", [0i32.to_le_bytes(), MARK_WELL.to_le_bytes(), 0i32.to_le_bytes()].concat()),
+            // Any time (no starting hour), for one hour from its choice.
+            sub(b"PSDT", [&[0xFF, 0xFF, 0, 0xFF][..], &1u32.to_le_bytes()].concat()),
+        ],
+    );
+    let globs = [
+        glob(0x901, "GameYear", 2281.0),
+        glob(0x902, "GameMonth", 9.0),
+        glob(0x903, "GameDay", 19.0),
+        glob(G_HOUR, "GameHour", 12.0),
+        glob(G_DAYS, "GameDaysPassed", 5.0),
+        glob(0x906, "TimeScale", 30.0),
+    ]
+    .concat();
+    let stat = record(b"STAT", STAT, &[sub(b"EDID", z("Marker"))]);
+    let npcs = [npc(0x7, "Player", &[]), npc(N_ERRAND, "Errand", &[P_TIMED])].concat();
+    let street_refs = [placed(b"REFR", MARK_WELL, "MarkWell", STAT, WELL), placed(b"ACHR", R_ERRAND, "ErrandRef", N_ERRAND, WELL)].concat();
+    let rec = record(b"CELL", STREET, &[sub(b"EDID", z("Street"))]);
+    let cells = [rec, group(STREET.to_le_bytes(), 6, &group(STREET.to_le_bytes(), 9, &street_refs))].concat();
+    let top = |sig: &[u8; 4], body: &[u8]| group(*sig, 0, body);
+    let bytes = [
+        tes4(),
+        top(b"GLOB", &globs),
+        top(b"STAT", &stat),
+        top(b"NPC_", &npcs),
+        top(b"PACK", &timed),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cells))),
+    ]
+    .concat();
+    let plugins = vec![Plugin::parse(&bytes, "TimedKept.esm".into()).unwrap()];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, FunctionTable::load(&p).unwrap(), &j, &refs);
+    let street_nm = grid(1, [5000.0, 5000.0], 3, 50.0);
+    let nav = NavGraph::assemble(&[(&street_nm, Some(STREET), Some(IN_STREET))]);
+
+    let world = World::new(&forms, &refs, SimConfig::default());
+    let mut game = Game::new(&data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
+    let actor = FormId(R_ERRAND);
+    ai.add(&game, actor).unwrap();
+    fn run(game: &mut Game, ai: &mut Ai, nav: &NavGraph, seconds: f64) {
+        for _ in 0..(seconds * 2.0) as usize {
+            game.tick();
+            ai.update(game, nav, 0.5);
+        }
+    }
+    let taken_up = |ai: &Ai| ai.events.iter().filter(|e| matches!(e.event, AiEvent::Package { package: Some(FormId(P_TIMED)) })).count();
+
+    // Chosen and done at once: it stands at its place, its hour running.
+    run(&mut game, &mut ai, &nav, 2.0);
+    assert_eq!(game.current_package(actor), Some(FormId(P_TIMED)));
+    assert!(game.extra[&actor].package_goal_met, "done at its place");
+    assert!(game.extra[&actor].package_ends.is_some(), "its hour runs");
+    let before = taken_up(&ai);
+    assert!(before >= 1);
+
+    // Past its hour: it ends, Once Per Day leaves nothing else valid, and it is kept.
+    game.world.set_global(FormId(G_DAYS), 5.05).unwrap();
+    run(&mut game, &mut ai, &nav, 2.0);
+    assert_eq!(game.current_package(actor), Some(FormId(P_TIMED)), "kept for want of another");
+    assert_eq!(game.extra[&actor].package_ends, None, "its hour is over");
+    assert_eq!(taken_up(&ai), before + 1, "the AI took the kept package up afresh");
+    assert!(game.extra[&actor].package_goal_met, "worked again: its goal met again, not stuck done");
+    assert_eq!(game.package_held(actor), None, "Must Complete no longer holds it");
+
+    // And it stays settled: no further restarts while nothing changes.
+    run(&mut game, &mut ai, &nav, 30.0);
+    assert_eq!(game.current_package(actor), Some(FormId(P_TIMED)));
+    assert_eq!(taken_up(&ai), before + 1);
+}

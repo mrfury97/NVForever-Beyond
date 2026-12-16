@@ -1,0 +1,14 @@
+[[scenario]]
+name = "pipboy-custom-marker-load"
+source = "#1954 (docs/spec-notes/pipboy.md §5.3, Place Marker): the second half of the round trip: --load the save pipboy-custom-marker-save made; the custom marker comes back and the World Map shows it with its dotted line [design: kept in NVForever's saves; the original's is not captured]"
+areas = ["pipboy", "save"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/marker.rs", "engine/nvf-play/src/save.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-marker-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=1,15:close" }
+args = ["--play", "--load", "smoke-marker", "--no-voice"]
+run_seconds = 17
+expect = [
+  { re = 'load: engine state of .*smoke-marker\.nvfsave put back', label = "the engine state is put back" },
+  { re = 'pipboy map: custom marker back from the save at \(-?\d+, -?\d+\) in 0x[0-9A-F]{8}', label = "the marker comes back from the save" },
+  { re = 'pipboy map: world map shows the custom marker at', label = "the World Map shows it" },
+  { re = 'pipboy map: dotted line to custom marker \(\d+ segments\)', label = "with its dotted line" },
+]

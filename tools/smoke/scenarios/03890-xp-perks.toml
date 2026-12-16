@@ -1,0 +1,12 @@
+[[scenario]]
+name = "xp-perks"
+source = "experience from every source goes through one function and the perks' Adjust Experience Points entry point (docs/spec-notes/experience.md §2): Swift Learner rank 1 makes RewardXP 100 worth 110, and the meter shows 110"
+areas = ["levelup", "hud", "perks"]
+paths = ["crates/fnv-game/src/experience.rs", "crates/fnv-game/src/perks.rs", "crates/fnv-game/src/functions/player.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "14:addperk SwiftLearner;14.2:rewardxp 100;14.5:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+order = [[
+  "xp: +110 XP from a script (100 before SwiftLearner)",
+  "xp meter: +110 XP (110 in all): level 1, 55 % to 2",
+]]

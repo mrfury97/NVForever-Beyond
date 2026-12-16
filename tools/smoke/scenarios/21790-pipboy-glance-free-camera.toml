@@ -1,0 +1,18 @@
+[[scenario]]
+name = "pipboy-glance-free-camera"
+source = "[design, #5023] engine/nvf-play/src/bindings.rs `free_cam_passes`: under the console's free camera (`tfc`) the glance key still raises the glance; its menu parks the camera (`free_cam::fly`), the glance stays a third-person one, and the player walks while the camera watches"
+note = "Goodsprings road at noon in NCR trooper armour; the settings aid binds the glance to G during a pause from 2 to 4 s. tfc at 5 s, G at 6.5 s, W held 7 to 10 s, G at 11 s, tfc again at 12.5 s"
+areas = ["pipboy", "console"]
+paths = ["engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/free_cam.rs", "engine/nvf-play/src/pipboy.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000EE692", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "2.5:PipBoyGlance,3:bind:Pip-Boy Glance=G", NVF_PLAY_TEST_CONSOLE = "5:tfc;5.2:close;12.5:tfc;12.7:close", NVF_PLAY_TEST_KEYS = "6.5:g,7:w:3,11:g", NVF_PLAY_TEST_SHOTS = "8.5:tfc_glance_up.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 14
+expect = [
+  { text = "free camera: on", label = "the free camera flies" },
+  { re = 'pipboy glance: up', label = "G raises the glance under it" },
+  { text = "pipboy glance: third person kept", label = "the view is the outside one" },
+  { re = 'pipboy glance: down(?! \()', label = "G puts it down" },
+]
+order = [["free camera: on", "pipboy glance: up", "pipboy glance: down"]]
+forbid = ["menu: open Inventory"]
+manual = "tfc_glance_up.png: the parked free camera watching the player walk with the arm raised, the small screen in the lower left"

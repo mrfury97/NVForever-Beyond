@@ -1,0 +1,17 @@
+[[scenario]]
+name = "vats-classic-object-target"
+source = "issue #6911 (VATS tier 2 parity): the classic style finds non-actor targets as well, a destructible flagged VATS Targetable among them, and queues an attack on one (engine/nvf-play/src/vats_mode.rs classic_targets_for, docs/design/vats-classic.md)"
+note = "vats-mode-object's place (north of the Goodsprings motorcycle 00157C97, Motorcycle01, DEST flagged VATS Targetable) in the classic style, with no actor in reach: the view is turned onto the bike at 9.8 s, V at 10 s finds it among the targets and selects it (the nearest the crosshair), the left button at 11 s queues an attack on it, E at 12 s plays it. The 10mm pistol (0000434F), every roll a hit. The clock stops while targets are chosen (the aids then count real time, as in vats-classic-queue)"
+areas = ["combat", "vats", "destruction"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/vats_classic.rs", "crates/fnv-game/src/vats.rs", "crates/fnv-phys/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_VATS_ROLL = "hit", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:30", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimref=00157C97", NVF_PLAY_TEST_KEYS = "10:v,11:mouse-left,12:e", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=32990,17100,4700", "--heading", "180", "--pitch", "-10", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  { re = 'vats mode: classic: \d+ targets, 00157C97 selected', label = "V finds the bike as a target and selects it" },
+  { re = 'vats mode: preview .* 00157C97: ', label = "its preview is built" },
+  { re = 'vats mode: marked object .* 00157C97, mark 1; \d+ AP reserved', label = "the left button queues an attack on it" },
+  "vats mode: firing 1 marked shots",
+  { re = 'vats mode: shot 1 of 1 at .*00157C97 \(object\)', label = "and it is shot" },
+]]
+forbid = [{ text = "vats mode: refused: no target in sight (classic)", label = "the bike was not found as a target" }]

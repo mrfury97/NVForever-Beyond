@@ -1,0 +1,15 @@
+[[scenario]]
+name = "container-e-key"
+source = "CLAUDE.md: after changes to activation or the menus' keys (nvf-play activate, menu menu_keys, FreshMenu): open and close a container with the real E key"
+areas = ["activate", "menus", "controls"]
+paths = ["engine/nvf-play/src/activate*", "engine/nvf-play/src/menu*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00105658", NVF_PLAY_TEST_KEYS = "16:e,19:e" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice"]
+run_seconds = 21
+order = [[
+  'menu: open Container(0x00105658) "Refrigerator"',
+  "menu: close",
+]]
+expect = [
+  { gap = ['menu: open Container(0x00105658) "Refrigerator"', "menu: close"], range = [2.25, 3.75], label = "menu: close about 3 s after the open" },
+]

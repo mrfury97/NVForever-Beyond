@@ -1,0 +1,17 @@
+[[scenario]]
+name = "load-bad-save-by-hand"
+source = "owner 2026-11-01 (#1357): a save given with --load that cannot be loaded opens the main menu with a message box saying why, instead of the game ending with an error (engine/nvforever/src/main.rs start_from_save)"
+areas = ["save"]
+paths = ["engine/nvforever/src/main.rs", "engine/nvforever/src/handoff.rs", "engine/nvf-play/src/main_menu.rs"]
+# The save is given as a path on both systems ("/" is a separator on Windows too), so the
+# save reader refuses it, not the bare-name check (which reads a backslash as a letter) (#3488).
+env = { NVFOREVER_HOME = "bad-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--load", 'C:/Windows/win.ini']
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 12
+expect = [
+  { re = 'load: --load .*win\.ini.*; opening the main menu', count = 1, label = "the file is not loaded and the main menu opens instead" },
+  { re = 'main menu: open \(', label = "the main menu is open" },
+  { re = 'load: message box not shown \(unattended run\): the save could not be loaded: --load .*win\.ini', count = 1, label = "the player is told why" },
+  { re = '^error: ', count = 0, label = "the game does not stop with an error" },
+]

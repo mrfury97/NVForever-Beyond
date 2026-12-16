@@ -1,0 +1,18 @@
+[[scenario]]
+name = "activators-onoff"
+launch = "saloon-jukebox"
+source = "CLAUDE.md: after changes to activators' on/off looks or to sequences on materials (docs/spec-notes/activators.md §3): the saloon radio test"
+areas = ["activators"]
+paths = ["engine/nvforever/src/activators.rs", "engine/nvf-assets/src/material_anim.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00107D73", NVF_PLAY_TEST_ACTIVATE = "14,22" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice"]
+run_seconds = 40
+expect = [
+  "00109087 (GoodspringsRadio) off: keeps its stored look",
+  "activator summary: 2 receivers drawn with an on/off look; switched on 1 times, off 1 times while drawn",
+]
+order = [[
+  "00107D73 (JukeBoxDirtyNVCountry) on: plays its idle",
+  "off: holds its idle, lights dark",
+  "00107D73 (JukeBoxDirtyNVCountry) on: plays its idle",
+]]

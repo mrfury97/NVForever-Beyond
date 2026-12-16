@@ -26,7 +26,7 @@ def ranger_lines(actor, names=True):
 class LegateRangerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.scenario = load(HERE / "scenarios.toml").by_name()["legate-rangers-showdown"]
+        cls.scenario = load(HERE / "scenarios").by_name()["legate-rangers-showdown"]
 
     def verdict(self, first, second):
         return judge(self.scenario, first + second + ["run finished"], 0).status

@@ -1,0 +1,28 @@
+[[scenario]]
+name = "mq-honest-hearts-side"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/honest-hearts-side.actions.json (HonestHearts.esm): the Honest Hearts chain to The Grand Staircase's start, then Rite of Passage (White Bird, the sacred datura, Ghost of She's paw), Bighorners of the Eastern Virgin (the calf returned), Civilized Man's Burden and A Family Affair (Waking Cloud told the truth), each to 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/honest-hearts-side.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "HonestHearts.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/honest-hearts-side.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Happy Trails Expedition done (intro slides said).found", equals = true, label = "honest-hearts-side milestone: Happy Trails Expedition done (intro slides said): found = true" },
+  { json = "observations.?label=milestone: Arrival at Zion done.stage", equals = 100, label = "honest-hearts-side milestone: Arrival at Zion done: stage = 100" },
+  { json = "observations.?label=milestone: Arrival at Zion done.completed", equals = true, label = "honest-hearts-side milestone: Arrival at Zion done: completed = true" },
+  { json = "observations.?label=milestone: Roadside Attraction done.stage", equals = 100, label = "honest-hearts-side milestone: Roadside Attraction done: stage = 100" },
+  { json = "observations.?label=milestone: Gone Fishin' done.stage", equals = 100, label = "honest-hearts-side milestone: Gone Fishin' done: stage = 100" },
+  { json = "observations.?label=milestone: Tourist Trap done.stage", equals = 100, label = "honest-hearts-side milestone: Tourist Trap done: stage = 100" },
+  { json = "observations.?label=milestone: Deliverer of Sorrows done.stage", equals = 100, label = "honest-hearts-side milestone: Deliverer of Sorrows done: stage = 100" },
+  { json = "observations.?label=milestone: Deliverer of Sorrows done.completed", equals = true, label = "honest-hearts-side milestone: Deliverer of Sorrows done: completed = true" },
+  { json = "observations.?label=milestone: Rite of Passage done.stage", equals = 100, label = "honest-hearts-side milestone: Rite of Passage done: stage = 100" },
+  { json = "observations.?label=milestone: Rite of Passage done.completed", equals = true, label = "honest-hearts-side milestone: Rite of Passage done: completed = true" },
+  { json = "observations.?label=milestone: Bighorners of the Eastern Virgin done.stage", equals = 100, label = "honest-hearts-side milestone: Bighorners of the Eastern Virgin done: stage = 100" },
+  { json = "observations.?label=milestone: Bighorners of the Eastern Virgin done.completed", equals = true, label = "honest-hearts-side milestone: Bighorners of the Eastern Virgin done: completed = true" },
+  { json = "observations.?label=milestone: Civilized Man's Burden done.stage", equals = 100, label = "honest-hearts-side milestone: Civilized Man's Burden done: stage = 100" },
+  { json = "observations.?label=milestone: Civilized Man's Burden done.completed", equals = true, label = "honest-hearts-side milestone: Civilized Man's Burden done: completed = true" },
+  { json = "observations.?label=milestone: A Family Affair done.stage", equals = 100, label = "honest-hearts-side milestone: A Family Affair done: stage = 100" },
+  { json = "observations.?label=milestone: A Family Affair done.completed", equals = true, label = "honest-hearts-side milestone: A Family Affair done: completed = true" },
+  { json = "steps.*.error", count = 0, label = "honest-hearts-side: no step fails" },
+  { json = "given_errors.*", count = 0, label = "honest-hearts-side: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the add-ons group report of issue #918 (walk4-addons)"

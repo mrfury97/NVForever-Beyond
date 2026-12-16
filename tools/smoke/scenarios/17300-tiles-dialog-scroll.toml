@@ -1,0 +1,20 @@
+[[scenario]]
+name = "tiles-dialog-scroll"
+source = "[design: owner choice 2026-11-05, whole rows, dialogue-menu.md §6.3; the bar and the first Down as the capture of the original read them, §6.6] a list of wrapped and one-line choices that overflows is painted with the bar; the first Down frames the first choice, and the list then scrolls by whole rows, as few as show the framed row whole"
+note = "the aid holds off with a delay longer than the run; the keys go down the list and back; the heights differ when a row wraps; at 1280 x 720 Sunny Smiles's six rows are 96, 58, 96, 58, 58, 58 and the list 250 high at 619 (round 1's logs). The log's scroll is 'scroll <first row shown> of <last first row>': 0 of 3 at the top; Down to choice 3 makes it 1 of 3, choice 4 2 of 3; back up it holds 2 of 3 to choice 2, then 1 of 3 at choice 1 (until 2026-11-05 it counted the original's 56-unit steps; the regexes hold for both)"
+areas = ["ui", "dialogue"]
+paths = [
+  "engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs",
+  "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs",
+  "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/dialogue_menu.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs",
+]
+env = { NVF_PLAY_TEST_TILE_MENUS = "DialogMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "60", NVF_PLAY_TEST_KEYS = "26:down,27:down,28:down,29:down,30:down,31:up,32:up,33:up,34:up,35:up", NVF_PLAY_TEST_SHOTS = "30.5:tiles_dialog_scrolled.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 45
+expect = [
+  { re = 'tiles: DialogMenu drawn from tiles: .* row heights \[(\d+), (?:\d+, )*(?!\1\b)\d+', label = "rows of different heights: one wrapped" },
+  { re = 'tiles: DialogMenu painted: .* rows [1-5], dim \d+, frame 4 (plain|red), fill 1, bar 3, ', label = "rows in the window painted, framed, with the bar's arrows and marker" },
+  { re = 'tiles: DialogMenu drawn from tiles: .* selected none, .* scroll 0 of [1-9]\d*, bar true', label = "more than fit, at the top, nothing framed" },
+  { re = 'tiles: DialogMenu drawn from tiles: .* selected 0, .* scroll 0 of [1-9]', label = "the first Down frames the first choice" },
+  { re = 'tiles: DialogMenu drawn from tiles: .* selected [1-5], .* scroll [1-9]\d* of [1-9]\d*, bar true', label = "the list scrolled by rows to the framed row" },
+]

@@ -579,16 +579,18 @@ pub struct BodyPart {
     pub gore_rotate: [f32; 3],
 }
 
+/// The body part types by `GetHitLocation` number, 0 to 14 (see [`BodyPart::location`]).
+pub const BODY_LOCATIONS: [&str; 15] = [
+    "Torso", "Head 1", "Head 2", "Left Arm 1", "Left Arm 2", "Right Arm 1", "Right Arm 2", "Left Leg 1", "Left Leg 2", "Left Leg 3", "Right Leg 1",
+    "Right Leg 2", "Right Leg 3", "Brain", "Weapon",
+];
+
 impl BodyPart {
     /// The part's location as `GetHitLocation` numbers it (the BodyLocation enum: −1 none,
     /// 0 torso, 1–2 head, 3–4 left arm, 5–6 right arm, 7–9 left leg, 10–12 right leg, 13
     /// brain, 14 weapon) [documented: xEdit wbBodyLocationEnum; GECK wiki GetHitLocation].
     pub fn location(&self) -> i32 {
-        const NAMES: [&str; 15] = [
-            "Torso", "Head 1", "Head 2", "Left Arm 1", "Left Arm 2", "Right Arm 1", "Right Arm 2", "Left Leg 1", "Left Leg 2", "Left Leg 3", "Right Leg 1",
-            "Right Leg 2", "Right Leg 3", "Brain", "Weapon",
-        ];
-        self.part_type.as_deref().and_then(|t| NAMES.iter().position(|n| *n == t)).map_or(-1, |i| i as i32)
+        self.part_type.as_deref().and_then(|t| BODY_LOCATIONS.iter().position(|n| *n == t)).map_or(-1, |i| i as i32)
     }
 
     /// What kind of limb the part is, from its location.
@@ -762,6 +764,16 @@ pub struct ShotChain {
     pub ammo_effects: Vec<FormId>,
 }
 
+/// Snapshots of original vanilla entries overwritten by Code Mods 0.2 runtime forms
+/// or layered form patches, so reverting restores the exact pre-patch state with zero leaks.
+#[derive(Default)]
+struct CombatRuntimeOriginals {
+    weapons: BTreeMap<FormId, Option<WeaponStats>>,
+    ammo: BTreeMap<FormId, Option<AmmoStats>>,
+    armor: BTreeMap<FormId, Option<ArmorStats>>,
+    sigs: BTreeMap<FormId, Option<[u8; 4]>>,
+}
+
 #[derive(Default)]
 pub struct CombatForms {
     pub weapons: BTreeMap<FormId, WeaponStats>,
@@ -785,6 +797,7 @@ pub struct CombatForms {
     pub sigs: HashMap<FormId, [u8; 4]>,
     pub edids: HashMap<String, FormId>,
     pub issues: Issues,
+    runtime_originals: CombatRuntimeOriginals,
 }
 
 /// IPDS is only registered (its signature), so references to it can be checked.
@@ -897,6 +910,132 @@ impl CombatForms {
 
     pub fn by_edid(&self, edid: &str) -> Option<FormId> {
         self.edids.get(&edid.to_ascii_lowercase()).copied()
+    }
+
+    /// Look up weapon stats (includes active Code Mods 0.2 runtime/layered-patch overlays).
+    pub fn weapon(&self, id: FormId) -> Option<&WeaponStats> {
+        self.weapons.get(&id)
+    }
+
+    /// Look up ammo stats (includes active Code Mods 0.2 runtime overlays).
+    pub fn ammo_stats(&self, id: FormId) -> Option<&AmmoStats> {
+        self.ammo.get(&id)
+    }
+
+    /// Look up armor stats (includes active Code Mods 0.2 runtime/layered-patch overlays).
+    pub fn armor_stats(&self, id: FormId) -> Option<&ArmorStats> {
+        self.armor.get(&id)
+    }
+
+    /// Return the unpatched original vanilla weapon stats (bypassing any active runtime/layered patch).
+    pub fn original_weapon(&self, id: FormId) -> Option<&WeaponStats> {
+        match self.runtime_originals.weapons.get(&id) {
+            Some(orig) => orig.as_ref(),
+            None => self.weapons.get(&id),
+        }
+    }
+
+    /// Return the unpatched original vanilla armor stats (bypassing any active runtime/layered patch).
+    pub fn original_armor(&self, id: FormId) -> Option<&ArmorStats> {
+        match self.runtime_originals.armor.get(&id) {
+            Some(orig) => orig.as_ref(),
+            None => self.armor.get(&id),
+        }
+    }
+
+    /// Return the unpatched original vanilla ammo stats (bypassing any active runtime/layered patch).
+    pub fn original_ammo(&self, id: FormId) -> Option<&AmmoStats> {
+        match self.runtime_originals.ammo.get(&id) {
+            Some(orig) => orig.as_ref(),
+            None => self.ammo.get(&id),
+        }
+    }
+
+    /// Insert or patch a weapon in place, snapshotting any original vanilla entry on first write.
+    pub fn upsert_runtime_weapon(&mut self, id: FormId, stats: WeaponStats) {
+        self.runtime_originals
+            .weapons
+            .entry(id)
+            .or_insert_with(|| self.weapons.get(&id).cloned());
+        self.runtime_originals
+            .sigs
+            .entry(id)
+            .or_insert_with(|| self.sigs.get(&id).copied());
+        self.weapons.insert(id, stats);
+        self.sigs.insert(id, *b"WEAP");
+    }
+
+    /// Insert or patch ammo in place, snapshotting any original vanilla entry on first write.
+    pub fn upsert_runtime_ammo(&mut self, id: FormId, stats: AmmoStats) {
+        self.runtime_originals
+            .ammo
+            .entry(id)
+            .or_insert_with(|| self.ammo.get(&id).cloned());
+        self.runtime_originals
+            .sigs
+            .entry(id)
+            .or_insert_with(|| self.sigs.get(&id).copied());
+        self.ammo.insert(id, stats);
+        self.sigs.insert(id, *b"AMMO");
+    }
+
+    /// Insert or patch armor in place, snapshotting any original vanilla entry on first write.
+    pub fn upsert_runtime_armor(&mut self, id: FormId, stats: ArmorStats) {
+        self.runtime_originals
+            .armor
+            .entry(id)
+            .or_insert_with(|| self.armor.get(&id).cloned());
+        self.runtime_originals
+            .sigs
+            .entry(id)
+            .or_insert_with(|| self.sigs.get(&id).copied());
+        self.armor.insert(id, stats);
+        self.sigs.insert(id, *b"ARMO");
+    }
+
+    /// Revert any runtime definition or layered patch on `id`, restoring the original vanilla
+    /// entry (if one existed) or removing the runtime-only entry cleanly.
+    pub fn remove_runtime_form(&mut self, id: FormId) {
+        if let Some(orig) = self.runtime_originals.weapons.remove(&id) {
+            match orig {
+                Some(w) => {
+                    self.weapons.insert(id, w);
+                }
+                None => {
+                    self.weapons.remove(&id);
+                }
+            }
+        }
+        if let Some(orig) = self.runtime_originals.ammo.remove(&id) {
+            match orig {
+                Some(a) => {
+                    self.ammo.insert(id, a);
+                }
+                None => {
+                    self.ammo.remove(&id);
+                }
+            }
+        }
+        if let Some(orig) = self.runtime_originals.armor.remove(&id) {
+            match orig {
+                Some(a) => {
+                    self.armor.insert(id, a);
+                }
+                None => {
+                    self.armor.remove(&id);
+                }
+            }
+        }
+        if let Some(orig) = self.runtime_originals.sigs.remove(&id) {
+            match orig {
+                Some(s) => {
+                    self.sigs.insert(id, s);
+                }
+                None => {
+                    self.sigs.remove(&id);
+                }
+            }
+        }
     }
 
     /// A numeric game setting by Editor ID (any case).
@@ -1619,5 +1758,63 @@ mod tests {
         assert!(p.lands_as_weapon());
         p.apply_flags((1 << 5) | (1 << 6));
         assert!(!p.lands_as_weapon(), "Can Be Disabled prevents lands_as_weapon");
+    }
+
+    #[test]
+    fn runtime_weapon_ammo_armor_overlays_mutate_in_place_and_restore_cleanly() {
+        let mut forms = CombatForms::default();
+        let vanilla_weap = FormId(0x0000_4344);
+        let vanilla_armor = FormId(0x0000_1234);
+        let runtime_ammo = FormId(0xFE7F_8005);
+
+        let orig_w = WeaponStats {
+            base_damage: 30,
+            ..Default::default()
+        };
+        forms.weapons.insert(vanilla_weap, orig_w);
+        forms.sigs.insert(vanilla_weap, *b"WEAP");
+
+        let orig_ar = ArmorStats {
+            dt: 12.0,
+            ..Default::default()
+        };
+        forms.armor.insert(vanilla_armor, orig_ar);
+        forms.sigs.insert(vanilla_armor, *b"ARMO");
+
+        // Patch vanilla weapon + armor, and define new runtime ammo.
+        let mut patched_w = forms.weapons.get(&vanilla_weap).unwrap().clone();
+        patched_w.base_damage = 75;
+        forms.upsert_runtime_weapon(vanilla_weap, patched_w);
+
+        let mut patched_ar = forms.armor.get(&vanilla_armor).unwrap().clone();
+        patched_ar.dt = 28.0;
+        forms.upsert_runtime_armor(vanilla_armor, patched_ar);
+
+        let new_ammo = AmmoStats {
+            value: 12,
+            projectiles_per_shot: 3,
+            ..Default::default()
+        };
+        forms.upsert_runtime_ammo(runtime_ammo, new_ammo);
+
+        // Both direct map lookups (`weapons.get` / `ammo.get` / `armor.get`) and helper methods see the live overlay,
+        // while `original_*` always returns the unpatched vanilla baseline (or `None` for runtime-only forms).
+        assert_eq!(forms.weapons.get(&vanilla_weap).unwrap().base_damage, 75);
+        assert_eq!(forms.weapon(vanilla_weap).unwrap().base_damage, 75);
+        assert_eq!(forms.original_weapon(vanilla_weap).unwrap().base_damage, 30);
+        assert_eq!(forms.armor.get(&vanilla_armor).unwrap().dt, 28.0);
+        assert_eq!(forms.original_armor(vanilla_armor).unwrap().dt, 12.0);
+        assert_eq!(forms.ammo.get(&runtime_ammo).unwrap().projectiles_per_shot, 3);
+        assert_eq!(forms.ammo_stats(runtime_ammo).unwrap().value, 12);
+        assert!(forms.original_ammo(runtime_ammo).is_none());
+
+        // Reverting restores original vanilla values and removes runtime-only entries.
+        forms.remove_runtime_form(vanilla_weap);
+        forms.remove_runtime_form(vanilla_armor);
+        forms.remove_runtime_form(runtime_ammo);
+        assert_eq!(forms.weapons.get(&vanilla_weap).unwrap().base_damage, 30);
+        assert_eq!(forms.armor.get(&vanilla_armor).unwrap().dt, 12.0);
+        assert!(!forms.ammo.contains_key(&runtime_ammo));
+        assert!(!forms.sigs.contains_key(&runtime_ammo));
     }
 }

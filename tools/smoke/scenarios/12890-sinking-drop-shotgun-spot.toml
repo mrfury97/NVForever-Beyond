@@ -1,0 +1,21 @@
+[[scenario]]
+name = "sinking-drop-shotgun-spot"
+source = "#2753: weapons dropped by dying NPCs and corpses sank through the terrain in exteriors (players' logs, build 0.7.0). The probes: the reported corpses are leveled spawns' invisible nvvoid placeholders laid out dead, whose ragdolls started 3 to 360 units under the terrain and fell through it; a body started under the two-sided terrain mesh is now lifted over it first (engine/nvforever/src/ragdoll.rs out_of_terrain, engine/nvf-play/src/phys/sinking.rs; docs/spec-notes/physics.md §4.3)"
+note = "probe: the player starts 300 units south of the reported Lever-Action Shotgun spot (10798, 17343) in WastelandNVmini [observed: issue #2753]; GoodspringsSettler03Ref (0x00104F0A) is put on the spot at 2 s (MoveTo the player, 300 north, 0 up: the ground there is flat at z 9920, observed: LAND 0x00149DCA; the Hunting Rifle stands in for the shotgun, whose Editor ID was not looked up), given the weapon, made to equip it and set on the player (GOD) so it holds the weapon drawn, and killed at 12 s, put back on the spot a quarter second before (MoveTo again): it drops the weapon 50 units in front of it, 30 over its feet, as the reports' NPCs did (iDeathDropWeaponChance). The player drops one of the same weapon at 5 s as a control. In round 1 the settler was held with SetRestrained and not in combat, its weapon holstered, so nothing dropped (combat.rs death_drops takes the weapon in the hand). The lift line is what would confirm the weapons' cause (round 2). Killed at 6 s (probes round 3) it had no weapon in the hand yet, so nothing dropped: that run's settler was not even drawn by then ('says a line to the player but is not drawn'); at 10 s (round 2) it had drawn and dropped, but had run off to cover first, up to 800 units away"
+areas = ["physics", "ragdoll"]
+paths = ["engine/nvf-play/src/phys/sinking.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:call:0x00104F0A:MoveTo:player:0:300:0,3:call:0x00104F0A:AddItem:WeapHuntingRifle:1,3.5:call:0x00104F0A:EquipItem:WeapHuntingRifle,4:combat:0x00104F0A:player,4.5:call:player:AddItem:WeapHuntingRifle:1,5:call:player:Drop:WeapHuntingRifle:1,11.75:call:0x00104F0A:MoveTo:player:0:300:0,12:call:0x00104F0A:KillActor" }
+args = ["--play", "--world", "WastelandNVmini", "--pos=10798,17043,30000", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  { re = 'combat: 0x00104F0A died: it drops its ', label = "the settler drops the stand-in Hunting Rifle as it dies" },
+  { re = 'collision of dropped 0xFF[0-9A-F]{6} added: .*\(dynamic\)', min = 2, label = "the player's stand-in Hunting Rifle and the settler's get dynamic collision" },
+  { re = 'dropped 0xFF[0-9A-F]{6} came to rest at', min = 1, label = "the player's stand-in Hunting Rifle comes to rest" },
+  { re = 'dropped 0xFF[0-9A-F]{6} came to rest at', min = 2, label = "both stand-in Hunting Rifles come to rest" },
+  { re = 'collision of dropped 0xFF[0-9A-F]{6} started with its centre .* under the terrain', label = "the settler's stand-in Hunting Rifle would start under the terrain and is lifted onto it", known_failing = "hypothesis, #2753 round 3: whether an NPC's death drop starts under the terrain here (50 units ahead, 30 over its feet) is not shown; a 'now passes' line here confirms the dropped weapons' cause" },
+]
+forbid = [
+  { re = 'dropped 0x[0-9A-F]{8} fell through the world', label = "no stand-in Hunting Rifle falls through the ground (#2753)" },
+  { re = 'dropped 0x[0-9A-F]{8} sank:', label = "no stand-in Hunting Rifle sinks under the terrain (#2753)" },
+  { re = 'ragdoll: actor [0-9A-F]{8} (fell through at|sank:)', label = "no corpse falls through or sinks under the terrain near the Lever-Action Shotgun spot (#2753)" },
+]

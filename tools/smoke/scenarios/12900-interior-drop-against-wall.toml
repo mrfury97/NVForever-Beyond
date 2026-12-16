@@ -1,0 +1,17 @@
+[[scenario]]
+name = "interior-drop-against-wall"
+source = "#6804: dropped items fell through interior floors (players' logs, 0.8.1-0.9.2; BisonSteve01 and 02 top the reports). A drop goes 50 units ahead of its holder with no look at what is there; a holder facing a wall put the item into or behind the wall, where an interior has no floor, and it fell out of the world [observed: this scenario before the fix]. A dropped item still where the drop put it is now pulled back from a wall between it and where it was dropped from (engine/nvf-play/src/phys.rs pull_back_from_wall; RefState::dropped_from; docs/spec-notes/physics.md §4.3)"
+note = "BisonSteve01, the player faces the north wall of the room west of the lobby (its face at y -655.8, about 40 units thick, nothing under the far side from y -615 [observed: fnvtool phys cell rays]); scripted drops (the game's drop, as an NPC's death drop) of a Hunting Rifle 50 units ahead and 30 up from 700, 690, 680 and 675 south of the wall line (675 is where the player's capsule touches the wall) put its box into the wall; then a hand drop of a 10mm Pistol (chest height, the ring's first place ahead) from 660 (the player is pushed out of the wall first). Before the fix the rifles put at y -625 (from 675) and -605 (from 655, inside the wall) fell through the world [observed: 2026-12-09]; the drop from inside the wall was left out after the fix: its rifle, pulled back onto the wall's lower ledge, did not always come to rest in 20 s [observed: 2026-12-09]"
+areas = ["physics", "items"]
+paths = ["engine/nvf-play/src/phys.rs", "engine/nvf-play/src/dropped.rs", "crates/fnv-sim/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "0000434F:1", NVF_PLAY_TEST_DROP = "12.1:0000434F", NVF_PLAY_TEST_SCRIPT = "3:call:player:AddItem:WeapHuntingRifle:4,4:call:player:SetPos:Y:-700,4:call:player:Drop:WeapHuntingRifle:1,6:call:player:SetPos:Y:-690,6:call:player:Drop:WeapHuntingRifle:1,8:call:player:SetPos:Y:-680,8:call:player:Drop:WeapHuntingRifle:1,10:call:player:SetPos:Y:-675,10:call:player:Drop:WeapHuntingRifle:1,12:call:player:SetPos:Y:-660,14:call:player:SetPos:Y:-800" }
+args = ["--cell", "BisonSteve01", "--play", "--pos=-1100,-800,10", "--heading", "0", "--no-voice", "--no-messages"]
+run_seconds = 32
+expect = [
+  { re = 'collision of dropped 0xFF[0-9A-F]{6} added: .*\(dynamic\)', min = 5, label = "the four rifles and the pistol get dynamic collision" },
+  { re = 'collision of dropped 0xFF[0-9A-F]{6} pulled back [\d.]+ units towards where it was dropped from', min = 2, label = "the items put into and beyond the wall are pulled back in front of it" },
+  { re = 'dropped 0xFF[0-9A-F]{6} came to rest at', min = 5, label = "every dropped item comes to rest" },
+]
+forbid = [
+  { re = 'dropped 0x[0-9A-F]{8} fell through the world', label = "no dropped item falls through the world (#6804)" },
+]

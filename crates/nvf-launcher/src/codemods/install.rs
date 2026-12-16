@@ -9,6 +9,10 @@ const REGISTRY: &str = "codemod_sources.toml";
 const RECEIPT: &str = ".nvforever-source.json";
 const BROWSER: &str = ".codemod-browser";
 const MANIFEST: u64 = 64 * 1024;
+/// Where the game keeps which code mods are on and the permissions accepted for each
+/// (docs/design/code-mods.md §5); NVForever.ini only has the switch for all of them.
+const SWITCHES: &str = "codemods.ini";
+const MAX_SWITCHES: u64 = 256 * 1024;
 // M1's component reader applies this to the extracted Wasm file.
 const MAX_COMPONENT: u64 = 32 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 64 * 1024 * 1024;
@@ -97,6 +101,7 @@ pub(super) struct Local {
     versions: BTreeMap<String, String>,
     enabled: BTreeSet<String>,
     plugins: BTreeSet<String>,
+    switches: String,
 }
 
 impl Local {
@@ -108,8 +113,9 @@ impl Local {
         let mut local = Self {
             installed: BTreeMap::new(),
             versions: BTreeMap::new(),
-            enabled: enabled_ids(home)?,
+            enabled: BTreeSet::new(),
             plugins: active_plugins,
+            switches: switches(home).map_err(string)?,
         };
         if let Some(folder) = data.and_then(data_codemods) {
             local.scan(&folder, false)?;
@@ -131,12 +137,16 @@ impl Local {
             let path = entry.path();
             if owned {
                 self.versions.remove(&id);
+                self.enabled.remove(&id);
             }
-            if let Some(manifest) = read_manifest(&path)
+            if let Some(present) = read_present(&path)
                 .ok()
-                .filter(|manifest| id == manifest.id && manifest.info.api == API)
+                .filter(|m| id == m.id && APIS.contains(&m.api.as_str()))
             {
-                self.versions.insert(id.clone(), manifest.info.version);
+                if switched_on(&self.switches, &id, &present.permissions) {
+                    self.enabled.insert(id.clone());
+                }
+                self.versions.insert(id.clone(), present.version);
             }
             if owned {
                 self.installed.insert(id, receipt(&path).unwrap_or(None));
@@ -177,17 +187,17 @@ impl Local {
     }
 }
 
-fn enabled_ids(home: &EngineHome) -> Result<BTreeSet<String>, String> {
-    let text = ini_text(home).map_err(string)?;
-    let mut enabled = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    for (id, value) in ini_pairs(&text, "CodeMods") {
-        let id = id.to_ascii_lowercase();
-        if seen.insert(id.clone()) && value == "1" {
-            enabled.insert(id);
-        }
-    }
-    Ok(enabled)
+/// On for the game: switched on, with exactly its present permissions accepted. The last
+/// entry counts, as in the game's reader.
+fn switched_on(switches: &str, id: &str, permissions: &BTreeSet<String>) -> bool {
+    let last = |section| {
+        ini_pairs(switches, section)
+            .into_iter()
+            .rfind(|(key, _)| key == id)
+            .map(|(_, value)| value)
+    };
+    let wanted = permissions.iter().cloned().collect::<Vec<_>>().join(", ");
+    last("CodeMods").as_deref() == Some("1") && last("CodeModPermissions") == Some(wanted)
 }
 
 pub(super) fn game_install(ini: &str) -> Option<GameInstall> {
@@ -196,6 +206,22 @@ pub(super) fn game_install(ini: &str) -> Option<GameInstall> {
         .or_else(fnv_install::mo2::game_dir)
         .and_then(|path| GameInstall::open(path).ok())
         .or_else(|| crate::launch::game_from_ini(ini))
+}
+
+pub(crate) fn has_package_manifests(home: Option<&EngineHome>, ini: &str) -> bool {
+    let data = game_install(ini).and_then(|game| data_codemods(&game.data));
+    let home = home.map(|home| home.root.join("codemods"));
+    [data, home].iter().flatten().any(|root| contains_package_manifest(root))
+}
+
+fn contains_package_manifest(root: &Path) -> bool {
+    fs::read_dir(root).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && valid_id(&entry.file_name().to_string_lossy())
+                && entry.path().join("codemod.toml").is_file()
+        })
+    })
 }
 
 fn data_codemods(data: &Path) -> Option<PathBuf> {
@@ -288,13 +314,7 @@ pub(super) fn install(
 fn prepare(repo: &Repo, id: &str, release: &Release) -> Result<(), String> {
     check_install_id(id)?;
     release.validate(repo)?;
-    if !release.compatible() {
-        return Err(format!(
-            "This launcher supports code-mod API {API}. This release requires {}.",
-            release.info.api
-        ));
-    }
-    Ok(())
+    release.unsupported().map_or(Ok(()), Err)
 }
 
 fn check_sums(release: &Release, sums: &[u8]) -> Result<(), String> {
@@ -346,7 +366,7 @@ fn install_bytes(
         let manifest = read_manifest(&stage)?;
         if manifest.id != id
             || manifest.info != release.info
-            || manifest.load.requires != release.requires
+            || manifest.requires() != release.requires
             || manifest.load.after != release.after
             || manifest.load.plugins != release.plugins
         {
@@ -374,7 +394,7 @@ fn install_bytes(
         // A manual package can appear while the archive is being unpacked.
         refuse_data_collision(game.as_ref(), id)?;
         // Disable before exposing any new bytes, including updates and rollback.
-        disable(home, id, &ini)?;
+        disable(home, id)?;
         if previous.is_some() {
             fs::rename(&target, &backup).map_err(string)?;
         }
@@ -420,8 +440,7 @@ pub(super) fn uninstall(home: &EngineHome, id: &str, expected: &Receipt) -> Resu
     verify_owner(&target, &expected.repo, Some(expected))?;
     let removed = home.root.join(BROWSER).join(format!("removed-{id}"));
     remove_tree(&removed).map_err(string)?;
-    let ini = ini_text(home).map_err(string)?;
-    disable(home, id, &ini)?;
+    disable(home, id)?;
     fs::rename(&target, &removed).map_err(string)?;
     // The install directory is gone even if a file handle delays trash cleanup.
     let _ = remove_tree(&removed);
@@ -507,11 +526,34 @@ fn verify_owner(target: &Path, repo: &Repo, expected: Option<&Receipt>) -> Resul
     Ok(())
 }
 
-fn read_manifest(folder: &Path) -> Result<Manifest, String> {
+/// What the launcher needs of a mod already in the folder, however it got there (installed by
+/// hand, by a mod manager, a script mod): its ID, version, API and permissions. It takes a
+/// manifest with fields this build doesn't know, which only an install refuses.
+#[derive(Deserialize)]
+struct Present {
+    id: String,
+    version: String,
+    api: String,
+    #[serde(default)]
+    permissions: BTreeSet<String>,
+}
+
+fn read_present(folder: &Path) -> Result<Present, String> {
     let bytes = read_local(&folder.join("codemod.toml"), MANIFEST)
         .map_err(string)?
         .ok_or("Missing codemod.toml.")?;
     fnv_util::parse_toml(std::str::from_utf8(&bytes).map_err(string)?)
+}
+
+fn read_manifest(folder: &Path) -> Result<Manifest, String> {
+    let bytes = read_local(&folder.join("codemod.toml"), MANIFEST)
+        .map_err(string)?
+        .ok_or("Missing codemod.toml.")?;
+    let manifest: Manifest = fnv_util::parse_toml(std::str::from_utf8(&bytes).map_err(string)?)?;
+    if manifest.runtime.as_deref().is_some_and(|r| r != "wasm") {
+        return Err("Script code mods can't be installed from a source yet.".into());
+    }
+    Ok(manifest)
 }
 
 fn receipt(folder: &Path) -> Result<Option<Receipt>, String> {
@@ -531,8 +573,15 @@ fn ini_text(home: &EngineHome) -> io::Result<String> {
     String::from_utf8(bytes).map_err(io::Error::other)
 }
 
-fn disable(home: &EngineHome, id: &str, ini: &str) -> Result<(), String> {
-    let disabled = ini_set(ini, "CodeMods", id, "0");
+fn switches(home: &EngineHome) -> io::Result<String> {
+    let bytes = read_local(&home.root.join(SWITCHES), MAX_SWITCHES)?.unwrap_or_default();
+    let text = String::from_utf8(bytes).map_err(io::Error::other)?;
+    Ok(text.trim_start_matches('\u{feff}').to_owned())
+}
+
+fn disable(home: &EngineHome, id: &str) -> Result<(), String> {
+    let ini = switches(home).map_err(string)?;
+    let disabled = ini_set(&ini, "CodeMods", id, "0");
     // ini_set replaces the first occurrence. Refuse ambiguous hand-edited settings.
     if ini_pairs(&disabled, "CodeMods")
         .iter()
@@ -540,16 +589,11 @@ fn disable(home: &EngineHome, id: &str, ini: &str) -> Result<(), String> {
         || ini_get(&disabled, "CodeMods", id).as_deref() != Some("0")
     {
         return Err(
-            "Resolve duplicate code-mod settings in NVForever.ini before installing.".into(),
+            "Resolve duplicate code-mod settings in codemods.ini before installing.".into(),
         );
     }
     if disabled != ini {
-        let disabled = if ini.trim().is_empty() {
-            fnv_install::with_first_start(&disabled)
-        } else {
-            disabled
-        };
-        write_atomic(&home.config_file(), disabled.as_bytes()).map_err(string)?;
+        write_atomic(&home.root.join(SWITCHES), disabled.as_bytes()).map_err(string)?;
     }
     Ok(())
 }

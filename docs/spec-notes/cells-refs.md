@@ -173,6 +173,19 @@ Open/Close rather than Travel, its FULL supplies Ladder, and absent XATO leaves
 the action unchanged. Default activation toggles that reference's open state.
 [hypothesis, #2528] The opposite body-side placement explains why the plain member
 wins from the landing; exact surface ordering cannot be proved from OBND alone.
+
+**A plain door yields to a load door in its place.** [design, #2528:
+`activate/pick.rs::{to_load_twin,load_twin}`, `TWIN_REACH`] When the crosshair picks
+a door with no XTEL and a door with an XTEL stands in the same cell within 8 units of
+its origin (the nearest such), the load door is the target instead, so the landing
+offers the teleporting ladder `00164C64` and E takes the player along it. A double
+door's leaves stand a leaf's width apart, so they are untouched; the load door must be
+activatable now (present, not refused or disabled), else the plain door stays. The
+plain door is not removed and a script can still activate it by reference.
+[hypothesis] The original offers the teleporting member from the landing (the
+player's report on #2528: the original's ladder takes the player down); observer
+check 171 asks which member and prompt it shows from each side. Smoke scenario
+`helipad-ladder-landing-crosshair` repeats the 2026-11-14 sweep's look 7.
 Whether the original offers this plain door or suppresses it is still unknown.
 
 **No documented animation-based exclusion.** [documented: offline GECK wiki,
@@ -222,7 +235,7 @@ picked through that floor by the bounds fallback. It can still win through the
 down through the floor cannot select the buried door. The transformed OBND above
 does not prove that the actual top ladder geometry is wholly buried.
 
-**Sweep and activation checks.** [design: `tools/smoke/scenarios.toml`,
+**Sweep and activation checks.** [design: `tools/smoke/scenarios/`,
 `engine/nvf-play/src/test_aid/activation_sweep.rs`, `reticle.rs::draw`]
 `helipad-ladder-top-crosshair` uses three configured standing spots and three
 headings per spot (the configured heading, plus/minus 30 degrees), at pitch
@@ -252,7 +265,7 @@ the supplied run settled spot 3 below the deck, as recorded above.
 activation target. [documented: offline GECK wiki GetCrosshairRef,
 https://geckwiki.com/index.php?title=GetCrosshairRef, snapshot 2026-10-28]
 The documented query includes non-activatable references and ignores objects
-without collision. [design: `tools/smoke/scenarios.toml`] The unchanged
+without collision. [design: `tools/smoke/scenarios/`] The unchanged
 `helipad-ladder-top-direct`, `helipad-ladder-bottom-crosshair` and
 `helipad-ladder-bottom-direct` scenarios retain their separate E/direct paths;
 their console XATO diagnostic is an override, not necessarily the drawn prompt.

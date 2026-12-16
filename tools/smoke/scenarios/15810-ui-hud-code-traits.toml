@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ui-hud-code-traits"
+source = "[observed: hud.md §14] T4a: HUD places at 16:10 (visibility is in the unit tests: the console line runs with the console open, a PlayState::Menu that hides NVForever's HUD); [design] GetUIFloat through the console beside the current drawing"
+areas = ["ui", "scripts", "console"]
+paths = [
+  "crates/fnv-game/src/lib.rs", "crates/fnv-game/src/ui_hud.rs",
+  "crates/fnv-game/tests/ui_hud.rs",
+  "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/script_hud.rs",
+]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "10:PrintC \"nvf hud places %g %g %g %g %.1f\", (GetUIFloat \"HUDMainMenu/ActionPoints/x\"), (GetUIFloat \"HUDMainMenu/HitPoints/x\"), (GetUIFloat \"HUDMainMenu/SneakMeter/x\"), (GetUIFloat \"HUDMainMenu/RadiationMeter/x\"), (GetUIFloat \"HUDMainMenu/ReticleCenter/y\")" }
+# Fix the view explicitly; nvforever's --size default is also 1280x800 [design].
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--size", "1280x800"]
+run_seconds = 16
+expect = [
+  { re = 'script: print "nvf hud places 1150 40 768 1119 439\.5"', label = "the live tree matches the observed 16:10 places" },
+]

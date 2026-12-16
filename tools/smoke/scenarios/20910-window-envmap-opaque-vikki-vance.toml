@@ -1,0 +1,15 @@
+[[scenario]]
+name = "window-envmap-opaque-vikki-vance"
+source = "issue #6255 (player report R-9JCZLJBZ, 0.9.2): the cashier cage's diner counter in VikkiAndVance (DinerCounterMid01 0x000D78A7-0x000D78AB at x 1003, dinercounter01.nif, flags 0x82200181: Environment_Mapping and Window_Environment_Mapping on an opaque shape, ShinyBright_e.dds behind DinerTable01_m.dds) glowed in the dim room, its window reflection added unscaled by light; docs/spec-notes/nif.md §6 \"Environment maps on other shapes\" (Light); one frame in target/smoke (window_envmap_counter.png)"
+note = "the player stands east of the counter, in the room, looking west at its front with the cashier (PrimmCashier, x 947) behind it. The opaque counter and its caps take the scene light (\"added, by scene light\"); glass keeps #2462's unscaled term, which glass-mccarran-observation and -interrogation check (\"over the blend\" with no light)"
+areas = ["rendering"]
+paths = ["engine/nvf-assets/src/env_map.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/model.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "8:window_envmap_counter.png" }
+args = ["--play", "--cell", "VikkiAndVance", "--pos=1260,4027,7300", "--heading", "270", "--no-voice", "--no-messages"]
+run_seconds = 10
+manual = "window_envmap_counter.png: the counter front ahead (a row of metal panels) is lit like the room around it, with faint streaks, not a pale cyan-grey band brighter than the walls"
+expect = [
+  { re = 'dinercounter01\.nif: 1 shape\(s\) with a window environment map \(textures.effects.ShinyBright_e\.dds, scale 1\.00, added, by scene light\): DinerCounter01:0', label = "the opaque window-flagged counter is scaled by the scene light (#6255)" },
+  { re = 'dinercountercap0[12]\.nif: \d+ shape\(s\) with a window environment map \([^)]*added, by scene light\)', label = "its caps too" },
+  { re = 'test aid: screenshot .*window_envmap_counter\.png', label = "the counter frame is saved" },
+]

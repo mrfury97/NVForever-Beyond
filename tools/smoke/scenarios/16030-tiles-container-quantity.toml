@@ -1,0 +1,28 @@
+[[scenario]]
+name = "tiles-container-quantity"
+source = "[design] barter-menu.md §8 (T15c, issue #1468): with [UI] TileMenus=ContainerMenu,QuantityMenu the prompt over the tiled container menu is drawn from its own file on top, and takes the pointer alone: a click on a row beside it acts on nothing, the decrease arrow and OK act once"
+note = "at 1280 x 720 the prompt's box stands at x 483.33: the decrease arrow at x 635-652, y 452-487; OK ends at x 1170, y 492-543; the row clicked under the prompt stands above its box; the pointer goes to the box's first row after OK, so the log reads what the box holds"
+areas = ["ui", "menu", "items"]
+paths = [
+  "engine/nvf-play/src/tiles/container_menu.rs", "engine/nvf-play/src/tiles/item_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/input.rs",
+  "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/**",
+]
+env = { NVF_PLAY_TEST_TILE_MENUS = "ContainerMenu,QuantityMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "00004241:20", NVF_PLAY_TEST_KEYS = "12:f10", NVF_PLAY_TEST_POINTER = "14:600:186,15:600:186:click,17:600:238:click,18:644:470,18.5:644:470:click,19.5:1155:515,20:1155:515:click,20.5:1150:186,21:off", NVF_PLAY_TEST_SHOTS = "16:tiles_container_quantity.png" }
+args = ["--cell", "GSSchoolHouse", "--pos", "1000,-560,3340", "--heading", "0", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { re = 'how many\? \(70 of 70\)', count = 1, label = "the prompt asks once" },
+  "tiles: QuantityMenu drawn from tiles: amount 70 of 70",
+  { text = "tiles: ContainerMenu One on its tiles", count = 0, label = "no click goes past the prompt to a row" },
+  { text = "tiles: ContainerMenu Hover(Player, 1) on its tiles", count = 0, label = "nor the pointer" },
+  { text = "tiles: QuantityMenu AmountStep(-1) on its tiles", count = 1, label = "the decrease arrow" },
+  { text = "tiles: QuantityMenu AmountOk on its tiles", count = 1, label = "OK" },
+  { text = "menu: AmountOk: Stored 10mm Round x69", count = 1, label = "the amount moves" },
+  { re = 'drawn from tiles: .*"Metal Box" 2 rows, .*player selected "10mm Round"', label = "one stays with the player, a stack of one with no count, the rest in the box" },
+  { re = 'drawn from tiles: .*"Metal Box" 2 rows, .*container selected "10mm Round \(69\)"', label = "the box holds the 69" },
+]
+order = [[
+  "tiles: ContainerMenu Select(Player, 0) on its tiles",
+  "tiles: QuantityMenu drawn from tiles: amount 70 of 70",
+  "tiles: QuantityMenu AmountOk on its tiles",
+]]

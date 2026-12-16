@@ -51,6 +51,42 @@ the name of a built-in theme.
   to them whenever the colours on screen are hard to read (also while **Show** previews them), so
   you can always get back.
 
+## Add a background picture
+
+[design: `docs/design/launcher-custom-themes.md` "Pictures", #7077]
+
+1. In the theme editor pick **Advanced**: **Background picture** is the first section.
+2. Give it a picture, one of these ways:
+   - Windows: **Choose…**.
+   - Anywhere: type or paste the picture's full path in the box and press **Use** (the way on
+     Linux and the Steam Deck, which have no file picker here).
+   - Drop the picture on the editor.
+   - Put the file in the theme's folder (**Open this theme's folder**) and pick it under **In this
+     theme's folder**; **Refresh** reads the folder again.
+3. **Fit**: **Cover** fills the window and cuts what sticks out, **Contain** shows the whole picture
+   with bars in the background colour, **Stretch** fills the window and changes the picture's shape.
+4. **Panel opacity** sets how solid the backing behind the launcher's text is. The picture shows at
+   full strength wherever the launcher draws nothing: the gaps between cards, the sidebar's empty
+   space, round the text of the top and bottom bars. The line under the slider says how low it can
+   go ("Lower than 80 % makes text hard to read."): the launcher works that out from your colours and
+   from the picture's own darkest and brightest colours, so a dark or plain picture allows a lower
+   opacity than a busy one.
+5. **Save & Apply** copies the picture into the theme's folder (as `background.png`, `.jpg` or
+   `.webp`) and keeps it with the theme. **Remove** takes it off; the launcher's own copy goes to the
+   bin when you save.
+
+- Pictures are PNG, JPEG or WebP, up to 20 MB, at most 16384 pixels a side and 64 megapixels. Bigger
+  pictures are refused; large ones are shrunk to 3840 pixels on the long side. An animated picture
+  shows its first frame. iPhone HEIC photos need converting first.
+- Colours are taken as sRGB: a wide-gamut phone photo may look a little washed out.
+- A picture that cannot be used says why in the editor, and the theme dropdown's tooltip says
+  "Background picture not shown." with the reason. The theme's colours are drawn without it.
+- If your colours need solid panels to stay readable, the picture is hidden and the editor says so.
+- The copied file keeps its photo data (camera, date, place where it was taken). Check a picture
+  before you share a theme folder.
+- NVForever ships no theme pictures. Use your own: do not use or share art taken from the games
+  (LEGAL.md).
+
 ## Change, rename or delete a theme
 
 While your theme is in use, the dropdown has **Edit <name>…**. Close the editor before switching
@@ -103,11 +139,15 @@ says so when it starts). Abbreviated, not a complete file:
   "mode": "simple",
   "simple": { "background": "#FF69B4", "accent": "#7A1FA2" },
   "palette": { "bg": "#FF69B4", "text": "#010102", "gold": "#7A1FA2" },
-  "look": { "corner": 4, "upper_headings": false, "glow": false, "scanlines": false }
+  "look": { "corner": 4, "upper_headings": false, "glow": false, "scanlines": false },
+  "picture": { "file": "background.png", "fit": "cover", "panel_opacity": 85, "copied": true }
 }
 ```
 
-Colours missing from the file come from the built-in theme in `based_on`.
+Colours missing from the file come from the built-in theme in `based_on`. In `picture`, `file` is a
+file in the theme's own folder, `fit` is `cover`, `contain` or `stretch`, and `panel_opacity` is the
+opacity asked for in percent (the launcher never draws below the readable one). `copied` marks a file
+the launcher copied there, the only kind it ever replaces or deletes.
 
 ## What themes do not change
 
@@ -115,6 +155,4 @@ Colours missing from the file come from the built-in theme in `based_on`.
 - The fonts and the NVForever logo.
 - The Android launcher, which stays Classic.
 
-Pictures (a background picture, button pictures, your own window icon) are planned but not built
-yet (#6949). NVForever ships no theme pictures. When pictures come, use your own: do not use or
-share art taken from the games (LEGAL.md).
+Button pictures and your own window icon are planned but not built yet (#6949).

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "save-fade-move-write"
+source = "#1589: Easy Pete is sent to the Mojave Express box with MoveToMarkerWithFade and the game is saved in the same console line, inside the fade; save-fade-move-load reads where he ends up, so run them together"
+note = "No NPC packages, so he stays where the move puts him for the read after the load"
+areas = ["save"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/refs.rs", "engine/nvf-play/src/script.rs"]
+env = { NVFOREVER_HOME = "save-fade-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "14:EasyPeteRef.movetomarkerwithfade 0015F22D;save smoke-fade;15:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-npc-packages"]
+run_seconds = 19
+order = [[{ re = 'save: wrote .*smoke-fade\.nvfsave \(manual', label = "the save is written" }, { text = "script: EasyPeteRef fades in after its move for MoveToMarkerWithFade", label = "the move comes after it: the save caught the fade" }]]
+expect = [
+  { re = 'console: MoveToMarkerWithFade on EasyPeteRef >> 0\.00', label = "the move is asked for" },
+  { re = 'save: wrote .*smoke-fade\.nvfsave \(manual', label = "the save is written" },
+]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "script-runner-load"
+source = "issue #1460, docs/spec-notes/ext-script-runner.md §2-§3: a load runs the gr_ files after the save is in place, then LoadGame, then the gl_/ln_ files, the one gr_ registered included"
+note = "Loads the save script-runner-new wrote in the same home (the runner keeps them in order)"
+areas = ["scripts", "extender", "save"]
+paths = ["crates/fnv-game/src/script_runner.rs", "engine/nvf-play/src/script.rs", "tools/smoke/fixtures/script-runner-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/script-runner-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "9:player.getav luck;10:close" }
+args = ["--play", "--load", "nvfsmoke-script-runner", "--no-voice"]
+run_seconds = 14
+expect = [
+  { re = 'load: restored .*nvfsmoke-script-runner\.nvfsave', label = "the save is restored" },
+  { text = "script runner: gr_nvfsmoke.txt ran (game restart)", count = 1 },
+  { text = "script runner: ln_nvfsmoke.txt ran (game load)", count = 1 },
+  { text = 'script runner: optional\gl_nvfsmoke_late.txt ran (game load)', count = 1, label = "the file gr_ registered runs at the load" },
+]
+order = [["load: restored", "script runner: gr_nvfsmoke.txt ran", "script runner: ln_nvfsmoke.txt ran (game load)", 'script runner: optional\gl_nvfsmoke_late.txt ran']]

@@ -47,10 +47,7 @@ pub fn prepare() -> Result<Vec<String>, String> {
     std::env::set_var("NVFOREVER_HOME", files.join("home"));
     std::env::set_var("NVF_REPORTS", "0");
     std::env::set_var("WGPU_BACKEND", "vulkan");
-    std::env::set_var(
-        "NVF_PLAY_SCRIPT_FUNCTIONS",
-        files.join("runtime/schemas/script/functions.json"),
-    );
+    // The function catalogue is built into the program (#7897): no file to name.
     crate::android_controller::install();
     let extra: Vec<String> =
         serde_json::from_str(&activity_string("startupArgs", None)?).map_err(|e| e.to_string())?;

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "coop-browse-location-outdoors"
+source = "[design] docs/design/coop-lobby-browser.md (the Browse table's Location column): a host outdoors lists the place as the Pip-Boy names it, Goodsprings's map region (#5002 test 5: a host in Goodsprings listed none)"
+note = "Hosts a public lobby outdoors in Goodsprings with the matchmaking service in the game (NVF_COOP_SIGNAL=local); the listing's place is logged when it changes, and the Browse tab lists the lobby"
+areas = ["coop", "menus"]
+paths = ["engine/nvforever/src/coop/browse.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/read.rs"]
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27993", NVF_COOP_SIGNAL = "local", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Outdoor lobby", NVF_PLAY_TEST_LOBBY = "30:browse,34:row=0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'co-op: hosting on UDP port 27993 \(encrypted', label = "the lobby opens" },
+  { text = "co-op: the lobby listing's place: Goodsprings", label = "a host outdoors lists Goodsprings" },
+  { re = 'lobby: Browse row 0: Outdoor lobby \(\w{3}-\w{3}\)', label = "the Browse tab lists the lobby" },
+]
+forbid = [
+  { text = "co-op: the lobby listing's place: (none)", label = "never no place" },
+  { text = "panicked", label = "no panic" },
+]

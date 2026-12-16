@@ -173,6 +173,13 @@ pub struct RadioSound {
 const METER_SAMPLES: u32 = 2048;
 
 impl RadioSound {
+    #[cfg(test)]
+    pub(crate) fn test_tone() -> Self {
+        // Mono 8 kHz PCM WAV with two samples, opened through the real radio decoder.
+        let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\x01\0\xff\xff";
+        Self::new(Arc::from(&wav[..]), 0.0, false).unwrap().0
+    }
+
     fn new(bytes: Arc<[u8]>, start: f64, looping: bool) -> Option<(RadioSound, Arc<AtomicU32>)> {
         let d = open(&bytes)?;
         let level = Arc::new(AtomicU32::new(0));
@@ -791,6 +798,7 @@ fn play(
     // The sinks held with the radios: not those fading out after a stop (audio_out).
     (sinks, mut placed): (Query<&AudioSink, (With<RadioEntity>, Without<Retiring>)>, Query<&mut SoundAt, With<RadioEntity>>),
     (tweaks, second): (Option<Res<crate::tweaks::TweakSettings>>, Option<Res<SecondListener>>),
+    mut pipeline: Option<ResMut<crate::audio_decide::AudioPipeline>>,
 ) {
     let second = second.as_deref();
     // The player's tweak turns the radio down in a conversation [design: docs/design/tweaks.md].
@@ -1137,14 +1145,51 @@ fn play(
         };
         level.store(gain.to_bits(), Ordering::Relaxed);
         let meter = sound.meter.clone();
+        let sound_id = crate::audio_decide::next_sound_id();
+        let radio_info = crate::audio_decide::SoundInfo {
+            id: sound_id,
+            form: Some(fnv_sim::FormId(w.station)),
+            path: w.path.clone(),
+            category: "radio".to_string(),
+            source: None,
+            position: w.at,
+            looping,
+            reverb_control: 100,
+            min_distance: 0.0,
+            max_distance: 1500.0,
+            distance_gain: gain,
+        };
+        let radio_params = crate::audio_decide::decide(
+            &radio_info,
+            &crate::audio_decide::DecideCtx {
+                room_preset: sfx.room_reverb.clone(),
+                room_wet_scale: sfx.room_reverb_wet_scale,
+                reverb_enabled: settings.reverb,
+                voice_reverb_enabled: false,
+                occlusion_muffle: 0.0,
+                is_voice: false,
+                is_placed: w.at.is_some(),
+                skip_reverb: true,
+                initial_decision: None,
+                category_rules: pipeline.as_deref().map(|p| &p.category_rules),
+            },
+        );
         let entity = match w.at {
             // Panned where the receiver or actor is (`crate::sfx`).
             Some(at) => {
                 let at = SoundAt::new(at, Some(&player), second);
-                let handle = panned.add(Panned::new(sound, at.pan.clone()));
-                commands.spawn((AudioPlayer::<Panned<RadioSound>>(handle), PlaybackSettings::DESPAWN, at, RadioEntity, SoundCategory::Radio)).id()
+                let ctrl = at.pan.clone();
+                let handle = panned.add(Panned {
+                    reverb: radio_params.reverb.clone(),
+                    ..Panned::new(sound, ctrl.clone())
+                });
+                let e = commands.spawn((AudioPlayer::<Panned<RadioSound>>(handle), PlaybackSettings::DESPAWN, at, RadioEntity, SoundCategory::Radio, crate::audio_decide::SoundEntityId(sound_id))).id();
+                if let Some(pipe) = pipeline.as_deref_mut() {
+                    pipe.register_started(e, radio_info, ctrl, &radio_params, false);
+                }
+                e
             }
-            None => commands.spawn((AudioPlayer::<RadioSound>(assets.add(sound)), PlaybackSettings::DESPAWN, RadioEntity, SoundCategory::Radio)).id(),
+            None => commands.spawn((AudioPlayer::<RadioSound>(assets.add(sound)), PlaybackSettings::DESPAWN, RadioEntity, SoundCategory::Radio, crate::audio_decide::SoundEntityId(sound_id))).id(),
         };
         let who = match w.key {
             PIPBOY => "the Pip-Boy".to_string(),

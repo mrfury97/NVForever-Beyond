@@ -1,0 +1,19 @@
+[[scenario]]
+name = "rtgi-window-off-goodsprings"
+source = "[design, #3009 exterior S4] docs/design/rtgi-volume.md \"The exterior window: driver\": with the Bounce light outdoors row off (every preset) and no window aid, nothing of the window exists outdoors: no driver line, no exterior request bound, nothing made, sent, bound or dispatched for the volume"
+note = "needs NVF_SMOKE_DEV_AIDS: the counts line is written by an nvforever built with --features dev-aids."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rt_settings.rs"]
+# The entry's switch said off, as rtgi-off-interior, so that the run is the player's whatever the environment has.
+env = { NVF_PLAY_SCRIPTS = "0", NVF_PLAY_DEBUG_RTGI_ENTRY = "0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 20
+expect = [
+  { re = 'rtgi: 0 allocations, 0 uploads, 0 binds, 0 dispatches; view bind groups (?P<n>\d+), with RTGI entries 0$', range = [1, 100000000], label = "nothing was done for the volume outdoors, and no view bind group has its entries" },
+]
+forbid = [
+  { text = "rtgi window:", label = "the window's driver exists with its row off" },
+  { text = "rtgi: exterior", label = "an exterior request is bound with the row off" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

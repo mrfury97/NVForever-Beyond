@@ -1,0 +1,14 @@
+[[scenario]]
+name = "damaged-archive-stops-start"
+source = "owner 2026-10-25: a corrupt BSA that cannot be read stops the start with a message naming it (fnv_bsa::check through fnv_vfs::Vfs::broken_archives, engine main.rs damaged_archives); the archive order is replaced (NVF_ARCHIVE_ORDER) by a text file that is not an archive, so no game file is touched. A test aid is set, so no message box waits (crash.rs tell_player_at_start); the world is never opened"
+areas = ["crash", "assets"]
+paths = ["crates/fnv-bsa/", "crates/fnv-vfs/", "engine/nvforever/src/crash.rs", "tools/smoke/fixtures/not-an-archive.txt"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_ARCHIVE_ORDER = "{repo}/tools/smoke/fixtures/not-an-archive.txt" }
+args = ["--play", "--cell", "GSDocMitchellHouse", "--no-voice", "--no-messages"]
+run_seconds = 10
+exit = 1
+ends = "error: damaged archive, the game will not start:"
+expect = [
+  { re = 'error: damaged archive, the game will not start: .*not-an-archive\.txt: not a BSA archive \(bad magic\)\. Reinstall or remove the mod', label = "the damaged archive is named, with why" },
+]
+forbid = [{ text = "world index built", label = "the world is not opened" }]

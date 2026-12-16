@@ -474,3 +474,126 @@ fn workbench_tweak_remains_an_open_predicate_for_both_real_keyboard_and_touch_co
         }
     }
 }
+
+fn multi_donor_repair_app(stacked_first_donor: bool) -> App {
+    let mut app = fixture(false, false);
+    {
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let inv = sim.world.inventory_mut(FormId::PLAYER_REF).unwrap();
+        inv.remove(GEAR, 100);
+        inv.add_extra(GEAR, 1, Extra { condition: Some(0.10), ..Extra::default() });
+        // 10 donor rows; when stacked_first_donor is true, donor 1 (mods=0, count=2) sorts before donors 2..10 (mods=1).
+        for i in 0..10 {
+            let cond = 0.21 + i as f32 * 0.01;
+            let (count, mods) = if stacked_first_donor {
+                if i == 9 { (2, 0) } else { (1, 1) }
+            } else {
+                (1, 0)
+            };
+            inv.add_extra(GEAR, count, Extra { condition: Some(cond), mods, ..Extra::default() });
+        }
+    }
+    app.world_mut().resource_scope(|world, mut active: Mut<ActiveMenu>| {
+        let mut sim = world.resource_mut::<SimState>();
+        let m = active.0.as_mut().unwrap();
+        m.refresh(&mut sim.world).unwrap();
+        m.selected[Side::Player as usize] = m.list(Side::Player).rows.iter().position(|r| r.item == GEAR && r.condition == Some(0.10)).unwrap();
+    });
+    app.world_mut().write_message(player_repair::RepairInput::Cancel);
+    app.update();
+    app.world_mut().write_message(player_repair::RepairInput::Open);
+    app.update();
+    let s = app.world().resource::<player_repair::PipRepair>().0.as_ref().unwrap();
+    assert_eq!(s.offer.parts.len(), 10);
+    app
+}
+
+fn handbuilt_repair_rows(app: &App) -> Vec<usize> {
+    let session = app.world().resource::<player_repair::PipRepair>().0.as_ref().unwrap().clone();
+    let _canvas = crate::interface::original_units();
+    let mut world = World::new();
+    world.run_system_once(move |mut commands: Commands| {
+        let mut kit = crate::pipboy::frame::Kit::default();
+        let mut images = Assets::<Image>::default();
+        let glyphs = crate::pad::PadGlyphs::default();
+        let mut c = crate::pipboy::frame::Ctx::new(&mut kit, None, &mut images, None, &glyphs);
+        commands.spawn(Node::default()).with_children(|p| player_repair::draw_list(p, &mut c, &session, None));
+    }).unwrap();
+    let mut rows: Vec<usize> = world.query::<&player_repair::RepairRow>().iter(&world).map(|r| r.0).collect();
+    rows.sort_unstable();
+    rows
+}
+
+fn touch_sheet_rows(app: &mut App) -> Vec<usize> {
+    let mut q = app.world_mut().query::<&sheet::SheetRow>();
+    let mut rows: Vec<usize> = q.iter(app.world()).map(|r| r.0).collect();
+    rows.sort_unstable();
+    rows
+}
+
+fn scroll_touch_to_end(app: &mut App, id_base: u64) {
+    for step in 0..4 {
+        let at = center(app, Action::Select(app.world().resource::<player_repair::PipRepair>().0.as_ref().unwrap().first));
+        event(app, id_base + step, TouchPhase::Started, at);
+        event(app, id_base + step, TouchPhase::Moved, at - Vec2::Y * 180.0);
+        event(app, id_base + step, TouchPhase::Ended, at - Vec2::Y * 180.0);
+        app.update();
+    }
+}
+
+fn confirm_with_enter(app: &mut App) {
+    let window = app.world().resource::<State>().context.unwrap().window;
+    app.world_mut().write_message(bevy::input::keyboard::KeyboardInput {
+        window, key_code: KeyCode::Enter, logical_key: bevy::input::keyboard::Key::Enter,
+        state: bevy::input::ButtonState::Pressed, text: None, repeat: false,
+    });
+    app.update();
+}
+
+#[test]
+fn repair_scroll_clamp_after_donor_consumption_keeps_touch_and_handbuilt_rows_visible() {
+    // 1) Distinct donors shrink 10 -> 9 while scrolled to the last row (first = 10) with donor 1 selected.
+    let mut app = multi_donor_repair_app(false);
+    tap(&mut app, 500, Action::Select(1));
+    scroll_touch_to_end(&mut app, 510);
+    {
+        let s = app.world().resource::<player_repair::PipRepair>().0.as_ref().unwrap();
+        assert_eq!((s.selected, s.first, s.offer.parts.len()), (1, 10, 10));
+    }
+    assert_eq!(touch_sheet_rows(&mut app), vec![10]);
+    assert_eq!(handbuilt_repair_rows(&app), vec![10]);
+
+    confirm_with_enter(&mut app);
+    {
+        let s = app.world().resource::<player_repair::PipRepair>().0.as_ref().unwrap();
+        assert!(s.offer.condition < fnv_game::repair::SHOWN_FULL);
+        assert_eq!((s.selected, s.first, s.offer.parts.len()), (1, 9, 9));
+    }
+    assert_eq!(touch_sheet_rows(&mut app), vec![9]);
+    assert_eq!(handbuilt_repair_rows(&app), vec![9]);
+
+    // 2) Control with first = 0: stays at 0 and emits visible rows from the top.
+    let mut at_top = multi_donor_repair_app(false);
+    tap(&mut at_top, 520, Action::Select(1));
+    confirm_with_enter(&mut at_top);
+    {
+        let s = at_top.world().resource::<player_repair::PipRepair>().0.as_ref().unwrap();
+        assert_eq!((s.selected, s.first, s.offer.parts.len()), (1, 0, 9));
+    }
+    assert_eq!(touch_sheet_rows(&mut at_top), vec![0, 1, 2]);
+    assert!(!handbuilt_repair_rows(&at_top).is_empty());
+    assert_eq!(handbuilt_repair_rows(&at_top)[0], 0);
+
+    // 3) Control with a stacked donor whose row survives consumption: row count stays 10, first stays 10.
+    let mut stacked = multi_donor_repair_app(true);
+    tap(&mut stacked, 530, Action::Select(1));
+    scroll_touch_to_end(&mut stacked, 540);
+    assert_eq!(stacked.world().resource::<player_repair::PipRepair>().0.as_ref().unwrap().first, 10);
+    confirm_with_enter(&mut stacked);
+    {
+        let s = stacked.world().resource::<player_repair::PipRepair>().0.as_ref().unwrap();
+        assert_eq!((s.selected, s.first, s.offer.parts.len()), (1, 10, 10));
+    }
+    assert_eq!(touch_sheet_rows(&mut stacked), vec![10]);
+    assert_eq!(handbuilt_repair_rows(&stacked), vec![10]);
+}

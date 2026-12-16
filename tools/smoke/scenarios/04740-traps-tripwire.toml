@@ -1,0 +1,22 @@
+[[scenario]]
+name = "traps-tripwire"
+source = "queue item 25 (traps): a tripwire's default activation sets off its activate child (XAPR), the rigged shotgun, which fires; a disarmed tripwire sets nothing off (docs/spec-notes/traps.md)"
+note = "Nipton, the paranoid man's house: two tripwires (0x00139522, 0x00139521) each guard a rigged shotgun (0x0013951E, 0x00139520). trapplateskillreq set to 0; at 17 s (after the start-up message boxes of the add-ons: at 13 s the button answered an add-on's box, so the wire stayed armed, 2026-10-23) the player activates 0x00139521 and disarms it; at 21 s the player is put on 0x00139522: its OnTriggerEnter plays Forward and activates itself, which sets off 0x0013951E with the tripwire as action reference, and the shotgun's OnActivate fires its weapon; at 25 s the player is put on the disarmed 0x00139521, whose shotgun stays quiet. God mode keeps the player standing"
+areas = ["traps", "scripts", "combat"]
+paths = ["engine/nvf-play/src/script_trigger.rs", "crates/fnv-game/src/traps.rs", "crates/fnv-sim/src/refs.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "11:var:0x0002012B:trapplateskillreq:0,17:activate:0x00139521,17.1:button:1,21:moveto:player:0x00139522,25:moveto:player:0x00139521" }
+args = ["--cell", "NiptonHouse8Paranoid", "--play", "--hour", "12", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 29
+expect = [
+  { re = 'script: message TrapTripwireDisarmMsg ', label = "the second tripwire is disarmed (its disarmed message)" },
+  { re = 'xp: \+2 XP from a script', label = "its script's RewardXP gives TrapXPRewardVeryEasy (requirement 0, below iLockLevelMaxEasy; playtest list 7 item 23)" },
+  { text = "script: player entered trigger 0x00139522", label = "the player walks into the armed tripwire" },
+  { re = 'script: activate parent 0x00139522 sets off 0x0013951E after 0\.00 s', label = "the tripwire sets off its shotgun" },
+  { re = 'script: OnActivate of FalloutNV\.esm\|SCPT 0x0003E877 ran on Some\(0x0013951E\)', label = "the shotgun's OnActivate runs (its action reference is not the player)" },
+  { re = 'combat: FireWeapon: 0x0013951E fires ', label = "the rigged shotgun fires" },
+]
+forbid = [
+  { re = 'script: activate parent 0x00139521 sets off', label = "the disarmed tripwire sets nothing off" },
+  { re = 'combat: FireWeapon: 0x00139520 fires', label = "its shotgun stays quiet" },
+]

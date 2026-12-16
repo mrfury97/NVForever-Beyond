@@ -1,0 +1,31 @@
+[[scenario]]
+name = "mq-bye-bye-love"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/bye-bye-love.actions.json: Bye Bye Love (VMS21a): Carlitos, Joana's escape to Freeside, the Omertas talked out (105)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/bye-bye-love.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/bye-bye-love.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS21a 10.stage", equals = 10, label = "bye-bye-love, milestone: VMS21a 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS21a 10.var.CarlitosHiresYou", equals = 1.0, label = "bye-bye-love, milestone: VMS21a 10: var.CarlitosHiresYou = 1.0" },
+  { json = "observations.?label=milestone: VMS21a 30.stage", equals = 30, label = "bye-bye-love, milestone: VMS21a 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS21a 30.done.30", equals = true, label = "bye-bye-love, milestone: VMS21a 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS21a 50.stage", equals = 50, label = "bye-bye-love, milestone: VMS21a 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS21a 50.done.40", equals = true, label = "bye-bye-love, milestone: VMS21a 50: done.40 = true" },
+  { json = "observations.?label=milestone: VMS21a 50.done.50", equals = true, label = "bye-bye-love, milestone: VMS21a 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS21a 70.stage", equals = 70, label = "bye-bye-love, milestone: VMS21a 70: stage = 70" },
+  { json = "observations.?label=milestone: VMS21a 70.done.70", equals = true, label = "bye-bye-love, milestone: VMS21a 70: done.70 = true" },
+  { json = "observations.?label=milestone: VMS21a 70.objective.50.completed", equals = true, label = "bye-bye-love, milestone: VMS21a 70: objective.50.completed = true" },
+  { json = "observations.?label=milestone: VMS21a 60.stage", equals = 70, label = "bye-bye-love, milestone: VMS21a 60: stage = 70" },
+  { json = "observations.?label=milestone: VMS21a 60.done.60", equals = true, label = "bye-bye-love, milestone: VMS21a 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS21a 90.stage", equals = 90, label = "bye-bye-love, milestone: VMS21a 90: stage = 90" },
+  { json = "observations.?label=milestone: VMS21a 90.done.90", equals = true, label = "bye-bye-love, milestone: VMS21a 90: done.90 = true" },
+  { json = "observations.?label=final: VMS21a 105.stage", equals = 105, label = "bye-bye-love, final: VMS21a 105: stage = 105" },
+  { json = "observations.?label=final: VMS21a 105.done.100", equals = true, label = "bye-bye-love, final: VMS21a 105: done.100 = true" },
+  { json = "observations.?label=final: VMS21a 105.done.105", equals = true, label = "bye-bye-love, final: VMS21a 105: done.105 = true" },
+  { json = "observations.?label=final: VMS21a 105.completed", equals = true, label = "bye-bye-love, final: VMS21a 105: completed = true" },
+  { json = "observations.?label=final: VMS21a 105.var.CoupleFree", equals = 1.0, label = "bye-bye-love, final: VMS21a 105: var.CoupleFree = 1.0" },
+  { json = "steps.*.error", count = 0, label = "bye-bye-love: no step fails" },
+  { json = "given_errors.*", count = 0, label = "bye-bye-love: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

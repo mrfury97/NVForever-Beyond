@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-tops-swank-assassin"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/tops-swank-assassin.actions.json: branch of Ring-a-Ding-Ding: Swank talked round, Benny sent to his suite and assassinated there (VMQTops 18 -> 43 -> 80)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/tops-swank-assassin.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/tops-swank-assassin.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQTops 18.stage", equals = 18, label = "tops-swank-assassin, milestone: VMQTops 18: stage = 18" },
+  { json = "observations.?label=milestone: VMQTops 18.done.18", equals = true, label = "tops-swank-assassin, milestone: VMQTops 18: done.18 = true" },
+  { json = "observations.?label=milestone: VMQTops 18.objective.18.displayed", equals = true, label = "tops-swank-assassin, milestone: VMQTops 18: objective.18.displayed = true" },
+  { json = "observations.?label=milestone: VMQTops 43 (Benny dead).stage", equals = 43, label = "tops-swank-assassin, milestone: VMQTops 43 (Benny dead): stage = 43" },
+  { json = "observations.?label=milestone: VMQTops 43 (Benny dead).done.43", equals = true, label = "tops-swank-assassin, milestone: VMQTops 43 (Benny dead): done.43 = true" },
+  { json = "observations.?label=final: VMQTops 80 (Benny assassinated).stage", equals = 80, label = "tops-swank-assassin, final: VMQTops 80 (Benny assassinated): stage = 80" },
+  { json = "observations.?label=final: VMQTops 80 (Benny assassinated).done.80", equals = true, label = "tops-swank-assassin, final: VMQTops 80 (Benny assassinated): done.80 = true" },
+  { json = "steps.*.error", count = 0, label = "tops-swank-assassin: no step fails" },
+  { json = "given_errors.*", count = 0, label = "tops-swank-assassin: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

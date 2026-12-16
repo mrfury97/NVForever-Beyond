@@ -1,0 +1,19 @@
+[[scenario]]
+name = "tree-distance-read"
+source = "[design, #3016] docs/design/layer3.md §2.2 (engine/nvforever/src/treelod.rs, settings.rs): the second half of the Tree distance round trip: a new start in tree-distance-write's home takes the slider's 10,000 units from NVForever.ini from the start, and the distant tree billboards are drawn within that reach, without a rendering or validation error"
+areas = ["renderer", "settings"]
+paths = ["engine/nvforever/src/treelod.rs", "engine/nvforever/src/draw_distance.rs", "engine/nvforever/src/settings.rs"]
+env = { NVFOREVER_HOME = "tree-distance-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = 'settings: \d+ of \d+ switch\(es\) read from .*NVForever\.ini, \d+ changed: (.*, )?tree-distance 10,000 units', label = "the kept Tree distance is set at the start" },
+  { re = 'distant LOD at the end: .* trees (?P<n>\d+)', range = [1, 1000000], label = "the distant tree billboards within 10,000 units are drawn at the end" },
+]
+forbid = [
+  { text = "distant trees: reach 10000 -> 40000 units", label = "the kept reach is not put back to --tree-distance's" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the kept trees' reach" },
+  { text = "Shader validation error", label = "a shader that does not validate with the kept trees' reach" },
+  { text = "Validation Error", label = "a graphics API validation error with the kept trees' reach" },
+  { text = "panicked", label = "a panic with the kept trees' reach" },
+]

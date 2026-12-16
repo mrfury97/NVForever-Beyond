@@ -1,0 +1,12 @@
+[[scenario]]
+name = "movement-inertia-trace-pipboy"
+source = "owner 2026-11-14 (engine/nvforever/src/player_body.rs MotionTrace; tenth playtest: \"PipBoy jitters a lot also\"): a frame-by-frame trace of the Pip-Boy brought up, held, and put away, with the rifle out (lhand_* is the left hand against the camera node, lens the arms' magnification; tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-pipboy.csv", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "4:weapon", NVF_PLAY_TEST_PIPBOY = "9:open,16:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 21
+expect = [
+  { re = 'motion trace: writing', label = "the trace of the Pip-Boy is written" },
+  { re = 'player body summary: weapon sway on', label = "the Pip-Boy: the run reached its end" },
+]

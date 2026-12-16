@@ -555,7 +555,7 @@ fn update_haze(
         }
     });
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
-    let preset_atmo = presets.as_deref().map(|t| t.effective_values(in_studio).atmosphere);
+    let preset_atmo = presets.as_deref().map(|t| t.effective_atmosphere(in_studio, sky.interior.is_some(), sky.sun_elevation()));
     let preset_haze = preset_atmo.map_or(1.0, |a| a.haze);
     let fog_density = preset_atmo.map_or(1.0, |a| a.fog_density);
     let t = tuning.as_deref().copied().unwrap_or_default();

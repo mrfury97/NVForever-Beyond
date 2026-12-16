@@ -1,0 +1,1672 @@
+//! The scene cube (#6035; docs/spec-notes/pbr-materials.md "The captured scene"): the world
+//! camera's reflection cube captured from the scene around it instead of the synthetic sky
+//! and room of Reflections on authored materials [design]. NVForever's own rendering: the
+//! original draws no ambient reflection.
+//!
+//! - **Switch** ([`run_mode`]): the Scene choice of the settings row Reflections on authored
+//!   materials (`authored-reflections`, a list Off / Sky and room / Scene; Sky and room in
+//!   both looks; the roadmap's decision, docs/design/graphics-enhanced.md §8.9: one row,
+//!   since one cube fits a view), read once at the start (main.rs); main.rs adds
+//!   [`SceneCubePlugin`] only for Scene with Authored materials on and Physical lighting off,
+//!   so otherwise there is no camera, texture or render system, and a start that asked for
+//!   it logs one line saying why not ([`off_reason`]). In a build with the developer aids
+//!   `NVF_PLAY_DEBUG_SCENE_CUBE` overrides the row: `always` captures back to back (for
+//!   measuring the cost), `0` or `off` turns it off, any other value on; not under Physical
+//!   lighting.
+//! - **Where it acts** [design]: only once the world camera (`FlyCam`) shows its synthetic
+//!   cube (nvf_assets `reflection_cube.rs`): its `ReflectionCube` filled and on the GPU and
+//!   its `EnvironmentMapLight` that cube's. That is the case only with Reflections on
+//!   authored materials and Authored materials on, a mount with an `_orm` set and the
+//!   reflection gate installed (reflection_sky.rs `decide`). Under Physical lighting it is
+//!   not added at all ([`run_mode`]), and Scene reflects as Sky and room does: there the
+//!   world camera's environment map is the sky's diffuse image-based light paired with the
+//!   synthetic cube's specular (#5367, #6124: physical_ibl.rs `select_specular_map`,
+//!   nvf_assets reflection_cube.rs `attach_one`), which would replace a bound capture's
+//!   specular; pairing the capture with the sky's light is a later step. Until a full capture is filtered the synthetic cube
+//!   stays bound, so a view never draws with an empty cube.
+//! - **Capture** [design]: one extra `Camera3d` ([`SceneCubeCamera`], order
+//!   [`CAPTURE_ORDER`], before the water mirror and the main camera) draws one face per frame
+//!   into a 2D [`SIDE`] x [`SIDE`] `Rgba16Float` image (HDR, no tone mapping, no dither, no
+//!   MSAA, no post effects); a render-world system recorded right after the camera driver
+//!   copies that image into layer `face` of a raw cube texture ([`copy_face`]). Six frames
+//!   make a full capture. The camera sees layer 0 and the flat cloud layer only: not the
+//!   player's body or first-person arms, not water (whose pixel probe drives the water
+//!   mirror, reflection.rs), not decals, not the volumetric clouds' layer. It opts out of the
+//!   sun's shadow cascades (`NoDirectionalLightCascades`, minimap_render.rs's precedent), so
+//!   the reflected world is sunlit without sun shadows and the main camera's held-cascade
+//!   schedule (shadow_rate.rs) is not disturbed [design; the maintainer's decision,
+//!   graphics-enhanced.md §8.9 item 2: left out in the first pull request, the main camera's
+//!   cascades shared only if a picture pair shows the difference matters]. It has
+//!   no `EnvironmentMapLight`, so authored materials it draws read no cube (no feedback;
+//!   their metallic is held at 0 there, as in any view without a cube). World streaming does
+//!   not count it as another camera beside the main view (world.rs `note_other_cameras`).
+//! - **When** ([`refresh_reason`]): after a room is loaded (the first, an interior, a door's
+//!   travel; indoors also once the synthetic cube was filled for it), [`SETTLE_SECS`] after
+//!   that, and then, at most every [`MIN_GAP_SECS`]: outdoors when the eye has moved
+//!   [`MOVE_REFRESH`] since the last capture; indoors when the room's box is another
+//!   ([`room_moved`]: the player walked into the next room of the cell), never for a move;
+//!   and indoors or out when the synthetic cube's light (reflection_sky.rs `LightKey`, from
+//!   the inputs of its last fill, apart from the eye) moved past [`LIGHT_STEP`] or
+//!   [`LIGHT_DEGREES`] since the last capture, no sooner than [`LIGHT_INTERVAL_SECS`] after
+//!   it. A refill of the synthetic cube alone starts nothing (it refills on steps of 1/128,
+//!   up to four times a second: 111 captures in a standing session before, #6035). A
+//!   capture under way, and its fade, are finished before the next starts; only a change of
+//!   room drops them (they show the place left). Worst case while moving outdoors, at 60
+//!   frames a second: a capture's 6 frames, 2 or 3 frames with the filter on (it stays on
+//!   until the main world sees it ran), then the 30 frames of the fade; the gap is over by
+//!   then, so a cycle is about 39 frames, about 1.5 captures a second, 4 to 5 filtered frames
+//!   a second and a blend in 30 frames of 39.
+//! - **Where from** [design]: outdoors the eye. Indoors the room the synthetic fill measured
+//!   (reflection_sky.rs `ShownFill`: the box from the room marker the eye is in, else from
+//!   the physics rays; the default box follows the eye and anchors nothing): [`room_point`],
+//!   its centre at a standing eye's height, pulled back toward the eye if the line of sight
+//!   to it hits something ([`pull_in`]). Without such a box, the eye where the room's first
+//!   capture was made. So indoors the reflection does not change as the player walks about
+//!   the room. Read without a box projection it is placed as if far away, as the synthetic
+//!   room's is: projecting the cube onto the box is a later step.
+//! - **Filter** [design]: Bevy's runtime filter (`GeneratedEnvironmentMapLight`, bevy_pbr
+//!   `light_probe/generate.rs`) on two plain entities ([`SceneCubeFilter`], no camera, no
+//!   light probe, so their generated `EnvironmentMapLight`s light nothing themselves), one
+//!   filtered cube each: a capture is filtered into the one not shown ([`Shown::spare`]). The
+//!   component is put on only after the six faces are in and taken off once the render world
+//!   has seen the filter run ([`observe_filter`]): Bevy filters such an entity every frame it
+//!   is on. The filtered cubes have radiance levels from roughness 0 to 1, [`SIDE`] down to 1.
+//! - **Fade** [design; the popping it replaces observed in play, 2026-12-05]: the world camera
+//!   is bound to a third cube of the same shape (the shown cube), written by a small compute
+//!   pass ([`blend_cubes`], scene_cube_blend.wesl) as `mix(shown capture, new capture, t)`
+//!   over every level, `t` from 0 to 1 over [`FADE_SECS`]. The filter is linear (a copy, a
+//!   downsampling and convolutions with fixed weights), so the mix of two filtered cubes is
+//!   the filtered mix of the two captures: the filter still runs once a capture, and a fade
+//!   costs one dispatch a level a frame (about 131,000 texels in all). A room's first capture
+//!   switches at once (nothing of the room to fade from; the synthetic cube is another
+//!   shape), and so does every capture in `always` mode, which measures the capture's cost.
+//!   A new capture starts only once the fade is over, so none lands during one. The shown
+//!   cube is bound with the synthetic pair's black diffuse cube and the synthetic cube's
+//!   intensity, so the ambient stays the game's flat colour and the units are the synthetic
+//!   cube's (texel = what the main view writes before tone mapping).
+//! - **Room probes** [design]: while the capture is bound, the room marker it is anchored to
+//!   ([`Shown::room`], the old capture's until a fade completes) is published
+//!   ([`publish_room`]); that room alone gets no room probe (reflection_sky.rs
+//!   `wanted_probes`), so the capture is seen there and every other room keeps its own.
+//! - **Log** (grep `scene cube:`): one info line at the start and one when the capture
+//!   starts (mechanism and face size); one debug line per finished refresh; an info line for
+//!   each fall-back to the synthetic cube and why; the exit summary `scene cube summary: ...`.
+
+use bevy::asset::{load_internal_asset, uuid_handle};
+use bevy::camera::visibility::{RenderLayers, VisibilitySystems};
+use bevy::camera::{Hdr, RenderTarget};
+use bevy::core_pipeline::schedule::camera_driver;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::cascade::NoDirectionalLightCascades;
+use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, SimulationLightSystems};
+use bevy::pbr::generate::{GeneratorBindGroups, GeneratorPipelines, RenderEnvironmentMap};
+use bevy::pbr::DistanceFog;
+use bevy::prelude::*;
+use bevy::render::camera::ExtractedCamera;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::binding_types::{texture_2d_array, texture_storage_2d_array, uniform_buffer};
+use bevy::render::render_resource::{
+    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedComputePipelineId, CachedPipelineState, ComputePassDescriptor, ComputePipelineDescriptor, Extent3d, PipelineCache, ShaderStages, StorageTextureAccess, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+    TextureViewDescriptor, TextureViewDimension, UniformBuffer,
+};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
+use bevy::shader::Shader;
+use bevy::render::sync_world::RenderEntity;
+use bevy::render::texture::GpuImage;
+use bevy::render::view::{DebandDither, ViewTarget};
+use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
+use bevy::transform::TransformSystems;
+use nvf_assets::reflection_cube::{self, ReflectionCube};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::Arc;
+
+use crate::fly::FlyCam;
+use crate::reflection_sky::{BoxSource, LightKey};
+use nvf_assets::reflection_room::RoomBox;
+
+/// The developer aid's variable (module notes, "Switch").
+pub const ENV: &str = "NVF_PLAY_DEBUG_SCENE_CUBE";
+/// A face's side in texels (a power of two: Bevy's filter asks it, generate.rs).
+pub const SIDE: u32 = 128;
+/// The capture camera's order: before the water mirror (-1), the minimap (-2) and the
+/// scope's lens cameras (-4, -5), after the extra cameras (-10 and below) [design].
+pub const CAPTURE_ORDER: isize = -7;
+/// Distance the world camera moves from the last capture's eye before the next capture,
+/// game units (Bevy's are the same, world.rs `game_to_bevy`) [design: about a room's width;
+/// a constant by the roadmap's decision, graphics-enhanced.md §8.9 item 3: a quality step
+/// only if a measurement on an integrated GPU shows the capture's cost matters].
+pub const MOVE_REFRESH: f32 = 256.0;
+/// Real seconds after a room's first capture starts before it is captured once more: models,
+/// actors and pipelines that came in after the first capture are then in it [design].
+pub const SETTLE_SECS: f64 = 2.0;
+/// Real seconds from the start of one capture to the earliest start of a capture for a move
+/// or a refill: at most two a second [design: a capture is six frames and the filter one or
+/// two more, so at 60 frames a second this keeps the camera drawing in at most about a
+/// quarter of the frames while the eye keeps moving or the hour turns the light; the main
+/// session's runs of 2026-12-05 measured back-to-back capture at about 5 % of the frames in
+/// a Goodsprings view (2105 against 2002 frames in 15 s), so this caps it near half that].
+pub const MIN_GAP_SECS: f64 = 0.5;
+/// Real seconds a new capture takes to replace the shown one (module notes, "Fade")
+/// [design: as long as [`MIN_GAP_SECS`], so while the eye keeps moving the reflection keeps
+/// gliding toward the newest capture instead of resting and then stepping; at 60 frames a
+/// second the difference is spread over 30 frames, at 30 over 15, steps too small to see in
+/// a reflection already blurred by roughness; longer would leave the reflection further
+/// behind the eye, a capture being some frames old when it starts to show. The popping it
+/// replaces: observed in play, 2026-12-05, 19 moved and 25 light refreshes in one session,
+/// each a step].
+pub const FADE_SECS: f64 = 0.5;
+/// The shown cube's levels: [`SIDE`] down to 1, as Bevy's filter makes them (generate.rs
+/// `compute_mip_count`).
+pub const LEVELS: u32 = SIDE.trailing_zeros() + 1;
+/// scene_cube_blend.wesl.
+const BLEND_SHADER: Handle<Shader> = uuid_handle!("3c9e5a1f-7b2d-4e8a-9f61-0d4b7c2e8a53");
+/// Frames to wait for a scheduled face's copy before it is drawn again [design].
+const RETRY_FRAMES: u64 = 4;
+/// Real seconds without an attached synthetic cube before the waiting is logged once.
+const WAIT_LOG_SECS: f64 = 30.0;
+const FULL: u64 = 0b11_1111;
+
+/// How captures are started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// By [`refresh_reason`]'s rules (the row's).
+    Moved,
+    /// Back to back, for measuring the cost.
+    Always,
+}
+
+impl Mode {
+    /// The developer aid's value: none for unset, empty, `0` or `off`.
+    pub fn parse(value: Option<&str>) -> Option<Mode> {
+        match value.map(str::trim) {
+            None | Some("") | Some("0") => None,
+            Some(v) if v.eq_ignore_ascii_case("off") => None,
+            Some(v) if v.eq_ignore_ascii_case("always") => Some(Mode::Always),
+            Some(_) => Some(Mode::Moved),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Mode::Moved => "room load, settle, move, light change",
+            Mode::Always => "always: back to back",
+        }
+    }
+}
+
+/// Whether the run captures the scene, and how: never under `physical` (the run's Physical
+/// lighting: the sky's diffuse light is paired with the synthetic cube's specular there, module
+/// notes), else the developer aid's value if this build reads it (`dev_aids::var`; `aid` is
+/// that value), else `row` (the run's Reflections on authored materials is Scene), which needs
+/// `reflections` (that row not Off) and `authored` (its Authored materials) [design]. With the
+/// aid on, the rows below are not asked: the run still waits for the synthetic cube, which
+/// needs them.
+pub fn run_mode(row: bool, reflections: bool, authored: bool, physical: bool, aid: Option<&str>) -> Option<Mode> {
+    if physical {
+        return None;
+    }
+    match aid {
+        Some(v) => Mode::parse(Some(v)),
+        None => (row && reflections && authored).then_some(Mode::Moved),
+    }
+}
+
+/// Why a run that asked for the capture (the row's Scene, or the developer aid on) has none
+/// ([`run_mode`]), for the start's one line `scene cube: off (...)`; `None` when it captures or
+/// did not ask [design]. Without the aid, Authored materials off is named before Physical
+/// lighting: without it nothing reflects at all.
+pub fn off_reason(row: bool, reflections: bool, authored: bool, physical: bool, aid: Option<&str>) -> Option<&'static str> {
+    let asked = match aid {
+        Some(v) => Mode::parse(Some(v)).is_some(),
+        None => row && reflections,
+    };
+    if !asked || run_mode(row, reflections, authored, physical, aid).is_some() {
+        None
+    } else if aid.is_none() && !authored {
+        Some(OFF_NEEDS_AUTHORED)
+    } else {
+        Some(OFF_PHYSICAL)
+    }
+}
+
+/// [`off_reason`] for the row's Scene with Authored materials off.
+pub const OFF_NEEDS_AUTHORED: &str = "the Scene choice of Reflections on authored materials needs Authored materials";
+/// [`off_reason`] under Physical lighting (module notes, "Where it acts").
+pub const OFF_PHYSICAL: &str = "Physical lighting pairs the sky's diffuse light with the synthetic cube's specular, #5367, #6124: Scene reflects as Sky and room; nothing is captured";
+
+/// Add the plugin when `mode` is some (main.rs; [`run_mode`]); `source` says what turned it
+/// on, for the start's log line. With none nothing is registered.
+pub fn install(app: &mut App, mode: Option<Mode>, source: &str) {
+    if let Some(mode) = mode {
+        app.add_plugins(SceneCubePlugin { mode, source: source.to_string() });
+    }
+}
+
+/// The orientation of the camera that draws cube layer `face` (+X, -X, +Y, -Y, +Z, -Z, as
+/// `reflection_cube::cube_direction` orders them): its picture's texel at (s, t) (t down the
+/// rows) looks along `reflection_cube::world_direction(face, s, t)`, the world direction
+/// Bevy reads that texel for. The camera looks along -Z with +Y up and +X right, and a 90
+/// degree square view sees (s, -t, -1) at that texel; so the columns are right, up and back
+/// (= -forward). Every one is a proper rotation: no mirrored culling is needed.
+pub fn face_rotation(face: usize) -> Quat {
+    let (right, up, forward) = match face {
+        0 => (Vec3::Z, Vec3::Y, Vec3::X),
+        1 => (Vec3::NEG_Z, Vec3::Y, Vec3::NEG_X),
+        2 => (Vec3::X, Vec3::Z, Vec3::Y),
+        3 => (Vec3::X, Vec3::NEG_Z, Vec3::NEG_Y),
+        4 => (Vec3::X, Vec3::Y, Vec3::NEG_Z),
+        _ => (Vec3::NEG_X, Vec3::Y, Vec3::Z),
+    };
+    Quat::from_mat3(&Mat3::from_cols(right, up, -forward))
+}
+
+/// Real seconds from the start of one capture to the earliest start of a capture for a change
+/// of light [design: the light of the hour and the weather drifts slowly (a game hour is two
+/// real minutes at the default time scale of 30), so a capture for it is worth having only
+/// after a while; ten seconds keeps a passing hour to a dozen captures at most, each faded,
+/// and a player standing still pays nothing in between].
+pub const LIGHT_INTERVAL_SECS: f64 = 10.0;
+/// A change of light counts once a colour of the synthetic cube's light (reflection_sky.rs
+/// `LightKey`, display values) moved this far since the last capture started [design: about
+/// six of reflection_sky.rs's refill steps of 1/128, a change a reflection shows; the
+/// refills themselves come four times a second at most and are not captures].
+pub const LIGHT_STEP: f32 = 0.05;
+/// Or the directional light turned this far, degrees [design: the sun turns 15 degrees a game
+/// hour, so a few captures an hour for it].
+pub const LIGHT_DEGREES: f32 = 10.0;
+/// Indoors a room's box counts as another once its centre moved more than this share of its
+/// smaller horizontal half extent (and at least [`ROOM_MOVE_MIN`] game units), or a full
+/// size changed by more than [`ROOM_SIZE_SHARE`], or its source is another room marker or
+/// kind [design: the rays' box is measured again from the eye as it moves
+/// (reflection_sky.rs `CENTRE_STEP`) and wobbles with what the rays hit (a bar, a table);
+/// walking into the next room of the cell moves it by about a room's width].
+pub const ROOM_MOVE_SHARE: f32 = 0.5;
+pub const ROOM_MOVE_MIN: f32 = 128.0;
+pub const ROOM_SIZE_SHARE: f32 = 0.4;
+/// The capture point keeps this far inside the room's box and back from what the line of sight
+/// from the eye hits, game units [design].
+pub const POINT_MARGIN: f32 = 16.0;
+
+/// Why a refresh started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// The first capture of the run.
+    First,
+    /// A room (interior, door travel) was loaded.
+    Room,
+    /// [`SETTLE_SECS`] after a first or room capture.
+    Settle,
+    /// Outdoors, the eye moved [`MOVE_REFRESH`].
+    Moved,
+    /// Indoors, the room's box is another ([`room_moved`]).
+    Box,
+    /// The synthetic cube's light changed past [`LIGHT_STEP`] or [`LIGHT_DEGREES`].
+    Light,
+    /// `always`.
+    Always,
+}
+
+impl Reason {
+    const ALL: [Reason; 7] = [Reason::First, Reason::Room, Reason::Settle, Reason::Moved, Reason::Box, Reason::Light, Reason::Always];
+    fn name(self) -> &'static str {
+        match self {
+            Reason::First => "first",
+            Reason::Room => "room",
+            Reason::Settle => "settle",
+            Reason::Moved => "moved",
+            Reason::Box => "box",
+            Reason::Light => "light",
+            Reason::Always => "always",
+        }
+    }
+}
+
+/// What [`refresh_reason`] weighs, with no capture running.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Due {
+    /// A room load not yet captured.
+    pub room_pending: bool,
+    /// Its cells are in (and indoors the synthetic cube was filled for it).
+    pub loaded: bool,
+    /// No capture yet this run.
+    pub first: bool,
+    /// The settle time passed.
+    pub settle_due: bool,
+    /// Indoors: captures are anchored to the room and never made for a move.
+    pub indoors: bool,
+    /// The eye's distance from the last capture's (outdoors).
+    pub moved: f32,
+    /// Indoors, the room's box is another than at the last capture ([`room_moved`]).
+    pub box_moved: bool,
+    /// The synthetic cube's light changed past the steps since the last capture ([`light_moved`]).
+    pub light_moved: bool,
+    /// Real seconds since the last capture started (infinite before the first).
+    pub since_last: f64,
+}
+
+/// Whether to start a capture now (module notes, "When"): a room first, then the settle, then
+/// back to back under `always`; then, [`MIN_GAP_SECS`] after the last capture started, a new
+/// room box indoors or a move outdoors; a change of light only [`LIGHT_INTERVAL_SECS`] after it.
+pub fn refresh_reason(mode: Mode, due: Due) -> Option<Reason> {
+    if due.room_pending {
+        return due.loaded.then_some(if due.first { Reason::First } else { Reason::Room });
+    }
+    if due.settle_due {
+        return Some(Reason::Settle);
+    }
+    if mode == Mode::Always {
+        return Some(Reason::Always);
+    }
+    if due.since_last < MIN_GAP_SECS {
+        return None;
+    }
+    if due.indoors && due.box_moved {
+        return Some(Reason::Box);
+    }
+    if !due.indoors && due.moved > MOVE_REFRESH {
+        return Some(Reason::Moved);
+    }
+    (due.light_moved && due.since_last >= LIGHT_INTERVAL_SECS).then_some(Reason::Light)
+}
+
+/// Whether the light `now` differs from the light at the last capture past [`LIGHT_STEP`] or
+/// [`LIGHT_DEGREES`].
+pub fn light_moved(now: &LightKey, last: &LightKey) -> bool {
+    let (colour, angle) = now.change(last);
+    colour > LIGHT_STEP || angle > LIGHT_DEGREES
+}
+
+/// The room a capture can be anchored to: the synthetic fill's box from a room marker or the
+/// rays. The default box is drawn around the eye and follows it, so it anchors nothing.
+pub fn anchor_room(room: Option<(BoxSource, RoomBox)>) -> Option<(BoxSource, RoomBox)> {
+    room.filter(|(source, _)| *source != BoxSource::Default)
+}
+
+/// Whether the anchor room `now` is another than `last` (both from [`anchor_room`]): one there
+/// and not the other, another room marker or kind of source, or the box moved or resized
+/// past [`ROOM_MOVE_SHARE`], [`ROOM_MOVE_MIN`] and [`ROOM_SIZE_SHARE`].
+pub fn room_moved(now: Option<&(BoxSource, RoomBox)>, last: Option<&(BoxSource, RoomBox)>) -> bool {
+    match (now, last) {
+        (None, None) => false,
+        (Some((s, a)), Some((t, b))) => {
+            let reach = (ROOM_MOVE_SHARE * b.half.x.min(b.half.y)).max(ROOM_MOVE_MIN);
+            let resized = (0..3).any(|k| (a.half[k] - b.half[k]).abs() > ROOM_SIZE_SHARE * b.half[k].max(1.0));
+            s != t || a.centre.distance(b.centre) > reach || resized
+        }
+        _ => true,
+    }
+}
+
+/// While the eye is inside the anchored room's box grown by this, game units, the room is the
+/// same whatever the rays measure now [design: [observed: a walk round the Prospector Saloon,
+/// 2026-12-05] the rays' box moved its centre by up to 300 units and more between
+/// measurements from different spots of one room, past [`ROOM_MOVE_SHARE`], and made 20
+/// captures in 20 s; the box a capture was anchored to still holds the eye there].
+pub const ROOM_STAY_MARGIN: f32 = 64.0;
+
+/// Whether the eye has left the room the last capture was anchored to: never while it is
+/// inside that room's box grown by [`ROOM_STAY_MARGIN`]; outside it, when the room measured
+/// now is another ([`room_moved`]).
+pub fn room_left(eye: Vec3, now: Option<&(BoxSource, RoomBox)>, last: Option<&(BoxSource, RoomBox)>) -> bool {
+    match last {
+        Some((_, b)) if b.contains(eye, ROOM_STAY_MARGIN) => false,
+        _ => room_moved(now, last),
+    }
+}
+
+/// The capture point in a room's box: its centre across, at a standing eye's height over its
+/// floor (reflection_sky.rs `EYE_HEIGHT`) but no higher than its middle, and at least
+/// [`POINT_MARGIN`] inside its floor and ceiling [design: reflections are seen from about
+/// where the player's eyes are, so counters and tables reflect at their own height; the
+/// box's axes keep the game's order, the third its height (reflection_sky.rs
+/// `box_from_game`)].
+pub fn room_point(b: &RoomBox) -> Vec3 {
+    let h = b.half.z;
+    let margin = POINT_MARGIN.min(h);
+    let up = (crate::reflection_sky::EYE_HEIGHT - h).min(0.0).clamp(-h + margin, h - margin);
+    b.centre + b.axes.col(2) * up
+}
+
+/// The point pulled back toward the eye when the line of sight from `eye` to `point` hits
+/// something at `hit` (game units from the eye): [`POINT_MARGIN`] short of it. The rays' box
+/// is empty space only along its six rays, and a room marker's box holds walls, pillars and
+/// furniture: so the point is kept where the eye can see. Something with no collision (a
+/// hanging sign, glass) can still stand between.
+pub fn pull_in(eye: Vec3, point: Vec3, hit: Option<f32>) -> Vec3 {
+    let d = point - eye;
+    match hit {
+        Some(h) if h < d.length() => eye + d.normalize_or_zero() * (h - POINT_MARGIN).max(0.0),
+        _ => point,
+    }
+}
+
+/// Where a capture was drawn from (the per-refresh line and the summary).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    /// Outdoors: the eye.
+    Eye,
+    /// Indoors without a room box: the eye where the room's first capture was made.
+    RoomEye,
+    /// Indoors: the room's box (its source).
+    Room(BoxSource),
+}
+
+impl std::fmt::Display for Anchor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Anchor::Eye => write!(f, "the eye"),
+            Anchor::RoomEye => write!(f, "the eye at the room's first capture (no room box)"),
+            Anchor::Room(source) => write!(f, "the room (box from {source})"),
+        }
+    }
+}
+
+/// A fade from one filtered capture to the next (module notes, "Fade"): the shown cube is
+/// written as `mix(from, to, t)` each frame, `t` going from 0 to 1 over `secs`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fade {
+    /// The filtered cube shown so far (none: nothing of this room yet, an instant switch).
+    pub from: Option<usize>,
+    /// The filtered cube the new capture went into.
+    pub to: usize,
+    /// Real time it started.
+    pub start: f64,
+    /// Its length: [`FADE_SECS`], or 0 for an instant switch.
+    pub secs: f64,
+    /// The refresh it shows, which the render world reports once it wrote `t` = 1.
+    pub id: u64,
+    /// Where the capture it shows was drawn from.
+    pub anchor: Anchor,
+}
+
+impl Fade {
+    /// How far it is at `now`, 0 to 1.
+    pub fn t(&self, now: f64) -> f32 {
+        if self.secs <= 0.0 { 1.0 } else { ((now - self.start) / self.secs).clamp(0.0, 1.0) as f32 }
+    }
+}
+
+/// Which of the two filtered cubes the shown cube holds, and the fade toward the other.
+/// The rule for a capture that would finish during a fade [design]: none can, since a new
+/// capture starts only once the fade is over ([`Shown::can_capture`]), and so its filter never
+/// writes into a cube a fade reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shown {
+    /// The filtered cube the shown cube equals; none before this room's first capture.
+    pub cur: Option<usize>,
+    pub fade: Option<Fade>,
+    /// Where the capture `cur` holds was drawn from: during a fade still the old one's.
+    pub anchor: Option<Anchor>,
+}
+
+impl Shown {
+    /// The filtered cube the next capture goes into: the one not shown.
+    pub fn spare(&self) -> usize {
+        self.cur.map_or(0, |c| 1 - c)
+    }
+
+    /// A capture may start: no fade is running.
+    pub fn can_capture(&self) -> bool {
+        self.fade.is_none()
+    }
+
+    /// Start showing the capture just filtered into [`spare`](Self::spare): a fade from the
+    /// shown cube, or an instant switch when there is none (this room's first capture) or
+    /// `instant` (the cost-measuring mode); `anchor`: where it was drawn from. None while a
+    /// fade runs.
+    pub fn start(&mut self, now: f64, id: u64, instant: bool, anchor: Anchor) -> Option<usize> {
+        if self.fade.is_some() {
+            return None;
+        }
+        let to = self.spare();
+        let secs = if self.cur.is_none() || instant { 0.0 } else { FADE_SECS };
+        self.fade = Some(Fade { from: self.cur, to, start: now, secs, id, anchor });
+        Some(to)
+    }
+
+    /// The room marker the capture the shown cube holds is anchored to: the room whose probe
+    /// that capture stands in for (reflection_sky.rs `wanted_probes`). None for a capture
+    /// anchored by the rays, the eye or outdoors, and before the first. During a fade it is
+    /// the old capture's until the fade completes [design: the new room keeps its synthetic
+    /// probe through the fade, so it never shows the mix, which starts as the old room's
+    /// capture; the old room, seen back through the portal, shows the mix until then].
+    pub fn room(&self) -> Option<u32> {
+        match self.anchor {
+            Some(Anchor::Room(BoxSource::Marker(id))) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The blend to write now: (from, to, t); an instant switch writes `to` into both.
+    pub fn order(&self, now: f64) -> Option<(usize, usize, f32)> {
+        self.fade.map(|f| (f.from.unwrap_or(f.to), f.to, f.t(now)))
+    }
+
+    /// Done once `t` is 1 and the render world wrote it (`blended`, the last fade id it wrote
+    /// at 1): the shown cube is then the new capture. Returns the finished fade.
+    pub fn finish(&mut self, now: f64, blended: u64) -> Option<Fade> {
+        let f = self.fade.filter(|f| f.t(now) >= 1.0 && blended >= f.id)?;
+        self.cur = Some(f.to);
+        self.anchor = Some(f.anchor);
+        self.fade = None;
+        Some(f)
+    }
+
+    /// A change of room: the shown cube holds another place; nothing of it is kept.
+    pub fn room_changed(&mut self) {
+        *self = Shown::default();
+    }
+}
+
+/// The faces copied for `refresh`, from the render world's packed word (refresh << 8 | mask).
+pub fn copied_mask(word: u64, refresh: u64) -> u64 {
+    if word >> 8 == refresh { word & FULL } else { 0 }
+}
+
+/// The capture camera.
+#[derive(Component)]
+pub struct SceneCubeCamera;
+
+/// The entity Bevy's filter runs on.
+#[derive(Component)]
+pub struct SceneCubeFilter;
+
+/// What the render world reports back.
+#[derive(Default)]
+struct Shared {
+    /// refresh << 8 | the faces copied for it.
+    copied: AtomicU64,
+    /// The last refresh whose filter the render world saw run.
+    filtered: AtomicU64,
+    /// Bevy's filter: 0 not known yet, 1 ready, 2 unavailable (no compute), 3 a pipeline
+    /// failed.
+    filter: AtomicU8,
+    /// The last fade the render world wrote at `t` = 1.
+    blended: AtomicU64,
+    /// The blend pipeline failed (not a shader still loading).
+    blend_failed: AtomicBool,
+}
+
+/// The main world's order for this frame, extracted ([`extract_order`]).
+#[derive(Resource, Clone, Default)]
+struct Order {
+    refresh: u64,
+    face: Option<u8>,
+    filter_refresh: Option<u64>,
+    camera: Option<Entity>,
+    target: Option<AssetId<Image>>,
+    raw: Option<AssetId<Image>>,
+    blend: Option<Blend>,
+}
+
+/// One frame of a fade for the render world ([`blend_cubes`]).
+#[derive(Clone, Copy, Debug)]
+struct Blend {
+    from: AssetId<Image>,
+    to: AssetId<Image>,
+    shown: AssetId<Image>,
+    t: f32,
+    id: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Idle,
+    /// Faces asked for (a mask) and the frame the last was asked in.
+    Capturing { scheduled: u64, last: u64 },
+    /// Filtering into filtered cube `into`.
+    Filtering { since: u64, into: usize },
+    Fading,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Waiting,
+    Off(&'static str),
+    On,
+}
+
+#[derive(Resource)]
+struct SceneCube {
+    mode: Mode,
+    phase: Phase,
+    stage: Stage,
+    shared: Arc<Shared>,
+    raw: Handle<Image>,
+    target: Handle<Image>,
+    camera: Option<Entity>,
+    /// The two entities Bevy's filter runs on, one filtered cube each.
+    filters: Option<[Entity; 2]>,
+    /// The cube bound on the world camera, written by the fades.
+    shown_cube: Handle<Image>,
+    shown: Shown,
+    /// The frame the last filter was seen.
+    filtered_frame: u64,
+    refresh: u64,
+    reason: Option<Reason>,
+    started_frame: u64,
+    /// Real time the last capture started.
+    started_at: Option<f64>,
+    /// The synthetic cube's light when the last capture started.
+    light_at: Option<LightKey>,
+    /// The anchor room at the last capture (indoors).
+    room_at: Option<(BoxSource, RoomBox)>,
+    /// Where the last capture is drawn from, and why there.
+    point: Vec3,
+    anchor: Anchor,
+    eye: Vec3,
+    room: Option<(Option<u32>, u64)>,
+    room_pending: bool,
+    settle_at: Option<f64>,
+    /// A filtered capture of the current room exists.
+    has_result: bool,
+    /// The world camera our cube is bound on.
+    bound: Option<Entity>,
+    frame: u64,
+    waiting_since: Option<f64>,
+    told_waiting: bool,
+    told_filter_wait: bool,
+    // The summary's counts.
+    refreshes: [u64; 7],
+    faces: u64,
+    retries: u64,
+    fallbacks: u64,
+    fades: u64,
+    room_anchored: u64,
+}
+
+impl SceneCube {
+    fn new(mode: Mode, shared: Arc<Shared>) -> Self {
+        SceneCube {
+            mode,
+            phase: Phase::Waiting,
+            stage: Stage::Idle,
+            shared,
+            raw: Handle::default(),
+            target: Handle::default(),
+            camera: None,
+            filters: None,
+            shown_cube: Handle::default(),
+            shown: Shown::default(),
+            filtered_frame: 0,
+            refresh: 0,
+            reason: None,
+            started_frame: 0,
+            started_at: None,
+            light_at: None,
+            room_at: None,
+            point: Vec3::ZERO,
+            anchor: Anchor::Eye,
+            eye: Vec3::ZERO,
+            room: None,
+            room_pending: true,
+            settle_at: None,
+            has_result: false,
+            bound: None,
+            frame: 0,
+            waiting_since: None,
+            told_waiting: false,
+            told_filter_wait: false,
+            refreshes: [0; 7],
+            faces: 0,
+            retries: 0,
+            fallbacks: 0,
+            fades: 0,
+            room_anchored: 0,
+        }
+    }
+
+    fn line(&self) -> String {
+        match self.phase {
+            Phase::Off(reason) => format!("off ({reason})"),
+            Phase::Waiting => "never started (no synthetic cube attached to the world camera)".to_string(),
+            Phase::On => {
+                let reasons: Vec<String> = Reason::ALL.iter().zip(self.refreshes).map(|(r, n)| format!("{n} {}", r.name())).collect();
+                format!(
+                    "{} refreshes finished ({}), {} room-anchored, {} faded in, {} faces drawn, {} faces drawn again, {} fall-backs to the synthetic cube; captures on {}",
+                    self.refreshes.iter().sum::<u64>(),
+                    reasons.join(", "),
+                    self.room_anchored,
+                    self.fades,
+                    self.faces,
+                    self.retries,
+                    self.fallbacks,
+                    self.mode.name()
+                )
+            }
+        }
+    }
+}
+
+/// The raw cube (six layers, one level; the filter's source), the face picture, and the shown
+/// cube (six layers, [`LEVELS`] levels, written by the fades, read by the world camera).
+fn images(images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>, Handle<Image>) {
+    let mut raw = Image::new_uninit(Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 6 }, TextureDimension::D2, TextureFormat::Rgba16Float, default());
+    raw.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    raw.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    let mut face = Image::new_uninit(Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 }, TextureDimension::D2, TextureFormat::Rgba16Float, default());
+    face.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::RENDER_ATTACHMENT;
+    let mut shown = Image::new_uninit(Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 6 }, TextureDimension::D2, TextureFormat::Rgba16Float, default());
+    shown.texture_descriptor.mip_level_count = LEVELS;
+    shown.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING;
+    shown.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), mip_level_count: Some(LEVELS), ..default() });
+    (images.add(raw), images.add(face), images.add(shown))
+}
+
+type World3d<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static GlobalTransform, Option<&'static ReflectionCube>, Option<&'static EnvironmentMapLight>, &'static Projection, Option<&'static DistanceFog>),
+    (With<FlyCam>, With<Camera3d>, Without<SceneCubeCamera>),
+>;
+type Capture<'w, 's> = Query<'w, 's, (&'static mut Camera, &'static mut Transform, &'static mut GlobalTransform, &'static mut Projection, &'static mut DistanceFog), (With<SceneCubeCamera>, Without<FlyCam>)>;
+
+/// The main world's part (module notes): wait for the synthetic cube, then schedule faces,
+/// start the filter and bind its result.
+#[allow(clippy::too_many_arguments)]
+fn drive(
+    mut commands: Commands,
+    mut state: ResMut<SceneCube>,
+    mut order: ResMut<SceneCubeOrder>,
+    mut assets: ResMut<Assets<Image>>,
+    world: World3d,
+    mut capture: Capture,
+    filters: Query<Option<&EnvironmentMapLight>, (With<SceneCubeFilter>, Without<FlyCam>)>,
+    streamer: Option<Res<crate::world::Streamer>>,
+    time: Res<Time<Real>>,
+    sky: Option<Res<crate::reflection_sky::ReflectionSky>>,
+    mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
+) {
+    state.frame += 1;
+    let frame = state.frame;
+    order.0.face = None;
+    order.0.filter_refresh = None;
+    order.0.blend = None;
+    if let Phase::Off(_) = state.phase {
+        return;
+    }
+    let now = time.elapsed_secs_f64();
+    let fly = world.single().ok();
+    // The world camera's synthetic cube and whether its light is the one bound. Not asked to
+    // be `ready`: a refill of the synthetic cube makes it not ready for a frame, which must
+    // not unbind the capture (the start below asks it).
+    let synthetic = fly.and_then(|(_, _, cube, env, ..)| {
+        let cube = cube?;
+        Some((cube, env.is_some_and(|l| l.specular_map.id() == cube.specular.id())))
+    });
+    if state.phase == Phase::Waiting {
+        if frame % 120 == 1 {
+            debug!("scene cube: waiting: {} world camera(s) match, cube {:?}, filter state {}", world.iter().count(), synthetic.map(|(c, attached)| (c.ready(), c.generation(), attached)), state.shared.filter.load(Ordering::Acquire));
+        }
+        match state.shared.filter.load(Ordering::Acquire) {
+            2 => {
+                state.phase = Phase::Off("Bevy's environment map filter is unavailable on this GPU (no compute)");
+                info!("scene cube: falls back to the synthetic cube (Bevy's environment map filter is unavailable: no compute support); nothing is captured");
+                return;
+            }
+            3 => {
+                state.phase = Phase::Off("a filter pipeline failed");
+                info!("scene cube: falls back to the synthetic cube (a pipeline of Bevy's environment map filter failed); nothing is captured");
+                return;
+            }
+            0 => return,
+            _ => {}
+        }
+        let Some((_, gt, _, _, projection, fog)) = fly.filter(|_| synthetic.is_some_and(|(cube, attached)| attached && cube.ready())) else {
+            let since = *state.waiting_since.get_or_insert(now);
+            if !state.told_waiting && now - since > WAIT_LOG_SECS {
+                state.told_waiting = true;
+                info!("scene cube: still waiting after {WAIT_LOG_SECS:.0} s: the world camera has no attached synthetic cube (Reflections on authored materials or Authored materials off, no `_orm` set in the mount, or the gate not installed); nothing is captured");
+            }
+            return;
+        };
+        let (raw, target, shown_cube) = images(&mut assets);
+        let (near, far) = match projection {
+            Projection::Perspective(p) => (p.near, p.far),
+            _ => (5.0, crate::sky::OUTDOOR_FAR),
+        };
+        let camera = commands
+            .spawn((
+                Name::new("Scene cube camera"),
+                SceneCubeCamera,
+                Camera3d::default(),
+                Camera { order: CAPTURE_ORDER, is_active: false, ..default() },
+                RenderTarget::Image(target.clone().into()),
+                Hdr,
+                Tonemapping::None,
+                // Bevy dithers only in its tone mapping pass, which this camera skips (and warns
+                // about the pair otherwise).
+                DebandDither::Disabled,
+                Msaa::Off,
+                NoDirectionalLightCascades,
+                Projection::Perspective(PerspectiveProjection { fov: std::f32::consts::FRAC_PI_2, aspect_ratio: 1.0, near, far, ..default() }),
+                fog.cloned().unwrap_or_else(crate::sky::initial_fog),
+                // The world and the weather's flat clouds (when the volumetric clouds take
+                // their place in the main view, as for the water mirror): not the water, the
+                // player's body or arms, decals, the camera overlays or the volume.
+                RenderLayers::from_layers(&[0, crate::volumetric_clouds::FLAT_CLOUD_LAYER]),
+                Transform::from_translation(gt.translation()),
+            ))
+            .id();
+        let filters = [0, 1].map(|i| commands.spawn((Name::new(format!("Scene cube filter {i}")), SceneCubeFilter, bevy::render::sync_world::SyncToRenderWorld::default())).id());
+        order.0.camera = Some(camera);
+        order.0.target = Some(target.id());
+        order.0.raw = Some(raw.id());
+        state.raw = raw;
+        state.target = target;
+        state.camera = Some(camera);
+        state.filters = Some(filters);
+        state.shown_cube = shown_cube;
+        state.phase = Phase::On;
+        info!(
+            "scene cube: on ({}): one camera (order {CAPTURE_ORDER}) turned to one face per frame, drawing a {SIDE}x{SIDE} Rgba16Float HDR picture copied into that layer of a {SIDE}x{SIDE} cube after the camera driver; six frames a capture; filtered by Bevy's GeneratedEnvironmentMapLight into {} radiance levels, faded in over {FADE_SECS} s (the first of a room at once) on a cube bound on the world camera in place of the synthetic cube; no sun shadow cascades, no water, body, arms or decals in it",
+            state.mode.name(),
+            SIDE.trailing_zeros() + 1
+        );
+        return;
+    }
+    let Ok((mut camera, mut transform, mut global, mut projection, mut capture_fog)) = capture.single_mut() else { return };
+    if state.shared.blend_failed.load(Ordering::Acquire) {
+        camera.is_active = false;
+        state.phase = Phase::Off("the blend pipeline failed");
+        if let (Some((fly_entity, ..)), Some((cube, _))) = (fly, synthetic) {
+            if state.bound.is_some() {
+                commands.entity(fly_entity).insert(cube.light());
+                state.fallbacks += 1;
+            }
+        }
+        state.bound = None;
+        info!("scene cube: falls back to the synthetic cube (the blend pipeline failed)");
+        return;
+    }
+    let Some((fly_entity, gt, _, env, fly_projection, fly_fog)) = fly else {
+        camera.is_active = false;
+        return;
+    };
+    let Some((cube, attached)) = synthetic else {
+        // The world camera lost its synthetic cube (replaced, or a new camera): drop ours too
+        // until the synthetic one is back.
+        camera.is_active = false;
+        if state.bound.is_some() {
+            state.bound = None;
+            state.fallbacks += 1;
+            if env.is_some() {
+                commands.entity(fly_entity).remove::<EnvironmentMapLight>();
+            }
+            info!("scene cube: falls back to the synthetic cube (the world camera's synthetic cube is gone or not yet filled)");
+        }
+        return;
+    };
+    let eye = gt.translation();
+    // A room change (interior, door travel) shows the synthetic cube until the new room is
+    // captured: the old capture shows another place.
+    let room = streamer.as_ref().map(|s| (s.interior, s.travels));
+    if room != state.room {
+        let first = state.room.is_none();
+        state.room = room;
+        state.room_pending = true;
+        state.has_result = false;
+        state.settle_at = None;
+        // A capture under way is dropped (its faces show the place left); a filter left on
+        // would run every frame.
+        if let (Stage::Filtering { into, .. }, Some(filters)) = (state.stage, state.filters) {
+            commands.entity(filters[into]).remove::<GeneratedEnvironmentMapLight>();
+        }
+        // A fade under way stops; the shown cube is no longer bound below and is written
+        // whole by the new room's first capture.
+        state.shown.room_changed();
+        state.stage = Stage::Idle;
+        if !first && state.bound.is_some() {
+            commands.entity(fly_entity).insert(cube.light());
+            state.bound = None;
+            state.fallbacks += 1;
+            info!("scene cube: falls back to the synthetic cube (the room changed) until the new room's capture is filtered");
+        }
+    }
+    let loaded = streamer.as_ref().is_none_or(|s| s.settled && s.spawning.is_empty());
+    let cell = streamer.as_ref().and_then(|s| s.interior);
+    match state.stage {
+        Stage::Idle if state.shown.can_capture() => {
+            // The synthetic cube's last fill, if it is of this place: indoors it gives the room's
+            // box and both give the light (reflection_sky.rs `ShownFill`).
+            let indoors = cell.is_some();
+            let fill = sky.as_ref().and_then(|s| s.shown().copied()).filter(|f| f.indoors == indoors && (!indoors || f.cell == cell));
+            let room_now = if indoors { fill.and_then(|f| anchor_room(f.room)) } else { None };
+            let due = Due {
+                room_pending: state.room_pending,
+                loaded: loaded && fill.is_some(),
+                first: state.refresh == 0,
+                settle_due: state.settle_at.is_some_and(|t| now >= t),
+                indoors,
+                moved: if state.has_result { eye.distance(state.eye) } else { 0.0 },
+                box_moved: state.has_result && room_left(eye, room_now.as_ref(), state.room_at.as_ref()),
+                light_moved: state.has_result && fill.zip(state.light_at).is_some_and(|(f, l)| light_moved(&f.light, &l)),
+                since_last: state.started_at.map_or(f64::INFINITY, |t| now - t),
+            };
+            if let Some(reason) = refresh_reason(state.mode, due) {
+                state.refresh += 1;
+                state.reason = Some(reason);
+                state.started_frame = frame;
+                state.started_at = Some(now);
+                state.light_at = fill.map(|f| f.light);
+                state.eye = eye;
+                let fresh_room = matches!(reason, Reason::First | Reason::Room);
+                // A settle or light capture of the room a capture is anchored to is drawn from
+                // the same point: only a new room (first, room, box) moves it.
+                let stays = indoors && !fresh_room && reason != Reason::Box && matches!(state.anchor, Anchor::Room(_)) && state.room_at.is_some();
+                if !stays {
+                    state.room_at = room_now;
+                }
+                let (point, anchor) = match (indoors, room_now) {
+                    (false, _) => (eye, Anchor::Eye),
+                    (true, _) if stays => (state.point, state.anchor),
+                    (true, Some((source, b))) => {
+                        let point = room_point(&b);
+                        let hit = phys.as_deref_mut().and_then(|p| sight(p, eye, point));
+                        (pull_in(eye, point, hit), Anchor::Room(source))
+                    }
+                    (true, None) if fresh_room || state.anchor != Anchor::RoomEye => (eye, Anchor::RoomEye),
+                    (true, None) => (state.point, Anchor::RoomEye),
+                };
+                state.point = point;
+                state.anchor = anchor;
+                state.room_pending = false;
+                state.settle_at = match reason {
+                    Reason::First | Reason::Room => Some(now + SETTLE_SECS),
+                    Reason::Settle => None,
+                    _ => state.settle_at,
+                };
+                state.stage = Stage::Capturing { scheduled: 0, last: frame };
+                state.told_filter_wait = false;
+            }
+        }
+        Stage::Idle | Stage::Capturing { .. } | Stage::Filtering { .. } | Stage::Fading => {}
+    }
+    order.0.refresh = state.refresh;
+    match state.stage {
+        Stage::Idle => {
+            camera.is_active = false;
+            // A finished capture not yet on this world camera (a new camera entity): bind it.
+            if state.has_result && state.bound != Some(fly_entity) && attached {
+                bind(&mut commands, &mut state, fly_entity, cube);
+            }
+        }
+        Stage::Capturing { mut scheduled, mut last } => {
+            let copied = copied_mask(state.shared.copied.load(Ordering::Acquire), state.refresh);
+            if copied == FULL {
+                camera.is_active = false;
+                let into = state.shown.spare();
+                if let Some(filters) = state.filters {
+                    commands.entity(filters[into]).insert(GeneratedEnvironmentMapLight {
+                        environment_map: state.raw.clone(),
+                        intensity: reflection_cube::light_unit(),
+                        ..default()
+                    });
+                }
+                state.stage = Stage::Filtering { since: frame, into };
+                return;
+            }
+            if scheduled == FULL && frame - last >= RETRY_FRAMES {
+                state.retries += u64::from((FULL & !copied).count_ones());
+                scheduled = copied;
+            }
+            let Some(face) = (0..6u8).find(|f| scheduled & (1 << f) == 0) else {
+                camera.is_active = false;
+                return;
+            };
+            scheduled |= 1 << face;
+            last = frame;
+            state.faces += 1;
+            state.stage = Stage::Capturing { scheduled, last };
+            camera.is_active = true;
+            *transform = Transform { translation: state.point, rotation: face_rotation(face as usize), scale: Vec3::ONE };
+            *global = GlobalTransform::from(*transform);
+            if let (Projection::Perspective(p), Projection::Perspective(main)) = (&mut *projection, fly_projection) {
+                if p.near != main.near || p.far != main.far {
+                    p.near = main.near;
+                    p.far = main.far;
+                }
+            }
+            if let Some(f) = fly_fog {
+                *capture_fog = f.clone();
+            }
+            order.0.face = Some(face);
+        }
+        Stage::Filtering { since, into } => {
+            camera.is_active = false;
+            order.0.filter_refresh = Some(state.refresh);
+            if state.shared.filtered.load(Ordering::Acquire) >= state.refresh {
+                if let Some(filters) = state.filters {
+                    commands.entity(filters[into]).remove::<GeneratedEnvironmentMapLight>();
+                }
+                state.filtered_frame = frame;
+                // `always` measures the capture's cost: its captures switch at once.
+                let instant = state.mode == Mode::Always;
+                let (refresh, anchor) = (state.refresh, state.anchor);
+                let started = state.shown.start(now, refresh, instant, anchor);
+                debug_assert_eq!(started, Some(into), "the filter went into the spare cube");
+                state.stage = Stage::Fading;
+                write_blend(&mut order.0, &state, &filters, now);
+            } else if !state.told_filter_wait && frame - since > 600 {
+                state.told_filter_wait = true;
+                info!("scene cube: still on the synthetic cube: the filter of refresh {} has not run after 600 frames (pipelines or the blue-noise texture not ready)", state.refresh);
+            }
+        }
+        Stage::Fading => {
+            camera.is_active = false;
+            let blended = state.shared.blended.load(Ordering::Acquire);
+            if let Some(fade) = state.shown.finish(now, blended) {
+                state.stage = Stage::Idle;
+                state.has_result = true;
+                if let Some(reason) = state.reason {
+                    if let Some(i) = Reason::ALL.iter().position(|r| *r == reason) {
+                        state.refreshes[i] += 1;
+                    }
+                }
+                state.fades += u64::from(fade.secs > 0.0);
+                state.room_anchored += u64::from(matches!(state.anchor, Anchor::Room(_)));
+                debug!(
+                    "scene cube: refresh {} done ({}; {} frames from the first face to the filter, {}, drawn from {:.0?}, {})",
+                    state.refresh,
+                    state.reason.map_or("?", Reason::name),
+                    state.filtered_frame - state.started_frame,
+                    if fade.secs > 0.0 { format!("faded in over {:.2} s ({} frames)", now - fade.start, frame - state.filtered_frame) } else { "shown at once".to_string() },
+                    crate::world::bevy_to_game(state.point).to_array(),
+                    state.anchor
+                );
+                if attached || state.bound == Some(fly_entity) {
+                    bind(&mut commands, &mut state, fly_entity, cube);
+                }
+            } else {
+                write_blend(&mut order.0, &state, &filters, now);
+            }
+        }
+    }
+}
+
+/// The distance along the line of sight from `eye` to `point` (Bevy space) at which the physics
+/// world is hit, game units, with reflection_sky.rs `ray_box`'s filter (no actors, no dynamic
+/// bodies, nothing a character passes through).
+fn sight(phys: &mut nvf_play::phys::PhysState, eye: Vec3, point: Vec3) -> Option<f32> {
+    let (from, to) = (crate::world::bevy_to_game(eye), crate::world::bevy_to_game(point));
+    let length = from.distance(to);
+    if length < 1.0 {
+        return None;
+    }
+    let filter = fnv_phys::Filter { no_actors: true, no_dynamic: true, exclude_layers: fnv_phys::layers::object_ignores(), ..Default::default() };
+    phys.ray(from.to_array(), ((to - from) / length).to_array(), length, filter).map(|h| h.distance)
+}
+
+/// This frame's blend for the render world: the fade's two filtered cubes (the generated
+/// specular cubes of the two filter entities) into the shown cube at the fade's `t`.
+fn write_blend(order: &mut Order, state: &SceneCube, filters: &Query<Option<&EnvironmentMapLight>, (With<SceneCubeFilter>, Without<FlyCam>)>, now: f64) {
+    let (Some((from, to, t)), Some(entities), Some(fade)) = (state.shown.order(now), state.filters, state.shown.fade) else { return };
+    let cube = |i: usize| filters.get(entities[i]).ok().flatten().map(|l| l.specular_map.id());
+    if let (Some(from), Some(to)) = (cube(from), cube(to)) {
+        order.blend = Some(Blend { from, to, shown: state.shown_cube.id(), t, id: fade.id });
+    }
+}
+
+/// Put the shown cube on the world camera: the cube the fades write, the synthetic pair's
+/// black diffuse cube, the synthetic cube's intensity (module notes).
+fn bind(commands: &mut Commands, state: &mut SceneCube, fly: Entity, cube: &ReflectionCube) {
+    commands.entity(fly).insert(EnvironmentMapLight {
+        diffuse_map: cube.diffuse.clone(),
+        specular_map: state.shown_cube.clone(),
+        intensity: reflection_cube::light_unit(),
+        ..default()
+    });
+    if state.bound != Some(fly) {
+        info!("scene cube: bound on the world camera {fly} (refresh {}), in place of the synthetic cube", state.refresh);
+    }
+    state.bound = Some(fly);
+}
+
+/// After [`drive`]: the room marker of the capture bound on the world camera
+/// ([`Shown::room`]), none while the synthetic cube is bound, for the room probes
+/// (reflection_sky.rs `ShownCaptureRoom`, read by its `produce` in the next frame's Update).
+fn publish_room(state: Res<SceneCube>, room: Option<ResMut<crate::reflection_sky::ShownCaptureRoom>>) {
+    if let Some(mut room) = room {
+        room.set_if_neq(crate::reflection_sky::ShownCaptureRoom(state.bound.and(state.shown.room())));
+    }
+}
+
+/// The exit summary.
+fn report(mut exit: MessageReader<AppExit>, state: Res<SceneCube>) {
+    if exit.read().last().is_none() {
+        return;
+    }
+    info!("scene cube summary: {}", state.line());
+}
+
+/// The main world's order (render world copy: [`Order`]).
+#[derive(Resource, Default)]
+struct SceneCubeOrder(Order);
+
+#[derive(Resource)]
+struct RenderShared(Arc<Shared>);
+
+fn extract_order(source: Extract<Res<SceneCubeOrder>>, cameras: Extract<Query<RenderEntity, With<SceneCubeCamera>>>, mut order: ResMut<Order>) {
+    *order = source.0.clone();
+    order.camera = source.0.camera.and_then(|c| cameras.get(c).ok());
+}
+
+/// Copy this frame's face picture into its layer of the raw cube, after the camera driver
+/// recorded the capture camera's passes (the copy is recorded behind them and submitted in
+/// the same order), and record which faces of the refresh are in. Only when the camera was
+/// drawn this frame (its extracted camera and view target are there).
+fn copy_face(order: Res<Order>, shared: Res<RenderShared>, images: Res<RenderAssets<GpuImage>>, drawn: Query<(), (With<ExtractedCamera>, With<ViewTarget>)>, mut ctx: RenderContext) {
+    let (Some(face), Some(camera), Some(target), Some(raw)) = (order.face, order.camera, order.target, order.raw) else { return };
+    if drawn.get(camera).is_err() {
+        return;
+    }
+    let (Some(src), Some(dst)) = (images.get(target), images.get(raw)) else { return };
+    let size = Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 };
+    if src.texture_descriptor.size != size || dst.texture_descriptor.size.width != SIDE || src.texture_descriptor.format != dst.texture_descriptor.format {
+        return;
+    }
+    let mut to = dst.texture.as_image_copy();
+    to.origin.z = u32::from(face);
+    ctx.command_encoder().copy_texture_to_texture(src.texture.as_image_copy(), to, size);
+    let word = shared.0.copied.load(Ordering::Acquire);
+    let mask = copied_mask(word, order.refresh) | (1 << face);
+    shared.0.copied.store(order.refresh << 8 | mask, Ordering::Release);
+}
+
+/// Whether Bevy's filter ran this frame on the raw cube: its render-world component and
+/// bind groups are there and all five pipelines are compiled (generate.rs runs its passes
+/// only then, between the bind groups and the camera passes). Also reports whether the
+/// filter is there at all.
+fn observe_filter(order: Res<Order>, shared: Res<RenderShared>, images: Res<RenderAssets<GpuImage>>, maps: Query<(&RenderEnvironmentMap, Has<GeneratorBindGroups>)>, pipelines: Option<Res<GeneratorPipelines>>, cache: Res<PipelineCache>) {
+    let Some(pipelines) = pipelines else {
+        shared.0.filter.store(2, Ordering::Release);
+        return;
+    };
+    let ids = [pipelines.downsample_first, pipelines.downsample_second, pipelines.copy, pipelines.radiance, pipelines.irradiance];
+    // Not yet loaded shaders are a passing state (found in the first run), not a failure.
+    let failed = |id: &_| match cache.get_compute_pipeline_state(*id) {
+        CachedPipelineState::Err(bevy::shader::ShaderCacheError::ShaderNotLoaded(_) | bevy::shader::ShaderCacheError::ShaderImportNotYetAvailable) => false,
+        CachedPipelineState::Err(e) => {
+            error!("scene cube: a filter pipeline failed: {e}");
+            true
+        }
+        _ => false,
+    };
+    if ids.iter().any(failed) {
+        shared.0.filter.store(3, Ordering::Release);
+        return;
+    }
+    shared.0.filter.store(1, Ordering::Release);
+    let (Some(refresh), Some(raw)) = (order.filter_refresh, order.raw) else { return };
+    let Some(raw) = images.get(raw) else { return };
+    let ran = ids.iter().all(|id| cache.get_compute_pipeline(*id).is_some())
+        && maps.iter().any(|(map, bound)| bound && map.environment_map.texture.id() == raw.texture.id());
+    if ran {
+        shared.0.filtered.fetch_max(refresh, Ordering::AcqRel);
+    }
+}
+
+/// The blend pipeline, queued at the first fade.
+#[derive(Resource, Default)]
+struct BlendPipeline {
+    id: Option<CachedComputePipelineId>,
+    told: bool,
+}
+
+/// scene_cube_blend.wesl's group: the two filtered cubes' level as 2D arrays, the shown
+/// cube's level as a write-only storage array, and `t`.
+fn blend_layout() -> BindGroupLayoutDescriptor {
+    let level = TextureSampleType::Float { filterable: true };
+    BindGroupLayoutDescriptor::new(
+        "scene_cube_blend",
+        &BindGroupLayoutEntries::sequential(ShaderStages::COMPUTE, (texture_2d_array(level), texture_2d_array(level), texture_storage_2d_array(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly), uniform_buffer::<Vec4>(false))),
+    )
+}
+
+/// A view of one level of a cube texture as a 2D array of its six faces.
+fn level_view(texture: &bevy::render::render_resource::Texture, level: u32) -> bevy::render::render_resource::TextureView {
+    texture.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), base_mip_level: level, mip_level_count: Some(1), ..default() })
+}
+
+/// Write `mix(from, to, t)` into every level of the shown cube (module notes, "Fade"): one
+/// compute dispatch a level, 8 x 8 texels a group, the six faces as the third dimension,
+/// recorded before the cameras' passes (in `Render`, ahead of `RenderSystems::Render`, as
+/// Bevy's own filter is) so the world camera reads this frame's mix. The filter is linear, so
+/// mixing its results is the filter of the mixed captures and the filter itself runs once a
+/// capture. Reports the fade's id once it wrote `t` = 1.
+#[allow(clippy::too_many_arguments)]
+fn blend_cubes(order: Res<Order>, shared: Res<RenderShared>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, device: Res<RenderDevice>, queue: Res<RenderQueue>, mut pipeline: ResMut<BlendPipeline>, mut ctx: RenderContext) {
+    let Some(blend) = order.blend else { return };
+    let layout = blend_layout();
+    let id = *pipeline.id.get_or_insert_with(|| {
+        cache.queue_compute_pipeline(ComputePipelineDescriptor { label: Some("scene_cube_blend".into()), layout: vec![layout.clone()], shader: BLEND_SHADER, entry_point: Some("blend".into()), ..default() })
+    });
+    if let CachedPipelineState::Err(e) = cache.get_compute_pipeline_state(id) {
+        if !crate::pipeline_gate::retried(e) {
+            if !pipeline.told {
+                pipeline.told = true;
+                error!("scene cube: the blend pipeline failed: {e}");
+            }
+            shared.0.blend_failed.store(true, Ordering::Release);
+        }
+        return;
+    }
+    let Some(compute) = cache.get_compute_pipeline(id) else { return };
+    let (Some(from), Some(to), Some(shown)) = (images.get(blend.from), images.get(blend.to), images.get(blend.shown)) else { return };
+    let levels = shown.texture_descriptor.mip_level_count;
+    let same = |g: &GpuImage| g.texture_descriptor.size == shown.texture_descriptor.size && g.texture_descriptor.mip_level_count >= levels && g.texture_descriptor.format == shown.texture_descriptor.format;
+    if !same(from) || !same(to) || shown.texture_descriptor.size.width != SIDE {
+        return;
+    }
+    let mut t = UniformBuffer::from(Vec4::new(blend.t, 0.0, 0.0, 0.0));
+    t.write_buffer(&device, &queue);
+    let layout = cache.get_bind_group_layout(&layout);
+    let groups: Vec<_> = (0..levels)
+        .map(|level| {
+            let (a, b, out) = (level_view(&from.texture, level), level_view(&to.texture, level), level_view(&shown.texture, level));
+            device.create_bind_group("scene_cube_blend", &layout, &BindGroupEntries::sequential((&a, &b, &out, &t)))
+        })
+        .collect();
+    {
+        let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("scene_cube_blend"), timestamp_writes: None });
+        pass.set_pipeline(compute);
+        for (level, group) in groups.iter().enumerate() {
+            let side = (SIDE >> level).max(1);
+            pass.set_bind_group(0, group, &[]);
+            pass.dispatch_workgroups(side.div_ceil(8), side.div_ceil(8), 6);
+        }
+    }
+    if blend.t >= 1.0 {
+        shared.0.blended.fetch_max(blend.id, Ordering::AcqRel);
+    }
+}
+
+/// The captured scene (module notes); added only by [`install`].
+pub struct SceneCubePlugin {
+    pub mode: Mode,
+    /// What turned it on (the row, or the developer aid's value), for the start's line.
+    pub source: String,
+}
+
+impl Plugin for SceneCubePlugin {
+    fn build(&self, app: &mut App) {
+        let shared = Arc::new(Shared::default());
+        let (mode, source) = (self.mode, self.source.clone());
+        app.insert_resource(SceneCube::new(mode, shared))
+            .init_resource::<SceneCubeOrder>()
+            .add_systems(Startup, move || info!("scene cube: switched on by {source} (captures on {}); acts once the world camera's synthetic reflection cube is attached", mode.name()))
+            .add_systems(
+                PostUpdate,
+                drive
+                    .after(TransformSystems::Propagate)
+                    .before(VisibilitySystems::UpdateFrusta)
+                    .before(SimulationLightSystems::UpdateDirectionalLightCascades),
+            )
+            .add_systems(PostUpdate, publish_room.after(drive))
+            .add_systems(Last, report);
+    }
+
+    // In `finish`: main.rs adds this plugin before DefaultPlugins, so the render app does
+    // not exist yet in `build` (found in the first run: the render systems were never added).
+    fn finish(&self, app: &mut App) {
+        // Here, not in `build`: the shader assets exist once the render plugins are in.
+        load_internal_asset!(app, BLEND_SHADER, "scene_cube_blend.wesl", |s, _| Shader::from_wesl(s, "embedded://nvforever/scene_cube_blend.wesl"));
+        let shared = app.world().resource::<SceneCube>().shared.clone();
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render
+                .insert_resource(RenderShared(shared))
+                .init_resource::<Order>()
+                .add_systems(ExtractSchedule, extract_order)
+                .init_resource::<BlendPipeline>()
+                .add_systems(Render, (observe_filter, blend_cubes).after(RenderSystems::PrepareBindGroups).before(RenderSystems::Render))
+                .add_systems(RenderGraph, copy_face.in_set(RenderGraphSystems::Render).after(camera_driver));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nvf_assets::reflection_cube::world_direction;
+
+    #[test]
+    fn each_face_camera_looks_where_bevy_reads_its_texels() {
+        for face in 0..6 {
+            let r = face_rotation(face);
+            for (s, t) in [(0.0, 0.0), (0.5, -0.25), (-0.75, 0.6), (0.9, 0.9)] {
+                let seen = (r * Vec3::new(s, -t, -1.0)).normalize();
+                let read = world_direction(face, s, t);
+                assert!(seen.distance(read) < 1e-5, "face {face} at ({s}, {t}): camera {seen:?}, cube {read:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn face_rotations_are_proper() {
+        for face in 0..6 {
+            let m = Mat3::from_quat(face_rotation(face));
+            assert!((m.determinant() - 1.0).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn the_switch_reads_off_moved_and_always() {
+        assert_eq!(Mode::parse(None), None);
+        assert_eq!(Mode::parse(Some("")), None);
+        assert_eq!(Mode::parse(Some("0")), None);
+        assert_eq!(Mode::parse(Some("OFF")), None);
+        assert_eq!(Mode::parse(Some("1")), Some(Mode::Moved));
+        assert_eq!(Mode::parse(Some("always")), Some(Mode::Always));
+    }
+
+    /// Idle and long after the last capture, nothing else due.
+    fn idle() -> Due {
+        Due { loaded: true, since_last: 10.0, ..Due::default() }
+    }
+
+    #[test]
+    fn refreshes_wait_for_the_room_then_settle_move_or_always() {
+        let m = Mode::Moved;
+        assert_eq!(refresh_reason(m, Due { room_pending: true, loaded: false, first: true, ..idle() }), None, "the room's cells first");
+        assert_eq!(refresh_reason(m, Due { room_pending: true, first: true, ..idle() }), Some(Reason::First));
+        assert_eq!(refresh_reason(m, Due { room_pending: true, ..idle() }), Some(Reason::Room));
+        assert_eq!(refresh_reason(m, Due { settle_due: true, ..idle() }), Some(Reason::Settle));
+        assert_eq!(refresh_reason(m, Due { moved: MOVE_REFRESH, ..idle() }), None);
+        assert_eq!(refresh_reason(m, Due { moved: MOVE_REFRESH + 1.0, ..idle() }), Some(Reason::Moved));
+        assert_eq!(refresh_reason(m, idle()), None, "nothing due");
+        assert_eq!(refresh_reason(Mode::Always, idle()), Some(Reason::Always));
+    }
+
+    #[test]
+    fn a_change_of_light_captures_only_past_its_steps_and_its_interval() {
+        let m = Mode::Moved;
+        assert_eq!(refresh_reason(m, Due { light_moved: true, since_last: LIGHT_INTERVAL_SECS, ..idle() }), Some(Reason::Light));
+        assert_eq!(refresh_reason(m, Due { light_moved: true, since_last: LIGHT_INTERVAL_SECS - 0.1, ..idle() }), None, "no more than one a LIGHT_INTERVAL_SECS");
+        assert_eq!(refresh_reason(m, Due { light_moved: true, indoors: true, since_last: LIGHT_INTERVAL_SECS, ..idle() }), Some(Reason::Light), "indoors too");
+        assert_eq!(refresh_reason(m, Due { light_moved: true, room_pending: true, loaded: false, ..idle() }), None, "a room load waits for its cells");
+        const { assert!(LIGHT_INTERVAL_SECS >= 5.0, "several seconds") };
+        // The threshold, on the synthetic cube's light (refills come in steps of 1/128).
+        let noon = LightKey { colours: [Vec3::splat(0.5); 5], dir: Vec3::Y, lit: true };
+        let step = |dc: f32, turn: f32| LightKey { colours: [Vec3::splat(0.5 + dc); 5], dir: Vec3::new(turn.to_radians().sin(), turn.to_radians().cos(), 0.0), lit: true };
+        assert!(!light_moved(&step(3.0 / 128.0, 0.0), &noon), "a few refill steps are no capture");
+        assert!(light_moved(&step(LIGHT_STEP + 0.01, 0.0), &noon));
+        assert!(!light_moved(&step(0.0, LIGHT_DEGREES - 1.0), &noon), "the sun's few degrees are no capture");
+        assert!(light_moved(&step(0.0, LIGHT_DEGREES + 1.0), &noon));
+        let night = LightKey { lit: false, ..noon };
+        assert!(!light_moved(&LightKey { dir: Vec3::X, ..night }, &night), "the direction of no light does not count");
+    }
+
+    #[test]
+    fn indoors_there_are_no_move_captures_and_a_new_box_captures() {
+        let m = Mode::Moved;
+        assert_eq!(refresh_reason(m, Due { indoors: true, moved: 10.0 * MOVE_REFRESH, ..idle() }), None, "walking around a room captures nothing");
+        assert_eq!(refresh_reason(m, Due { indoors: true, box_moved: true, ..idle() }), Some(Reason::Box));
+        assert_eq!(refresh_reason(m, Due { indoors: true, box_moved: true, since_last: MIN_GAP_SECS - 0.01, ..idle() }), None, "the gap holds for it too");
+        assert_eq!(refresh_reason(m, Due { box_moved: true, ..idle() }), None, "outdoors there is no box");
+    }
+
+    #[test]
+    fn outdoors_the_rules_are_as_before() {
+        let m = Mode::Moved;
+        assert_eq!(refresh_reason(m, Due { moved: MOVE_REFRESH + 1.0, ..idle() }), Some(Reason::Moved));
+        assert_eq!(refresh_reason(m, Due { moved: MOVE_REFRESH + 1.0, light_moved: true, since_last: LIGHT_INTERVAL_SECS, ..idle() }), Some(Reason::Moved), "one capture for both, as a move");
+        assert_eq!(refresh_reason(m, Due { room_pending: true, first: true, ..idle() }), Some(Reason::First));
+    }
+
+    fn room(source: BoxSource, centre: Vec3, half: Vec3) -> (BoxSource, RoomBox) {
+        (source, RoomBox { centre, axes: Mat3::IDENTITY, half })
+    }
+
+    #[test]
+    fn a_box_counts_as_another_only_materially() {
+        let saloon = room(BoxSource::Rays, Vec3::ZERO, Vec3::new(500.0, 600.0, 128.0));
+        let wobble = room(BoxSource::Rays, Vec3::new(120.0, 0.0, 0.0), Vec3::new(520.0, 560.0, 128.0));
+        assert!(!room_moved(Some(&wobble), Some(&saloon)), "the rays hitting a table: the same room");
+        let next = room(BoxSource::Rays, Vec3::new(700.0, 0.0, 0.0), Vec3::new(300.0, 300.0, 128.0));
+        assert!(room_moved(Some(&next), Some(&saloon)), "the next room of the cell");
+        let resized = room(BoxSource::Rays, Vec3::ZERO, Vec3::new(500.0, 200.0, 128.0));
+        assert!(room_moved(Some(&resized), Some(&saloon)), "a size changed by more than ROOM_SIZE_SHARE");
+        let marker = room(BoxSource::Marker(7), Vec3::ZERO, Vec3::new(500.0, 600.0, 128.0));
+        assert!(room_moved(Some(&marker), Some(&saloon)), "another source");
+        assert!(room_moved(Some(&room(BoxSource::Marker(8), Vec3::ZERO, Vec3::new(500.0, 600.0, 128.0))), Some(&marker)), "another marker");
+        assert!(room_moved(Some(&saloon), None) && room_moved(None, Some(&saloon)) && !room_moved(None, None));
+        let small = room(BoxSource::Rays, Vec3::ZERO, Vec3::new(100.0, 100.0, 128.0));
+        assert!(!room_moved(Some(&room(BoxSource::Rays, Vec3::new(ROOM_MOVE_MIN - 1.0, 0.0, 0.0), Vec3::new(100.0, 100.0, 128.0))), Some(&small)), "at least ROOM_MOVE_MIN even in a small room");
+        assert_eq!(anchor_room(Some(room(BoxSource::Default, Vec3::ZERO, Vec3::ONE))), None, "the default box follows the eye and anchors nothing");
+        // Inside the anchored box the room is the same, whatever is measured now.
+        assert!(!room_left(Vec3::new(400.0, -500.0, 0.0), Some(&next), Some(&saloon)), "another box measured, the eye still in the anchored one");
+        assert!(!room_left(Vec3::new(500.0 + ROOM_STAY_MARGIN - 1.0, 0.0, 0.0), Some(&next), Some(&saloon)), "within the margin");
+        assert!(room_left(Vec3::new(700.0, 0.0, 0.0), Some(&next), Some(&saloon)), "outside it, in another room");
+        assert!(!room_left(Vec3::new(700.0, 0.0, 0.0), Some(&wobble), Some(&saloon)), "outside it, but the room measured is the same");
+        assert!(room_left(Vec3::ZERO, Some(&saloon), None), "no anchor yet");
+        assert!(anchor_room(Some(saloon)).is_some());
+    }
+
+    #[test]
+    fn the_capture_point_sits_at_eye_height_inside_the_room() {
+        let eye_height = crate::reflection_sky::EYE_HEIGHT;
+        // The saloon of the logs: 995 x 1208 x 257 game units, here in Bevy axes (height on Y).
+        let r = crate::reflection_sky::box_from_game(Vec3::new(100.0, 200.0, 128.5), Mat3::IDENTITY, Vec3::new(497.5, 604.0, 128.5));
+        let p = room_point(&r);
+        let floor = r.centre - r.axes.col(2) * r.half.z;
+        assert!(((p - floor).dot(r.axes.col(2)) - eye_height).abs() < 1e-3, "a standing eye's height over the floor");
+        assert!(((p - r.centre) - r.axes.col(2) * (p - r.centre).dot(r.axes.col(2))).length() < 1e-3, "the centre across");
+        assert!(r.contains(p, 0.0));
+        // A low box: no higher than its middle, inside floor and ceiling.
+        let low = crate::reflection_sky::box_from_game(Vec3::ZERO, Mat3::IDENTITY, Vec3::new(200.0, 200.0, 40.0));
+        assert!((room_point(&low) - low.centre).length() < 1e-3, "a box lower than two eye heights: its middle");
+        let flat = crate::reflection_sky::box_from_game(Vec3::ZERO, Mat3::IDENTITY, Vec3::new(200.0, 200.0, 4.0));
+        assert!(flat.contains(room_point(&flat), 0.0));
+    }
+
+    #[test]
+    fn the_capture_point_stays_where_the_eye_can_see() {
+        let (eye, point) = (Vec3::ZERO, Vec3::new(300.0, 0.0, 0.0));
+        assert_eq!(pull_in(eye, point, None), point, "nothing in the way");
+        assert_eq!(pull_in(eye, point, Some(400.0)), point, "a hit beyond the point");
+        assert!((pull_in(eye, point, Some(100.0)) - Vec3::new(100.0 - POINT_MARGIN, 0.0, 0.0)).length() < 1e-3, "short of a pillar");
+        assert_eq!(pull_in(eye, point, Some(4.0)), eye, "never behind the eye");
+    }
+
+    #[test]
+    fn scene_is_not_chosen_by_default_and_needs_the_reflections_row() {
+        use crate::graphics::{Graphics, Preset, Reflections};
+        assert_eq!(Graphics::preset(Preset::Vanilla).reflections(), Reflections::SkyAndRoom);
+        assert_eq!(Graphics::preset(Preset::Enhanced).reflections(), Reflections::SkyAndRoom);
+        assert_eq!(run_mode(false, true, true, false, None), None, "off by default");
+        assert_eq!(run_mode(true, true, true, false, None), Some(Mode::Moved));
+        assert_eq!(run_mode(true, false, true, false, None), None, "needs Reflections on authored materials");
+        assert_eq!(run_mode(true, true, false, false, None), None, "and Authored materials");
+        // The developer aid overrides the row both ways.
+        assert_eq!(run_mode(false, true, true, false, Some("always")), Some(Mode::Always));
+        assert_eq!(run_mode(false, false, false, false, Some("1")), Some(Mode::Moved));
+        assert_eq!(run_mode(true, true, true, false, Some("off")), None);
+    }
+
+    /// Under Physical lighting nothing of the capture is added, not even by the developer aid
+    /// (the sky's light and the synthetic cube share the world camera's environment map
+    /// there); the materials still reflect the synthetic cube (main.rs, reflection_sky.rs).
+    #[test]
+    fn physical_lighting_adds_no_capture() {
+        assert_eq!(run_mode(true, true, true, true, None), None, "the row's Scene");
+        assert_eq!(run_mode(false, true, true, true, Some("always")), None, "the developer aid");
+        assert_eq!(run_mode(false, true, true, true, Some("1")), None);
+    }
+
+    /// One start line says why a run that asked for the capture has none, and only then.
+    #[test]
+    fn a_start_that_asked_for_the_capture_says_why_it_has_none() {
+        // Captures, or did not ask: no line.
+        assert_eq!(off_reason(true, true, true, false, None), None, "Scene captures");
+        assert_eq!(off_reason(false, true, true, true, None), None, "Sky and room under Physical lighting did not ask");
+        assert_eq!(off_reason(false, false, false, true, None), None, "Off did not ask");
+        assert_eq!(off_reason(true, true, true, true, Some("off")), None, "the aid turned it off");
+        assert_eq!(off_reason(false, true, true, false, Some("1")), None, "the aid captures");
+        // Asked and not captured.
+        assert_eq!(off_reason(true, true, true, true, None), Some(OFF_PHYSICAL));
+        assert_eq!(off_reason(true, true, false, false, None), Some(OFF_NEEDS_AUTHORED));
+        assert_eq!(off_reason(true, true, false, true, None), Some(OFF_NEEDS_AUTHORED), "Authored materials first: without it nothing reflects");
+        assert_eq!(off_reason(false, true, true, true, Some("always")), Some(OFF_PHYSICAL), "the aid under Physical lighting");
+        assert!(OFF_PHYSICAL.starts_with("Physical lighting "), "the line reads scene cube: off (Physical lighting ...)");
+    }
+
+    #[test]
+    fn off_nothing_is_registered() {
+        let mut app = App::new();
+        install(&mut app, None, "the row");
+        assert!(!app.world().contains_resource::<SceneCube>());
+        assert!(!app.world().contains_resource::<SceneCubeOrder>());
+        assert!(!app.is_plugin_added::<SceneCubePlugin>());
+        let mut on = App::new();
+        install(&mut on, Some(Mode::Moved), "the row");
+        assert!(on.is_plugin_added::<SceneCubePlugin>() && on.world().contains_resource::<SceneCube>());
+    }
+
+    /// The shown capture's room is left without a room probe (reflection_sky.rs `wanted_probes`)
+    /// only when the capture is installed, as main.rs sets the reflection sky's plugin from
+    /// `run_mode`: not under Physical lighting, without Authored materials or with Sky and room,
+    /// where the synthetic cube and every near room's probe stay as they were.
+    #[test]
+    fn the_shown_captures_room_is_left_to_it_only_when_it_is_installed() {
+        use crate::reflection_sky::{ReflectionSky, ReflectionSkyPlugin};
+        for (row, authored, physical, aid, installed, what) in [
+            (true, true, false, None, true, "Scene"),
+            (true, true, true, None, false, "Scene under Physical lighting"),
+            (true, false, false, None, false, "Scene without Authored materials"),
+            (false, true, false, None, false, "Sky and room"),
+            (true, true, false, Some("off"), false, "the aid turned it off"),
+            (false, true, false, Some("1"), true, "the aid over Sky and room"),
+        ] {
+            let mut app = App::new();
+            app.add_plugins(ReflectionSkyPlugin { row: true, authored, scene: run_mode(row, true, authored, physical, aid).is_some() });
+            assert_eq!(app.world().resource::<ReflectionSky>().scene, installed, "{what}");
+        }
+    }
+
+    /// A room's first capture, shown: the shown cube holds filtered cube 0.
+    fn shown_once() -> Shown {
+        let mut s = Shown::default();
+        assert_eq!(s.start(0.0, 1, false, Anchor::Eye), Some(0));
+        assert!(s.finish(0.0, 1).is_some());
+        s
+    }
+
+    /// The room a capture leaves without a probe (reflection_sky.rs `wanted_probes`): the shown
+    /// capture's room marker, the old one's through a fade, the new one's once it completes;
+    /// none for a capture anchored by the rays, the eye or outdoors.
+    #[test]
+    fn the_shown_captures_room_is_the_old_one_until_the_fade_completes() {
+        let (a, b) = (Anchor::Room(BoxSource::Marker(0x000E_3498)), Anchor::Room(BoxSource::Marker(0x000E_3499)));
+        let mut s = Shown::default();
+        assert_eq!(s.room(), None, "nothing shown yet");
+        s.start(0.0, 1, false, a);
+        assert_eq!(s.room(), None, "the first capture is shown only once the render world wrote it");
+        s.finish(0.0, 1).expect("shown at once");
+        assert_eq!(s.room(), Some(0x000E_3498));
+        s.start(10.0, 2, false, b);
+        assert_eq!(s.room(), Some(0x000E_3498), "through the fade the old capture's room");
+        assert_eq!(s.finish(10.0 + FADE_SECS / 2.0, 2), None);
+        assert_eq!(s.room(), Some(0x000E_3498), "half way still");
+        s.finish(10.0 + FADE_SECS, 2).expect("done");
+        assert_eq!(s.room(), Some(0x000E_3499), "the new capture's room once it completes");
+        s.start(20.0, 3, false, Anchor::Room(BoxSource::Rays));
+        s.finish(20.0 + FADE_SECS, 3).expect("done");
+        assert_eq!(s.room(), None, "a capture anchored by the rays: no room left out");
+        for anchor in [Anchor::RoomEye, Anchor::Eye] {
+            s.start(30.0, 4, true, anchor);
+            s.finish(30.0, 4).expect("done");
+            assert_eq!(s.room(), None, "{anchor}");
+        }
+        s.room_changed();
+        assert_eq!(s.room(), None, "a change of room keeps nothing");
+    }
+
+    /// What is published for the room probes: the shown capture's room only while it is bound.
+    #[test]
+    fn only_a_bound_capture_leaves_its_room_without_a_probe() {
+        use crate::reflection_sky::ShownCaptureRoom;
+        let mut app = App::new();
+        let mut state = SceneCube::new(Mode::Moved, Arc::new(Shared::default()));
+        state.shown.start(0.0, 1, false, Anchor::Room(BoxSource::Marker(7)));
+        state.shown.finish(0.0, 1).expect("shown");
+        app.insert_resource(state).init_resource::<ShownCaptureRoom>().add_systems(Update, publish_room);
+        app.update();
+        assert_eq!(*app.world().resource::<ShownCaptureRoom>(), ShownCaptureRoom(None), "not bound: the synthetic cube, nobody left out");
+        app.world_mut().resource_mut::<SceneCube>().bound = Some(Entity::PLACEHOLDER);
+        app.update();
+        assert_eq!(*app.world().resource::<ShownCaptureRoom>(), ShownCaptureRoom(Some(7)));
+        app.world_mut().resource_mut::<SceneCube>().bound = None;
+        app.update();
+        assert_eq!(*app.world().resource::<ShownCaptureRoom>(), ShownCaptureRoom(None), "a fall-back to the synthetic cube");
+    }
+
+    #[test]
+    fn a_rooms_first_capture_switches_at_once() {
+        let mut s = Shown::default();
+        assert_eq!(s.spare(), 0);
+        assert_eq!(s.start(10.0, 1, false, Anchor::Eye), Some(0));
+        assert_eq!(s.order(10.0), Some((0, 0, 1.0)), "nothing to fade from: the new capture whole");
+        assert_eq!(s.finish(10.0, 0), None, "not before the render world wrote it");
+        assert_eq!(s.finish(10.0, 1).map(|f| f.secs), Some(0.0));
+        assert_eq!((s.cur, s.fade), (Some(0), None));
+        assert_eq!(s.spare(), 1, "the next capture goes into the other cube");
+    }
+
+    #[test]
+    fn a_fade_starts_progresses_and_completes() {
+        let mut s = shown_once();
+        assert_eq!(s.start(100.0, 2, false, Anchor::Eye), Some(1));
+        assert_eq!(s.order(100.0), Some((0, 1, 0.0)), "starts on the shown capture");
+        let (_, _, half) = s.order(100.0 + FADE_SECS / 2.0).unwrap();
+        assert!((half - 0.5).abs() < 1e-6);
+        assert_eq!(s.finish(100.0 + FADE_SECS / 2.0, 2), None, "half way");
+        assert_eq!(s.order(100.0 + 2.0 * FADE_SECS), Some((0, 1, 1.0)), "held at 1 past its end");
+        assert_eq!(s.finish(100.0 + FADE_SECS, 1), None, "the render world has not written t = 1 for this fade yet");
+        let done = s.finish(100.0 + FADE_SECS, 2).expect("done");
+        assert_eq!((done.from, done.to, done.secs), (Some(0), 1, FADE_SECS));
+        assert_eq!((s.cur, s.fade, s.spare()), (Some(1), None, 0));
+    }
+
+    #[test]
+    fn no_capture_starts_or_lands_while_a_fade_runs() {
+        let mut s = shown_once();
+        s.start(5.0, 2, false, Anchor::Eye);
+        assert!(!s.can_capture(), "the next capture waits for the fade's end");
+        assert_eq!(s.start(5.1, 3, false, Anchor::Eye), None, "and a finished one could not start a second fade");
+        assert_eq!(s.order(5.1).map(|(a, b, _)| (a, b)), Some((0, 1)), "the running fade is untouched");
+        s.finish(5.0 + FADE_SECS, 2).expect("done");
+        assert!(s.can_capture());
+        assert_eq!(s.start(6.0, 3, false, Anchor::Eye), Some(0), "then from the new capture to the next");
+        assert_eq!(s.order(6.0), Some((1, 0, 0.0)));
+    }
+
+    #[test]
+    fn a_room_change_during_a_fade_drops_it() {
+        let mut s = shown_once();
+        s.start(5.0, 2, false, Anchor::Eye);
+        s.room_changed();
+        assert_eq!(s, Shown::default(), "nothing of the place left is kept");
+        assert!(s.can_capture());
+        assert_eq!(s.start(9.0, 3, false, Anchor::Eye).and(s.fade).map(|f| f.secs), Some(0.0), "the new room's first capture switches at once");
+    }
+
+    #[test]
+    fn the_cost_mode_switches_at_once() {
+        let mut s = shown_once();
+        s.start(5.0, 2, true, Anchor::Eye);
+        assert_eq!(s.order(5.0), Some((0, 1, 1.0)));
+        assert!(s.finish(5.0, 2).is_some());
+    }
+
+    #[test]
+    fn the_fade_is_as_long_as_the_gap_and_the_cube_has_its_levels() {
+        assert!((FADE_SECS - MIN_GAP_SECS).abs() < 1e-9, "while moving the reflection keeps gliding, never rests then steps");
+        assert_eq!(LEVELS, 8, "128 down to 1, as Bevy's filter makes them");
+    }
+
+    #[test]
+    fn copied_faces_belong_to_their_refresh() {
+        assert_eq!(copied_mask(3 << 8 | 0b101, 3), 0b101);
+        assert_eq!(copied_mask(3 << 8 | 0b101, 4), 0);
+    }
+}

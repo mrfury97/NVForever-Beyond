@@ -1,0 +1,11 @@
+[[scenario]]
+name = "light-flicker"
+source = "docs/spec-notes/effects-animation-audit.md §3-§4: Vault 19 (Vault19a, 21 placed lights flagged Flicker, Flicker Slow, Pulse or Pulse Slow in FalloutNV.esm) flickers and pulses them; frames 0.15 s apart in target/smoke (light_flicker_N.png)"
+areas = ["effects", "lights"]
+paths = ["engine/nvforever/src/lights.rs", "crates/fnv-world/src/lighting.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "10:light_flicker_0.png,10.15:light_flicker_1.png,10.3:light_flicker_2.png,10.45:light_flicker_3.png" }
+args = ["--cell", "Vault19a", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { re = 'lights: (?P<n>\d+) flickering or pulsing', range = [5, 400], label = "the vault's flickering and pulsing lights are animated" },
+]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-data-world-pointer-off"
+source = "[design] pipboy.md section 5.3.1: tiles-data-world-pointer's steps without the switch: the hand-built World Map's picking, its box's click and Tab with a box up, as before"
+note = "the same steps and times as tiles-data-world-pointer."
+areas = ["ui", "menus", "pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/view.rs", "engine/nvf-play/src/pipboy.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=1,14:point=477:350,16.5:key=down,17:key=use,18:placemarker,19:click=477:400,21:placemarker,23.5:open,24.5:point=off,26:tab=2,28:close", NVF_PLAY_TEST_KEYS = "15:mouse-left:0.15,18.5:mouse-left:1.0,22:tab", NVF_PLAY_TEST_SHOTS = "18.7:tiles_data_world_pointer_box_off.png,24:tiles_data_world_pointer_reopened_off.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 31
+expect = [
+  { re = 'tiles: MapMenu|MapMenu drawn by hand|question box over the tiles', count = 0, label = "switch off: nothing of the tile page runs" },
+  { re = 'fast travel: (asks ".+" \(0x[0-9A-F]{8}\)|to .+ refused)', count = 1, label = "switch off: the press and release asks to travel, as before" },
+  { text = 'pipboy map: answered "No"', count = 1, label = "switch off: the click answers No, as before" },
+  { text = "pipboy: down", min = 2, label = "switch off: Tab closes the Pip-Boy with the box up, as before" },
+]
+order = [[{ re = 'fast travel: (asks|to .+ refused)' }, 'pipboy map: answered "No"', "pipboy: down"]]

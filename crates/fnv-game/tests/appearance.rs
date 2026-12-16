@@ -293,6 +293,44 @@ fn a_child_in_a_fight_only_flees() {
     assert!(!g.never_fights(P), "the player is never held to the rule");
 }
 
+/// A cornered child (#7053, #2438): with its foe in sight near it and no way out, it is
+/// sent to flee on once, not on every update (each new flight made `fnv_ai` search for a
+/// way out again and log Cornered); it stays at its spot until the flee wait has passed,
+/// then flees on again, and it never turns to fight.
+#[test]
+fn a_cornered_child_flees_on_once_per_wait_not_every_update() {
+    let f = fixture();
+    let mut g = game(&f);
+    let joe = FormId(JOE_REF);
+    call(&mut g, Some(joe), AGE_RACE, &[num(-1.0)]);
+    assert!(g.never_fights(joe));
+    g.start_flight(joe, P, [0.0; 3]);
+    let mut fled_on = 0;
+    for _ in 0..8 {
+        g.time += 0.5;
+        // A new flight (not arrived) runs `flee_from`: no way, it stands there, cornered.
+        let now = g.time;
+        if let Some(fl) = g.awareness.tactics.flights.get_mut(&joe).filter(|fl| fl.arrived.is_none()) {
+            fl.arrived = Some(now);
+        }
+        // The engine's combat AI at its spot, its foe seen within the boost radius.
+        if g.cornered_anew(joe, true, true, false) {
+            g.boost_confidence(joe);
+            assert!(g.flee_check(joe, 0.0).flees, "a child never fights");
+            g.start_flight(joe, P, [0.0; 3]);
+            fled_on += 1;
+        }
+    }
+    assert_eq!(fled_on, 1, "sent on once, not every update");
+    assert!(g.awareness.tactics.flights[&joe].arrived.is_some(), "it waits at its spot: no new search for a way out");
+    // After the flee wait it tries again (a way may have opened), and still only flees.
+    let wait = g.group_settings().flee_wait;
+    g.time += wait;
+    assert!(g.cornered_anew(joe, true, true, false));
+    g.boost_confidence(joe);
+    assert!(g.flee_check(joe, 0.0).flees);
+}
+
 /// A child fights the target a script's StartCombat gave it (#6084, Fallout 3's
 /// birthday party: Butch and the young player): no flee, its weapon (fists) out, until
 /// StopCombat. Hostile without such an order it only flees (#2438).

@@ -228,15 +228,36 @@ pub fn with_latency_swapchain<R>(call: impl FnOnce(vk::SwapchainKHR) -> R) -> Op
 /// word, which only names the tool that wrote it [documented: SPIR-V specification 2.3,
 /// "Physical Layout"], so the module means the same, but a driver's own shader cache sees
 /// new code and compiles every pipeline afresh: a first launch after a driver update, on
-/// demand. A new number each run gives a cold driver cache each run.
+/// demand. A new number each run gives a cold driver cache each run; NVForever (2026-12-11,
+/// LootJunkieAzza/NVForever#7331): `run` picks that number itself, from the clock, so a smoke
+/// scenario (whose environment is fixed text) starts cold every time.
 pub(crate) fn spirv_salt() -> Option<u32> {
     static SALT: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    *SALT.get_or_init(|| {
-        std::env::var("NVF_PLAY_TEST_SPIRV_SALT")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .filter(|&n| n != 0)
-    })
+    *SALT.get_or_init(|| std::env::var("NVF_PLAY_TEST_SPIRV_SALT").ok().and_then(|v| parse_spirv_salt(&v)))
+}
+
+/// NVForever (2026-12-11): the salt `NVF_PLAY_TEST_SPIRV_SALT` names: a number (not 0), or
+/// `run` for one taken from the clock's nanoseconds (never 0).
+fn parse_spirv_salt(v: &str) -> Option<u32> {
+    let v = v.trim();
+    if v == "run" {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos());
+        return Some((nanos as u32 ^ (nanos >> 32) as u32) | 1);
+    }
+    v.parse::<u32>().ok().filter(|&n| n != 0)
+}
+
+#[cfg(test)]
+mod nvf_salt_tests {
+    #[test]
+    fn a_salt_is_a_number_or_one_per_run() {
+        assert_eq!(super::parse_spirv_salt("12345"), Some(12345));
+        assert_eq!(super::parse_spirv_salt(" 7 "), Some(7));
+        assert_eq!(super::parse_spirv_salt("0"), None, "0 changes nothing, so it is no salt");
+        assert_eq!(super::parse_spirv_salt("cold"), None);
+        let run = super::parse_spirv_salt("run").expect("a salt from the clock");
+        assert_ne!(run, 0);
+    }
 }
 
 /// NVForever (2026-11-16): how many swapchains have been created so far in the process (any

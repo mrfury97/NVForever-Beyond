@@ -8,12 +8,14 @@
 //! - [`decode`]: schema-driven decoding and coverage accounting
 //! - [`survey`]: observational statistics used to write and check schemas
 //! - [`inventory`]: per-plugin record inventory (the Layer 1 parity scenario)
+//! - [`nvsd`]: NVSD string files (translations) applied to the opened plugins
 
 pub mod decode;
 pub mod edit;
 pub mod encode;
 pub mod inventory;
 pub mod loadorder;
+pub mod nvsd;
 pub mod plugin;
 pub mod raw;
 pub mod schema;

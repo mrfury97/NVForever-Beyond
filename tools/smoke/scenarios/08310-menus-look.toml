@@ -1,0 +1,26 @@
+[[scenario]]
+name = "menus-look"
+source = "owner todo 5 items 8, 19, 51: the pause menu in the original's look (column, highlight box, settings categories, quit question, load page), the game's pointer, the wait menu in the HUD's colour and fonts; frames pause_main/quit/settings/load.png and wait_menu.png in the working folder"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/start_menu.rs", "engine/nvf-play/src/cursor.rs", "engine/nvf-play/src/wait.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVFOREVER_HOME = "menus-look-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_PAUSE_MENU = "10.5:shot,11:down,12:quit,12.5:shot,13:back,14.5:shot,16.5:back,17:load,17.5:shot,18:back", NVF_PLAY_TEST_SETTINGS = "14:page,15:god-mode,16:god-mode", NVF_PLAY_TEST_WAIT = "23:open,24:hours=5", NVF_PLAY_TEST_SHOTS = "25:wait_menu.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 28
+expect = [
+  { re = 'pointer: the game.s arrow \S*[\\]cursor\.dds \(\d+x\d+, tip at', label = "the game's arrow (cursor.dds) is the mouse pointer" },
+  "pause menu: open",
+  { text = "pause menu: the original's look (band true, pause screen true)", label = "the pause screen's and the band's textures are read" },
+  "pause menu: screenshot pause_main.png",
+  { text = "ui sounds: pause selection moved: UIMenuFocus", label = "moving the choice plays the focus sound" },
+  "pause menu: quit?",
+  "pause menu: screenshot pause_quit.png",
+  "pause menu: quit cancelled",
+  "pause menu: screenshot pause_settings.png",
+  "settings: god-mode on",
+  "settings: god-mode off",
+  "pause menu: load page",
+  "pause menu: screenshot pause_load.png",
+  "pause menu: resume",
+  "wait menu: open",
+]
+order = [["pause menu: open", "pause menu: quit?", "pause menu: quit cancelled", "settings: god-mode on", "pause menu: load page", "pause menu: resume", "wait menu: open"]]

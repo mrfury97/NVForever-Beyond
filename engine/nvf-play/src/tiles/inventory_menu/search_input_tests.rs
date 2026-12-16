@@ -650,6 +650,8 @@ fn other_keyboard_owners_keep_their_keys() {
                     cmd: Command::Drop,
                     side: Side::Player,
                     row: 1,
+                    item: None,
+                    units: None,
                     max: 3,
                     amount: 1,
                     label: None,
@@ -672,4 +674,32 @@ fn other_keyboard_owners_keep_their_keys() {
             Some("untouched")
         );
     }
+}
+
+/// #7555 (BUG-0296): search is switched on and off only by the game's tweak, which the
+/// running game copies from `TweakSettings` every frame (`crate::tweaks::sync`, before the
+/// menus) and which nothing writes after startup (the modular INIs, `PostStartup`); no
+/// settings row, console command or script changes it. With the real `sync` in the frame, the
+/// typed query and the same `IM_SearchBar` tile go through every `finish` with search on: the
+/// disabled arm of `finish` is never taken while the inventory is open.
+#[test]
+fn the_search_switch_holds_from_startup_through_every_finish() {
+    let mut app = fixture(true, Frame::Screen);
+    let mut tweaks = app.world().resource::<crate::tweaks::TweakSettings>().clone();
+    tweaks.game.menu_search = true;
+    app.insert_resource(tweaks)
+        .add_systems(Update, crate::tweaks::sync.before(pipboy::apply_input));
+    let bar = ui(&app).find_tile(BAR).unwrap();
+    focus(&mut app, KeyCode::ControlLeft);
+    stim(&mut app);
+    assert_query(&app, true, true, "Stim");
+    for _ in 0..5 {
+        app.update();
+        let game = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+        assert!(game.tweaks.menu_search);
+        assert_eq!(game.tweaks, app.world().resource::<crate::tweaks::TweakSettings>().game);
+        assert_eq!(ui(&app).find_tile(BAR), Some(bar), "the same bar tile");
+        assert_query(&app, true, true, "Stim");
+    }
+    assert_eq!(rows(&app), ["Back", "Stimpak"]);
 }

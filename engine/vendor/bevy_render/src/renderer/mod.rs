@@ -162,6 +162,25 @@ const GPU_NOT_FOUND_ERROR_MESSAGE: &str = if cfg!(target_os = "linux") {
     "Unable to find a GPU! Make sure you have installed required drivers!"
 };
 
+/// NVForever (#6636): the adapter [`WgpuSettings::adapter_choice`] picks among those that can
+/// draw to the window (all of them without a window), in wgpu's order.
+#[cfg(not(target_family = "wasm"))]
+async fn find_adapter_by_choice(
+    instance: &Instance,
+    options: &WgpuSettings,
+    compatible_surface: Option<&wgpu::Surface<'_>>,
+    choose: &crate::settings::AdapterChoice,
+) -> Option<Adapter> {
+    let Some(backends) = options.backends else {
+        return None;
+    };
+    let mut adapters: Vec<Adapter> = instance.enumerate_adapters(backends).await;
+    adapters.retain(|adapter| compatible_surface.is_none_or(|s| adapter.is_surface_supported(s)));
+    let infos: Vec<AdapterInfo> = adapters.iter().map(Adapter::get_info).collect();
+    let index = choose(&infos)?;
+    (index < adapters.len()).then(|| adapters.swap_remove(index))
+}
+
 #[cfg(not(target_family = "wasm"))]
 async fn find_adapter_by_name(
     instance: &Instance,
@@ -288,6 +307,15 @@ pub async fn initialize_renderer(
             options,
             request_adapter_options.compatible_surface,
             &adapter_name,
+        )
+        .await
+    } else if let Some(choose) = &options.adapter_choice {
+        // NVForever (#6636): the game's GPU choice.
+        find_adapter_by_choice(
+            &instance,
+            options,
+            request_adapter_options.compatible_surface,
+            choose,
         )
         .await
     } else {

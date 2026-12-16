@@ -1,0 +1,12 @@
+[[scenario]]
+name = "console-compiled-source"
+source = "extender task A6 (docs/spec-notes/script-compiler.md §7, docs/design/console.md): a console line with an expression goes through the script compiler and runs as a one-line result script"
+areas = ["console", "scripts"]
+paths = ["crates/fnv-script/src/compile/", "engine/nvf-play/src/console.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "10:set TimeScale to 10 + 2 * 10;11:GetGlobalValue TimeScale" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 14
+expect = [
+  { re = 'console: set TimeScale to 10 \+ 2 \* 10 >> 30', label = "the expression line is compiled and run" },
+  { re = 'console: GetGlobalValue >> 30\.00', label = "the global holds the expression's value" },
+]

@@ -1,0 +1,23 @@
+[[scenario]]
+name = "vanity-camera-key"
+source = "owner 2026-12-07, #6536 (engine/nvf-play/src/vanity.rs key; bindings.rs KeyTaps; control.rs place_camera; Gameplay › Camera): with Vanity camera on a key on, in third person a double tap of the Vanity Camera key (Z, shared with Grab) starts the vanity camera, the circling camera held, no farther from the player than Vanity camera distance (300 by default) however far the wheel zoomed; a second double tap ends it, the camera behind the player again at the wheel's zoom; a single tap does nothing, and Z held past the double tap's window (0.3 s) grabs"
+note = "In a home of its own (the start's switch is kept in the INI). Vanity camera on a key on from the start; third person at 3 s, the wheel's zoom at its farthest (450) at 4 s; a single tap of Z at 4.5 s (nothing), a double tap at 6 s (the vanity camera on), the orbit aid swings it round to 160 degrees, 10 down, at 9 s, a double tap at 14 s (off), Z held 0.6 s at 16 s (Grab). The mouse's swing (the turn and tilt speed rows) is not driven: the look aid turns the view, not the orbit. Shots: vanity_camera_key_orbit.png at 11 s (the player seen from nearly in front, 300 units off), vanity_camera_key_after.png at 15.5 s (behind the player again, 450 units off)"
+areas = ["controls"]
+paths = ["engine/nvf-play/src/vanity.rs", "engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/control.rs", "engine/nvf-play/src/grab.rs"]
+env = { NVFOREVER_HOME = "vanity-camera-key-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_START_SETTINGS = "vanity-camera-key", NVF_PLAY_TEST_CONTROL = "3:view,4:zoom=450,9:orbit=160:-10", NVF_PLAY_TEST_KEYS = "4.5:z:0.05,6:z:0.05,6.15:z:0.05,14:z:0.05,14.15:z:0.05,16:z:0.6", NVF_PLAY_TEST_SHOTS = "11:vanity_camera_key_orbit.png,15.5:vanity_camera_key_after.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 19
+order = [[
+  { text = "vanity: on (key): no farther than 300 units (the zoom at 450)", label = "a double tap of Z starts the vanity camera, no farther than 300 units with the wheel's zoom at 450" },
+  { text = "vanity: off (key)", label = "a second double tap ends it" },
+  { re = 'grab: (nothing under the crosshair to pick up|picked up |.* is too heavy to pick up)', label = "Z held past the double tap's window grabs" },
+]]
+expect = [
+  { text = "vanity: on (key)", count = 1, label = "the single tap starts nothing" },
+  { re = 'vanity: (off|not on) ', count = 1, label = "the vanity camera ends once, by its key" },
+  { re = 'grab: (nothing under the crosshair to pick up|picked up |.* is too heavy to pick up)', count = 1, label = "only the hold grabs: neither the single tap nor the double taps" },
+]
+forbid = [
+  { re = 'NVF_PLAY_TEST_START_SETTINGS: (no row|.* is not a switch)', label = "the switch is understood" },
+  { re = 'panicked', label = "nothing panics" },
+]

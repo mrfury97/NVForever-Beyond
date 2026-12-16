@@ -1,0 +1,14 @@
+[[scenario]]
+name = "barter-figures-currency"
+note = "as the barter scenario: the caps are given at the start (see its note)"
+source = "playtest list 7 items 7 and 25 (docs/spec-notes/barter-menu.md §2, fnv_sim::forms::Item::money): the barter from Chet's dialogue with a 10mm Pistol (Weap10mmPistol 0000434F) and three Legion Denarii (the caravan money record MoneyLegion1 00176AC4, Absolute Value 4) given to the player: the coins have a price, and the selected pistol shows the Pip-Boy's figures (DAM, DPS, STR, CND, ammunition) beside its weight and value"
+areas = ["barter", "menus"]
+paths = ["engine/nvf-play/src/menu/look.rs", "engine/nvf-play/src/pipboy/items.rs", "crates/fnv-sim/src/forms.rs"]
+env = { NVF_PLAY_TEST_TALK = "10:GSChetRef=for sale|leave", NVF_PLAY_TEST_BARTER = "*", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "0000000F:100,0000434F:1,00176AC4:3", NVF_PLAY_TEST_SHOT = "barter_figures.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice"]
+run_seconds = 50
+expect = [
+  { re = 'Player: .*Legion Denarius x3 at (\d+|0\.\d)', label = "the denarii have a price (their Absolute Value)" },
+  { re = 'menu: figures of 10mm Pistol: Damage \d+, WEIGHT [\d.]+, Value \d+, .*DPS \d+, .*Condition', label = "the pistol's figures as the Pip-Boy's: damage, weight, value, DPS, condition" },
+]
+order = [["menu: a script opens the barter menu with 0x00104C79", "menu: figures of 10mm Pistol", "menu: close"]]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "area-effects-cast"
+source = "ESM audit gap 3 (docs/spec-notes/area-effects.md, crates/fnv-game/src/area_effects.rs): a spell with an area cast on oneself reaches the actors within it, in feet"
+note = "Goodsprings at noon: Ringo brought 300 units north of the player at 3 s; the player casts LegionExplorerAura (area 50, about 1,067 units, ignores sight) at 5 s; Ringo sent 3,000 units away at 7 s and the aura cast again at 16 s (after its 10 s); then the EvaluatePackage pulse (area 1024) at 18 s reaches the people around"
+areas = ["scripts", "combat"]
+paths = ["crates/fnv-game/src/area_effects.rs", "crates/fnv-game/src/functions/magic.rs", "engine/nvf-play/src/combat/hit_effects.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:RingoRef:player:0:300:0,5:call:player:CastImmediateOnSelf:LegionExplorerAura,7:moveto:RingoRef:player:0:3000:0,16:call:player:CastImmediateOnSelf:LegionExplorerAura,18:call:player:CastImmediateOnSelf:VEvaluatePackagePulseSpell" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'area effect: LegionExplorerAura around the player: \d+ actor\(s\) reached \(.*Ringo', count = 1, label = "Ringo 300 units away is reached, and not again from 3,000" },
+  { re = 'area effect: VEvaluatePackagePulseSpell around the player: (?P<n>\d+) actor\(s\) reached', range = [1, 1000], label = "the pulse reaches the people around (1,024 feet)" },
+]

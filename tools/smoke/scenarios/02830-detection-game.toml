@@ -1,0 +1,17 @@
+[[scenario]]
+name = "detection-game"
+note = "--no-messages added 2026-10-12 (fixes workstream): on a loaded machine the add-on packs' twelve start-up message boxes came up while the test aids ran (a menu request ignored, the game clock held for about 10 s while the aids' clock ran on); with it they close on the frame they open. Expectations unchanged"
+source = "CLAUDE.md: after detection changes, the in-game check of docs/design/detection.md §5"
+areas = ["detection"]
+paths = ["crates/fnv-game/src/detection.rs", "crates/fnv-game/src/sight.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "10:sneak,14:weapon,17:reload,22:fire,22.2:fire" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  { re = 'detection: GSSettlerAM 00104F0A → the player: hidden → noticed .*sneaking', known_failing = "#970 (claude/observer-o27, 2026-11-06): the light at the player at noon is now the original's GetActorLightAmount, 100 (was our 93); the sneaking player at about 1,900 units reaches the settler's detected band straight from hidden (value 0.3 to 1.9 in sight, light 100). Whether the original's settler notices or detects here is not captured" },
+  { re = 'detection: GSSettlerAM 00104F0A → the player: \w+ → detected', known_failing = "claude/sight-own-capsule 2026-10-23, 2 of 2 runs: actors' sight rays no longer pass through walls (they started inside the detector's own capsule and always ended clear, docs/design/streaming-hitches.md §4); the settler, about 1,830 units off, loses the sneaking player behind something (noticed → hidden, out of sight (blocked)) and the shots at 22 s do not reach detected. The step was recorded while every actor saw through walls; whether the original's settler detects the player here is not captured" },
+]]
+expect = [
+  "detection summary",
+  { re = '(?P<n>\d+) actors detected by the player', range = [1, 1000], label = "the player detects actors from the camera (player.GetDetected, added 2026-10-17)" },
+]

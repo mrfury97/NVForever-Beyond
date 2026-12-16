@@ -1,0 +1,19 @@
+[[scenario]]
+name = "start-pool-prep-off"
+source = "the test aids NVF_START_POOL_PREP=0 and NVF_STORED_TANGENTS=0 put the start and the static models' tangents back as they were before 2026-11-19 (docs/design/loading-screen.md §1a, docs/spec-notes/nif.md §6 \"Stored tangents\")"
+note = "Passed 2026-11-20 (as start-pool-prep); start-pool-prep's twin"
+areas = ["loading", "streaming"]
+paths = ["engine/nvforever/src/world.rs", "engine/nvf-assets/src/tangents.rs", "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/nif_spawn.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_START_POOL_PREP = "0", NVF_STORED_TANGENTS = "0" }
+args = ["--cell", "Novac", "--play", "--hour", "22", "--no-voice", "--no-messages"]
+run_seconds = 10
+order = [[
+  "test aid NVF_START_POOL_PREP=0",
+  "loading screen: the world starts loading",
+  "loading screen down after",
+]]
+expect = [
+  "test aid NVF_STORED_TANGENTS=0",
+  { re = 'models: normal-map tangents of 0 shapes read from their files .*test aid (?P<n>\d+)\)', range = [100, 1000000], label = "every static model's tangents generated" },
+]
+forbid = ["world: the start's read-ahead begins under", "world: the start's cells drawn:"]

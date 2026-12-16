@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use wasmtime::{component::Component, Engine};
 
 const WASMTIME_VERSION: &str = "51.0.1";
-const CACHE_FORMAT: &[u8] = b"nvforever-codemod-cache-v3";
+const CACHE_FORMAT: &[u8] = b"nvforever-codemod-cache-v4";
 const TAG_BYTES: usize = 32;
 pub const MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;
 type CacheMac = Hmac<Sha256>;

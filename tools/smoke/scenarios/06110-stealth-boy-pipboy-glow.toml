@@ -1,0 +1,20 @@
+[[scenario]]
+name = "stealth-boy-pipboy-glow"
+source = "#7151 (player report): under a Stealth Boy the Pip-Boy's lit tab buttons lost their glow, drawn refracting with the arm; the glows are drawn plain while the menus are on the screen, as the screen and glare are, and refract again once the Pip-Boy is down"
+note = "stealth-boy-pipboy's set-up: the Stealth Boy used at 8 s with the Pip-Boy down (so the glows refract first), up on ITEMS at 18 s, down at 21 s, up again at 23 s, down at 25 s; frame at 20 s"
+areas = ["aid", "pipboy"]
+paths = ["engine/nvforever/src/stealth_field.rs", "engine/nvforever/src/pipboy_arm.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "00043E94:1", NVF_PLAY_TEST_DROP = "8:00043E94:use", NVF_PLAY_TEST_PIPBOY = "18:open,21:close,23:open,25:close", NVF_PLAY_TEST_SHOTS = "20:stealth_pipboy_glow.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 27
+expect = [
+  { re = 'stealth field: [1-9]\d* Pip-Boy button glows drawn plain while the menus are up', count = 2, label = "each time the Pip-Boy comes up, the button glows get their own materials back" },
+]
+order = [[
+  { re = 'stealth field: on \(Chameleon 75\): [1-9]\d* meshes see-through' },
+  "pipboy: up, page ITEMS tab Aid",
+  { re = 'stealth field: [1-9]\d* Pip-Boy button glows drawn plain while the menus are up' },
+  "pipboy: down",
+  { re = 'stealth field: [1-9]\d* Pip-Boy button glows drawn plain while the menus are up' },
+]]
+manual = "the frame at 20 s shows the ITEMS button glowing beside the screen while the arm around it refracts"

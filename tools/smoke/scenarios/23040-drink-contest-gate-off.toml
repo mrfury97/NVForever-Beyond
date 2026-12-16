@@ -1,0 +1,20 @@
+[[scenario]]
+name = "drink-contest-gate-off"
+source = "[design] docs/spec-notes/drinking-contest.md: with the Extra co-op games off (the default) the drinking contest does not exist: no bill or bottle is made, E on the bottle's place opens nothing, no contest starts"
+areas = ["minigames"]
+paths = ["crates/fnv-game/src/drink_table.rs", "engine/nvf-play/src/drink_world.rs", "engine/nvf-play/src/drink_coop.rs", "engine/nvf-play/src/drink_contest.rs"]
+env = { NVFOREVER_HOME = "drink-contest-gate-off-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "1:215:-600:3457", NVF_PLAY_TEST_DRINK_STAKE = "8:0", NVF_PLAY_TEST_DRINK = "10:1:2:bot" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 24
+expect = [
+  { text = "drink world: the extra co-op games are off: 0 piece(s) made", label = "off: nothing is made" },
+  { re = 'drink coop: the bottle FF7FA102 is used with the extra co-op games off: nothing opens', label = "E on the bottle's place opens nothing" },
+  { re = 'drink contest: the extra co-op games are off; the start at 00000000 is not taken', label = "the other aid's contest is not taken either" },
+]
+forbid = [
+  { re = 'drink table: goodsprings: made', label = "no bill or bottle made" },
+  { text = "drink coop: the stake page opens", label = "no stake page" },
+  { re = 'drink contest: starts at', label = "no contest" },
+  { text = "drink world: bottle", label = "the bottle used" },
+]
+note = "Checks that with the Extra co-op games off no bill or bottle is made and nothing starts a contest."

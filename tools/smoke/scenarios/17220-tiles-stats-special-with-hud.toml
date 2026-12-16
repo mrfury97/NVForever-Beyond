@@ -1,0 +1,28 @@
+[[scenario]]
+name = "tiles-stats-special-with-hud"
+source = "[design] pipboy.md section 5.1.1, tiles::interface_screen: StatsMenu beside the tile HUD: both draw, and the gate is the whole tree's, so the HUD gets interface units and the hotrect-alpha rule it does not get alone"
+note = "the points are canvas units on the page as run [hypothesis until the first run: rows 52 high from the list top, the tab by its text]; S selects at 29 s, the pointer on row 2 at 30.5 s, a click on row 4 at 32 s, the Skills tab at 34 s, then back by the aid and through Status by A and D, and a close and reopening. tiles_stats_hud_hud against the tile HUD alone shows what the shared gate changes in the HUD; the effect is stated and unit tested, not isolated."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvforever/src/pipboy_arm.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_KEYS = "29:s,37:a,38:d", NVF_PLAY_TEST_CONSOLE = "22.5:player.equipitem 00015038;22.8:close", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=1,30.5:point=200:240,32:click=200:344,33.5:point=off,34:click=500:651,36:tab=1,39:close,41:open,43:close", NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu,StatsMenu", NVF_PLAY_TEST_SHOTS = "24:tiles_stats_hud_hud.png,28:tiles_stats_hud_page.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 46
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=HUDMainMenu,StatsMenu \(from test aid NVF_PLAY_TEST_TILE_MENUS\): HUDMainMenu, StatsMenu drawn from tiles', label = "beside the tile HUD: both switches" },
+  { re = 'tiles: HUDMainMenu drawn from tiles', min = 1, label = "beside the tile HUD: the HUD draws from its tiles" },
+  { re = 'tiles: StatsMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', count = 1, label = "beside the tile HUD: structure only, no pixels: the menu goes to the painter, once for the run: the rows outlast tab changes and reopening" },
+  { re = '''tiles: StatsMenu set out for the Pip-Boy's image: [1-9]\d* pieces, 7 row names''', min = 1, label = "beside the tile HUD: structure only, logs cannot prove pixels (the shots do): pieces of the file go to the painter, the seven rows' names among them" },
+  { text = "StatsMenu drawn by hand", count = 0, label = "beside the tile HUD: the file has every name the page needs" },
+  { re = 'tiles: StatsMenu page from tiles: 7 rows, "[^"]+" selected, value \d+, boxed at -1, list height [1-9]\d*(\.\d+)?, row height [1-9]', label = "beside the tile HUD: seven rows measured, no box at opening" },
+  { re = 'tiles: StatsMenu page from tiles: 7 rows, "[^"]+" selected, value \d+, boxed at [0-9]', label = "beside the tile HUD: a key or the pointer boxes the row" },
+  { re = 'tiles: pointer over StatsMenu/\S*stats_special_container/Endurance \(id -1\)', min = 1, label = "beside the tile HUD: a tile hit on row 2, on the canvas: its tile has the value's name and id -1, as the original's" },
+  { text = "tiles: StatsMenu Row(4) on its tiles", count = 1, label = "beside the tile HUD: the click on row 4 acted once, through its tile" },
+  { text = "tiles: StatsMenu Tab(2) on its tiles", count = 1, label = "beside the tile HUD: the click on the Skills tab, through its tile" },
+  { re = 'tiles: pointer over StatsMenu/\S*stats_tailline_skills/stb_text_box', min = 1, label = "beside the tile HUD: structure only, no pixels: the tab under the point is that tab, at its own place" },
+  { re = 'tiles: StatsMenu description scroll drawn at 0 of \d+, text y', min = 1, label = "beside the tile HUD: the description's value is the model's" },
+  { re = 'pipboy stats: LVL \S+, HP \S+, AP \S+, XP \S+; 7 S\.P\.E\.C\.I\.A\.L\.', min = 3, label = "beside the tile HUD: the page's summary at each opening and tab change, logged with no hand-built body" },
+  { re = 'pipboy stats: S\.P\.E\.C\.I\.A\.L\.: Perception \d+\S* ?\S* ?selected', label = "beside the tile HUD: a key selects, the page's own keys and log line" },
+  { re = 'pipboy stats: S\.P\.E\.C\.I\.A\.L\.: Endurance \d+\S* ?\S* ?selected', label = "beside the tile HUD: the pointer moved onto row 2 selects it" },
+  { re = 'pipboy stats: S\.P\.E\.C\.I\.A\.L\.: Intelligence \d+\S* ?\S* ?selected', label = "beside the tile HUD: a click on row 4 selects it" },
+  { text = "pipboy: STATS Skills", min = 1, label = "beside the tile HUD: a click on the tab line goes to the next tab, hand-built" },
+]

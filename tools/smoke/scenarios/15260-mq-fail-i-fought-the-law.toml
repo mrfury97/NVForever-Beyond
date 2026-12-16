@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mq-fail-i-fought-the-law"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-i-fought-the-law.actions.json: I Fought the Law (VMS02), the fail: Eddie's first job (stage 10), Eddie killed before the job is done (110)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-i-fought-the-law.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-i-fought-the-law.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS02 10.stage", equals = 10, label = "fail-i-fought-the-law, milestone: VMS02 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS02 10.done.10", equals = true, label = "fail-i-fought-the-law, milestone: VMS02 10: done.10 = true" },
+  { json = "observations.?label=final: VMS02 110.stage", equals = 110, label = "fail-i-fought-the-law, final: VMS02 110: stage = 110" },
+  { json = "observations.?label=final: VMS02 110.done.110", equals = true, label = "fail-i-fought-the-law, final: VMS02 110: done.110 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-i-fought-the-law: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-i-fought-the-law: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

@@ -349,6 +349,22 @@ names [hypothesis] unless tagged otherwise.
   `simulate`). Log: the model's line ends `; <n> driven by the sequences [<names>]`, and
   `particles: <ref> <path> emits as its <sequence> says: <k> of <n> systems` when a
   sequence begins. Smoke `repconn-rocket-launch`.
+- **Sequences that drive only particles** [2026-12-14, #7223]: Point Lookout's
+  `dlc04fxceilingcrashdebris.nif` and `dlc04fxdoordustblast01.nif` have one sequence,
+  `Forward` (4.92 s and 9.90 s, clamped), whose tracks are all particle controllers
+  (`NiPSysEmitterCtlr` and the emitter speed, radius, life span and gravity ones) and move
+  no node [observed: #7223, from the Fallout 3 GOTY `PointLookout.esm` meshes]; a script
+  plays it (`DLC04MansionWingBlockFX01SCRIPT`, `PlayGroup Forward 0`). Such a model had no
+  rig (the groups were the sequences that move, show, light or morph something), so
+  `PlayGroup` found nothing to play and its emitters ran the sequence once on their own
+  age, from the cell's load [observed: the player's log in #7223]. Now [design]: a named
+  sequence with a `NiPSys…` track on one of the file's particle systems, and nothing else
+  that counts, is a group of the rig when at least one such sequence is not Idle,
+  SpecialIdle, Open or Close (`nvf_assets::model::particle_only_groups`); its Idle (else
+  SpecialIdle) of that kind is then the rig's idle and plays from load. A model whose only
+  particle-only sequence is its Idle stays unrigged, emitting from load as before. Log:
+  `<path>: sequence(s) [<names>] drive only its particle systems: rigged so scripts play
+  them`.
 - A mesh emitter's meshes, and the bombs under a moved node, move by the node's keys on the same sequence time (§6.8, `Mover`, 2026-10-25). Not built: gravity strength keys
   come from the first sequence only.
 

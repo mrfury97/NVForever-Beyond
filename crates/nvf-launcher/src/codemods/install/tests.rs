@@ -19,6 +19,16 @@ impl Drop for Home {
     }
 }
 
+impl Home {
+    fn switches(&self) -> PathBuf {
+        self.0.root.join(SWITCHES)
+    }
+
+    fn switch(&self, id: &str) -> Option<String> {
+        ini_get(&fs::read_to_string(self.switches()).unwrap(), "CodeMods", id)
+    }
+}
+
 fn fixture_toml(version: &str) -> String {
     format!(
         r#"id = "test-mod"
@@ -37,6 +47,18 @@ after = ["not-required"]
 plugins = ["Required.esp"]
 "#
     )
+}
+
+#[test]
+fn settings_discovery_needs_a_package_manifest() {
+    let home = Home::new();
+    let root = home.0.root.join("codemods");
+    assert!(!contains_package_manifest(&root));
+    let package = root.join("test-mod");
+    fs::create_dir_all(&package).unwrap();
+    assert!(!contains_package_manifest(&root));
+    fs::write(package.join("codemod.toml"), fixture_toml("1.0")).unwrap();
+    assert!(contains_package_manifest(&root));
 }
 
 const WASM: &[u8] = b"\0asm\x0d\0\x01\0";
@@ -76,10 +98,11 @@ fn fixture_release(repo: &Repo, toml: &str, bytes: &[u8]) -> (Release, String) {
     let asset = "test-mod.zip";
     let download_url = repo.asset(&tag, asset);
     let sums = format!("{sha256}  {asset}\n");
+    let requires = manifest.requires();
     (
         Release {
             info: manifest.info,
-            requires: manifest.load.requires,
+            requires,
             after: manifest.load.after,
             plugins: manifest.load.plugins,
             tier: Tier::Visual,
@@ -125,9 +148,12 @@ fn install_update_pin_rollback_uninstall_only_touches_home_packages() {
     fs::write(&save, b"code-mod storage").unwrap();
     fs::write(
         home.0.config_file(),
-        "[Other]\r\nKeep=1\r\n[CodeMods]\r\nEnabled=1\r\ntest-mod=1\r\n",
+        "[Other]\r\nKeep=1\r\n[CodeMods]\r\nEnabled=1\r\n",
     )
     .unwrap();
+    let settings = fs::read(home.0.config_file()).unwrap();
+    let on = "[other-mod]\nspeed=2\n[CodeMods]\nother-mod=1\ntest-mod=1\n[CodeModPermissions]\ntest-mod=visual.bones\n";
+    fs::write(home.switches(), on).unwrap();
 
     let repo = Repo("Community/CodeMods".into());
     let id = "test-mod";
@@ -154,16 +180,15 @@ fn install_update_pin_rollback_uninstall_only_touches_home_packages() {
     };
 
     apply(&old, None, false, &old_sums, &old_bytes).unwrap();
-    let ini = fs::read_to_string(home.0.config_file()).unwrap();
-    assert_eq!(ini_get(&ini, "CodeMods", id).as_deref(), Some("0"));
-    assert_eq!(ini_get(&ini, "CodeMods", "Enabled").as_deref(), Some("1"));
-    assert_eq!(ini_get(&ini, "Other", "Keep").as_deref(), Some("1"));
+    assert_eq!(home.switch(id).as_deref(), Some("0"));
+    assert_eq!(home.switch("other-mod").as_deref(), Some("1"));
+    let ini = fs::read_to_string(home.switches()).unwrap();
+    assert_eq!(ini_get(&ini, "other-mod", "speed").as_deref(), Some("2"));
     let one = receipt(&target).unwrap().unwrap();
     assert_eq!(one.version, "1.0.0");
-    fs::write(home.0.config_file(), ini_set(&ini, "CodeMods", id, "1")).unwrap();
+    fs::write(home.switches(), on).unwrap();
     apply(&new, Some(&one), false, &new_sums, &new_bytes).unwrap();
-    let ini = fs::read_to_string(home.0.config_file()).unwrap();
-    assert_eq!(ini_get(&ini, "CodeMods", id).as_deref(), Some("0"));
+    assert_eq!(home.switch(id).as_deref(), Some("0"));
     let two = receipt(&target).unwrap().unwrap();
     assert_eq!(two.version, "2.0.0");
     assert!(apply(&old, Some(&one), true, &old_sums, &old_bytes).is_err());
@@ -178,8 +203,11 @@ fn install_update_pin_rollback_uninstall_only_touches_home_packages() {
     assert!(old_pinned.pinned);
     set_pin(&home.0, id, &old_pinned, false).unwrap();
 
+    fs::write(home.switches(), on).unwrap();
     uninstall(&home.0, id, &one).unwrap();
     assert!(!target.exists());
+    assert_eq!(home.switch(id).as_deref(), Some("0"));
+    assert_eq!(fs::read(home.0.config_file()).unwrap(), settings);
     assert_eq!(fs::read(&save).unwrap(), b"code-mod storage");
     assert_eq!(
         fs::read_to_string(manual.join("codemod.toml")).unwrap(),
@@ -219,16 +247,20 @@ fn refuses_checksum_size_manifest_and_api_mismatches_before_installing() {
         .unwrap_err()
         .contains("does not agree"));
     let mut wrong = release.clone();
-    wrong.info.api = "0.2".into();
+    wrong.info.api = "0.99".into();
     assert!(apply(&wrong, &sums, &bytes)
         .unwrap_err()
-        .contains("supports code-mod API"));
-    wrong.info.api = API.into();
+        .contains("code-mod API 0.99"));
+    wrong.info.api = release.info.api.clone();
+    wrong.info.permissions.insert("time.travel".into());
+    assert!(apply(&wrong, &sums, &bytes)
+        .unwrap_err()
+        .contains("time.travel"));
     wrong.info.permissions.clear();
     assert!(apply(&wrong, &sums, &bytes)
         .unwrap_err()
         .contains("manifest does not match"));
-    assert!(!home.0.config_file().exists());
+    assert!(!home.switches().exists());
     assert!(!home.0.root.join("codemods/test-mod").exists());
 
     let unknown = toml.replace("[load]", "unexpected = true\n[load]");
@@ -256,12 +288,12 @@ fn refuses_ambiguous_ini_cross_source_and_unmanaged_directory() {
         )
     };
     fs::write(
-        home.0.config_file(),
+        home.switches(),
         "[CodeMods]\nTest-Mod=1\n[CODEMODS]\ntest-mod=1\n",
     )
     .unwrap();
     assert!(install().unwrap_err().contains("duplicate"));
-    fs::write(home.0.config_file(), "").unwrap();
+    fs::write(home.switches(), "").unwrap();
 
     let target = home.0.root.join("codemods").join(id);
     fs::create_dir_all(&target).unwrap();
@@ -276,7 +308,7 @@ fn refuses_ambiguous_ini_cross_source_and_unmanaged_directory() {
     )
     .unwrap();
     assert!(install().unwrap_err().contains("different source"));
-    assert!(fs::read_to_string(home.0.config_file()).unwrap().is_empty());
+    assert!(fs::read_to_string(home.switches()).unwrap().is_empty());
 }
 
 #[test]
@@ -303,9 +335,98 @@ fn detects_missing_inactive_or_wrong_version_requirements_and_plugins() {
     assert!(read().warnings(&release)[0].contains("incompatible"));
     write("1.5.0");
     assert!(read().warnings(&release)[0].contains("disabled"));
-    fs::write(home.0.config_file(), "[CodeMods]\nmissing-mod=1\n").unwrap();
     fs::write(home.0.plugins_file(), "*required.ESP\n").unwrap();
+    // NVForever.ini does not turn a mod on, nor does a switch without its permissions accepted.
+    fs::write(home.0.config_file(), "[CodeMods]\nmissing-mod=1\n").unwrap();
+    assert!(read().warnings(&release)[0].contains("disabled"));
+    for accepted in ["", "[CodeModPermissions]\nmissing-mod=ui\n"] {
+        fs::write(home.switches(), format!("[CodeMods]\nmissing-mod=1\n{accepted}")).unwrap();
+        assert!(read().warnings(&release)[0].contains("disabled"));
+    }
+    let accepted = "[CodeModPermissions]\nmissing-mod=visual.bones\n";
+    fs::write(home.switches(), format!("\u{feff}[CodeMods]\nmissing-mod=0\nmissing-mod=1\n{accepted}")).unwrap();
     assert!(read().warnings(&release).is_empty());
+}
+
+#[test]
+fn a_mod_put_there_by_hand_counts_even_when_the_launcher_cannot_install_it() {
+    let home = Home::new();
+    let toml = fixture_toml("1.0.0");
+    let repo = Repo("Community/CodeMods".into());
+    let (release, _) = fixture_release(&repo, &toml, &fixture_zip(&toml));
+    let folder = home.0.root.join("codemods/missing-mod");
+    fs::create_dir_all(&folder).unwrap();
+    // A script mod (no component, a runtime and scripts), with a field this build doesn't know.
+    fs::write(
+        folder.join("codemod.toml"),
+        "id = \"missing-mod\"\nname = \"Scripts\"\nversion = \"1.5.0\"\napi = \"0.3.1\"\n\
+         runtime = \"luau\"\nscripts = [\"main.luau\"]\npermissions = [\"visual.bones\"]\n\
+         script-permissions = [\"visual.bones\"]\nfuture-field = 1\n",
+    )
+    .unwrap();
+    assert!(read_manifest(&folder).is_err());
+    let read = || Local::read(&home.0, active_plugins(&home.0, None).unwrap(), None).unwrap();
+    assert!(read().warnings(&release)[0].contains("disabled"));
+    fs::write(
+        home.switches(),
+        "[CodeMods]\nmissing-mod=1\n[CodeModPermissions]\nmissing-mod=visual.bones\n",
+    )
+    .unwrap();
+    assert!(read().warnings(&release).iter().all(|w| !w.contains("missing-mod")));
+    // An API this build doesn't know isn't one the game of this build runs, so it doesn't count.
+    fs::write(folder.join("codemod.toml"), fs::read_to_string(folder.join("codemod.toml")).unwrap().replace("0.3.1", "9.9")).unwrap();
+    assert!(read().warnings(&release)[0].contains("missing"));
+}
+
+#[test]
+fn a_mod_is_on_only_with_its_present_permissions_accepted() {
+    let set = |list: &[&str]| list.iter().map(|p| p.to_string()).collect::<BTreeSet<_>>();
+    // As the game writes them (nvf-play's codemods/preferences.rs), nothing to accept included.
+    let ini = "[CodeMods]\nplain=1\nasks=1\noff=0\n[CodeModPermissions]\nplain=\nasks=events, game.read\noff=\n";
+    assert!(switched_on(ini, "plain", &set(&[])));
+    assert!(switched_on(ini, "asks", &set(&["game.read", "events"])));
+    assert!(!switched_on(ini, "asks", &set(&["events"])));
+    assert!(!switched_on(ini, "asks", &set(&["events", "game.read", "ui"])));
+    assert!(!switched_on(ini, "off", &set(&[])));
+    assert!(!switched_on(ini, "absent", &set(&[])));
+    assert!(!switched_on("[CodeMods]\nplain=1\n", "plain", &set(&[])));
+}
+
+#[test]
+fn installs_a_compiled_mod_with_the_games_other_manifest_fields() {
+    let repo = Repo("Community/CodeMods".into());
+    let toml = fixture_toml("1.0.0")
+        .replace("component = ", "runtime = \"wasm\"\ncomponent = ")
+        .replace(
+            "[load]",
+            "[limits]\nmotion-workers = 4\n[dependencies]\nhard-dep = \"^1.0\"\nsoft-dep = {version = \"1\", optional = true}\n[load]",
+        );
+    let bytes = fixture_zip(&toml);
+    let (release, sums) = fixture_release(&repo, &toml, &bytes);
+    let ids: Vec<_> = release.requires.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["missing-mod", "hard-dep"]);
+    let home = Home::new();
+    let apply = |release: &Release| {
+        install_bytes(
+            &home.0,
+            &repo,
+            "test-mod",
+            release,
+            None,
+            false,
+            sums.as_bytes(),
+            &bytes,
+        )
+    };
+    // A catalog that leaves a dependency out does not match the package.
+    let mut short = release.clone();
+    short.requires.pop();
+    assert!(apply(&short).unwrap_err().contains("manifest does not match"));
+    apply(&release).unwrap();
+
+    let script = toml.replace("runtime = \"wasm\"", "runtime = \"luau\"");
+    fs::write(home.0.root.join("codemods/test-mod/codemod.toml"), script).unwrap();
+    assert!(read_manifest(&home.0.root.join("codemods/test-mod")).is_err());
 }
 
 #[test]
@@ -438,16 +559,13 @@ fn settings_save_racing_an_update_or_rollback_keeps_the_new_version_disabled() {
         };
     apply(&v1, None, false).unwrap();
     for (next, pin) in [(&v2, false), (&v1, true)] {
-        let path = home.0.config_file();
-        let ini = fs::read_to_string(&path).unwrap();
-        fs::write(&path, ini_set(&ini, "CodeMods", id, "1")).unwrap();
+        let ini = fs::read_to_string(home.switches()).unwrap();
+        fs::write(home.switches(), ini_set(&ini, "CodeMods", id, "1")).unwrap();
         let old = receipt(&target).unwrap().unwrap();
         let attempt = || apply(next, Some(&old), pin);
 
         crate::launch::write_ini(&home.0, true, |current| {
-            assert_eq!(ini_get(&current, "CodeMods", id).as_deref(), Some("1"));
-            // The settings writer already has its snapshot. An installer starting
-            // now would leave us with stale settings unless both take the same lock.
+            // Settings and installs take the same lock, so neither writes over the other.
             let concurrent = std::thread::scope(|scope| scope.spawn(attempt).join().unwrap());
             assert!(concurrent.unwrap_err().contains("busy"));
             ini_set(&current, "Launcher", "News", "0")
@@ -456,15 +574,7 @@ fn settings_save_racing_an_update_or_rollback_keeps_the_new_version_disabled() {
         attempt().unwrap();
         let new = receipt(&target).unwrap().unwrap();
         assert_eq!(new.version, next.0.info.version);
-        crate::launch::write_ini(&home.0, true, |current| {
-            assert_eq!(ini_get(&current, "CodeMods", id).as_deref(), Some("0"));
-            ini_set(&current, "Launcher", "News", "1")
-        })
-        .unwrap();
-        for file in [&path, &path.with_file_name("NVForever.ini.bak")] {
-            let written = fs::read_to_string(file).unwrap();
-            assert_eq!(ini_get(&written, "CodeMods", id).as_deref(), Some("0"));
-        }
+        assert_eq!(home.switch(id).as_deref(), Some("0"));
     }
 }
 
@@ -513,17 +623,13 @@ fn install_refuses_a_data_package_and_preserves_the_enabled_entry() {
 }
 
 #[test]
-fn installing_before_first_launch_uses_the_launchers_first_start_marker() {
+fn installing_leaves_the_games_settings_file_alone() {
     let repo = Repo("Community/CodeMods".into());
     let toml = fixture_toml("1.0.0");
     let bytes = fixture_zip(&toml);
     let (release, sums) = fixture_release(&repo, &toml, &bytes);
-    for (initial, pending) in [
-        (None, true),
-        (Some(" \n"), true),
-        (Some("[Game]\nFirstStart=1\n"), true),
-        (Some("[Game]\nFirstStart=0\n"), false),
-    ] {
+    // With no NVForever.ini yet, the game's own first start still makes it.
+    for initial in [None, Some("[Game]\nFirstStart=1\n")] {
         let home = Home::new();
         if let Some(ini) = initial {
             fs::write(home.0.config_file(), ini).unwrap();
@@ -539,9 +645,11 @@ fn installing_before_first_launch_uses_the_launchers_first_start_marker() {
             &bytes,
         )
         .unwrap();
-        let ini = fs::read_to_string(home.0.config_file()).unwrap();
-        assert_eq!(fnv_install::first_start_pending(&ini), pending);
-        assert_eq!(ini_get(&ini, "CodeMods", "test-mod").as_deref(), Some("0"));
+        assert_eq!(
+            fs::read_to_string(home.0.config_file()).ok().as_deref(),
+            initial
+        );
+        assert_eq!(home.switch("test-mod").as_deref(), Some("0"));
     }
 }
 
@@ -671,7 +779,7 @@ fn replacing_a_package_requires_m1_component_syntax_and_portable_plugin_names() 
     assert_eq!(fs::read(target.join("wasm/mod.WASM")).unwrap(), WASM);
     let old = receipt(&target).unwrap().unwrap();
     let ini = "[CodeMods]\ntest-mod=1\n";
-    fs::write(home.0.config_file(), ini).unwrap();
+    fs::write(home.switches(), ini).unwrap();
 
     for (name, value) in [
         ("component", "../mod.wasm"),
@@ -711,7 +819,7 @@ fn replacing_a_package_requires_m1_component_syntax_and_portable_plugin_names() 
         );
     }
     assert_eq!(receipt(&target).unwrap(), Some(old));
-    assert_eq!(fs::read_to_string(home.0.config_file()).unwrap(), ini);
+    assert_eq!(fs::read_to_string(home.switches()).unwrap(), ini);
 }
 
 #[test]
@@ -735,7 +843,7 @@ fn oversized_component_cannot_replace_the_installed_version() {
     let target = home.0.root.join("codemods/test-mod");
     let old = receipt(&target).unwrap().unwrap();
     let ini = "[CodeMods]\ntest-mod=1\n";
-    fs::write(home.0.config_file(), ini).unwrap();
+    fs::write(home.switches(), ini).unwrap();
 
     let update = fixture_toml("2.0.0");
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -761,7 +869,7 @@ fn oversized_component_cannot_replace_the_installed_version() {
     assert!(error.contains("Wasm component exceeds 33554432 bytes"));
     assert_eq!(receipt(&target).unwrap(), Some(old));
     assert_eq!(fs::read(target.join("mod.wasm")).unwrap(), WASM);
-    assert_eq!(fs::read_to_string(home.0.config_file()).unwrap(), ini);
+    assert_eq!(fs::read_to_string(home.switches()).unwrap(), ini);
 }
 
 #[test]

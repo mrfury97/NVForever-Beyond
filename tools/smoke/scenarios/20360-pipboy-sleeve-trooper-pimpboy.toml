@@ -1,0 +1,18 @@
+[[scenario]]
+name = "pipboy-sleeve-trooper-pimpboy"
+source = "#2457 (docs/spec-notes/actors.md §1.2): with the NCR Trooper Fatigues and the Pimp-Boy 3 Billion worn the raised Pip-Boy showed no sleeve on the arm: the fatigues' model has no `Arms…` shape, its sleeves are arm partitions (3/3000, 5/5000) of `hest:0`, `objdefault01:0` and `objdefault02:0`, and the arms rig drew only `Arms…` and `PipBoyOn…` shapes"
+note = "the player wears OutfitTrooperFatigues (0x0010D2CD) and the Pimp-Boy (PimpBoy 0x0011BACB) in Goodsprings; the Pip-Boy comes up at 4 s, a frame at 7 s: an olive sleeve from the elbow to the device and a cuff at the wrist, the street not seen through the arm"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/first_person.rs", "crates/fnv-actor/src/mesh.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "0010D2CD,0011BACB", NVF_PLAY_TEST_PIPBOY = "4:open", NVF_PLAY_TEST_SHOTS = "7:pipboy_sleeve_trooper_pimpboy.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 9
+expect = [
+  { re = 'player body: armour drawn \["OutfitTrooperFatigues"[^\]]*"PimpBoy"', label = "the fatigues and the Pimp-Boy are worn" },
+  { re = '(?i)player First rig part \S+ \S*armornvncrtrooperplain\.nif: no Arms shape, the arm partitions of \["hest:0", "objdefault01:0", "objdefault02:0"\] are drawn', label = "the arms rig draws the fatigues' arm partitions" },
+  { re = '(?i)player First rig part armor \S+ \S*armornvncrtrooperplain\.nif: shapes \[[^\]]*"pipboyon:0"', label = "and the PipBoyOn cuff" },
+  { re = 'test aid: pipboy Open at', label = "the Pip-Boy comes up" },
+]
+forbid = [
+  { re = '(?i)player First rig part armor \S+ \S*armornvncrtrooperplain\.nif: shapes \[[^\]]*"pipboyoff:0"', label = "the PipBoyOff sleeve is drawn with a Pip-Boy worn" },
+]

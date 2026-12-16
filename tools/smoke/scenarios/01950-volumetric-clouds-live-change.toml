@@ -1,0 +1,26 @@
+[[scenario]]
+name = "volumetric-clouds-live-change"
+source = "[design, #3032] engine/nvforever/src/medium.rs: the volumetric medium's handover when the main view's mesh pipeline key changes in play: the row on at Goodsprings at noon, from the pause menu's settings page (NVF_PLAY_TEST_SETTINGS) first the Shadow filtering row switched to Fast, then the Cloud shadows row switched on (the sun visibility's bits), so bevy_pbr specialises the proxy again each time; each time the volume hands back to the flat layers with its reason (the view changed) right after the switch and before the proxy could be skipped, and takes over again once the new variant is ready; exactly two hand-backs in the run (so none before the first switch), without a rendering, shader or pipeline error"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium*", "engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/cloud_noise.rs", "engine/nvforever/src/graphics.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "12:21", NVF_PLAY_TEST_SETTINGS = "13:shadow-filter=0,17:cloud-shadows" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--graphics-only", "volumetric-clouds"]
+run_seconds = 30
+expect = [
+  { re = 'volumetric medium: hand-back to the flat layers', count = 2, label = "exactly the two hand-backs of the two switches (none before the first)" },
+]
+order = [[
+  { re = 'volumetric medium: far buffer \d+x\d+ written whole and volumetric_clouds_pipeline ready, the clouds drawn from it', label = "the volume takes over first" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: shadow-filter=0", label = "the shadow filter switched in play" },
+  { text = "volumetric medium: hand-back to the flat layers: the view changed", label = "a hand-back for the shadow filter, with its reason" },
+  { re = 'volumetric medium: the volume takes over again \(1 hand-backs so far\)', label = "the volume back once the proxy's new variant is ready" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: cloud-shadows", label = "Cloud shadows switched on in play (the sun visibility's bits)" },
+  { text = "volumetric medium: hand-back to the flat layers: the view changed", label = "a hand-back for Cloud shadows, with its reason" },
+  { re = 'volumetric medium: the volume takes over again \(2 hand-backs so far\)', label = "the volume back again" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the shadow filter changes under the volume" },
+  { re = 'pipeline \d+ failed after \d+ ms: (medium_|volumetric_clouds_pipeline)', label = "a pipeline of the medium or the proxy failed while the shadow filter changes" },
+  { text = "failed to process shader", label = "a shader that does not build while the shadow filter changes" },
+  { text = "light volume sets dropped (a frame's sweep was not drawn)", label = "the light volume dropped because a view change skipped its sweep (#5078)" },
+]

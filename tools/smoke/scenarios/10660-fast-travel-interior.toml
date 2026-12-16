@@ -1,0 +1,17 @@
+[[scenario]]
+name = "fast-travel-interior"
+source = "#3434 (docs/spec-notes/fast-travel.md §2): no fast travel from an interior cell, and GetPCCanFastTravel agrees; CELL DATA bit 2 (Invert Fast Travel Behavior), set by SetCellFlag, allows it there"
+note = "the Goodsprings general store 0x001057F1; Primm 0x000CDF46 made a travel target by ShowMap; EnableFastTravel 1 does not lift the interior's refusal; the cell flag is set at 18 s, between the two asks; the question is answered No"
+areas = ["pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/pipboy/data/travel.rs", "crates/fnv-game/src/fast_travel.rs", "crates/fnv-game/src/nvse_showoff5.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:call:-:ShowMap:0x000CDF46:1,6.5:call:-:EnableFastTravel:1,7:call:-:GetPCCanFastTravel,18:call:-:SetCellFlag:0x001057F1:2:1,18.5:call:-:GetPCCanFastTravel", NVF_PLAY_TEST_PIPBOY = "12:open,14:page=data,15:tab=1,16:travel=000CDF46,17:key=use,20:travel=000CDF46,21:key=down,22:key=use,24:close" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 28
+order = [[
+  { text = "script: test aid calls GetPCCanFastTravel = Num(0.0)", label = "the script check says no indoors" },
+  { re = 'fast travel: to Primm \(0x000CDF46\) refused \(Place\)', label = "refused: an interior" },
+  'fast travel: answered "OK"',
+  { text = "script: test aid calls GetPCCanFastTravel = Num(1.0)", label = "the inverted cell allows it" },
+  { re = 'fast travel: asks "[^"]+" \(0x000CDF46\)', label = "travel to Primm's marker asked" },
+  'fast travel: answered "No"',
+]]

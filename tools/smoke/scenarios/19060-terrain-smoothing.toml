@@ -1,0 +1,15 @@
+[[scenario]]
+name = "terrain-smoothing"
+source = "[design, #2149] the contributor's pick from in-game comparisons (2026-11-15), for the maintainer to confirm: detail, 4 x 4, bound 8, thresholds 2:6 by default; the landscape is drawn and collided on one smoothed surface (crates/fnv-world/src/land_surface.rs)"
+note = "Goodsprings' hills with the default settings: the start says the run is smoothed, every drawn cell is, the player is placed and does not fall through the collision"
+areas = ["rendering", "terrain"]
+paths = ["crates/fnv-world/src/land_surface.rs", "crates/fnv-phys/src/terrain.rs", "engine/nvf-play/src/smooth_terrain.rs", "engine/nvf-play/src/phys/prepare.rs", "engine/nvforever/src/terrain.rs"]
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  "terrain: mode=detail(2:6) subdiv=4 bound=8 land-shift=4; drawing, collision and queries use this surface",
+  { re = 'terrain summary: (\d+) cells drawn smoothed', range = [9, 100000], label = "the loaded cells are drawn smoothed" },
+  { re = 'terrain summary: \d+ cells drawn smoothed, (\d+) on the stored triangles', range = [0, 0], label = "none on the stored triangles" },
+  { re = 'player placed: feet \(', label = "the player is placed on the ground" },
+]
+forbid = [{ text = "player fell through", label = "the collision is where the ground is" }, { text = "panicked", label = "no panic" }, { text = "Caught rendering error", label = "no rendering (validation) error" }]

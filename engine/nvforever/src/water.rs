@@ -188,7 +188,9 @@ pub struct WaterMaterial {
     /// Shared visibility packet: an atomic fragment count followed by the probe
     /// generation, source frame and source time written by `crate::reflection`.
     /// It requires storage buffers in the fragment stage (not available in WebGL2).
-    #[storage(6, visibility(fragment))]
+    /// Omitted from the GPU bind group on Android so water keeps hardware TBDR Early-Z
+    /// with zero fragment writable storage buffers (#7983).
+    #[cfg_attr(not(target_os = "android"), storage(6, visibility(fragment)))]
     pub seen: Handle<ShaderBuffer>,
 }
 
@@ -228,8 +230,106 @@ impl Material for WaterMaterial {
         // not read them (ssao_lighting.rs).
         nvf_assets::ambient_occlusion_opt_out(descriptor);
         nvf_assets::bend_shadows_opt_out(descriptor);
+        if water_seen_buffer_enabled() {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push(WATER_SEEN_BUFFER_DEF.into());
+            }
+        }
+        // The Physical lighting row's sum is not the display-value one the lamps' share of
+        // the bed seen through the water is estimated in (water.wesl `lamps_through_water`).
+        if nvf_assets::authored::physical_pbr() {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push(WATER_PHYSICAL_DEF.into());
+            }
+        }
         Ok(())
     }
+}
+
+/// Whether `WaterMaterial` binds and increments the fragment `water_seen` GPU visibility
+/// counter SSBO (`NVF_WATER_SEEN_BUFFER`). Disabled on Android so water preserves hardware
+/// TBDR Early-Z and executes without `OpKill` (#7983).
+pub(crate) const fn water_seen_buffer_enabled() -> bool {
+    !cfg!(target_os = "android")
+}
+
+/// Enables the fragment read-write `water_seen` visibility counter SSBO and software
+/// depth-prepass early-discard path on Desktop. Disabled on Android so water preserves
+/// hardware TBDR Early-Z and executes without `OpKill` (#7983).
+pub const WATER_SEEN_BUFFER_DEF: &str = "NVF_WATER_SEEN_BUFFER";
+
+/// The water fragment's def under the Physical lighting row: the lamps above the surface
+/// keep their light on the bed seen through it (water.wesl `lamps_through_water`).
+pub const WATER_PHYSICAL_DEF: &str = "NVF_WATER_PHYSICAL";
+
+/// The water's shallow tint on what is seen through it: the length of path over which it
+/// comes in, and the share of brightness it keeps at most [design, by eye] (water.wesl
+/// `SHALLOW_TINT_LENGTH`, `SHALLOW_TINT_FLOOR`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub const SHALLOW_TINT_LENGTH: f32 = 90.0;
+#[cfg_attr(not(test), allow(dead_code))]
+pub const SHALLOW_TINT_FLOOR: f32 = 0.62;
+
+/// The part under the surface (at `surface_y`) of a lamp's straight path down to a
+/// receiver, Bevy space (y up); 0 for a receiver not under the surface or a lamp not above
+/// it (CPU mirror of water.wesl `lamp_path_in_water`, #4829).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn lamp_path_in_water(receiver: Vec3, surface_y: f32, lamp: Vec3) -> f32 {
+    let depth = surface_y - receiver.y;
+    let to_lamp = lamp - receiver;
+    if depth <= 0.0 || to_lamp.y <= depth {
+        return 0.0;
+    }
+    depth * to_lamp.length() / to_lamp.y
+}
+
+/// The water a lamp's light crosses (#4829): `fog` the above fog's near, far and amount,
+/// `cell` whether it is cell water (its opacity ramp gathers, and it tints), `placed`
+/// whether placed water (opacity capped at the amount), `hue` the shallow colour over its
+/// largest channel.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug)]
+pub struct LampWater {
+    pub near: f32,
+    pub far: f32,
+    pub amount: f32,
+    pub cell: bool,
+    pub placed: bool,
+    pub hue: Vec3,
+}
+
+/// What the water lets through over `length` of path to a receiver `depth` under the
+/// surface: the opacity the view ray takes over the same length, and for cell water the
+/// shallow tint (CPU mirror of water.wesl `water_transmission`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn lamp_transmission(w: &LampWater, length: f32, depth: f32) -> Vec3 {
+    let ray01 = ((length - w.near) / (w.far - w.near).max(1.0)).clamp(0.0, 1.0);
+    let mut opacity = ray01;
+    let mut tint = Vec3::ONE;
+    if w.cell && w.far > w.near.max(0.0) {
+        let x = ((depth - w.near.max(0.0)) / (w.far - w.near.max(0.0))).clamp(0.0, 1.0);
+        let column = x * x * (3.0 - 2.0 * x);
+        opacity += (1.0 - ray01) * ray01 * column;
+        opacity = 1.0 - (1.0 - opacity) * (1.0 - ray01);
+        tint = (w.hue * SHALLOW_TINT_FLOOR).lerp(Vec3::ONE, (-length.max(0.0) / SHALLOW_TINT_LENGTH).exp());
+    }
+    if w.placed {
+        opacity *= w.amount.clamp(0.0, 1.0);
+    }
+    (1.0 - opacity) * tint
+}
+
+/// The factor on the light of a receiver seen through the water (#4829): `sum` the
+/// display-value lighting sum there (ambient, suns and lamps), `lost` what the lamps above
+/// the surface lose in the water on the way down. The display value goes by
+/// `(sum - lost) / sum`; the copy's light by that to the 2.2 (CPU mirror of the end of
+/// water.wesl `lamps_through_water`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn lamps_kept(sum: Vec3, lost: Vec3) -> Vec3 {
+    if lost.cmple(Vec3::ZERO).all() {
+        return Vec3::ONE;
+    }
+    ((sum - lost) / sum.max(Vec3::splat(1e-4))).clamp(Vec3::ZERO, Vec3::ONE).powf(2.2)
 }
 
 /// One material per water type FormID, whether it reflects (placed water whose PWAT
@@ -1229,7 +1329,14 @@ pub fn cell_water_center((x, y): (i32, i32), height: f32) -> Vec3 {
 
 /// The sky uses a directional light for the moon too. Only the sun can concentrate
 /// daylight on a submerged receiver, and dark weather supplies less direct light.
+#[cfg(test)]
 pub fn caustic_sun(sky: &SkyState) -> Vec4 {
+    caustic_sun_scaled(sky, 1.0)
+}
+
+/// [`caustic_sun`] scaled by a visual preset's resolved `[lighting] sun` multiplier
+/// (bit-identical at `1.0`) [design, #7524].
+pub fn caustic_sun_scaled(sky: &SkyState, sun_scale: f32) -> Vec4 {
     if sky.interior.is_some() {
         return Vec4::ZERO;
     }
@@ -1237,7 +1344,13 @@ pub fn caustic_sun(sky: &SkyState) -> Vec4 {
     if sun.y <= 0.0 {
         return Vec4::ZERO;
     }
-    let light = Vec3::from_array(sky.color(ColorType::Sunlight)).max_element().clamp(0.0, 1.0);
+    let base = Vec3::from_array(sky.color(ColorType::Sunlight)).max_element().clamp(0.0, 1.0);
+    let light = if sun_scale == 1.0 || !sun_scale.is_finite() {
+        base
+    } else {
+        let (lo, hi) = crate::tone_presets::LIGHTING_SCALE_RANGE;
+        base * sun_scale.clamp(lo, hi)
+    };
     sun.extend(light)
 }
 
@@ -1246,32 +1359,52 @@ pub fn caustic_sun(sky: &SkyState) -> Vec4 {
 /// each write prepares every water material anew.
 const SUN_STEP: f32 = 2.0e-3;
 
-/// Keep the reflected sky in step with the sky dome (weather colours at the current hour;
-/// the fog colour indoors).
+/// Keep the reflected sky in step with the sky dome (weather colours at the current hour,
+/// graded by the active visual preset's `sky` and `sky_saturation` outdoors; the fog colour
+/// indoors) [design, #7524].
 pub fn update_water_sky(
     sky: Res<SkyState>,
     graphics: Option<Res<crate::graphics::Graphics>>,
+    presets: Option<Res<crate::tone_presets::TonePresets>>,
+    creator: Option<Res<nvf_play::creator::CreatorMenu>>,
     tuning: Option<Res<WaterTuning>>,
     cache: Res<WaterCache>,
     mut materials: ResMut<Assets<WaterMaterial>>,
+    mut last_preset_sun: Local<Option<f32>>,
 ) {
     let wt = tuning.as_deref().copied().unwrap_or_default();
+    let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
+    let (preset_sun, preset_sky, preset_sat) = match presets.as_deref() {
+        Some(t) if sky.interior.is_none() => {
+            let v = t.effective_values(in_studio);
+            let sun_elev = sky.sun_elevation();
+            let l = v.lighting.resolve(false, sun_elev);
+            (l.sun, l.sky, v.atmosphere.resolve(false, sun_elev).sky_saturation)
+        }
+        _ => (1.0, 1.0, 1.0),
+    };
+    let preset_sun_changed = *last_preset_sun != Some(preset_sun);
+    if preset_sun_changed {
+        *last_preset_sun = Some(preset_sun);
+    }
     let (mut upper, mut horizon) = match sky.interior {
         Some(l) => {
             let f = linear(l.fog_color);
             (f, f)
         }
-        // Blended across a weather fade, like the dome, in the same lighting space as sky.wesl.
+        // Blended across a weather fade and graded by the active visual preset, in the same lighting space as sky.wesl.
         None => {
             let scale = sky.sky_scale();
             let flash = Vec3::from_array(sky.flash);
+            let upper_base = crate::sky::apply_sky_color_preset(sky.color(ColorType::SkyUpper), preset_sky, preset_sat);
+            let horizon_base = crate::sky::apply_sky_color_preset(sky.color(ColorType::Horizon), preset_sky, preset_sat);
             if nvf_assets::authored::physical_pbr() {
-                let u = Vec3::from_array(sky.physical_dome(sky.color(ColorType::SkyUpper), Vec3::Y)) * scale + flash;
-                let h = Vec3::from_array(sky.physical_horizon_color());
+                let u = Vec3::from_array(sky.physical_dome(upper_base, Vec3::Y)) * scale + flash;
+                let h = Vec3::from_array(crate::sky::apply_sky_color_preset(sky.physical_horizon_color(), preset_sky, preset_sat));
                 (u.max(Vec3::ZERO), h.max(Vec3::ZERO))
             } else {
-                let mut u = (Vec3::from_array(sky.color(ColorType::SkyUpper)) * scale + flash).max(Vec3::ZERO);
-                let mut h = (Vec3::from_array(sky.color(ColorType::Horizon)) * scale + flash).max(Vec3::ZERO);
+                let mut u = (Vec3::from_array(upper_base) * scale + flash).max(Vec3::ZERO);
+                let mut h = (Vec3::from_array(horizon_base) * scale + flash).max(Vec3::ZERO);
                 if !crate::lights::display_clip() {
                     u = Vec3::from_array(nvf_assets::tone_input::tony_inverse_rgb(u.to_array()));
                     h = Vec3::from_array(nvf_assets::tone_input::tony_inverse_rgb(h.to_array()));
@@ -1284,14 +1417,19 @@ pub fn update_water_sky(
     horizon *= wt.sky_reflect_scale;
     let (upper, horizon) = (upper.extend(1.0), horizon.extend(1.0));
     let effects = graphics.is_some_and(|g| g.water_effects);
-    let mut sun = if effects { caustic_sun(&sky) } else { Vec4::ZERO };
+    let mut sun = if effects { caustic_sun_scaled(&sky, preset_sun) } else { Vec4::ZERO };
     if effects && (wt.caustic_strength - 1.0).abs() > 1e-4 {
         sun.w = (sun.w * wt.caustic_strength).clamp(0.0, 2.0);
     }
     for h in cache.materials.values() {
         let stale = materials.get(h).is_some_and(|m| {
             let layers = if effects { m.current_layers } else { m.wind_layers };
-            m.params.sky_upper != upper || m.params.sky_horizon != horizon || !m.params.water_sun.abs_diff_eq(sun, SUN_STEP) || (m.params.water_sun == Vec4::ZERO) != (sun == Vec4::ZERO)
+            let sun_stale = if preset_sun_changed {
+                m.params.water_sun != sun
+            } else {
+                !m.params.water_sun.abs_diff_eq(sun, SUN_STEP) || (m.params.water_sun.w == 0.0) != (sun.w == 0.0)
+            };
+            m.params.sky_upper != upper || m.params.sky_horizon != horizon || sun_stale
                 || m.params.layers != layers || m.params.under_fog.w != f32::from(effects)
         });
         if stale {
@@ -1307,8 +1445,142 @@ pub fn update_water_sky(
 }
 
 #[cfg(test)]
+mod lamp_tests {
+    use super::*;
+    use crate::mesh_blend_shader_tests::{compose, sources, vendored_modules};
+    use bevy::shader::ShaderDefVal;
+
+    fn cell_water() -> LampWater {
+        LampWater { near: 0.0, far: 200.0, amount: 1.0, cell: true, placed: false, hue: Vec3::new(0.4, 0.8, 1.0) }
+    }
+
+    #[test]
+    fn a_lamp_path_counts_only_the_water_under_the_surface() {
+        // A lamp straight above a receiver 20 under the surface: 20 of water.
+        assert!((lamp_path_in_water(Vec3::new(0.0, -20.0, 0.0), 0.0, Vec3::new(0.0, 60.0, 0.0)) - 20.0).abs() < 1e-4);
+        // At 30 degrees above the horizon: twice the depth.
+        let lamp = Vec3::new(80.0 * 3f32.sqrt(), 60.0, 0.0);
+        assert!((lamp_path_in_water(Vec3::new(0.0, -20.0, 0.0), 0.0, lamp) - 40.0).abs() < 1e-3);
+        // A dry receiver, and a lamp under the surface, lose nothing to the water.
+        assert_eq!(lamp_path_in_water(Vec3::new(0.0, 5.0, 0.0), 0.0, Vec3::new(0.0, 60.0, 0.0)), 0.0);
+        assert_eq!(lamp_path_in_water(Vec3::new(0.0, -20.0, 0.0), 0.0, Vec3::new(0.0, -5.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn the_water_lets_less_through_over_a_longer_path() {
+        let w = cell_water();
+        let at = |l: f32| lamp_transmission(&w, l, 20.0);
+        assert!((at(0.0) - Vec3::ONE).abs().max_element() < 1e-6, "nothing lost at the surface");
+        let mut last = at(0.0);
+        for l in [10.0, 40.0, 90.0, 150.0, 199.0] {
+            let now = at(l);
+            assert!(now.cmple(last).all() && now.max_element() < last.max_element(), "{l}: {now} after {last}");
+            last = now;
+        }
+        assert_eq!(at(200.0), Vec3::ZERO, "opaque at the far plane, as the view ray is");
+        // The tint follows the water's hue: its strongest channel is kept most.
+        let t = at(40.0);
+        assert!(t.z > t.x);
+        // Placed water: the ramp capped at the amount, and no tint.
+        let placed = LampWater { cell: false, placed: true, amount: 0.5, ..w };
+        assert!((lamp_transmission(&placed, 1000.0, 20.0) - Vec3::splat(0.5)).abs().max_element() < 1e-6);
+    }
+
+    #[test]
+    fn only_the_lamps_lost_light_is_taken_from_the_bed() {
+        // Nothing lost: the bed as the opaque pass drew it.
+        assert_eq!(lamps_kept(Vec3::splat(1.5), Vec3::ZERO), Vec3::ONE);
+        // A flash as bright as the rest of the sum, half of it lost in the water: the display
+        // value goes from (rest + flash) to (rest + flash / 2), so 3/4 of it is kept.
+        let kept = lamps_kept(Vec3::splat(2.0), Vec3::splat(0.5));
+        assert!((kept - Vec3::splat(0.75f32.powf(2.2))).abs().max_element() < 1e-6);
+        // The bed never ends up darker than the rest of its light alone, nor brighter.
+        let all_lost = lamps_kept(Vec3::splat(2.0), Vec3::splat(1.0));
+        assert!((all_lost - Vec3::splat(0.5f32.powf(2.2))).abs().max_element() < 1e-6);
+        assert_eq!(lamps_kept(Vec3::splat(1.0), Vec3::splat(3.0)), Vec3::ZERO);
+    }
+
+    /// The shader's tint constants are the ones mirrored here.
+    #[test]
+    fn the_shader_takes_the_mirrored_constants() {
+        let wesl = include_str!("water.wesl");
+        assert!(wesl.contains(&format!("const SHALLOW_TINT_LENGTH: f32 = {SHALLOW_TINT_LENGTH:?};")));
+        assert!(wesl.contains(&format!("const SHALLOW_TINT_FLOOR: f32 = {SHALLOW_TINT_FLOOR:?};")));
+        assert!(wesl.contains(&format!("@if(!{WATER_PHYSICAL_DEF}) import bevy_pbr::render::{{")));
+    }
+
+    /// The water fragment composes and validates with the lamps' loss and without it (the
+    /// Physical lighting row), and only without the def reads the clustered lights.
+    #[test]
+    fn the_water_fragment_validates_with_and_without_the_lamps_loss() {
+        let mut modules = vendored_modules();
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (package, root) in [("nvf_assets", src.join("../nvf-assets/src")), ("nvforever", src.join("src"))] {
+            sources(&root, package, &root, &mut modules);
+        }
+        let mut defs: Vec<ShaderDefVal> = ["VERTEX_POSITIONS", "VERTEX_NORMALS", "VERTEX_UVS", "VERTEX_OUTPUT_INSTANCE_INDEX", "AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3", "VIEW_TRANSMISSION_TEXTURE", "DEPTH_PREPASS"].map(ShaderDefVal::from).to_vec();
+        defs.extend([("MATERIAL_BIND_GROUP", 3), ("MAX_DIRECTIONAL_LIGHTS", 10), ("MAX_CASCADES_PER_LIGHT", 4), ("MAX_RECT_LIGHTS", 1)].map(|(d, n)| ShaderDefVal::UInt(d.into(), n)));
+        // Android Early-Z variant (no NVF_WATER_SEEN_BUFFER): zero fragment read_write SSBO and zero discard.
+        let android_wgsl = compose(&modules, "embedded://nvforever/water.wesl", &defs);
+        assert!(android_wgsl.contains("lamps_through_water"), "the lamps' loss is drawn");
+        assert!(!android_wgsl.contains("water_seen"), "Android Early-Z water must omit fragment read_write SSBO");
+        assert!(!android_wgsl.contains("discard;"), "Android Early-Z water must emit zero OpKill discards");
+
+        // Desktop variant (with NVF_WATER_SEEN_BUFFER): binds water_seen and keeps early
+        // discard before apply_pbr_lighting so occluded desktop fragments skip lighting.
+        let mut desktop_defs = defs.clone();
+        desktop_defs.push(WATER_SEEN_BUFFER_DEF.into());
+        let on = compose(&modules, "embedded://nvforever/water.wesl", &desktop_defs);
+        assert!(on.contains("lamps_through_water"), "the lamps' loss is drawn");
+        assert!(on.contains("water_seen"), "Desktop water keeps visibility counter SSBO");
+        let frag_idx = on.find("fn fragment(").expect("Desktop WGSL defines fn fragment");
+        let open_brace = on[frag_idx..].find('{').expect("fn fragment opening brace") + frag_idx;
+        let mut depth = 0usize;
+        let mut frag_end = on.len();
+        for (offset, ch) in on[open_brace..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        frag_end = open_brace + offset + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let frag_body = &on[frag_idx..frag_end];
+        let discard_idx = frag_body.find("discard;").expect("Desktop variant emits discard");
+        let lighting_idx = frag_body.find("apply_pbr_lighting(").expect("Desktop variant calls apply_pbr_lighting");
+        assert!(discard_idx < lighting_idx, "Desktop water must keep early discard before apply_pbr_lighting");
+        desktop_defs.push(WATER_PHYSICAL_DEF.into());
+        let off = compose(&modules, "embedded://nvforever/water.wesl", &desktop_defs);
+        assert!(!off.contains("lamps_through_water"), "the Physical row keeps the bed's lamps");
+    }
+}
+
+#[cfg(test)]
 mod wet_tests {
     use super::*;
+
+    #[test]
+    fn caustic_sun_scaled_is_exact_at_one_and_scales_otherwise() {
+        let mut sky = crate::sky::authored_session_sky();
+        sky.climate.sunrise = (5.0, 7.0);
+        sky.climate.sunset = (18.0, 20.0);
+        sky.weather.colors = vec![vec![[220, 200, 180]; 4]; 10];
+        sky.hour = 12.0;
+        let base = caustic_sun(&sky);
+        assert!(base.w > 0.0, "midday exterior sun should light caustics");
+        assert_eq!(caustic_sun_scaled(&sky, 1.0), base);
+        assert_eq!(caustic_sun_scaled(&sky, f32::NAN), base);
+        let half = caustic_sun_scaled(&sky, 0.5);
+        assert_eq!(half.truncate(), base.truncate());
+        assert!((half.w - base.w * 0.5).abs() < 1e-6);
+        let clamped = caustic_sun_scaled(&sky, 9.0);
+        assert!((clamped.w - base.w * 3.0).abs() < 1e-6);
+    }
 
     #[test]
     fn shot_rings_keep_the_latest_entries_and_expire_across_the_shader_clock_wrap() {

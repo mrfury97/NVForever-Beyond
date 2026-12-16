@@ -1,0 +1,14 @@
+[[scenario]]
+name = "latency-reduction-direct"
+source = "#2224, #2317, docs/design/latency-reduction.md: without Streamline the direct latency route retains its startup availability and on-switch messages"
+note = "[documented: upscaler.rs::UpscalerStartup::new] NVF_DLSS_PRELOAD=0 skips Streamline unless DLSS is chosen. Explicit Off choices and the empty DLSS fixture keep inherited files and saved choices out."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/anti_lag.rs", "engine/nvforever/src/nv_low_latency.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/main.rs", "engine/vendor/bevy_render/src/renderer/**", "engine/vendor/bevy_render/src/settings.rs", "engine/vendor/wgpu-hal/src/vulkan/**", "engine/Cargo.toml"]
+env = { WGPU_BACKEND = "vulkan", NVF_DLSS_PRELOAD = "0", NVF_DLSS_DIR = "{repo}/tools/smoke/fixtures/dlss-empty", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "off", "--frame-generation", "off", "--latency-reduction", "--no-voice", "--no-lodgen"]
+run_seconds = 12
+expect = [
+  { re = 'latency reduction: (AMD Anti-Lag \(VK_AMD_anti_lag\) available|NVIDIA low latency \(VK_NV_low_latency2\) available|not available) on ', label = "the direct driver's availability without Streamline" },
+  { re = 'latency reduction: on \((AMD Anti-Lag|NVIDIA low latency|not available on this GPU)\)', label = "the direct latency switch on without Streamline" },
+]
+forbid = ["NVIDIA Reflex", "DLSS: slInit:", "DLSS: route:", "Validation Error", "Caught rendering error"]

@@ -18,9 +18,22 @@
 //! critical hits [observed: the owner, 2026-11-17]. It shakes the
 //! view only with the Gore Shake setting (Gameplay › Camera) on, off by default [design:
 //! the owner, 2026-11-17]; real explosions shake it either way.
+//!
+//! An explosion that is a push only ([`push_only`]) neither shakes the view nor rumbles
+//! the controller (`crate::rumble`) [design: #7716; whether the original shakes for such
+//! explosions is not known]. It is one whose EXPL does no damage (DATA damage 0), has no
+//! model (no MODL), no sound of its own (DATA sound 1 and sound 2 none, read from the
+//! effect forms when they are loaded), no radiation (DATA radiation level 0) and no
+//! object effect (no EITM): what is left of it is its DATA force, which pushes loose
+//! objects. Mods place such explosions to nudge a corpse or clutter (a player report
+//! [observed: R-TTHWKY4R] logged 19 of a mod's `aaaNudgeExplosion` and
+//! `aaaNudgeExplosion2` within 1.5 s at a corpse, felt as a strong shake after the kill).
+//! An explosion whose EXPL is not loaded shakes as before (by its distance alone).
 
 use crate::combat::{Combat, ExplosionFx};
 use crate::player::Player;
+use crate::sfx::Sfx;
+use fnv_combat::data::ExplosionStats;
 use crate::{PlaySet, PlayerCamera};
 use bevy::prelude::*;
 
@@ -49,6 +62,26 @@ fn shakes_view(e: &ExplosionFx, gore: GoreShake) -> bool {
     !e.gore || gore.0
 }
 
+/// Whether an EXPL `x` is a push only, with its effect form `fx` when loaded (module notes).
+pub fn push_only(x: &ExplosionStats, fx: Option<&fnv_combat::fx::ExplosionFx>) -> bool {
+    let no_model = |m: Option<&String>| m.is_none_or(|m| m.trim().is_empty());
+    x.damage <= 0.0
+        && no_model(x.model.as_ref())
+        && fx.is_none_or(|f| no_model(f.model.as_ref()) && f.sound_1.is_none() && f.sound_2.is_none())
+        && x.radiation_level <= 0.0
+        && x.enchantment.is_none()
+}
+
+/// The radius (EXPL DATA) of explosion `e` when it is felt at all (shakes the view or
+/// rumbles the pad): `None` for a push only (module notes); 0 when its EXPL is not loaded.
+pub fn felt_radius(e: &ExplosionFx, combat: Option<&fnv_combat::CombatForms>, fx: Option<&fnv_combat::fx::FxForms>) -> Option<f32> {
+    let Some(x) = combat.and_then(|c| c.explosions.get(&e.explosion)) else { return Some(0.0) };
+    if push_only(x, fx.and_then(|f| f.explosions.get(&e.explosion))) {
+        return None;
+    }
+    Some(x.radius)
+}
+
 /// The shakes under way: strength (0 to 1), seconds left, their whole length.
 #[derive(Resource, Default)]
 struct Shakes(Vec<(f32, f32, f32)>);
@@ -71,15 +104,22 @@ fn shake(
     scale: Res<ShakeScale>,
     gore: Res<GoreShake>,
     combat: Option<Res<Combat>>,
+    sfx: Option<Res<Sfx>>,
     player: Option<Res<Player>>,
     mut booms: MessageReader<ExplosionFx>,
     mut shakes: ResMut<Shakes>,
     mut cams: Query<&mut Transform, With<PlayerCamera>>,
+    mut push_logged: Local<bool>,
 ) {
     for e in booms.read() {
         let Some(feet) = player.as_deref().map(|p| p.feet) else { continue };
-        let radius = combat.as_deref().and_then(|c| c.forms.explosions.get(&e.explosion)).map_or(0.0, |x| x.radius);
         let d = Vec3::from(feet).distance(Vec3::from(e.point));
+        let Some(radius) = felt_radius(e, combat.as_deref().map(|c| &c.forms), sfx.as_deref().map(|s| &s.forms)) else {
+            if crate::rumble::explosion(d, 0.0).is_some() && !std::mem::replace(&mut *push_logged, true) {
+                info!("shake: {} {d:.0} units away is a push only (no damage, model or sound): the view stays still", e.explosion);
+            }
+            continue;
+        };
         let Some(p) = crate::rumble::explosion(d, radius) else { continue };
         let shakes_it = shakes_view(e, *gore);
         if e.gore {
@@ -112,7 +152,7 @@ impl Plugin for ShakePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ShakeScale>().init_resource::<GoreShake>().init_resource::<Shakes>().add_message::<ExplosionFx>().add_systems(
             Update,
-            shake.in_set(PlaySet::Physics).after(crate::control::place_camera).after(crate::script_camera::script_camera).after(crate::free_cam::fly),
+            shake.in_set(PlaySet::Physics).after(crate::control::place_camera).after(crate::script_camera::script_camera).after(crate::free_cam::fly).after(crate::dialogue_orbit::orbit),
         );
         crate::settings::add_setting(
             app,
@@ -153,5 +193,41 @@ mod tests {
         assert!(shakes_view(&boom(true), GoreShake(true)));
         assert!(shakes_view(&boom(false), GoreShake(false)), "a real explosion shakes it either way");
         assert!(shakes_view(&boom(false), GoreShake(true)));
+    }
+
+    fn boom(id: u32) -> ExplosionFx {
+        ExplosionFx { explosion: fnv_sim::FormId(id), point: [0.0; 3], cause: None, normal: None, look: crate::combat::ExplosionLook::Own, gore: false, shared: false, own: false, remote: false }
+    }
+
+    #[test]
+    fn a_push_only_explosion_does_not_shake() {
+        // A mod's nudge: no damage, no model, no sound, only force.
+        let nudge = ExplosionStats { edid: Some("aaaNudgeExplosion".into()), force: 50.0, radius: 100.0, ..Default::default() };
+        let silent = fnv_combat::fx::ExplosionFx::default();
+        assert!(push_only(&nudge, Some(&silent)));
+        assert!(push_only(&nudge, None), "sound forms not loaded: by the rest");
+        let mut combat = fnv_combat::CombatForms::default();
+        combat.explosions.insert(fnv_sim::FormId(0x0C00_0001), nudge.clone());
+        assert_eq!(felt_radius(&boom(0x0C00_0001), Some(&combat), None), None, "right at the player's feet, no shake");
+        // Any one of damage, a model, a sound, radiation or an object effect makes it felt.
+        assert!(!push_only(&ExplosionStats { damage: 1.0, ..nudge.clone() }, Some(&silent)));
+        assert!(!push_only(&ExplosionStats { model: Some(r"Effects\Boom.NIF".into()), ..nudge.clone() }, Some(&silent)));
+        assert!(!push_only(&nudge, Some(&fnv_combat::fx::ExplosionFx { sound_1: Some(fnv_sim::FormId(7)), ..Default::default() })));
+        assert!(!push_only(&ExplosionStats { radiation_level: 5.0, ..nudge.clone() }, Some(&silent)));
+        assert!(!push_only(&ExplosionStats { enchantment: Some(fnv_sim::FormId(8)), ..nudge }, Some(&silent)));
+    }
+
+    #[test]
+    fn a_frag_explosion_still_shakes() {
+        // Made-up record (CONTRIBUTING: tests use invented names and values).
+        let frag = ExplosionStats { edid: Some("TestBoomExplosion".into()), model: Some(r"Effects\TestBoom.NIF".into()), damage: 70.0, force: 150.0, radius: 260.0, ..Default::default() };
+        let fx = fnv_combat::fx::ExplosionFx { model: frag.model.clone(), sound_1: Some(fnv_sim::FormId(9)), ..Default::default() };
+        assert!(!push_only(&frag, Some(&fx)));
+        let mut combat = fnv_combat::CombatForms::default();
+        combat.explosions.insert(fnv_sim::FormId(0x0001_0001), frag);
+        let radius = felt_radius(&boom(0x0001_0001), Some(&combat), None);
+        assert_eq!(radius, Some(260.0));
+        assert_eq!(crate::rumble::explosion(100.0, radius.unwrap()).map(|p| p.strong), Some(1.0));
+        assert_eq!(felt_radius(&boom(0x0002_0002), Some(&combat), None), Some(0.0), "an EXPL not loaded shakes as before");
     }
 }

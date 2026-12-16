@@ -1,0 +1,24 @@
+[[scenario]]
+name = "dlssg-cap-menu"
+source = "#2731, docs/design/dlss-frame-generation.md \"Frame pacing\": a frame rate limit of 144 (the test aid --frame-cap, as --log-frame-times leaves the page's row out) handed to Reflex whole, on frames shown, in play and while the pause menu has DLSS-G's mode off; never divided by the frames DLSS-G presents (Reflex's limit holds the frames shown, generated ones included: dividing it held 2x at half the real frames, 2026-11-23)"
+note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on. Generated frames stays at its default, 2x."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/nv_low_latency.rs"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-cap-menu-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:13" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--frame-cap", "144", "--no-voice", "--no-lodgen"]
+run_seconds = 36
+expect = [
+  { re = 'DLSS-G: Reflex options( set again for a new swapchain)?: mode eLowLatency, frame limit 6944 us a frame shown: eOk \(swapchains made: [1-9]\d*\)', label = "the whole limit of 144 handed to Reflex once a swapchain exists" },
+  { re = 'DLSS-G: options: mode Off \(resources kept\)', label = "the pause menu turned DLSS-G's mode off" },
+]
+forbid = [
+  { re = '\]\[streamline\]\[error\]', label = "an error from Streamline in dlssg-cap-menu (e.g. a tagged image's format it cannot read)" },
+  { text = "Validation Error", label = "a Vulkan validation error" },
+  { re = 'Reflex options( set again for a new swapchain)?: mode \w+, frame limit [^:]+: e(?!Ok)', label = "slReflexSetOptions refused" },
+  { re = 'Reflex options( set again for a new swapchain)?: mode \w+, frame limit (?!6944 us)\d+ us', label = "a limit other than 144's whole (divided by the frames DLSS-G presents)" },
+  { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk (frame generation ended)" },
+  { text = "tried again each frame", label = "slDLSSGSetOptions or slReflexSetOptions failing" },
+  { re = 'present and acquire errors since last: [1-9]', label = "a VkResult error from DLSS-G's error callback (out of date counted apart)" },
+]

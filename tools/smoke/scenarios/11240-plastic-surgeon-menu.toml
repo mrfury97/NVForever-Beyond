@@ -1,0 +1,27 @@
+[[scenario]]
+name = "plastic-surgeon-menu"
+source = "owner todo 6 task 3: ShowPlasticSurgeonMenu opens the character creator as the plastic surgeon, the face, eyes and brows only (docs/spec-notes/character-creator.md §11)"
+areas = ["chargen", "menus"]
+paths = ["engine/nvf-play/src/creator.rs", "engine/nvf-play/src/creator/**", "crates/fnv-game/src/functions/misc.rs"]
+# As barber-menu: the console runs the function once the scripts run (14 s), --no-messages
+# closes the add-ons' OK-only start-up boxes, script menus stay open.
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "14:ShowPlasticSurgeonMenu;14.3:close", NVF_PLAY_TEST_CREATOR = "17:next:Starting face,17.5:set:Nose - short / long:0.8,18:next:Eye colour,18.5:next:Brows,19:random,19.5:next:Hair style,20:next:Origin,20.5:tab:hair,22:done", NVF_PLAY_TEST_SHOTS = "16.5:surgeon_open.png,21:surgeon_changed.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+order = [[
+  "console: > ShowPlasticSurgeonMenu",
+  "script: menu 1036 open",
+  "creator: open on",
+  "creator: as the plastic surgeon (ShowPlasticSurgeonMenu): the face, eyes and brows only",
+  "creator: camera on opening: 42 units away, looking 2 under the eye (the face)",
+  "creator: Starting face Face 1",
+  "creator: Nose +60",
+  "creator: Eye colour",
+  "creator: Brows",
+  "creator: randomised",
+  'test aid: creator: no row "Hair style"',
+  'test aid: creator: no row "Origin"',
+  "creator: done (test aid NVF_PLAY_TEST_CREATOR)",
+  "creator: closed",
+]]
+manual = "surgeon_open.png: the panel titled SURGEON with BASICS, FACE, DETAIL, SKIN, EYES (no HAIR) and on Basics only the starting face and age, framed on the face; surgeon_changed.png: another face, the same hair"

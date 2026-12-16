@@ -1,0 +1,14 @@
+[[scenario]]
+name = "bear-trap"
+source = "CLAUDE.md: after changes to groups' sound keys (activators.md §6–§8): the bear trap"
+areas = ["actor-groups", "object-anims"]
+paths = ["engine/nvforever/src/object_anims.rs", "engine/nvforever/src/actor_groups.rs", "engine/nvf-assets/src/material_anim.rs"]
+note = "the gecko hunters 0x00165185-0x00165187 and the geckos 0x00157B3D/E are disabled at 1 s: since creatures spring traps (8f2b0f92) a hunter walked into the other trap 0x0015834C, a second group sound, and they killed the player"
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "1:call:0x00165185:Disable,1:call:0x00165186:Disable,1:call:0x00165187:Disable,1:call:0x00157B3D:Disable,1:call:0x00157B3E:Disable,11:var:0x0002012B:trapbearskillreq01:0,15:activate:0x00165495,15.1:button:1" }
+args = ["--play", "--pos=-68124,-17000,9100", "--hour", "12", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 20
+expect = [
+  { text = "playgroup: 0x00165495 passes the sound key TRPBearFire of Forward at 0.033 s", count = 1 },
+  { re = 'anim sounds summary:.*\b1 object group sounds' },
+]

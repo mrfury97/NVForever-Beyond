@@ -1,0 +1,16 @@
+[[scenario]]
+name = "modded-flamer-tank-on-back"
+source = "#6040 (player report R-2LM4MCHE): the Flamer with Expanded Fuel Tanks (WeapFlamer 0000432D, mod 1) held its MWD1 flamerExpandedTanksGO.nif, a ground object with the tank fused to the gun, so in third person the tank floated beside the player. A combination model that is a ground object is held as the file without GO (flamerExpandedTanks.nif, the model of the record's own WNM1 form), whose Backpack node hangs the tank from Bip01 Spine2 (fnv_actor::records::held_mod_model; weapon-mods.md §3)"
+note = "Goodsprings, the player given the Flamer at 6 s, equips it at 6.3 s, mod 1 put on by NVSE SetEquippedWeaponModFlags 1 at 8 s, turned round at 8.5 s (the wall behind the start pulls the third-person camera into the head), third person at 9 s, drawn at 10 s; shot third_modded_flamer.png at 13 s shows the red expanded tank on the back and the gun in the hands"
+areas = ["combat", "player-body"]
+paths = ["crates/fnv-actor/src/records.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:call:player:AddItem:WeapFlamer:1,6.3:call:player:EquipItem:WeapFlamer,8:call:player:SetEquippedWeaponModFlags:1", NVF_PLAY_TEST_CONTROL = "9:view,10:weapon", NVF_PLAY_TEST_LOOK = "8.5:180:-10", NVF_PLAY_TEST_SHOTS = "13:third_modded_flamer.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = '(?i)weapon \S+: its mods. model weapons\W+2handhandle\W+flamerExpandedTanksGO\.nif is a ground object; held as weapons\W+2handhandle\W+flamerExpandedTanks\.nif', min = 1, label = "the Expanded Fuel Tanks ground object is held as the file without GO" },
+  { re = '(?i)player weapon: mods 1 on, models Some\("weapons\W+2handhandle\W+flamerExpandedTanks\.nif"\)', label = "with the mod on, third person holds flamerExpandedTanks.nif" },
+  { re = '(?i)player weapon model \(Third person\): meshes\W+weapons\W+2handhandle\W+flamerexpandedtanks\.nif: shape\(s\) hung from bones of their own: 3 on Bip01 Spine2', label = "its three tank shapes hang from the spine" },
+  { re = '(?i)player weapon model \(Third person\): \S*flamerexpandedtanksgo\.nif', count = 0, label = "the ground object is not held (before #6040: the tank floated beside the player)" },
+  { re = 'player weapon .*: model not loaded', count = 0, label = "no weapon model fails to load" },
+]

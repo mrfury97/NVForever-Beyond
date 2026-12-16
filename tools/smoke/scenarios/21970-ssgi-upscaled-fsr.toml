@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ssgi-upscaled-fsr"
+source = "[design, #5222] engine/nvforever/src/ssgi.rs half_size: FSR at Performance (half the picture each way, 1920 x 1080 drawn at 960 x 540) gives half targets of 480 x 270; the pass draws without a pipeline or rendering error"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/ssgi.rs", "engine/nvforever/src/ssgi.wesl"]
+env = { NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1920x1080", "--graphics-only", "ssgi", "--upscaler", "fsr", "--upscaler-quality", "performance"]
+run_seconds = 20
+expect = [
+  { text = "ssgi: active", count = 1, label = "the pass drew under FSR Performance" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error under FSR Performance" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good under FSR Performance" },
+  { text = "DeviceLost", label = "the GPU device was lost under FSR Performance" },
+]
+note = "Written 2026-12-02 for #5392."

@@ -1,0 +1,26 @@
+[[scenario]]
+name = "volumetric-clouds-taa"
+source = "[design, #3032] engine/nvforever/src/medium.rs, medium_trace.wesl, medium_resolve.wesl: the volumetric medium's default mode under native TAA at a fixed 1280x720, the view standing still (the turn: volumetric-clouds-taa-turn), at the level High: the buffer at two fifths (512x288) and its 171x96 trace target are made, both passes' pipelines compile, the trace pass draws, and the flat layers give way only after the proxy's pipeline is ready, without a shader, pipeline or rendering error"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium*", "engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/cloud_noise.rs", "engine/nvforever/src/taa.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--size", "1280x720", "--graphics-only", "volumetric-clouds-high,taa"]
+run_seconds = 20
+expect = [
+  { text = "volumetric clouds: level High (far buffer scale 2.5, probe spacing x1)", count = 1, label = "the level named is in force, the view still" },
+  { text = "volumetric medium: far buffer 512x288 (two fifths of the main pass's render size), one ray in nine a frame into 171x96", label = "two fifths of 1280x720, one ray per 3x3 tile, the view still" },
+  { text = "volumetric medium: trace pass drawn (512x288 buffer, render size 1280x720, one ray in nine into 171x96, reconstructed; view: 1 samples, jittered)", label = "both passes drew, at two fifths of the render size, on a single-sampled jittered view, the view still" },
+  { re = 'graphics: light glow, temporal anti-aliasing, volumetric clouds$', label = "TAA is the anti-aliasing in force (not the multisampling), the view still" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_resolve_pipeline', label = "the reconstruction compiles, the view still" },
+]
+order = [[
+  { re = 'pipeline \d+ ready after \d+ ms: volumetric_clouds_pipeline', label = "the proxy's own pipeline is ready, the view still" },
+  { text = "volumetric medium: far buffer 512x288 written whole and volumetric_clouds_pipeline ready, the clouds drawn from it", label = "before the flat layers give way, the view still" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the medium under TAA, the view still" },
+  { re = 'pipeline \d+ failed after \d+ ms: (medium_|volumetric_clouds_pipeline)', label = "a pipeline of the medium or the proxy failed under TAA, the view still" },
+  { text = "volumetric medium: hand-back to the flat layers", label = "the volume handed back to the flat layers under TAA (a false hand-back), the view still" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good under TAA, the view still" },
+  { text = "failed to process shader", label = "a shader that does not build under TAA, the view still" },
+]

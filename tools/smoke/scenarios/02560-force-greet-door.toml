@@ -1,0 +1,14 @@
+[[scenario]]
+name = "force-greet-door"
+source = "owner's playtest list 7 items 41/42: Davison does not greet through his closed door (Game::greet_sight; actor-behaviour.md §5.6). Since #7293 his package (trigger location DavisonDialogTriggerREF, Do Not Control Target Movement off) waits for the player to step into the box inside his door, and nothing walks the player there"
+note = "REPCON basement: the player stands 586 units north of Davison (activate distance 600), behind his closed door (DavisonDoor 000BAE24, 500 units north of him; his trigger box runs from y -3068 to -2360, just inside it); at 20 s the player opens it and at 23 s the console moves the player 200 units south into the box (y -2450), as a player walking in would be. Harland (activate distance 1200) is 2,400 units off"
+areas = ["ai", "dialogue-packages"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-game/src/detection.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "20:activate:0x000BAE24", NVF_PLAY_TEST_CONSOLE = "23:player.setpos y -2450;23.3:close" }
+args = ["--cell", "RocketLabBasement", "--play", "--pos=464,-2250,8260", "--heading", "180", "--npc-packages", "DavisonREF,HarlandREF", "--no-voice"]
+run_seconds = 45
+order = [[
+  { re = 'DavisonREF: waits for the player to step into its trigger location', label = "Davison waits behind his closed door" },
+  { re = '0x000BAE24 activated by 0x00000014: .*"open":true', label = "the player opens the door" },
+  { re = 'dialogue: conversation with DavisonREF started', label = "he greets once the player steps in" },
+]]

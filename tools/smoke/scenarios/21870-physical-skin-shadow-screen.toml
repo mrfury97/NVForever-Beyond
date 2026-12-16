@@ -1,0 +1,24 @@
+[[scenario]]
+name = "physical-skin-shadow-screen"
+source = "#6466 (engine/nvforever/src/sss.wesl `nvf_skin_shadow_physical` at the screen-space scattering's narrower share, sss/screen.rs): as physical-skin-shadow with temporal anti-aliasing instead of multisampling, so the skin's light is split and blurred after the opaque pass (NVF_SKIN_SPLIT). The screen-space pass runs and the skin shaders compile and draw without a rendering error. Whether the blurred shadow on skin is neutral inside and warm only at its edge is checked in the picture by hand"
+note = "Written 2026-12-08 for #6466, not yet run. The same moves and shot as physical-skin-shadow"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/sss.wesl", "engine/nvforever/src/sss.rs", "engine/nvforever/src/sss/hook.rs", "engine/nvforever/src/sss/screen.rs", "engine/nvforever/src/sss_screen.wesl"]
+env = { NVFOREVER_HOME = "physical-skin-shadow-screen-home", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:SunnyRef:player:120:0:0", NVF_PLAY_TEST_TALK = "5:SunnyRef=", NVF_PLAY_TEST_TALK_DELAY = "8", NVF_PLAY_TEST_SHOTS = "10:skin_shadow_face_screen.png" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--graphics-only", "physical-pbr,subsurface-scattering,taa", "--sun-shadows", "--no-voice", "--no-messages"]
+run_seconds = 20
+manual = "skin_shadow_face_screen.png in the run's folder: as physical-skin-shadow's still, the skin softer; no dark red or maroon inside the shadows on her face"
+expect = [
+  { text = "physical PBR: on", count = 1, label = "Physical lighting is on with temporal anti-aliasing" },
+  { text = "subsurface scattering: on", count = 1, label = "the skin row is on, without multisampling" },
+  { re = 'graphics: .*physical PBR lighting, subsurface scattering', label = "the graphics line names Physical lighting and the skin row" },
+  { text = "screen-space skin scattering: active (separable 17-tap diffusion profile blur after the opaque pass)", count = 1, label = "the skin's light is blurred after the opaque pass" },
+  { text = "dialogue: conversation with SunnyRef started", label = "the conversation frames her face for the blurred still" },
+]
+forbid = [
+  { re = 'screen-space skin scattering: \S+ pipeline compilation failed', label = "a screen-space pass that does not compile" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the skin's light split" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (a split skin shader that does not compile)" },
+  { text = "not as expected (Bevy changed?)", label = "a patch's anchors missing with the skin's light split" },
+  { text = "DeviceLost", label = "the GPU device was lost with the skin's light split" },
+]

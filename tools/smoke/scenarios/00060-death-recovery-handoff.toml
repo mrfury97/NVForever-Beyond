@@ -1,0 +1,28 @@
+[[scenario]]
+name = "death-recovery-handoff"
+source = "original death reload observed in campaign o29_dmg (2026-11-08, #1858), docs/handoff/observer-checks.md item 89; bounded recovery policy in docs/spec-notes/player-death-recovery.md"
+note = "UNRUN: an isolated NVForever home saves a living player before KillActor; the existing load handoff must take over once, without overwriting that save. This is separate from the unchanged camera-only fade timing scenario."
+areas = ["save", "combat"]
+paths = ["engine/nvf-play/src/save.rs", "engine/nvf-play/src/save/death_recovery.rs", "engine/nvf-play/src/loading.rs", "engine/nvforever/src/handoff.rs"]
+env = { NVFOREVER_HOME = "death-recovery-home", NVF_PLAY_TEST_DEATH_RECOVERY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "20:save death-recovery-living;21:close;24:player.killactor;25:close", NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 90
+ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its world is in"
+expect = [
+  { re = 'save: wrote .*death-recovery-living\.nvfsave', count = 1, label = "one living save is written" },
+  { re = 'death recovery: loading .*death-recovery-living\.nvfsave after', count = 1, label = "death selects the living save once" },
+  { re = 'load: handing over to a new run with --load .*death-recovery-living\.nvfsave', count = 1, label = "one existing load handoff starts" },
+  { re = 'load: restored .*death-recovery-living\.nvfsave: \d+ changed references', count = 1, label = "the new run restores the living save" },
+  { re = 'handoff: window shown after [\d.]+ s$', label = "the new window is shown" },
+  { text = "the new run took over and its world is in; ending it", label = "the restored world comes in" },
+  { re = 'load: the new run is about to open its GPU device after [\d.]+ s; ending this one', label = "the old run ends after takeover, before the new run opens its GPU device" },
+  { text = "No living save could be loaded", count = 0, label = "the usable living save is not rejected" },
+  { re = 'before the world was in|before it was ready|the previous run did not end normally', count = 0, label = "no handoff timeout or crash" },
+]
+order = [[
+  { re = 'save: wrote .*death-recovery-living\.nvfsave', label = "save first" },
+  { re = 'death recovery: loading .*death-recovery-living\.nvfsave after', label = "then recover" },
+  { re = 'handoff: window shown after [\d.]+ s$', label = "new window shows" },
+  { re = 'load: restored .*death-recovery-living\.nvfsave', label = "restore after handoff" },
+  { text = "the new run took over and its world is in; ending it", label = "restored world ready" },
+]]

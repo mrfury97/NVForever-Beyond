@@ -1,0 +1,13 @@
+[[scenario]]
+name = "hud-menu-scale-write"
+source = "#2519: persist HUD 70% with menus 100%; changing HUD alone must not make menus follow on restart"
+note = "Set menu 50% then 100% and HUD 100% then 70%, so both independent keys are written even if this disposable home was used before. The following cases read this same home."
+areas = ["hud", "settings", "menus"]
+paths = ["engine/nvf-play/src/menu_scale.rs", "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvforever/src/settings.rs"]
+env = { NVFOREVER_HOME = "hud-menu-scale-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "10.5:menu-scale=50%,11:menu-scale=100%,11.5:ui-scale=100%,12:ui-scale=70%" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { text = "settings: menu-scale 100%", label = "menus saved independently at full size" },
+  { text = "settings: ui-scale 70%", label = "HUD alone is subsequently reduced" },
+]

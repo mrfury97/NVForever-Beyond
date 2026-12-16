@@ -1,0 +1,31 @@
+[[scenario]]
+name = "benny-suite-kill-blackout-lifts"
+source = "issue #7220 (player report): after seducing Benny in the Tops suite and killing him in his sleep the screen stayed black for good. The scene (FalloutNV.esm): INFO 0x001671F1's end script fades to black and starts vBennySexTimer; 1 s on, its script (SCPT 0x001672AF) applies MQ08AllBlackedOutISFX and has Benny start VDialogueBennyBennySexScene; the choice VDialogueBennyBennyTopic020 says INFO 0x0014785A, whose begin script is BennyREF.KillActor and whose end script alone sets bSexSceneDone, upon which the timer takes the blackout off, fades in and gives the controls back. The conversation used to end the moment Benny died (actor_gone) without that end script, so the blackout stayed; a line whose speaker dies is now said to its end and its end script runs (fnv_game dialogue.rs update_dialogue). Then a save made after it loads into a new run with nothing black on the screen"
+note = "2ETopsBennysFloor, where the report's player stood; the console gives the player Black Widow (HasPerk BlackWidow is the scene line's condition), moves Benny beside the player and runs INFO 0x001671F1's end script by hand (DisablePlayerControls, FadeToBlack2sISFX, StartQuest vBennySexTimer, fTimer 0, bRunTimer 1); the talk aid answers the conversation the timer starts with Topic020. The 'screen black' lines (imagespace.rs black_text) name what holds a black screen. The save and load at 75 s and 77 s come well after the scene (its first line's four responses take about 27 s without voice)"
+areas = ["dialogue", "quests", "imagespace", "save"]
+paths = ["crates/fnv-game/src/dialogue.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVFOREVER_HOME = "benny-kill-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "10:player.addperk BlackWidow;10.3:BennyREF.moveto player 0 120 0;10.6:DisablePlayerControls;10.9:ApplyImageSpaceModifier FadeToBlack2sISFX;11.2:StartQuest vBennySexTimer;11.5:set vBennySexTimer.fTimer to 0;11.8:set vBennySexTimer.bRunTimer to 1;12.1:close;75:save w7220-benny-kill;77:load w7220-benny-kill", NVF_PLAY_TEST_TALK = "12:*=VDialogueBennyBennyTopic020", NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
+args = ["--cell", "2ETopsBennysFloor", "--play", "--pos=739,1014,7240", "--heading", "90", "--hour", "22", "--no-voice", "--no-messages"]
+run_seconds = 150
+ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its world is in"
+order = [[
+  { re = 'dialogue: conversation with .*Benny.* started \(topic VDialogueBennyBennySexScene\)', label = "the timer has Benny start the scene's conversation" },
+  { re = 'image space modifiers on the screen: .*MQ08AllBlackedOutISFX', label = "and blacks the screen out" },
+  { re = 'dialogue: choice \d+ made: .*\[VDialogueBennyBennyTopic020\]', label = "the player kills him in his sleep" },
+  { re = 'dialogue: conversation with .*Benny.* ended \(goodbye, ', label = "the line is said to its end (not cut off as actor_gone)" },
+  { re = 'player controls: all enabled', label = "the controls come back after the scene" },
+  { re = 'image space modifiers on the screen: FadeInFromBlack2sISFX$', label = "the blackout is taken off and the fade in plays" },
+  { text = "screen black: no longer", label = "the screen is no longer black" },
+  { re = 'save: wrote .*w7220-benny-kill\.nvfsave', label = "the save is written" },
+  { re = 'load: restored .*w7220-benny-kill\.nvfsave', label = "the new run restores it" },
+  { text = "the new run took over and its world is in; ending it", label = "the new run's world comes in" },
+]]
+expect = [
+  { re = 'screen black: held by .*MQ08AllBlackedOutISFX', label = "the black screen names the blackout that holds it" },
+  { re = 'dialogue: conversation with .*Benny.* ended \(actor_gone', count = 0, label = "the conversation is not cut off by Benny's death" },
+  { re = 'screen black: held by', count = 0, after = 'load: restored', label = "nothing holds the loaded game's screen black" },
+  { re = 'image space modifiers on the screen: (?!none)', count = 0, after = 'load: restored', label = "and no modifier is on it" },
+]
+forbid = [
+  { text = "panicked", label = "a panic" },
+]

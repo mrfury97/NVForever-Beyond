@@ -1,0 +1,31 @@
+[[scenario]]
+name = "rtgi-entry-replaced"
+source = "[design, #3009] docs/design/rtgi-entry.md: with the entry's switch on, a travel that replaces one whose room is still being solved: the console's coc into the Prospector Saloon 12 s into a start in Doc Mitchell's house, and, as the worker starts on that visit, the same travel again under its screen (test aid NVF_PLAY_DEBUG_RTGI_ENTRY_AGAIN): the first saloon visit is left, its work dropped and nothing of it bound; the second binds or is refused on its own key"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect/worker.rs", "engine/nvf-play/src/loading.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_ENTRY_AGAIN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12:coc GSProspectorSaloonInterior;22:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+order = [[
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: (admitted, bound before the screen lifts|refused, \S.*; stock light for the visit)', label = "the house, from the start, lit or the stock light: rtgi-entry-start judges it (replaced)" },
+  { re = 'rtgi entry: test aid NVF_PLAY_DEBUG_RTGI_ENTRY_AGAIN: [0-9A-F]{8} visit 1: the same travel again while its room is solved', label = "travelled again mid-solve" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 1: left before it was done', label = "the first saloon visit is left, its work dropped" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 2: (admitted, bound before the screen lifts|refused, \S)', label = "the second binds or is refused on its own key" },
+  "loading screen down after",
+]]
+expect = [
+  { re = 'rtgi entry: test aid NVF_PLAY_DEBUG_RTGI_ENTRY_AGAIN: [0-9A-F]{8} visit \d+: the same travel again', count = 1, label = "the aid travels again once" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 2: its volume bound in the render world', max = 1, label = "the second saloon visit's volume bound once at most" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit 1: its volume bound', label = "the left visit's volume bound" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 1: (admitted|refused)', label = "a line of its own for the left visit, or its light bound" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (replaced)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the left visit's work on the queue (replaced)" },
+  { text = "GPU validation error", label = "a validation error with the left visit's work on the queue (replaced)" },
+]

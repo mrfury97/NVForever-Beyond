@@ -16,7 +16,7 @@ from smoke.scenarios import load  # noqa: E402
 
 class Bc5FieldSetupTests(unittest.TestCase):
     def scenario(self):
-        suite = load(HERE / "scenarios.toml")
+        suite = load(HERE / "scenarios")
         return suite, suite.by_name()["bc5-signed-normal-owned-field"]
 
     def test_actual_game_launch_supplies_explicit_aid_and_owned_relative_home(self):

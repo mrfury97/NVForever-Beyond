@@ -1,0 +1,14 @@
+[[scenario]]
+name = "mq-fail-dead-money-dog"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/fail-dead-money-dog.actions.json (DeadMoney.esm): part 1 to Dog found at the police station, then Dog killed: Find Collar 8 fails (NVDLC01MQ01a 255)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-dead-money-dog.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "DeadMoney.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-dead-money-dog.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Find Collar 8 failed (Dog dead, 255).stage", equals = 255, label = "fail-dead-money-dog milestone: Find Collar 8 failed: stage = 255" },
+  { json = "observations.?label=final: player after Dog's death.dead", equals = false, label = "fail-dead-money-dog final: player after Dog's death: dead = false" },
+  { json = "steps.*.error", count = 0, label = "fail-dead-money-dog: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-dead-money-dog: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the stage-coverage report of issue #940 (w6-scan)"

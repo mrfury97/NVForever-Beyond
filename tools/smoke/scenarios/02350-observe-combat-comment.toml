@@ -1,0 +1,13 @@
+[[scenario]]
+name = "observe-combat-comment"
+source = "GECK wiki Misc Tab: ObserveCombat is said by \"actors in 'spectator' mode -- watching a combat but not joining in\"; the package's Fallout behaviour Observe Combat allows it (fnv-ai social.rs, packages.md §7.7): a cazador fights the player (god mode) beside Easy Pete, who says one of his ObserveCombat lines (two short cheers); 300 units from the player in the fight, he runs from it (spectators \"run away if they get too close\" [documented: GECK wiki Packages], #960)"
+areas = ["ai", "dialogue"]
+paths = ["crates/fnv-ai/src/social.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:player:300:0:0,4:call:player:PlaceAtMe:NVCrCazador:1:600:0,4.5:combat:0xFF000000:player" }
+args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "EasyPeteRef"]
+run_seconds = 25
+expect = [
+  { re = 'EasyPeteRef: comments on the fight of .* \(\d+ units away\)', label = "Easy Pete comments on the fight" },
+  { re = 'EasyPeteRef: runs from the fight of .* \(\d+ units away\): too close to watch', label = "the fight within 600 units (a stand-in, packages.md §7.6b): he runs" },
+  { re = 'EasyPeteRef: flees from ', label = "to a flee spot away from it" },
+]

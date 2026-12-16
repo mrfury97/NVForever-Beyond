@@ -1,0 +1,11 @@
+[[scenario]]
+name = "gomorrah-dancers"
+source = "docs/spec-notes/furniture.md §3: the courtesan outside Gomorrah (0012299D, VStreetGomorrahBait01) on her dance marker (DanceMarker03 ref 0012299C, marker ID 20) dances: IsCurrentFurnitureObj of the form list DanceMarkerObjects picks NVDance before ChildBar's counter lean; the refs start disabled (the console enables her); frames in target/smoke (gomorrah_dancer*.png)"
+areas = ["furniture", "idles"]
+paths = ["crates/fnv-actor/src/furniture.rs", "crates/fnv-game/src/functions/furniture.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "1:0012299D.enable;1.2:close", NVF_PLAY_TEST_GOTO = "8:-634:6980:1030", NVF_PLAY_TEST_LOOK = "8.5:0:-8", NVF_PLAY_TEST_SHOTS = "12:gomorrah_dancer.png,12.5:gomorrah_dancer_1.png" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=-700,6900,1030", "--hour", "21", "--no-voice", "--no-messages", "--npc-sit", "0012299D=0012299C:45"]
+run_seconds = 14
+expect = [
+  { re = 'furniture: 0012299D goes to 0012299C by marker \d+ \(ID 20\).*clips \S*dance\S* / \S*dance', label = "the dance clips, not the child bar's counter lean" },
+]

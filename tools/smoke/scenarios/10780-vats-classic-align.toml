@@ -1,0 +1,32 @@
+[[scenario]]
+name = "vats-classic-align"
+source = "[design, #2659] Queue rows join target/part data names, displayed ammo subtracts queued reservations, and the classic enemy bar stays at bottom centre through playback (docs/design/vats-classic.md section 13; issue #2659 items 1-3)"
+note = "The vats-classic-menu-file scene: queue two attacks, undo both, queue one and accept. Queue text includes both names; ammo returns when undoing. No ammunition is consumed by queueing. Main-session before/after pictures also compare head and leg fill."
+areas = ["combat", "vats", "ui"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/hud.rs", "engine/nvf-play/src/hud_target.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvforever/src/vats_highlight.rs", "crates/fnv-game/src/ui_hud/copies.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:s,11.5:mouse-left,12:mouse-left,12.4:mouse-right,12.8:mouse-right,13.2:mouse-left,13.6:e", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 22
+order = [
+  [
+    { re = '1 queued \[Fiend Guard Dog: [^,\]]+\]', label = "queue row joins the target FULL and part name" },
+    { re = '2 queued \[Fiend Guard Dog: [^,\]]+, Fiend Guard Dog: [^,\]]+\]', label = "both rows keep both names" },
+    "vats mode: firing 1 marked shots",
+  ],
+  [
+    "hud: ammo count 6/18",
+    "hud: ammo count 5/18",
+    "hud: ammo count 4/18",
+    "hud: ammo count 5/18",
+    "hud: ammo count 6/18",
+  ],
+  [
+    "hud: classic VATS enemy bar bottom centre (target screen)",
+    "hud: classic VATS enemy bar bottom centre (playback)",
+  ],
+]
+expect = [
+  { re = 'hud: enemy health .* 0x[0-9A-F]{8} 100 %', label = "the selected target has a bar even at full health" },
+  { re = 'vats mode summary: entered 1 times, 3 marks, 1 shots, 26 AP spent', label = "only the accepted attack spends ammunition and AP" },
+]
+forbid = [{ text = "VATSMenu drawn by hand", label = "the file fell back to the engine-drawn screen" }]

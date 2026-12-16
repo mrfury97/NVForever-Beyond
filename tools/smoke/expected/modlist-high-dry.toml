@@ -1,7 +1,7 @@
 # The totals `fnvtool ext report {data} --mo2-profile <High and Dry profile> --schema
 # schemas/fnv` must print for the owner's High and Dry list (232 plugins, profile
 # "1 - Normal"; the NVR profiles add Cartographer.esp): the smoke scenario
-# modlist-high-dry (tools/smoke/scenarios.toml) expects each value below, by its JSON
+# modlist-high-dry (tools/smoke/scenarios/) expects each value below, by its JSON
 # path, to equal the run's (issue #2275). Counts only; nothing of the mods is kept here.
 #
 # units_picked: the units the game runs from their source text (they use the extender);

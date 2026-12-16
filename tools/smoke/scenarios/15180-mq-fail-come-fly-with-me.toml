@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-fail-come-fly-with-me"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-come-fly-with-me.actions.json: Come Fly With Me (VMS01), the fail: Manny's tip and Chris met (10-20), Chris killed (90), Jason Bright killed (102)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-come-fly-with-me.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-come-fly-with-me.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS01 10.stage", equals = 10, label = "fail-come-fly-with-me, milestone: VMS01 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS01 15.stage", equals = 15, label = "fail-come-fly-with-me, milestone: VMS01 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS01 20.stage", equals = 20, label = "fail-come-fly-with-me, milestone: VMS01 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS01 90.stage", equals = 90, label = "fail-come-fly-with-me, milestone: VMS01 90: stage = 90" },
+  { json = "observations.?label=milestone: VMS01 90.done.90", equals = true, label = "fail-come-fly-with-me, milestone: VMS01 90: done.90 = true" },
+  { json = "observations.?label=final: VMS01 102.stage", equals = 102, label = "fail-come-fly-with-me, final: VMS01 102: stage = 102" },
+  { json = "observations.?label=final: VMS01 102.done.102", equals = true, label = "fail-come-fly-with-me, final: VMS01 102: done.102 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-come-fly-with-me: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-come-fly-with-me: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

@@ -7,6 +7,4 @@
 #           ./nvforever.sh --play --cell Primm         (playing, straight in Primm)
 #           ./nvforever.sh --explore                   (the free-camera explorer)
 here=$(cd "$(dirname "$0")" && pwd)
-: "${NVF_PLAY_SCRIPT_FUNCTIONS:=$here/schemas/script/functions.json}"
-export NVF_PLAY_SCRIPT_FUNCTIONS
 exec "$here/nvforever" --esm-schema "$here/schemas/fnv" --nif-schema "$here/schemas/nif" "$@"

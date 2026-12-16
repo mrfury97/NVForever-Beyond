@@ -1,0 +1,30 @@
+[[scenario]]
+name = "pipboy-screen-fx"
+source = "docs/spec-notes/pipboy.md §3 'Page changes': on the arm a page change washes the screen and, as the test aid forces them, rolls it once through the vertical hold or shudders; a tab change brightens it a little; the beam still sweeps and the pages still draw"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy/transition.rs", "engine/nvf-play/src/pipboy/device_screen.rs", "engine/nvf-play/src/pipboy/test_aid.rs", "engine/nvforever/src/pipboy_arm.rs", "engine/nvf-assets/src/nif_material*", "engine/nvf-assets/src/nif_surface_bindings.wesl"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,13:glitch=hold,14:page=stats,15:glitch=shudder,15.5:page=data,16.5:glitch=plain,17:page=items,18:tab=1,19:glitch=off,19.5:page=stats,21:close", NVF_PLAY_TEST_SHOTS = "14.1:pipboy_fx_hold.png,15.6:pipboy_fx_shudder.png,17.05:pipboy_fx_plain.png,18.02:pipboy_fx_tab.png,20.5:pipboy_fx_after.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 23
+order = [[
+  "pipboy: up, page ITEMS tab Weapons",
+  "pipboy: the menus are on the model's screen",
+  "pipboy: page change transition vertical hold (270 ms)",
+  "pipboy: page change transition shudder (245 ms)",
+  "pipboy: page change transition plain (225 ms)",
+  "pipboy: tab change transition brighten (200 ms)",
+  { re = 'pipboy: page change transition (plain|shudder|vertical hold) \((225|245|270) ms\)', label = "the chances rolled again after glitch=off" },
+  "pipboy: down",
+]]
+manual = "the shots in the middle of each change (14.1 the roll, 15.6 the shudder, 17.05 the wash, 18.02 the tab's brighten) and after (20.5, STATS settled as before: pipboy.md section 3's numbers); the beam has no bands of about five rows on its rise"
+expect = [
+  { text = "pipboy: page change transition", count = 4, label = "one line a page change: the hold, the shudder, the plain one and the rolled one" },
+  { text = "pipboy: tab change transition brighten", count = 1, label = "one line for the tab change" },
+  { re = 'pipboy: the beam sweeps the screen \(2\.3 s, every 5\.12 s\)', label = "the beam at the measured speed and period" },
+  "pipboy: DATA",
+  "pipboy: STATS Status",
+]
+forbid = [
+  { text = "up, but the menus are not on the arm", label = "the arm up with nowhere to show the menus (#1330)" },
+  { re = '(?i)failed to process shader|wgpu error|validation error', label = "the screen's shader compiles (nif_material.wesl pipboy_picture)" },
+]

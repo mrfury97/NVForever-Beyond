@@ -1,0 +1,22 @@
+[[scenario]]
+name = "coop-lobby-page"
+source = "the Lobby menu, opened by the pause menu's Lobby entry between Co-op and Photo Mode [design, 2026-12-05]: three tabs (Gameplay, Progression, Social); the emote loadout on Social, who may kill NPCs in conversation on Gameplay, and the Extra co-op games row on Social (engine/nvf-play/src/lobby.rs, lobby_settings.rs, coop_talk.rs)"
+areas = ["coop", "menus"]
+paths = ["engine/nvf-play/src/lobby.rs", "engine/nvf-play/src/lobby_settings.rs", "engine/nvf-play/src/coop_talk.rs", "engine/nvf-play/src/extra_games.rs", "engine/nvf-play/src/emotes.rs", "tools/smoke/fixtures/coop-lobby-home/"]
+note = "A hosted co-op session (UDP port 27981, the matchmaking service in the game, no guest): the pause menu's Lobby entry taken (aid: lobby, which opens the menu directly), the Social tab (aid: tab=), its Emotes menu (aid: emotes), slot 3 chosen and given the wave, back to the tab, the host's rule \"Players can kill NPCs in conversation\" turned off and the host's \"Extra co-op games\" turned on (aid: setting=, which sets a row as a press on the menu does; neither row is on the Settings page any more, both are kept in coop-lobby.ini), then the Progression and Gameplay tabs. The menu is shot at the end. The run has its own home (tools/smoke/fixtures/coop-lobby-home, empty and not kept), so a run never touches a real home; a rerun there reads what the last run kept, so delete the folder's contents first."
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/coop-lobby-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27981", NVF_COOP_SIGNAL = "local", NVF_PLAY_TEST_LOBBY = "12:lobby,13:tab=social,14:emotes,15:slot=3,16:equip=wave,18:back,20:setting=kill-in-conversation=0,21:setting=extra-coop-games=1,22:tab=progression,23:tab=gameplay,24:shot=lobby_page.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 26
+expect = [
+  { re = 'co-op: hosting on UDP port 27981 \(encrypted', label = "the lobby opens: a co-op session" },
+  { text = "lobby: Lobby", label = "the pause menu's Lobby entry is taken" },
+  { text = "lobby: Options screen", label = "the Lobby menu opens" },
+  { text = "lobby: Emotes", label = "its Emotes menu opens" },
+  { re = 'emotes: slot 3 is now wave', label = "slot 3 is given the wave" },
+  { text = "lobby settings: kill-in-conversation 0", label = "the host's rule is taken" },
+  { text = "co-op talk: players cannot kill NPCs in conversation", label = "the rule turned off, kept in the settings" },
+  { text = "lobby settings: extra-coop-games 1", label = "the host's Extra co-op games row is taken" },
+  { text = "co-op: extra games on", label = "off by default, turned on by the host, kept in the settings" },
+  { text = "lobby: Pane(Progression)", label = "the Progression tab opens" },
+  { text = "lobby: Pane(Gameplay)", label = "the Gameplay tab opens" },
+]

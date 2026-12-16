@@ -1,0 +1,14 @@
+id = "mojave-shop-addon"
+name = "Mojave Shop Add-on"
+version = "1.0.0"
+api = "0.3"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "MIT OR Apache-2.0"
+description = "Luau add-on depending on mojave-economy-core (^1.0), calling cross-mod RPCs across WIT and displaying live pub-sub telemetry on HUD."
+permissions = ["interop.call", "events", "ui.overlay"]
+function-prefix = "MojaveShop_"
+
+[dependencies]
+mojave-economy-core = "^1.0"

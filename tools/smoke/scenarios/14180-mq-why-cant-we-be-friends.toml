@@ -1,0 +1,28 @@
+[[scenario]]
+name = "mq-why-cant-we-be-friends"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/why-cant-we-be-friends.actions.json: Why Can't We Be Friends? (VMS42), Cooke's side: the fire geckos, the Great Khans accept the Powder Gangers (stage 40)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/why-cant-we-be-friends.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/why-cant-we-be-friends.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS42 10.stage", equals = 10, label = "why-cant-we-be-friends, milestone: VMS42 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS42 10.objective.10.displayed", equals = true, label = "why-cant-we-be-friends, milestone: VMS42 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS42 10.var.cookeGoKillGeckos", equals = 1.0, label = "why-cant-we-be-friends, milestone: VMS42 10: var.cookeGoKillGeckos = 1.0" },
+  { json = "observations.?label=milestone: VMS42 geckos dead.var.geckosDead", equals = 1.0, label = "why-cant-we-be-friends, milestone: VMS42 geckos dead: var.geckosDead = 1.0" },
+  { json = "observations.?label=milestone: VMS42 geckos dead.objective.10.completed", equals = true, label = "why-cant-we-be-friends, milestone: VMS42 geckos dead: objective.10.completed = true" },
+  { json = "observations.?label=milestone: VMS42 geckos dead.objective.30.displayed", equals = true, label = "why-cant-we-be-friends, milestone: VMS42 geckos dead: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VMS42 20.stage", equals = 20, label = "why-cant-we-be-friends, milestone: VMS42 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS42 20.objective.50.displayed", equals = true, label = "why-cant-we-be-friends, milestone: VMS42 20: objective.50.displayed = true" },
+  { json = "observations.?label=milestone: VMS42 20.var.cookeGoTalkToGreatKhans", equals = 1.0, label = "why-cant-we-be-friends, milestone: VMS42 20: var.cookeGoTalkToGreatKhans = 1.0" },
+  { json = "observations.?label=milestone: VMS42 objective 60.objective.50.completed", equals = true, label = "why-cant-we-be-friends, milestone: VMS42 objective 60: objective.50.completed = true" },
+  { json = "observations.?label=milestone: VMS42 objective 60.objective.60.displayed", equals = true, label = "why-cant-we-be-friends, milestone: VMS42 objective 60: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VMS42 objective 60.var.cookeTalkedToGreatKhans", equals = 1.0, label = "why-cant-we-be-friends, milestone: VMS42 objective 60: var.cookeTalkedToGreatKhans = 1.0" },
+  { json = "observations.?label=final: VMS42 40.stage", equals = 40, label = "why-cant-we-be-friends, final: VMS42 40: stage = 40" },
+  { json = "observations.?label=final: VMS42 40.done.40", equals = true, label = "why-cant-we-be-friends, final: VMS42 40: done.40 = true" },
+  { json = "observations.?label=final: VMS42 40.completed", equals = true, label = "why-cant-we-be-friends, final: VMS42 40: completed = true" },
+  { json = "observations.?label=final: VMS42 40.var.vEndingJoinedKhans", equals = 1.0, label = "why-cant-we-be-friends, final: VMS42 40: var.vEndingJoinedKhans = 1.0" },
+  { json = "steps.*.error", count = 0, label = "why-cant-we-be-friends: no step fails" },
+  { json = "given_errors.*", count = 0, label = "why-cant-we-be-friends: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

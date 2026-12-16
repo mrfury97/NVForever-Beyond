@@ -1,0 +1,14 @@
+[[scenario]]
+name = "lucky38-door-closed"
+source = "#1541: the Lucky 38's outer door (Lucky38EntranceDoorActor 0x00118E76) stands closed until Victor opens it: a closed door is drawn and collides in its model's stored pose, not at the end of its Close sequence, which for this model holds the panels slid aside (docs/spec-notes/doors.md §1)"
+note = "the player starts in front of the entrance on the Strip and walks at it for 5 s: before the fix it walked past Victor through the open panels to the casino's own door 0x0013BB17 and went in"
+areas = ["doors", "activation"]
+paths = ["crates/fnv-collide/src/anim.rs", "engine/nvforever/src/doors.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/doors.rs"]
+env = { NVF_PLAY_TEST_GOTO = "5:1300:5938:1100", NVF_PLAY_TEST_LOOK = "6:90:5", NVF_PLAY_TEST_SHOTS = "8:lucky38_door_closed.png", NVF_PLAY_TEST_MOVE = "9:1:0,14:0:0", NVF_PLAY_TEST_ACTIVATE = "14.5" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=3453,5400,1100", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+manual = "lucky38_door_closed.png: the four red panels with diamonds closed behind Victor"
+expect = [
+  { text = "Door (Open: Lucky 38 Casino)", count = 0, label = "the casino's door is not offered through the closed outer door" },
+  { text = '"result":"teleported","to_door":"0x00112078"', count = 0, label = "nobody goes in" },
+]

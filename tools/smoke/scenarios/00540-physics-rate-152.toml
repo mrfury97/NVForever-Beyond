@@ -1,0 +1,16 @@
+[[scenario]]
+name = "physics-rate-152"
+source = "docs/spec-notes/physics.md §5 (the physics rate): --physics-hz sets the rate for a run over the settings page's Physics rate; the start's log names it, the physics line carries it, and the steps a second of a run follow it"
+areas = ["physics", "profiling"]
+paths = ["engine/nvf-play/src/phys_rate.rs", "engine/nvf-play/src/phys_load.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/phys/step_lift.rs", "engine/nvforever/src/frame_pace.rs", "crates/fnv-phys/src/world.rs", "crates/fnv-phys/src/character.rs"]
+# A test aid makes the run unattended, so the player's own NVForever.ini is not read.
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_MOVE = "5:1:0,10:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "14", "--log-frame-times", "5", "--physics-hz", "152"]
+run_seconds = 25
+note = "The walking-steps range counts the steps of the 5 s run on the ground (step_lift's roughness tally, walking over 30 units/s): about 760 at 152 Hz, about 300 at 60. A guard fallback in this light scene would be a fault of its own (the exit line counts the switches)"
+expect = [
+  { re = 'phys: physics rate 152 Hz \(--physics-hz 152\)', count = 1, label = "the start names the rate and that the command line set it" },
+  { re = 'physics: [\d.]+ ticks a frame \(max \d+\) over [1-9]\d* frames, .* ms a tick, at 152 Hz', min = 1, label = "the physics line carries the rate" },
+  { re = 'physics: walking on the ground for (?P<n>\d+) steps', range = [450, 1200], label = "5 s of running at 152 steps a second, not 60" },
+  { re = 'physics rate: 152 Hz at exit, 152 Hz asked for; 0 switches by the guard', count = 1, label = "no fallback in Goodsprings at 152 Hz" },
+]

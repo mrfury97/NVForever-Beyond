@@ -1,0 +1,19 @@
+[[scenario]]
+name = "trudy-after-sunny-night"
+source = "#7257 (player report): as trudy-after-sunny-declined, at night. Trudy's packages need VFreeformGoodsprings.TrudyToBar 1 (set by her lines and Joe Cobb's package 0x0010663E); then she keeps the bar 8-20 and is in GSHouseInterior01 20-8 (GSTrudyEveningPackage20x2, GSTrudySleepPackage22x10), before it she stays where she is placed [observed: fnvtool ai day, ai show]"
+note = "the same game at 21:00: Sunny's tutorial ended at her first choice enables Trudy behind the bar; after the argument she sets off for her house, and the player who asks her at once still starts Ghost Town Gunfight. A player arriving at the saloon later that night finds it without her, as the data has it"
+areas = ["dialogue", "quests"]
+paths = ["crates/fnv-game/src/dialogue.rs", "engine/nvf-play/src/script_trigger.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "2:call:TrudyRef:GetDisabled,14:activate:ProspectorSaloonDoor,1@VCG02=10:objective_done:VCG02:10,50@VCG02=10:call:TrudyRef:GetDisabled,52@VCG02=10:walk:GSJoeCobbTriggerRef", NVF_PLAY_TEST_TALK = "0:*=VFreeformGoodspringsGSSunnySmilesTopic019;3@VCG02=10:SunnyRef=VCG02GSSunnySmilesTopic001;72@VCG02=10:TrudyRef=VFreeformGoodspringsGoodspringsRubyTopic000|leave" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "21"]
+run_seconds = 150
+order = [[
+  { text = "test aid calls GetDisabled on TrudyRef = 1", label = "at night too, Trudy starts disabled" },
+  { text = "SunnyRef says [VCG02LastObjective] 0x0015F8B6 response 1/2", label = "at night, Sunny's last line comes" },
+  { text = "script: TrudyRef enabled", label = "at night, it enables Trudy" },
+  { text = "test aid calls GetDisabled on TrudyRef = 0", label = "at night, Trudy is in the saloon" },
+  { text = "conversation between GSJoeCobbRef and TrudyRef started (topic GSJoeCobbIntro)", label = "at night, Joe Cobb's trigger starts the argument" },
+  { re = 'TrudyRef: walks to \(.*\) in GSHouseInterior01', label = "at night she sets off for her house" },
+  { text = "TrudyRef answers with 0x00104C54", label = "at night, the player asks her about the argument" },
+  { text = "script: VMS16 stage 5 set", label = "at night, her answer starts Ghost Town Gunfight" },
+]]

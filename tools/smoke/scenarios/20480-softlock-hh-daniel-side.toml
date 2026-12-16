@@ -1,0 +1,17 @@
+[[scenario]]
+name = "softlock-hh-daniel-side"
+source = "issue #7008 (players' reports 0.9.2: after siding with Daniel at the end of The Grand Staircase the controls stayed off and Flight from Zion stayed at 10): Daniel's line 0x010093AA (end script) turns the controls off and runs NVDLC02MQ05Timer for 30 s; its script (SCPT 0x0100EE65) then moves the player to NVDLC02MQ05PlayerMarkerREF and Joshua to NVDLC02MQ05WakingCloudMarkerREF, adds NVDLC02JoshuaMQ05ForceGreet1PACKAGE and calls ResetAI (which takes the script package off again, owner-decision-captures.md od_06); the package is in Joshua's own list (GetStage NVDLC02MQ05 >= 10, NVDLC02MQ06 < 10), so he chooses it, runs up and greets; his greeting 0x0100F8BD (end script) sets 20, whose stage script enables the controls [observed: fnvtool script decompile, ai show, esm decode]"
+note = "Zion Canyon near Joshua's camp; the console plays Daniel's line's end script at 3 s with the timer at 3 s instead of 30. The timer moves the player to the Pine Creek marker (a loading screen) and Joshua 674 units from it"
+areas = ["quests", "scripts", "dialogue", "ai"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/functions/ai_state.rs", "crates/fnv-game/src/functions/actor.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SOFTLOCK_SECS = "20", NVF_PLAY_TEST_CONSOLE = "3:startquest NVDLC02MQ05Timer;set NVDLC02MQ05Timer.ftimer to 3;set NVDLC02MQ05Timer.bruntimer to 1;disableplayercontrols;startquest NVDLC02MQ05;setstage NVDLC02MQ05 10;3.5:close" }
+args = ["--play", "--world", "NVDLC02ZionCanyon", "--pos=27700,-29000,5100", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+order = [[
+  { text = "player controls: movement, Pip-Boy, fighting disabled by scripts", label = "Daniel's line turns the controls off" },
+  { re = 'NVDLC02JoshuaRef: runs up to 0x00000014 to talk \(NVDLC02JoshuaMQ05ForceGreet1PACKAGE\)', label = "after the timer Joshua takes up his force-greet package" },
+  { re = 'NVDLC02JoshuaRef: starts a conversation with 0x00000014 .*\(NVDLC02JoshuaMQ05ForceGreet1PACKAGE\), line 0x..00F8BD', label = "he greets the player with 0x0100F8BD" },
+  "NVDLC02MQ05 stage 20 set",
+  { text = "player controls: all enabled", label = "stage 20 gives the controls back" },
+]]
+forbid = [{ re = 'softlock: controls_held', label = "the player is not left held" }]

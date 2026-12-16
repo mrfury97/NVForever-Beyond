@@ -1,0 +1,19 @@
+[[scenario]]
+name = "dialogue-dof-beard-chomps"
+source = "#6598 (player report, 0.9.2): in dialogue with Chomps Lewis the depth of field blurred his beard with the background. The blur now reads the main passes' depth, where the blended beard and brows wrote their own, not the depth prepass's copy, which holds only opaque and alpha-tested shapes (docs/spec-notes/image-modifiers.md §8.5)"
+note = "Chomps Lewis (QJChompsLewis, ACHR 0x000E5A68) in Sloan at noon at 1280x720: the player is put in front of him at 5 s and talks to him at 7 s. Shot chomps_dof.png at full zoom: the beard past the jaw's outline as sharp as the face, the background behind him blurred"
+areas = ["dialogue", "imagespace"]
+paths = ["engine/nvforever/src/imagespace*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_FACE = "5:000E5A68", NVF_PLAY_TEST_TALK = "7:0x000E5A68=", NVF_PLAY_TEST_TALK_DELAY = "6", NVF_PLAY_TEST_SHOTS = "11:chomps_dof.png" }
+args = ["--cell", "Goodsprings", "--pos=-27600,6650,6450", "--play", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+run_seconds = 34
+order = [[
+  { text = "image space blur depth: the main passes' (blended shapes that write depth included)", label = "the blur reads the main passes' depth, where blended head parts wrote theirs" },
+], [
+  { re = 'dialogue zoom: in on \S+ \(its head as drawn\)', label = "the view narrows on Chomps Lewis's head" },
+  { re = 'dialogue: conversation with \S+ ended', label = "the conversation ends" },
+], [
+  { re = 'depth of field: strength 1\.0, distance 32, range 512, focus \d+, back \(dialogue\)', label = "what is behind him is out of focus at full zoom" },
+  { re = 'dialogue: conversation with \S+ ended', label = "the conversation ends, with the blur on" },
+]]
+manual = "chomps_dof.png: the beard (and its edge past the cheeks and jaw) as sharp as his face; the background behind him blurred"

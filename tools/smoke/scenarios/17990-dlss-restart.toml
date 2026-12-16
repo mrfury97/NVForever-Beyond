@@ -1,0 +1,18 @@
+[[scenario]]
+name = "dlss-restart"
+source = "#2198, docs/design/dlss-upscaling.md \"Switching\": a cold start in dlss-restart-pick's home starts with DLSS Quality from the INI's upscaler and upscaler-quality lines (no --upscaler or --fsr given: in a test run a given switch wins over the INI) and DLSS draws"
+note = "runs after dlss-restart-pick in the same home; needs NVF_DLSS_DIR (NVIDIA's files)."
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "engine/nvforever/src/main.rs"]
+requires = ["NVF_DLSS_DIR"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlss-restart-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-lodgen"]
+run_seconds = 12
+expect = [{ re = 'DLSS: output observed: .*, generation 1, mean RGB', label = "DLSS's output seen after the black pre-clear, so NGX wrote it (dlss/evaluate.rs output proof)" }, 
+  { text = "upscaler: DLSS Quality chosen at start: Streamline loaded before the renderer", label = "the INI's DLSS Quality read before the renderer" },
+  "DLSS: route: interposer (the Vulkan instance was made through sl.interposer.dll)",
+  "upscaler: DLSS Quality asked for, DLSS Quality draws",
+  { re = 'DLSS: evaluate active: Quality \(MaxQuality\), 1280x720 output, HDR on, 853x480 -> 1280x720', label = "DLSS draws Quality, as the INI asked" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok after the restart, none failed" },
+]
+forbid = [{ re = 'DLSS: output not (observed|valid)' }, "DLSS: NGX reported an evaluate error", "dlss_output_proof", { text = "FSR dispatch active", label = "FSR drawing in a DLSS session" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "Validation Error", label = "a Vulkan validation error" }]

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "sunny-gas-station"
+source = "CLAUDE.md (PR #226): after changes to MoveTo of actors (actor-behaviour.md §5.1–§5.2): Sunny at the gas station"
+areas = ["ai", "dialogue-packages"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:start:VMS16,4:info:0x00105CC2:0x00104C7D" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 30
+expect = [
+  "SunnyRef: put at (512, -5971, 7554) in GSGasStation by a script (MoveTo)",
+  "Time to look alive",
+]

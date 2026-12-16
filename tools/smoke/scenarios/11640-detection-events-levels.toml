@@ -1,0 +1,13 @@
+[[scenario]]
+name = "detection-events-levels"
+source = "ESM audit group 6 (docs/design/detection.md §8): the player's two frag grenades in Goodsprings raise detection events in flight (PROJ VNAM) and as they go off (EXPL sound level), owned by the player"
+note = "the anim-state-throw setup: the player (GOD) draws five frag grenades (00004330) and throws two"
+areas = ["detection", "alert", "combat"]
+paths = ["engine/nvforever/src/detection.rs", "crates/fnv-game/src/detection.rs", "crates/fnv-game/src/awareness.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "00004330:5", NVF_PLAY_TEST_EQUIP = "00004330", NVF_PLAY_TEST_CONTROL = "14:weapon,17:fire,21:fire" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 26
+expect = [
+  { re = 'alert summary:.*\(\d+ impacts, (?P<n>\d+) projectiles in flight, \d+ explosions\)', range = [1, 1000], label = "the grenades in flight raise events (11 for one grenade seen 2026-10-23)" },
+  { re = 'alert summary:.*\(\d+ impacts, \d+ projectiles in flight, (?P<n>\d+) explosions\)', range = [1, 2], label = "each grenade's explosion raises an event (one or two thrown: the second throw at 21 s is not always reached)" },
+]

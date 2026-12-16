@@ -11,6 +11,9 @@ use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 
 use crate::extract::{self, first, global, has_flag, int, local_fid, num, text, Decoded, Issues};
 use crate::form::FormId;
@@ -190,6 +193,46 @@ pub struct Item {
     /// §22). `None` for other items. Not part of `fnv.sim.items/1`.
     #[serde(skip)]
     pub weapon_traits: Option<WeaponTraits>,
+}
+
+impl Item {
+    /// Construct a minimal runtime item (used by Code Mods 0.2 `content.define`).
+    pub fn minimal(kind: ItemKind, value: Option<i32>, weight: Option<f32>) -> Self {
+        Self {
+            kind,
+            value,
+            money: None,
+            weight,
+            slots: None,
+            projectile: None,
+            health: None,
+            non_playable: false,
+            cant_drop: false,
+            armor_class: ArmorClass::Light,
+            power_armor: false,
+            armor_dr: None,
+            armor_dt: None,
+            weapon_damage: None,
+            weight_mods: [0.0; 3],
+            drawable: kind == ItemKind::Weapon,
+            not_for_npcs: false,
+            thrown: false,
+            quest_item: false,
+            icon: None,
+            placed_count: None,
+            teaches: None,
+            cant_be_taken: false,
+            modulates_voice: false,
+            weapon_traits: None,
+        }
+    }
+
+    /// Whether this weapon can hurt anything ([`weapon_can_hurt`]: damage or a
+    /// projectile); an item whose damage is unknown (`weapon_damage` `None`, as a Code
+    /// Mods weapon's [`Item::minimal`]) counts as one that can.
+    pub fn can_hurt(&self) -> bool {
+        self.weapon_damage.is_none_or(|d| weapon_can_hurt(d, self.projectile.is_some()))
+    }
 }
 
 /// A weapon's WEAP fields that its damage per second and its use by an actor depend on
@@ -408,6 +451,102 @@ pub const BASE_SIGS: &[&[u8; 4]] = &[
     b"CMNY", b"CONT", b"DOOR", b"ACTI", b"TACT", b"FURN", b"NPC_", b"CREA", b"LVLI", b"PROJ", b"TERM",
 ];
 
+/// Interior-mutable runtime overlay for Code Mods 0.2 `content.define`:
+/// holds runtime-defined `BaseForm`s, layered form patches, signatures,
+/// Editor IDs, and additive leveled-item injections with zero overhead when empty.
+/// Safe handle to a [`BaseForm`] borrowed either from the static load-order table
+/// (zero allocation) or from a reference-counted runtime overlay entry.
+#[derive(Clone, Debug)]
+pub enum FormRef<'a> {
+    Static(&'a BaseForm),
+    Runtime(Arc<BaseForm>),
+}
+
+impl Deref for FormRef<'_> {
+    type Target = BaseForm;
+
+    #[inline]
+    fn deref(&self) -> &BaseForm {
+        match self {
+            FormRef::Static(b) => b,
+            FormRef::Runtime(arc) => arc,
+        }
+    }
+}
+
+impl AsRef<BaseForm> for FormRef<'_> {
+    #[inline]
+    fn as_ref(&self) -> &BaseForm {
+        self
+    }
+}
+
+/// Safe handle to an [`Item`] borrowed either from the static load-order table
+/// or from a reference-counted runtime overlay entry.
+#[derive(Clone, Debug)]
+pub enum ItemRef<'a> {
+    Static(&'a Item),
+    Runtime(Arc<BaseForm>),
+}
+
+impl Deref for ItemRef<'_> {
+    type Target = Item;
+
+    #[inline]
+    fn deref(&self) -> &Item {
+        match self {
+            ItemRef::Static(i) => i,
+            ItemRef::Runtime(arc) => match &arc.data {
+                BaseData::Item(i) => i,
+                _ => unreachable!("ItemRef::Runtime always wraps BaseData::Item"),
+            },
+        }
+    }
+}
+
+impl AsRef<Item> for ItemRef<'_> {
+    #[inline]
+    fn as_ref(&self) -> &Item {
+        self
+    }
+}
+
+/// Safe handle to carried-item entries borrowed either from the static load-order
+/// table or from a reference-counted runtime overlay entry.
+#[derive(Clone, Debug)]
+pub enum EntriesRef<'a> {
+    Static(&'a [Entry]),
+    Runtime(Arc<BaseForm>),
+}
+
+impl Deref for EntriesRef<'_> {
+    type Target = [Entry];
+
+    #[inline]
+    fn deref(&self) -> &[Entry] {
+        match self {
+            EntriesRef::Static(entries) => entries,
+            EntriesRef::Runtime(arc) => match &arc.data {
+                BaseData::Container(c) => &c.entries,
+                BaseData::Actor(a) => &a.entries,
+                _ => unreachable!("EntriesRef::Runtime always wraps Container or Actor"),
+            },
+        }
+    }
+}
+
+#[derive(Default)]
+struct RuntimeFormOverlay {
+    /// Reference-counted active runtime or layered-patched `BaseForm`s.
+    /// Replacing or removing an entry drops only the overlay's `Arc`, so any
+    /// caller holding a `FormRef`/`ItemRef`/`EntriesRef` stays memory-safe.
+    bases: HashMap<FormId, Arc<BaseForm>>,
+    sigs: HashMap<FormId, [u8; 4]>,
+    edids: HashMap<String, FormId>,
+    /// Additive leveled-item injections keyed by `(list_id -> [(handle_token, entry)])`.
+    leveled_injections: HashMap<FormId, Vec<(u64, LeveledEntry)>>,
+}
+
 #[derive(Default)]
 pub struct FormStore {
     pub bases: BTreeMap<FormId, BaseForm>,
@@ -424,6 +563,9 @@ pub struct FormStore {
     /// Encounter zones (ECZN) by FormID.
     pub zones: HashMap<FormId, ZoneDef>,
     pub issues: Issues,
+    /// Fast-path guard: `false` when no Code Mods 0.2 runtime forms/patches/injections exist.
+    has_runtime_overlay: AtomicBool,
+    runtime_overlay: RwLock<RuntimeFormOverlay>,
 }
 
 impl FormStore {
@@ -499,14 +641,27 @@ impl FormStore {
         store
     }
 
-    pub fn get(&self, id: FormId) -> Option<&BaseForm> {
-        self.bases.get(&id)
+    pub fn get(&self, id: FormId) -> Option<FormRef<'_>> {
+        if self.has_runtime_overlay.load(Ordering::Acquire) {
+            if let Ok(ov) = self.runtime_overlay.read() {
+                if let Some(b) = ov.bases.get(&id) {
+                    return Some(FormRef::Runtime(Arc::clone(b)));
+                }
+            }
+        }
+        self.bases.get(&id).map(FormRef::Static)
     }
 
-    pub fn item(&self, id: FormId) -> Option<&Item> {
-        match &self.bases.get(&id)?.data {
-            BaseData::Item(i) => Some(i),
-            _ => None,
+    pub fn item(&self, id: FormId) -> Option<ItemRef<'_>> {
+        match self.get(id)? {
+            FormRef::Static(b) => match &b.data {
+                BaseData::Item(i) => Some(ItemRef::Static(i)),
+                _ => None,
+            },
+            FormRef::Runtime(arc) => match &arc.data {
+                BaseData::Item(_) => Some(ItemRef::Runtime(arc)),
+                _ => None,
+            },
         }
     }
 
@@ -518,7 +673,8 @@ impl FormStore {
     /// 9 and 49 without), by ShowOff's GetCalculatedItemValue, the value its page says
     /// the screen shows; docs/spec-notes/weapon-mods.md §6, issue #982].
     pub fn mods_value(&self, weapon: FormId, mods: u8) -> i32 {
-        let Some(t) = self.item(weapon).and_then(|i| i.weapon_traits.as_ref()) else { return 0 };
+        let Some(item) = self.item(weapon) else { return 0 };
+        let Some(t) = item.weapon_traits.as_ref() else { return 0 };
         t.mods
             .iter()
             .enumerate()
@@ -547,16 +703,30 @@ impl FormStore {
     }
 
     /// Carried-item entries of a container or actor base.
-    pub fn entries(&self, id: FormId) -> Option<&[Entry]> {
-        match &self.bases.get(&id)?.data {
-            BaseData::Container(c) => Some(&c.entries),
-            BaseData::Actor(a) => Some(&a.entries),
-            _ => None,
+    pub fn entries(&self, id: FormId) -> Option<EntriesRef<'_>> {
+        match self.get(id)? {
+            FormRef::Static(b) => match &b.data {
+                BaseData::Container(c) => Some(EntriesRef::Static(&c.entries)),
+                BaseData::Actor(a) => Some(EntriesRef::Static(&a.entries)),
+                _ => None,
+            },
+            FormRef::Runtime(arc) => match &arc.data {
+                BaseData::Container(_) | BaseData::Actor(_) => Some(EntriesRef::Runtime(arc)),
+                _ => None,
+            },
         }
     }
 
     pub fn by_edid(&self, edid: &str) -> Option<FormId> {
-        self.edids.get(&edid.to_ascii_lowercase()).copied()
+        let lower = edid.to_ascii_lowercase();
+        if self.has_runtime_overlay.load(Ordering::Relaxed) {
+            if let Ok(ov) = self.runtime_overlay.read() {
+                if let Some(&id) = ov.edids.get(&lower) {
+                    return Some(id);
+                }
+            }
+        }
+        self.edids.get(&lower).copied()
     }
 
     /// A numeric game setting by Editor ID.
@@ -602,7 +772,83 @@ impl FormStore {
     }
 
     pub fn sig(&self, id: FormId) -> Option<[u8; 4]> {
+        if self.has_runtime_overlay.load(Ordering::Relaxed) {
+            if let Ok(ov) = self.runtime_overlay.read() {
+                if let Some(&s) = ov.sigs.get(&id) {
+                    return Some(s);
+                }
+            }
+        }
         self.sigs.get(&id).copied()
+    }
+
+    /// Register or update a runtime-defined or layered-patched `BaseForm` in the overlay.
+    pub fn upsert_runtime_base(&self, form: BaseForm) {
+        let id = form.id;
+        let sig = form.sig;
+        let edid = form.edid.as_ref().map(|e| e.to_ascii_lowercase());
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            if ov.bases.get(&id).is_some_and(|cur| cur.as_ref() == &form) {
+                return;
+            }
+            ov.bases.insert(id, Arc::new(form));
+            ov.sigs.insert(id, sig);
+            if let Some(e) = edid {
+                ov.edids.insert(e, id);
+            }
+            self.has_runtime_overlay.store(true, Ordering::Release);
+        }
+    }
+
+    /// Remove a runtime-defined or layered-patched form from the overlay, immediately
+    /// reverting to the untouched vanilla base (if any).
+    pub fn remove_runtime_base(&self, id: FormId) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.bases.remove(&id);
+            ov.sigs.remove(&id);
+            ov.edids.retain(|_, v| *v != id);
+            let active = !ov.bases.is_empty()
+                || !ov.sigs.is_empty()
+                || !ov.leveled_injections.is_empty();
+            self.has_runtime_overlay.store(active, Ordering::Release);
+        }
+    }
+
+    /// Register an additive leveled-item injection tagged with its owning handle token.
+    pub fn add_runtime_leveled_item(&self, list_id: FormId, token: u64, entry: LeveledEntry) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.leveled_injections
+                .entry(list_id)
+                .or_default()
+                .push((token, entry));
+            self.has_runtime_overlay.store(true, Ordering::Release);
+        }
+    }
+
+    /// Remove an additive leveled-item injection by its owning handle token.
+    pub fn remove_runtime_leveled_item(&self, token: u64) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            for entries in ov.leveled_injections.values_mut() {
+                entries.retain(|(t, _)| *t != token);
+            }
+            ov.leveled_injections.retain(|_, entries| !entries.is_empty());
+            let active = !ov.bases.is_empty()
+                || !ov.sigs.is_empty()
+                || !ov.leveled_injections.is_empty();
+            self.has_runtime_overlay.store(active, Ordering::Release);
+        }
+    }
+
+    /// Return any active runtime leveled-item injections for `list_id`.
+    pub fn runtime_leveled_entries(&self, list_id: FormId) -> Vec<LeveledEntry> {
+        if !self.has_runtime_overlay.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        self.runtime_overlay
+            .read()
+            .ok()
+            .and_then(|ov| ov.leveled_injections.get(&list_id).map(|v| v.iter().map(|(_, e)| *e).collect()))
+            .unwrap_or_default()
     }
 }
 
@@ -1044,6 +1290,20 @@ pub const THROWN_ANIM_TYPES: [&str; 4] = ["Grenade Throw (1 Hand)", "Thrown (1 H
 pub fn weapon_choice_damage(base: f32, explosion: f32, anim_type: Option<&str>, skill: Option<&str>) -> f32 {
     let thrown = anim_type.is_some_and(|a| THROWN_ANIM_TYPES.contains(&a));
     base + if thrown || skill == Some(EXPLOSIVES_SKILL) { 0.0 } else { explosion }
+}
+
+/// Whether a weapon can hurt anything: some base damage (WEAP DATA "Base Damage", or the
+/// choice damage of [`weapon_choice_damage`], which only adds to it) or a projectile (WEAP
+/// DNAM "Projectile"). No actor's own weapon choice takes one that cannot, so an actor
+/// carrying nothing else fights unarmed (issue #7803; docs/spec-notes/actors.md §9.3).
+/// The binoculars are such a weapon: base damage 0, no projectile [observed:
+/// fnvtool esm decode, FalloutNV.esm WEAP 0x000E6346 `WeapNVBinoculars`]. A weapon
+/// whose damage is all in what it fires (base 0, a projectile that explodes) is kept
+/// [hypothesis: the projectile is the only other way the record gives a weapon damage
+/// that the choice reads; that the original passes over a weapon that does no damage
+/// and fires nothing is the issue's hypothesis too].
+pub fn weapon_can_hurt(damage: f32, has_projectile: bool) -> bool {
+    damage > 0.0 || has_projectile
 }
 
 /// WEAP DNAM "Skill" of grenade rifles, launchers and other explosive weapons, as the

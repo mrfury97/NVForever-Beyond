@@ -134,10 +134,14 @@ impl Game<'_> {
     /// whether the player turned since the last frame.
     pub(crate) fn showoff5_tick(&mut self) {
         let now = self.time;
-        let gone: Vec<FormId> = self.showoff.b5.explosions.iter().filter(|(_, e)| e.until <= now).map(|(r, _)| *r).collect();
-        for r in gone {
-            self.showoff.b5.explosions.remove(&r);
-            let _ = self.world.set_deleted(r, true);
+        // With no live explosions nothing can be past its frame, so the list of those
+        // to remove is only built when there is one to build.
+        if !self.showoff.b5.explosions.is_empty() {
+            let gone: Vec<FormId> = self.showoff.b5.explosions.iter().filter(|(_, e)| e.until <= now).map(|(r, _)| *r).collect();
+            for r in gone {
+                self.showoff.b5.explosions.remove(&r);
+                let _ = self.world.set_deleted(r, true);
+            }
         }
         let rot = self.world.peek(FormId::PLAYER_REF).map(|s| s.rot);
         self.showoff.b5.looking = rot.is_some() && self.showoff.b5.last_rot.is_some() && rot != self.showoff.b5.last_rot;

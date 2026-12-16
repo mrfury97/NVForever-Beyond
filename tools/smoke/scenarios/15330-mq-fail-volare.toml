@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-fail-volare"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-volare.actions.json: Volare! (VMS15), the fail: Mother Pearl's first task (stage 20), then Argyll, Raquel and Jack killed (116, 118, 120)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-volare.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-volare.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS15 20.stage", equals = 20, label = "fail-volare, milestone: VMS15 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS15 116.stage", equals = 116, label = "fail-volare, milestone: VMS15 116: stage = 116" },
+  { json = "observations.?label=milestone: VMS15 116.done.116", equals = true, label = "fail-volare, milestone: VMS15 116: done.116 = true" },
+  { json = "observations.?label=milestone: VMS15 118.stage", equals = 118, label = "fail-volare, milestone: VMS15 118: stage = 118" },
+  { json = "observations.?label=milestone: VMS15 118.done.118", equals = true, label = "fail-volare, milestone: VMS15 118: done.118 = true" },
+  { json = "observations.?label=final: VMS15 120.stage", equals = 120, label = "fail-volare, final: VMS15 120: stage = 120" },
+  { json = "observations.?label=final: VMS15 120.done.116", equals = true, label = "fail-volare, final: VMS15 120: done.116 = true" },
+  { json = "observations.?label=final: VMS15 120.done.118", equals = true, label = "fail-volare, final: VMS15 120: done.118 = true" },
+  { json = "observations.?label=final: VMS15 120.done.120", equals = true, label = "fail-volare, final: VMS15 120: done.120 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-volare: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-volare: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

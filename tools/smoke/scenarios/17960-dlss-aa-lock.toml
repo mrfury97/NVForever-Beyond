@@ -1,0 +1,22 @@
+[[scenario]]
+name = "dlss-aa-lock"
+source = "#2198, docs/design/dlss-upscaling.md: DLSS Native AA (DLAA) turns the engine's anti-aliasing off and locks its row as FSR does (fsr-aa-lock); Off picked then draws natively at once and the saved 8x multisampling comes back, as fsr-aa-lock has it for FSR"
+note = "needs NVF_DLSS_DIR (NVIDIA's files). Since every switch is live with Streamline loaded (#2198's play-test), Off no longer waits for a restart: the expectation that DLSS kept drawing and the forbid on 8x coming back became the expectations that native draws and 8x is back, as in fsr-aa-lock. fsr-upscaling=Off is the older key, still taken by the test aid (logged under it)"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+requires = ["NVF_DLSS_DIR"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlss-aa-lock-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:19", NVF_PLAY_TEST_SETTINGS = "11:anti-aliasing=0,14:fsr-upscaling=Off", NVF_PLAY_TEST_PAUSE_MENU = "12:shot" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--msaa", "8", "--upscaler", "dlss", "--upscaler-quality", "native-aa", "--no-voice", "--no-lodgen"]
+run_seconds = 21
+expect = [{ re = 'DLSS: output observed: .*, generation 1, mean RGB', label = "DLSS's output seen after the black pre-clear, so NGX wrote it (dlss/evaluate.rs output proof)" }, 
+  "graphics: DLSS NativeAa active; native anti-aliasing off",
+  { re = 'DLSS: evaluate active: Native AA \(DLAA\), 1280x720 output, HDR on, \d+x\d+ -> 1280x720', label = "DLAA draws" },
+  "pause menu: screenshot pause_settings.png",
+  "settings: fsr-upscaling Off",
+  { text = "upscaler: Off asked for, Off draws", label = "Off draws natively at once" },
+  { text = "graphics: multisampling 8x", label = "the saved 8x is back once DLSS is off" },
+  { text = "DLSS: free: DLSS stopped drawing: GPU drained, slFreeResources(DLSS, viewport 0) eOk", label = "DLSS's resources freed once Off draws (dlss/evaluate.rs `Evaluator::release`)" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok, none failed" },
+]
+order = [["graphics: DLSS NativeAa active; native anti-aliasing off", "settings: fsr-upscaling Off", "graphics: multisampling 8x"]]
+forbid = [{ re = 'DLSS: output not (observed|valid)' }, "DLSS: NGX reported an evaluate error", "dlss_output_proof", { text = "settings: anti-aliasing Off", label = "the locked anti-aliasing row taking an edit" }, { text = "until the next start", label = "a switch waiting for a restart with Streamline loaded" }, { text = "FSR dispatch active", label = "FSR drawing in a DLSS session" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "Shader validation error", label = "a shader validation error" }, { text = "Validation Error", label = "a Vulkan validation error" }]

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "terminal-barter-suite-upgrade"
+source = "#7737: a terminal item's result script that calls ShowBarterMenu closes the terminal and opens the barter menu (engine/nvf-play/src/terminal.rs `leave_for_barter`, menu.rs `scripts_open_barter`)"
+note = "Lucky38SuiteUpgradeTerminal (0015ECA6) placed as 0015EF62 in Lucky38SuiteFloor22; its item's result script is 0015EF5D.ShowBarterMenu [observed: fnvtool script decompile --form 0015ECA6]. That the original closes the terminal is the owner's recollection [hypothesis]"
+areas = ["terminal", "barter"]
+paths = ["engine/nvf-play/src/terminal*", "engine/nvf-play/src/terminal/**", "engine/nvf-play/src/menu.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TERMINAL = "20:open:0015EF62,22:item:0" }
+args = ["--cell", "Lucky38SuiteFloor22", "--play", "--no-voice", "--no-messages"]
+run_seconds = 28
+expect = [
+  { text = "terminal: closed (a script opens the barter menu)", count = 1, label = "the terminal closes for the barter menu" },
+  { re = 'menu: a script opens the barter menu with .*15EF5D', count = 1, label = "the upgrade vendor's barter menu opens" },
+  { text = "menu request ignored: a menu is already open", count = 0, label = "the request is not dropped" },
+]
+order = [[
+  'terminal: closed (a script opens the barter menu)',
+  'menu: a script opens the barter menu with',
+]]

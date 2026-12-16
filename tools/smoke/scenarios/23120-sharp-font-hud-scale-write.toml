@@ -1,0 +1,13 @@
+[[scenario]]
+name = "sharp-font-hud-scale-write"
+source = "[design] docs/design/sharp-interface.md: the crosshair prompt level with the HP and AP decorations at every HUD scale (reticle::prompt_drop)"
+note = "Writes Menu Font Sharp and HUD scale 50% to its own home (sharp-hud-scale-home) for sharp-font-hud-scale, which reads them at its start; run it first and alone"
+areas = ["hud"]
+paths = ["engine/nvf-play/src/reticle.rs"]
+env = { NVFOREVER_HOME = "sharp-hud-scale-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:13", NVF_PLAY_TEST_SETTINGS = "10.5:menu-font=Sharp,11:ui-scale=50%" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: menu-font=Sharp", label = "the Menu Font row set to Sharp (already so on a second run)" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: ui-scale=50%", label = "the HUD scale set to 50%" },
+]

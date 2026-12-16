@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-dialog-tab"
+source = "[design] docs/spec-notes/dialogue-menu.md §4, §6.3: Tab picks the offered Goodbye choice with the menu drawn from tiles, accepted as Tab; this does not test a refused Tab, as no conversation that offers no Goodbye was found in Goodsprings"
+note = "no steps and a delay longer than the run: the aid does not leave by itself, and nothing else can end the conversation"
+areas = ["ui", "dialogue"]
+paths = ["engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "DialogMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:SunnyRef=", NVF_PLAY_TEST_TALK_DELAY = "90", NVF_PLAY_TEST_KEYS = "28:tab" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 50
+expect = [
+  { re = 'dialogue: choose Some\(\d+\) by Tab', count = 1, label = "Tab picks the Goodbye choice" },
+  { re = 'test aid NVF_PLAY_TEST_TALK: no steps left', count = 0, label = "the aid's own leave never ran" },
+  { re = 'dialogue: choose Some\(\d+\) by test aid', count = 0, label = "nor any choice of the aid's" },
+  { re = 'dialogue: conversation with SunnyRef ended \(goodbye', label = "the conversation ends as the data ends it" },
+]

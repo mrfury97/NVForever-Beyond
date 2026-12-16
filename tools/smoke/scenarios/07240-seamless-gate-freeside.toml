@@ -1,0 +1,22 @@
+[[scenario]]
+name = "seamless-gate-freeside"
+source = "#5771 (docs/design/seamless-doors.md §3, §5; owner 2026-12-05: every door, worldspace gates and doors a script activates included): with the Seamless doors row on, Freeside's east gate, whose script activates the door, travels into Freeside behind plain black: the loading screen's work under black, no picture"
+note = "Freeside's east gate: the invisible load door 0x0011641F (forcefieldrightimpact01.nif, WastelandNV; its base's script VFSFreesideEastGateExtDoorScript sets a variable and calls Activate from its OnActivate block) and its partner 0x00116423 in FreesideNorthWorld (0x0012D94D): a WorldGate link, never loaded ahead. The player starts at the partner's arrival marker outside the gate with the row on from the start; the aids count from when the game is fully loaded. The door's only collision is a box 63 wide and 43 high, under a level crosshair and off the line to the door's reference (found at 150, the edge of the activation reach, once walking towards it): the face aid puts the player 100 units in front of it, facing it level, at 0.2 s; the crosshair is put on it (aimref) at 0.7 s, the player walks towards it from 0.9 s to 1.6 s and the crosshair is put on it again at 1.8 s. Frames: the gate at 2 s, E at 2.2 s, Freeside at 12 s"
+areas = ["activation", "loading", "doors"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/loading.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_events.rs", "crates/fnv-sim/src/refs.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_FACE = "0.2:0011641F", NVF_PLAY_TEST_CONTROL = "0.7:aimref=0011641F,1.8:aimref=0011641F", NVF_PLAY_TEST_MOVE = "0.9:1:0:walk,1.6:0:0", NVF_PLAY_TEST_ACTIVATE = "2.2", NVF_PLAY_TEST_SHOTS = "2:seamless_gate_freeside_gate.png,12:seamless_gate_freeside_through.png" }
+args = ["--play", "--pos=-9561,102788,4360", "--heading", "257", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 14
+manual = "seamless_gate_freeside_through.png: Freeside's street inside the east gate, drawn whole, no loading screen and no black left; seamless_gate_freeside_gate.png: the gate"
+expect = [
+  { re = 'test aid: ready after [\d.]+ s', label = "the aids start once the game is fully loaded (freeside)" },
+  { re = 'target 0x0011641F ', label = "the crosshair finds the gate's load door (freeside)" },
+  { text = "seamless: door 0x0011641F, activated by a script, travels behind black", label = "the gate's script activates the door, and its travel goes behind black (freeside)" },
+  { text = "seamless: behind black for worldspace 0012D94D", label = "into Freeside behind black (freeside)" },
+  { re = 'seamless: behind black for [\d.]+ s', label = "the black clears once Freeside is in (freeside)" },
+  "Screenshot saved to seamless_gate_freeside_gate.png",
+  "Screenshot saved to seamless_gate_freeside_through.png",
+]
+forbid = [
+  { re = 'loading screen up: .* for worldspace 0012D94D', label = "a loading screen into Freeside (freeside)" },
+]

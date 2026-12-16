@@ -1622,9 +1622,9 @@ pub(crate) fn shape_material_reusing_tangents(
 }
 
 /// [`shape_material`] with its textures from `textures` and the normal map's tangents from
-/// `tangents`: the static models (`crate::model`) give the ones stored in the shape's data
-/// block ([`crate::tangents`]); every other caller generates them (or keeps them,
-/// [`shape_material_reusing_tangents`]).
+/// `tangents`: the static models (`crate::model`) and the actor parts (`crate::actor`) give
+/// the ones stored in the shape's data block ([`crate::tangents`]); every other caller
+/// generates them (or keeps them, [`shape_material_reusing_tangents`]).
 pub(crate) fn shape_material_with(props: &Props, mesh: &mut Mesh, textures: &mut impl TextureSource, tangents: Tangents) -> (NifMaterial, Option<String>) {
     shape_material_inner(props, mesh, textures, tangents, crate::env_map::aids())
 }

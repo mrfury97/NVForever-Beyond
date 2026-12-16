@@ -4,8 +4,9 @@
 // A cut-out's edge is anti-aliased by covering only a share of the pixel's samples where
 // the alpha falls below the cutoff. The prepass fragment returns that share as a sample
 // mask, so the depth buffer holds the shape on exactly the samples it covers, and the
-// main pass draws it with a depth test for equality: no alpha test there, no alpha to
-// coverage, and nothing hidden is lit.
+// main pass draws it with a depth test for equality: no alpha to coverage, and nothing
+// hidden is lit. The main pass only drops a fragment this mask would give no sample
+// (#5823: a surface in the shape's plane passes the equality under its clear texels).
 
 // The share of a pixel's samples an alpha-tested fragment covers: 1 at the cutoff and
 // above, falling to 0 within a pixel outside it.

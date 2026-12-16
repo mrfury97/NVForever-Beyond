@@ -44,9 +44,8 @@ use crate::sim::SimState;
 use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
 use bevy::prelude::*;
 use fnv_combat::data::{mod_flag, WeaponStats};
-use fnv_sim::forms::FormStore;
 use fnv_sim::inventory::Extra;
-use fnv_sim::FormId;
+use fnv_sim::{FormId, World};
 
 /// The list and its rows [documented: `IMM_ItemModList`, the template].
 const LIST: Rect = Rect { min: Vec2::new(-15.0, 75.0), max: Vec2::new(415.0, 543.0) };
@@ -222,7 +221,8 @@ pub struct Offer {
 /// The offer of the row of `item` whose units are at `at` with the mods `mods` (the
 /// equipped unit first when `equipped`): the mods on it and the carried mods that fit a
 /// slot not taken yet, by name. `None` for an item that is not a weapon with mod slots.
-pub fn offer(groups: &[(FormId, Extra, i32)], forms: &FormStore, w: &WeaponStats, item: FormId, at: Option<f32>, mods: u8, equipped: bool) -> Option<Offer> {
+pub fn offer(groups: &[(FormId, Extra, i32)], world: &World<'_>, w: &WeaponStats, item: FormId, at: Option<f32>, mods: u8, equipped: bool) -> Option<Offer> {
+    let forms = world.forms;
     if !w.mods.iter().any(|m| m.item.is_some() && mod_flag(m.slot) != 0) {
         return None;
     }
@@ -239,7 +239,7 @@ pub fn offer(groups: &[(FormId, Extra, i32)], forms: &FormStore, w: &WeaponStats
             (attached || count > 0).then(|| Choice {
                 item: id,
                 slot: m.slot,
-                name: crate::menu::model::display_name(forms, id),
+                name: crate::menu::model::display_name(world, id),
                 count,
                 icon: forms.item(id).and_then(|i| i.icon.clone()),
                 attached,
@@ -251,7 +251,7 @@ pub fn offer(groups: &[(FormId, Extra, i32)], forms: &FormStore, w: &WeaponStats
     Some(Offer {
         item,
         extra: mine.1,
-        name: crate::menu::model::modded_name(crate::menu::model::display_name(forms, item), mine.1.mods),
+        name: crate::menu::model::modded_name(crate::menu::model::display_name(world, item), mine.1.mods),
         icon: forms.item(item).and_then(|i| i.icon.clone()),
         choices,
     })
@@ -267,7 +267,7 @@ pub fn current(active: &ActiveMenu, sim: &SimState, combat: Option<&crate::comba
 fn offer_now(sim: &SimState, combat: Option<&crate::combat::Combat>, item: FormId, at: Option<f32>, mods: u8, equipped: bool) -> Option<Offer> {
     let w = combat?.forms.weapons.get(&item)?;
     let groups: Vec<(FormId, Extra, i32)> = sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map(|i| i.groups().collect()).unwrap_or_default();
-    offer(&groups, sim.forms, w, item, at, mods, equipped)
+    offer(&groups, &sim.world, w, item, at, mods, equipped)
 }
 
 /// A mod's effect in words, from its effect and value A as `WeaponStats::modded` uses
@@ -670,13 +670,14 @@ mod tests {
     const SIGHT: FormId = FormId(0x202);
     const SILENCER: FormId = FormId(0x203);
 
-    fn store() -> FormStore {
-        let mut f = FormStore::default();
+    /// A world over the pistol and its mods (leaked: a test's world lives as long).
+    fn store() -> fnv_sim::World<'static> {
+        let mut f = fnv_sim::forms::FormStore::default();
         for (id, kind, name) in [(GUN, ItemKind::Weapon, "10mm Pistol"), (MAGS, ItemKind::ItemMod, "10mm Pistol Extended Mags"), (SIGHT, ItemKind::ItemMod, "10mm Pistol Laser Sight"), (SILENCER, ItemKind::ItemMod, "10mm Pistol Silencer")] {
             let it = Item { kind, value: Some(10), money: None, weight: Some(1.0), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: Some(format!("{name}.dds")), placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None };
             f.bases.insert(id, BaseForm { id, sig: *b"WEAP", edid: None, name: Some(name.into()), script: None, prompt: None, voice_filter: false, data: BaseData::Item(it) });
         }
-        f
+        fnv_sim::World::new(Box::leak(Box::new(f)), Box::leak(Box::default()), fnv_sim::SimConfig::default())
     }
 
     fn pistol() -> WeaponStats {

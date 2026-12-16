@@ -1,0 +1,18 @@
+[[scenario]]
+name = "tiles-data-objectives-scroll"
+source = "[design] pipboy.md section 5.3.1, #1667: with the switch on, a quest's objectives longer than their window scroll by Page Up/Page Down as on the hand-built page: the tile page publishes how far they can scroll, the one presentation that does"
+note = "pipboy-data-objectives-scroll's quest and keys with [UI] TileMenus=MapMenu: VMQ02 with 32 objectives made the active quest at 8 s; Page Down at 15 s must scroll from 0 to a positive offset of a positive range, Page Up at 16 s back to 0."
+areas = ["pipboy", "ui"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "8:StartQuest VMQ02;SetObjectiveDisplayed VMQ02 1 1;SetObjectiveDisplayed VMQ02 2 1;SetObjectiveDisplayed VMQ02 3 1;SetObjectiveDisplayed VMQ02 5 1;SetObjectiveDisplayed VMQ02 6 1;SetObjectiveDisplayed VMQ02 7 1;SetObjectiveDisplayed VMQ02 8 1;SetObjectiveDisplayed VMQ02 9 1;SetObjectiveDisplayed VMQ02 10 1;SetObjectiveDisplayed VMQ02 12 1;SetObjectiveDisplayed VMQ02 15 1;SetObjectiveDisplayed VMQ02 20 1;SetObjectiveDisplayed VMQ02 22 1;SetObjectiveDisplayed VMQ02 25 1;SetObjectiveDisplayed VMQ02 30 1;SetObjectiveDisplayed VMQ02 40 1;SetObjectiveDisplayed VMQ02 41 1;SetObjectiveDisplayed VMQ02 50 1;SetObjectiveDisplayed VMQ02 53 1;SetObjectiveDisplayed VMQ02 55 1;SetObjectiveDisplayed VMQ02 60 1;SetObjectiveDisplayed VMQ02 70 1;SetObjectiveDisplayed VMQ02 75 1;SetObjectiveDisplayed VMQ02 80 1;SetObjectiveDisplayed VMQ02 85 1;SetObjectiveDisplayed VMQ02 90 1;SetObjectiveDisplayed VMQ02 100 1;SetObjectiveDisplayed VMQ02 101 1;SetObjectiveDisplayed VMQ02 110 1;SetObjectiveDisplayed VMQ02 111 1;SetObjectiveDisplayed VMQ02 112 1;SetObjectiveDisplayed VMQ02 113 1;ForceActiveQuest VMQ02;8.3:close", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,14:tab=2,18:close", NVF_PLAY_TEST_KEYS = "15:pagedown,16:pageup", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_SHOTS = "15.5:tiles_data_objectives_scrolled.png" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 24
+expect = [
+  { text = "tiles: MapMenu draws quests from tiles", min = 1, label = "Quests drawn from its file" },
+  { text = "MapMenu drawn by hand", count = 0, label = "no fallback" },
+]
+order = [[
+  { text = "tiles: MapMenu draws quests from tiles" },
+  { re = 'pipboy data: objectives scrolled from 0 to [1-9]\d* of [1-9]\d*', label = "Page Down scrolls the overflowing objectives, by the tile page's measure" },
+  { re = 'pipboy data: objectives scrolled from [1-9]\d* to 0 of [1-9]\d*', label = "Page Up scrolls them back to their top" },
+]]

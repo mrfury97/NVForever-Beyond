@@ -63,7 +63,11 @@ reputation.md.
   VHDCaptainGrahamSCRIPT, HVRangerScript; OnStartCombat Player): when the pulse quest
   runs and the sniffer holds the pulse's effect (IsSpellTarget), SendAssaultAlarm on the
   player for NCRFactionNV and for VNCRSnifferFaction, and the sniffer's linked handler
-  challenges the player when within 512 units.
+  challenges the player when within 512 units. Each alarm turns the faction's members
+  near the player: present, alive, in a loaded cell, within 1,900 units and not ignoring
+  crime (crime-karma.md §3.5, #7055) [observed for Techatticup's faction, observer check
+  241; hypothesis for these wide factions], not one member of NCRFactionNV picked across
+  the whole map.
 - **Kimball's speech** (VHDKimballSpeechSCRIPT): the guards are alarmed when the player
   has a weapon out (no camera or binoculars) within 3,072 units of
   VHDAssassinationSetupREF while carrying weapons is not allowed and the NCR fame is

@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-hard-luck-blues-survivors"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/hard-luck-blues-survivors.actions.json: Hard Luck Blues (VES34Vault), the survivors saved: the readings (10-25), Vault 34's survivors saved at the master override (40, 60), Morgan Blake killed (70, 80)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/hard-luck-blues-survivors.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/hard-luck-blues-survivors.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VES34Vault 10.stage", equals = 10, label = "hard-luck-blues-survivors, milestone: VES34Vault 10: stage = 10" },
+  { json = "observations.?label=milestone: VES34Vault 20.stage", equals = 20, label = "hard-luck-blues-survivors, milestone: VES34Vault 20: stage = 20" },
+  { json = "observations.?label=milestone: VES34Vault 25.stage", equals = 25, label = "hard-luck-blues-survivors, milestone: VES34Vault 25: stage = 25" },
+  { json = "observations.?label=milestone: VES34Vault 60.stage", equals = 60, label = "hard-luck-blues-survivors, milestone: VES34Vault 60: stage = 60" },
+  { json = "observations.?label=milestone: VES34Vault 60.done.40", equals = true, label = "hard-luck-blues-survivors, milestone: VES34Vault 60: done.40 = true" },
+  { json = "observations.?label=milestone: VES34Vault 60.done.60", equals = true, label = "hard-luck-blues-survivors, milestone: VES34Vault 60: done.60 = true" },
+  { json = "observations.?label=final: VES34Vault 80.stage", equals = 80, label = "hard-luck-blues-survivors, final: VES34Vault 80: stage = 80" },
+  { json = "observations.?label=final: VES34Vault 80.done.70", equals = true, label = "hard-luck-blues-survivors, final: VES34Vault 80: done.70 = true" },
+  { json = "observations.?label=final: VES34Vault 80.done.80", equals = true, label = "hard-luck-blues-survivors, final: VES34Vault 80: done.80 = true" },
+  { json = "steps.*.error", count = 0, label = "hard-luck-blues-survivors: no step fails" },
+  { json = "given_errors.*", count = 0, label = "hard-luck-blues-survivors: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

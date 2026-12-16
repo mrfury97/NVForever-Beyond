@@ -1,0 +1,21 @@
+[[scenario]]
+name = "photo-mode"
+source = "[design] photo mode opens, pauses the game, moves its camera, changes its sliders, saves a PNG and closes (docs/design/photo-mode.md)"
+areas = ["ui"]
+paths = ["engine/nvf-play/src/photo_mode.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PHOTO = "10:open,11:orbit=60,11.5:near=200,12:set=zoom=50,12.5:set=saturation=0.4,13:shot,16:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 19
+expect = [
+  { re = 'photo mode: open \(the game pauses\), zoom \d+°', label = "photo mode opens and the game pauses" },
+  { re = 'menu pause: the picture stands still \(photo mode\)', label = "the picture stands still" },
+  "test aid NVF_PLAY_TEST_PHOTO: orbit 60°",
+  "test aid NVF_PLAY_TEST_PHOTO: Zoom (FOV) 50",
+  "test aid NVF_PLAY_TEST_PHOTO: Saturation 40%",
+  { re = 'photo mode: captured \d+x\d+, writing .*Photos.NVForever \d{4}-\d\d-\d\d \d\d-\d\d-\d\d .+\.png', label = "the window is captured and named by date, time and place" },
+  { re = 'photo mode: photo saved: .*\.png', label = "the PNG is written" },
+  { text = "photo mode: notice: Photo saved", label = "photo mode's own notice says Photo saved (the corner messages wait while it is open)" },
+  "photo mode: closed, the view is back on the player",
+  { re = 'photo mode: the field of view is back at vertical 59\.8°', label = "the close gives back the gameplay field of view (75, vertical 59.8°), not the Zoom slider's 50" },
+  "menu pause: the picture runs again",
+]

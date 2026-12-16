@@ -53,6 +53,12 @@ Depends on `fnv-esm` and `fnv-world` only.
    triangles a second one (at most 4,096) covers larger enclosed pockets. Both walk the
    graph backwards from the goal: reciprocal edges, one-way links (`links_into`), and open
    doors, and stop at once when the goal's whole region cannot reach the start (#2870).
+   Before the safe-drop retry (#2532) searches anything, the walkable areas joined by
+   every downward ledge link and every door (any height, lock or state: more than any
+   search may take) are walked from the start's area; a goal whose area they do not reach
+   is unreachable with nothing searched [design, #3273: `crate::reach`]. The links are
+   built on first use and dropped whenever the areas are labelled again. It stood in for
+   400,000-triangle searches of about 95 ms [observed 2026-11-21, issue #3273, soak lap].
 3. **Across areas** (other spaces, or islands of the same space): the **door route**
    first, a Dijkstra over doors between walkable areas, costed by straight lines between
    doors plus a door cost (256 units). This is the "can it get there?" answer
@@ -134,6 +140,22 @@ but its triangle search cannot reach the goal. Search-limit errors are retained.
 The navigation default remains opt-in, and unrestricted ledges and
 climbs retain their existing policy. [hypothesis, #2532] Per-link height is a provisional
 safety estimate, not a measurement of the original (observer check 214).
+
+[design, #5547: `NavGraph::drop_links`, `route_between_with`] The retry above no
+longer runs one A* over every space (heuristic 0 outside the goal's, so an unreachable
+goal walked the start's worldspace and every interior its load doors lead to, up to
+400,000 triangles). It plans the door route again, with the drops the actor may take
+as one-way links between walkable areas of a space; each leg's A* stays in one space.
+A goal no chain of doors and drops reaches is unreachable with nothing searched.
+
+[design, #5547: `PathParams::fallback`, `fnv_ai::Ai::set_nav_body`, engine
+`nav_bodies.rs`] Ways are planned for an actor's own body where the engine measured
+it: its clearance is its blocking radius (held within 10..40 units), its slope limit
+its character's (56°, `ACTOR_MAX_SLOPE_DEG`; none for creatures that fly), and it is
+large ("No Large Creatures" triangles closed) when that radius reaches
+`fPathingLargeActorRadius` (fallback 80 [hypothesis: #5547 cites the GECK wiki; not
+checked]). Clearance and slope are a preference: where they find no way, the default
+clearance without a slope limit is asked ([`PathParams::fallback`]); largeness is not.
 
 [documented: supplied #2532 record brief, main-session fnvtool 2026-11-15]
 The showdown controller enables rangers 0x001438DA/DB; their Patrol package 0x001438E8

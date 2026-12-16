@@ -37,12 +37,15 @@ pub enum Cull {
     Front,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     /// Linear, with the alpha.
     pub base: [f32; 4],
     /// Of the scene's textures.
     pub texture: Option<usize>,
+    /// Linear emitted RGB of the captured material. A glow map modulates it at the hit.
+    pub emission: [f32; 3],
+    pub glow: Option<usize>,
     /// Fragments below this alpha are not there; 0: no test.
     pub cutoff: f32,
     /// Rays stop at the side that is culled too; it is black.
@@ -57,10 +60,16 @@ pub struct Material {
     pub uv: [[f32; 3]; 2],
 }
 
+impl Material {
+    pub fn emits(&self) -> bool {
+        self.unlit || self.emission.iter().any(|c| *c > 0.0)
+    }
+}
+
 impl Default for Material {
     fn default() -> Material {
         let uv = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        Material { base: [1.0; 4], texture: None, cutoff: 0.0, cull: Cull::Back, double_sided: false, unlit: false, display_colors: false, uv }
+        Material { base: [1.0; 4], texture: None, emission: [0.0; 3], glow: None, cutoff: 0.0, cull: Cull::Back, double_sided: false, unlit: false, display_colors: false, uv }
     }
 }
 

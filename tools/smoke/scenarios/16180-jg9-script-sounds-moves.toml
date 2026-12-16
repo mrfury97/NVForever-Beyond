@@ -1,0 +1,17 @@
+[[scenario]]
+name = "jg9-script-sounds-moves"
+source = "JohnnyGuitar batch 9 (docs/spec-notes/ext-jg9.md): PlaySoundFromPath plays a UI sound from its file as a sound of its own (0xFFF00000, played by sfx as a script's SOUN, faded in), StopSoundFromPath stops it; Jump, SetAutoMove and SetVelEx carried out by script_moves; GetPlayerCamFOV and GetNearestCompassHostileDirection read back"
+areas = ["scripts", "audio", "player"]
+paths = ["crates/fnv-game/src/nvse_jg9.rs", "engine/nvf-play/src/script_input.rs", "engine/nvf-play/src/sfx.rs", "engine/nvf-play/src/world_sounds.rs", "engine/nvf-play/src/holotape.rs", "engine/nvf-play/src/music.rs", "engine/nvf-play/src/compass.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:PlaySoundFromPath \"Data\\Sound\\fx\\ui\\popup\\ui_popup_experienceup.wav\" 1;9.2:close;10:PrintC \"nvf jg9 stop %g\", (StopSoundFromPath \"Data\\Sound\\fx\\ui\\popup\\ui_popup_experienceup.wav\" 0.5);10.2:close;11:player.Jump;11.2:close;12:SetAutoMove 1;12.2:close;13:SetAutoMove 0;13.2:close;14:player.SetVelEx 0 0 400;14.2:close;15:PrintC \"nvf jg9 fov %g %g compass %g\", (player.GetPlayerCamFOV 0), (player.GetPlayerCamFOV 1), (GetNearestCompassHostileDirection 0);15.2:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 17
+order = [[
+  { re = 'world sounds: a script plays (0x)?FFF00000', label = "the file's own sound is played as a script's" },
+  { re = 'script: print "nvf jg9 stop 0"', label = "StopSoundFromPath returns 0 as the original does (ext-jg9.md §7)" },
+  { re = 'script moves: (0x)?00000014 jumps', label = "Jump on the player" },
+  { re = 'script moves: auto move on', label = "SetAutoMove 1" },
+  { re = 'script moves: auto move off', label = "SetAutoMove 0" },
+  { re = 'script moves: SetVelEx: (0x)?00000014 400 units/s up', label = "SetVelEx lifts the player" },
+  { re = 'script: print "nvf jg9 fov 75 55 compass -1"', label = "the FOVs read back; no hostile on the compass here gives -1, as in the original (ext-jg9.md)" },
+]]

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "tiles-items-heading-heal"
+source = "issue 3120: with [UI] TileMenus=InventoryMenu the tile page writes the healed HP after a Stimpak is used from ITEMS > Aid"
+note = "the same steps as pipboy-items-heading-heal on the tile page."
+areas = ["pipboy", "aid", "ui", "menus"]
+paths = ["engine/nvf-play/src/pipboy/items.rs", "engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/pipboy/stats/read.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "InventoryMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:damage:player:Health:60,9.4:call:player:AddItem:Stimpak:1", NVF_PLAY_TEST_DROP = "16:00015169:use" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 23
+expect = [
+  { re = 'tiles: InventoryMenu page from tiles: .*HP 140/200,', min = 1, label = "the tile page opens on the damaged HP" },
+  { re = 'tiles: InventoryMenu page from tiles: .*HP 179/200,', min = 1, label = "the tile page writes the healed HP, the Pip-Boy still open" },
+]
+order = [[{ re = 'HP 140/200,' }, { re = 'aid: the player used Stimpak' }, { re = 'tiles: InventoryMenu page from tiles: .*HP 179/200,' }]]

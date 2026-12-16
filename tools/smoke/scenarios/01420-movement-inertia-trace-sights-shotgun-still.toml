@@ -1,0 +1,13 @@
+[[scenario]]
+name = "movement-inertia-trace-sights-shotgun-still"
+source = "owner 2026-11-15 (twelfth playtest, the shotgun's shimmer down its sights): as movement-inertia-trace-sights-shotgun with Weapon Inertia switched off on the settings page first (the breathing's drift with it), to tell the sway from any other motion of the gun"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/view_sway.rs", "engine/nvforever/src/settings.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-sights-shotgun-still.csv", NVF_PLAY_TEST_EQUIP = "001735E3", NVF_PLAY_TEST_GIVE = "0015367E:20", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "2:3.5", NVF_PLAY_TEST_SETTINGS = "2.5:weapon-inertia", NVF_PLAY_TEST_CONTROL = "4:weapon,8:aim", NVF_PLAY_TEST_SHOTS = "14.0:sights_still_a.png,14.05:sights_still_b.png,14.1:sights_still_c.png,14.15:sights_still_d.png,14.2:sights_still_e.png,14.25:sights_still_f.png,14.3:sights_still_g.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "3840x2160", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 18
+expect = [
+  { text = "settings: weapon-inertia off", label = "Weapon Inertia is switched off" },
+  { text = "true iron sights: the sights are on the eye", label = "the shotgun is down its sights" },
+  { re = 'player body summary: weapon sway off', label = "the run reached its end, Weapon Inertia off" },
+]

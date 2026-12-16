@@ -1,0 +1,19 @@
+[[scenario]]
+name = "tiles-tag-pointer-done"
+source = "[design] chargen.md §3.1: script Reset and pointer Done act once after the first hand-over"
+note = "[hypothesis] Pointer coordinates follow chargen.md §3, in interface units; confirm against the pending original capture. The file places Done 52 below Reset."
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/tag_menu.rs", "engine/nvf-play/src/tiles/selection_menu.rs", "engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "CharGenMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:SetTagSkills:3:0,25:call:-:ClickMenuButton:\"CharGenMenu#5\"", NVF_PLAY_TEST_CHARGEN = "23:pick:Guns,24:pick:Speech,24.5:pick:Survival,26:pick:Guns,27:pick:Speech,28:pick:Survival", NVF_PLAY_TEST_POINTER = "22:600:166,22.2:600:166:click,22.5:600:166:click,29:1320:215,30:1320:215:click,31:off", NVF_PLAY_TEST_SHOTS = "28.5:tiles_tag_pointer_ready.png,31.5:tiles_tag_pointer_closed.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 35
+expect = [
+  { re = "tiles: CharGenMenu row .* clicked on its tiles", count = 2, label = "tag pointer takes and gives back one skill" },
+  { text = "tiles: CharGenMenu Reset on its tiles", count = 1, label = "tiles-tag-pointer-done: check 1" },
+  { text = "chargen: reset", count = 1, label = "tiles-tag-pointer-done: check 2" },
+  { text = "tiles: CharGenMenu Done on its tiles", count = 1, label = "tiles-tag-pointer-done: check 3" },
+  { text = "chargen: done, tag skills: Guns, Speech, Survival", count = 1, label = "tiles-tag-pointer-done: check 4" },
+  { text = "ui sounds: tag skills accepted: UIMenuOK", count = 1, label = "tiles-tag-pointer-done: check 5" },
+  { text = "CharGenMenu drawn by hand", count = 0, label = "tiles-tag-pointer-done: check 6" },
+  { re = "tiles: CharGenMenu .* drawn at .*not the", count = 0, label = "tiles-tag-pointer-done: check 7" },
+]

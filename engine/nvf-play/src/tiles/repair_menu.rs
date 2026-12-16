@@ -979,6 +979,26 @@ mod tests {
         Shown::of(&session(selected), on_rows, false, 0, &stat, &words())
     }
 
+    /// #6559: each row's bar is its own condition of the back's width, at every condition, and
+    /// one held outside 0 to 1 is held to the back.
+    #[test]
+    fn each_rows_bar_is_its_condition_of_the_back_at_any_condition() {
+        let conditions = [0.0, 0.1, 0.5, 0.75, 0.99, 1.3, -0.2];
+        let mut s = session(0);
+        s.offer.parts = conditions.iter().enumerate().map(|(i, &c)| Part { item: FormId(10 + i as u32), extra: at(c), name: format!("Part {i}"), condition: c, kit: false }).collect();
+        let (mut ui, mut tiles) = (fixture(|s| s), RepairTiles::default());
+        run(&mut ui, Shown::of(&s, false, false, 0, &stat, &words()), &mut tiles).unwrap();
+        let rows = &tiles.written.rows;
+        assert_eq!(rows.len(), conditions.len() + 1);
+        let width = |i: usize| ui.tile(list::child(&ui, rows[i].tile, ROW_METER).unwrap()).get("width").unwrap().num();
+        let back = |i: usize| ui.tile(list::child(&ui, rows[i].tile, ROW_METER_BACK).unwrap()).get("width").unwrap().num();
+        assert_eq!(width(0), 12.5, "the item at 0.25");
+        for (k, c) in conditions.into_iter().enumerate() {
+            assert_eq!(back(k + 1), 50.0, "the back keeps the file's width");
+            assert!((width(k + 1) - f64::from(c.clamp(0.0, 1.0)) * 50.0).abs() < 1e-4, "condition {c}: {}", width(k + 1));
+        }
+    }
+
     #[test]
     fn the_stat_card_title_follows_the_items_kind_not_a_localized_label() {
         // A load order whose settings name damage and DT in other words (written for the test).

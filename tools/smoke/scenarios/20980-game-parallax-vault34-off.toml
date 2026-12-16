@@ -1,0 +1,18 @@
+[[scenario]]
+name = "game-parallax-vault34-off"
+source = "[design, #2979] docs/spec-notes/pbr-materials.md \"The game's own height maps\": the control of game-parallax-vault34: the game depth switch at 0 draws and loads no game height map"
+areas = ["renderer", "textures", "nif"]
+paths = ["engine/nvf-assets/src/authored.rs", "engine/nvf-assets/src/authored/", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/nif_spawn/"]
+env = { NVFOREVER_HOME = "game-parallax-home", NVF_GAME_PARALLAX_DEPTH = "0", NVF_PBR_PARALLAX_METHOD = "relief:4", NVF_PBR_PARALLAX_LAYERS = "8", NVF_PBR_PARALLAX_MASK = "0", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_LOOK = "6:0:-40", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_SHOTS = "8:game_parallax_vault34_flat.png" }
+args = ["--cell", "Vault34a", "--play", "--no-voice", "--no-messages", "--graphics-only", "no-authored-materials"]
+run_seconds = 14
+expect = [
+  "authored materials: off",
+  { text = "NVF_GAME_PARALLAX_DEPTH=0: the game's own height maps (slot 3, shader flag 11) are not drawn", count = 1 },
+  { re = 'test aid: game_parallax_vault34_flat\.png: \d+ % of the view is one colour', count = 1, label = "the frame was captured" },
+  { re = 'Screenshot saved to .*game_parallax_vault34_flat\.png', count = 1, label = "the frame was written" },
+  { re = 'game height maps summary: off \(NVF_GAME_PARALLAX_DEPTH=0\) \(relief:4, 8 layers\); 0 material builds draw a NIF.s own height map \(texture-set slot 3, shader flag 11\), 0 more had it replaced by an authored _p, 0 left it flat .*, 0 could not load it;', count = 1, label = "depth 0: no game height map drawn, left flat or loaded" },
+]
+forbid = [
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error' },
+]

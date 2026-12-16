@@ -1,0 +1,24 @@
+[[scenario]]
+name = "adaptive-quality-steps-down"
+source = "[design] engine/nvforever/src/quality_governor.rs, docs/settings-reference.md (Display › Frame Rate, Adaptive quality): with the test aids NVF_PLAY_TEST_ADAPTIVE_QUALITY=aggressive (the governor runs whatever the row says) and NVF_PLAY_TEST_ADAPTIVE_QUALITY_TARGET=1000 (a 1 ms target no frame meets, frames counted while the window is not in front), the first reading after play settles (3 s, then a 2 s window of at least 30 frames) is heavy load, so the governor takes both steps at once: sun shadows Performance (the mode switched live, its log line), clouds and upscaling mode two lower, without a rendering error; under that target no step is undone"
+note = "A window counts only frames in play with no cells loading or unloading around the player, so a run that keeps streaming cells reads late or never"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/quality_governor.rs", "engine/nvforever/src/mobile_performance_policy.rs", "engine/nvforever/src/shadow_rate.rs", "engine/nvforever/src/volumetric_clouds.rs", "engine/nvforever/src/upscaler.rs"]
+env = { NVF_PLAY_TEST_ADAPTIVE_QUALITY = "aggressive", NVF_PLAY_TEST_ADAPTIVE_QUALITY_TARGET = "1000", NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--sun-shadows=quality", "--fsr", "quality"]
+run_seconds = 40
+expect = [
+  { text = "test aid NVF_PLAY_TEST_ADAPTIVE_QUALITY: adaptive quality Aggressive whatever the row says", count = 1, label = "the mode test aid is read" },
+  { text = "test aid NVF_PLAY_TEST_ADAPTIVE_QUALITY_TARGET: adaptive quality target 1000 fps", count = 1, label = "the target test aid is read" },
+  { re = 'adaptive quality: lowered to sun shadows Performance, volumetric clouds 2 level\(s\) lower, upscaling mode 2 step\(s\) lower \(\d+\.\d ms of work a frame .* against a 1\.0 ms target, 1000 fps\)', count = 1, label = "heavy load: both steps at once, with the frame time that caused them" },
+]
+order = [[
+  { re = 'adaptive quality: lowered to sun shadows Performance', label = "the governor's step" },
+  { text = "sun shadows: performance (", label = "the sun's shadows switched to Performance live" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the governor lowers the settings" },
+  { text = "Mismatched pop_error_scope", label = "an unbalanced error scope while the settings change" },
+  { text = "panicked", label = "a panic while the governor lowers the settings" },
+  { text = "adaptive quality: raised to", label = "no step back up under a target no frame meets" },
+]

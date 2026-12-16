@@ -1,0 +1,14 @@
+[[scenario]]
+name = "stealth-boy-refraction"
+source = "queue item 18 (docs/spec-notes/refraction.md §5): the Stealth Boy's field draws the player's body refracting, what lies behind it bent by the body's normals with a scrolling normal map (the shimmer), instead of a faint blended copy"
+note = "aid-stealth-boy's set-up without the sneaking settler: third person from 6 s, the Stealth Boy used at 12 s; one frame at 14 s for the eye"
+areas = ["aid"]
+paths = ["engine/nvforever/src/stealth_field.rs", "engine/nvforever/src/refraction.rs", "engine/nvf-assets/src/nif_material.wesl"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "00043E94:1", NVF_PLAY_TEST_CONTROL = "6:view", NVF_PLAY_TEST_DROP = "12:00043E94:use", NVF_PLAY_TEST_SHOTS = "14:stealth_refraction.png" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 18
+expect = [
+  { re = 'stealth field: on \(Chameleon 75\): [1-9]\d* meshes see-through \(refracting, strength 0\.030\)', label = "the field makes the body's meshes refract" },
+  { re = 'refraction: drawn: [1-9]\d* refracting meshes in view \([1-9]\d* with a moving bend\)', label = "the camera draws refracting meshes that shimmer" },
+]
+manual = "the frame at 14 s shows the player's body as a clear, slightly bent outline of what lies behind it"

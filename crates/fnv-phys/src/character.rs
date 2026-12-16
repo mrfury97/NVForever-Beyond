@@ -303,9 +303,28 @@ pub struct Character {
     pub free_when_pinned: bool,
     /// Seconds the character has been pinned by the feet so far.
     pinned_for: f32,
+    /// The head is tucked by [`HEAD_GIVE`] (issue #6053): a step-up took the character
+    /// under a ceiling its whole height does not fit under, and the controller moves the
+    /// shorter shape until the whole character fits again ([`PhysWorld::plan_move`]). The
+    /// body's own collider keeps the whole height.
+    tucked: bool,
     /// The last time it was freed ([`Self::free_when_pinned`]), for the caller to report
     /// and take: where it was pinned and where it was put.
     pub freed: Option<Freed>,
+    /// Layered owner-keyed movement modifiers (gravity, air control, speed) [design: Code Mods 0.2 Phase 2B].
+    pub modifiers: crate::movement_mod::CharacterModifiers,
+    /// Ground support and blocking-wall contact snapshot from the last step.
+    pub ground_info: crate::movement_mod::GroundInfo,
+    /// When `true` (or when Phase 2B modifiers/tethers are active), compute `ground_info`
+    /// slope/material/wall contacts during `plan_sweeps`; `false` skips extra lookups for
+    /// unmodded characters so vanilla NPCs pay zero extra cost per substep [design].
+    pub track_ground_info: bool,
+    /// Active owner-keyed pendulum/spring tether solved inside `plan_sweeps`.
+    pub tether: Option<crate::movement_mod::TetherState>,
+    /// Explicit velocity override consumed on the next fixed substep without walking intent erasing it.
+    pending_velocity: Option<[f32; 3]>,
+    /// Accumulated explicit velocity impulse consumed on the next fixed substep.
+    pending_impulse: Option<[f32; 3]>,
 }
 
 /// A character freed from a pin by the feet ([`Character::free_when_pinned`]).
@@ -402,9 +421,150 @@ impl Character {
         Key::Character(self.id)
     }
 
+    /// Current 3D velocity in game units/s (`[vx, vy, vz]`), bounded to `MAX_CHAR_SPEED`.
+    pub fn get_velocity(&self) -> [f32; 3] {
+        let base = self.pending_velocity.unwrap_or([self.velocity[0], self.velocity[1], self.vertical_speed]);
+        let imp = self.pending_impulse.unwrap_or([0.0; 3]);
+        let sum = [
+            (f64::from(base[0]) + f64::from(imp[0])) as f32,
+            (f64::from(base[1]) + f64::from(imp[1])) as f32,
+            (f64::from(base[2]) + f64::from(imp[2])) as f32,
+        ];
+        crate::movement_mod::clamp_vec3_length(sum, crate::movement_mod::MAX_CHAR_SPEED).unwrap_or([0.0; 3])
+    }
+
+    /// Set the character's 3D velocity in game units/s (clamped to `MAX_CHAR_SPEED`),
+    /// preserved across the next fixed substep so walking intent cannot overwrite it.
+    /// Rejects non-finite vectors.
+    pub fn set_velocity(&mut self, vel: [f32; 3]) -> bool {
+        let Some(clamped) = crate::movement_mod::clamp_vec3_length(vel, crate::movement_mod::MAX_CHAR_SPEED) else {
+            return false;
+        };
+        self.velocity = [clamped[0], clamped[1]];
+        self.vertical_speed = clamped[2];
+        self.pending_velocity = Some(clamped);
+        self.pending_impulse = None;
+        self.held = None;
+        true
+    }
+
+    /// Add a 3D velocity impulse in game units/s to be applied on the next fixed substep.
+    /// Both the incoming impulse and accumulated `pending_impulse` are clamped to
+    /// `MAX_CHAR_SPEED` so repeated huge finite calls can never overflow to `Inf`.
+    /// Rejects non-finite vectors.
+    pub fn add_impulse(&mut self, impulse: [f32; 3]) -> bool {
+        let Some(imp) = crate::movement_mod::clamp_vec3_length(impulse, crate::movement_mod::MAX_CHAR_SPEED) else {
+            return false;
+        };
+        let prev = self.pending_impulse.unwrap_or([0.0; 3]);
+        let summed = [
+            (f64::from(prev[0]) + f64::from(imp[0])) as f32,
+            (f64::from(prev[1]) + f64::from(imp[1])) as f32,
+            (f64::from(prev[2]) + f64::from(imp[2])) as f32,
+        ];
+        let Some(clamped) = crate::movement_mod::clamp_vec3_length(summed, crate::movement_mod::MAX_CHAR_SPEED) else {
+            return false;
+        };
+        self.pending_impulse = Some(clamped);
+        self.held = None;
+        true
+    }
+
+    /// Enable or disable per-substep `ground_info` material/wall tracking on this character.
+    pub fn set_track_ground_info(&mut self, enabled: bool) {
+        self.track_ground_info = enabled;
+    }
+
+    /// Surface slope, material, ground distance, and blocking-wall contact from the last step.
+    pub fn ground_info(&self) -> crate::movement_mod::GroundInfo {
+        self.ground_info
+    }
+
+    /// Attach or replace an owner-keyed pendulum/spring tether on this character.
+    pub fn attach_tether(&mut self, spec: crate::movement_mod::TetherSpec) -> Result<(), crate::movement_mod::TetherError> {
+        spec.validate()?;
+        self.tether = Some(crate::movement_mod::TetherState::new(spec, self.feet));
+        self.held = None;
+        Ok(())
+    }
+
+    /// Update an existing tether owned by `owner`. Returns `Ok(false)` when no matching tether is attached.
+    pub fn update_tether(
+        &mut self,
+        owner: &str,
+        anchor_pos: [f32; 3],
+        rest_length: f32,
+        stiffness: f32,
+        damping: f32,
+        mode: crate::movement_mod::TetherMode,
+    ) -> Result<bool, crate::movement_mod::TetherError> {
+        let Some(existing) = self.tether.as_mut().filter(|t| t.spec.owner == owner) else {
+            return Ok(false);
+        };
+        let mut next = existing.spec.clone();
+        next.anchor_pos = anchor_pos;
+        next.rest_length = rest_length;
+        next.stiffness = stiffness;
+        next.damping = damping;
+        next.mode = mode;
+        next.validate()?;
+        existing.spec = next;
+        existing.publish(self.feet);
+        self.held = None;
+        Ok(true)
+    }
+
+    /// Detach any active tether. Returns `true` if a tether was present.
+    pub fn detach_tether(&mut self) -> bool {
+        self.tether.take().is_some()
+    }
+
+    /// Detach the active tether only if it belongs to `owner`.
+    pub fn detach_tether_for_owner(&mut self, owner: &str) -> bool {
+        if self.tether.as_ref().is_some_and(|t| t.spec.owner == owner) {
+            self.tether = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Inspect the active tether state (including committed anchor & actor attach positions).
+    pub fn tether_state(&self) -> Option<&crate::movement_mod::TetherState> {
+        self.tether.as_ref()
+    }
+
+    /// Retire every movement modifier layer and tether owned by `owner`.
+    pub fn retire_owner(&mut self, owner: &str) -> usize {
+        let mut removed = self.modifiers.retire_owner(owner);
+        if self.detach_tether_for_owner(owner) {
+            removed += 1;
+        }
+        removed
+    }
+
     /// Capsule centre in rapier's units (`k` per game unit).
     fn center(&self, k: f32) -> Vector {
         (vec3(self.feet) + Vector::Z * (self.params.height / 2.0)) * k
+    }
+
+    /// Whether the head can be tucked by [`HEAD_GIVE`]: the shorter shape keeps both ends.
+    fn can_tuck(&self) -> bool {
+        self.params.height - HEAD_GIVE > 2.0 * self.params.radius
+    }
+
+    /// Give the character the shape with the head tucked by [`HEAD_GIVE`], the feet where
+    /// they are; returns the whole height and shape for [`Self::untuck`].
+    fn tuck(&mut self, k: f32) -> (f32, SharedShape) {
+        let full = (self.params.height, self.shape.clone());
+        self.params.height -= HEAD_GIVE;
+        self.shape = capsule(&self.params, k);
+        full
+    }
+
+    fn untuck(&mut self, (height, shape): (f32, SharedShape)) {
+        self.params.height = height;
+        self.shape = shape;
     }
 
     fn controller(&self, k: f32) -> KinematicCharacterController {
@@ -513,7 +673,14 @@ impl PhysWorld {
             held_steps: 0,
             free_when_pinned: false,
             pinned_for: 0.0,
+            tucked: false,
             freed: None,
+            modifiers: crate::movement_mod::CharacterModifiers::default(),
+            ground_info: crate::movement_mod::GroundInfo::default(),
+            track_ground_info: false,
+            tether: None,
+            pending_velocity: None,
+            pending_impulse: None,
         };
         let body =
             self.insert_body(RigidBodyBuilder::kinematic_position_based().translation(c.center(self.k)).user_data(owner.encode()));
@@ -589,6 +756,7 @@ impl PhysWorld {
             air_top_z: moved(c.air_top_z),
             perch_base: moved(c.perch_base),
             held: None,
+            tucked: false,
             ..c
         }
     }
@@ -642,6 +810,13 @@ impl PhysWorld {
         c.held = None;
         c.perch_base = None;
         c.pinned_for = 0.0;
+        c.tucked = false;
+        c.pending_velocity = None;
+        c.pending_impulse = None;
+        c.ground_info = crate::movement_mod::GroundInfo::default();
+        if let Some(tether) = c.tether.as_mut() {
+            tether.publish(feet);
+        }
         let center = c.center(self.k);
         self.w.bodies[c.body].set_translation(center, true);
         // A body that had gone to sleep (a character not moved for a while) stayed where
@@ -704,6 +879,113 @@ impl PhysWorld {
             }
         }
         Err(SpotRefused::NoRoom)
+    }
+
+    /// Four-stage parkour ledge probe (Code Mods 0.2 Phase 2B — `physics-movement`):
+    ///
+    /// 1. Forward obstacle check from waist height along horizontal `forward` up to `max_reach`.
+    /// 2. Upper headroom clearance above the character up to `origin[2] + max_height`.
+    /// 3. Downward walkable support ray just past the obstacle face.
+    /// 4. Landing capsule clearance via `character_overlap` (excluding `c` itself).
+    pub fn find_ledge(
+        &mut self,
+        c: &Character,
+        forward: [f32; 2],
+        max_height: f32,
+        max_reach: f32,
+        extra_filter: Option<&crate::world::Filter>,
+    ) -> Option<crate::movement_mod::LedgeHit> {
+        if !forward.iter().all(|v| v.is_finite())
+            || !max_height.is_finite()
+            || !max_reach.is_finite()
+            || max_height <= 1.0
+            || max_reach <= 1.0
+            || max_height > crate::movement_mod::MAX_LEDGE_HEIGHT
+            || max_reach > crate::movement_mod::MAX_LEDGE_REACH
+        {
+            return None;
+        }
+        let flen = forward[0].hypot(forward[1]);
+        if flen < 1e-4 {
+            return None;
+        }
+        let fwd = [forward[0] / flen, forward[1] / flen];
+        let p = &c.params;
+        let mut filter = extra_filter.cloned().unwrap_or_else(|| crate::world::Filter {
+            exclude_layers: c.ignore_layers,
+            no_dynamic: true,
+            no_actors: true,
+            ..Default::default()
+        });
+        if !filter.exclude.contains(&c.key()) {
+            filter.exclude.push(c.key());
+        }
+        let walkable = p.max_slope_deg.to_radians().cos();
+        let origin = c.feet;
+        let q = self.queries();
+
+        // Stage 1: Forward obstacle probe at waist height (and fallback at chest height).
+        let waist_z = origin[2] + (p.height * 0.4).min(max_height * 0.85);
+        let chest_z = origin[2] + (p.height * 0.7).min(max_height * 0.95);
+        let wall_hit = q
+            .ray([origin[0], origin[1], waist_z], [fwd[0], fwd[1], 0.0], max_reach + p.radius, &filter)
+            .or_else(|| q.ray([origin[0], origin[1], chest_z], [fwd[0], fwd[1], 0.0], max_reach + p.radius, &filter))?;
+        // Must be a non-walkable face blocking forward travel.
+        if wall_hit.normal[2].abs() >= walkable {
+            return None;
+        }
+        let wall_dist = wall_hit.distance;
+        if wall_dist > max_reach + p.radius {
+            return None;
+        }
+
+        // Stage 2: Upper clearance above current position up to `max_height` so we never mantle through a ceiling.
+        let head_start = [origin[0], origin[1], origin[2] + p.height - p.skin];
+        if let Some(ceil) = q.ray(head_start, [0.0, 0.0, 1.0], max_height, &filter) {
+            if ceil.distance < p.step_height.min(max_height * 0.5) {
+                return None;
+            }
+        }
+
+        // Stage 3: Downward walkable support probe just past the obstacle face.
+        let step_in = (p.radius * 0.65).max(8.0);
+        let probe_dist = (wall_dist + step_in).min(max_reach + p.radius + step_in);
+        let top_x = origin[0] + fwd[0] * probe_dist;
+        let top_y = origin[1] + fwd[1] * probe_dist;
+        let top_start_z = origin[2] + max_height + p.step_height * 0.5;
+        let min_ledge_z = origin[2] + p.step_height * 0.5;
+        let cast_len = (top_start_z - min_ledge_z).max(1.0);
+        let support = q.ray([top_x, top_y, top_start_z], [0.0, 0.0, -1.0], cast_len, &filter)?;
+        if support.normal[2] < walkable {
+            return None;
+        }
+        let ledge_height = support.point[2] - origin[2];
+        if ledge_height <= 0.0 || ledge_height > max_height + 1e-2 {
+            return None;
+        }
+
+        // Stage 4: Landing capsule clearance (excluding self) at the candidate top surface.
+        let rest_z = support.point[2] + p.rest_gap(support.shell);
+        let target_point = [top_x, top_y, rest_z];
+        let lift_candidates = [0.0f32, p.skin, p.step_height * 0.25];
+        let clear = lift_candidates.into_iter().find_map(|lift| {
+            let feet = [target_point[0], target_point[1], target_point[2] + lift];
+            q.character_overlap(c, feet).is_empty().then_some(feet)
+        })?;
+        // Also ensure there is clear horizontal air above the ledge lip between character head and target.
+        let lip_check_z = clear[2] + p.radius.max(12.0);
+        if let Some(block) = q.ray([origin[0], origin[1], lip_check_z], [fwd[0], fwd[1], 0.0], probe_dist, &filter) {
+            if block.distance < probe_dist - p.radius * 0.25 {
+                return None;
+            }
+        }
+        Some(crate::movement_mod::LedgeHit {
+            target_point: clear,
+            surface_normal: support.normal,
+            ledge_height: clear[2] - origin[2],
+            owner: support.owner,
+            material: support.material,
+        })
     }
 
     /// One fixed step of character movement (call once per [`PhysWorld::step`], before
@@ -860,9 +1142,28 @@ impl PhysWorld {
         if let Some(held) = self.held_move(c, &input, dt) {
             return held;
         }
-        CONTACT_SCRATCH.with_borrow_mut(|scratch| {
+        // The whole shape, given back after a step planned with the head tucked (tucked
+        // before it, or by its step-up).
+        let full = (c.params.height, c.shape.clone());
+        if c.tucked {
+            c.tuck(self.k);
+        }
+        let planned = CONTACT_SCRATCH.with_borrow_mut(|scratch| {
             self.plan_sweeps(c, input, dt, scratch, #[cfg(test)] false)
-        })
+        });
+        if c.params.height != full.0 {
+            c.untuck(full);
+        }
+        if c.tucked {
+            // Untucked as soon as the whole character fits where the step left it, with the
+            // controller's skin to spare above the head.
+            let k = self.k;
+            let solid = solid_for(c.ignore_layers, c.passes_characters);
+            let filter = QueryFilter::default().exclude_sensors().exclude_rigid_body(c.body).predicate(&solid);
+            let q = self.w.query_pipeline_with_filter(filter);
+            c.tucked = !fits(&q, c.shape.as_ref(), &Pose::from_translation(c.center(k) + Vector::Z * (c.params.skin * k)), k);
+        }
+        planned
     }
 
     fn plan_sweeps(
@@ -874,7 +1175,32 @@ impl PhysWorld {
         #[cfg(test)] fresh_views: bool,
     ) -> (CharacterStep, Push) {
         let start_feet = c.feet;
-        let g = self.params.gravity;
+        let has_mods = !c.modifiers.is_empty();
+        let g = if has_mods && !c.modifiers.gravity_scale.is_empty() {
+            self.params.gravity * c.modifiers.effective_gravity_scale()
+        } else {
+            self.params.gravity
+        };
+        let pending_vel = c.pending_velocity.take();
+        let pending_imp = c.pending_impulse.take();
+        let explicit_motion = pending_vel.is_some();
+        let mut impulse_xy = [0.0f32; 2];
+        let mut launched_up = false;
+        if let Some(pv) = pending_vel {
+            c.velocity = [pv[0], pv[1]];
+            c.vertical_speed = pv[2];
+            if pv[2] > 0.0 {
+                launched_up = true;
+            }
+        }
+        if let Some(imp) = pending_imp {
+            impulse_xy = [imp[0], imp[1]];
+            let next_vz = (f64::from(c.vertical_speed) + f64::from(imp[2])) as f32;
+            c.vertical_speed = next_vz.clamp(-crate::movement_mod::MAX_CHAR_SPEED, crate::movement_mod::MAX_CHAR_SPEED);
+            if c.vertical_speed > 0.0 && imp[2] > 0.0 {
+                launched_up = true;
+            }
+        }
         let surface = self.water_surface_for(c.feet);
         let mut jump_started = false;
         // Out of the water: no water here [hypothesis]. Feet above the surface do not end
@@ -892,11 +1218,11 @@ impl PhysWorld {
                 c.swimming = false;
                 c.vertical_speed = (2.0 * g * (c.params.jump_height * c.params.swim_jump_mult).max(0.0)).sqrt();
                 jump_started = c.vertical_speed > 0.0;
-            } else {
+            } else if !explicit_motion && pending_imp.is_none() {
                 c.vertical_speed = swim_vertical(&c.params, c.feet[2], s, input.vertical, dt);
             }
         }
-        let jumping = !c.swimming && input.jump && c.grounded;
+        let jumping = !c.swimming && input.jump && c.grounded && !launched_up;
         // The step's vertical motion. Out of the water it is gravity's, exact over the step
         // ([`gravity_step`]); a swimmer moves at its stroke's speed. `air_start` is the
         // vertical speed the step started from under gravity, for the touchdown speed.
@@ -968,25 +1294,172 @@ impl PhysWorld {
             c.perch_base = None;
         }
 
-        let key = input.velocity;
+        let key = if has_mods && !c.modifiers.speed_multiplier.is_empty() {
+            let speed_mult = c.modifiers.effective_speed_multiplier();
+            [input.velocity[0] * speed_mult, input.velocity[1] * speed_mult]
+        } else {
+            input.velocity
+        };
+        let air_scale = if has_mods && !c.modifiers.air_control_scale.is_empty() {
+            c.modifiers.effective_air_control_scale()
+        } else {
+            1.0
+        };
+        let tether_taut_air = !c.swimming
+            && !c.grounded
+            && !on_walkable
+            && c.tether.as_ref().is_some_and(|t| {
+                let attach = [c.feet[0], c.feet[1], c.feet[2] + t.spec.attach_height];
+                let d = [
+                    t.spec.anchor_pos[0] - attach[0],
+                    t.spec.anchor_pos[1] - attach[1],
+                    t.spec.anchor_pos[2] - attach[2],
+                ];
+                let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                dist.is_finite() && dist > t.spec.rest_length
+            });
+        let gliding_coast = has_mods
+            && !c.swimming
+            && !c.grounded
+            && !on_walkable
+            && !c.modifiers.glide_lift.is_empty()
+            && c.modifiers.effective_glide_lift() > 1e-6
+            && air::is_zero(key);
         // Horizontal velocity this step: the keys' on the ground (after a landing, its
         // speed profile) and while swimming; in the air it approaches them (physics.md
-        // §6.4.1).
-        let horizontal = if c.swimming || !c.params.air_control {
+        // §6.4.1). Explicit velocity/impulse requests, taut pendulum swings, and active
+        // glides preserve momentum instead of letting vanilla air-release erase them.
+        let mut horizontal = if explicit_motion || (tether_taut_air && air::is_zero(key)) || gliding_coast {
+            c.velocity
+        } else if c.swimming || !c.params.air_control {
             key
-        } else if (c.grounded || on_walkable) && !jumping {
-            air::ground_velocity(key, input.view, c.since_landing.map(air::landing_index))
+        } else if (c.grounded || on_walkable) && !jumping && !launched_up {
+            let target = air::ground_velocity(key, input.view, c.since_landing.map(air::landing_index));
+            if has_mods && !c.modifiers.friction_scale.is_empty() {
+                let friction = c.modifiers.effective_friction_scale();
+                if (friction - 1.0).abs() <= 1e-6 {
+                    target
+                } else {
+                    let alpha = if friction <= 1e-6 {
+                        0.0
+                    } else {
+                        (1.0 - (-12.0 * friction * dt).exp()).clamp(0.0, 1.0)
+                    };
+                    let mut v = [
+                        c.velocity[0] + (target[0] - c.velocity[0]) * alpha,
+                        c.velocity[1] + (target[1] - c.velocity[1]) * alpha,
+                    ];
+                    // Low friction on a slope adds downhill gravity acceleration (downhill slides / ice).
+                    if friction < 0.85 {
+                        if let Some((_, _, n)) = support.filter(|&(_, _, n)| n.z >= walkable && n.z < LEVEL) {
+                            let hlen = n.x.hypot(n.y);
+                            if hlen > 1e-4 {
+                                let slope_sin = (1.0 - n.z * n.z).max(0.0).sqrt();
+                                let slide_share = (1.0 - friction / 0.85).clamp(0.0, 1.0);
+                                let accel = g * slope_sin * slide_share * dt;
+                                v[0] += (n.x / hlen) * accel;
+                                v[1] += (n.y / hlen) * accel;
+                            }
+                        }
+                    }
+                    v
+                }
+            } else {
+                target
+            }
         } else {
-            if jumping {
+            if jumping || launched_up {
                 c.air_full = !air::is_zero(key);
                 c.air_time = 0.0;
             } else if !c.air_full && !air::is_zero(key) && c.air_time <= air::AIR_FULL_WINDOW + 1e-4 {
                 // Pressed just after leaving the ground: as if held at take-off.
                 c.air_full = true;
             }
-            air::air_step(c.velocity, key, c.air_full, dt)
+            if has_mods && !c.modifiers.air_control_scale.is_empty() {
+                air::air_step_scaled(c.velocity, key, c.air_full, dt, air_scale)
+            } else {
+                air::air_step(c.velocity, key, c.air_full, dt)
+            }
         };
+        if impulse_xy != [0.0, 0.0] {
+            let summed = [
+                (f64::from(horizontal[0]) + f64::from(impulse_xy[0])) as f32,
+                (f64::from(horizontal[1]) + f64::from(impulse_xy[1])) as f32,
+                c.vertical_speed,
+            ];
+            if let Some(clamped) = crate::movement_mod::clamp_vec3_length(summed, crate::movement_mod::MAX_CHAR_SPEED) {
+                horizontal = [clamped[0], clamped[1]];
+                c.vertical_speed = clamped[2];
+            }
+        }
+        let mut fall = fall;
+        // Aerodynamic drag & glide lift in air (empty-layer fast path leaves vanilla untouched).
+        if has_mods
+            && !c.swimming
+            && !c.grounded
+            && !on_walkable
+            && (!c.modifiers.air_drag.is_empty() || !c.modifiers.glide_lift.is_empty())
+        {
+            let drag = c.modifiers.effective_air_drag();
+            if drag > 1e-6 {
+                let damp = (-drag * dt).exp();
+                horizontal[0] *= damp;
+                horizontal[1] *= damp;
+                if c.vertical_speed < 0.0 {
+                    c.vertical_speed *= damp;
+                    fall = c.vertical_speed * dt;
+                }
+            }
+            let lift = c.modifiers.effective_glide_lift();
+            if lift > 1e-6 && c.vertical_speed < 0.0 {
+                // Bounded upward aerodynamic lift countering gravity + gentle glide sink cap.
+                let lift_accel = (lift * g).min(g * 1.15);
+                let max_sink = (360.0 / (1.0 + lift * 2.5)).max(45.0);
+                c.vertical_speed = (c.vertical_speed + lift_accel * dt).clamp(-max_sink, 0.0);
+                fall = c.vertical_speed * dt;
+                // Convert a bounded share of glide lift into forward thrust along view or velocity.
+                let fwd = input
+                    .view
+                    .filter(|v| v[0].hypot(v[1]) > 1e-4)
+                    .map(|v| {
+                        let l = v[0].hypot(v[1]);
+                        [v[0] / l, v[1] / l]
+                    })
+                    .or_else(|| horizontal_dir(horizontal));
+                if let Some(dir) = fwd {
+                    let glide_speed = (280.0 * lift).min(550.0);
+                    let cur_fwd = horizontal[0] * dir[0] + horizontal[1] * dir[1];
+                    if cur_fwd < glide_speed {
+                        let boost = ((glide_speed - cur_fwd) * (4.0 * dt).min(1.0)).max(0.0);
+                        horizontal[0] += dir[0] * boost;
+                        horizontal[1] += dir[1] * boost;
+                    }
+                }
+            }
+        }
         let mut desired = Vector::new(horizontal[0] * dt, horizontal[1] * dt, fall);
+        let mut tether_lifted = false;
+        let mut tether_vel_xy: Option<[f32; 2]> = None;
+        if !c.swimming {
+            if let Some(tether) = c.tether.as_ref() {
+                let attach = [c.feet[0], c.feet[1], c.feet[2] + tether.spec.attach_height];
+                let step_v = [horizontal[0], horizontal[1], c.vertical_speed];
+                let res = crate::movement_mod::solve_tether_step(&tether.spec, attach, step_v, dt);
+                if res.taut {
+                    c.vertical_speed = res.velocity[2];
+                    tether_vel_xy = Some([res.velocity[0], res.velocity[1]]);
+                    desired = Vector::new(
+                        res.velocity[0] * dt + res.positional_correction[0],
+                        res.velocity[1] * dt + res.positional_correction[1],
+                        res.velocity[2] * dt + res.positional_correction[2],
+                    );
+                    if desired.z > 0.0 {
+                        tether_lifted = true;
+                    }
+                }
+            }
+        }
+        let on_walkable = on_walkable && !launched_up && !tether_lifted;
 
         // Up a walkable slope the character keeps its speed along the surface: the game
         // ran up a 32-degree ramp at 288 units/s horizontally, its run speed times the
@@ -1156,18 +1629,68 @@ impl PhysWorld {
             let lift = q
                 .cast_shape(&pos, Vector::Z, c.shape.as_ref(), opts)
                 .map_or(c.params.step_height, |(_, hit)| (hit.time_of_impact / k - STEP_UP_MARGIN).clamp(0.0, c.params.step_height));
+            let want = Vector::new(desired.x, desired.y, 0.0) * k;
+            let further = |t: Vector| t.x * want.x + t.y * want.y > moved.translation.x * want.x + moved.translation.y * want.y + 1e-3 * k;
+            let mut stepped = None;
             if lift >= MIN_STEP_UP {
-                let want = Vector::new(desired.x, desired.y, 0.0) * k;
                 let base = crest_base(&q, c, walkable, k);
                 if let Some(t) = step_up_move(&q, &kcc, c, &pos, want, lift, walkable, base, k, dt, step_hits) {
-                    if t.x * want.x + t.y * want.y > moved.translation.x * want.x + moved.translation.y * want.y + 1e-3 * k {
-                        std::mem::swap(collisions, step_hits);
-                        touched_handles.extend(collisions.iter().map(|h| h.handle));
-                        moved.translation = t;
-                        moved.grounded = true;
-                        c.stepped += 1;
-                        c.perch_base.get_or_insert(base);
+                    if further(t) {
+                        stepped = Some((t, base));
                     }
+                }
+            }
+            // The head's give (issue #6053): a step the headroom held back is tried again
+            // with the head tucked by `HEAD_GIVE`; the character then stays tucked until its
+            // whole height fits (`plan_move`). A plank's upper end under a mobile home's
+            // door header is climbed so, as the original's player does (physics.md §6.9.4).
+            if stepped.is_none() && !c.tucked && lift < c.params.step_height && c.can_tuck() {
+                let full = c.tuck(k);
+                let tucked_pos = Pose::from_translation(c.center(k));
+                let tucked_lift = q
+                    .cast_shape(&tucked_pos, Vector::Z, c.shape.as_ref(), opts)
+                    .map_or(c.params.step_height, |(_, hit)| (hit.time_of_impact / k - STEP_UP_MARGIN).clamp(0.0, c.params.step_height));
+                if tucked_lift >= MIN_STEP_UP && tucked_lift > lift {
+                    let base = crest_base(&q, c, walkable, k);
+                    if let Some(t) = step_up_move(&q, &kcc, c, &tucked_pos, want, tucked_lift, walkable, base, k, dt, step_hits) {
+                        // A step up, not a slide under a lintel into the support's shell.
+                        if further(t) && t.z >= MIN_STEP_RISE * k {
+                            stepped = Some((t, base));
+                        }
+                    }
+                }
+                if stepped.is_some() {
+                    // Tucked for the rest of the step; `plan_move` gives the shape back.
+                    c.tucked = true;
+                } else {
+                    c.untuck(full);
+                }
+            }
+            if let Some((t, base)) = stepped {
+                std::mem::swap(collisions, step_hits);
+                touched_handles.extend(collisions.iter().map(|h| h.handle));
+                moved.translation = t;
+                moved.grounded = true;
+                c.stepped += 1;
+                c.perch_base.get_or_insert(base);
+            } else if !c.tucked && lift < MIN_STEP_UP && c.can_tuck() && lower_ahead(&q, c, [desired.x, desired.y], walkable, k) {
+                // A step down held back the same way: walking in over the plank's upper end,
+                // the head meets the header before the feet are off the end (issue #6053).
+                // A level floor under a low lintel still stops the character.
+                let full = c.tuck(k);
+                let tucked_pos = Pose::from_translation(c.center(k));
+                let flat = KinematicCharacterController { autostep: None, snap_to_ground: None, ..kcc };
+                step_hits.clear();
+                let m = flat.move_shape(dt, &q, c.shape.as_ref(), &tucked_pos, want, |hit| step_hits.push(hit));
+                if m.translation.x * want.x + m.translation.y * want.y > moved.translation.x * want.x + moved.translation.y * want.y + 1e-3 * k {
+                    std::mem::swap(collisions, step_hits);
+                    touched_handles.extend(collisions.iter().map(|h| h.handle));
+                    moved.translation = m.translation;
+                    moved.grounded = true;
+                    // Tucked for the rest of the step; `plan_move` gives the shape back.
+                    c.tucked = true;
+                } else {
+                    c.untuck(full);
                 }
             }
             #[cfg(test)]
@@ -1192,8 +1715,9 @@ impl PhysWorld {
         // of the terrain), and without this the character fell freely until its arc met
         // the slope again, 0.2-0.4 s later, and the landing slowed it [observed: `fnvtool
         // phys walk` at the owner's steep road, physics.md §6.4.2].
-        let walked_off = c.walked_off_z.filter(|_| !c.swimming && !jumping && c.vertical_speed <= 0.0);
-        if !c.swimming && c.vertical_speed <= 0.0 && (on_walkable || moved.grounded || walked_off.is_some()) {
+        let walked_off = c.walked_off_z.filter(|_| !c.swimming && !jumping && !launched_up && !tether_lifted && c.vertical_speed <= 0.0);
+        let mut settled_support: Option<(ColliderHandle, Vector)> = None;
+        if !c.swimming && !launched_up && !tether_lifted && c.vertical_speed <= 0.0 && (on_walkable || moved.grounded || walked_off.is_some()) {
             let at = Pose::from_translation(pos.translation + moved.translation);
             #[cfg(test)]
             let q = view!();
@@ -1205,6 +1729,7 @@ impl PhysWorld {
             };
             let below = q.cast_shape(&at, -Vector::Z, c.shape.as_ref(), opts).map(|(h, hit)| (h, hit.time_of_impact / k, hit.normal1));
             if let Some((h, toi, n)) = below.filter(|&(_, _, n)| n.z >= walkable) {
+                settled_support = Some((h, n));
                 let gap = c.params.rest_gap(self.shell_of(h));
                 let mut d = toi - gap / n.z;
                 let feet_after = c.feet[2] + moved.translation.z / k;
@@ -1244,6 +1769,11 @@ impl PhysWorld {
         } else {
             Vec::new()
         };
+        let wall_contact_normal = if c.track_ground_info || has_mods || c.tether.is_some() {
+            select_wall_normal(collisions, walkable, [desired.x, desired.y])
+        } else {
+            None
+        };
         let push = Push { kcc, dt, ignore, passes, collisions: push_collisions };
         // Downward speed where the feet met the ground, for a landing. The speed at the
         // step's end comes up to a step's gravity (g·dt) after the touchdown, and where a
@@ -1264,17 +1794,39 @@ impl PhysWorld {
         let was_grounded = c.grounded;
         c.grounded = moved.grounded;
         // The velocity the next step starts from: what was asked, or what the world let
-        // through when a wall took part of it.
-        let asked = [desired.x / dt, desired.y / dt];
-        let got = [moved.translation.x / k / dt, moved.translation.y / k / dt];
-        c.velocity = if got[0].hypot(got[1]) < 0.95 * asked[0].hypot(asked[1]) { got } else { asked };
+        // through when a wall took part of it. For taut tethers, derive post-step velocity
+        // from `res.velocity[0..2]` (wall-limited) so positional pull-back correction never
+        // injects artificial radial velocity or energy into a pendulum swing.
+        c.velocity = if let Some(tv) = tether_vel_xy {
+            let dlen = desired.x.hypot(desired.y);
+            let moved_xy = [moved.translation.x / k, moved.translation.y / k];
+            let mlen = moved_xy[0].hypot(moved_xy[1]);
+            if dlen <= 1e-5 || mlen >= 0.95 * dlen {
+                tv
+            } else if mlen > 1e-5 {
+                let ratio = (mlen / dlen).clamp(0.0, 1.0);
+                let tv_speed = tv[0].hypot(tv[1]) * ratio;
+                [moved_xy[0] / mlen * tv_speed, moved_xy[1] / mlen * tv_speed]
+            } else {
+                [0.0, 0.0]
+            }
+        } else {
+            let asked = [desired.x / dt, desired.y / dt];
+            let got = [moved.translation.x / k / dt, moved.translation.y / k / dt];
+            if got[0].hypot(got[1]) < 0.95 * asked[0].hypot(asked[1]) { got } else { asked }
+        };
         if was_grounded && !c.grounded && !jumping {
             // Walked off an edge: the keys held now decide the air target.
             c.air_full = !air::is_zero(key);
             c.air_time = 0.0;
-            c.walked_off_z = Some(c.feet[2]);
+            // A launch (a mod's upward velocity or impulse) is not a walk off: taken for
+            // one, its fall back was pulled onto the ground it left once within
+            // `step_height` of it, the arc's last third lost in one step (#8100).
+            if !launched_up {
+                c.walked_off_z = Some(c.feet[2]);
+            }
         }
-        if c.grounded || jumping || c.swimming {
+        if c.grounded || jumping || launched_up || c.swimming {
             c.walked_off_z = None;
         }
         let top = c.air_top_z.unwrap_or(c.feet[2]);
@@ -1340,6 +1892,47 @@ impl PhysWorld {
             touched_handles.iter().filter_map(|&h| Owner::decode(self.w.colliders.get(h)?.user_data)).collect();
         touched.sort();
         touched.dedup();
+        // Publish ground slope, material, and blocking-wall contact normal only when
+        // tracking or Phase 2B movement/tether state is active, so unmodded characters
+        // pay zero extra material-lookup / ray cost per substep (`Character::ground_info`).
+        if c.track_ground_info || has_mods || c.tether.is_some() {
+            let ground_support = if c.grounded {
+                settled_support.or_else(|| support.filter(|&(_, _, n)| n.z >= walkable).map(|(h, _, n)| (h, n)))
+            } else {
+                None
+            };
+            c.ground_info = match ground_support {
+                Some((h, n)) => {
+                    let nz = n.z.clamp(-1.0, 1.0);
+                    let slope_angle_deg = nz.acos().to_degrees();
+                    let support_owner = self.w.colliders.get(h).and_then(|co| Owner::decode(co.user_data));
+                    let surface_material = self.collider_surface_material(h, c.feet);
+                    crate::movement_mod::GroundInfo {
+                        grounded: true,
+                        slope_angle_deg,
+                        surface_material,
+                        support_owner,
+                        ground_distance: c.ground_gap,
+                        wall_contact_normal,
+                    }
+                }
+                None => crate::movement_mod::GroundInfo {
+                    grounded: c.grounded,
+                    slope_angle_deg: 0.0,
+                    surface_material: None,
+                    support_owner: None,
+                    ground_distance: c.ground_gap,
+                    wall_contact_normal,
+                },
+            };
+        } else {
+            c.ground_info.grounded = c.grounded;
+            c.ground_info.ground_distance = c.ground_gap;
+            c.ground_info.wall_contact_normal = None;
+        }
+        if let Some(tether) = c.tether.as_mut() {
+            tether.publish(c.feet);
+        }
         let step = CharacterStep {
             feet: c.feet,
             grounded: c.grounded,
@@ -1438,7 +2031,18 @@ impl PhysWorld {
             }
         };
         let support_alive = held.support.is_none_or(|h| self.w.colliders.contains(h));
-        if !active || !same_dir || !support_alive || input.jump || c.swimming || !c.grounded || c.feet != held.feet || secs_reached(held.secs, held.retry_secs, dt) {
+        if !active
+            || !same_dir
+            || !support_alive
+            || input.jump
+            || c.swimming
+            || !c.grounded
+            || c.feet != held.feet
+            || c.pending_velocity.is_some()
+            || c.pending_impulse.is_some()
+            || c.tether.is_some()
+            || secs_reached(held.secs, held.retry_secs, dt)
+        {
             c.held = None;
             return None;
         }
@@ -1490,6 +2094,46 @@ pub struct Push {
     ignore: crate::layers::LayerSet,
     passes: bool,
     collisions: Vec<CharacterCollision>,
+}
+
+/// Pick the strongest blocking non-walkable wall normal from a step's move contacts,
+/// deterministic on ties [design: Code Mods 0.2 Phase 2B].
+fn select_wall_normal(
+    collisions: &[CharacterCollision],
+    walkable: f32,
+    desired_xy: [f32; 2],
+) -> Option<[f32; 3]> {
+    let mut best: Option<(f32, [f32; 3])> = None;
+    for col in collisions {
+        let n = col.hit.normal1;
+        if !n.is_finite() || n.z.abs() >= walkable {
+            continue;
+        }
+        let len = n.length();
+        if len < 1e-4 {
+            continue;
+        }
+        let unit = [n.x / len, n.y / len, n.z / len];
+        // Prefer the wall most directly opposing horizontal motion; if stationary, prefer most vertical face.
+        let oppose = -(unit[0] * desired_xy[0] + unit[1] * desired_xy[1]);
+        let score = if desired_xy[0].hypot(desired_xy[1]) > 1e-4 {
+            oppose
+        } else {
+            1.0 - unit[2].abs()
+        };
+        let replace = match best {
+            None => true,
+            Some((best_score, best_n)) => {
+                score > best_score + 1e-5
+                    || ((score - best_score).abs() <= 1e-5
+                        && unit.map(f32::to_bits) < best_n.map(f32::to_bits))
+            }
+        };
+        if replace {
+            best = Some((score, unit));
+        }
+    }
+    best.map(|(_, n)| n)
 }
 
 /// What a character collides with: placed objects not on the layers it ignores, other
@@ -1572,6 +2216,12 @@ const WALL_GAP: f32 = 0.7;
 /// step worth trying, game units [engineering choice].
 const STEP_UP_MARGIN: f32 = 0.1;
 const MIN_STEP_UP: f32 = 1.0;
+/// How far a step-up may tuck the head under a ceiling it would meet (issue #6053)
+/// [hypothesis: the original's player walks out of Ranger Station Charlie's mobile home
+/// onto the plank under its door header with the feet at 6864-6870, its head of about 130
+/// reaching up to about 5 above the header's lip (6994.7 by `fnvtool phys cell --ray`),
+/// physics.md §6.9.4; how the original gives its head the room is not measured].
+const HEAD_GIVE: f32 = 6.0;
 
 /// A step's horizontal motion counts as blocked below this share of what was asked
 /// [engineering choice].
@@ -1681,6 +2331,33 @@ fn step_up_move(
     // The step's contacts, for pushing and the touched list.
     Some(lowered)
 }
+
+/// Whether walkable ground [`STEP_PROBE`] ahead of `c`'s feet along `v` lies a step
+/// below what they rest on (the feet less their gap): more than [`MIN_STEP_UP`] and at
+/// most `step_height` lower.
+fn lower_ahead(q: &rapier3d::pipeline::QueryPipeline, c: &Character, v: [f32; 2], walkable: f32, k: f32) -> bool {
+    horizontal_dir(v).is_some_and(|d| {
+        let from = Vector::new(c.feet[0] + d[0] * STEP_PROBE, c.feet[1] + d[1] * STEP_PROBE, c.feet[2] - c.gap) * k;
+        let ray = rapier3d::geometry::Ray::new(from, -Vector::Z);
+        q.cast_ray_and_get_normal(&ray, c.params.step_height * k, true)
+            .is_some_and(|(_, r)| r.normal.z >= walkable && r.time_of_impact / k > MIN_STEP_UP)
+    })
+}
+
+/// Whether `shape` at `pose` overlaps nothing the query sees by more than [`FIT_DEPTH`]:
+/// resting on a support or touching a wall still fits.
+fn fits(q: &rapier3d::pipeline::QueryPipeline, shape: &dyn rapier3d::parry::shape::Shape, pose: &Pose, k: f32) -> bool {
+    q.intersect_shape(*pose, shape).all(|(_, co)| {
+        rapier3d::parry::query::contact(pose, shape, co.position(), co.shape(), 0.0)
+            .ok()
+            .flatten()
+            .is_none_or(|ct| ct.dist >= -FIT_DEPTH * k)
+    })
+}
+
+/// Overlap [`fits`] still takes for contact (game units) [engineering choice: well above
+/// the solver's rounding, well below any shell].
+const FIT_DEPTH: f32 = 0.01;
 
 /// Whether the shape [`step_up_move`] put down rests on a crest: an edge with no walkable
 /// top behind it, such as the zero-thickness lip of a caravan's threshold (issue #2494,

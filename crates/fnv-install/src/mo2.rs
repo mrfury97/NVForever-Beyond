@@ -1,6 +1,10 @@
 //! Starts from Mod Organizer 2: its profile's plugins, not NVForever's own list
 //! (owner request 2026-10-18; docs/mod-organizer-2.md).
 //!
+//! The `[documented: MO2 …]` citations in this module name Mod Organizer 2's GPL-3.0 source
+//! code, read as documentation per `LEGAL.md` ("Sources we use"; #7251), citing the MO2 file
+//! or function for each claim (see also `docs/spec-notes/mod-organizer-profile.md`).
+//!
 //! Mod Organizer 2 (MO2) starts a program with its file system hook, usvfs, injected
 //! [documented: MO2 source, `OrganizerCore::beforeRun`/`fileMapping`]. The hook shows the
 //! program the game's `Data` folder with the active mods' files merged into it, and puts
@@ -39,7 +43,7 @@
 //! the original game's own list, which is then not used.
 
 use crate::plugins::{data_plugins, PluginEntry, PluginList, PluginSync};
-use crate::{GameInstall, InstallError};
+use crate::{guard_write, write_whole, GameInstall, InstallError};
 use std::path::{Path, PathBuf};
 
 /// The first line MO2 writes in the lists it makes.
@@ -356,9 +360,10 @@ impl Layout {
 
     /// The files' roots, lowest precedence first, as usvfs merges them over `Data`: the
     /// enabled mods from the lowest priority up, then the overwrite folder on top
-    /// [documented: MO2 `Profile::doWriteModlist` writes the highest priority first;
-    /// observed: the owner's profile]. Mods whose folder is absent are skipped (a list can
-    /// outlive a deleted mod).
+    /// [documented: MO2 `Profile::doWriteModlist` writes the highest priority first — MO2's
+    /// GPL-3.0 source read as documentation per `LEGAL.md` ("Sources we use"), citing the MO2
+    /// file or function; observed: the owner's profile]. Mods whose folder is absent are
+    /// skipped (a list can outlive a deleted mod).
     pub fn mod_roots(&self) -> Vec<PathBuf> {
         let modlist = std::fs::read_to_string(self.profile.join("modlist.txt")).unwrap_or_default();
         let mut roots: Vec<PathBuf> = enabled_mods(&modlist)
@@ -523,12 +528,19 @@ impl Layout {
     /// MO2 writes it) and, when it has one, at the end of its `loadorder.txt` (UTF-8).
     /// `Ok(false)` when it was already on. MO2 reads both again when it refreshes after the
     /// program closes [hypothesis; observer-checks: the owner checks it shows ticked].
-    pub fn turn_on(&self, name: &str) -> std::io::Result<bool> {
+    ///
+    /// Both files pass [`guard_write`] first (a portable instance may keep its profiles
+    /// inside the game folder: refused, nothing written, #7911) and are written whole or
+    /// not at all ([`write_whole`]): a cut write would lose the user's load order.
+    pub fn turn_on(&self, name: &str, game: Option<&GameInstall>) -> Result<bool, InstallError> {
         let plugins = self.profile.join("plugins.txt");
+        let order = self.profile.join("loadorder.txt");
+        guard_write(&plugins, game)?;
+        guard_write(&order, game)?;
         let bytes = match std::fs::read(&plugins) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{HEADER}\r\n").into_bytes(),
-            Err(e) => return Err(e),
+            Err(e) => return Err(InstallError::Io(plugins, e)),
         };
         let on = parse(&bytes).unwrap_or_default().iter().any(|n| n.eq_ignore_ascii_case(name));
         if !on {
@@ -542,10 +554,9 @@ impl Layout {
                 None => out.extend_from_slice(name.as_bytes()),
             }
             out.extend_from_slice(b"\r\n");
-            std::fs::create_dir_all(&self.profile)?;
-            std::fs::write(&plugins, out)?;
+            std::fs::create_dir_all(&self.profile).map_err(|e| InstallError::Io(self.profile.clone(), e))?;
+            write_whole(&plugins, &out)?;
         }
-        let order = self.profile.join("loadorder.txt");
         if let Ok(text) = std::fs::read_to_string(&order) {
             if !text.lines().any(|l| l.trim().eq_ignore_ascii_case(name)) {
                 let mut t = text;
@@ -554,7 +565,7 @@ impl Layout {
                 }
                 t.push_str(name);
                 t.push_str("\r\n");
-                std::fs::write(&order, t)?;
+                write_whole(&order, t.as_bytes())?;
             }
         }
         Ok(!on)
@@ -993,15 +1004,53 @@ mod tests {
         std::fs::create_dir_all(&l.profile).unwrap();
         std::fs::write(l.profile.join("plugins.txt"), format!("{HEADER}\r\nFalloutNV.esm")).unwrap();
         std::fs::write(l.profile.join("loadorder.txt"), format!("{HEADER}\r\nFalloutNV.esm\r\nOff.esp\r\n")).unwrap();
-        assert!(l.turn_on("Caf\u{e9}.esp").unwrap());
+        assert!(l.turn_on("Caf\u{e9}.esp", None).unwrap());
         let p = std::fs::read(l.profile.join("plugins.txt")).unwrap();
         assert!(p.ends_with(b"FalloutNV.esm\r\nCaf\xe9.esp\r\n"));
         assert_eq!(parse(&p).unwrap(), names(&["FalloutNV.esm", "Caf\u{e9}.esp"]));
         let o = std::fs::read_to_string(l.profile.join("loadorder.txt")).unwrap();
         assert!(o.ends_with("Off.esp\r\nCaf\u{e9}.esp\r\n"));
         // Again: already on, nothing written twice.
-        assert!(!l.turn_on("caf\u{e9}.ESP").unwrap());
+        assert!(!l.turn_on("caf\u{e9}.ESP", None).unwrap());
         assert_eq!(std::fs::read(l.profile.join("plugins.txt")).unwrap(), p);
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    /// A portable instance whose profile is inside the game folder: refused before
+    /// anything is written, neither file touched (#7911).
+    #[test]
+    fn turn_on_refuses_a_profile_inside_the_game_folder() {
+        let t = std::env::temp_dir().join(format!("nvf-mo2-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let root = t.join("Game");
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        std::fs::write(root.join("Data").join("FalloutNV.esm"), b"TES4").unwrap();
+        let game = GameInstall::open(&root).unwrap();
+        let profile = game.root.join("MO2").join("profiles").join("P");
+        std::fs::create_dir_all(&profile).unwrap();
+        let before = format!("{HEADER}\r\nFalloutNV.esm\r\n");
+        std::fs::write(profile.join("plugins.txt"), &before).unwrap();
+        std::fs::write(profile.join("loadorder.txt"), &before).unwrap();
+        let l = Layout { mods: t.join("mods"), overwrite: t.join("overwrite"), profile: profile.clone() };
+        assert!(matches!(l.turn_on("New.esp", Some(&game)), Err(InstallError::WriteDenied { .. })));
+        assert_eq!(std::fs::read_to_string(profile.join("plugins.txt")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(profile.join("loadorder.txt")).unwrap(), before);
+        assert!(!profile.join("plugins.txt.tmp").exists());
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    /// A write that fails part way leaves the old `plugins.txt` whole: here the temp file
+    /// cannot be made (a folder holds its name), so the rename never happens.
+    #[test]
+    fn turn_on_failed_write_keeps_the_old_file() {
+        let t = std::env::temp_dir().join(format!("nvf-mo2-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let l = Layout { mods: t.join("mods"), overwrite: t.join("overwrite"), profile: t.join("P") };
+        std::fs::create_dir_all(l.profile.join("plugins.txt.tmp")).unwrap();
+        let before = format!("{HEADER}\r\nFalloutNV.esm\r\nMine.esp\r\n");
+        std::fs::write(l.profile.join("plugins.txt"), &before).unwrap();
+        assert!(matches!(l.turn_on("New.esp", None), Err(InstallError::Io(..))));
+        assert_eq!(std::fs::read_to_string(l.profile.join("plugins.txt")).unwrap(), before);
         std::fs::remove_dir_all(&t).ok();
     }
 

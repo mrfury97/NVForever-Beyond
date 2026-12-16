@@ -269,9 +269,10 @@ impl ParticleShader {
     /// the texture file", a last key before 1 returns to it "before dying"; hypothesis:
     /// linear blends]. The alpha is the nearest key's outside the keys and does not
     /// return to 1 [hypothesis: the wiki lists "Color" and "Color Alpha" apart and says
-    /// only the colour returns; `Smoke01`'s alphas 0, 0.5, 0 at 0, 0.07 and 0.9 fade its
-    /// puffs out, and an alpha back to 1 flashed each puff white at its full size before
-    /// it went (owner's playtest 2026-10-20)].
+    /// only the colour returns; `Smoke01`'s colour keys start and end with an alpha of 0
+    /// and rise only part-way between, so its puffs fade in and out, and an alpha back to
+    /// 1 flashed each puff white at its full size before it went (owner's playtest
+    /// 2026-10-20)].
     pub fn tint(&self, f: f32) -> [f32; 4] {
         let keys: Vec<ColorKey> = self.color_keys.iter().copied().filter(|k| (0.0..=1.0).contains(&k.time)).collect();
         let (Some(first), Some(last)) = (keys.first().copied(), keys.last().copied()) else { return [1.0; 4] };

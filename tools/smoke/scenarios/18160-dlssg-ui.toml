@@ -1,0 +1,25 @@
+[[scenario]]
+name = "dlssg-ui"
+source = "#2317, docs/design/dlss-frame-generation.md \"Per frame\" item 3: the UI drawn alone (fg_ui_layer.rs, premultiplied) tagged as the UI colour and alpha with the HUD-less copy and user interface recomposition on, while turning with the HUD up"
+note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on."
+manual = "Watch the HUD while the view turns (13 to 14 s into play): it should stay sharp, the HP bar's and compass's faint parts too, without the smear generated frames gave it before the UI buffer. Screenshots cannot show it: they take the real frame, never a generated one."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/fg_ui_layer.rs"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-ui-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "13:220:-6.4,13.2:235:-6.4,13.4:250:-6.4,13.6:265:-6.4" }
+args = ["--cell", "Goodsprings", "--pos=-69814,774,8451", "--heading", "205.5", "--pitch=-6.4", "--play", "--hour", "12", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--no-voice", "--no-lodgen"]
+run_seconds = 22
+expect = [
+  { re = 'DLSS-G: UI buffer: 1280x720 Rgba8Unorm UI colour and alpha \(the UI drawn alone over transparent black, premultiplied, sRGB-encoded as the back buffer with the HUD-less copy\), tagged eValidUntilPresent with the HUD-less copy; user interface recomposition on', label = "the UI layer tagged as the UI colour and alpha, encoded as the back buffer" },
+  { re = 'DLSS-G: options: mode On, .*user interface recomposition on: eOk', label = "recomposition asked for" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok" },
+]
+forbid = [
+  { re = '\]\[streamline\]\[error\]', label = "an error from Streamline in dlssg-ui (e.g. a tagged image's format it cannot read)" },
+  { text = "Validation Error", label = "a Vulkan validation error" },
+  { text = "Shader validation error", label = "a shader validation error" },
+  { re = 'DLSS-G: UI buffer \(frame \d+\): ', label = "the UI buffer refused or not drawn" },
+  { re = 'present and acquire errors since last: [1-9]', label = "a VkResult error from DLSS-G's error callback" },
+  { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk" },
+]

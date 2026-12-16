@@ -25,6 +25,11 @@ const CREA_FLYER: u32 = 0x806;
 const CREA_FLYER_LVLC: u32 = 0x807;
 const CREA_MODEL_CHILD: u32 = 0x808;
 const CREA_BASE_CHILD: u32 = 0x809;
+const CREA_MUTANT: u32 = 0x80A;
+const CREA_TRAITS_CHILD: u32 = 0x80B;
+const CREA_STATS_CHILD: u32 = 0x80C;
+const CREA_MUTANT_LVLC: u32 = 0x80D;
+const CREA_GRANDCHILD: u32 = 0x80E;
 
 const NPC_REF: FormId = FormId(0x300);
 const CREA_REF: FormId = FormId(0x301);
@@ -33,11 +38,21 @@ const CREA_LEVELED_REF: FormId = FormId(0x303);
 const FLYER_LEVELED_REF: FormId = FormId(0x304);
 const MODEL_CHILD_REF: FormId = FormId(0x305);
 const BASE_CHILD_REF: FormId = FormId(0x306);
+const TRAITS_CHILD_REF: FormId = FormId(0x307);
+const STATS_CHILD_REF: FormId = FormId(0x308);
+const MUTANT_LEVELED_REF: FormId = FormId(0x309);
+const CREA_GRANDCHILD_REF: FormId = FormId(0x30A);
 
 /// ACBS "Flies" (bit 5) and "Immobile" (bit 23) as authored in the record.
 const FLIES: u32 = 1 << 5;
 const IMMOBILE: u32 = 1 << 23;
 
+/// ACBS Not Pushable (27), No Rotating To Head-track (30) and CREA No Head, No Right Arm,
+/// No Left Arm (15-17).
+const MINOR: u32 = (1 << 27) | (1 << 30) | (1 << 15) | (1 << 16) | (1 << 17);
+
+const TMPL_TRAITS: u16 = 1;
+const TMPL_STATS: u16 = 1 << 1;
 const TMPL_MODEL: u16 = 1 << 6;
 const TMPL_BASE: u16 = 1 << 7;
 
@@ -100,6 +115,20 @@ fn crea(fid: u32, edid: &str, flags: u32, level_raw: u16, template: Option<(u32,
     record(b"CREA", 0, fid, &subs)
 }
 
+/// A creature with a CREA DATA (type, then the stats; schema `gameplay.json`).
+fn crea_typed(fid: u32, edid: &str, kind: u8, template: Option<(u32, u16)>) -> Vec<u8> {
+    let mut data = vec![kind, 50, 0, 0];
+    data.extend(10i16.to_le_bytes()); // health
+    data.extend([0, 0]); // unused
+    data.extend(5i16.to_le_bytes()); // damage
+    data.extend([5u8; 7]); // attributes
+    let mut subs = vec![sub(b"EDID", z(edid)), sub(b"FULL", z(edid)), acbs_full(0, 5, 1, 20, template.map_or(0, |(_, tf)| tf)), aidt(0, 0, 0), sub(b"DATA", data)];
+    if let Some((t, _)) = template {
+        subs.push(sub(b"TPLT", t.to_le_bytes().to_vec()));
+    }
+    record(b"CREA", 0, fid, &subs)
+}
+
 fn placed(sig: &[u8; 4], fid: FormId, base: u32, x: f32) -> Vec<u8> {
     let data = [x, 0.0, 0.0, 0.0, 0.0, 1.0].iter().flat_map(|v| v.to_le_bytes()).collect();
     record(sig, 0, fid.0, &[sub(b"NAME", base.to_le_bytes().to_vec()), sub(b"DATA", data)])
@@ -113,9 +142,14 @@ fn plugin_bytes() -> Vec<u8> {
         crea(CREA_TEMPLATE, "TestCreaTemplate", 0, 5, None),
         crea(CREA_CHILD, "TestCreaChild", 0, 5, Some((CREA_TEMPLATE, TMPL_BASE | TMPL_MODEL))),
         crea(CREA_LEVELED_MEMBER, "TestCreaLeveledMember", 0, 5, None),
-        crea(CREA_FLYER, "TestCreaFlyer", FLIES | IMMOBILE, 5, None),
+        crea(CREA_FLYER, "TestCreaFlyer", FLIES | IMMOBILE | MINOR, 5, None),
         crea(CREA_MODEL_CHILD, "TestCreaModelChild", 0, 5, Some((CREA_FLYER, TMPL_MODEL))),
         crea(CREA_BASE_CHILD, "TestCreaBaseChild", 0, 5, Some((CREA_FLYER, TMPL_BASE))),
+        // Super Mutant (4) template; children of type Animal (0) taking Traits or the rest.
+        crea_typed(CREA_MUTANT, "TestCreaMutant", 4, None),
+        crea_typed(CREA_TRAITS_CHILD, "TestCreaTraitsChild", 0, Some((CREA_MUTANT, TMPL_TRAITS))),
+        crea_typed(CREA_STATS_CHILD, "TestCreaStatsChild", 0, Some((CREA_MUTANT, TMPL_STATS | TMPL_BASE | TMPL_MODEL))),
+        crea(CREA_GRANDCHILD, "TestCreaGrandchild", 0, 5, Some((CREA_CHILD, TMPL_BASE))),
     ]
     .concat();
     let lvlo = [1i16.to_le_bytes().to_vec(), vec![0; 2], CREA_LEVELED_MEMBER.to_le_bytes().to_vec(), 1i16.to_le_bytes().to_vec(), vec![0; 2]].concat();
@@ -123,6 +157,8 @@ fn plugin_bytes() -> Vec<u8> {
     let flyer_lvlo = [1i16.to_le_bytes().to_vec(), vec![0; 2], CREA_FLYER.to_le_bytes().to_vec(), 1i16.to_le_bytes().to_vec(), vec![0; 2]].concat();
     let flyer_lvlc = record(b"LVLC", 0, CREA_FLYER_LVLC, &[sub(b"EDID", z("TestCreaFlyerLvlc")), sub(b"LVLD", vec![0]), sub(b"LVLF", vec![0]), sub(b"LVLO", flyer_lvlo)]);
 
+    let mutant_lvlo = [1i16.to_le_bytes().to_vec(), vec![0; 2], CREA_TRAITS_CHILD.to_le_bytes().to_vec(), 1i16.to_le_bytes().to_vec(), vec![0; 2]].concat();
+    let mutant_lvlc = record(b"LVLC", 0, CREA_MUTANT_LVLC, &[sub(b"EDID", z("TestCreaMutantLvlc")), sub(b"LVLD", vec![0]), sub(b"LVLF", vec![0]), sub(b"LVLO", mutant_lvlo)]);
     let refs = [
         placed(b"ACHR", NPC_REF, NPC_BASE, 100.0),
         placed(b"ACRE", CREA_REF, CREA_BASE, 200.0),
@@ -131,6 +167,10 @@ fn plugin_bytes() -> Vec<u8> {
         placed(b"ACRE", FLYER_LEVELED_REF, CREA_FLYER_LVLC, 500.0),
         placed(b"ACRE", MODEL_CHILD_REF, CREA_MODEL_CHILD, 600.0),
         placed(b"ACRE", BASE_CHILD_REF, CREA_BASE_CHILD, 700.0),
+        placed(b"ACRE", TRAITS_CHILD_REF, CREA_TRAITS_CHILD, 800.0),
+        placed(b"ACRE", STATS_CHILD_REF, CREA_STATS_CHILD, 900.0),
+        placed(b"ACRE", MUTANT_LEVELED_REF, CREA_MUTANT_LVLC, 1000.0),
+        placed(b"ACRE", CREA_GRANDCHILD_REF, CREA_GRANDCHILD, 1100.0),
     ]
     .concat();
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestFlagsCell"))]);
@@ -140,7 +180,7 @@ fn plugin_bytes() -> Vec<u8> {
         top(b"CLAS", &classes),
         top(b"NPC_", &npcs),
         top(b"CREA", &creas),
-        top(b"LVLC", &[lvlc, flyer_lvlc].concat()),
+        top(b"LVLC", &[lvlc, flyer_lvlc, mutant_lvlc].concat()),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cells))),
     ]
     .concat()
@@ -368,6 +408,61 @@ fn template_inheritance_and_leveled_actor_resolution() {
     assert!(!g.can_knock_down(CREA_LEVELED_REF));
 }
 
+#[test]
+fn set_essential_on_a_base_data_template_reaches_its_children() {
+    // Child -> Template and Grandchild -> Child -> Template, each link Use Base Data (#7072).
+    let f = fixture();
+    let mut g = game(&f);
+    assert!(!is_essential(&mut g, CREA_CHILD_REF));
+    assert!(!is_essential(&mut g, CREA_GRANDCHILD_REF));
+
+    // 0 -> 1 on the template: both children read it.
+    q(&mut g, "SetEssential TestCreaTemplate 1");
+    assert!(is_essential(&mut g, CREA_CHILD_REF), "SetEssential on the Base Data template reaches the child");
+    assert!(is_essential(&mut g, CREA_GRANDCHILD_REF), "and a two-link chain");
+    // 1 -> 0 on the template.
+    q(&mut g, "SetEssential TestCreaTemplate 0");
+    assert!(!is_essential(&mut g, CREA_CHILD_REF));
+    assert!(!is_essential(&mut g, CREA_GRANDCHILD_REF));
+
+    // A write on the child, or on the middle link, is hidden by the template, as the
+    // child's own ACBS bit is.
+    q(&mut g, "SetEssential TestCreaChild 1");
+    q(&mut g, "SetEssential TestCreaGrandchild 1");
+    assert!(!is_essential(&mut g, CREA_CHILD_REF), "the child's own SetEssential is hidden by its Base Data template");
+    assert!(!is_essential(&mut g, CREA_GRANDCHILD_REF), "neither link's SetEssential reaches past the template");
+
+    // An actor without a Base Data template still reads its own base.
+    q(&mut g, "SetEssential TestCreaBase 1");
+    assert!(is_essential(&mut g, CREA_REF));
+}
+
+#[test]
+fn set_essential_0_on_a_template_clears_its_acbs_essential_for_children() {
+    let f = fixture();
+    let mut g = game(&f);
+    // Essential (bit 1) on the template's ACBS reaches the child through Base Data.
+    q(&mut g, "SetActorBaseFlagsLow 2 TestCreaTemplate");
+    assert!(is_essential(&mut g, CREA_CHILD_REF));
+    assert!(is_essential(&mut g, CREA_GRANDCHILD_REF));
+    q(&mut g, "SetEssential TestCreaTemplate 0");
+    assert!(!is_essential(&mut g, CREA_CHILD_REF), "SetEssential 0 on the template clears the child (#7072)");
+    assert!(!is_essential(&mut g, CREA_GRANDCHILD_REF));
+}
+
+#[test]
+fn a_placed_leveled_creature_still_reads_its_placed_base_essential_write() {
+    // A reference placed with a leveled list reads SetEssential's write on the list it
+    // was placed with, not on the actor the list picked (unchanged by #7072).
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "SetEssential TestCreaLeveledMember 1");
+    assert!(!is_essential(&mut g, CREA_LEVELED_REF), "the picked actor's write is not read");
+    // What `SetEssential` stores for a base form named directly (`set_essential`).
+    g.forms.essential.insert(FormId(CREA_LVLC), true);
+    assert!(is_essential(&mut g, CREA_LEVELED_REF), "the placed list's write is read");
+}
+
 /// A creature placed through a leveled list is Immobile and Flies when its pick is: the
 /// list's own record has no ACBS to read (#7069).
 #[test]
@@ -379,6 +474,25 @@ fn a_leveled_creatures_pick_gives_it_immobile_and_flies() {
     assert!(!g.is_immobile(CREA_LEVELED_REF) && !g.flies(CREA_LEVELED_REF), "a pick with neither flag");
     assert!(!g.is_immobile(CREA_REF) && !g.flies(CREA_REF));
     assert!(!g.is_immobile(NPC_REF) && !g.flies(NPC_REF), "CREA bits ignored on NPC_");
+}
+
+/// A creature that Flies does not set off a floor mine, owned or not, its flag read
+/// from a leveled list's pick or a "Use Model/Animation" template as anywhere else; a
+/// walking creature does [documented: GECK wiki Animation Tab, "floor projectiles like
+/// mines do not get triggered"] (#7360).
+#[test]
+fn a_flying_creature_does_not_set_off_a_mine() {
+    use fnv_game::functions::sets_off_mine;
+    let f = fixture();
+    let g = game(&f);
+    for owner in [None, Some(FormId(0x7F_0000))] {
+        for flyer in [FLYER_LEVELED_REF, MODEL_CHILD_REF] {
+            assert!(!sets_off_mine(&g, owner, flyer), "{flyer:?} flies (owner {owner:?})");
+        }
+        for walker in [CREA_REF, CREA_LEVELED_REF, BASE_CHILD_REF, NPC_REF] {
+            assert!(sets_off_mine(&g, owner, walker), "{walker:?} walks (owner {owner:?})");
+        }
+    }
 }
 
 /// Flies comes through a template with "Use Model/Animation", Immobile through one with
@@ -395,4 +509,46 @@ fn a_templated_creature_takes_flies_with_its_model_and_immobile_with_its_base_da
     q(&mut g, "SetActorBaseFlagsLow 0 TestCreaFlyer");
     assert!(!g.flies(MODEL_CHILD_REF));
     assert!(!g.flies(FLYER_LEVELED_REF));
+}
+
+/// Not Pushable, No Rotating To Head-track and the creatures' No Head / No Arm flags come
+/// through a "Use Model/Animation" template (the Animation and Model List tabs), not a
+/// "Use Base Data" one, in the record view and the session's (#7380).
+#[test]
+fn minor_flags_come_with_the_model_template() {
+    let f = fixture();
+    let mut g = game(&f);
+    let all = |m: fnv_game::templates::MinorFlags| m.not_pushable && m.no_head_track && m.no_head && m.no_right_arm && m.no_left_arm;
+    let none = |m: fnv_game::templates::MinorFlags| !(m.not_pushable || m.no_head_track || m.no_head || m.no_right_arm || m.no_left_arm);
+    let (model_at, base_at) = (g.leveled_at(MODEL_CHILD_REF), g.leveled_at(BASE_CHILD_REF));
+    assert!(all(g.data.minor_flags(FormId(CREA_MODEL_CHILD), MODEL_CHILD_REF, model_at)), "Use Model/Animation supplies them");
+    assert!(none(g.data.minor_flags(FormId(CREA_BASE_CHILD), BASE_CHILD_REF, base_at)), "Use Base Data does not");
+    assert!(all(g.runtime_minor_flags(FormId(CREA_MODEL_CHILD), MODEL_CHILD_REF, model_at)));
+    assert!(none(g.runtime_minor_flags(FormId(CREA_BASE_CHILD), BASE_CHILD_REF, base_at)));
+    // A session override of the template's No Rotating To Head-track (high bit 14) reaches the
+    // model child (head_look.rs reads this view).
+    q(&mut g, &format!("SetActorBaseFlagsHigh {} TestCreaFlyer", (1 << 11) | (1 << 7)));
+    let m = g.runtime_minor_flags(FormId(CREA_MODEL_CHILD), MODEL_CHILD_REF, model_at);
+    assert!(m.not_pushable && !m.no_head_track, "the override clears No Rotating To Head-track");
+    q(&mut g, &format!("SetActorBaseFlagsHigh {} TestCreaFlyer", (1 << 11) | (1 << 7) | (1 << 14)));
+    assert!(g.runtime_minor_flags(FormId(CREA_MODEL_CHILD), MODEL_CHILD_REF, model_at).no_head_track);
+}
+
+/// Every reader of a creature's type takes it from the "Use Traits" source, a leveled
+/// list's pick included: GetIsCreatureType, GetCreatureType (a reference or a base form),
+/// `Game::creature_type` and re-arming (#7380).
+#[test]
+fn creature_type_follows_the_traits_template_everywhere() {
+    let f = fixture();
+    let mut g = game(&f);
+    for (r, want) in [(TRAITS_CHILD_REF, 4), (MUTANT_LEVELED_REF, 4), (STATS_CHILD_REF, 0)] {
+        assert_eq!(g.creature_type(r), Some(want), "{r:?}");
+        assert_eq!(q_on(&mut g, r, "SetFunctionValue (GetIsCreatureType 4)"), XVal::Num(f64::from(u8::from(want == 4))), "{r:?}");
+        assert_eq!(q_on(&mut g, r, "SetFunctionValue (GetCreatureType)"), XVal::Num(want as f64), "{r:?}");
+        assert_eq!(g.rearms(r), want == 4, "{r:?} re-arms as a super mutant");
+    }
+    assert_eq!(q(&mut g, "SetFunctionValue (GetCreatureType TestCreaTraitsChild)"), XVal::Num(4.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetCreatureType TestCreaStatsChild)"), XVal::Num(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetCreatureType TestNpcBase)"), XVal::Num(-1.0));
+    assert_eq!(g.creature_type(NPC_REF), None);
 }

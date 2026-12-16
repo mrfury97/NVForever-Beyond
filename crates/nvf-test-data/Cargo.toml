@@ -1,0 +1,9 @@
+[package]
+name = "nvf-test-data"
+description = "The game-data tests' one way to find the game's Data folder: a visible, countable skip line without it, and a failure instead when NVF_REQUIRE_GAME_DATA=1 (#7913)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]

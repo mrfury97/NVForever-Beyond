@@ -1,0 +1,13 @@
+[[scenario]]
+name = "npc-weapon-player-only"
+source = "ESM gap audit medium group 2 (docs/spec-notes/weapon-data-fields.md §1): no NPC's own weapon choice takes a weapon flagged Player Only (the Van Graff laser rifle)"
+note = "a Goodsprings settler is given the Van Graff laser rifle (001251CD, damage 40) and a 9mm pistol (000E3778) with ammunition, and loses his varmint rifle, then set on the player (GOD): his empty hand makes the combat style's weapon choice takes up the pistol"
+areas = ["combat", "actors"]
+paths = ["crates/fnv-sim/src/forms.rs", "crates/fnv-sim/src/world.rs", "crates/fnv-game/src/style_weapon.rs", "crates/fnv-actor/src/weapon.rs", "crates/fnv-actor/src/records.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:GoodspringsSettler03Ref:player:600:0:0,3.5:call:GoodspringsSettler03Ref:AddItem:VFSWeapLaserRifleVanGraff:1,3.6:call:GoodspringsSettler03Ref:AddItem:WeapNV9mmPistol:1,3.7:call:GoodspringsSettler03Ref:AddItem:Ammo9mm:50,3.8:call:GoodspringsSettler03Ref:RemoveItem:WeapNVVarmintRifle:1,5:combat:GoodspringsSettler03Ref:player" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler03Ref"]
+run_seconds = 30
+expect = [
+  { re = 'style weapon: .* takes up .*(9mm|000E3778)', label = "the settler takes up the 9mm pistol" },
+]
+forbid = [{ re = 'style weapon: .* takes up .*(Van Graff|001251CD)', label = "an NPC takes up a Player Only weapon" }]

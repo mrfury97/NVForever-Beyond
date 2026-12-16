@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-bye-bye-love-carlitos-killed"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/bye-bye-love-carlitos-killed.actions.json: Bye Bye Love failed: Carlitos killed after he hires the player (VMS21a 120, 125)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/bye-bye-love-carlitos-killed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/bye-bye-love-carlitos-killed.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS21a 10.stage", equals = 10, label = "bye-bye-love-carlitos-killed, milestone: VMS21a 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS21a 10.var.CarlitosHiresYou", equals = 1, label = "bye-bye-love-carlitos-killed, milestone: VMS21a 10: var.CarlitosHiresYou = 1" },
+  { json = "observations.?label=fail: VMS21a 120/125.stage", equals = 125, label = "bye-bye-love-carlitos-killed, fail: VMS21a 120/125: stage = 125" },
+  { json = "observations.?label=fail: VMS21a 120/125.done.120", equals = true, label = "bye-bye-love-carlitos-killed, fail: VMS21a 120/125: done.120 = true" },
+  { json = "observations.?label=fail: VMS21a 120/125.done.125", equals = true, label = "bye-bye-love-carlitos-killed, fail: VMS21a 120/125: done.125 = true" },
+  { json = "observations.?label=fail: VMS21a 120/125.failed", equals = true, label = "bye-bye-love-carlitos-killed, fail: VMS21a 120/125: failed = true" },
+  { json = "steps.*.error", count = 0, label = "bye-bye-love-carlitos-killed: no step fails" },
+  { json = "given_errors.*", count = 0, label = "bye-bye-love-carlitos-killed: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

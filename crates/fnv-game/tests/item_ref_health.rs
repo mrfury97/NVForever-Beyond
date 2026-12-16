@@ -147,14 +147,7 @@ fn a_condition_set_on_a_placed_weapon_is_kept_through_a_save_and_a_pick_up() {
 /// skipped and passes.
 #[test]
 fn the_saloon_revolver_reads_forty_percent() {
-    let Some(dir) = std::env::var_os("FNVLAB_DATA_DIR").map(std::path::PathBuf::from) else {
-        eprintln!("skipped: FNVLAB_DATA_DIR is not set (no game data)");
-        return;
-    };
-    if !dir.join("FalloutNV.esm").is_file() {
-        eprintln!("skipped: FalloutNV.esm is not in {}", dir.display());
-        return;
-    }
+    let Some(dir) = nvf_test_data::data_dir() else { return };
     let plugins = vec![Plugin::open(dir.join("FalloutNV.esm")).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

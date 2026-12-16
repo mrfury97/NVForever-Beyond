@@ -1,0 +1,12 @@
+[[scenario]]
+name = "first-person-rifle-bob"
+source = "issue #4682: with no tweak the Varmint Rifle's first-person arms stood still walking and running (the first-person folder has no 2hr movement clips, only mt ones that move the root). The owner's decision of 2026-11-30 (#4954): the clips stay as they are and Weapon Inertia, on by default, gives the bob (engine/nvforever/src/main.rs, view_sway.rs)"
+note = "no switch given, so Weapon Inertia is on by default: the Varmint Rifle 0007EA24 equipped and drawn at 4 s, then the player walking at 9 s, running at 14 s and stopping at 18 s. The bob's band is the weapon-sway scenario's (at least 0.3 units, within the 0.9 unit dip). Never loosen it to make a run pass: mark the expectation known_failing with the reason instead"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/view_sway.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "0007EA24", NVF_PLAY_TEST_CONTROL = "4:weapon", NVF_PLAY_TEST_MOVE = "9:1:0:walk,14:1:0,18:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 21
+expect = [
+  { re = 'player body summary: weapon sway on, .*deepest bob (?P<n>[\d.]+) units', range = [0.3, 0.91], label = "Weapon Inertia, on by default, bobs the rifle's arms, within the 0.9 unit dip" },
+]

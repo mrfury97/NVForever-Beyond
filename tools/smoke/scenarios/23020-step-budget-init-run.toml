@@ -1,0 +1,14 @@
+[[scenario]]
+name = "step-budget-init-run"
+kind = "tool"
+source = "PR #7571, docs/spec-notes/scripts.md (step budget) [design]: a run in which GetGameRestarted or GetGameLoaded answered true gets the Script Runner's budget (5,000,000) from that answer to the end of the run, so a once-per-start loop over every loaded form (Vanilla SWEEP's startup quest, ~150,000 statements on a 244-plugin order) reaches its last line; runs before and after it keep 100,000 and stop with the budget error"
+note = "each loop is 75,000 rounds of while + let, about 150,000 steps (the PR's step_budget test: 1,000 rounds ~ 2,000 steps). All queries share one unit key, so only the second query's GetGameRestarted is true. 'plain loop right after' is expected to fail on the PR as written: run_query_with takes opts() before open_run() clears init_run (game.rs:5085-5087), so the next outermost run inherits the raised budget"
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/tests/step_budget.rs", "crates/fnv-script/src/vm.rs", "docs/spec-notes/scripts.md", "tools/smoke/fixtures/step-budget-init-run.actions.json"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "tools/smoke/fixtures/step-budget-init-run.actions.json"]]
+expect = [
+  { json = "observations.?label=plain loop before.error", equals = "step budget of 100000 statements exceeded", label = "a plain run stops at the configured budget (vm.rs:135)" },
+  { json = "observations.?label=setup loop.value", equals = 75000, label = "the GetGameRestarted run finishes its loop past 100,000 steps (raised_step_budget, game.rs opts)" },
+  { json = "observations.?label=plain loop right after.error", equals = "step budget of 100000 statements exceeded", label = "the very next outermost run has the configured budget again" },
+  { json = "observations.?label=plain loop later.error", equals = "step budget of 100000 statements exceeded", label = "and so does every later one" },
+]

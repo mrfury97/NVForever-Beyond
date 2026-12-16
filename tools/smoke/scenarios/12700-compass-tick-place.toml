@@ -1,0 +1,13 @@
+[[scenario]]
+name = "compass-tick-place"
+source = "#3310, #3777: the hand-built compass's actor ticks stood a little low; drawn in the HUD file's box (32 x 32 at the compass window's top), their bar ends 27 units down it (docs/spec-notes/hud.md §11, engine/nvf-play/src/compass.rs TICK_TOP)"
+note = "as compass-sneaking-npc: the HUD hand-built (NVF_PLAY_TEST_TILE_MENUS empty: no tile menus); Ringo is brought 300 units north of the player (heading north, in the compass's window) at 9 s, after the scripts' start (about 6.5 s; earlier steps are moved later by script_events::delay_late_aids while the shots keep their time), a frame at 12 s shows his amber tick; StartCombat sets him on the god-mode player at 14 s and a frame at 17 s shows the red tick. Look at the frames: each bar ends 1 to 3 pixels above the strip's doubled line, not on it, and the bracket's top rail is drawn over the tick, not under it (#5591)"
+areas = ["hud"]
+paths = ["engine/nvf-play/src/compass.rs", "engine/nvf-play/src/hud.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "9:moveto:RingoRef:player:0:300:0,14:call:RingoRef:StartCombat:player", NVF_PLAY_TEST_SHOTS = "12,17" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--size", "1280x720"]
+run_seconds = 20
+expect = [
+  { re = 'compass: Actor tick drawn 32 x 32 at y 0\.000 of the window, its bar ending at 27\.0', label = "a neutral actor's tick, its bar ending at 27" },
+  { re = 'compass: Hostile tick drawn 32 x 32 at y 0\.000 of the window, its bar ending at 27\.0', label = "a hostile actor's red tick in the same place" },
+]

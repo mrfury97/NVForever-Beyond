@@ -1,0 +1,20 @@
+[[scenario]]
+name = "advanced-movement-switches"
+source = "owner 2026-11-15 (\"finish the Advanced Movement project ... a full bug check\"; engine/nvf-play/src/player.rs, engine/nvforever/src/settings.rs, docs/design/player-body.md §1.4a.3): every switch of NVF Features › Advanced movement turned off on the settings page part-way through a draw, then on again while aimed, with the rifle firing, the player running, jumping and crouching between, so a switch changed mid-motion leaves nothing stuck"
+areas = ["player-body", "settings"]
+paths = ["engine/nvf-play/src/inertia.rs", "engine/nvf-play/src/player.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/aim_zoom.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_PAUSE = "4.3:6,13.3:15", NVF_PLAY_TEST_SETTINGS = "4.4:movement-inertia,4.5:weapon-handling,4.6:advanced-recoil,4.7:weapon-inertia,4.8:animation-smoothing,4.9:camera-motion,5.0:advanced-movement,13.4:advanced-movement,13.5:movement-inertia,13.6:weapon-handling,13.7:advanced-recoil,13.8:weapon-inertia,13.9:animation-smoothing,14.0:camera-motion", NVF_PLAY_TEST_CONTROL = "4:weapon,7:jump,9:sneak,10:sneak,12:aim,15.5:fire,16:fire,17:aim,18:jump,20:weapon", NVF_PLAY_TEST_MOVE = "6.5:1:0,8.5:0:0,18:1:0,19.5:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 24
+expect = [
+  { text = "settings: advanced-movement off", label = "the main switch goes off" },
+  { text = "settings: camera-motion off", label = "the last part switch goes off" },
+  { text = "settings: advanced-movement on", label = "the main switch comes back on" },
+  { text = "settings: camera-motion on", label = "and the last part switch" },
+  { re = 'combat: kick: shot', label = "the rifle fired with every switch back on" },
+  { re = 'player body summary: weapon sway on', label = "the switches: the run reached its end" },
+]
+forbid = [
+  { re = 'NVF_PLAY_TEST_SETTINGS: ("|no switch|\S+ is a (list|slider):)', label = "every switch step is understood" },
+  { re = 'panicked', label = "nothing panics" },
+]

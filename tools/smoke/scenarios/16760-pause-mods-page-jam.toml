@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pause-mods-page-jam"
+source = "issue #976 (MCM's own window) (engine/nvf-play/src/tiles/mods.rs, pause.rs; docs/handoff/ui-tile-tree-tasks.md T11, ui-tile-tree.md §7): with a mod's tiles in StartMenu (the switch on by default), the pause menu has a Mods entry; its page writes the original column's traits MCM waits for (menu-xml.md §10.1), clicks MCM's trigger so MCM's window opens, runs the start menu's MenuMode 1013 blocks each frame, in the played world, and Back closes it"
+note = "needs MCM and Just Assorted Mods (JustAssortedMods.esp, an MCM mod; masters FalloutNV and DLC) in Data: its loose menu files (menus/options/start_menu.xml and menus/prefabs/MCM) give StartMenu its mod tiles, and its plugin (The Mod Configuration Menu.esp, loaded with --plugins) has the blocks. JAM registers with MCM, so MCM's install check passes and its window opens on the page (_Menu 1); pause_mods.png shows it"
+areas = ["ui", "menus", "scripts"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/tiles/input.rs", "crates/fnv-game/src/game.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "16:28", NVF_PLAY_TEST_PAUSE_MENU = "17:mods,20:shot,22:back" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "The Mod Configuration Menu.esp", "JustAssortedMods.esp"]
+data_files = ["JustAssortedMods.esp"]
+run_seconds = 32
+expect = [
+  "tiles: StartMenu/NOGLOW_BRANCH/main_container: the original's column traits written for MCM",
+  "tiles: MCM's trigger clicked: its window opens with the Mods page",
+  { text = "tiles: MCM's window is open on the Mods page", label = "MCM's own script opened its window (_Menu 1) for a mod registered with it" },
+  { text = "pause menu: mods page closed", label = "Back leaves the page" },
+]
+order = [["pause menu: mods page", "tiles: MCM's trigger clicked", "tiles: MCM's window is open", "pause menu: mods page closed"]]

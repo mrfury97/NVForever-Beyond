@@ -36,9 +36,10 @@
 use crate::activate::outcome::{self, Action};
 use crate::activate::{Target, Targeted};
 use crate::control::ControlLocks;
-use crate::interface::{amber, at, bc_supported, face, plain_font, set_text, Face, Picture, Pictures, Set};
+use crate::interface::{amber, at, bc_supported, plain_font, set_text, Face, Picture, Pictures, Set};
 use crate::sim::SimState;
 use crate::tiles::vanilla::{DrawnByTiles, PromptTexts as Texts};
+use crate::vector_hud::{Decor, Decoration};
 use crate::{PlaySet, PlayState};
 use bevy::image::CompressedImageFormatSupport;
 
@@ -89,6 +90,11 @@ const SECOND_GAP: f32 = 24.0;
 /// The divider picture's top under the name's line; its stem's middle, across.
 const DIVIDER_BELOW: f32 = 8.5;
 const STEM_X: f32 = -4.0;
+/// While the letters are sharp the key's line, the name's and the divider's stem are centred,
+/// by their ink, on the view's middle line, the crosshair's ([`layout_inked`]) [design:
+/// the lines to follow the middle line; the game's font keeps the
+/// places above].
+const MIDDLE: f32 = 0.0;
 /// The item's figures: their line under the divider picture's top; from the stem, where
 /// the weight's word starts and the weight ends (left of it) and where the value's word
 /// starts and the value ends (right of it).
@@ -114,6 +120,20 @@ const FIGURE_GAP: f32 = 8.0;
 fn weight_word() -> &'static str {
     crate::pipboy::labels::built_in_label("sInventoryWeightUpper")
 }
+
+/// The weight's word in the sharp prompt: only its first letter a capital, as the value's
+/// word ("Weight", not the card's "WEIGHT") [design].
+/// `word` with its first letter a capital and the rest small.
+fn first_capital(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars.flat_map(char::to_lowercase)).collect())
+}
+
+/// How far the divider and the figures under it stand nearer the name while the letters are
+/// sharp, in units: the sharp letters stand higher in their line than the game font's, which
+/// left a wide gap over the divider [design: "the space between
+/// the decoration and drinking glass/item name text is too big"].
+const SHARP_RAISE: f32 = 8.0;
 
 fn value_word() -> &'static str {
     crate::pipboy::labels::built_in_label("sInventoryValue")
@@ -194,14 +214,17 @@ impl Prompt {
         // Session changes share the script reader's authority; XATO below still wins
         // (docs/spec-notes/string-settings.md).
         if matches!(t.action, Action::Talk) {
+            // Without the `:` a localized install's setting ends with, as
+            // `crate::pipboy::labels::verb` (#5956).
             if let Some(fnv_sim::settings::Setting::Str(text)) = sim.world.setting_value("sTargetTypeTalk") {
-                action = text.clone();
+                let t = text.trim_end();
+                action = t.strip_suffix(':').map_or(t, str::trim_end).to_string();
             }
         }
         // An owned item is stolen, not taken [hypothesis: the game's word; owner's
         // playtest list 2 of 2026-10-12].
         if t.crime && matches!(t.action, Action::Take { .. }) {
-            action = "Steal".into();
+            action = crate::pipboy::labels::verb("sSteal", "Steal").into();
         }
         // An Activation Prompt (XATO) of the reference, else of its activator base, in
         // place of the action word; not over a lock or an inaccessible door
@@ -212,12 +235,14 @@ impl Prompt {
             }
         }
         let figures = item_figures(sim, t.form_id, &t.action);
-        let mut note = t.empty.then(|| EMPTY.to_string());
+        // A localized install's language plugin names it (`sEmpty`) [observed: a Russian
+        // install, 2026-12-05, #5956]; else ours in the language shown.
+        let mut note = t.empty.then(|| crate::pipboy::labels::word("sEmpty", EMPTY).to_string());
         // A co-op revive with nothing to revive with says so, greyed [design: as the game
         // shows a missing key].
         let grey = matches!(t.action, Action::Revive { with: None });
         if grey {
-            note = Some(NOTHING_TO_REVIVE_WITH.into());
+            note = Some(fnv_util::words::tr(NOTHING_TO_REVIVE_WITH).into());
         }
         Prompt { action, name, figures, crime: t.crime, key: String::new(), note, grey, second: None }
     }
@@ -266,6 +291,11 @@ pub struct Layout {
 }
 
 pub fn layout(p: &Prompt, font: &Font) -> Layout {
+    laid_out(p, font, weight_word())
+}
+
+/// [`layout`] with `wg_word` for the weight's word.
+fn laid_out(p: &Prompt, font: &Font, wg_word: &str) -> Layout {
     let line = |s: &str| font.lines(s, None).into_iter().next().unwrap_or_default();
     let set = |line: Line, x: f32, base: f32| Set { line, x, base };
     let action = line(&p.action);
@@ -315,7 +345,7 @@ pub fn layout(p: &Prompt, font: &Font) -> Layout {
     let divider = p.figures.as_ref().map(|[weight, value]| {
         let top = name_base + DIVIDER_BELOW;
         let base = top + FIGURES_BELOW;
-        let (weight, value, wg, val) = (line(weight), line(value), line(weight_word()), line(value_word()));
+        let (weight, value, wg, val) = (line(weight), line(value), line(wg_word), line(value_word()));
         // The weight ends against the stem; its word starts at its place, or further left
         // when the two would meet. The value's word starts by the stem; the value ends at
         // its place, or further right after its word.
@@ -346,6 +376,48 @@ pub fn layout(p: &Prompt, font: &Font) -> Layout {
     Layout { texts, divider, glyph, glyph2 }
 }
 
+/// The sharp letters' layout: [`layout`]'s, then its lines centred by where `ink` says their
+/// letters are, on the view's middle line ([`MIDDLE`]): the key's row (its glyphs and
+/// brackets too), the name and the note, the divider's stem with its figures under it. The
+/// weight's word with only its first letter a capital. The game font's layout is
+/// [`layout`]'s, untouched.
+pub(crate) fn layout_inked(p: &Prompt, font: &Font, ink: &Ink) -> Layout {
+    let mut l = laid_out(p, font, &first_capital(weight_word()));
+    let span = |set: &Set| ink.span(font, &set.line).map_or((set.x, set.x + set.line.width), |(a, b)| (set.x + a, set.x + b));
+    // The texts in `layout`'s order: the key's row, the name, the note, the four figures,
+    // then the glyphs' "[" on the key's row.
+    let (row, named, figures) = text_groups(p, l.divider.is_some());
+    let on_row: Vec<usize> = (0..row).chain(figures..l.texts.len()).collect();
+    let glyphs = [l.glyph.as_ref(), l.glyph2.as_ref()].into_iter().flatten().map(|(_, at, side)| (at.x, at.x + side));
+    if let Some((lo, hi)) = on_row.iter().map(|&i| span(&l.texts[i])).chain(glyphs).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) {
+        let dx = MIDDLE - (lo + hi) / 2.0;
+        for &i in &on_row {
+            l.texts[i].x += dx;
+        }
+        for (_, at, _) in [l.glyph.as_mut(), l.glyph2.as_mut()].into_iter().flatten() {
+            at.x += dx;
+        }
+    }
+    for set in &mut l.texts[row..named] {
+        set.x = ink.centred(font, &set.line, MIDDLE);
+    }
+    if let Some(corner) = l.divider.as_mut() {
+        corner.x += MIDDLE - STEM_X;
+        for set in &mut l.texts[named..figures] {
+            set.x += MIDDLE - STEM_X;
+        }
+    }
+    l
+}
+
+/// Where [`layout`]'s texts end: the key's row (`0..row`), the name and note
+/// (`row..named`), the figures (`named..figures`); the glyphs' "[" follow.
+fn text_groups(p: &Prompt, figures: bool) -> (usize, usize, usize) {
+    let row = if p.action.is_empty() { 0 } else { 2 + 2 * usize::from(p.second.is_some()) };
+    let named = row + 1 + usize::from(p.note.is_some());
+    (row, named, named + if figures { 4 } else { 0 })
+}
+
 /// A glyph's side as a share of the font's size, how much of it stands above the line
 /// and the room between it and its brackets [design, #1452].
 const GLYPH_SHARE: f32 = 0.7;
@@ -361,6 +433,145 @@ const GLYPH_PIXELS: u32 = 64;
 /// Fallout_default.ini [observed; hypothesis: that it is the crime colour].
 pub fn crime_colour() -> Color {
     Color::srgb_u8(255, 67, 42)
+}
+
+// ---- where the letters' ink is ----------------------------------------------------------
+
+/// Where a face's letters are inked, each from its place in a line (`Placed::x`): a line
+/// centred or ended by the room it measures (`Line::width`) has its ink off to one side.
+/// The game font's pictures hold a margin for the glow: in font 7 the ink starts 6 units
+/// after a letter's place and ends 4 past its room, 5 right of the room's middle; in font 8
+/// it starts 8 in and ends 6 past [observed: `baked-in_monofonto_large` and
+/// `glow_futura_caps_large` of Fallout - Textures2.bsa, read 2026-11-27]. A sharp face's
+/// lines are drawn `VectorFace::shift` right so their ink starts where the game font's did
+/// (`crate::vector_font::screen_face`), its letters inside their advances by the font's side
+/// bearings ([`sharp_right_edges`]). Placed by its ink a line looks the same in both fonts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum Ink {
+    /// Not read: each letter's picture box (`Glyph::before`, `width`) holds its ink.
+    #[default]
+    Boxes,
+    /// The game font's picture read: each code's ink start and end from its place, `None`
+    /// where it has none.
+    Picture(Vec<Option<(f32, f32)>>),
+    /// The sharp font (`crate::interface::VectorFace`): its lines' shift, size, weight and
+    /// capitals.
+    Sharp { shift: f32, em: f32, weight: u16, caps: bool },
+}
+
+/// A texel of the game font's picture that is its letters', not their glow: half bright and
+/// half opaque at least (as `crate::vector_font::ink_leads` measures).
+fn inked(p: &[u8]) -> bool {
+    (u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])) * u32::from(p[3]) >= 128 * 3 * 255
+}
+
+impl Ink {
+    /// The ink of `face`, whose game font's picture (a `.tex`, plain texels) is in `images`.
+    pub fn of(face: &Face, images: &Assets<Image>) -> Ink {
+        use bevy::render::render_resource::TextureFormat;
+        if let Some(v) = &face.vector {
+            return Ink::Sharp { shift: v.shift, em: v.em, weight: v.weight, caps: v.caps };
+        }
+        let Some(image) = face.image.as_ref().and_then(|(h, _)| images.get(h)) else { return Ink::Boxes };
+        if !matches!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb) {
+            return Ink::Boxes;
+        }
+        image.data.as_deref().map_or(Ink::Boxes, |rgba| Ink::read(&face.font, rgba, image.width(), image.height()))
+    }
+
+    /// Each code's ink in a font's picture of `tex_w` by `tex_h` texels, four bytes each.
+    pub fn read(font: &Font, rgba: &[u8], tex_w: u32, tex_h: u32) -> Ink {
+        let (w, h) = (tex_w as usize, tex_h as usize);
+        let column = |x: usize, rows: std::ops::Range<usize>| rows.clone().any(|y| rgba.get(4 * (y * w + x)..4 * (y * w + x) + 4).is_some_and(inked));
+        let one = |g: &fnv_font::Glyph| {
+            if !g.drawn() {
+                return None;
+            }
+            let (x0, y0) = ((g.uv[0] * tex_w as f32).round() as usize, (g.uv[1] * tex_h as f32).round() as usize);
+            let (x1, y1) = (((g.uv[2] * tex_w as f32).round() as usize).min(w), ((g.uv[3] * tex_h as f32).round() as usize).min(h));
+            let per_unit = x1.saturating_sub(x0) as f32 / g.width;
+            let first = (x0..x1).find(|&x| column(x, y0..y1))?;
+            let last = (x0..x1).rev().find(|&x| column(x, y0..y1))?;
+            Some((g.before + (first - x0) as f32 / per_unit, g.before + (last + 1 - x0) as f32 / per_unit))
+        };
+        Ink::Picture(font.glyphs.iter().map(one).collect())
+    }
+
+    /// Where the letter `p` of a line in `font` is inked, from its place.
+    fn letter(&self, font: &Font, p: &fnv_font::Placed) -> Option<(f32, f32)> {
+        let g = font.bitmap_glyph(p);
+        let boxed = g.drawn().then_some((g.before, g.before + g.width));
+        match self {
+            Ink::Boxes => boxed,
+            Ink::Picture(codes) => codes.get(usize::from(p.code)).copied().flatten().or(boxed),
+            Ink::Sharp { shift, em, weight, caps } => {
+                let c = if *caps { p.ch.to_uppercase().next().unwrap_or(p.ch) } else { p.ch };
+                let m = crate::vector_font::metrics().filter(|m| m.has(c));
+                let Some(m) = m else { return boxed.map(|(a, b)| (a + shift, b + shift)) };
+                // The room after the outline at the font's default weight, kept at this one.
+                let right = sharp_right_edges().get(usize::from(m.glyph(c))).map_or(m.advance(c), |&x| f32::from(x) / m.units_per_em);
+                let after = m.advance(c) - right;
+                Some((shift + m.lead(c) * em, shift + (m.advance_at(c, *weight) - after) * em))
+            }
+        }
+    }
+
+    /// Where `line`'s ink starts and ends from the line's start; `None` with nothing inked.
+    pub fn span(&self, font: &Font, line: &Line) -> Option<(f32, f32)> {
+        line.glyphs.iter().filter_map(|p| self.letter(font, p).map(|(a, b)| (p.x + a, p.x + b))).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// The start that puts `line`'s ink's middle on `middle` (its room's without ink).
+    pub fn centred(&self, font: &Font, line: &Line, middle: f32) -> f32 {
+        self.span(font, line).map_or(middle - line.width / 2.0, |(a, b)| middle - (a + b) / 2.0)
+    }
+
+    /// The start that ends `line`'s ink at `end` (its room without ink).
+    pub fn ended(&self, font: &Font, line: &Line, end: f32) -> f32 {
+        self.span(font, line).map_or(end - line.width, |(_, b)| end - b)
+    }
+
+    /// The start that starts `line`'s ink at `start` (its room's start without ink).
+    pub fn started(&self, font: &Font, line: &Line, start: f32) -> f32 {
+        self.span(font, line).map_or(start, |(a, _)| start - a)
+    }
+}
+
+/// Each glyph's right edge (the `glyf` header's xMax) in the sharp font's units at its
+/// default weight, by glyph; empty if the file does not read [documented: OpenType 1.9,
+/// the table directory, `head` indexToLocFormat at byte 50, `maxp` numGlyphs at 4, `loca`,
+/// the `glyf` header's xMax at byte 6]. `crate::vector_font::Metrics` has the room before
+/// each outline, not after it; Roboto Condensed's "1" has 0.18 of the em after its outline
+/// and 0.08 before [observed: the font file].
+fn sharp_right_edges() -> &'static [i16] {
+    static READ: std::sync::OnceLock<Vec<i16>> = std::sync::OnceLock::new();
+    READ.get_or_init(|| right_edges(crate::vector_font::FONT_BYTES).unwrap_or_default())
+}
+
+fn right_edges(b: &[u8]) -> Option<Vec<i16>> {
+    let u16_at = |at: usize| b.get(at..at + 2).map(|s| u16::from_be_bytes([s[0], s[1]]));
+    let u32_at = |at: usize| b.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize);
+    let tables = usize::from(u16_at(4)?);
+    let find = |tag: &[u8]| (0..tables).map(|i| 12 + 16 * i).find(|&r| b.get(r..r + 4) == Some(tag)).and_then(|r| u32_at(r + 8));
+    let (head, maxp, loca, glyf) = (find(b"head")?, find(b"maxp")?, find(b"loca")?, find(b"glyf")?);
+    let long = u16_at(head + 50)? != 0;
+    let at = |g: usize| if long { u32_at(loca + 4 * g) } else { u16_at(loca + 2 * g).map(|o| 2 * usize::from(o)) };
+    (0..usize::from(u16_at(maxp + 4)?))
+        .map(|g| {
+            let (start, end) = (at(g)?, at(g + 1)?);
+            Some(if end > start { u16_at(glyf + start + 6)? as i16 } else { 0 })
+        })
+        .collect()
+}
+
+/// How far below its place at the original's size the prompt stands at UI scale `scale`,
+/// in the HUD's units: the HUD's pieces keep to the view's foot, the prompt is placed from
+/// the view's middle, so at 100% the prompt's lines stand level with the HP and AP
+/// decorations as in the original and at any other scale they would part. Moved by the
+/// view's half (480 units) less its half at the scale, they stay level at every scale
+/// [design: the prompt aligned to the HP/AP decorations at every HUD scale, as at 100%].
+pub(crate) fn prompt_drop(scale: f32) -> f32 {
+    if scale > 0.0 { 480.0 * (1.0 / scale - 1.0) } else { 0.0 }
 }
 
 // ---- drawing ----------------------------------------------------------------------------
@@ -491,6 +702,8 @@ struct Kit {
     divider: Option<Picture>,
     /// NVForever's PlayStation face button glyphs, in [`crate::pad::Glyph::FACES`]'s order.
     glyphs: Vec<Handle<Image>>,
+    /// Where the face's letters are inked: the sharp lines are centred by it.
+    ink: Ink,
 }
 
 impl Kit {
@@ -499,7 +712,9 @@ impl Kit {
         let mut picture = |path: &str| pictures.picture(path, data, images, bc);
         let (plain, filled, divider) = (picture(PLAIN), picture(FILLED), picture(DIVIDER));
         let glyphs = crate::pad::Glyph::FACES.iter().map(|g| images.add(g.image(GLYPH_PIXELS))).collect();
-        Kit { face: face(FONT, plain_font(36.0, 17.0), data, images, bc), plain, filled, divider, glyphs }
+        let face = crate::interface::screen_face(FONT, plain_font(36.0, 17.0), data, images, bc);
+        let ink = Ink::of(&face, images);
+        Kit { face, plain, filled, divider, glyphs, ink }
     }
 }
 
@@ -565,7 +780,9 @@ fn spawn(commands: &mut Commands, kit: &Kit) {
             Some((image, rect)) => {
                 for side in [-1.0, 1.0] {
                     let x = if side < 0.0 { -half } else { 0.0 };
-                    r.spawn((Cross { filled: false, side }, at(x, -half, half, RETICLE), picture_node((image.clone(), Some(half_rect(rect, side))), color), Visibility::Hidden, DrawnByTiles));
+                    // In vector while Sharp (`crate::vector_hud`), each half its own shape.
+                    let shape = if side < 0.0 { Decoration::CrossLeft } else { Decoration::CrossRight };
+                    r.spawn((Cross { filled: false, side }, at(x, -half, half, RETICLE), picture_node((image.clone(), Some(half_rect(rect, side))), color), Visibility::Hidden, DrawnByTiles, Decor::new(shape)));
                 }
             }
             None => {
@@ -575,22 +792,36 @@ fn spawn(commands: &mut Commands, kit: &Kit) {
             }
         }
         match kit.filled.clone() {
-            Some(p) => r.spawn((Cross { filled: true, side: 0.0 }, at(-half, -half, RETICLE, RETICLE), picture_node(p, color), Visibility::Hidden, DrawnByTiles)),
+            Some(p) => r.spawn((Cross { filled: true, side: 0.0 }, at(-half, -half, RETICLE, RETICLE), picture_node(p, color), Visibility::Hidden, DrawnByTiles, Decor::new(Decoration::CrossFilled))),
             None => r.spawn((Cross { filled: true, side: 0.0 }, at(-3.0, -3.0, 6.0, 6.0), BackgroundColor(color), Visibility::Hidden, DrawnByTiles)),
         };
         for piece in look::PIECES {
             look::spawn_piece(r, piece, (Drawn(piece), DrawnByTiles));
         }
-        r.spawn((Texts, Node { position_type: PositionType::Absolute, ..default() }));
+        r.spawn((Texts, Node { position_type: PositionType::Absolute, top: crate::interface::u(prompt_drop(crate::interface::ui_scale())), ..default() }));
     });
 }
 
 fn spawn_texts(p: &mut ChildSpawnerCommands, kit: &Kit, prompt: &Prompt) {
     let color = if prompt.crime { crime_colour() } else { amber(255.0) };
     let color = if prompt.grey { color.with_alpha(GREY) } else { color };
-    let l = layout(prompt, &kit.face.font);
+    // The game font: the game's places. The sharp letters: their lines centred by their ink,
+    // the divider and its figures nearer the name.
+    let l = if kit.face.vector.is_some() {
+        let mut l = layout_inked(prompt, &kit.face.font, &kit.ink);
+        if let Some(corner) = l.divider.as_mut() {
+            corner.y -= SHARP_RAISE;
+            let (_, named, figures) = text_groups(prompt, true);
+            for set in &mut l.texts[named..figures] {
+                set.base -= SHARP_RAISE;
+            }
+        }
+        l
+    } else {
+        layout(prompt, &kit.face.font)
+    };
     if let (Some(corner), Some(picture)) = (l.divider, kit.divider.clone()) {
-        p.spawn((at(corner.x, corner.y, DIVIDER_SIZE.x, DIVIDER_SIZE.y), picture_node(picture, color)));
+        p.spawn((at(corner.x, corner.y, DIVIDER_SIZE.x, DIVIDER_SIZE.y), picture_node(picture, color), Decor::new(Decoration::PromptDivider)));
     }
     for set in &l.texts {
         set_text(p, &kit.face, set, Vec2::ZERO, color, ());
@@ -610,7 +841,7 @@ fn draw(
     target: Res<Target>,
     sim: Res<SimState>,
     (combat, hostile, bar, camera, time, dynamic, control): (Option<Res<crate::combat::Combat>>, Option<Res<crate::hud_target::AimHostile>>, Option<Res<crate::hud_target::HudTarget>>, Query<&Projection, With<crate::PlayerCamera>>, Res<Time>, Option<Res<DynamicCrosshair>>, Option<Res<crate::control::PlayerControl>>),
-    mut spread: Local<f32>,
+    (mut spread, mut tile_logged): (Local<f32>, Local<Option<bool>>),
     mut logged: Local<(bool, i32, bool, Option<String>, Option<bool>, Option<String>, Option<CrosshairStyle>, Option<bool>)>,
     (locks, bindings, creator, sights, scope, driven, kill_cam, tweaks, vats): (
         Option<Res<ControlLocks>>,
@@ -634,7 +865,7 @@ fn draw(
         Query<(&Drawn, &mut Visibility, &mut Node, &mut BackgroundColor, &mut Outline, Option<&Children>), (Without<Root>, Without<Cross>, Without<look::Ring>)>,
         look::Rings,
     ),
-    (texts, (roots, mut rebuild), glance, script): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::script::ScriptState>>),
+    (texts, (roots, mut rebuild, mut seen), glance, arm, arm_seat, script): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild, Local<u32>), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::armwrestle::ArmScreen>>, Option<Res<crate::armwrestle_coop::ArmSeat>>, Option<Res<crate::script::ScriptState>>),
 ) {
     // Record only what this drawing pass shows, including early hidden returns
     // [design: #2528, test_aid/activation_sweep.rs].
@@ -674,6 +905,15 @@ fn draw(
             info!("reticle: no prompt on \"{name}\": an idle holds the camera");
         }
         logged.3 = kept;
+    }
+    if crate::interface::letters_changed(&mut seen) {
+        // New letters (`crate::vector_font::screen_face`): the prompt's face made again and
+        // the prompt drawn again.
+        if let Some(k) = kit.as_mut() {
+            k.face = crate::interface::screen_face(FONT, plain_font(36.0, 17.0), data.as_deref(), &mut images, bc_supported(formats.as_deref()));
+            k.ink = Ink::of(&k.face, &images);
+        }
+        *shown = None;
     }
     let Some(kit) = kit.as_ref() else {
         if playing {
@@ -735,7 +975,13 @@ fn draw(
         logged.7 = Some(pip_up);
     }
     let mut locks = locks.as_deref().copied().unwrap_or_default();
-    locks.movement |= pip_up;
+    // Nor over an arm-wrestling match: its card holds the keys (in co-op it stays up while
+    // playing). Nor is the crosshair itself over the bout and its result, drawn by the
+    // table's own HUD (`ArmSeat::hud`): it sat on the clasped hands [design].
+    let wrestling = arm.is_some_and(|a| a.0.is_some());
+    let bout = arm_seat.is_some_and(|a| a.hud);
+    locks.movement |= pip_up || bout;
+    locks.rollover |= wrestling;
     let aimed = target.0.as_ref().is_some_and(Targeted::prompted);
     let foe = hostile.is_some_and(|h| h.0);
     // The chosen colour, red over a hostile, at the crosshair's opacity.
@@ -778,7 +1024,16 @@ fn draw(
     }
     let hud_ui = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game.ui_tree);
     let info_hidden = hud_ui.is_some_and(hud_info_suppressed);
-    let reticle_hidden = hud_ui.is_some_and(hud_reticle_suppressed);
+    let engine_zero = situation.aiming || situation.sights || scoped;
+    let reticle_hidden = hud_ui.is_some_and(|ui| hud_reticle_suppressed(ui, engine_zero));
+    // One line when the HUD's ReticleCenter starts or stops hiding the crosshair: the
+    // only hide that said nothing before (#7741).
+    if *tile_logged != Some(reticle_hidden) {
+        if reticle_hidden || tile_logged.is_some() {
+            info!("crosshair: {}", if reticle_hidden { "hidden: the HUD's ReticleCenter is hidden or off the screen (a script or menu mod)" } else { "the HUD's ReticleCenter shows again" });
+        }
+        *tile_logged = Some(reticle_hidden);
+    }
     // The player's tweaks: no crosshair in first or in third person (the prompt stays)
     // [design: docs/design/tweaks.md].
     let view_hidden = reticle_hidden || tweaks.as_ref().is_some_and(|t| if third { t.hide_crosshair_third } else { t.hide_crosshair_first });
@@ -787,7 +1042,9 @@ fn draw(
         v.set_if_neq(show(!view_hidden && !locks.movement && !aimed && on));
     }
     let arrows = matches!(plain, look::Shown::Arrows { .. });
-    let shift = if plain.spreads() { (*spread - TIP).max(0.0) } else { 0.0 };
+    // The vector arrows' tips stand further from the middle (`crate::vector_hud::CHEVRON_TIP`).
+    let tip = if crate::vector_font::sharp() { crate::vector_hud::CHEVRON_TIP } else { TIP };
+    let shift = if plain.spreads() { (*spread - tip).max(0.0) } else { 0.0 };
     for (c, mut v, mut node, image) in &mut crosses {
         v.set_if_neq(show(!view_hidden && !locks.movement && c.filled == aimed && (c.filled || arrows)));
         if let Some(mut image) = image.filter(|i| i.color != colour) {
@@ -833,13 +1090,14 @@ fn draw(
 /// virtual viewport (`x`/`y`, e.g. `SetUIFloatMultiple "HUDMainMenu/Info" "x" -5000`)
 /// [design]. Unmodded vanilla `FalloutNV.esm` leaves `Info` and `ReticleCenter` onscreen
 /// with positive alpha and non-zero `visible`, so this returns `false` on stock installs.
-fn tile_hidden_or_offscreen(ui: &fnv_ui::Ui, root: fnv_ui::TileId, tile_id: fnv_ui::TileId, default_w: f64, default_h: f64) -> bool {
+/// `visible_counts` false leaves `visible` out: the engine wrote 0 there itself this frame.
+fn tile_hidden_or_offscreen(ui: &fnv_ui::Ui, root: fnv_ui::TileId, tile_id: fnv_ui::TileId, default_w: f64, default_h: f64, visible_counts: bool) -> bool {
     let root_visible = ui.tile(root).get("visible").is_none_or(fnv_ui::Value::truthy);
     let tile = ui.tile(tile_id);
     if !tile.live {
         return false;
     }
-    if root_visible && tile.get("visible").is_some_and(|v| !v.truthy()) {
+    if visible_counts && root_visible && tile.get("visible").is_some_and(|v| !v.truthy()) {
         return true;
     }
     if tile.get("alpha").is_some_and(|v| v.num() <= 0.0) {
@@ -878,8 +1136,8 @@ pub(crate) fn hud_info_suppressed(ui: &fnv_ui::Ui) -> bool {
     let info = ui.find_child_path(root, "Info").or_else(|| ui.find_child_path(root, "InfoWrap/Info"));
     let Some(info) = info else { return false };
     let wrap = ui.find_child_path(root, "InfoWrap").filter(|&w| ui.tile(info).parent == Some(w));
-    if tile_hidden_or_offscreen(ui, root, info, 320.0, 80.0)
-        || wrap.is_some_and(|w| tile_hidden_or_offscreen(ui, root, w, 320.0, 80.0))
+    if tile_hidden_or_offscreen(ui, root, info, 320.0, 80.0, true)
+        || wrap.is_some_and(|w| tile_hidden_or_offscreen(ui, root, w, 320.0, 80.0, true))
     {
         return true;
     }
@@ -903,11 +1161,14 @@ pub(crate) fn hud_info_suppressed(ui: &fnv_ui::Ui) -> bool {
 }
 
 /// Whether a script or mod XML has hidden or moved `HUDMainMenu/ReticleCenter` offscreen
-/// in the tile tree, suppressing the hand-built crosshair.
-pub(crate) fn hud_reticle_suppressed(ui: &fnv_ui::Ui) -> bool {
+/// in the tile tree, suppressing the hand-built crosshair. `engine_zero`: aiming, down the
+/// true sights or through a scope, where `fnv_game::ui_hud::write` itself writes the
+/// piece's `visible` 0 [observed: hud.md §14.1]; that 0 is not a mod's, so only `alpha`
+/// and the place count then, and the crosshair rows decide what shows (#7741).
+pub(crate) fn hud_reticle_suppressed(ui: &fnv_ui::Ui, engine_zero: bool) -> bool {
     let Some(root) = ui.find_tile("HUDMainMenu") else { return false };
     let Some(reticle) = ui.find_child_path(root, "ReticleCenter") else { return false };
-    tile_hidden_or_offscreen(ui, root, reticle, 63.0, 75.0)
+    tile_hidden_or_offscreen(ui, root, reticle, 63.0, 75.0, !engine_zero)
 }
 
 #[cfg(test)]
@@ -1023,6 +1284,76 @@ mod tests {
         assert_eq!(wider.texts[0], l.texts[0]);
     }
 
+    /// The game font's ink, as font 7's: from 6 units into each letter's room to 4 past it.
+    fn font7_ink() -> Ink {
+        Ink::Picture(vec![Some((6.0, 21.0)); 256])
+    }
+
+    #[test]
+    fn the_prompt_keeps_its_place_above_the_views_foot_at_every_scale() {
+        // At the original's size it stands where the original's does.
+        assert_eq!(prompt_drop(1.0), 0.0);
+        // Its distance from the view's foot, in view units, scales as the HUD's pieces do.
+        let from_foot = |scale: f32| 480.0 - scale * (ACTION_BASE + prompt_drop(scale));
+        for scale in [0.5, 0.75, 1.25, 1.5] {
+            assert!((from_foot(scale) - scale * from_foot(1.0)).abs() < 1e-3, "{scale}");
+        }
+    }
+
+    #[test]
+    fn the_sharp_lines_are_centred_by_their_ink() {
+        let ink = font7_ink();
+        let p = prompt("Take", "Antivenom", Some(["0.5", "25"]));
+        let l = layout_inked(&p, &font(), &ink);
+        let [key, action, name, ..] = &l.texts[..] else { panic!("{:?}", l.texts) };
+        // The row from the key's ink to the action's, and the name's ink, on the middle line.
+        assert_eq!(((key.x + 6.0) + (action.x + action.line.width + 4.0)) / 2.0, MIDDLE);
+        assert_eq!(((name.x + 6.0) + (name.x + name.line.width + 4.0)) / 2.0, MIDDLE);
+        assert_eq!(action.x - (key.x + key.line.width), KEY_GAP);
+        // The stem on the same line, its figures moved with it.
+        assert_eq!(l.divider.unwrap().x + STEM_IN_PICTURE, MIDDLE);
+        let game = layout(&p, &font());
+        assert_eq!(l.texts[4].x - game.texts[4].x, MIDDLE - STEM_X);
+        // The weight's word with only its first letter a capital; the game font's as the card's.
+        assert_eq!(l.texts[3].line.glyphs.len(), game.texts[3].line.glyphs.len());
+        assert_eq!(first_capital("WEIGHT"), "Weight");
+        // A glyph in the key's place: the row from its "[" to the action's ink.
+        let ps = Prompt { key: "[Cross]".into(), ..prompt("Take", "Antivenom", None) };
+        let l = layout_inked(&ps, &font(), &ink);
+        let action = &l.texts[1];
+        let open = l.texts.last().unwrap();
+        assert!(((open.x + 6.0) + (action.x + action.line.width + 4.0)).abs() < 1e-4, "{open:?} {action:?}");
+        let (_, corner, _) = l.glyph.unwrap();
+        let game = layout(&ps, &font());
+        assert!((corner.x - game.glyph.unwrap().1.x - (open.x - game.texts.last().unwrap().x)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_game_fonts_layout_is_untouched_by_the_sharp_pass() {
+        // `layout` is the game font's: the places measured on the original's screen.
+        let l = layout(&prompt("Take", "Antivenom", Some(["0.5", "25"])), &font());
+        let [_, action, name, ..] = &l.texts[..] else { panic!("{:?}", l.texts) };
+        assert_eq!(action.x + action.line.width / 2.0, ACTION_X);
+        assert_eq!(name.x + name.line.width / 2.0, NAME_X);
+        assert_eq!(l.divider.unwrap().x + STEM_IN_PICTURE, STEM_X);
+    }
+
+    #[test]
+    fn a_sharp_lines_ink_is_its_shift_and_side_bearings_in() {
+        let Some(m) = crate::vector_font::metrics() else { return };
+        let em = 31.0;
+        let font = crate::vector_font::metric_table(m, em, 36.0, crate::vector_font::REGULAR);
+        let ink = Ink::Sharp { shift: 5.0, em, weight: crate::vector_font::REGULAR, caps: false };
+        let one = font.lines("1", None).remove(0);
+        let (start, end) = ink.span(&font, &one).unwrap();
+        // Roboto Condensed's "1": 0.08 of the em before its outline, 0.18 after.
+        assert!((start - (5.0 + 0.079 * em)).abs() < 0.1, "{start}");
+        assert!((end - (5.0 + one.width - 0.179 * em)).abs() < 0.1, "{end} of {}", one.width);
+        assert_eq!(ink.ended(&font, &one, 70.0) + end, 70.0);
+        // Without the font's own measures the letters fill their advances, shifted.
+        assert_eq!(Ink::Boxes.span(&font, &one), Some((0.0, one.width)));
+    }
+
     #[test]
     fn an_items_figures_stand_either_side_of_the_stem() {
         let l = layout(&prompt("Take", "Bottle Cap", Some(["--", "1"])), &font());
@@ -1050,6 +1381,32 @@ mod tests {
         assert_eq!(weight.x + weight.line.width, STEM_X + WEIGHT_END, "the weight stays against the stem");
         assert!(weight.x >= wg.x + wg.line.width + FIGURE_GAP - 1e-3, "{weight:?} after {wg:?}");
         assert!(value.x >= val.x + val.line.width + FIGURE_GAP, "{value:?} after {val:?}");
+    }
+
+    /// A long name (#6229: "Sunset Sarsaparilla Crate") stands on its own row: neither an
+    /// empty container's note nor an item's weight and value line meets it, whatever its width.
+    #[test]
+    fn a_long_name_meets_neither_the_note_nor_the_figures() {
+        let f = font();
+        // A text's box: its advances across, a font size up from its line.
+        let boxed = |s: &Set| (s.x, s.base - f.size, s.x + s.line.width, s.base);
+        let meet = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
+        for name in ["Sunset Sarsaparilla Crate", "Sunset Sarsaparilla Crate Sunset Sarsaparilla Crate"] {
+            let empty = Prompt { note: Some(EMPTY.into()), ..prompt("Open", name, None) };
+            let item = prompt("Take", name, Some(["123.5", "1234"]));
+            for p in [empty, item] {
+                let l = layout(&p, &f);
+                // The key, the action, then the name.
+                let name_box = boxed(&l.texts[2]);
+                assert_eq!(l.texts[2].base, ACTION_BASE + LINE_PITCH, "{name:?}: the name's line");
+                for (i, other) in l.texts.iter().enumerate().filter(|(i, _)| *i != 2) {
+                    assert!(!meet(name_box, boxed(other)), "{name:?} meets text {i} {:?}", other.line.text());
+                }
+                if let Some(corner) = l.divider {
+                    assert!(corner.y >= name_box.3, "the divider starts under the name's line");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1124,7 +1481,7 @@ mod tests {
 
         // Vanilla placement: neither prompt nor reticle is suppressed.
         assert!(!hud_info_suppressed(&ui));
-        assert!(!hud_reticle_suppressed(&ui));
+        assert!(!hud_reticle_suppressed(&ui, false));
 
         // Script moves Info offscreen (e.g. SetUIFloatMultiple "HUDMainMenu/Info" "x" -5000).
         let info = ui.find_tile("HUDMainMenu/Info").unwrap();
@@ -1134,18 +1491,58 @@ mod tests {
         ui.update();
         assert_eq!(ui.get_float("HUDMainMenu/Info/x"), Some(-5000.0));
         assert!(hud_info_suppressed(&ui));
-        assert!(!hud_reticle_suppressed(&ui));
+        assert!(!hud_reticle_suppressed(&ui, false));
 
         // Script hides ReticleCenter via alpha = 0 or x = -5000.
         let reticle = ui.find_tile("HUDMainMenu/ReticleCenter").unwrap();
         ui.set_trait(reticle, "alpha", fnv_ui::Value::Num(0.0));
-        assert!(hud_reticle_suppressed(&ui));
+        assert!(hud_reticle_suppressed(&ui, false));
         ui.set_trait(reticle, "alpha", fnv_ui::Value::Num(255.0));
-        assert!(!hud_reticle_suppressed(&ui));
+        assert!(!hud_reticle_suppressed(&ui, false));
         ui.set_trait(reticle, "x", fnv_ui::Value::Num(-5000.0));
         fnv_game::ui_hud::write(&mut ui, shown, &texts);
         assert_eq!(ui.get_float("HUDMainMenu/ReticleCenter/x"), Some(-5000.0));
-        assert!(hud_reticle_suppressed(&ui));
+        assert!(hud_reticle_suppressed(&ui, false));
+    }
+
+    /// The engine's own `visible` 0 while aiming is not a mod hiding the crosshair (#7741):
+    /// aiming in third person or without sights keeps the crosshair the rows choose.
+    #[test]
+    fn the_engines_own_aiming_zero_does_not_hide_the_crosshair() {
+        let mut ui = fnv_ui::Ui::new();
+        ui.set_trait(ui.screen(), "width", fnv_ui::Value::Num(1280.0));
+        ui.set_trait(ui.screen(), "height", fnv_ui::Value::Num(720.0));
+        let src = fnv_ui::MemSource::default().with(
+            "menus/hud.xml",
+            r#"<menu name="HUDMainMenu"><visible>1</visible>
+                <rect name="ReticleCenter"><width>63</width><height>75</height></rect>
+            </menu>"#,
+        );
+        ui.load_menu(&src, "menus/hud.xml").unwrap();
+        let texts = fnv_game::ui_hud::Texts {
+            radiation_word: String::new(),
+            radiation_value: String::new(),
+            xp_label: String::new(),
+            xp_level_up: String::new(),
+            needs: Default::default(),
+            sneak: None,
+            prompt_key: None,
+            prompt_verb: None,
+            frame: Default::default(),
+        };
+        let aiming = fnv_game::ui_hud::Shown { root: true, corners: true, reticle: true, aiming: true, ..Default::default() };
+        fnv_game::ui_hud::write(&mut ui, aiming, &texts);
+        ui.update();
+        assert_eq!(ui.get_float("HUDMainMenu/ReticleCenter/visible"), Some(0.0), "the engine writes 0 while aiming");
+        assert!(hud_reticle_suppressed(&ui, false), "read without the engine's note, the 0 looks like a mod's");
+        assert!(!hud_reticle_suppressed(&ui, true), "the engine's own 0 leaves the crosshair to its rows");
+        // A mod's hide by alpha or place still counts while aiming.
+        let reticle = ui.find_tile("HUDMainMenu/ReticleCenter").unwrap();
+        ui.set_trait(reticle, "alpha", fnv_ui::Value::Num(0.0));
+        assert!(hud_reticle_suppressed(&ui, true));
+        ui.set_trait(reticle, "alpha", fnv_ui::Value::Num(255.0));
+        ui.set_trait(reticle, "x", fnv_ui::Value::Num(-5000.0));
+        assert!(hud_reticle_suppressed(&ui, true));
     }
 }
 

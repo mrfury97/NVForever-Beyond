@@ -71,7 +71,18 @@ which the original draws textured; refused, they drew white (#4488)].
 - Each level halves width and height (rounding down, minimum 1).
 - Block formats store 4×4 texel blocks: 8 bytes per block for DXT1, 16 for DXT3/DXT5;
   blocks per level = max(1, ceil(w/4)) × max(1, ceil(h/4)) [documented: MS DDS].
-  Uncompressed levels take w × h × (bit count / 8) bytes.
+  Uncompressed levels take w × h × (bit count / 8) bytes: each row is
+  `(width × bits-per-pixel + 7) / 8` bytes, packed, not padded to four bytes, and the
+  header's pitch field is not used, as writers fill it "unreliably or inconsistently"
+  [documented: MS "Programming Guide for DDS", DDS File Layout, the pitch of "other
+  formats"]. So a 24-bit R8G8B8 row of an odd width (a 5-texel row is 15 bytes, the 2×1 and
+  1×1 levels of any chain 6 and 3) is read as stored; the engine takes R8G8B8 in every
+  flat role (colour, linear data, normal map, an authored set's `_n`), as opaque RGBA8
+  (tests: fnv-dds `r8g8b8_rows_are_tight_on_every_level_whatever_the_width`, nvf-assets
+  `uncompressed_24_bit_files_load_in_every_role_at_any_size`). A writer that padded the
+  rows (only levels whose row is not already a multiple of four bytes differ) would hold
+  more bytes than the layout needs; they are taken as trailing data (below) and the rows
+  of such levels read skewed [hypothesis: no such file seen].
 - Cube maps (capabilities-2 value 0xFE00: cube map with all six faces [documented: MS
   DDS]) store six faces one after another, each a full mip chain. Six files are cube maps.
 - A volume texture is marked by capabilities-2 bit 0x200000 (`DDSCAPS2_VOLUME` [documented:
@@ -181,11 +192,26 @@ way.
 | 77, 78 | BC3_UNORM, _SRGB | DXT5 |
 | 80, 81 | BC4_UNORM, BC4_SNORM | BC4: one channel, 8-byte blocks (legacy `BC4U` or `ATI1`, `BC4S`) |
 | 83, 84 | BC5_UNORM, BC5_SNORM | BC5 (dds-bc5.md; legacy `ATI2`, `BC5S`) |
+| 85 | B5G6R5_UNORM | R5G6B5 (§2.1) |
+| 86 | B5G5R5A1_UNORM | A1R5G5B5 (§2.1) |
 | 87, 91 | B8G8R8A8_UNORM, _SRGB | A8R8G8B8 (§2): bytes B, G, R, A |
+| 88, 93 | B8G8R8X8_UNORM, _SRGB | X8R8G8B8 (§2.1): bytes B, G, R, unused (opaque) |
 | 98, 99 | BC7_UNORM, _SRGB | BC7: four channels, 16-byte blocks |
+| 115 | B4G4R4A4_UNORM | A4R4G4B4 (§2) |
 
 The byte orders of 28 and 87 are those of the legacy masks Microsoft gives for the
 same formats [documented: MS "Programming Guide for DDS", common formats table].
+85, 86, 88 and 115 are the Direct3D 10 forms of the legacy R5G6B5, A1R5G5B5, X8R8G8B8
+and A4R4G4B4 [documented: MS "Legacy Formats: Map Direct3D 9 Formats to Direct3D 10";
+the codes from MS "DXGI_FORMAT enumeration"; both pages read on 2026-12-11], so they are
+read through the same conversion; 93 is 88's `_SRGB` code (a hint only, §6.3). The
+16-bit ones keep blue in the low bits, the first named component being in the least
+significant bits of a format whose components are not whole bytes [documented: MS
+"DXGI_FORMAT enumeration", Remarks, "Byte Order (LSB/MSB)", read on 2026-12-11]. None of
+these codes was among the mod list files counted below [design]: a writer that puts a DX10
+header on one of these layouts names it by these codes, the same pixels under a legacy
+header already load, and the conversion is the legacy one, so refusing them only drew such
+files as missing.
 BC4 and BC5 also come with legacy headers: Microsoft's guide lists the FourCCs `BC4U`
 and `BC4S` for BC4_UNORM and BC4_SNORM, and `ATI2` and `BC5S` for BC5_UNORM and
 BC5_SNORM; all four are read, with data at byte 128 and no sRGB hint or alpha mode.
@@ -212,9 +238,9 @@ BC6H (DXGI 95 `BC6H_UF16`, 96 `BC6H_SF16`; high dynamic range colour in 16-byte
 blocks) is not read and stays refused as `unknown(dxgi=N)` [design, #3151]: it has no
 legacy FourCC in Microsoft's table, so it needs a DX10 header; the engine has no CPU
 decoder for it and no use that takes values above 1 from a texture file (the sky and
-the lights are computed, not sampled from HDR images). [hypothesis: the codes 95 and 96
-are from memory of `dxgiformat.h`; Microsoft's BC6H page names the two formats without
-their numbers.] A mod texture in BC6H is drawn as missing and listed in the log.
+the lights are computed, not sampled from HDR images). [documented: MS "DXGI_FORMAT
+enumeration": `DXGI_FORMAT_BC6H_UF16 = 95`, `DXGI_FORMAT_BC6H_SF16 = 96`, in the
+page's syntax block, read on 2026-12-11; earlier written from memory.] A mod texture in BC6H is drawn as missing and listed in the log.
 
 ### 6.3 What NVForever does with it [design: #2981]
 

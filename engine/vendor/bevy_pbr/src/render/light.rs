@@ -456,7 +456,7 @@ pub fn extract_lights(
             )>,
         >,
     >,
-    visibility_extraction_system_param: VisibilityExtractionSystemParam,
+    mut visibility_extraction_system_param: VisibilityExtractionSystemParam,
     mut existing_render_shadow_map_visible_entities: Query<(
         Entity,
         &mut RenderExtractedShadowMapVisibleEntities,
@@ -470,6 +470,7 @@ pub fn extract_lights(
 ) {
     // NVForever light view counts: the system's time.
     let nvf_start = nvf_counting().then(std::time::Instant::now);
+    visibility_extraction_system_param.prepare_lookup();
     let mapper = &visibility_extraction_system_param.mapper;
 
     // NOTE: These shadow map resources are extracted here as they are used here too so this avoids
@@ -570,10 +571,7 @@ pub fn extract_lights(
                 let visible_mesh_entities = cubemap_visible_entities.get(face_index as usize);
                 extracted_entities.extend(visible_mesh_entities.entities.iter().map(
                     |main_entity| {
-                        let render_entity = match mapper.get(*main_entity) {
-                            Ok(render_entity) => **render_entity,
-                            Err(_) => Entity::PLACEHOLDER,
-                        };
+                        let render_entity = visibility_extraction_system_param.resolve(*main_entity);
                         (render_entity, MainEntity::from(*main_entity))
                     },
                 ));
@@ -705,10 +703,7 @@ pub fn extract_lights(
                 .entities;
             entities_cpu_culling.clear();
             entities_cpu_culling.extend(visible_entities.entities.iter().map(|main_entity| {
-                let render_entity = match mapper.get(*main_entity) {
-                    Ok(render_entity) => **render_entity,
-                    Err(_) => Entity::PLACEHOLDER,
-                };
+                let render_entity = visibility_extraction_system_param.resolve(*main_entity);
                 (render_entity, MainEntity::from(*main_entity))
             }));
 
@@ -846,6 +841,8 @@ pub fn extract_lights(
                 }
             }
             // Calculate the added and removed entities for each cascade.
+            // Keep CPU caster lists for every view. Render preparation can independently
+            // fall back to drawing when the donor or its layer layout is unavailable.
             let mut all_cascades_seen = HashSet::new();
             for (main_auxiliary_entity, visible_mesh_entities_list) in
                 visible_entities.entities.iter()
@@ -881,10 +878,8 @@ pub fn extract_lights(
                     };
                     extracted_entities.extend(visible_mesh_entities.entities.iter().map(
                         |main_entity| {
-                            let render_entity = match mapper.get(*main_entity) {
-                                Ok(render_entity) => **render_entity,
-                                Err(_) => Entity::PLACEHOLDER,
-                            };
+                            let render_entity =
+                                visibility_extraction_system_param.resolve(*main_entity);
                             (render_entity, MainEntity::from(*main_entity))
                         },
                     ));
@@ -1177,8 +1172,10 @@ pub fn prepare_lights(
     ),
     // NVForever held shadow maps: the hold, and the directional shadow texture of the last
     // frame (see where the texture is taken below).
-    (mut hold_directional, mut last_directional_texture, mut nvf_directional_high_water, mut nvf_last_directional_cascades, nvf_outdoor_sun, nvf_primary_key, hold_lights, mut nvf_light_record, mut nvf_last_point_texture, mut nvf_view_cache, mut nvf_parked, mut nvf_was_on): (
+    (mut hold_directional, nvf_reuse_directional, mut last_directional_texture, mut nvf_directional_high_water, mut nvf_last_directional_cascades, nvf_outdoor_sun, nvf_primary_key, hold_lights, mut nvf_light_record, mut nvf_last_point_texture, mut nvf_view_cache, mut nvf_parked, mut nvf_was_on): (
         Option<ResMut<HoldDirectionalShadowMaps>>,
+        // NVForever shared directional shadow maps: donor + skip views.
+        Option<Res<NvfReuseDirectionalShadowMaps>>,
         Local<Option<TextureId>>,
         // NVForever held shadow maps (#3779): high-water layer count for the current side.
         Local<NvfDirectionalShadowLayerHighWater>,
@@ -2462,6 +2459,13 @@ pub fn prepare_lights(
     nvf_lap.lap(NVF_SPOT_VIEWS);
 
     // set up light data for each view
+    let nvf_reuse_cfg = nvf_reuse_directional
+        .as_deref()
+        .filter(|r| r.donor_view.is_some() && r.has_skips());
+    let mut nvf_donor_drawn_lights: [Option<(Entity, usize, u32)>; MAX_DIRECTIONAL_LIGHTS] =
+        [None; MAX_DIRECTIONAL_LIGHTS];
+    let mut nvf_donor_drawn_count: usize = 0;
+
     for (
         entity,
         camera_main_entity,
@@ -2640,6 +2644,9 @@ pub fn prepare_lights(
             }
         }
 
+        let nvf_is_donor_view = nvf_reuse_cfg
+            .is_some_and(|r| r.donor_view == Some(camera_main_entity));
+        let nvf_is_skip_view = nvf_reuse_cfg.is_some_and(|r| r.skips(camera_main_entity));
         let mut directional_depth_texture_array_index = 0u32;
         for (light_index, light_entity) in directional_light_entities
             .iter()
@@ -2679,6 +2686,36 @@ pub fn prepare_lights(
             let iter = cascades
                 .zip(frusta)
                 .zip(&light.cascade_shadow_config.bounds);
+            let this_light_cascades = iter.len();
+
+            let nvf_donor_matched = nvf_is_skip_view
+                && !light.occlusion_culling
+                && nvf_donor_drawn_lights[..nvf_donor_drawn_count]
+                    .iter()
+                    .flatten()
+                    .any(|&(le, count, start_layer)| {
+                        le == *light_entity
+                            && count == this_light_cascades
+                            && start_layer == directional_depth_texture_array_index
+                    });
+
+            if nvf_donor_matched {
+                if let Some(entities) = light_view_entities.remove(&entity) {
+                    despawn_entities(&mut commands, entities);
+                }
+                for (cascade_index, ((cascade, _), bound)) in iter.enumerate() {
+                    gpu_lights.directional_lights[light_index].cascades[cascade_index] =
+                        GpuDirectionalCascade {
+                            clip_from_world: cascade.clip_from_world,
+                            texel_size: cascade.texel_size,
+                            far_bound: *bound,
+                        };
+                    directional_depth_texture_array_index += 1;
+                }
+                continue;
+            }
+
+            let nvf_light_start_layer = directional_depth_texture_array_index;
 
             let light_view_entities = light_view_entities.entry(entity).or_insert_with(|| {
                 (0..iter.len())
@@ -2801,6 +2838,14 @@ pub fn prepare_lights(
                 shadow_render_phases
                     .prepare_for_new_frame(retained_view_entity, gpu_preprocessing_mode);
                 live_shadow_mapping_lights.insert(retained_view_entity);
+            }
+            if nvf_is_donor_view
+                && !light.occlusion_culling
+                && nvf_donor_drawn_count < MAX_DIRECTIONAL_LIGHTS
+            {
+                nvf_donor_drawn_lights[nvf_donor_drawn_count] =
+                    Some((*light_entity, this_light_cascades, nvf_light_start_layer));
+                nvf_donor_drawn_count += 1;
             }
         }
 
@@ -4005,6 +4050,55 @@ impl HoldDirectionalShadowMaps {
 
 impl bevy_render::extract_resource::ExtractResource<RenderApp> for HoldDirectionalShadowMaps {
     type Source = HoldDirectionalShadowMaps;
+    fn extract_resource(source: &Self::Source) -> Self {
+        *source
+    }
+}
+
+/// NVForever shared directional shadow maps: when `donor_view` (the earliest-order active
+/// sharing camera, e.g. B42 Optics `ExtraCamera` at `order: -10` or water mirror at `-1`)
+/// already renders identical directional shadow cascades into the same
+/// `directional_light_depth_texture` layers before `skip_views` (e.g. water mirror and main
+/// camera at `order: 0`), every view in `skip_views` reuses those already-drawn layers
+/// instead of queuing, preprocessing, and rasterizing every cascade again.
+#[derive(Resource, Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct NvfReuseDirectionalShadowMaps {
+    /// Camera whose cascades the shared views sample.
+    pub donor_view: Option<Entity>,
+    /// Views that reuse the donor cascades.
+    pub skip_views: [Option<Entity>; 4],
+}
+
+impl NvfReuseDirectionalShadowMaps {
+    /// Whether the view samples the donor cascades.
+    pub fn skips(&self, view: Entity) -> bool {
+        self.skip_views.contains(&Some(view))
+    }
+
+    /// Whether any view samples the donor cascades.
+    pub fn has_skips(&self) -> bool {
+        self.skip_views.iter().any(Option::is_some)
+    }
+
+    /// Reset the group before planning the next frame.
+    pub fn clear(&mut self) {
+        self.donor_view = None;
+        self.skip_views = [None; 4];
+    }
+
+    /// Register a view that can reuse the donor.
+    pub fn push_skip(&mut self, view: Entity) {
+        if self.skips(view) {
+            return;
+        }
+        if let Some(slot) = self.skip_views.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(view);
+        }
+    }
+}
+
+impl bevy_render::extract_resource::ExtractResource<RenderApp> for NvfReuseDirectionalShadowMaps {
+    type Source = NvfReuseDirectionalShadowMaps;
     fn extract_resource(source: &Self::Source) -> Self {
         *source
     }

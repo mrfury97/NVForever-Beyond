@@ -1,0 +1,14 @@
+[[scenario]]
+name = "save-high-write"
+source = "#1103 (owner playtest 2026-10-31): a save made up high loads at its height; the first half: start on the Bison Steve rollercoaster track (ElDiabloCoaster 000E538D, placed in square -13,-13) where it runs over square -13,-14, about 860 units above the terrain [observed: fnvtool phys cell rays, track z 6672 at (-50100, -55200), terrain 5808], and save there; save-high-load reads the save"
+note = "the start's own square goes in first and the track's square next door later: placed before it, the start found only the terrain (the bug), so this half checks the fix too"
+areas = ["save"]
+paths = ["engine/nvf-play/src/save.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/phys.rs"]
+env = { NVFOREVER_HOME = "save-high-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "10:player.getpos z;10.5:save smoke-high;11:close" }
+args = ["--play", "--world", "WastelandNV", "--pos=-50100,-55200,6800", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'player placed: feet \(-50100, -55200, 66[5-9]\d\.\d\), ground z 66[5-9]\d\.\d \(Ref', label = "the start stands on the track, not the terrain under it" },
+  { re = 'console: GetPos on player >> 66[5-9]\d\.', label = "still on the track when saving" },
+  { re = 'save: wrote .*smoke-high\.nvfsave \(manual', label = "the save is written" },
+]

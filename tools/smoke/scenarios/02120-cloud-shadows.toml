@@ -1,0 +1,30 @@
+[[scenario]]
+name = "cloud-shadows"
+source = "[design, #2670] docs/design/sun-visibility.md, engine/nvforever/src/cloud_shadows.rs and sun_visibility.rs: the Cloud shadows row (off by default) switched on while the game runs at Goodsprings noon under a pinned cloudy weather turns the sun visibility's cloud variant on once, the producer composes the weather's cloud layers and publishes them, with the patched lighting of what this view draws compiling, without a rendering or pipeline error (the water highlight and the first-person arms' shade light only as far as this view draws them). Whether the ground darkens where it should is checked in pictures by hand"
+areas = ["renderer", "graphics", "settings"]
+paths = [
+  "engine/nvforever/src/cloud_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/sun_visibility.wesl",
+  "engine/nvforever/src/water.wesl", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh_view_types.wesl",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "11:cloud-shadows" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--sun-shadows"]
+run_seconds = 24
+order = [[
+  "settings: cloud-shadows on",
+  { text = "sun visibility: cloud on terrain off debug off", label = "the switch turned the plumbing's cloud variant on" },
+  { text = "cloud shadows: layers", label = "the producer composed the weather's layers and published them" },
+]]
+
+expect = [
+  { re = 'graphics: light glow, cloud shadows$', label = "the graphics line names the switch" },
+  { text = "sun visibility: cloud on terrain off debug off", count = 1, label = "on once: no texture read or publication toggles the pipelines (C0/C1 review, finding 1)" },
+]
+forbid = [
+  { text = "anchors not found", label = "the sun visibility hook did not apply to bevy_pbr's lighting" },
+  { text = "DeviceLost", label = "the GPU device was lost" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the sun visibility's bindings" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (a patched lighting, water or arms shader that does not compile)" },
+  { text = "still being retried after", label = "a pipeline still retried at the cap" },
+  { text = "sun visibility: cloud off", label = "the cloud variant went off while the switch stayed on" },
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

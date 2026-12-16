@@ -1,0 +1,14 @@
+[[scenario]]
+name = "actor-part-stored-tangents"
+source = "PR 7486 (docs/spec-notes/nif.md §6 \"Stored tangents\", docs/design/streaming-hitches.md §2): actor parts' normal maps take the tangents their files store, counted apart from the static models at exit"
+note = "the Prospector Saloon's people and their worn parts; that character, armour and creature files store usable arrays is the PR's hypothesis, which the first range checks. Twin: actor-part-stored-tangents-off"
+areas = ["streaming", "actors"]
+paths = ["engine/nvf-assets/src/tangents.rs", "engine/nvf-assets/src/actor.rs", "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvforever/src/world.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "20", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = 'actor parts: normal-map tangents of (?P<n>\d+) shapes read from their files', range = [1, 1000000], label = "actor parts' normal maps use the tangents their files store" },
+  { re = 'models: normal-map tangents of (?P<n>\d+) shapes read from their files', range = [1, 1000000], label = "the static models' still do" },
+]
+forbid = ["test aid NVF_STORED_TANGENTS=0"]

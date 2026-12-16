@@ -1,0 +1,33 @@
+[[scenario]]
+name = "rt-shadows-hard-saloon"
+source = "[design, #3009 RT look S1b] docs/design/rt-shadows.md: NVF_PLAY_DEBUG_RT_SHADOWS=hard with the bounce light's entry on in the Prospector Saloon: the lamp loop's hook installed, the device admits the bindings, the visit's room bound, the visibility textures made at half the main pass's size, the pass running with rays a frame above zero, the slots resolved, no validation error"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. Stills for the look (no wall leaks, no acne) are taken by hand: docs/design/rt-shadows.md."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/light_shadows.rs", "engine/nvf-assets/src/nif_material.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 16
+order = [[
+  "rt shadows: on (NVF_PLAY_DEBUG_RT_SHADOWS=hard), slice S1b",
+  "lights: RT lamp shadows hook installed",
+  "rt shadows: the device admits the RT bindings",
+  { re = 'rt shadows: on for the world view: (?P<v>[0-9A-F]{8} visit \d+): its room bound at binding 58, the slotted lamps. visibility traced at half resolution \(the view in (?P=v)\)', label = "the room on the view, traced (rt-shadows-hard-saloon)" },
+  { re = 'rt shadows: the visibility pass runs: \d+x\d+ half res, 4 slots, hard rays', label = "the pass runs (rt-shadows-hard-saloon)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: hard: (?P<n>\d+) rays and \d+ alpha candidates a frame', range = [1, 1000000000], label = "rays traced every frame (rt-shadows-hard-saloon)" },
+]]
+expect = [
+  { re = 'rt shadows: the visibility textures made for \d+x\d+ \(half the main pass.s \d+x\d+: each side half, rounded up\)', label = "the textures at half the main pass's size, as the code checks it (rt-shadows-hard-saloon)" },
+  { re = "rt shadows: [0-9A-F]{8} visit \\d+: first lamp slots resolved against this frame's clustered lights", label = "the slots resolved (rt-shadows-hard-saloon)" },
+  { re = 'rt effects: view bind groups with RT entries (?P<n>\d+)', range = [1, 100000000], label = "view bind groups carry the RT entries (rt-shadows-hard-saloon)" },
+]
+forbid = [
+  { text = "the RT lamp shadows hook's anchors not found", label = "the hook refused (rt-shadows-hard-saloon)" },
+  { text = "the visibility pass's pipeline was not made", label = "the pass's pipeline refused (rt-shadows-hard-saloon)" },
+  { text = "rt shadows: off for the world view: the device", label = "the device refused (rt-shadows-hard-saloon)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (rt-shadows-hard-saloon)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-hard-saloon)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-hard-saloon)" },
+]

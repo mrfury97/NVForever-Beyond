@@ -1,0 +1,28 @@
+[[scenario]]
+name = "rtgi-entry-lucky38"
+source = "[design, #3009 S6] docs/design/rtgi-entry.md: with the entry's switch on, the Lucky 38's casino floor (Lucky38CasinoFloor01, 773,974 triangles): the room's structures charged by the driver's sizes and the tables' upload never held beside the build's scratch, so the preparation fits the default ceiling of 512 MiB. Before S6 it was refused [observed: overnight 2026-11-27, 'refused, prepare: 493202320 bytes held plus 96796560 for table upload exceeds 536870912']; on S6's first run the budget admitted it and the visit ran out of the 1.5 s limit instead [observed: 2026-11-28, worker 1462 ms]; with late admission it is solved past the screen's hold and faded in (\"Late admission\"), or lit in time on a machine fast enough"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries on Vulkan. A refusal past 'prepare' (reach, moments) with the charge line present is a measurement of the waves' bytes: report it rather than loosening this."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvf-rtgi-live/src/accel.rs", "engine/nvf-rtgi-live/src/budget.rs", "engine/nvf-rtgi-live/src/entry/gpu.rs", "engine/nvforever/src/rtgi_volume/budget.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Lucky38CasinoFloor01", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+order = [[
+  { re = 'rtgi entry: the room.s structures charged by the driver.s sizes: \d+ bytes kept', label = "the casino floor's structures charged by the driver's sizes (rtgi-entry-lucky38)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', label = "the casino floor's visit judged after its charge (rtgi-entry-lucky38)" },
+]]
+expect = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the casino floor's visit (rtgi-entry-lucky38)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted( late, \d+ ms after the screen lifted|, bound before the screen lifts)', label = "the casino floor admitted, late or in time (rtgi-entry-lucky38)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: (faded in after|admitted, bound before the screen lifts)', label = "the casino floor at full share, faded in or lit in time (rtgi-entry-lucky38)" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused, prepare: ', label = "refused while its room is prepared (rtgi-entry-lucky38)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused, the give-up limit', label = "the casino floor given up (rtgi-entry-lucky38)" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (rtgi-entry-lucky38)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rtgi-entry-lucky38)" },
+  { text = "GPU validation error", label = "a validation error (rtgi-entry-lucky38)" },
+]

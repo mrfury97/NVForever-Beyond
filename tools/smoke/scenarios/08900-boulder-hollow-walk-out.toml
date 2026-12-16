@@ -1,0 +1,13 @@
+[[scenario]]
+name = "boulder-hollow-walk-out"
+source = "issue #6935 (player report R-966B2865, docs/spec-notes/physics.md §6.9.4): north-west of Goodsprings (cell -13,1) the player stood in the slot between the boulders 0x00122057 and 0x00122058 (NVNRockCanyon12), where no sweep, step up or jump moved it, and needed the console; the report's snapshot has the feet at (-50903, 7008, 8339), where the arrival puts --pos. Pinned by the feet for half a second while asked to move, the player is put on the nearest free spot (fnv-phys `free_when_pinned`) and runs on north"
+areas = ["physics", "controls"]
+paths = ["crates/fnv-phys/src/character.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_MOVE = "8:1:0,13:0:0" }
+args = ["--play", "--pos=-50903,7008,8460", "--heading", "0", "--hour", "12", "--no-actors", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = 'player placed: feet \(-50903, 7008, 83(3\d|4\d)\.\d\)', label = "put in the slot between the boulders, as in the report" },
+  { re = 'physics: the player was pinned by the feet at \(-5090\d, 700\d, 83\d\d\) under an edge \d+\.\d units up; put at', label = "pinned there, then freed" },
+  { re = 'physics: the player stepped up \d+ times, feet at \(-5\d{4}, (7[2-9]\d\d|[89]\d{3}), \d+\)', label = "ran north out of the boulders (before the fix the feet stayed at (-50903, 7008, 8340))" },
+]

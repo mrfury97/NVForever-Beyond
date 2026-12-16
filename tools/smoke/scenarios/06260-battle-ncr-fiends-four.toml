@@ -1,0 +1,15 @@
+[[scenario]]
+name = "battle-ncr-fiends-four"
+launch = "ncr-fiends-four"
+source = "docs/spec-notes/npc-behaviour-compare.md §9: the NCR-Fiend battle as the original can stage it: MoveTo reaches only the four persistent troopers (the two Camp McCarran sentries are non-persistent and their cell is unloaded: script call failed, AI observer campaign fights_round 2026-10-19)"
+note = "the original, twice: three Fiends dead within 8 s, then Cook-Cook (215 Health, flamer) killed all four troopers by 89-99 s and lived; troopers 0.28-0.49 hits a shot, a median 2-5.5 damage a hit"
+areas = ["combat", "combat-groups"]
+paths = ["crates/fnv-game/src/combat_group.rs", "crates/fnv-game/src/awareness.rs", "engine/nvforever/src/combat_tactics.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000F36F5:player:-400:600:0,3:moveto:0x000F36F6:player:-200:650:0,3:moveto:0x0015CE0A:player:0:600:0,3:moveto:0x0015CE08:player:200:650:0" }
+args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 130
+expect = [
+  { re = 'npc combat: 0x000(F36F|15CE)\S* 0x\S+ fights (FiendCookCookRef|0x000F9CE)', label = "the NCR troopers fight the Fiends" },
+  { re = 'battle: .* killed by ', min = 3, label = "three or more killed", known_failing = "#1162: the fight's own course: 2 killed in some runs (1 of 4 runs on 2026-11-27; about 1 in 7 when the issue was opened), on main as on branches; the Fiends that stand are fighting on when the run ends at 120 s" },
+  { re = 'battle summary: 2 sides, (?P<n>\d+) actors', range = [5, 12], label = "battle summary: 2 sides" },
+]

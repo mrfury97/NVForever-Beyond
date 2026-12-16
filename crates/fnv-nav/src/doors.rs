@@ -133,6 +133,39 @@ impl InPlaceDoor {
         (zs.iter().copied().fold(f32::INFINITY, f32::min), zs.iter().copied().fold(f32::NEG_INFINITY, f32::max))
     }
 
+    /// Whether `at` stands inside the door's bounds: in its footprint seen from above,
+    /// at most a little below its base (as [`overlaps`] takes the navmesh under it) and
+    /// not above its top.
+    pub fn holds(&self, at: [f32; 3]) -> bool {
+        let (zlo, zhi) = self.z_range();
+        at[2] >= zlo - 64.0 && at[2] <= zhi && self.entry(at, at).is_some()
+    }
+
+    /// The two points `clear` beyond the bounds along the door's normal from `at`, one
+    /// past each face (the height and the place along the door's width kept), the one
+    /// past the face nearer to `at` first. For a place inside the bounds of a door
+    /// closed to an actor ([`NavGraph::doors_holding`]): the bounds take in the space
+    /// the leaf swings through, so a place in front of the closed leaf can lie inside
+    /// them; which face that is the records do not tell (fnv-nav does not read the
+    /// leaf's collision), so the caller tries both and keeps the one it can reach
+    /// [design, #7226].
+    pub fn outside(&self, at: [f32; 3], clear: f32) -> [[f32; 3]; 2] {
+        let (lo, hi) = self.bounds;
+        let k = self.thin_axis();
+        let s = if self.scale > 0.0 { self.scale } else { 1.0 };
+        let l = self.local_xy(at)[k];
+        let n = self.normal();
+        // Along the normal, which is model axis `k` in game space.
+        let to_hi = (hi[k] - l) * s + clear;
+        let to_lo = -((l - lo[k]) * s + clear);
+        let past = |d: f32| [at[0] + n[0] * d, at[1] + n[1] * d, at[2]];
+        if hi[k] - l <= l - lo[k] {
+            [past(to_hi), past(to_lo)]
+        } else {
+            [past(to_lo), past(to_hi)]
+        }
+    }
+
     /// Where segment `a`–`b` enters the door's footprint, as a fraction of the segment
     /// (0 when `a` is inside), or `None` when it misses (seen from above).
     pub fn entry(&self, a: [f32; 3], b: [f32; 3]) -> Option<f32> {
@@ -311,6 +344,21 @@ impl NavGraph {
         doors.iter().all(|&d| {
             self.in_place_door_open(d, p) || self.in_place.get(&d).is_some_and(|door| door.entry(at, at).is_none())
         })
+    }
+
+    /// [design, #7226] The doors that open in place in `at`'s space, closed to this
+    /// actor, whose bounds hold `at` ([`InPlaceDoor::holds`]), by reference. A path
+    /// cannot end there ([`NavGraph::door_endpoint_open`]); the caller may stop in front
+    /// of the door instead ([`InPlaceDoor::outside`]).
+    pub fn doors_holding(&self, at: crate::path::Place, p: &PathParams) -> Vec<u32> {
+        let mut out: Vec<u32> = self
+            .in_place
+            .values()
+            .filter(|d| d.space == at.space && !self.in_place_door_open(d.door, p) && d.holds(at.pos))
+            .map(|d| d.door)
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// [design, #2716] Endpoint triangle exemptions never permit a generated segment

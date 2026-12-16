@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-anywhere-i-wander"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/anywhere-i-wander.actions.json, Anywhere I Wander (VTechatticup): Renolds (10), the two prisoners freed through their message boxes (20), Renolds (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/anywhere-i-wander.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/anywhere-i-wander.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VTechatticup 10.stage", equals = 10, label = "anywhere-i-wander milestone: VTechatticup 10: stage = 10" },
+  { json = "observations.?label=milestone: VTechatticup 10.done.10", equals = true, label = "anywhere-i-wander milestone: VTechatticup 10: done.10 = true" },
+  { json = "observations.?label=milestone: VTechatticup 20.stage", equals = 20, label = "anywhere-i-wander milestone: VTechatticup 20: stage = 20" },
+  { json = "observations.?label=milestone: VTechatticup 20.done.20", equals = true, label = "anywhere-i-wander milestone: VTechatticup 20: done.20 = true" },
+  { json = "observations.?label=milestone: VTechatticup 20.var.NumHostages", equals = 2.0, label = "anywhere-i-wander milestone: VTechatticup 20: var.NumHostages = 2.0" },
+  { json = "observations.?label=final: VTechatticup 100.stage", equals = 100, label = "anywhere-i-wander final: VTechatticup 100: stage = 100" },
+  { json = "observations.?label=final: VTechatticup 100.done.100", equals = true, label = "anywhere-i-wander final: VTechatticup 100: done.100 = true" },
+  { json = "observations.?label=final: VTechatticup 100.completed", equals = true, label = "anywhere-i-wander final: VTechatticup 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "anywhere-i-wander: no step fails" },
+  { json = "given_errors.*", count = 0, label = "anywhere-i-wander: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and data notes are in the walk4 main-quest/faction group's report (issue #918)"

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "texture-size-row-pick"
+source = "#3780, docs/settings-reference.md texture-size: the Graphics row Texture size is Full by default and is read once at the start; picking Half in the page keeps this run at Full and writes the next start's choice. texture-size-row starts in the same home"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/texture_size.rs", "engine/nvf-assets/src/texture.rs", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvf-play/src/settings.rs"]
+note = "The home's INI may hold the row from an earlier run: the test aid keeps this run at Full, Defaults puts the row back to Full, then Half is picked."
+env = { NVFOREVER_HOME = "texture-size-row-home", NVF_TEXTURE_SIZE = "Full", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:page,13:texture-size=Half", NVF_PLAY_TEST_PAUSE_MENU = "12:defaults" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 18
+expect = [
+  { text = "texture size: Full", count = 1, label = "the test aid keeps this run at Full" },
+  { text = "pause menu: settings back to their defaults", label = "Defaults puts the row back to Full" },
+  { text = "settings: texture-size Half", label = "Half picked in the page" },
+]
+order = [["pause menu: settings back to their defaults", "settings: texture-size Half"]]
+forbid = [{ text = "texture size: Half", label = "the run's size changed before the next start" }, { text = "Caught rendering error", label = "a rendering (validation) error" }]

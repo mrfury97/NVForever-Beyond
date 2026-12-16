@@ -1,0 +1,15 @@
+[[scenario]]
+name = "fiends-area-alert"
+source = "#1538 (owner decision 2026-11-13, docs/design/combat-ai.md §10.3.1; crates/fnv-game/src/provocation.rs evil_area_alert): the Fiends of Vault 3, allied by the entrance door's SetAlly, all turn on the player when the player attacks one, seen or not; before, an ally's first hits passed and nobody else reacted"
+note = "Vault3a with the talked-in state as the entrance door's script makes it (SetAlly PlayerFaction FiendsFactionNV at 3 s); nobody perceives the player (NVF_PLAY_TEST_UNSEEN), so no Fiend sees the blow. At 8 s the player hits the entrance Fiend 0x000F26F1 for 5 points; LvlFiendGunVault3 0x000F2DFC stands at the far end of the room, about 3,800 units off. Fourteen Fiends are placed enabled in Vault3a (fnvtool world refs)"
+areas = ["combat", "alert"]
+paths = ["crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/crime.rs", "engine/nvforever/src/provoked.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_CONSOLE = "3:SetAlly PlayerFaction FiendsFactionNV;3.5:close", NVF_PLAY_TEST_HIT = "8:0x000F26F1:5" }
+args = ["--cell", "Vault3a", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'provocation: the player attacked .*0x000F26F1 of FiendsFactionNV \S+ \(Evil\): (?P<n>\d+) of its members in the area turn on the player', range = [8, 30], label = "every Fiend in the room turns on the player" },
+  { re = 'provocation: .*0x000F2DFC is alerted: the player attacked .*0x000F26F1 of its faction', label = "a Fiend at the far end, who saw nothing, too" },
+  { re = 'provocation: .*0x000F26F1 \(ally\) is attacked by the player and fights back', label = "the Fiend hit fights back at the first hit" },
+]
+forbid = [{ re = 'provocation: .*0x000F26F1 \(ally, out of combat\) lets a hit by the player pass', label = "the ally's friendly-hit allowance" }]

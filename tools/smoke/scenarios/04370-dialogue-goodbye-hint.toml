@@ -1,0 +1,15 @@
+[[scenario]]
+name = "dialogue-goodbye-hint"
+note = "Chet in the general store, 1024x768 (4:3: the hint stands in the band under the bottom bracket, not at the side). The talk aid starts the conversation with no steps and holds the choices for 60 s; a real Tab key (NVF_PLAY_TEST_KEYS, through the game's bindings) at 36 s says goodbye, so the aid's own leave never runs. Shots hint_on_*.png while the choices wait. Covers: the hint shown while a Goodbye choice is offered, a real Tab ending the conversation by Goodbye. Does not cover: a Tab refused where no Goodbye is offered (dialogue.rs is unchanged), the switch flipped live (the unit test of the cache key covers it), the setting's saved state. Timing: the conversation starts at 11 s of the world aids' clock and Chet's greeting takes under 11 s, else the Tab at 36 s is refused and the run fails on the aid's leave line (a late start moves the talk and the keys together)"
+source = "docs/spec-notes/dialogue-menu.md §4: the Goodbye hint (#1517)"
+areas = ["dialogue", "menus"]
+paths = ["engine/nvf-play/src/dialogue_menu.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "60", NVF_PLAY_TEST_KEYS = "36:tab", NVF_PLAY_TEST_SHOTS = "30:hint_on_30.png,33:hint_on_33.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1024x768"]
+run_seconds = 48
+expect = [
+  { text = "dialogue menu: [Tab] Goodbye shown at the left of the choices", count = 1, label = "the hint, the switch on by default, while Chet offers a Goodbye choice" },
+  { text = "dialogue menu: [Tab] Goodbye hidden by the Goodbye hint setting", max = 0, label = "no hidden line with the switch on" },
+  { re = 'dialogue: conversation with GSChetRef ended \(goodbye,', count = 1, label = "the conversation ended by its Goodbye line (not by being left or broken off)" },
+  { text = "test aid NVF_PLAY_TEST_TALK: no steps left: leaving the conversation", max = 0, label = "the aid did not leave: the real Tab did" },
+]

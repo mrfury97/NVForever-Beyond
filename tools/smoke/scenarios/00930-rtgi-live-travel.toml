@@ -1,0 +1,33 @@
+[[scenario]]
+name = "rtgi-live-travel"
+source = "[design, #3009] docs/design/rtgi-live.md: with the entry's switch on, a lamp of Doc Mitchell's house put out of sight 2 s after it is lit, its round made to last (a batch every 4 s, test aid NVF_PLAY_DEBUG_RTGI_LIVE_PACE), and the travel into the Prospector Saloon made by the round itself once its first batch is recorded (test aid NVF_PLAY_DEBUG_RTGI_LIVE_TRAVEL, the console's coc): the house's room let go with its round unfinished, nothing of it finished or written after, the saloon's room its own"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The travel is sent in the frame after the round's first batch, with about 8 s of the round still to come."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvf-rtgi-live/src/**",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_LAMP = "2", NVF_PLAY_DEBUG_RTGI_LIVE_PACE = "4", NVF_PLAY_DEBUG_RTGI_LIVE_TRAVEL = "GSProspectorSaloonInterior", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 32
+order = [[
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: round 1 begins', label = "a round begins in the house" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TRAVEL: [0-9A-F]{8} visit 0: round 1 on after its first batch: travelling to', label = "the travel sent from the round" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: let go after 1 rounds, the last unfinished', label = "the house's room let go in its round" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 1: admitted, bound before the screen lifts', label = "the saloon lit at its entry" },
+]]
+expect = [
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: let go', count = 1, label = "the house's room let go once" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 1: ready', count = 1, label = "the saloon's own points" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TRAVEL: [0-9A-F]{8} visit', count = 1, label = "the travel aid once" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_LAMP: [0-9A-F]{8} visit \d+: lamp \S+ out of sight', count = 1, label = "the lamp aid switches once a run" },
+]
+forbid = [
+  { re = 'rtgi live: [0-9A-F]{8} visit 1: round', label = "a round in the saloon: nothing changed there" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: round 1: light', label = "the house's round finished: the travel was not in it" },
+  { re = 'rtgi live: .*refused', label = "live updates refused (travel)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "a room falls back to the stock light (travel)" },
+  { text = "INCOMPLETE", label = "a readback lost (travel)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the old room's work on the queue (travel)" },
+  { text = "GPU validation error", label = "a validation error with the old room's work on the queue (travel)" },
+]

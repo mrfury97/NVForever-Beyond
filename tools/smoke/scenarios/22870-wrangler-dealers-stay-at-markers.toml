@@ -1,0 +1,28 @@
+[[scenario]]
+name = "wrangler-dealers-stay-at-markers"
+source = "#7147 (reports R-X6LQ6R98, R-4SNSC5CU): the Atomic Wrangler's dealers run repeatable Patrol packages of two points, one a dealer marker FURN with no patrol idle time: AtomicWranglerDealer2REF (0x00161506) on VWranglerRouletteDealerDealPackage from NVRouletteDealerMarker01 0x00161507 to the Roulette Table 0x00119E7E, AtomicWranglerDealerREF (0x0011A4EC) on VWranglerBlackjackDealerDealPackage from XMarkerHeading 0x00173987 to DealerMarker01 0x00161504 [observed: FalloutNV.esm]. In the original the blackjack dealer sits on his marker about 0.32 game hours, steps to the heading marker and sits again; the roulette dealer stays at his marker's point and never sits [observed: observer check 7147-wrangler-dealers-stand-at-marker, run o38, 2026-12-11]; fnv_ai::carry::Ai::arrived, PATROL_FURNITURE_STAY_HOURS"
+note = "Before the fix each dealer walked between its two points for ever (`walks to ... (patrol point 0x00161507)`, then `(patrol point 0x00119E7E)`) and never used its marker. 0.32 game hours at TimeScale 30 is 38.4 s: within 75 s the blackjack dealer sits, holds, goes round once and sits again"
+areas = ["ai", "packages"]
+paths = ["crates/fnv-ai/src/carry.rs"]
+args = ["--cell", "FreesideAtomicWrangler", "--play", "--npc-packages", "AtomicWranglerDealer2REF,AtomicWranglerDealerREF", "--hour", "20", "--no-voice", "--no-messages"]
+run_seconds = 75
+order = [[
+  "AtomicWranglerDealerREF: is to use furniture 0x00161504",
+  "AtomicWranglerDealerREF: waits 38s at patrol point 0x00161504",
+  "AtomicWranglerDealerREF: leaves its furniture",
+  "AtomicWranglerDealerREF: is to use furniture 0x00161504",
+]]
+expect = [
+  { text = "AtomicWranglerDealer2REF: package VWranglerRouletteDealerDealPackage", label = "the roulette dealer's deal package" },
+  { text = "AtomicWranglerDealerREF: package VWranglerBlackjackDealerDealPackage", label = "the blackjack dealer's deal package" },
+  { text = "AtomicWranglerDealerREF: is to use furniture 0x00161504", min = 2, label = "the blackjack dealer takes his dealer marker, and again after a round" },
+  { text = "furniture: 0011A4EC is on 00161504", label = "the blackjack dealer deals from it" },
+  { gap = ["AtomicWranglerDealerREF: waits 38s at patrol point 0x00161504", "AtomicWranglerDealerREF: leaves its furniture"], range = [30.0, 45.0], label = "he holds on it about 0.32 game hours (38.4 s) before going round" },
+  { text = "AtomicWranglerDealer2REF: waits 38s at patrol point 0x00161507", label = "the roulette dealer holds at his marker's point" },
+]
+forbid = [
+  { re = 'AtomicWranglerDealer2REF: walks to .*\(patrol point 0x00119E7E\)', label = "the roulette dealer does not walk on to the table point (his marker script's RouletteDealerPackage0/1 come and go, and the patrol holds him at his marker between them)", known_failing = "#7147, roulette dealer: in the original his script's RouletteDealerPackage0/1 (Travel to his marker) and the evp 60 s later keep the Patrol package to about 10 s a round, so he never comes to the table; here a script package ends when the Travel is done and the Patrol comes back for the rest of the minute, so once its 0.32 h hold is over he steps to the table point and back [hypothesis: a script package lasts until evp in the original]" },
+  { text = "AtomicWranglerDealer2REF: is to use furniture 0x00161507", label = "the roulette dealer does not get on his marker", known_failing = "#7147, roulette dealer: RouletteDealerPackage0/1 travel to his marker, furniture, and our Travel settles on furniture it ends at; in the original he never sits (GetSitting 0, observer run o38)" },
+  { text = "no clip for getting onto marker 22", label = "so no roulette-marker clip is looked for", known_failing = "#7147, roulette dealer: RouletteDealerPackage0/1 travel to his marker, furniture, and our Travel settles on furniture it ends at; in the original he never sits (GetSitting 0, observer run o38)" },
+  { text = "panicked", label = "no panic" },
+]

@@ -2604,6 +2604,25 @@ mod tests {
         assert!(admits(near_cap, 80_000, 80_000, FULL_TRIANGLE_BUDGET), "with credit: existing model is preserved");
     }
 
+    /// `DistantState::is_full_drawn` reports true only for `Choice::Full` references whose
+    /// distant cell has faded past 0.5, so distant lights suppress synthetic glows only once
+    /// the real full model is visibly drawn.
+    #[test]
+    fn is_full_drawn_requires_choice_full_and_level_above_half() {
+        let mut st = DistantState::default();
+        let mut s = drawn_cell(0, None);
+        s.plan.insert(10, Choice::Full);
+        s.plan.insert(11, Choice::Lod);
+        s.level = 0.4;
+        st.cells.insert((4, 0), s);
+        assert!(!st.is_full_drawn((4, 0), 10), "under 0.5 fade level");
+        st.cells.get_mut(&(4, 0)).unwrap().level = 0.75;
+        assert!(st.is_full_drawn((4, 0), 10), "Choice::Full past 0.5");
+        assert!(!st.is_full_drawn((4, 0), 11), "Choice::Lod is not full-drawn");
+        assert!(!st.is_full_drawn((4, 0), 99), "missing ref");
+        assert!(!st.is_full_drawn((5, 0), 10), "missing cell");
+    }
+
     /// The re-judge scan goes on where it stopped, in a stable order, so every cell is
     /// reached however short the frames; a fit for another centre or reach is not taken.
     #[test]

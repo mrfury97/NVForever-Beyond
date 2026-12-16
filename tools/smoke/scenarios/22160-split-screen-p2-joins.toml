@@ -1,0 +1,29 @@
+[[scenario]]
+name = "split-screen-p2-joins"
+source = "[design] docs/design/split-screen.md (two processes, the lobby for this PC only): --split opens a loopback lobby once in the world, saves a game for player 2's character, starts player 2's game (--split-p2) with that save, which joins the lobby as a guest; the game's own exit tells player 2's to quit (end=1) and waits for it"
+note = "Player 1's log only: player 2's game runs in its own process with its own home under player 1's (its console in the home's split/p2-console.txt). Both windows take a half of the screen while it runs. Windows only (the backdrop, the windows' owner and the controller relay are Win32)"
+areas = ["coop", "split"]
+paths = ["engine/nvforever/src/split.rs", "engine/nvforever/src/split/**", "engine/nvf-play/src/split_screen.rs", "engine/nvf-coop/src/seam.rs"]
+platforms = ["windows"]
+env = { NVFOREVER_HOME = "split-screen-home" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--split"]
+run_seconds = 60
+expect = [
+  { text = "split: split screen on", label = "--split starts split screen" },
+  { text = "split: opening a lobby for player 2 (this PC only)", label = "the lobby for player 2" },
+  { re = 'co-op: hosting for this PC only \(127\.0\.0\.1:\d+, split screen\)', label = "on this PC's loopback only" },
+  { re = '''split: player 2's game started \(pid \d+\)''', label = "player 2's game starts" },
+  { text = "co-op: Player 2 joined", label = "player 2's game joins the loopback lobby as a guest" },
+  { text = "split: the game quits: player 2's game is told to quit", label = "the exit tells player 2's game to quit" },
+  { re = '''split: player 2's game \(pid \d+\) exited''', label = "player 2's game quits when told and is waited for" },
+]
+order = [[
+  { text = "co-op: Player 2 joined", label = "player 2 joins" },
+  { text = "split: the game quits: player 2's game is told to quit", label = "then the exit tells it to quit" },
+  { re = '''split: player 2's game \(pid \d+\) exited''', label = "then it exits" },
+]]
+forbid = [
+  { text = "panicked", label = "no panic" },
+  { text = "split: no lobby for player 2", label = "the loopback lobby opens" },
+  { re = '''split: player 2's game \(pid \d+\) did not quit in''', label = "player 2's game quits when told, not ended" },
+]

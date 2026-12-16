@@ -15,6 +15,28 @@
 //! first; both are the [`KeepLimits`] resource, which the game scales from the machine's
 //! RAM and GPU memory budget. Dropping the cache's handles lets Bevy free the assets; asking again prepares the
 //! file again. Remembered failures (`None`) are kept: they hold nothing.
+//!
+//! **A travel trim** ([`TravelTrim`], #5439): when the game asks for one (nvforever
+//! `world::travel`, only when the load's peak would come near the GPU budget,
+//! `memory_budget::at_travel`),
+//! the next sweep runs at once and drops every unused entry whatever its age (the keep
+//! limits [`TRIM`] for that sweep alone; the [`KeepLimits`] resource is not touched), and
+//! the sweep of the frame after drops the textures that the models dropped let go of. One
+//! log line says what went and the texture cache's bytes before and after ([`GpuLedger`]).
+//! Entries in use are kept, as in every sweep. The texture cache's worker list lets go of
+//! its entries already in the store, and the game's material copies (terrain, emittance,
+//! texture swaps) sweep on the trim's frames whatever their timer
+//! ([`TravelTrim::sweep_due`]). Copies the caches keep for the worker threads are their
+//! own, never a holder: the worker list's ([`TextureCache::worker_copies`]) and the
+//! snapshot a running task keeps (weak, `texture::TextureSnapshot`).
+//!
+//! **A byte bound on unused textures** ([`TextureByteBound`]): the entry count says nothing
+//! of bytes (2,048 unused textures may be a few MB or a few GB), so when the game sets one
+//! (nvforever `memory_budget.rs`, from the GPU budget) each sweep, after its regular drops,
+//! lets the longest unused textures go while the unused ones hold more than the bound,
+//! never one unused for less than [`BYTE_BOUND_MIN_AGE_SECS`]. Off by default. What it let
+//! go is counted on the [`GpuLedger`] (`bound_released`, `bound_released_bytes`), which
+//! its log text and the stress samples carry.
 
 use crate::actor::ActorParts;
 use crate::model::ModelCache;
@@ -51,12 +73,29 @@ impl Default for KeepLimits {
     }
 }
 
+/// Seconds a texture stays unused before the byte bound ([`TextureByteBound`]) may let it
+/// go [design: a few sweeps, so nothing goes on the frame it goes unused or soon after; an
+/// earlier attempt dropped entries at once and re-preparing them took the 1 % low from 35
+/// to 95 ms (streaming-hitches.md §5); a door turned back through within this finds its
+/// textures still prepared]. Counted as the keep time is, from when the entry went unused
+/// (backdated to its model's, [`ImageHints`]).
+pub const BYTE_BOUND_MIN_AGE_SECS: f64 = 10.0;
+
+/// A bound in bytes on the texture cache's unused images, beside the [`KeepLimits`]: when
+/// the unused textures hold more, the sweep lets the longest unused go until they hold no
+/// more than this, none unused for less than [`BYTE_BOUND_MIN_AGE_SECS`]. `None` (the
+/// default): no bound, the sweep as before. The game sets it from the GPU budget when one
+/// is known (nvforever `memory_budget.rs`, `texture_bound_for`). An image's bytes are
+/// [`image_bytes`]; one not in the image store (yet) counts none.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextureByteBound(pub Option<u64>);
+
 /// Adds the sweep (the game; the viewer keeps everything it loaded).
 pub struct AssetReleasePlugin;
 
 impl Plugin for AssetReleasePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Sweeps>().init_resource::<KeepLimits>().add_systems(Last, release_unused);
+        app.init_resource::<Sweeps>().init_resource::<KeepLimits>().init_resource::<GpuLedger>().init_resource::<TravelTrim>().init_resource::<TextureByteBound>().add_systems(Last, release_unused);
     }
 }
 
@@ -108,6 +147,33 @@ impl<K: Hash + Eq + Clone> Unused<K> {
         idle.sort_by(|a, b| a.1.total_cmp(&b.1));
         let over = idle.len().saturating_sub(keep_max);
         let drop: Vec<(K, f64)> = idle.into_iter().enumerate().filter(|(i, (_, t))| *i < over || now - *t >= keep_secs).map(|(_, e)| e).collect();
+        for (k, _) in &drop {
+            self.since.remove(k);
+        }
+        drop
+    }
+
+    /// The unused keys to drop so that what they hold comes to `bound` bytes or less, the
+    /// longest unused first, with each one's bytes; `bytes` gives a key's size. Keys unused
+    /// for less than `min_age` seconds stay whatever the bytes (so the bound may stay
+    /// exceeded until they age). Call after [`Self::sweep_timed`]: the keys it knows are
+    /// then exactly the unused entries still cached; entries in use are never among them.
+    /// One pass over the unused keys when under the bound; sorting only when over it.
+    pub fn over_bytes(&mut self, now: f64, bound: u64, min_age: f64, mut bytes: impl FnMut(&K) -> u64) -> Vec<(K, u64)> {
+        let mut total: u64 = self.since.keys().map(&mut bytes).sum();
+        if total <= bound {
+            return Vec::new();
+        }
+        let mut sized: Vec<(&K, f64, u64)> = self.since.iter().filter(|e| now - *e.1 >= min_age).map(|(k, &t)| (k, t, bytes(k))).collect();
+        sized.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut drop = Vec::new();
+        for (k, _, b) in sized {
+            if total <= bound {
+                break;
+            }
+            total = total.saturating_sub(b);
+            drop.push((k.clone(), b));
+        }
         for (k, _) in &drop {
             self.since.remove(k);
         }
@@ -229,19 +295,169 @@ pub fn material_images(m: &crate::NifMaterial) -> impl Iterator<Item = &Handle<I
 }
 
 /// The GPU bytes of an image with its mip chain, from its descriptor (the pixels may be
-/// gone from the main world once uploaded).
+/// gone from the main world once uploaded): whole blocks per level for a compressed
+/// format, every layer of an array or cube at every level, and a 3D image's depth halving
+/// with its levels as its width and height do. The data's size, not the driver's: row
+/// alignment and allocation granularity are left out [design].
 pub fn image_bytes(i: &Image) -> u64 {
     let d = &i.texture_descriptor;
     let (bw, bh) = d.format.block_dimensions();
     let block = u64::from(d.format.block_copy_size(None).unwrap_or(4));
-    let layers = u64::from(d.size.depth_or_array_layers.max(1));
+    let depth = d.size.depth_or_array_layers.max(1);
+    let volume = d.dimension == bevy::render::render_resource::TextureDimension::D3;
     (0..d.mip_level_count.max(1))
         .map(|level| {
-            let w = (d.size.width >> level).max(1).div_ceil(bw);
-            let h = (d.size.height >> level).max(1).div_ceil(bh);
-            u64::from(w) * u64::from(h) * block * layers
+            let w = d.size.width.checked_shr(level).unwrap_or(0).max(1).div_ceil(bw);
+            let h = d.size.height.checked_shr(level).unwrap_or(0).max(1).div_ceil(bh);
+            let layers = if volume { depth.checked_shr(level).unwrap_or(0).max(1) } else { depth };
+            u64::from(w) * u64::from(h) * block * u64::from(layers)
         })
         .sum()
+}
+
+/// The keep limits of a travel trim's sweep: every unused entry goes, whatever its age
+/// [design, #5439: behind a travel's loading screen re-preparing what was dropped is not
+/// seen; the place left is gone, so what it alone used is not asked for again soon].
+pub const TRIM: KeepLimits = KeepLimits { secs: 0.0, max: 0 };
+
+/// A travel trim asked for and not yet done (module notes, #5439). The game asks
+/// ([`TravelTrim::request`]) once the travel has despawned the place left's cells; the
+/// release sweep does it in two passes on two frames.
+#[derive(Resource, Debug, Default)]
+pub struct TravelTrim {
+    /// Asked for, with why (the share of the GPU budget held), for the log.
+    asked: Option<String>,
+    /// The first pass is done: the textures pass is due on the next frame.
+    follow: Option<TrimTally>,
+}
+
+/// What a travel trim's first pass did, for the one log line the second pass writes.
+#[derive(Debug)]
+struct TrimTally {
+    why: String,
+    /// The texture cache's bytes before the first pass dropped anything.
+    before: GpuLedger,
+    /// Models, actor parts, part materials and textures dropped.
+    dropped: [usize; 4],
+}
+
+/// Which sweep runs now.
+enum TrimPass {
+    /// Models, actor parts and textures, every unused one.
+    All(String),
+    /// The textures the first pass's models let go of: Bevy frees their materials between
+    /// the two passes (`Assets::track_assets`, `PreUpdate`, `AssetTrackingSystems`, in
+    /// bevy_asset 0.20.1; only the `AssetEvent` messages are written in `PostUpdate`).
+    Textures(TrimTally),
+}
+
+impl TravelTrim {
+    /// Ask for a trim; `why` goes into the log line. A trim still between its passes is
+    /// replaced (the new one's first pass covers the textures too).
+    pub fn request(&mut self, why: String) {
+        self.asked = Some(why);
+        self.follow = None;
+    }
+
+    /// A trim is asked for or between its passes.
+    pub fn busy(&self) -> bool {
+        self.asked.is_some() || self.follow.is_some()
+    }
+
+    /// Whether a sweep beside the release sweep is due, on its own timer `since` (the
+    /// game's material copies: terrain, emittance, texture swaps): every [`SWEEP_SECS`],
+    /// and on every frame a trim is asked for or between its passes (`trim` busy), so what
+    /// those copies held is let go of in time for the trim's textures pass (#5439).
+    pub fn sweep_due(since: &mut f32, delta: f32, trim: Option<&TravelTrim>) -> bool {
+        *since += delta;
+        if *since < SWEEP_SECS && !trim.is_some_and(TravelTrim::busy) {
+            return false;
+        }
+        *since = 0.0;
+        true
+    }
+
+    fn next_pass(&mut self) -> Option<TrimPass> {
+        match self.asked.take() {
+            Some(why) => Some(TrimPass::All(why)),
+            None => self.follow.take().map(TrimPass::Textures),
+        }
+    }
+}
+
+/// The GPU ledger: the engine's own count of the bytes it has asked the GPU to hold, by
+/// category, from what the caches know. The driver's figure (nvforever `memory_budget.rs`,
+/// the Vulkan budget extension) does not fall when memory is freed, as the allocator
+/// keeps its blocks; this one does. Measurement only: nothing reads it to decide anything.
+/// Counted at each release sweep ([`SWEEP_SECS`]), after the sweep's drops.
+///
+/// First slice: the [`TextureCache`]'s images only. Not counted yet: the model cache's
+/// meshes (their vertex data is gone from the main world once uploaded and the cache keeps
+/// no size), render targets, generated LOD images, FaceGen and terrain atlases.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuLedger {
+    /// Bytes of the texture cache's images something besides the cache holds (a material
+    /// that is drawn or cached elsewhere).
+    pub textures_in_use: u64,
+    /// Bytes of those only the cache holds, waiting out their keep time.
+    pub textures_idle: u64,
+    /// The texture cache's images, each counted once.
+    pub texture_count: usize,
+    /// Of those, the images not in the image store (yet): counted, without bytes.
+    pub textures_unsized: usize,
+    /// Texture entries the byte bound ([`TextureByteBound`]) let go since the start, and
+    /// their bytes. Kept across recounts ([`Self::count_textures`]).
+    pub bound_released: usize,
+    pub bound_released_bytes: u64,
+}
+
+impl GpuLedger {
+    /// The texture cache's bytes all told.
+    pub fn texture_bytes(&self) -> u64 {
+        self.textures_in_use + self.textures_idle
+    }
+
+    /// Count a texture cache's images from its handles: an image two keys share counts
+    /// once, in use when it has a strong holder beyond the cache's own copies of it. `extra`:
+    /// more copies the cache holds of an image beside `handles` (its worker list's,
+    /// [`TextureCache::worker_copies`]), counted as its own; images only there are not counted.
+    pub fn count_textures<'a>(&mut self, handles: impl IntoIterator<Item = &'a Handle<Image>>, extra: &HashMap<AssetId<Image>, usize>, images: &Assets<Image>) {
+        let mut own: HashMap<AssetId<Image>, (usize, &Handle<Image>)> = HashMap::new();
+        for h in handles {
+            own.entry(h.id()).or_insert((extra.get(&h.id()).copied().unwrap_or(0), h)).0 += 1;
+        }
+        let (mut used, mut idle, mut no_size) = (0u64, 0u64, 0usize);
+        for &(copies, h) in own.values() {
+            let Some(bytes) = images.get(h.id()).map(image_bytes) else {
+                no_size += 1;
+                continue;
+            };
+            if held_beyond(h, copies) {
+                used += bytes;
+            } else {
+                idle += bytes;
+            }
+        }
+        *self = GpuLedger { textures_in_use: used, textures_idle: idle, texture_count: own.len(), textures_unsized: no_size, ..*self };
+    }
+
+    /// `textures <MB> MB in use, <MB> MB idle, in <n> images`, for the log, and what the
+    /// byte bound let go so far when it let anything go.
+    pub fn text(&self) -> String {
+        const MB: f64 = 1024.0 * 1024.0;
+        let bound = if self.bound_released > 0 {
+            format!("; the byte bound let {} go so far ({:.1} MB)", self.bound_released, self.bound_released_bytes as f64 / MB)
+        } else {
+            String::new()
+        };
+        format!(
+            "textures {:.1} MB in use, {:.1} MB idle, in {} images ({} not sized){bound}",
+            self.textures_in_use as f64 / MB,
+            self.textures_idle as f64 / MB,
+            self.texture_count,
+            self.textures_unsized
+        )
+    }
 }
 
 /// What one cache holds, for the stress tests' `stress caches:` line: its entries, those
@@ -293,6 +509,17 @@ struct Sweeps {
     textures: Unused<(String, crate::texture::TextureUsage, bool)>,
 }
 
+/// What a sweep counts and is told beside the caches: the keep limits, the images (for
+/// the ledger's sizes and the byte bound's), the ledger, a travel trim asked for and the
+/// byte bound on unused textures.
+type SweepAsks<'w> = (
+    Option<Res<'w, KeepLimits>>,
+    Option<Res<'w, Assets<Image>>>,
+    Option<ResMut<'w, GpuLedger>>,
+    Option<ResMut<'w, TravelTrim>>,
+    Option<Res<'w, TextureByteBound>>,
+);
+
 fn release_unused(
     time: Res<Time<Real>>,
     mut s: ResMut<Sweeps>,
@@ -300,10 +527,12 @@ fn release_unused(
     mut parts: Option<ResMut<ActorParts>>,
     mut textures: Option<ResMut<TextureCache>>,
     materials: Option<Res<Assets<crate::NifMaterial>>>,
-    limits: Option<Res<KeepLimits>>,
+    (limits, images, mut ledger, mut trim, bound): SweepAsks,
 ) {
     s.since += time.delta_secs();
-    if s.since < SWEEP_SECS {
+    // A travel trim's pass runs at once, whatever the time since the last sweep.
+    let pass = trim.as_deref_mut().and_then(TravelTrim::next_pass);
+    if pass.is_none() && s.since < SWEEP_SECS {
         return;
     }
     s.since = 0.0;
@@ -311,22 +540,80 @@ fn release_unused(
     let s = &mut *s;
     let none = Assets::default();
     let materials = materials.as_deref().unwrap_or(&none);
-    let keep = limits.as_deref().copied().unwrap_or_default();
+    // A trim's limits hold for this sweep only: the resource keeps the normal ones.
+    let keep = if pass.is_some() { TRIM } else { limits.as_deref().copied().unwrap_or_default() };
+    let count = |t: Option<&TextureCache>| {
+        let mut l = GpuLedger::default();
+        if let (Some(t), Some(i)) = (t, images.as_deref()) {
+            l.count_textures(t.handles(), &t.worker_copies(), i);
+        }
+        l
+    };
+    let before = matches!(pass, Some(TrimPass::All(_))).then(|| count(textures.as_deref()));
     let mut dropped = [0usize; 4];
     // Models before textures: a dropped model's materials let go of their images, which
     // the texture sweep sees from the next sweep on, as unused since the model was.
     s.hints.prune(now);
-    if let Some(m) = models.as_deref_mut() {
-        dropped[0] = m.release(&mut s.models, &mut s.hints, materials, now, keep);
-    }
-    if let Some(p) = parts.as_deref_mut() {
-        (dropped[1], dropped[2]) = p.release(&mut s.parts, &mut s.part_materials, &mut s.hints, materials, now, keep);
+    // A trim's textures pass leaves the models and parts alone: what the place entered
+    // has prepared since the first pass may wait unused for its cells, and stays.
+    if !matches!(pass, Some(TrimPass::Textures(_))) {
+        if let Some(m) = models.as_deref_mut() {
+            dropped[0] = m.release(&mut s.models, &mut s.hints, materials, now, keep);
+        }
+        if let Some(p) = parts.as_deref_mut() {
+            (dropped[1], dropped[2]) = p.release(&mut s.parts, &mut s.part_materials, &mut s.hints, materials, now, keep);
+        }
     }
     if let Some(t) = textures.as_deref_mut() {
         dropped[3] = t.release(&mut s.textures, &s.hints, now, keep);
     }
-    if dropped.iter().any(|&n| n > 0) {
-        debug!("assets released: {} models, {} actor parts, {} part materials, {} textures", dropped[0], dropped[1], dropped[2], dropped[3]);
+    // The byte bound, after the regular drops: the longest unused textures past their
+    // least age, while the unused ones hold over it. No bound: nothing more.
+    let mut over = (0usize, 0u64);
+    if let (Some(t), Some(i), Some(b)) = (textures.as_deref_mut(), images.as_deref(), bound.as_deref().and_then(|b| b.0)) {
+        over = t.release_over_bytes(&mut s.textures, i, now, b, BYTE_BOUND_MIN_AGE_SECS);
+        dropped[3] += over.0;
+    }
+    // The ledger counts what the caches hold after the drops (measurement only).
+    if let (Some(t), Some(i), Some(l)) = (textures.as_deref(), images.as_deref(), ledger.as_deref_mut()) {
+        l.count_textures(t.handles(), &t.worker_copies(), i);
+    }
+    if let Some(l) = ledger.as_deref_mut() {
+        l.bound_released += over.0;
+        l.bound_released_bytes += over.1;
+    }
+    match pass {
+        Some(TrimPass::All(why)) => {
+            if let Some(t) = trim.as_deref_mut() {
+                t.follow = Some(TrimTally { why, before: before.unwrap_or_default(), dropped });
+            }
+        }
+        Some(TrimPass::Textures(tally)) => {
+            let d = tally.dropped;
+            info!(
+                "assets released at a travel ({}): {} models, {} actor parts, {} part materials, {} textures; before: {}; after: {}",
+                tally.why,
+                d[0],
+                d[1],
+                d[2],
+                d[3] + dropped[3],
+                tally.before.text(),
+                count(textures.as_deref()).text()
+            );
+        }
+        None => {
+            if dropped.iter().any(|&n| n > 0) {
+                debug!(
+                    "assets released: {} models, {} actor parts, {} part materials, {} textures ({} of them over the byte bound, {:.1} MB)",
+                    dropped[0],
+                    dropped[1],
+                    dropped[2],
+                    dropped[3],
+                    over.0,
+                    over.1 as f64 / (1024.0 * 1024.0)
+                );
+            }
+        }
     }
 }
 
@@ -364,6 +651,147 @@ mod tests {
         assert_eq!(got.len(), 6);
     }
 
+    /// An image of the given size, format, levels and dimension, without pixels (as one
+    /// is in the main world once uploaded).
+    fn described(w: u32, h: u32, layers: u32, mips: u32, format: bevy::render::render_resource::TextureFormat, dim: bevy::render::render_resource::TextureDimension) -> Image {
+        let size = bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: layers };
+        let mut i = Image::new_uninit(size, dim, format, bevy::asset::RenderAssetUsages::RENDER_WORLD);
+        i.texture_descriptor.mip_level_count = mips;
+        i
+    }
+
+    /// Sizes worked by hand: a level's bytes are its blocks (4x4 texels for BC, whole
+    /// blocks down to the 1x1 level) times the block's bytes (BC1 8, BC3 and BC7 16, RGBA8
+    /// 4 per texel), times the layers.
+    #[test]
+    fn image_bytes_count_whole_blocks_every_level_and_every_layer() {
+        use bevy::render::render_resource::{TextureDimension::*, TextureFormat::*};
+        // 256x256, 9 levels: 64x64 + 32x32 + 16x16 + 8x8 + 4x4 + 2x2 + 1 + 1 + 1 = 5,463 blocks.
+        assert_eq!(image_bytes(&described(256, 256, 1, 9, Bc1RgbaUnormSrgb, D2)), 5_463 * 8);
+        assert_eq!(image_bytes(&described(256, 256, 1, 9, Bc3RgbaUnormSrgb, D2)), 5_463 * 16);
+        assert_eq!(image_bytes(&described(256, 256, 1, 9, Bc7RgbaUnorm, D2)), 5_463 * 16);
+        // 64x64 RGBA8, 7 levels: 4,096 + 1,024 + 256 + 64 + 16 + 4 + 1 = 5,461 texels.
+        assert_eq!(image_bytes(&described(64, 64, 1, 7, Rgba8UnormSrgb, D2)), 5_461 * 4);
+        // A BC1 cube of 128x128 faces, 8 levels: 1,024 + 256 + 64 + 16 + 4 + 1 + 1 + 1 =
+        // 1,367 blocks a face, six faces.
+        assert_eq!(image_bytes(&described(128, 128, 6, 8, Bc1RgbaUnorm, D2)), 1_367 * 8 * 6);
+        // Sides that are no multiple of 4: 100x60 is 25x15 blocks, its next level 50x30 13x8.
+        assert_eq!(image_bytes(&described(100, 60, 1, 2, Bc1RgbaUnorm, D2)), (375 + 104) * 8);
+        // A 3D image's depth halves with its levels: 4x4x4 + 2x2x2 + 1 texels.
+        assert_eq!(image_bytes(&described(4, 4, 4, 3, Rgba8Unorm, D3)), (64 + 8 + 1) * 4);
+    }
+
+    #[test]
+    fn the_ledger_sums_images_once_split_by_whether_held() {
+        use bevy::render::render_resource::{TextureDimension::D2, TextureFormat::*};
+        let mut images = Assets::<Image>::default();
+        let drawn = images.add(described(256, 256, 1, 9, Bc1RgbaUnorm, D2));
+        let idle = images.add(described(64, 64, 1, 7, Rgba8Unorm, D2));
+        let twice = images.add(described(128, 128, 6, 8, Bc1RgbaUnorm, D2));
+        // Reserved, not in the store yet: counted without bytes.
+        let waiting = images.get_handle_provider().reserve_handle().typed::<Image>();
+        let material = drawn.clone();
+        // The cache's own copies: one of each, two of `twice` (two keys, one image).
+        let cache = [drawn.clone(), idle.clone(), twice.clone(), twice.clone(), waiting.clone()];
+        drop((drawn, idle, twice, waiting));
+        let none = HashMap::new();
+        let mut l = GpuLedger::default();
+        l.count_textures(&cache, &none, &images);
+        assert_eq!(l, GpuLedger { textures_in_use: 5_463 * 8, textures_idle: 5_461 * 4 + 1_367 * 8 * 6, texture_count: 4, textures_unsized: 1, ..Default::default() });
+        assert_eq!(l.texture_bytes(), 5_463 * 8 + 5_461 * 4 + 1_367 * 8 * 6);
+        // The material let go: every byte is idle, and a recount replaces the last.
+        drop(material);
+        l.count_textures(&cache, &none, &images);
+        assert_eq!((l.textures_in_use, l.textures_idle), (0, 5_463 * 8 + 5_461 * 4 + 1_367 * 8 * 6));
+        // A copy in the cache's worker list is the cache's own, not a holder (#5439).
+        let worker = cache[1].clone();
+        l.count_textures(&cache, &none, &images);
+        assert_eq!(l.textures_in_use, 5_461 * 4, "counted apart, the worker's copy holds it");
+        l.count_textures(&cache, &HashMap::from([(worker.id(), 1)]), &images);
+        assert_eq!((l.textures_in_use, l.textures_idle), (0, 5_463 * 8 + 5_461 * 4 + 1_367 * 8 * 6));
+        drop(worker);
+        l.count_textures(std::iter::empty(), &none, &images);
+        assert_eq!(l, GpuLedger::default());
+    }
+
+    #[test]
+    fn a_travel_trim_runs_its_two_passes_and_a_new_ask_starts_over() {
+        let mut t = TravelTrim::default();
+        assert!(!t.busy());
+        assert!(t.next_pass().is_none());
+        t.request("one".into());
+        assert!(t.busy());
+        assert!(matches!(t.next_pass(), Some(TrimPass::All(w)) if w == "one"));
+        // The sweep sets the follow-up after its first pass.
+        t.follow = Some(TrimTally { why: "one".into(), before: GpuLedger::default(), dropped: [0; 4] });
+        t.request("two".into());
+        assert!(matches!(t.next_pass(), Some(TrimPass::All(w)) if w == "two"));
+        assert!(t.next_pass().is_none(), "the old follow-up went with the new ask");
+    }
+
+    /// The material caches' sweeps run on their timer, and at once on the frames of a trim.
+    #[test]
+    fn side_sweeps_follow_their_timer_and_every_trim_frame() {
+        let mut since = 0.0;
+        let mut t = TravelTrim::default();
+        assert!(!TravelTrim::sweep_due(&mut since, 0.5, Some(&t)));
+        assert!(!TravelTrim::sweep_due(&mut since, 0.5, None));
+        t.request("travel".into());
+        assert!(TravelTrim::sweep_due(&mut since, 0.01, Some(&t)), "asked: due at once");
+        assert_eq!(since, 0.0, "the timer starts over");
+        t.next_pass();
+        t.follow = Some(TrimTally { why: "travel".into(), before: GpuLedger::default(), dropped: [0; 4] });
+        assert!(TravelTrim::sweep_due(&mut since, 0.01, Some(&t)), "between the passes: due");
+        t.next_pass();
+        assert!(!TravelTrim::sweep_due(&mut since, 0.01, Some(&t)), "done: the timer again");
+        assert!(TravelTrim::sweep_due(&mut since, SWEEP_SECS, None));
+    }
+
+    /// #5439: a travel trim drops the unused textures whatever their age and at once (no
+    /// waiting for the 2 s sweep), keeps those in use, takes on the next frame what was let
+    /// go of between its passes, and leaves the keep limits as they were: the next regular
+    /// sweep keeps a texture gone unused for its full time.
+    #[test]
+    fn a_travel_trim_drops_every_unused_entry_once_and_keeps_the_limits() {
+        use bevy::ecs::system::RunSystemOnce;
+        let owned = crate::texture::bc5_tests::OwnedData::new();
+        let mut cache = TextureCache::default();
+        let mut images = Assets::<Image>::default();
+        let drawn = cache.get("old.dds", true, &owned.data, &mut images, None).unwrap();
+        let left = cache.get("painted.dds", true, &owned.data, &mut images, None).unwrap();
+        let material = cache.get("old.dds", false, &owned.data, &mut images, None).unwrap();
+        drop(left);
+        let mut world = World::new();
+        world.insert_resource(Time::<Real>::default());
+        world.init_resource::<Sweeps>();
+        world.init_resource::<GpuLedger>();
+        world.init_resource::<TravelTrim>();
+        world.insert_resource(KeepLimits::default());
+        world.insert_resource(cache);
+        world.insert_resource(images);
+        let len = |w: &World| w.resource::<TextureCache>().len();
+        // No time has passed and no trim is asked: no sweep.
+        world.run_system_once(release_unused).unwrap();
+        assert_eq!(len(&world), 3);
+        world.resource_mut::<TravelTrim>().request("a test".into());
+        // The first pass: the unused texture goes though first seen unused just now.
+        world.run_system_once(release_unused).unwrap();
+        assert_eq!(len(&world), 2);
+        assert!(world.resource::<TravelTrim>().busy(), "the textures pass is due");
+        // A material freed between the passes lets go of its texture: the second pass takes it.
+        drop(material);
+        world.run_system_once(release_unused).unwrap();
+        assert_eq!(len(&world), 1, "the texture in use stays");
+        assert!(!world.resource::<TravelTrim>().busy());
+        assert_eq!(*world.resource::<KeepLimits>(), KeepLimits::default(), "the limits are untouched");
+        // A regular sweep after it keeps a newly unused texture for its keep time.
+        drop(drawn);
+        world.resource_mut::<Sweeps>().since = SWEEP_SECS;
+        world.run_system_once(release_unused).unwrap();
+        assert_eq!(len(&world), 1);
+        assert_eq!(world.resource::<GpuLedger>().textures_in_use, 0, "the ledger saw it go unused");
+    }
+
     #[test]
     fn unused_entries_go_after_the_grace_time() {
         let mut u = Unused::default();
@@ -396,6 +824,96 @@ mod tests {
         // A hint later than now counts from now; one used again starts over.
         assert!(u.sweep_timed(310.0, [("u", true), ("v", false)], 300.0, 10, |_| Some(900.0)).is_empty());
         assert_eq!(u.sweep_timed(610.0, [("u", false), ("v", false)], 300.0, 10, |_| None), [("v", 310.0)]);
+    }
+
+    /// The byte bound: over it, the longest unused go first until the rest fit; entries in
+    /// use are never among them; under it nothing changes.
+    #[test]
+    fn over_the_byte_bound_the_longest_unused_go_until_under_it() {
+        let size = |k: &&str| match *k {
+            "a" => 40,
+            "b" => 30,
+            "c" => 20,
+            _ => 1000,
+        };
+        let mut u = Unused::default();
+        u.sweep(0.0, [("a", false), ("used", true)], 300.0, 100);
+        u.sweep(1.0, [("a", false), ("b", false), ("used", true)], 300.0, 100);
+        u.sweep(2.0, [("a", false), ("b", false), ("c", false), ("used", true)], 300.0, 100);
+        // 90 bytes unused: a bound of 90 or more lets nothing go.
+        assert!(u.over_bytes(20.0, 90, 10.0, size).is_empty());
+        assert_eq!(u.len(), 3);
+        // A bound of 25: a (40) then b (30) go, the longest unused first; c (20) fits.
+        assert_eq!(u.over_bytes(20.0, 25, 10.0, size), [("a", 40), ("b", 30)]);
+        assert_eq!(u.len(), 1);
+        // The entry in use (1000 bytes) is never counted nor let go, whatever the bound.
+        assert_eq!(u.over_bytes(20.0, 0, 10.0, size), [("c", 20)]);
+        assert!(u.is_empty());
+    }
+
+    /// Entries unused for less than the least age stay over the bound, and go once they reach it.
+    #[test]
+    fn the_byte_bound_keeps_entries_younger_than_the_least_age() {
+        let size = |_: &&str| 100;
+        let mut u = Unused::default();
+        u.sweep(0.0, [("old", false)], 300.0, 100);
+        u.sweep(5.0, [("old", false), ("new", false)], 300.0, 100);
+        assert!(u.over_bytes(9.0, 0, 10.0, size).is_empty(), "both younger than 10 s");
+        assert_eq!(u.over_bytes(12.0, 0, 10.0, size), [("old", 100)], "the new one, 7 s unused, stays");
+        assert!(u.over_bytes(14.9, 0, 10.0, size).is_empty());
+        assert_eq!(u.over_bytes(15.0, 0, 10.0, size), [("new", 100)]);
+    }
+
+    /// The sweep with the texture cache: no bound keeps every unused texture its keep time
+    /// (as before the bound); a bound lets the unused ones past the least age go and counts
+    /// them on the ledger; the one in use stays, and one gone unused just now stays too.
+    #[test]
+    fn the_sweep_applies_the_byte_bound_only_when_set() {
+        use bevy::ecs::system::RunSystemOnce;
+        let owned = crate::texture::bc5_tests::OwnedData::new();
+        let mut cache = TextureCache::default();
+        let mut images = Assets::<Image>::default();
+        let drawn = cache.get("old.dds", true, &owned.data, &mut images, None).unwrap();
+        let left = cache.get("painted.dds", true, &owned.data, &mut images, None).unwrap();
+        let linear = cache.get("old.dds", false, &owned.data, &mut images, None).unwrap();
+        let idle_bytes = image_bytes(images.get(&left).unwrap()) + image_bytes(images.get(&linear).unwrap());
+        assert!(idle_bytes > 0);
+        drop((left, linear));
+        let mut world = World::new();
+        world.insert_resource(Time::<Real>::default());
+        world.init_resource::<Sweeps>();
+        world.init_resource::<GpuLedger>();
+        world.init_resource::<TravelTrim>();
+        world.init_resource::<TextureByteBound>();
+        world.insert_resource(KeepLimits::default());
+        world.insert_resource(cache);
+        world.insert_resource(images);
+        let len = |w: &World| w.resource::<TextureCache>().len();
+        let sweep_after = |w: &mut World, secs: f64| {
+            w.resource_mut::<Time<Real>>().update_with_duration(std::time::Duration::from_secs_f64(secs));
+            w.resource_mut::<Sweeps>().since = SWEEP_SECS;
+            w.run_system_once(release_unused).unwrap();
+        };
+        // The two unused textures are first seen unused, then wait well past the least age:
+        // with no bound they stay (their keep time is five minutes).
+        sweep_after(&mut world, 0.5);
+        sweep_after(&mut world, 2.0 * BYTE_BOUND_MIN_AGE_SECS);
+        assert_eq!(len(&world), 3, "no bound: as before");
+        assert_eq!(world.resource::<GpuLedger>().bound_released, 0);
+        // A bound of nothing: both unused go; the drawn one stays.
+        world.insert_resource(TextureByteBound(Some(0)));
+        sweep_after(&mut world, SWEEP_SECS as f64);
+        assert_eq!(len(&world), 1, "the texture in use stays");
+        let l = *world.resource::<GpuLedger>();
+        assert_eq!((l.bound_released, l.bound_released_bytes), (2, idle_bytes));
+        assert_eq!(l.textures_idle, 0);
+        // Gone unused just now: it stays, bound or not, until it is old enough.
+        drop(drawn);
+        sweep_after(&mut world, SWEEP_SECS as f64);
+        assert_eq!(len(&world), 1, "younger than the least age");
+        sweep_after(&mut world, BYTE_BOUND_MIN_AGE_SECS);
+        assert_eq!(len(&world), 0);
+        assert_eq!(world.resource::<GpuLedger>().bound_released, 3, "the tally adds up across sweeps");
     }
 
     #[test]

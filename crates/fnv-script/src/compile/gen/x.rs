@@ -170,8 +170,29 @@ impl Gen<'_> {
         None
     }
 
-    /// A whole expression (`min` = the loosest binding power accepted).
+    /// A whole expression (`min` = the loosest binding power accepted). Nested deeper
+    /// than [`crate::MAX_NESTING`] (brackets, prefix operators, calls and lambdas inside
+    /// each other) it is refused with `nested_too_deep` before the parser's recursion can
+    /// overflow the stack (#7909).
     pub(in crate::compile) fn xexpr(&mut self, p: &mut P<'_>, min: u8) -> Option<XExpr> {
+        if self.xnest >= crate::MAX_NESTING {
+            return self.too_deep();
+        }
+        self.xnest += 1;
+        let e = self.xexpr_in(p, min);
+        self.xnest -= 1;
+        e
+    }
+
+    fn too_deep(&mut self) -> Option<XExpr> {
+        // One error for the statement, however many levels unwind past it.
+        if !self.diags.last().is_some_and(|d| d.kind == "nested_too_deep" && d.line == self.line) {
+            self.diag("nested_too_deep", true, format!("an expression nested deeper than {} levels", crate::MAX_NESTING));
+        }
+        None
+    }
+
+    fn xexpr_in(&mut self, p: &mut P<'_>, min: u8) -> Option<XExpr> {
         let mut left = match p.peek().and_then(prefix) {
             Some((op, bp)) => {
                 p.next();
@@ -185,7 +206,15 @@ impl Gen<'_> {
             }
             None => self.xprimary(p)?,
         };
+        // The tree's depth so far: operators that bind to the left (`1 + 1 + 1 …`) deepen
+        // it without recursing here, so it is counted as it grows. A tree under
+        // `MAX_NESTING` levels is what the decoder reads back.
+        const CAP: usize = crate::MAX_NESTING;
+        let mut depth = left.depth_capped(CAP);
         while let Some(t) = p.peek() {
+            if depth >= crate::MAX_NESTING {
+                return self.too_deep();
+            }
             if t.kind == XKind::LBracket && POSTFIX >= min {
                 p.next();
                 let was = std::mem::replace(&mut self.in_args, false);
@@ -197,6 +226,7 @@ impl Gen<'_> {
                 if p.next().map(|t| t.kind) != Some(XKind::RBracket) {
                     return self.xerr("syntax", "missing ]");
                 }
+                depth = depth.max(inner.depth_capped(CAP)) + 1;
                 left = XExpr::Binary { op: XOp::Subscript, l: Box::new(left), r: Box::new(inner) };
                 continue;
             }
@@ -228,6 +258,7 @@ impl Gen<'_> {
                     }
                 }
                 let args = self.xargs(p, &f)?;
+                depth = args.iter().map(|a| a.depth_capped(CAP)).fold(depth, usize::max) + 1;
                 left = XExpr::Call { call: XCall { on: Some(Box::new(left)), func: f.func, args } };
                 continue;
             }
@@ -236,6 +267,7 @@ impl Gen<'_> {
                 let Some(k) = p.next().filter(|k| matches!(k.kind, XKind::Word | XKind::Str)) else {
                     return self.xerr("syntax", "-> without a key");
                 };
+                depth += 1;
                 left = XExpr::Member { l: Box::new(left), key: k.text.clone() };
                 continue;
             }
@@ -248,6 +280,7 @@ impl Gen<'_> {
             }
             p.next();
             let right = self.xexpr(p, rb)?;
+            depth = depth.max(right.depth_capped(CAP)) + 1;
             left = match op {
                 Infix::Bin(op) => XExpr::Binary { op, l: Box::new(left), r: Box::new(right) },
                 Infix::Assign(op) => {
@@ -263,6 +296,9 @@ impl Gen<'_> {
                     XExpr::Assign { op, target: Box::new(left), value: Box::new(right) }
                 }
             };
+        }
+        if depth >= crate::MAX_NESTING {
+            return self.too_deep();
         }
         Some(left)
     }
@@ -813,6 +849,28 @@ impl Gen<'_> {
                         let r = self.ref_index(crate::unit::RefSlot::Form(fi.form), &t.text);
                         args.push(XExpr::Ref { r: RefIndex(r) });
                         continue;
+                    }
+                }
+                // The same name in quotes, given alone to a game function's form parameter,
+                // is the global too: `GetGlobalValue "GameHour"` reads the hour
+                // [hypothesis, from shipped scripts that rely on it: PSRO's ToD onADS.gek
+                // `if GetGlobalValue "GameHour" >= 6`, Lumen's LumenPoll.gek `fHour =
+                // GetGlobalValue "GameHour"`; refused before at run time as "a string where
+                // a number is expected", about 16 times a second in a Nuclear Sunset trace].
+                // Only a game function's (an opcode's) and only a global's name: a plugin
+                // function's form parameter may take text, and other strings stay strings.
+                if f.opcode.is_some() {
+                    if let Some(t) = p.peek().filter(|t| t.kind == XKind::Str).cloned() {
+                        // A comparison after it applies to the call's result (above); what
+                        // goes on with a string (`+`, `->`, a range) keeps it a string.
+                        let alone = !p.peek2().is_some_and(|n| n.kind == XKind::LBracket || (n.kind == XKind::Op && matches!(n.text.as_str(), "+" | "->" | ":" | "::")));
+                        let global = self.form(&t.text).filter(|fi| &fi.sig == b"GLOB");
+                        if let (true, Some(fi)) = (alone, global) {
+                            p.next();
+                            let r = self.ref_index(crate::unit::RefSlot::Form(fi.form), &t.text);
+                            args.push(XExpr::Ref { r: RefIndex(r) });
+                            continue;
+                        }
                     }
                 }
                 // A word or number of hex digits that names nothing, given alone to a form

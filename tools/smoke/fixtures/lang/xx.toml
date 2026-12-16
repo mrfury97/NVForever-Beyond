@@ -9,6 +9,8 @@ name = "Smoke Language"
 # The settings page's rail, tabs and headings (#1953).
 "Search" = "[xx] Search"
 "Changed" = "[xx] Changed"
+"Advanced View" = "[xx] Advanced View"
+"Simple View" = "[xx] Simple View"
 "Gameplay" = "[xx] Gameplay"
 "Display" = "[xx] Display"
 "Audio" = "[xx] Audio"

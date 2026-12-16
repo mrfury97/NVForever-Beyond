@@ -220,7 +220,7 @@ On the same local branch, after the encoder commit:
 
 **Checked 2026-11-01** (commit `c1c6dd6d` on `local/editor-encoder`):
 - Smoke `editor-save-write` and `editor-save-load` (in the local branch's
-  `tools/smoke/scenarios.toml`, home `target/smoke/editor-home`) both pass. A Goodsprings
+  `tools/smoke/scenarios/`, home `target/smoke/editor-home`) both pass. A Goodsprings
   bottle (0x0010A202) is selected, moved 64 along X and turned 45° from the console,
   saved into `EditSmoke.esp` (1,136 bytes, 10 masters), and the next start finds it at
   x −68311.4, 222.6°.
@@ -1507,7 +1507,7 @@ page like the others (key-rebinding design).
   before the run, never loosened afterwards: parity-lab rules).
 - `L4.navi.recompute`: NVMI/NVCI recomputed from NAVM equal to shipped NAVI.
 
-### 19.3 Smoke scenarios (`tools/smoke/scenarios.toml`)
+### 19.3 Smoke scenarios (`tools/smoke/scenarios/`)
 
 Run headless where possible, through a test aid (like the existing `NVF_PLAY_TEST_*`
 aids) that drives the editor by commands:

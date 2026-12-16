@@ -1,0 +1,13 @@
+[[scenario]]
+name = "fast-travel-no-travel-place"
+source = "owner request 2026-10-17 (docs/spec-notes/fast-travel.md §2): no travel from a worldspace flagged Can't Fast Travel (Lucky38World, WRLD DATA bit 1)"
+note = "the player starts on an XMarkerHeading of Lucky38World (0x00116A55); Goodsprings 0x000CDF51 made a travel target by ShowMap"
+areas = ["pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/pipboy/data/travel.rs", "engine/nvf-play/src/pipboy/data/read.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "4:call:-:ShowMap:0x000CDF51:1", NVF_PLAY_TEST_PIPBOY = "10:open,11:page=data,12:tab=1,13:travel=000CDF51,15:key=use,17:close" }
+args = ["--play", "--world", "Lucky38World", "--pos=-2376,6057,19200", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  { re = 'fast travel: to Goodsprings \(0x000CDF51\) refused \(Place\)', label = "refused: the worldspace forbids fast travel" },
+  'fast travel: answered "OK"',
+]]

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "sound-occlusion-doc-mitchell"
+source = "issue #6028 (docs/spec-notes/audio.md §14.8): with Sound occlusion on, rays from the listener check the placed sounds of Doc Mitchell's house; the player starts in the hallway facing west, and the sounds of the rooms north of its wall (the ceiling fan 00105176 among them) are wholly blocked [observed 2026-12-05: 510 checks, 341 wholly blocked, screenshot at the start]"
+areas = ["audio"]
+paths = ["engine/nvf-play/src/occlusion.rs", "engine/nvf-play/src/sfx.rs", "engine/nvf-play/src/ambient.rs", "crates/fnv-phys/src/world.rs"]
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--sound-occlusion"]
+run_seconds = 14
+expect = [
+  { re = 'sound occlusion summary: (?P<n>\d+) checks, \d+ rays', range = [100, 5000], label = "placed sounds were checked, about ten times a second" },
+  { re = 'sound occlusion summary: .* (?P<n>\d+) wholly blocked', range = [50, 5000], label = "the sounds behind the hallway's wall were muffled" },
+  { re = 'sound occlusion summary: .*\(mean (?P<n>\d+) us\)', range = [0, 2000], label = "the rays cost under 2 ms a frame" },
+]

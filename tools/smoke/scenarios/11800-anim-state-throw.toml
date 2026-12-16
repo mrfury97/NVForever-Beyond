@@ -1,0 +1,13 @@
+[[scenario]]
+name = "anim-state-throw"
+source = "docs/spec-notes/anim-state.md §1: GetAnimAction 5 while gearing up to throw, 6 once the throwable left the hand, then 4 (GECK wiki GetAnimAction, New Vegas table)"
+note = "The player (GOD) is given five frag grenades (00004330), draws them and throws two; the anim state summary at exit counts how often each code began on the player"
+areas = ["combat", "scripts"]
+paths = ["crates/fnv-game/src/anim_state.rs", "engine/nvf-play/src/combat.rs", "engine/nvforever/src/anim_state.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "00004330:5", NVF_PLAY_TEST_EQUIP = "00004330", NVF_PLAY_TEST_CONTROL = "14:weapon,17:fire,21:fire" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 26
+expect = [
+  { re = 'anim state summary: .*throw wind-up \(5\) (?P<n>\d+)', range = [1, 100000], label = "gearing up to throw reads 5" },
+  { re = 'anim state summary: .*thrown \(6\) (?P<n>\d+)', range = [1, 100000], label = "the grenade leaving the hand reads 6" },
+]

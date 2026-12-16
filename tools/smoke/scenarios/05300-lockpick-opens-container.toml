@@ -1,0 +1,20 @@
+[[scenario]]
+name = "lockpick-opens-container"
+source = "playtest list 5 items 64 and 65 (docs/spec-notes/lockpicking.md §4): Ringo's floor safe in GSGasStation picked open; when the menu closes the safe is activated as if E were pressed, its Open sequence plays and the container menu follows; no E pressed after the pick"
+areas = ["lockpick", "containers"]
+paths = ["engine/nvf-play/src/lockpick.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/container_anim.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "0010B2D4", NVF_PLAY_TEST_GIVE = "0000000A:2", NVF_PLAY_TEST_ACTIVATE = "12", NVF_PLAY_TEST_LOCKPICK = "1:skill:30,14:help,15:spot,15.5:torque:2" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--no-messages"]
+run_seconds = 26
+order = [[
+  "lockpick: open 0x0010B2D4 Floor Safe: Easy lock (Lockpick 30, 2 bobby pins)",
+  "picked open (Easy lock",
+  "lockpick: closed (the game is over)",
+  "activate 0x0010B2D4 Floor Safe: its lock was just opened",
+  "door 0x0010B2D4 opening",
+  "container 0x0010B2D4 plays Open before its menu",
+  "menu: open Container(0x0010B2D4)",
+]]
+expect = [
+  { text = "activate 0x0010B2D4 Floor Safe: its lock was just opened", count = 1 },
+]

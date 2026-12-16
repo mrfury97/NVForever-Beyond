@@ -1,0 +1,18 @@
+[[scenario]]
+name = "volumetric-clouds-backdrop-layer"
+source = "[design, 2026-12-12] docs/design/graphics-enhanced.md §3.23 (the layer rule), docs/design/volumetric-medium.md (Known limits, the opaque BC1 overcast): started with --graphics-only physical-pbr,volumetric-clouds-high at Goodsprings at noon under Lonesome Road's NVDLC04HRWeatherClear, whose layer 0 is the opaque BC1 overcast NVDLC04\\Sky\\NVDLC04CloudOvercast.dds under sky\\wastelandcloudcloudylower01.dds on layer 3 [observed: fnvtool esm decode]: the overcast is left out of the cover as a backdrop (kept flat behind the volume) and the volume is drawn from the layer-3 clouds, where before the rule the weather was shown flat"
+note = "Written 2026-12-12, not yet run. Needs LonesomeRoad.esm (the ten masters), as the other add-on scenarios need theirs. Whether the flat overcast behind the volume looks right is checked in a picture by hand"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/cloud_shadows.rs", "engine/nvforever/src/volumetric_clouds.rs"]
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVDLC04HRWeatherClear", "--graphics-only", "physical-pbr,volumetric-clouds-high"]
+run_seconds = 20
+expect = [
+  { re = '(?i)cloud shadows: nvdlc04.sky.nvdlc04cloudovercast\.dds: no plain 2D alpha for the volume: left out of its cover as the weather.s backdrop', label = "the opaque overcast is left out of the cover as a backdrop" },
+  { text = "volumetric clouds: drawn by the", label = "the volume is drawn from the weather's other layers" },
+]
+forbid = [
+  { text = "no absolute cover, the weather is shown flat", label = "the weather shown flat for its overcast layer (the producer refused the cover)" },
+  { text = "that is no backdrop: the weather is shown flat", label = "the weather shown flat for its overcast layer (the volume names the refusal)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the backdrop kept flat behind the volume" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good with the volume over a flat backdrop" },
+]

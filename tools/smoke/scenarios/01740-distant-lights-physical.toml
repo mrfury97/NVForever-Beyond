@@ -1,0 +1,28 @@
+[[scenario]]
+name = "distant-lights-physical"
+source = "[design, #3013] docs/design/graphics-enhanced.md §3.22 Distant lights at night under Physical lighting (engine/nvforever/src/distant_lights.rs, distant_lights.wesl `NVF_PHYSICAL_PBR`): started with --graphics-only physical-pbr,distant-lights at Goodsprings 22:00, the distant lights come on with the Physical limits (reach 24 cells, cap 1400), their Physical shader variant compiles and is ready without a rendering, validation or pipeline error, and glows are drawn within the Physical cap"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/distant_lights.rs", "engine/nvforever/src/distant_lights.wesl", "engine/nvforever/src/distant_objects.rs", "engine/nvforever/src/physical_aerial.wesl", "engine/nvf-assets/src/model_glow.rs", "engine/nvforever/src/pipeline_gate.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "22", "--graphics-only", "physical-pbr,distant-lights"]
+run_seconds = 30
+order = [[
+  { text = "distant lights: on (reach 24 cells, cap 1400)", label = "the distant lights come on with Physical limits" },
+  { re = 'distant lights summary: (?P<n>\d+) cells listed', range = [1, 4000], label = "the exit summary: cells in the 24 cells' reach listed" },
+]]
+expect = [
+  { re = 'graphics: .*distant lights', label = "the graphics line names the distant lights" },
+  { text = "distant lights: on (reach 24 cells, cap 1400)", count = 1, label = "the distant lights on once" },
+  { re = 'distant lights summary: \d+ cells listed \(\d+ references\), (?P<n>\d+) lights', range = [1, 200000], label = "light references beyond the loaded area become glows" },
+  { re = 'distant lights summary: .*?, (?P<n>\d+) glow statics, ', range = [1, 200000], label = "statics whose model glows are found around Goodsprings" },
+  { re = 'distant lights summary: .*?, (?P<n>\d+) drawn at most', range = [1, 1400], label = "glows were drawn, within the Physical cap" },
+  { re = 'distant lights pipeline \d+ ready', label = "the Physical glows' pipeline (distant_lights.wesl) compiled and is ready" },
+]
+forbid = [
+  { text = "distant lights: off", label = "the distant lights went off while the switch stayed on" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with Physical distant lights" },
+  { text = "Shader validation error", label = "a Physical glow shader that does not validate" },
+  { text = "Validation Error", label = "a graphics API validation error with Physical distant lights" },
+  { text = "failed and will not be tried again", label = "the Physical glows' pipeline failed for good" },
+  { text = "panicked", label = "a panic with Physical distant lights" },
+]

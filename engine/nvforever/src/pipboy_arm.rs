@@ -10,12 +10,18 @@
 //!   the glows `StatsGlow:0`, `ItemsGlow:0` and `DataGlow:0` (the same places, a little
 //!   above them): STATS, ITEMS, DATA from the elbow out.
 //! - The screen's texture coordinates run from 0 to about 0.75 both ways (u −0.010 to
-//!   0.753, v 0.002 to 0.762) over a 4:3 shape [observed]. The canvas fills 0.8 of the
+//!   0.753, v 0.002 to 0.762) over a 4:3 shape [observed: staged Fallout -
+//!   Meshes.bsa, read-only extraction and fnvtool NIF decode of pipboyarm.nif and
+//!   pipboyarmfemale.nif, 56 screen UVs each; common bounds]. The canvas fills 0.8 of the
 //!   texture each way, as a 1024 × 768 canvas in the top left of a 1280 × 960 image
 //!   [observed: fitted to the owner's ITEMS screenshot, where the menus are 1.07 times
 //!   as wide and 1.10 times as high as a fill of 0.75 gave]; so the screen shows the
 //!   canvas up to about 964 across and 731 down, and the image the menus are drawn into
 //!   (`nvf_play::pipboy::TARGET`) is laid out the same way.
+//!   With a wider UV span, the original game leaves more unused glass to the right
+//!   and below the menu [observed: 2026-12-11 normalized arm comparison,
+//!   docs/spec-notes/pipboy.md §3]. NVForever uses the original zero-origin layout
+//!   for every mesh and shares the claimed screen across rendering and input [design].
 //! - The screen with the menus is drawn unlit, as a lit display [hypothesis], in the
 //!   original's amber (`SCREEN_TINT`, fitted). The game's `fBrightenPipboy=1.3`
 //!   [documented: `Fallout_default.ini` `[InterfaceFX]`] is not applied as such: what it
@@ -111,6 +117,7 @@ pub struct PipBoyArmPlugin;
 
 fn install_screen_and_pointer(app: &mut App) {
     app.init_resource::<FrameBipedMask>()
+        .init_resource::<ModelScreenClaim>()
         .init_resource::<nvf_play::pipboy::PointerPresentationChanged>();
     let snapshot = snapshot_biped_mask.before(nvf_play::pipboy::TouchPointerSet);
     #[cfg(any(target_os = "android", test))]
@@ -437,8 +444,8 @@ fn put_look(menus: &Handle<NifMaterial>, look: &ScreenLook, materials: &mut Asse
 /// give the shapes their own materials back otherwise, or when the rig was rebuilt. A copy
 /// is made once for each source, and no shared source material is touched.
 /// Returns whether an existing copy changed source [design: this file, #1803].
-fn wear_materials((on, eligible, projected): (bool, impl Fn(Entity) -> bool, Option<&crate::ui_project::BoundSurfaces>), announce: bool, image: &Handle<Image>, parts: &mut Query<(Entity, &PipBoyPart, &mut MeshMaterial3d<NifMaterial>)>, field: &mut StealthField, materials: &mut Assets<NifMaterial>, swapped: &mut Swapped) -> bool {
-    let find = |parts: &Query<(Entity, &PipBoyPart, &mut MeshMaterial3d<NifMaterial>)>, part: PipBoyPart| parts.iter().find(|(e, p, _)| **p == part && eligible(*e)).map(|(e, _, m)| (e, m.0.clone()));
+fn wear_materials((on, eligible, projected): (bool, impl Fn(Entity, PipBoyPart) -> bool, Option<&crate::ui_project::BoundSurfaces>), announce: bool, image: &Handle<Image>, parts: &mut Query<(Entity, &PipBoyPart, &mut MeshMaterial3d<NifMaterial>)>, field: &mut StealthField, materials: &mut Assets<NifMaterial>, swapped: &mut Swapped) -> bool {
+    let find = |parts: &Query<(Entity, &PipBoyPart, &mut MeshMaterial3d<NifMaterial>)>, part: PipBoyPart| parts.iter().find(|(e, p, _)| **p == part && eligible(*e, part)).map(|(e, _, m)| (e, m.0.clone()));
     let model_screen = find(parts, PipBoyPart::Screen);
     let model_glare = find(parts, PipBoyPart::Glare);
     for (slot, now) in [(&mut swapped.screen, model_screen.as_ref()), (&mut swapped.glare, model_glare.as_ref())] {
@@ -522,22 +529,39 @@ fn snapshot_biped_mask(
     mask.set_if_neq(FrameBipedMask(next));
 }
 
+#[derive(Resource, Default, PartialEq)]
+pub(crate) struct ModelScreenClaim(pub(crate) Option<Entity>);
+
 /// Publish the display claim before either pointer producer runs.
 fn claim_screen(
     pip: Res<PipBoy>,
     glance: Option<Res<nvf_play::pipboy::glance::Glance>>,
     screen: Option<ResMut<PipBoyScreen>>,
     body: Res<PlayerBody>,
-    mask: Res<FrameBipedMask>,
-    parts: Query<(&PipBoyPart, Option<&BipedShape>), With<MeshMaterial3d<NifMaterial>>>,
+    parts: Query<(Entity, &PipBoyPart), With<MeshMaterial3d<NifMaterial>>>,
+    visibility: DeviceVisibility,
+    mut claim: ResMut<ModelScreenClaim>,
 ) {
-    let Some(mut screen) = screen else { return };
+    let Some(mut screen) = screen else {
+        claim.set_if_neq(ModelScreenClaim(None));
+        return;
+    };
     let shown = (pip.on_arm() || glance.as_deref().is_some_and(|g| g.shown()))
         && (body.first_person_drawn() || (pip.warming.is_some() && body.first_person_root().is_some()));
-    let on_model = shown && parts.iter().any(|(part, shape)| {
-        *part == PipBoyPart::Screen && !shape.is_some_and(|shape| shape.hidden(mask.0))
-    });
-    if screen.on_model != on_model {
+    let selected = if shown {
+        claim.0.filter(|&e| {
+            parts.get(e).is_ok_and(|(_, part)| *part == PipBoyPart::Screen) && visibility.visible(e)
+        }).or_else(|| {
+            parts.iter().find(|(e, part)| **part == PipBoyPart::Screen && visibility.visible(*e))
+                .map(|(e, _)| e)
+        })
+    } else {
+        None
+    };
+    let on_model = selected.is_some();
+    let changed = claim.0 != selected;
+    claim.set_if_neq(ModelScreenClaim(selected));
+    if changed || screen.on_model != on_model {
         screen.on_model = on_model;
         screen.pointer = None;
     }
@@ -564,12 +588,23 @@ pub(crate) fn show_screen(
     mut materials: ResMut<Assets<NifMaterial>>,
     mut swapped: Local<Swapped>,
     worn: Option<ResMut<MenusWorn>>,
-    projected: Option<Res<crate::ui_project::BoundSurfaces>>,
+    (projected, claim): (Option<Res<crate::ui_project::BoundSurfaces>>, Option<Res<ModelScreenClaim>>),
 ) {
     let Some(screen) = screen else { return };
     let model_has_screen = parts.iter().any(|(_, p, _)| *p == PipBoyPart::Screen);
     let mask = mask.as_deref().map_or(0, |mask| mask.0);
-    let eligible = |e| mask == 0 || !visibility.get(e).ok().and_then(|(_, shape, _, _)| shape).is_some_and(|shape| shape.hidden(mask));
+    let eligible = |e, part| {
+        if part == PipBoyPart::Screen {
+            if let Some(claim) = &claim {
+                return claim.0 == Some(e);
+            }
+        }
+        live_visibility(e, mask, |entity| {
+            let (v, shape, _, _) = visibility.get(entity).ok()?;
+            let (parent, _) = parents.get(entity).ok()?;
+            Some((*v, parent, shape))
+        })
+    };
     // [design: this file] Compare Copied.source after resolving any Stealth Boy copy.
     if wear_materials((screen.on_model, eligible, projected.as_deref()), pip.warming.is_none(), &screen.image, &mut parts, &mut field, &mut materials, &mut swapped) {
         pip.invalidate_warm();
@@ -781,15 +816,18 @@ impl Posed {
     /// The point of the shape at texture coordinates `uv`, if some triangle covers them.
     pub fn at_uv(&self, uv: Vec2) -> Option<Vec3> {
         self.triangles.iter().find_map(|&[a, b, c]| {
-            let (ta, tb, tc) = (self.uvs[a], self.uvs[b], self.uvs[c]);
-            let (e1, e2, p) = (tb - ta, tc - ta, uv - ta);
+            // Widen before subtracting or multiplying finite UVs from mod meshes.
+            let (ta, tb, tc) = (self.uvs[a].as_dvec2(), self.uvs[b].as_dvec2(), self.uvs[c].as_dvec2());
+            let (e1, e2, p) = (tb - ta, tc - ta, uv.as_dvec2() - ta);
             let det = e1.perp_dot(e2);
             if det.abs() < 1e-12 {
                 return None;
             }
             let u = p.perp_dot(e2) / det;
             let v = e1.perp_dot(p) / det;
-            (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| self.points[a] * (1.0 - u - v) + self.points[b] * u + self.points[c] * v)
+            (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| {
+                self.points[a] * (1.0 - u - v) as f32 + self.points[b] * u as f32 + self.points[c] * v as f32
+            })
         })
     }
 
@@ -887,21 +925,42 @@ impl FaceSettle {
 
 type PointerParts<'w, 's> = Query<'w, 's, (Entity, &'static PipBoyPart, &'static PartMesh, Ref<'static, GlobalTransform>, Option<&'static SkinnedMesh>, Option<&'static BipedShape>)>;
 
+// BodySet can rebuild or reveal the arm before PostUpdate propagates visibility.
+// A biped override still stores the underlying visibility until that same stage.
+fn live_visibility<'a>(
+    mut entity: Entity,
+    mask: u32,
+    get: impl Fn(Entity) -> Option<(Visibility, Option<&'a ChildOf>, Option<&'a BipedShape>)>,
+) -> bool {
+    while let Some((visibility, parent, shape)) = get(entity) {
+        if shape.is_some_and(|shape| shape.hidden(mask)) {
+            return false;
+        }
+        match shape.and_then(BipedShape::unmasked_visibility).unwrap_or(visibility) {
+            Visibility::Visible => return true,
+            Visibility::Hidden => return false,
+            Visibility::Inherited => match parent {
+                Some(parent) => entity = parent.parent(),
+                None => return true,
+            },
+        }
+    }
+    true
+}
+
 type DeviceShapeVisibility = (
-    &'static Visibility, &'static InheritedVisibility, Option<&'static ChildOf>, Option<&'static BipedShape>,
+    &'static Visibility, Option<&'static ChildOf>, Option<&'static BipedShape>,
 );
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct DeviceVisibility<'w, 's> {
     mask: Option<Res<'w, FrameBipedMask>>,
-    parts: Query<'w, 's, DeviceShapeVisibility, With<PipBoyPart>>,
-    inherited: Query<'w, 's, &'static InheritedVisibility>,
+    parts: Query<'w, 's, DeviceShapeVisibility>,
 }
 
 impl DeviceVisibility<'_, '_> {
-    #[cfg(any(target_os = "android", test))]
     pub(crate) fn visible_or_unmeasured(&self, entity: Entity) -> bool {
-        !self.parts.contains(entity) || self.visible(entity)
+        live_visibility(entity, self.mask(), |e| self.parts.get(e).ok().map(|(v, p, s)| (*v, p, s)))
     }
 
     fn mask(&self) -> u32 {
@@ -909,20 +968,7 @@ impl DeviceVisibility<'_, '_> {
     }
 
     pub(crate) fn visible(&self, entity: Entity) -> bool {
-        let Ok((visibility, inherited, parent, shape)) = self.parts.get(entity) else { return false };
-        if shape.is_some_and(|shape| shape.hidden(self.mask())) {
-            return false;
-        }
-        // The saved visibility is authoritative until the slot override is removed
-        // in PostUpdate. InheritedVisibility on the part still describes the old frame.
-        match shape.and_then(BipedShape::unmasked_visibility) {
-            Some(Visibility::Visible) => true,
-            Some(Visibility::Hidden) => false,
-            Some(Visibility::Inherited) => parent
-                .and_then(|parent| self.inherited.get(parent.parent()).ok())
-                .is_none_or(|inherited| inherited.get()),
-            None => *visibility != Visibility::Hidden && inherited.get(),
-        }
+        self.parts.contains(entity) && self.visible_or_unmeasured(entity)
     }
 }
 
@@ -930,8 +976,9 @@ type PointerPoseInputs<'w, 's> = (Query<'w, 's, Ref<'static, GlobalTransform>>, 
 type TouchPointerInput<'w> = (Option<Res<'w,nvf_play::pipboy::PointerPresentationChanged>>, Option<Res<'w,nvf_play::pad::pointer::PadPointer>>, Option<ResMut<'w,nvf_play::pipboy::touch_items::TouchItems>>, Option<Res<'w,nvf_play::ui_pointer::TouchUiCapture>>);
 
 /// The live Pip-Boy's arm is turned until its screen faces the eye (`GlanceFace`): the screen's posed normal
-/// against the ray to the eye, a step each frame, logged now and then. It turns while the arm comes up too, all
-/// the way each frame, so that the screen already faces the eye when the arm is in view.
+/// against the ray to the eye, a step each frame, logged now and then. It turns while the arm comes up too,
+/// measured as the whole turn from the screens that face the eye (`glance::face_rising`, #5935), so that the
+/// screen already faces the eye when the arm is in view.
 ///
 /// Run before the body is posed (`nvf_play::player::BodySet`), on the screen as the last frame's propagation
 /// placed it: that pose was made with the turn as it stands, so each step answers the turn it measured. Read
@@ -976,10 +1023,16 @@ fn face_eye(
     match screen_shape.filter(|_| turning && admitted).and_then(|s| Some((s.middle()?, s.normal()))) {
         Some((centre, normal)) if normal.length_squared() > 1e-12 && centre.distance(at.translation()) < FACE_REACH => {
             let to_eye = (at.translation() - centre).normalize_or_zero();
-            let normal = if normal.dot(to_eye) < 0.0 { -normal } else { normal };
             let rot = at.rotation();
             let view = |v: Vec3| [v.dot(rot * Vec3::X), v.dot(rot * Vec3::Y), v.dot(rot * Vec3::Z)];
-            let (mut next, angle) = if up { nvf_play::pipboy::glance::face_step(*face, view(normal), view(to_eye), 0.35) } else { nvf_play::pipboy::glance::face_step_within(*face, view(normal), view(to_eye), 1.0, 1.3) };
+            // Up, either side of the screen is read (the turn brings it round); coming up, only a screen facing
+            // the eye, the rest left as it is (`glance::face_rising`).
+            let (mut next, angle) = if up {
+                let normal = if normal.dot(to_eye) < 0.0 { -normal } else { normal };
+                nvf_play::pipboy::glance::face_step(*face, view(normal), view(to_eye), 0.35)
+            } else {
+                nvf_play::pipboy::glance::face_rising(*face, view(normal), view(to_eye)).unwrap_or((*face, 0.0))
+            };
             // The screen's middle in the arm's frame about the eye: x right, y ahead (the view's -z), z up.
             let c = view(centre - at.translation());
             next.centre = [c[0], -c[2], c[1]];
@@ -1009,6 +1062,7 @@ fn follow_pointer(
     mouse: nvf_play::pad::ActionButtons<MouseButton>,
     mut aid: ResMut<PipBoyAid>,
     mut aid_over: Local<Option<Page>>,
+    claim: Option<Res<ModelScreenClaim>>,
     mut out: MessageWriter<PipBoyInput>,
     (changed, pad_pointer, mut touch, overlay): TouchPointerInput<'_>,
     #[cfg(any(target_os = "android", test))] mut geometry: Option<ResMut<crate::touch::pipboy_model::Geometry>>,
@@ -1048,10 +1102,13 @@ fn follow_pointer(
     #[cfg(any(target_os = "android", test))]
     let model_presented = map_windows.single().ok().is_some_and(|primary|
         crate::touch::pipboy_model::Geometry::camera_presented(cam, _map_target, primary));
+    let owns_screen = |entity| claim.as_ref().is_none_or(|claim| claim.0 == Some(entity));
     let posed: Vec<(PipBoyPart, Posed, bool)> = parts
         .iter()
         .filter(|(_, p, ..)| matches!(p, PipBoyPart::Screen | PipBoyPart::Button(_)) || (cfg!(any(target_os = "android", test)) && matches!(p, PipBoyPart::ScrollKnob)))
-        .filter(|(_, _, _, _, _, shape)| !slot_hidden(*shape))
+        .filter(|(entity, part, _, _, _, shape)| {
+            !slot_hidden(*shape) && (**part != PipBoyPart::Screen || owns_screen(*entity))
+        })
         .filter_map(|(entity, p, mesh, gt, skin, _)| {
             #[cfg(any(target_os = "android", test))]
             let shape = {
@@ -1119,8 +1176,8 @@ fn follow_pointer(
     // Where the pointer is: the test aid's target, else the window's pointer.
     let target = aid.target.and_then(|t| {
         let world = match t {
-            AidTarget::Button(page) => posed.iter().find(|(p, ..)| *p == PipBoyPart::Button(page)).and_then(|(_, s, _)| s.middle()),
-            AidTarget::Canvas(c) => posed.iter().find(|(p, ..)| *p == PipBoyPart::Screen).and_then(|(_, s, _)| s.at_uv(c / CANVAS * UV_EXTENT)),
+            AidTarget::Button(page) => posed.iter().find(|(p, _, visible)| *visible && *p == PipBoyPart::Button(page)).and_then(|(_, s, _)| s.middle()),
+            AidTarget::Canvas(c) => posed.iter().find(|(p, _, visible)| *visible && *p == PipBoyPart::Screen).and_then(|(_, s, _)| s.at_uv(c / CANVAS * UV_EXTENT)),
         }?;
         cam.world_to_viewport(at, world).ok()
     });
@@ -1135,7 +1192,7 @@ fn follow_pointer(
         else if aid.target.is_some() { target } else { window.cursor_position().filter(|_| !sleeping) };
     if let Some(ray) = cursor.and_then(|c| cam.viewport_to_world(at, c).ok()) {
     let (origin, dir) = (ray.origin, Vec3::from(ray.direction));
-    let hit = posed.iter().filter_map(|(p, s, _)| s.hit(origin, dir).map(|(t, uv)| (t, *p, uv))).min_by(|a, b| a.0.total_cmp(&b.0));
+    let hit = posed.iter().filter(|(_, _, visible)| *visible).filter_map(|(p, s, _)| s.hit(origin, dir).map(|(t, uv)| (t, *p, uv))).min_by(|a, b| a.0.total_cmp(&b.0));
     let clicked = !changed.as_ref().is_some_and(|changed| changed.0)
         && (mouse.just_pressed(MouseButton::Left) || (aid.click == 3 && matches!(aid.target, Some(AidTarget::Button(_)))));
     match hit {
@@ -1168,6 +1225,7 @@ fn follow_pointer(
             let live=geometry.as_deref()?;
             if live.screen.is_none() || map_parts.iter().any(|(entity,part)|
                 matches!(part,PipBoyPart::Screen|PipBoyPart::Button(_)|PipBoyPart::ScrollKnob)
+                && (*part != PipBoyPart::Screen || owns_screen(entity))
                 && visibility.visible(entity) && !live.entities.contains(&entity)) {return None;}
             let stamp=ProjectionStamp::new(map_windows.single().ok()?,window,&screen,true,Presentation {
                 safe:map_safe.as_deref().copied().unwrap_or_default(),menu:nvf_play::interface::unit_scale(),
@@ -1414,7 +1472,7 @@ pub(crate) mod tests {
         app.init_resource::<StealthField>().init_resource::<Assets<NifMaterial>>().init_resource::<Reported>().insert_resource(Announce(true)).insert_resource(On(false, Handle::default())).add_systems(
             Update,
             |on: Res<On>, announce: Res<Announce>, mut reported: ResMut<Reported>, mut parts: Query<(Entity, &PipBoyPart, &mut MeshMaterial3d<NifMaterial>)>, mut field: ResMut<StealthField>, mut materials: ResMut<Assets<NifMaterial>>, mut swapped: Local<Swapped>| {
-                wear_materials((on.0, |_| true, None), announce.0, &on.1, &mut parts, &mut field, &mut materials, &mut swapped);
+                wear_materials((on.0, |_, _| true, None), announce.0, &on.1, &mut parts, &mut field, &mut materials, &mut swapped);
                 reported.0 = swapped.reported;
             },
         );
@@ -1600,6 +1658,15 @@ pub(crate) mod tests {
         Arc::new(m)
     }
 
+    /// Synthetic screen with the shared observed male and female stock UV extrema.
+    fn stock_screen() -> Arc<Mesh> {
+        let mut mesh = (*square()).clone();
+        let lo = [-0.010453255, 0.001_969_397];
+        let hi = [0.75292575, 0.7624793];
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]);
+        Arc::new(mesh)
+    }
+
     /// The pointer systems as the game chains them, then the menus' taking of the input
     /// (`PlaySet::Ui`, after them), over a camera, three buttons and their glows.
     fn pointer_app() -> (App, [Entity; 3]) {
@@ -1631,7 +1698,7 @@ pub(crate) mod tests {
         let mesh = square();
         let glows = Page::ALL.map(|page| {
             let x = page.index() as f32 * 3.0 - 3.0;
-            world.spawn((PipBoyPart::Button(page), PartMesh(mesh.clone()), GlobalTransform::from_translation(Vec3::new(x, 0.0, -10.0))));
+            world.spawn((PipBoyPart::Button(page), PartMesh(mesh.clone()), GlobalTransform::from_translation(Vec3::new(x, 0.0, -10.0)), Visibility::Visible, InheritedVisibility::VISIBLE));
             world.spawn((PipBoyPart::Glow(page), MeshMaterial3d::<NifMaterial>::default(), Visibility::Inherited)).id()
         });
         world.resource_mut::<PipBoy>().page = Page::Items;
@@ -1668,6 +1735,143 @@ pub(crate) mod tests {
         }
         app.world_mut().spawn((PipBoyPart::Screen,PartMesh(square()),GlobalTransform::from(Transform::from_xyz(0.0,2.0,-10.0).with_scale(Vec3::new(3.0,2.0,1.0))),Visibility::Visible,InheritedVisibility::VISIBLE));
         app
+    }
+
+    #[test]
+    fn at_uv_widens_large_finite_triangle_products() {
+        let pose = Posed {
+            points: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            uvs: vec![Vec2::ZERO, Vec2::X * 1e20, Vec2::Y * 1e20],
+            triangles: vec![[0, 1, 2]],
+        };
+        assert_eq!(pose.at_uv(Vec2::new(2.5e19, 5e19)), Some(Vec3::new(0.25, 0.5, 0.0)));
+    }
+
+    #[test]
+    fn newly_revealed_arm_wears_screen_and_glare_before_visibility_propagates() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let (mut app, _) = pointer_app();
+        let world = app.world_mut();
+        let third = world.spawn_empty().id();
+        let root = world.spawn(Visibility::Hidden).id();
+        world.insert_resource(PlayerBody::for_extra_camera_test(third, root, true));
+        world.init_resource::<ModelScreenClaim>();
+        world.resource_mut::<PipBoyScreen>().on_model = false;
+        world.resource_mut::<PipBoy>().frame = Frame::Device;
+        let own = world.resource_mut::<Assets<NifMaterial>>().add(surface(Color::WHITE));
+        let [screen, glare] = [PipBoyPart::Screen, PipBoyPart::Glare].map(|part| {
+            world.spawn((part, MeshMaterial3d(own.clone()), Visibility::Inherited, ChildOf(root))).id()
+        });
+        world.run_system_once(claim_screen).unwrap();
+        assert_eq!(world.resource::<ModelScreenClaim>().0, None);
+        world.entity_mut(root).insert(Visibility::Inherited);
+        assert!(!world.get::<InheritedVisibility>(screen).unwrap().get());
+        world.run_system_once(claim_screen).unwrap();
+        world.run_system_once(show_screen).unwrap();
+        assert_eq!(world.resource::<ModelScreenClaim>().0, Some(screen));
+        assert!(world.resource::<PipBoyScreen>().on_model);
+        for entity in [screen, glare] {
+            assert_ne!(world.get::<MeshMaterial3d<NifMaterial>>(entity).unwrap().0, own);
+        }
+    }
+
+    #[test]
+    fn claimed_stock_and_wider_screens_keep_the_original_layout_and_pointer_alignment() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let (mut app, _) = pointer_app();
+        let third_root = app.world_mut().spawn_empty().id();
+        let first_root = app.world_mut().spawn_empty().id();
+        app.insert_resource(PlayerBody::for_extra_camera_test(third_root, first_root, true));
+        app.init_resource::<ModelScreenClaim>();
+        // Put the page controls below the screen. The centered Items button in
+        // pointer_app otherwise overlaps the screen at the same ray distance.
+        let world = app.world_mut();
+        let mut buttons = world.query::<(&PipBoyPart, &mut GlobalTransform)>();
+        for (part, mut pose) in buttons.iter_mut(world) {
+            if matches!(part, PipBoyPart::Button(_)) {
+                *pose = GlobalTransform::from_translation(pose.translation() - 3.0 * Vec3::Y);
+            }
+        }
+        app.insert_resource(FrameBipedMask(1));
+        app.world_mut().resource_mut::<PipBoy>().frame = Frame::Device;
+        let own = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(surface(Color::WHITE));
+        let hidden = app.world_mut().spawn((PipBoyPart::Screen, PartMesh(square()), MeshMaterial3d(own.clone()), BipedShape::new(1), Visibility::Visible, InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(0.0, 0.0, -8.0))).id();
+        let visible = app.world_mut().spawn((PipBoyPart::Screen, PartMesh(stock_screen()), MeshMaterial3d(own.clone()), BipedShape::new(2), Visibility::Visible, InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(0.0, 0.0, -10.0))).id();
+        let canvas = CANVAS * 0.4;
+        app.world_mut().resource_mut::<PipBoyAid>().target = Some(AidTarget::Canvas(canvas));
+        app.world_mut().run_system_once(claim_screen).unwrap();
+        assert_eq!(app.world().resource::<ModelScreenClaim>().0, Some(visible));
+        app.update();
+
+        // A nearer visible screen must not steal the claim's material or input.
+        app.world_mut().resource_mut::<FrameBipedMask>().0 = 0;
+        app.world_mut().run_system_once(claim_screen).unwrap();
+        assert_eq!(app.world().resource::<ModelScreenClaim>().0, Some(visible));
+        for mesh in [None, Some(square())] {
+            if let Some(mesh) = mesh {
+                app.world_mut().entity_mut(visible).insert(PartMesh(mesh));
+            }
+            frame(&mut app);
+            let world = app.world();
+            let material = &world.get::<MeshMaterial3d<NifMaterial>>(visible).unwrap().0;
+            let transform = world.resource::<Assets<NifMaterial>>().get(material).unwrap().base.uv_transform;
+            // Check the exact pre-PR render transform even on normalized [0, 1] UVs.
+            let expected = bevy::math::Affine2::from_scale((CANVAS / TARGET.as_vec2()) / 0.8);
+            assert_eq!(transform, expected);
+            assert_eq!(world.get::<MeshMaterial3d<NifMaterial>>(hidden).unwrap().0, own);
+            assert!(world.resource::<PipBoyScreen>().pointer.unwrap().distance(canvas) < 0.01);
+
+            // Aim the mouse at a different point obtained from the rendered material.
+            let mouse_canvas = CANVAS * Vec2::new(0.2, 0.6);
+            let uv = transform.inverse().transform_point2(mouse_canvas / TARGET.as_vec2());
+            let mesh = &world.get::<PartMesh>(visible).unwrap().0;
+            let pose = Posed::new(mesh, None, world.get::<GlobalTransform>(visible).unwrap().to_matrix()).unwrap();
+            let point = pose.at_uv(uv).unwrap();
+            let world = app.world_mut();
+            let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<PlayerCamera>>();
+            let (camera, at) = cameras.single(world).unwrap();
+            let raw = camera.world_to_viewport(at, point).unwrap();
+            world.query_filtered::<&mut Window, With<PrimaryWindow>>().single_mut(world).unwrap().set_cursor_position(Some(raw));
+            world.resource_mut::<PipBoyAid>().target = None;
+            frame(&mut app);
+            assert!(app.world().resource::<PipBoyScreen>().pointer.unwrap().distance(mouse_canvas) < 0.01);
+            app.world_mut().resource_mut::<PipBoyAid>().target = Some(AidTarget::Canvas(canvas));
+        }
+        app.world_mut().entity_mut(visible).insert(Visibility::Hidden);
+        app.world_mut().entity_mut(hidden).insert(Visibility::Hidden);
+        app.world_mut().run_system_once(claim_screen).unwrap();
+        app.update();
+        let screen = app.world().resource::<PipBoyScreen>();
+        assert_eq!(app.world().resource::<ModelScreenClaim>().0, None);
+        assert!(!screen.on_model);
+        assert!(screen.pointer.is_none());
+        assert_eq!(app.world().get::<MeshMaterial3d<NifMaterial>>(visible).unwrap().0, own);
+    }
+
+    #[test]
+    fn touch_uses_the_hit_screen_uvs_and_rejects_the_unused_glass() {
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = bevy::camera::CameraProjection::get_clip_from_view(&PerspectiveProjection::default());
+        camera.computed.target_info = Some(bevy::camera::RenderTargetInfo { physical_size: UVec2::new(1280, 960), scale_factor: 1.0 });
+        let at = GlobalTransform::IDENTITY;
+        let far = stock_screen();
+        let mut near = (*square()).clone();
+        near.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.2f32, 0.1], [1.0, 0.1], [1.0, 0.9], [0.2, 0.9]]);
+        let far_pose = Posed::new(&far, None, Mat4::from_translation(Vec3::new(0.0, 0.0, -10.0))).unwrap();
+        let near_pose = Posed::new(&near, None, Mat4::from_translation(Vec3::new(0.0, 0.0, -5.0))).unwrap();
+        let position = camera.world_to_viewport(&at, Vec3::new(0.0, 0.0, -5.0)).unwrap();
+        let far_expected = far_pose.uvs[0].lerp(far_pose.uvs[2], 0.5) / 0.8 * CANVAS;
+        let mut posed = [(PipBoyPart::Screen, far_pose, true), (PipBoyPart::Screen, near_pose, true)];
+        let near_expected = Vec2::new(0.6, 0.5) / 0.8 * CANVAS;
+        assert!(touch_canvas(&camera, &at, &posed, position).unwrap().distance(near_expected) < 0.01);
+        let margin = camera.world_to_viewport(&at, Vec3::new(0.8, 0.0, -5.0)).unwrap();
+        assert!(touch_canvas(&camera, &at, &posed, margin).is_none());
+        posed[1].2 = false;
+        assert!(touch_canvas(&camera, &at, &posed, position).unwrap().distance(far_expected) < 0.01);
+        posed[0].2 = false;
+        assert!(touch_canvas(&camera, &at, &posed, position).is_none());
     }
 
     fn lit(app: &App, glows: [Entity; 3]) -> [bool; 3] {

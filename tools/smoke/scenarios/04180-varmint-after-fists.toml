@@ -1,0 +1,14 @@
+[[scenario]]
+name = "varmint-after-fists"
+source = "owner report 2026-10-20: the varmint rifle not drawn in first person at Sunny's bottles (shoot-bottles), when the test aid drew the fists before VCG02 gave the rifle"
+note = "The fists' draw clip hangs the Weapon node from Bip01 R ForeTwist; before 2026-10-20 a weapon equipped while the fists were out kept that bone, and the rifle hung from the forearm below the view (its shapes culled). Here the console equips the rifle after the fists are drawn, as the quest's EquipItem did"
+areas = ["combat", "player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "crates/fnv-actor/src/player_clips.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "0007EA24:1,00004240:20", NVF_PLAY_TEST_LOOK = "7:46:-4", NVF_PLAY_TEST_CONTROL = "8:weapon,13:fire", NVF_PLAY_TEST_CONSOLE = "10:player.equipitem 0007EA24;10.3:close", NVF_PLAY_TEST_SHOTS = "12:varmint_after_fists.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = 'player First rig weapon none: now on \S*Bip01 R ForeTwist', label = "the fists drawn first" },
+  { re = 'player First rig weapon 0x0007EA24: now on \S*Bip01 R Hand', label = "the rifle equipped after them hangs from the hand" },
+  { re = 'combat: [1-9]\d* shots' },
+]

@@ -1,0 +1,24 @@
+[[scenario]]
+name = "hud-enemy-bar-linger"
+source = "issue #935 (docs/spec-notes/hud.md §8, point 5; private job hud_enemy5 b2): after the crosshair leaves a hurt restrained hostile out of combat its bar stays about 5.5 s, then goes (hud_target::LINGER_SECONDS). The capture's figure is a hostile's: a neutral's bar stayed at least 16-18 s there, a known divergence not checked here"
+note = "sneak-attack-critical's gecko (NVCrGecko placed at the player at 3 s, held by SetRestrained at 3.2 s, before its first frame, UNSEEN so nothing starts a fight), as the capture's restrained gecko; then the player is put 350 units south of it by MoveTo at 4 s, beyond activation reach, with the view on the sky from 2.9 s so the gecko in the player is never the activation target (the Talk prompt hides the bar). The player moves, not the gecko [observed, 2026-10-30, four direct runs]: a gecko moved by MoveTo got no body at all when restrained and moved within its first 0.3 s, kept its body where it stood when restrained first, and ran at a coyote in the gap when moved first; each left the crosshair's ray with nothing at its place and the bar off. hud_enemy5 b2 is a hostile's linger; this gecko is out of combat and neutral to a player it cannot see, and gets the same 5.5 s [design]"
+areas = ["hud"]
+paths = ["engine/nvf-play/src/hud_target.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:NVCrGecko:1:300:0,3.2:call:0xFF000000:SetRestrained:1,4:moveto:player:0xFF000000:0:-350:0,4.2:damage:0xFF000000:Health:5", NVF_PLAY_TEST_CONTROL = "6:aimactor", NVF_PLAY_TEST_LOOK = "2.9:0:60,9:0:60", NVF_PLAY_TEST_SHOTS = "8.5:enemy_bar_linger_on.png,11:enemy_bar_linger_held.png,17:enemy_bar_linger_gone.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 18
+expect = [
+  { re = 'test aid: aiming at actor FF[0-9A-F]{6}', label = "the view turned onto the gecko" },
+  { re = 'hud: enemy health \S.* 0xFF[0-9A-F]{6} \d+ %', label = "the hurt gecko under the crosshair has the bar" },
+  { re = 'hud: enemy health \S.* 0xFF[0-9A-F]{6} held by the linger', label = "the bar held after the crosshair left it" },
+  { gap = [{ re = 'hud: enemy health .* held by the linger' }, { text = "hud: enemy health off" }], range = [5.3, 8.0], label = "and gone about 5.5 s later" },
+]
+order = [[
+  { re = 'hud: enemy health \S.* 0xFF[0-9A-F]{6} \d+ %' },
+  { re = 'hud: enemy health .* held by the linger' },
+  { text = "hud: enemy health off" },
+]]
+forbid = [
+  { re = 'reticle: prompt ".*" on "Gecko"', label = "the gecko is never the activation target (that would hide its bar)" },
+]
+manual = "enemy_bar_linger_on.png: the gecko's bar; enemy_bar_linger_held.png: the sky, the bar still up; enemy_bar_linger_gone.png: no bar"

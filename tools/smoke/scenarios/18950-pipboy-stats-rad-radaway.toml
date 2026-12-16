@@ -1,0 +1,16 @@
+[[scenario]]
+name = "pipboy-stats-rad-radaway"
+source = "[design] #1899: hand-built Status RAD owns keyboard/controller A while its RadAway hint is shown; use the carried aid item and keep the tab (engine/nvf-play/src/pipboy.rs, pipboy/stats/mod.rs; docs/spec-notes/pipboy.md 5.1)"
+areas = ["pipboy", "aid"]
+paths = ["engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/test_aid.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-stats-rad-radaway-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItem:RadAway:1", NVF_PLAY_TEST_PIPBOY = "20:open,21:page=stats,22:tab=0,26:close", NVF_PLAY_TEST_PIPBOY_STATS = "23:sub=1", NVF_PLAY_TEST_KEYS = "24:a" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 28
+expect = [
+  "pipboy stats: Status RAD",
+  "test aid: real input Key(KeyA) pressed",
+  { re = 'pipboy stats: used RadAway on the body \(\d+ left\)', label = "the RAD action consumes RadAway" },
+  "aid: the player used RadAway",
+]
+forbid = ["pipboy stats: General", "pipboy: STATS General", "pipboy stats: RadAway not used"]
+order = [["pipboy stats: Status RAD", "test aid: real input Key(KeyA) pressed", "pipboy stats: used RadAway", "aid: the player used RadAway"]]

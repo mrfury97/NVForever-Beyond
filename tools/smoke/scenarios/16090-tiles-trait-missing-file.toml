@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-trait-missing-file"
+source = "chargen.md §4.1: the switch on with the file missing: the whole hand-built menu, from the start, working, one warning"
+note = "the aid NVF_PLAY_TEST_TRAIT_TILES reads the file as not there, as nothing may be written to the game's folder; a tree with no menu is the unit test readiness_needs_the_whole_file"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/selection_menu.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "TraitMenu", NVF_PLAY_TEST_TRAIT_TILES = "0:missing", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:menu:1084", NVF_PLAY_TEST_CHARGEN = "23:pick:Kamikaze,24:pick:Small Frame,26:done", NVF_PLAY_TEST_SHOTS = "25:tiles_trait_missing.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 30
+expect = [
+  { re = 'TraitMenu drawn by hand: menus\\trait_menu\.xml missing', count = 1, label = "said once" },
+  { re = 'tiles: TraitMenu drawn from tiles', count = 0, label = "nothing drawn from tiles" },
+  { text = "tile menu blur: TraitMenu", count = 0, label = "and no blur for it" },
+  { text = "chargen: trait menu open", count = 1 },
+  { text = "chargen: done, traits: Kamikaze, Small Frame", count = 1, label = "the hand-built menu works" },
+]

@@ -1,0 +1,29 @@
+[[scenario]]
+name = "dlssg-exit"
+source = "#2317, docs/design/dlss-frame-generation.md \"Exit\": the run ends in play with DLSS Frame Generation on: mode off for AppExit's last frame or immediately on WindowClosing, then shutdown mode off, null tags, the drain, DLSS's and DLSS-G's resources freed and slShutdown, in that order"
+note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-exit-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--no-voice", "--no-lodgen"]
+run_seconds = 24
+expect = [
+  { re = 'DLSS-G: options: mode On, ', label = "on before the exit" },
+  { re = "DLSS-G: exit: (DLSS-G's mode off for the last frame \\(AppExit\\)|the window closes: DLSS-G's mode off now: eOk)", label = "the mode off for AppExit or successfully before the closing window's surface is released" },
+  "DLSS-G: shutdown: options mode eOff: eOk",
+  { re = 'DLSS-G: shutdown: null tags \(frame \d+\): eOk' },
+  "DLSS-G: shutdown: slFreeResources(DLSS-G, viewport 0) eOk",
+  "DLSS: shutdown done: Streamline down before the Vulkan device and instance were released",
+]
+order = [[
+  { re = "DLSS-G: exit: (DLSS-G's mode off for the last frame \\(AppExit\\)|the window closes: DLSS-G's mode off now: eOk)" },
+  { text = "DLSS-G: shutdown: options mode eOff: eOk" },
+  { re = 'DLSS-G: shutdown: null tags' },
+  { text = "DLSS: shutdown: slFreeResources(DLSS, viewport 0) eOk" },
+  { text = "DLSS-G: shutdown: slFreeResources(DLSS-G, viewport 0) eOk" },
+  { text = "DLSS: shutdown: slShutdown eOk" },
+  { text = "DLSS: shutdown done" },
+]]
+forbid = [{ text = "Validation Error", label = "a Vulkan validation error" }, { text = "shutdown finished with failures", label = "a failed step at shutdown" }, { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk" }, { re = '\]\[streamline\]\[error\]', label = "an error from Streamline in dlssg-exit (e.g. a tagged image's format it cannot read)" }]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "terminal-image-note"
+source = "#6147: a terminal item whose note is an image note (NOTE DATA 2) shows the note's picture (its XNAM texture) on the screen, not its name; a picture that cannot be read leaves the name; Back returns to the list (docs/spec-notes/hacking.md section 6)"
+note = "Placed by the console (neither is placed in FalloutNV.esm): genericMetroProtectronTerminalSubMenu01 (000C0C7F, unlocked) as FF000000, whose map entry opens MetroMapNote01 (000C0C7E, Image, XNAM Architecture\\Urban\\MetroMap.dds, in Fallout - Textures.bsa); LOBESecurityTerminal (0005C6C7, unlocked) as FF000001, whose Security System Login, then 'Saved Feed Still: 8:14am', opens LOBsecurityPhoto01 (0005C6DE, Image, XNAM Clutter\\LOBEcam01.dds, in no archive of the game) [observed: FalloutNV.esm TERM and NOTE records, fnvtool bsa list, 2026-12-07]"
+areas = ["terminal"]
+paths = ["engine/nvf-play/src/terminal*", "engine/nvf-play/src/terminal/**"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "8:player.placeatme 000C0C7F 1;8.3:player.placeatme 0005C6C7 1;8.6:close", NVF_PLAY_TEST_TERMINAL = "20:open:FF000000,22:item:0,25:back,27:exit,30:open:FF000001,32:item:0,34:item:2,36:back,38:exit", NVF_PLAY_TEST_SHOTS = "24:terminal-image-note.png" }
+args = ["--cell", "2EOMichaelAngelo", "--play", "--no-voice"]
+run_seconds = 42
+expect = [
+  { re = 'terminal: chose "[^"]+" of genericMetroProtectronTerminalSubMenu01: result .*, note MetroMapNote01', label = "the map entry is chosen and opens its image note" },
+  { re = 'terminal: note MetroMapNote01 shows its picture textures\\architecture\\urban\\metromap.dds', count = 1, label = "the screen shows the note's picture" },
+  { re = 'terminal: note LOBsecurityPhoto01: its picture textures\\clutter\\lobecam01.dds could not be read; its name is shown', count = 1, label = "a picture the game lacks leaves the note's name" },
+]
+order = [['shows its picture', 'terminal: back from the note to the list', 'could not be read']]

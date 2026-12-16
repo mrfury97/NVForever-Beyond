@@ -1,0 +1,27 @@
+[[scenario]]
+name = "volumetric-light-clouds"
+source = "[design, #3032] docs/design/volumetric-medium.md (The near grid and the light in the air, The visibility), engine/nvforever/src/medium_air_grid.rs (prepare_air_volume, air_cloud_source), medium_air_grid.wesl (AIR_LIGHT_VOLUME) and sun_visibility.rs (CloudVolumeFrame): the light in the air with the Volumetric clouds and Cloud shadows rows on, at Goodsprings at noon under NVBlackMountainWeather: the surfaces take their cloud shadows from the clouds' light volume and the air takes the same source, its light-volume grid and mean pipelines compile, and the grid pass and the composite draw, without a 'not drawn' reason or a shader, pipeline or rendering error. The look is checked in pictures by hand; run it with --slots 1 (three games compiling the march at once outrun the run)"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/sun_visibility*", "engine/nvforever/src/light_volume_reader.wesl", "engine/nvforever/src/volumetric_clouds_lightvol*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--sun-shadows", "--graphics-only", "volumetric-clouds,cloud-shadows,volumetric-light"]
+run_seconds = 40
+expect = [
+  { re = 'volumetric medium: light in the air on: grid \d+x\d+x\d+ to \d+ units, ', label = "the light's gate opens" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_grid_volume_pipeline', label = "the grid's light-volume variant compiles (AIR_LIGHT_VOLUME, the shared reader linked)" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_cloud_mean_pipeline', label = "the mean pass compiles" },
+  { re = 'cloud shadows: source the light volume \(', label = "the surfaces read the light volume (sun_visibility.rs)" },
+  { text = "volumetric medium: light in the air: cloud shadow source the light volume (", label = "the air reads the same light volume" },
+  { text = "volumetric medium: light in the air: grid drawn from the clouds' light volume (its mean transmittance copied into the reference)", label = "the light-volume variant itself was dispatched, after the mean pass and its copy (not the flat grid)" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, ", label = "the light was composed" },
+]
+forbid = [
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn" },
+  { text = "a pipeline of the light volume failed", label = "the light volume's variant failed and the air fell back" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_', label = "a pipeline of the light failed" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error with the light volume in the air" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the light volume in the air" },
+  { text = "failed to process shader", label = "a shader of the light that does not build" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "panicked", label = "a panic" },
+]

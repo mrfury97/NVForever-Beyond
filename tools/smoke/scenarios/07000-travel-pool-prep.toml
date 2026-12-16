@@ -1,0 +1,15 @@
+[[scenario]]
+name = "travel-pool-prep"
+source = "PR #6900 (#6887): exterior travel cells wait for the read pool under the loading screen so their models and terrain/water textures are prepared off the main thread instead of stalling the arrival frames"
+note = "Starts in GSDocMitchellHouse, travels via cow to FreesideWorld (-2, -3) at 4 s, and checks that Freeside's exterior cells are drawn with their models and textures prepared on the read pool before the loading screen drops"
+areas = ["loading", "streaming"]
+paths = ["engine/nvforever/src/world.rs", "engine/nvforever/src/terrain.rs", "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/texture.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:cow FreesideWorld -2 -3;4.3:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--plugins", "FalloutNV.esm", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 10
+order = [[
+  "travel to worldspace 0010BEEA (FreesideWorld)",
+  { re = "world: the travel's cells drawn: (?P<n>\\d+) with their models and textures prepared on the read pool, 0 before", range = [9, 100], label = "Freeside's exterior travel cells are drawn with models and textures prepared on the read pool" },
+  "loading screen down after",
+]]
+forbid = ["test aid NVF_STREAM_POOL_WAIT=0"]

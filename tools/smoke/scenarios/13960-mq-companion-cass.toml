@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-companion-cass"
+kind = "tool"
+source = "addon-companions report (2026-10-28): the headless companion walkthrough crates/fnv-game/walkthrough/companion-cass.actions.json, Heartache by the Number (VCassCompanion), the NCR evidence path: Cass hired at the Mojave Outpost, the three caravan sites, the two letters, Jackson, Calm Heart (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/companion-cass.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/perks.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/companion-cass.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Cass hired.var.bCassHired", equals = 1.0, label = "companion-cass, milestone: Cass hired: var.bCassHired = 1.0" },
+  { json = "observations.?label=milestone: Cass hired.var.bHumanoidInParty", equals = 1.0, label = "companion-cass, milestone: Cass hired: var.bHumanoidInParty = 1.0" },
+  { json = "observations.?label=milestone: Heartache by the Number started (stage 10).stage", equals = 10, label = "companion-cass, milestone: Heartache by the Number started (stage 10): stage = 10" },
+  { json = "observations.?label=milestone: Heartache by the Number started (stage 10).var.iCaravanQuestStages", equals = 1.0, label = "companion-cass, milestone: Heartache by the Number started (stage 10): var.iCaravanQuestStages = 1.0" },
+  { json = "observations.?label=milestone: VCassCompanion 50 (find evidence).stage", equals = 50, label = "companion-cass, milestone: VCassCompanion 50 (find evidence): stage = 50" },
+  { json = "observations.?label=milestone: VCassCompanion 50 (find evidence).var.iCaravanQuestStages", equals = 11.0, label = "companion-cass, milestone: VCassCompanion 50 (find evidence): var.iCaravanQuestStages = 11.0" },
+  { json = "observations.?label=milestone: VCassCompanion 60.stage", equals = 60, label = "companion-cass, milestone: VCassCompanion 60: stage = 60" },
+  { json = "observations.?label=milestone: VCassCompanion 60.objective.60.displayed", equals = true, label = "companion-cass, milestone: VCassCompanion 60: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: Heartache by the Number completed (stage 100).completed", equals = true, label = "companion-cass, milestone: Heartache by the Number completed (stage 100): completed = true" },
+  { json = "observations.?label=milestone: Heartache by the Number completed (stage 100).stage", equals = 100, label = "companion-cass, milestone: Heartache by the Number completed (stage 100): stage = 100" },
+  { json = "observations.?label=final: Calm Heart given to the player's teammates.value", equals = 1.0, label = "companion-cass, final: Calm Heart given to the player's teammates: value = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the companions report (handoff doc section to be added by the coordinator)"

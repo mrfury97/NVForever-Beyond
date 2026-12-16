@@ -1,0 +1,14 @@
+[[scenario]]
+name = "blast-perks-grenade-both"
+source = "#1569 (docs/spec-notes/perk-entry-points.md §2): the same grenade with both perks: each on its side of one blast, the damage changed and DT 25"
+note = "The damage falls off with where the blast lands, so the check reads the perks line. The order (the damage perk, then the DT) is not read here: fnv-combat a_blast_passes_the_damage_and_dt_entry_points has it. the shot catches the player in about 6 runs of 10 (#1581): a missing blast line fails this scenario, so rerun it before reading more into that"
+areas = ["combat", "perks"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/damage.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_EQUIP = "0007EA25", NVF_PLAY_TEST_GIVE = "0007EA26:8", NVF_PLAY_TEST_CONSOLE = "4:player.addperk DemolitionExpert;player.addperk HitTheDeck;player.getav health;4.6:close;14:player.getav health;14.4:close", NVF_PLAY_TEST_LOOK = "6:46:-75", NVF_PLAY_TEST_CONTROL = "7:weapon,10:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 18
+expect = [
+  { re = 'combat: explosion 40mmGrenadeExplosion at', label = "the grenade goes off" },
+  { re = 'combat: blast 40mmGrenadeExplosion on 0x00000014 at \d+: [\d.]+ health damage', label = "the blast catches the player (both perks held)" },
+  { re = '''combat: perks on 0x00000014's blast on 0x00000014: attacker \[DemolitionExpert\], target \[HitTheDeck\]: damage ([\d.]+) -> (?!\1,)[\d.]+, DT 25\.0''', label = "both perks act on one blast: the damage changed and DT 25" },
+]

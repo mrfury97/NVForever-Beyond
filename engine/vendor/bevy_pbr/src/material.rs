@@ -740,6 +740,8 @@ pub type DrawMaterial = (
     SetMeshBindGroup<2>,
     SetMaterialBindGroup<MATERIAL_BIND_GROUP_INDEX>,
     DrawMesh,
+    // NVForever RTGI volume: says a watched draw was issued (mesh_view_bindings.rs).
+    NvfRtgiDrawn,
 );
 
 /// Sets the bind group for a given [`Material`] at the configured `I` index.
@@ -1509,6 +1511,19 @@ pub(crate) fn specialize_material_meshes(
                     | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits())
                     | mesh_pipeline_key_bits;
 
+                // NVForever surface buffer (engine/vendor/README.md, #6151): only what the main
+                // opaque pass draws gets its targets; the queue below puts the same material in
+                // the same phase (`nvf_main_pass_phase`).
+                if mesh_key.contains(MeshPipelineKey::NVF_SURFACE_BUFFER)
+                    && !nvf_drawn_in_main_opaque_pass(nvf_main_pass_phase(
+                        material.properties.alpha_mode,
+                        material.properties.render_phase_type,
+                        view_key.contains(MeshPipelineKey::VIEW_TRANSMISSION_TEXTURE),
+                    ))
+                {
+                    mesh_key.remove(MeshPipelineKey::NVF_SURFACE_BUFFER);
+                }
+
                 if let Some(lightmap) = render_lightmaps.render_lightmaps.get(visible_entity) {
                     mesh_key |= MeshPipelineKey::LIGHTMAPPED;
 
@@ -1577,6 +1592,38 @@ pub(crate) fn specialize_material_meshes(
     world
         .resource_mut::<SpecializedMaterialPipelineCache>()
         .retain(|view, _| all_views.contains(view));
+}
+
+// NVForever surface buffer (engine/vendor/README.md, #6151): Bevy's queue rule, moved out of
+// `queue_material_meshes` unchanged so that `specialize_material_meshes` reads the same one.
+/// The phase `queue_material_meshes` puts a material in on a view: the material's own phase
+/// (`render_phase_type`, from its alpha mode, or transmissive when it reads the view
+/// transmission texture or renders before transmission) on a view with
+/// `ScreenSpaceTransmission` (which sets `MeshPipelineKey::VIEW_TRANSMISSION_TEXTURE`), else
+/// the phase of its alpha mode alone.
+pub fn nvf_main_pass_phase(
+    alpha_mode: AlphaMode,
+    render_phase_type: RenderPhaseType,
+    has_transmission: bool,
+) -> RenderPhaseType {
+    if !has_transmission {
+        // Fall back to rendering based on alpha mode when `ScreenSpaceTransmission` is disabled
+        match alpha_mode {
+            AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply => {
+                RenderPhaseType::Transparent
+            }
+            AlphaMode::Opaque | AlphaMode::AlphaToCoverage => RenderPhaseType::Opaque,
+            AlphaMode::Mask(_) => RenderPhaseType::AlphaMask,
+        }
+    } else {
+        render_phase_type
+    }
+}
+
+/// Whether bevy_core_pipeline's main opaque pass draws a phase (the opaque and alpha-mask
+/// phases); the transmissive and transparent passes draw the others.
+pub fn nvf_drawn_in_main_opaque_pass(phase: RenderPhaseType) -> bool {
+    matches!(phase, RenderPhaseType::Opaque | RenderPhaseType::AlphaMask)
 }
 
 // NVForever material queue probe (#1803, engine/vendor/README.md): this resource and its
@@ -1735,19 +1782,13 @@ pub fn queue_material_meshes(
                 continue;
             };
 
-            let render_phase_type = if !has_transmission {
-                // Fall back to rendering based on alpha mode when `ScreenSpaceTransmission` is disabled
-                match material.properties.alpha_mode {
-                    AlphaMode::Blend
-                    | AlphaMode::Premultiplied
-                    | AlphaMode::Add
-                    | AlphaMode::Multiply => RenderPhaseType::Transparent,
-                    AlphaMode::Opaque | AlphaMode::AlphaToCoverage => RenderPhaseType::Opaque,
-                    AlphaMode::Mask(_) => RenderPhaseType::AlphaMask,
-                }
-            } else {
-                material.properties.render_phase_type
-            };
+            // NVForever surface buffer: the rule moved into `nvf_main_pass_phase`, unchanged, so
+            // that specialization (above) reads the same one.
+            let render_phase_type = nvf_main_pass_phase(
+                material.properties.alpha_mode,
+                material.properties.render_phase_type,
+                has_transmission,
+            );
 
             match render_phase_type {
                 RenderPhaseType::Transmissive => {

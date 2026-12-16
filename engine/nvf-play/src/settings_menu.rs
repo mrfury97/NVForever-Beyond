@@ -52,7 +52,9 @@ pub fn menu_of(world: &World, settings: &Settings) -> Menu {
             tabs.push(menu::Tab { name: t.name.to_string(), label: on_page(t.name), categories });
         }
     }
-    Menu { version: env!("CARGO_PKG_VERSION").to_string(), layout: layout_stamp(), tabs }
+    // The whole build, so two nightlies of one version never share a menu file (the
+    // launcher compares it with its own, docs/design/nightly-channel.md §3).
+    Menu { version: nvf_build::describe().to_string(), layout: layout_stamp(), tabs }
 }
 
 fn layout_stamp() -> String {
@@ -198,7 +200,7 @@ mod tests {
         let app = app();
         let w = app.world();
         let m = menu_of(w, w.resource::<Settings>());
-        assert_eq!((m.version.as_str(), m.layout.clone()), (env!("CARGO_PKG_VERSION"), layout_stamp()));
+        assert_eq!((m.version.as_str(), m.layout.clone()), (nvf_build::describe(), layout_stamp()));
         let tabs: Vec<&str> = m.tabs.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(tabs, ["Gameplay", "Display", "Audio"], "in the table's order, a tab with no rows left out");
         let g = &m.tabs[0];
@@ -268,7 +270,7 @@ mod tests {
         assert_eq!(row("button-style").shown_with, Some(controller));
         assert_eq!(row("upscaler-quality").shown_with, Some(menu::Rule {
             parent: "upscaler".into(),
-            choices: vec!["FSR 3.1".into(), "DLSS".into(), "SGSR 2".into(), "MetalFX".into()],
+            choices: vec!["FSR 3.1".into(), "DLSS".into(), "SGSR 2".into(), "Bilinear".into(), "MetalFX".into()],
             why: String::new(),
         }));
         assert!(row("a-later-row").shown_with.is_none());

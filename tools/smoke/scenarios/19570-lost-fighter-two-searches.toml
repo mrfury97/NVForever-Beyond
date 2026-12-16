@@ -1,0 +1,21 @@
+[[scenario]]
+name = "lost-fighter-two-searches"
+source = "[design, #2010; documented: GECK wiki Combat Search] Lost ends after the configured complete searches, not ordinary alarm or forget expiry (docs/design/alert.md section 2)"
+note = "[design: synthetic setup; engine/nvf-play/src/script.rs::Runtime::aid, crates/fnv-game/src/actor_values.rs::capped, crates/fnv-game/src/detection.rs::Settings::evaluate] A lone created gecko in Doc Mitchell's navigable interior; disable Doc so there is no second combatant. StartCombat at 6 s, then use set_av (which resolves actor value names separately from references) for gecko Perception 0 and player Sneak 1000 and Invisibility 100; sneak and move the player 600 units from the gecko at 15 s. Detection clamps Perception to 1 and Sneak to 100. Low Perception keeps a stationary unseen player Hidden even when Sneak does not enter the measurement; Invisibility removes the visual term and sneaking adds target skill when seen. Detection stays enabled. Two searches allow six 30 s walks plus six 4 s looks (crates/fnv-ai/src/alert.rs); 250 s includes the loss delay and scheduling margin. The ordered expectations require the same hostile's completion before Lost -> Normal. Passed in the game: 1 of 2, then 2 of 2 complete searches, then Lost to Normal [observed: smoke run 2026-11-13]."
+areas = ["alert", "combat-groups", "detection"]
+paths = ["crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/combat_group.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONTROL = "14:sneak", NVF_PLAY_TEST_SCRIPT = "2:call:DocMitchellREF:Disable,3:call:player:PlaceAtMe:NVCrGecko:1,4:moveto:0xFF000000:player:0:300:0,6:combat:0xFF000000:player,14:set_av:0xFF000000:Perception:0,14:set_av:player:Sneak:1000,14:set_av:player:Invisibility:100,15:moveto:player:0xFF000000:0:-600:0" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 250
+expect = [
+  { re = 'ai \[.*\] .*0xFF000000: searches for the player', label = "the lone hostile walks its search" },
+]
+order = [[
+  { re = 'alert: .*FF000000 Combat . Lost', label = "the hostile loses the hidden player" },
+  { re = 'combat group: .*FF000000 has searched its share for the player \(1 of 2 complete searches\)', label = "one search is insufficient" },
+  { re = 'combat group: .*FF000000 has searched its share for the player \(2 of 2 complete searches\)', label = "both searches complete before giving up" },
+  { re = 'alert: .*FF000000 Lost . Normal', label = "only then does the hostile leave Lost", known_failing = "#5126: since 36771e3f5 (#4990) a StartCombat order outlasts a Lost party's finished searches, as that commit's tests require; which rule holds is the owner's decision (owner-review.md)" },
+]]
+forbid = [
+  { re = 'alert: .*FF000000 Lost . Combat', label = "the hidden player is not re-detected during the fixture" },
+]

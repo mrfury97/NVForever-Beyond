@@ -158,7 +158,7 @@ fn sprint_eases_out_for_a_hotkey_swap_and_resumes_with_the_key_held() {
     scene.animation(WeaponAnim::default());
     scene.app.update();
     assert_eq!(scene.equipped(), [SECOND]);
-    assert!(!scene.control().weapon_out);
+    assert!(scene.control().weapon_out, "drawn before the swap, drawn after (#5297)");
     assert!(
         scene.sprinting(),
         "holding sprint still resumes it after the swap"
@@ -323,4 +323,92 @@ fn default_unarmed_equip_and_ready_item_cancellation_still_work() {
         "a deliberate Ready Item redraw cancels the swap"
     );
     assert!(scene.control().weapon_out);
+}
+
+#[test]
+fn a_drawn_weapon_stays_drawn_across_a_hotkey_swap() {
+    // #5297: no Ready Item needed after swapping from a drawn weapon.
+    let mut scene = Scene::new(true, true);
+    scene.tap(Control::Hotkey3);
+    assert!(!scene.control().weapon_out, "the weapon in hand is put away first");
+    scene.animation(WeaponAnim {
+        holstering: true,
+        ..default()
+    });
+    scene.app.update();
+    assert_eq!(scene.equipped(), [FIRST]);
+    scene.animation(WeaponAnim::default());
+    scene.app.update();
+    assert_eq!(scene.equipped(), [SECOND]);
+    assert!(scene.control().weapon_out);
+    assert!(!scene.app.world().resource::<WeaponWheel>().swap_pending());
+}
+
+#[test]
+fn a_draw_that_is_not_the_players_does_not_drop_the_swap() {
+    // #5419: a script's SetWeaponOut (a sprint or animation mod) during the holster used
+    // to call the swap off; now the swap goes on and the new weapon comes out drawn.
+    let mut scene = Scene::new(true, true);
+    scene.tap(Control::Hotkey3);
+    scene.app.world_mut().resource_mut::<PlayerControl>().weapon_out = true;
+    scene.animation(WeaponAnim {
+        holstering: true,
+        ..default()
+    });
+    scene.app.update();
+    assert!(!scene.control().weapon_out, "put away again");
+    assert!(scene.app.world().resource::<WeaponWheel>().swap_pending());
+    assert_eq!(scene.equipped(), [FIRST]);
+    scene.animation(WeaponAnim::default());
+    scene.app.update();
+    assert_eq!(scene.equipped(), [SECOND]);
+    assert!(scene.control().weapon_out);
+}
+
+#[test]
+fn a_swap_asked_for_while_sprinting_and_attacking_is_kept_until_the_holster_ends() {
+    // #5419: the press during sprint and a held attack is not dropped, however long the
+    // clip in hand takes to end (up to the wait's limit), and pressing again does not
+    // restart the wait.
+    let mut scene = Scene::new(true, true);
+    {
+        let mut inertia = scene.app.world_mut().resource_mut::<MovementInertia>();
+        inertia.advanced = true;
+        inertia.sprint = true;
+    }
+    scene
+        .app
+        .world_mut()
+        .resource_mut::<Bindings>()
+        .rebind(Control::Sprint, Input::Key(KeyCode::KeyG));
+    scene.app.world_mut().resource_mut::<MoveIntent>().forward = 1.0;
+    scene.button(Control::Sprint, true);
+    scene.button(Control::Use, true);
+    scene.app.update();
+    // The attack clip still has the weapon in hand.
+    scene.tap(Control::Hotkey3);
+    for _ in 0..5 {
+        scene.app.update();
+        scene.tap(Control::Hotkey3);
+    }
+    assert!(scene.app.world().resource::<WeaponWheel>().swap_pending());
+    assert_eq!(scene.equipped(), [FIRST]);
+    scene.button(Control::Use, false);
+    scene.animation(WeaponAnim::default());
+    scene.app.update();
+    assert_eq!(scene.equipped(), [SECOND]);
+    assert!(scene.control().weapon_out);
+}
+
+#[test]
+fn picking_the_weapon_in_hand_while_a_swap_waits_calls_it_off() {
+    let mut scene = Scene::new(true, true);
+    scene.tap(Control::Hotkey3);
+    assert!(scene.app.world().resource::<WeaponWheel>().swap_pending());
+    scene.tap(Control::Hotkey1);
+    assert!(!scene.app.world().resource::<WeaponWheel>().swap_pending());
+    assert!(scene.control().weapon_out, "the weapon in hand comes back as it was");
+    scene.animation(WeaponAnim::default());
+    scene.app.update();
+    assert_eq!(scene.equipped(), [FIRST]);
 }

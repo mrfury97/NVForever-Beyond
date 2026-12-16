@@ -1,0 +1,22 @@
+[[scenario]]
+name = "pipboy-screen-text"
+source = "docs/spec-notes/pipboy.md §3 'Text edges': eight stills each of S.P.E.C.I.A.L., Status, Skills, ITEMS and DATA on the arm at 1280 x 720, for the edge measure (median of the eight, the beam drops out)"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy/device_screen.rs", "engine/nvforever/src/pipboy_arm.rs", "engine/nvf-assets/src/nif_material.wesl"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,13.5:page=stats,14:tab=1,17.5:tab=0,21:tab=2,24.5:page=items,28:page=data,31.5:close", NVF_PLAY_TEST_SHOTS = "15.0:pipboy_text_special_1.png,15.3:pipboy_text_special_2.png,15.6:pipboy_text_special_3.png,15.9:pipboy_text_special_4.png,16.2:pipboy_text_special_5.png,16.5:pipboy_text_special_6.png,16.8:pipboy_text_special_7.png,17.1:pipboy_text_special_8.png,18.5:pipboy_text_status_1.png,18.8:pipboy_text_status_2.png,19.1:pipboy_text_status_3.png,19.4:pipboy_text_status_4.png,19.7:pipboy_text_status_5.png,20.0:pipboy_text_status_6.png,20.3:pipboy_text_status_7.png,20.6:pipboy_text_status_8.png,22.0:pipboy_text_skills_1.png,22.3:pipboy_text_skills_2.png,22.6:pipboy_text_skills_3.png,22.9:pipboy_text_skills_4.png,23.2:pipboy_text_skills_5.png,23.5:pipboy_text_skills_6.png,23.8:pipboy_text_skills_7.png,24.1:pipboy_text_skills_8.png,25.5:pipboy_text_items_1.png,25.8:pipboy_text_items_2.png,26.1:pipboy_text_items_3.png,26.4:pipboy_text_items_4.png,26.7:pipboy_text_items_5.png,27.0:pipboy_text_items_6.png,27.3:pipboy_text_items_7.png,27.6:pipboy_text_items_8.png,29.0:pipboy_text_data_1.png,29.3:pipboy_text_data_2.png,29.6:pipboy_text_data_3.png,29.9:pipboy_text_data_4.png,30.2:pipboy_text_data_5.png,30.5:pipboy_text_data_6.png,30.8:pipboy_text_data_7.png,31.1:pipboy_text_data_8.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 33
+order = [[
+  "pipboy: up, page ITEMS tab Weapons",
+  "pipboy: the menus are on the model's screen",
+  "pipboy: STATS S.P.E.C.I.A.L.",
+  "pipboy: STATS Status",
+  "pipboy: STATS Skills",
+  "pipboy: ITEMS",
+  "pipboy: DATA",
+  "pipboy: down",
+]]
+manual = "the edges: in target/smoke/…/pipboy_text_*.png (special, status, skills, items, data), on the median of the stills, the median 10-to-90 % width in pixels of every text edge with enough contrast, along rows and columns (a hard one-pixel step measures 0.8); the original's text measures about 1.6 px, titles 1.8 to 2.1 (pipboy.md section 3)"
+forbid = [
+  { text = "up, but the menus are not on the arm", label = "the arm up with nowhere to show the menus (#1330)" },
+]

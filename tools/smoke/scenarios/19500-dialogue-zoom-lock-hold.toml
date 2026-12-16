@@ -1,0 +1,16 @@
+[[scenario]]
+name = "dialogue-zoom-lock-hold"
+source = "[owner decision 2026-11-13, #2254] docs/design/dialogue-play.md section 8: the dialogue zoom locks the view, which follows the speaker throughout the conversation"
+note = "[design, #2254] Chet's conversation starts at 11 s; choices wait 12 s. No view input. The final framing sample is logged on leaving, after at least six conversation seconds. Bound is 0.5 degrees from the framing point. Living world; no freeze switch."
+areas = ["dialogue", "camera"]
+paths = ["engine/nvf-play/src/dialogue_look.rs", "engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "12" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+run_seconds = 45
+expect = [
+  { re = 'dialogue zoom: in on GSChetRef \(its head as drawn\)', label = "a drawn face supplies the zoom" },
+  { re = 'dialogue look: framing after (?P<n>[\d.]+) s: GSChetRef offset', range = [6, 1000], all = true, label = "conversation held beyond five seconds" },
+  { re = 'dialogue look: framing after [\d.]+ s: GSChetRef offset (?P<n>[\d.]+) degrees \(locked=true\)', range = [0, 0.5], all = true, label = "face remains at the framing point at the end" },
+  { text = "dialogue look: the view was moved", count = 0, label = "no input takeover" },
+  { text = "dialogue: conversation with GSChetRef ended", label = "conversation completes" },
+]

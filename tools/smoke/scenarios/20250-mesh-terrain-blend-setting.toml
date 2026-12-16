@@ -1,0 +1,24 @@
+[[scenario]]
+name = "mesh-terrain-blend-setting"
+source = "[design] #2661: the Graphics row mesh-terrain-blend (Blend meshes into ground) on from the command line draws the default look, 8:surface:height:512:full, with STAT and SCOL shapes in the census (engine/nvforever/src/mesh_terrain_blend.rs follow_setting, setting_config; graphics.rs; settings.rs)"
+areas = ["rendering", "terrain", "graphics"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/terrain_surface.*", "engine/nvforever/src/terrain_surface_mips.wgsl", "engine/nvforever/src/terrain.*", "engine/nvforever/src/world.rs", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvf-assets/src/nif_surface_bindings.wesl", "engine/nvf-assets/src/nif_material.wesl"]
+env = { RUST_LOG = "info,nvforever::mesh_terrain_blend=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages", "--graphics-only", "mesh-terrain-blend"]
+run_seconds = 20
+manual = "[design] Compare the same view with the row off: road shoulders and rock feet take the ground's colour and light within 8 units of it, road tops stay as they are. No golden updates."
+expect = [
+  { re = 'graphics: .*meshes blended into the ground', label = "the row's switch is on" },
+  { re = 'mesh terrain blend: start band=8 variant=surface resolution=512 noise=0 shape=height shading=full weight-version=1', count = 1, label = "the row's look: 8:surface:height:512:full, started once" },
+  { re = 'mesh terrain blend: colour atlas resolution=512 atlas=1536x1536 rgba16f colour-mib=24 levels=10 ', label = "the default atlas fits the device (512 texels per cell with its ten-level mip chain, 48 MiB front and back)" },
+  { re = 'mesh terrain blend: assembly epoch=[0-9]+ request=[0-9]+ copied=[0-9]+ baked=[1-9][0-9]* .* levels=10', label = "the baked cells' ten levels are assembled" },
+  { re = 'mesh terrain blend: ready eligible-shapes=([1-9][0-9]*) resident-cells=[1-9] generation=[0-9]+ variant=surface shape=height resolution=512 shading=full weight-version=1 stat-shapes=', range = [1, 1000000], label = "nonzero eligible shapes and a published cache in the row's look" },
+  { re = 'mesh terrain blend: ready .* scol-shapes=[0-9]+', label = "the census counts SCOL shapes by their base type" },
+  { re = 'mesh terrain blend: census-shape ref=0x[0-9A-F]{8} base=0x[0-9A-F]{8} model=.+ shape=[0-9]+ status=(eligible|excluded) first-reason=[a-z-]+ reasons=[a-z+-]+ base-type=(STAT|SCOL)', label = "census lines name the base type" },
+  { re = 'mesh terrain blend: start band=8 variant=surface resolution=512 noise=0 shape=height shading=full weight-version=1 detail=layers', count = 1, label = "the landscape's own layers are sampled near the camera (a bindless device)" },
+  { re = 'mesh terrain blend: publication .* detail=layers palette-images=([1-9][0-9]*) palette-samplers=[1-9][0-9]* detail-quadrants=[1-9][0-9]* colour-quadrants=', range = [1, 384], label = "the publication's palette holds the layer images, within its 384 entries" },
+  { re = 'mesh terrain blend: ready .* scol-shapes=[0-9]+ detail=layers detail-quadrants=[1-9][0-9]*', label = "the ready line says the publication supplies layer detail" },
+  { re = 'mesh terrain blend: publication .*colour-quadrants=\[[^\]]*:(palette-images-full|palette-samplers-full|image-not-loaded|unresolved-materials)', max = 0, label = "no quadrant falls back for want of palette room, images or materials" },
+  { re = 'mesh terrain blend: rejected', max = 0, label = "nothing refused" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors" },
+]

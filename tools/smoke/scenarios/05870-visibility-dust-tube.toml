@@ -1,0 +1,12 @@
+[[scenario]]
+name = "visibility-dust-tube"
+source = "docs/spec-notes/nif.md §6 \"Visibility controllers\": an Active NiVisController no sequence drives plays looping on its own cycle; the dust tube south of Goodsprings (FXDustMeshTube01 ref 0017175D, fxdustmeshtube01.nif) hides its DustTube node from 4.03 s to 7.43 s of a 56.7 s loop; the exit line counts the switch (no frames: the tube is faint at this distance)"
+areas = ["effects", "animation"]
+paths = ["engine/nvf-assets/src/anim_play.rs", "engine/nvf-assets/src/model.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--world", "WastelandNV", "--pos=-64374,-18700,6900", "--heading", "180", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { re = 'fxdustmeshtube01\.nif: 1 visibility track\(s\) of controllers of their own', label = "the dust tube's own visibility controller is read" },
+  { re = 'animation: .*, (?P<n>\d+) switches of nodes shown and hidden', range = [1, 1000000], label = "nodes switch on their own cycles" },
+]

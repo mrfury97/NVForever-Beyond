@@ -149,6 +149,27 @@ opcode keys come from the opcode table if one is available (§5.2). The same `Ki
 `Kind::Stub` / `Kind::NoOp` statuses apply, so `script-stubs` and the coverage tooling work
 unchanged.
 
+As built, the extender functions are dispatched by name through the script VM,
+`Game::ext_call` and the ordered dispatchers of `fnv_game::nvse` (`NVSE_DISPATCHERS`, each
+named by its module). The checked-in registry
+`crates/fnv-game/data/extender_registry.tsv` (#7895) lists each reachable extender name
+and alias with its owner (a dispatcher, `call` or `script`). `nvse::call` uses the owner
+to go straight to a dispatcher. A registry entry establishes that the name reaches
+code. A handler can still be a stub or implement only part of a command.
+
+The registry test and `fnvtool` coverage use the same probe. It first tries the name
+on the player in an empty game without arguments. For an unresolved `Set…` name it
+retries with two integers so both `value [form]` and `form value` setters get a value.
+Each attempt checks dispatchers, then `nvse::call`'s own handlers, then a compiled
+query for names the compiler recognizes. This lets a script alias reach its canonical
+setter and keeps words that evaluate as text out of the script results. Direct
+handlers such as `GetMDT` still count. Flow statements belong to the compiler.
+
+`crates/fnv-game/tests/extender_registry.rs` fails when a listed name stops reaching
+its owner, an unlisted one starts, or two dispatchers answer one name. Update the
+list in the same change as the handler. The test's header gives the command to
+regenerate it.
+
 ### 5.2 Getting the scripts: compile from source
 
 Mods ship both `SCDA` (compiled bytes) and, usually, `SCTX` (source text)
@@ -284,7 +305,7 @@ render-state switches, the game's own caches. Each one is classified:
   Compiler parity (§5.2) is `L5.script.compile.vanilla`.
 - **Coverage tables**: `script-function-coverage.md`'s method extended with an origin column.
   Status per function as now: match / wrong / no-system / open.
-- **Smoke scenarios** (tools/smoke/scenarios.toml): one per phase, running a small test
+- **Smoke scenarios** (tools/smoke/scenarios/): one per phase, running a small test
   plugin (our own, written for the test, never a third-party mod) that uses the phase's
   functions and logs the results.
 - **Real mods** are only used on the owner's machine and are never committed. A list of

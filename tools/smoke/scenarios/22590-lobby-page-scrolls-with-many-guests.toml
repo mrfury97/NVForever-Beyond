@@ -1,0 +1,20 @@
+[[scenario]]
+name = "lobby-page-scrolls-with-many-guests"
+source = "[design] docs/design/coop-lobby-browser.md (the lobby page scrolls when its rows do not fit the view): the host's page lists up to six players, each guest with Kick and Ban, so it is taller than the view; the title stays, a window of the rest shows with a count of what is out of sight, and choosing a button out of sight scrolls to it"
+note = "Hosts a lobby on UDP port 27991 with the matchmaking service in the game (NVF_COOP_SIGNAL=local) and five made-up guests listed (NVF_COOP_TEST_FAKE_GUESTS=5; nothing connects). The lobby aid opens the page at 10 s, takes a screenshot at 12 s, chooses the last button at 14 s and takes another at 16 s. Player 1's log and two frames only"
+areas = ["coop", "menus"]
+paths = ["engine/nvf-play/src/lobby.rs", "engine/nvforever/src/coop.rs"]
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27991", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_FAKE_GUESTS = "5", NVF_PLAY_TEST_LOBBY = "10:open,12:shot=lobby-six-top.png,14:last,16:shot=lobby-six-end.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 24
+expect = [
+  { re = 'co-op: hosting on UDP port 27991 \(encrypted', label = "the lobby opens" },
+  { re = 'lobby: the page is taller than the view: showing from row [1-9]\d*', label = "choosing the last button scrolls the page to it" },
+]
+order = [[
+  { text = "test aid NVF_PLAY_TEST_LOBBY: last", label = "the last button is chosen" },
+  { re = 'lobby: the page is taller than the view: showing from row [1-9]\d*', label = "then the page scrolls" },
+]]
+forbid = [
+  { text = "panicked", label = "no panic" },
+]

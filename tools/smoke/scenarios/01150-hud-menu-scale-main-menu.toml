@@ -1,0 +1,13 @@
+[[scenario]]
+name = "hud-menu-scale-main-menu"
+source = "#2519: independent full-size main menu after the HUD-only reduction saved by hud-menu-scale-write"
+areas = ["menus", "settings"]
+paths = ["engine/nvf-play/src/menu_scale.rs", "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/main_menu.rs"]
+env = { NVFOREVER_HOME = "hud-menu-scale-home", NVF_PLAY_TEST_SHOTS = "6:hud70_menu100_main.png" }
+args = ["--play", "--menu", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 8
+expect = [
+  { text = "interface: UI scale 70% (the HUD drawn at 70%, the menus at 100% of the original's size)", label = "main menu uses independently persisted size" },
+  { re = 'main menu: open \(\d+ loading screens', label = "the actual main menu opens" },
+]
+manual = "hud70_menu100_main.png: full-size main menu with all labels and buttons on screen; the saved HUD reduction must not shrink it."

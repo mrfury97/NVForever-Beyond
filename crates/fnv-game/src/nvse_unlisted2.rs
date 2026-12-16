@@ -395,13 +395,19 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // `GetCameraMovement fZ fY`: returns 0 and writes two float out-vars (0.0, 0.0 at
         // rest) [observed: 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), Fallout: New
         // Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, `w6d4_14_get_camera_movement_outvars`:
-        // `r=0|z=0.0000,y=0.0000`; design: live moving-camera per-frame deltas are not yet
-        // wired from the renderer, so NVForever writes `(0.0, 0.0)`].
+        // `r=0|z=0.0000,y=0.0000`]. While the view turns, the two values are the look
+        // input's turn in the engine's last frame, about Z then about X
+        // (`Senses::camera_movement`) [hypothesis: radians and the game's signs, from B42
+        // Recoil (Nexus #90536, docs/spec-notes/ext-unlisted-rest.md), which reads a turn with
+        // its recoil as "following" it; no capture of a moving camera yet. Always 0 made it
+        // pull the view back to where the
+        // shooting started whenever the player turned with the recoil].
         "getcameramovement" => {
+            let [z, x] = g.senses.camera_movement.map(|v| if v.is_finite() { f64::from(v) } else { 0.0 });
             let entries = vec![
                 (fnv_script::vm::XKey::Num(0.0), XVal::Num(0.0)),
-                (fnv_script::vm::XKey::Num(1.0), XVal::Num(0.0)),
-                (fnv_script::vm::XKey::Num(2.0), XVal::Num(0.0)),
+                (fnv_script::vm::XKey::Num(1.0), XVal::Num(z)),
+                (fnv_script::vm::XKey::Num(2.0), XVal::Num(x)),
             ];
             XVal::Array(g.ext.new_array(fnv_script::vm::ArrayKind::List, entries))
         }

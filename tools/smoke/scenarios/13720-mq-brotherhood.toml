@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-brotherhood"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/brotherhood.actions.json (a tribe outcome the Yes Man / House chains give as done), Hidden Valley and Still in the Dark (VMS55): the intercom password, Ramos (stage 2), the Ranger (10, 15), the patrols (20), the scouts (30), Lorenzo's parts (40), McNamara's close (100) and the pact with the NCR (VStoryEventBoS 1)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/brotherhood.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/brotherhood.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS55 2.done.2", equals = true, label = "milestone: VMS55 2: done.2 = true" },
+  { json = "observations.?label=milestone: VMS55 2.stage", equals = 2, label = "milestone: VMS55 2: stage = 2" },
+  { json = "observations.?label=milestone: VMS55 10.done.10", equals = true, label = "milestone: VMS55 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS55 10.stage", equals = 10, label = "milestone: VMS55 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS55 15.done.15", equals = true, label = "milestone: VMS55 15: done.15 = true" },
+  { json = "observations.?label=milestone: VMS55 15.stage", equals = 15, label = "milestone: VMS55 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS55 20.done.20", equals = true, label = "milestone: VMS55 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS55 20.stage", equals = 20, label = "milestone: VMS55 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS55 30.done.30", equals = true, label = "milestone: VMS55 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS55 30.stage", equals = 30, label = "milestone: VMS55 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS55 40.done.40", equals = true, label = "milestone: VMS55 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS55 40.stage", equals = 40, label = "milestone: VMS55 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS55 100.done.100", equals = true, label = "milestone: VMS55 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMS55 100.completed", equals = true, label = "milestone: VMS55 100: completed = true" },
+  { json = "observations.?label=final: VMS55 100.done.100", equals = true, label = "final: VMS55 100: done.100 = true" },
+  { json = "observations.?label=final: VMS55 100.completed", equals = true, label = "final: VMS55 100: completed = true" },
+  { json = "observations.?label=final: VStoryEventBoS.value", equals = 1.0, label = "final: VStoryEventBoS: value = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the tribes walkthrough report (side-session notes addon-tribes-report.md)"

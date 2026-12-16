@@ -7,7 +7,7 @@
 //! public key is the player to the host: a guest coming back (another address, a restarted
 //! game) is known by it, where the plaintext session token was before.
 //!
-//! **Packets.** The co-op magic and protocol version (as [`crate::net`]'s packets), then a
+//! **Packets.** The co-op family magic (as [`crate::net`]'s packets), then a
 //! kind byte from a range no game message uses:
 //!
 //! | Kind | Fields after the kind byte |
@@ -525,14 +525,13 @@ impl Secure {
 fn header(kind: u8) -> Vec<u8> {
     let mut b = Vec::with_capacity(96);
     b.extend_from_slice(&crate::net::MAGIC);
-    b.push(crate::net::VERSION);
     b.push(kind);
     b
 }
 
-/// The kind byte of a packet of this layer (magic and version checked), else None.
+/// The kind byte of a packet of this layer (family magic checked), else None.
 pub fn kind_of(bytes: &[u8]) -> Option<u8> {
-    if bytes.len() < 6 || bytes[..4] != crate::net::MAGIC || bytes[4] != crate::net::VERSION {
+    if bytes.len() < 6 || !bytes.starts_with(&crate::net::MAGIC) {
         return None;
     }
     matches!(bytes[5], KIND_DATA | KIND_HS1 | KIND_HS2 | KIND_HS3 | KIND_RESET).then_some(bytes[5])

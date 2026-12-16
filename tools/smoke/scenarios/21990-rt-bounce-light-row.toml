@@ -1,0 +1,35 @@
+[[scenario]]
+name = "rt-bounce-light-row"
+source = "[design, #3009] engine/nvforever/src/rt_settings.rs, docs/design/rtgi-entry.md: the Ray-traced bounce light row from the command line with the Bounce light outdoors row named too, as it is opt-in (--graphics-only rt-bounce-light,rt-bounce-light-outdoors; owner decision 2026-12-11 on #4992), no developer aid: in the Prospector Saloon the run's choice says the bounce light on, the entry and its live updates are on with the Pip-Boy light's full lane from the row, the window on from its outdoors row, the device admits the entry, and the visit is admitted and bound before the loading screen lifts; no look, no RT effects"
+note = "needs a GPU with ray queries. No developer aid: it runs on a build with or without --features dev-aids. The line's times are said, not judged."
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_settings.rs", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/**",
+  "engine/nvforever/src/rtgi_window.rs", "engine/nvforever/src/rtgi_window/**", "crates/nvf-settings-layout/src/lib.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--size", "1280x720", "--no-voice", "--no-messages", "--graphics-only", "rt-bounce-light,rt-bounce-light-outdoors"]
+run_seconds = 16
+order = [[
+  "rtgi entry: on, each interior lit under its loading screen",
+  "rtgi entry: the device: admitted",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the saloon lit under the screen, from the row (rt-bounce-light-row)" },
+  "loading screen down after",
+]]
+expect = [
+  { text = "ray-traced lighting: bounce light on, look Faithful, lamp shadows off", count = 1, label = "the run's choice from the command line (rt-bounce-light-row)" },
+  { re = 'graphics: .*ray-traced bounce light', label = "the graphics line names it (rt-bounce-light-row)" },
+  { re = 'graphics: .*ray-traced bounce light outdoors', label = "the graphics line names the outdoors row, named on the command line (rt-bounce-light-row)" },
+  { text = "rtgi live: the Ray-traced bounce light row: the full transient lane on", count = 1, label = "the Pip-Boy light's full lane from the row (rt-bounce-light-row)" },
+  { text = "rtgi window: on (the Bounce light outdoors row)", count = 1, label = "the exterior window from its row (rt-bounce-light-row)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the visit (rt-bounce-light-row)" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the saloon falls back to the stock light (rt-bounce-light-row)" },
+  { text = "rtgi entry: pronounced light balance", label = "a look's fit with the look at Faithful (rt-bounce-light-row)" },
+  { text = "rt shadows: on", label = "the RT effects without their row or a look (rt-bounce-light-row)" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (rt-bounce-light-row)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (rt-bounce-light-row)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-bounce-light-row)" },
+  { text = "GPU validation error", label = "a validation error (rt-bounce-light-row)" },
+]

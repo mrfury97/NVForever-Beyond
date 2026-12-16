@@ -1,0 +1,25 @@
+[[scenario]]
+name = "rt-shadows-refused-rays"
+source = "[design, #3009 RT look S1a, plan R1.2.3] docs/design/rt-shadows.md: the capability refused on a device without ray queries (test aid NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE=rays), the spike arm: one reason line, the view without the RT bindings, nothing traced"
+note = "needs NVF_SMOKE_DEV_AIDS; any GPU."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs"]
+env = { NVF_PLAY_DEBUG_RT_SHADOWS = "spike", NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE = "rays", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+order = [[
+  "rt shadows: the device refuses the RT bindings: the device has no ray queries",
+  "rt shadows: off for the world view: the device has no ray queries; the ALC shadows and the reflection cube act as chosen",
+  "loading screen down after",
+]]
+expect = [
+  { text = "rt shadows: off for the world view:", count = 1, label = "one reason line (rt-shadows-refused-rays)" },
+  { re = 'rt effects: view bind groups with RT entries 0$', label = "no view bind group with the RT entries (rt-shadows-refused-rays)" },
+]
+forbid = [
+  { text = "rt shadows: on for the world view", label = "the view given the bindings (rt-shadows-refused-rays)" },
+  { text = "rt shadows: spike: a one-triangle structure built", label = "a structure built on a refused device (rt-shadows-refused-rays)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-refused-rays)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-refused-rays)" },
+]

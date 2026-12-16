@@ -69,9 +69,12 @@ impl Slot {
     }
 }
 
-/// The eight slots, slot 0 being key 1.
+/// The eight slots, slot 0 being key 1, and whether slot 2 (key 2) is a hotkey like the
+/// others instead of Ammo Swap: the player's Hotkey 2 tweak (#6527, not in the original;
+/// `crate::tweaks::TweakSettings::hotkey_two`, kept in step each frame). Off, an item
+/// left in slot 2 stays but is not used.
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
-pub struct Hotkeys(pub [Option<Slot>; SLOTS]);
+pub struct Hotkeys(pub [Option<Slot>; SLOTS], pub bool);
 
 /// Why an item cannot go in a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +86,11 @@ pub enum Refused {
 }
 
 impl Hotkeys {
+    /// Whether slot `index` is Ammo Swap now: slot 2, unless the Hotkey 2 tweak is on.
+    pub fn is_ammo_swap(&self, index: usize) -> bool {
+        index == AMMO_SWAP && !self.1
+    }
+
     /// Empty slot `index` when it holds `slot` already (the Deselect Hotkeys tweak);
     /// whether it did.
     pub fn clear_if_holding(&mut self, index: usize, slot: Slot) -> bool {
@@ -95,7 +103,7 @@ impl Hotkeys {
 
     /// Put `slot` in slot `index`; returns the slot it moved from, if it was in another.
     pub fn assign(&mut self, index: usize, slot: Slot, kind: Option<ItemKind>) -> Result<Option<usize>, Refused> {
-        if index == AMMO_SWAP {
+        if self.is_ammo_swap(index) {
             return Err(Refused::AmmoSwap);
         }
         if !kind.is_some_and(can_hold) {
@@ -283,7 +291,9 @@ pub const SAVE_HOOK: SaveHook = SaveHook {
     },
     load: |w, v| {
         let slots: [Option<Slot>; SLOTS] = serde_json::from_value(v.clone()).unwrap_or_default();
-        w.insert_resource(Hotkeys(slots));
+        // The Hotkey 2 tweak is the player's setting, not the save's.
+        let two = w.get_resource::<Hotkeys>().is_some_and(|h| h.1);
+        w.insert_resource(Hotkeys(slots, two));
     },
     // Items by FormID: moved to the current load order; those of plugins no longer loaded
     // leave their slot empty.
@@ -390,6 +400,28 @@ mod tests {
         assert_eq!(h.assign(2, slot(13), Some(ItemKind::Aid)), Ok(None));
         assert_eq!(index_of(Control::AmmoSwap), Some(AMMO_SWAP));
         assert_eq!(index_of(Control::Hotkey8), Some(7));
+    }
+
+    /// #6527: with the Hotkey 2 tweak slot 2 takes an item like the others; the switch
+    /// is the player's setting and outlives a load, which keeps the slot's item.
+    #[test]
+    fn with_hotkey_two_slot_two_is_a_hotkey() {
+        let mut h = Hotkeys::default();
+        assert!(h.is_ammo_swap(AMMO_SWAP) && !h.is_ammo_swap(0), "off by default");
+        h.1 = true;
+        assert!(!h.is_ammo_swap(AMMO_SWAP));
+        assert_eq!(h.assign(AMMO_SWAP, slot(10), Some(ItemKind::Weapon)), Ok(None));
+        assert_eq!(h.0[AMMO_SWAP], Some(slot(10)));
+        let mut w = bevy::ecs::world::World::new();
+        w.insert_resource(h.clone());
+        let v = (SAVE_HOOK.save)(&w).expect("slots saved");
+        (SAVE_HOOK.load)(&mut w, &v);
+        assert_eq!(w.resource::<Hotkeys>(), &h);
+        // Switched off again: the item stays, but slot 2 is Ammo Swap and takes nothing.
+        h.1 = false;
+        assert!(h.is_ammo_swap(AMMO_SWAP));
+        assert_eq!(h.assign(AMMO_SWAP, slot(11), Some(ItemKind::Weapon)), Err(Refused::AmmoSwap));
+        assert_eq!(h.0[AMMO_SWAP], Some(slot(10)));
     }
 
     #[test]

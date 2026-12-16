@@ -1,0 +1,44 @@
+[[scenario]]
+name = "mq-medical-mystery-let-off"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/medical-mystery-let-off.actions.json: Medical Mystery (VMS31), Stone let off: the request put off (stage 10) and taken (20), Stone caught (70) and let off, Richards told (130)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/medical-mystery-let-off.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/medical-mystery-let-off.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS30 10.stage", equals = 10, label = "medical-mystery-let-off, milestone: VMS30 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS30 10.done.10", equals = true, label = "medical-mystery-let-off, milestone: VMS30 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS30 40.stage", equals = 40, label = "medical-mystery-let-off, milestone: VMS30 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS30 40.done.40", equals = true, label = "medical-mystery-let-off, milestone: VMS30 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS30 50.stage", equals = 50, label = "medical-mystery-let-off, milestone: VMS30 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS30 50.done.50", equals = true, label = "medical-mystery-let-off, milestone: VMS30 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS30 60.stage", equals = 60, label = "medical-mystery-let-off, milestone: VMS30 60: stage = 60" },
+  { json = "observations.?label=milestone: VMS30 60.done.60", equals = true, label = "medical-mystery-let-off, milestone: VMS30 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS30 80.stage", equals = 80, label = "medical-mystery-let-off, milestone: VMS30 80: stage = 80" },
+  { json = "observations.?label=milestone: VMS30 80.done.80", equals = true, label = "medical-mystery-let-off, milestone: VMS30 80: done.80 = true" },
+  { json = "observations.?label=milestone: VMS30 100.stage", equals = 100, label = "medical-mystery-let-off, milestone: VMS30 100: stage = 100" },
+  { json = "observations.?label=milestone: VMS30 100.done.100", equals = true, label = "medical-mystery-let-off, milestone: VMS30 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMS30 120.stage", equals = 120, label = "medical-mystery-let-off, milestone: VMS30 120: stage = 120" },
+  { json = "observations.?label=milestone: VMS30 120.done.120", equals = true, label = "medical-mystery-let-off, milestone: VMS30 120: done.120 = true" },
+  { json = "observations.?label=milestone: VMS30 150.stage", equals = 150, label = "medical-mystery-let-off, milestone: VMS30 150: stage = 150" },
+  { json = "observations.?label=milestone: VMS30 150.done.140", equals = true, label = "medical-mystery-let-off, milestone: VMS30 150: done.140 = true" },
+  { json = "observations.?label=milestone: VMS30 150.done.150", equals = true, label = "medical-mystery-let-off, milestone: VMS30 150: done.150 = true" },
+  { json = "observations.?label=milestone: VMS30 155.stage", equals = 155, label = "medical-mystery-let-off, milestone: VMS30 155: stage = 155" },
+  { json = "observations.?label=milestone: VMS30 155.done.155", equals = true, label = "medical-mystery-let-off, milestone: VMS30 155: done.155 = true" },
+  { json = "observations.?label=milestone: VMS30 170.stage", equals = 170, label = "medical-mystery-let-off, milestone: VMS30 170: stage = 170" },
+  { json = "observations.?label=milestone: VMS30 170.done.170", equals = true, label = "medical-mystery-let-off, milestone: VMS30 170: done.170 = true" },
+  { json = "observations.?label=final: VMS30 200.stage", equals = 200, label = "medical-mystery-let-off, final: VMS30 200: stage = 200" },
+  { json = "observations.?label=final: VMS30 200.done.200", equals = true, label = "medical-mystery-let-off, final: VMS30 200: done.200 = true" },
+  { json = "observations.?label=final: VMS30 200.completed", equals = true, label = "medical-mystery-let-off, final: VMS30 200: completed = true" },
+  { json = "observations.?label=milestone: VMS31 10.stage", equals = 10, label = "medical-mystery-let-off, milestone: VMS31 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS31 10.done.10", equals = true, label = "medical-mystery-let-off, milestone: VMS31 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS31 20.stage", equals = 20, label = "medical-mystery-let-off, milestone: VMS31 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS31 20.done.20", equals = true, label = "medical-mystery-let-off, milestone: VMS31 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS31 70.stage", equals = 70, label = "medical-mystery-let-off, milestone: VMS31 70: stage = 70" },
+  { json = "observations.?label=milestone: VMS31 70.done.70", equals = true, label = "medical-mystery-let-off, milestone: VMS31 70: done.70 = true" },
+  { json = "observations.?label=final: VMS31 130.stage", equals = 130, label = "medical-mystery-let-off, final: VMS31 130: stage = 130" },
+  { json = "observations.?label=final: VMS31 130.done.130", equals = true, label = "medical-mystery-let-off, final: VMS31 130: done.130 = true" },
+  { json = "steps.*.error", count = 0, label = "medical-mystery-let-off: no step fails" },
+  { json = "given_errors.*", count = 0, label = "medical-mystery-let-off: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

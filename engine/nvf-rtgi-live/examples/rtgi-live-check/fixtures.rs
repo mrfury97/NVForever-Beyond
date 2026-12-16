@@ -112,6 +112,7 @@ pub fn light(at: V3) -> LightState {
         ambient: v(0.2, 0.3, 0.4),
         directionals: vec![Directional { display: v(0.3, 0.2, 0.1), to_source: unit(v(0.3, 0.9, -0.2)) }],
         lamps: vec![lamp(at + v(40.0, 20.0, -35.0), v(2.5, 0.6, 0.3), 300.0), spot],
+        ..LightState::default()
     }
 }
 
@@ -132,7 +133,7 @@ impl Fixture {
         Fixture { name: name.into(), parts, others: Vec::new(), seam: false, exact: false, textures: Vec::new(), light, from, along, shows }
     }
 
-    fn scene(&self, parts: &Parts) -> SceneInput {
+    pub fn scene(&self, parts: &Parts) -> SceneInput {
         let mut out = SceneInput { textures: self.textures.clone(), ..SceneInput::default() };
         for (i, (mesh, material)) in parts.iter().enumerate() {
             out.meshes.push(mesh.clone());
@@ -154,7 +155,7 @@ fn holes() -> Texture {
 pub const PLACES: [(&str, V3); 2] = [("near the origin", V3::ZERO), ("near 8000", V3([7936.0, 8000.0, -1792.0]))];
 
 /// A room's lit and unlit sides from inside it, with cutouts, textures and vertex colours.
-fn surfaces(out: &mut Vec<Fixture>) {
+pub fn rooms(out: &mut Vec<Fixture>) {
     let shows: Shows = |b| {
         // Lit ones, and unlit ones.
         let some = |f: &dyn Fn(&Bounce) -> bool| b.iter().flatten().any(f);
@@ -170,6 +171,10 @@ fn surfaces(out: &mut Vec<Fixture>) {
     shown.0.colors = vec![[0.02, 0.5, 1.0, 1.0], [0.9, 0.03, 0.4, 1.0], [1.0; 4], [0.2; 4]];
     f.parts.extend([fence, shown]);
     out.push(f);
+}
+
+fn surfaces(out: &mut Vec<Fixture>) {
+    rooms(out);
     // A sum of 1.4e-13 to 3e-13, far below 1e-12, under an albedo of about 8.8e23, near the most packing admits (a display
     // colour of 1e6, a factor of 4e9): 5e-5 to 2.5e-4, where a floor of 1e-12 under the power would bring 5.5e-3.
     let mut floor = rectangle(v(7.0, 0.0, 3.0), v(0.0, 0.0, 50.0), v(50.0, 0.0, 0.0), Material { display_colors: true, base: [4e9, 4e9, 4e9, 1.0], ..Material::default() });
@@ -366,7 +371,7 @@ fn starts_on_another(scene: &PreparedScene, c: &Bounce) -> bool {
 }
 
 /// A fixture's verdict, printed: whether it passed, and whether what differs is the known difference.
-fn check(gpu: &Gpu, f: &Fixture) -> Result<(bool, bool), String> {
+pub fn check(gpu: &Gpu, f: &Fixture) -> Result<(bool, bool), String> {
     let rays: Vec<(V3, V3)> = f.from.iter().flat_map(|from| f.along.iter().map(|d| (*from, *d))).collect();
     let of = |parts: &Parts, light: &LightState| {
         let scene = prepare(f.scene(parts), &SceneLimits::default(), 1, &|| false).map_err(|e| e.to_string())?;

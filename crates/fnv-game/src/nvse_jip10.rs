@@ -147,6 +147,12 @@ impl Game<'_> {
     /// Whether a script's blocks are not to run: SetScriptDisabled's script, or the
     /// event's block switched off for the instance's reference or its base
     /// (SetScriptEventDisabled), unless FakeScriptEvent runs it.
+    ///
+    /// Asked before every block run of every script, so the forms to check are a pair in
+    /// place, not a vector: once a mod had switched off any one event, each run of any
+    /// script allocated one [observed: 2026-12-12, the script profiler, 244-plugin load
+    /// order: scripts average 2.1 ms a frame, some run 186 times a frame; that this was a
+    /// visible part is a hypothesis].
     pub(crate) fn script_blocked(&self, key: InstKey, script: FormId, event: u16) -> bool {
         let j = &self.other.jip10;
         if j.disabled_scripts.contains(&script) {
@@ -155,10 +161,17 @@ impl Game<'_> {
         if j.faking || j.disabled_events.is_empty() {
             return false;
         }
-        let forms: Vec<FormId> = match key {
-            InstKey::Ref { reference } => vec![reference, crate::functions::base_of(self, reference).unwrap_or(reference)],
-            InstKey::Item { item, .. } => vec![item],
-            _ => Vec::new(),
+        let pair: [FormId; 2];
+        let forms: &[FormId] = match key {
+            InstKey::Ref { reference } => {
+                pair = [reference, crate::functions::base_of(self, reference).unwrap_or(reference)];
+                &pair
+            }
+            InstKey::Item { item, .. } => {
+                pair = [item, item];
+                &pair[..1]
+            }
+            _ => &[],
         };
         forms.iter().any(|f| j.disabled_events.get(f).is_some_and(|e| e.contains(&event)))
     }

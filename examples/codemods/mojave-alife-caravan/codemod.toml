@@ -1,0 +1,22 @@
+id = "mojave-alife-caravan"
+name = "A-Life Caravan & Acoustics Showcase"
+version = "0.3.0"
+api = "0.3"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "MIT OR Apache-2.0"
+description = "Code Mods 0.3 Pillar 8 showcase: live off-screen A-Life simulation agents (auto-materializing Merchant Convoy + off-screen Ridge Scout Patrol & Supply Runner Convoy), spatial I3DL2 Canyon reverb zone, and real-time HUD telemetry."
+permissions = [
+    "world.sim",
+    "ui.overlay",
+    "events",
+    "game.read",
+]
+script-permissions = [
+    "world.sim",
+    "ui.overlay",
+    "events",
+    "game.read",
+]
+function-prefix = "Alife_"

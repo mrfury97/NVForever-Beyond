@@ -1,0 +1,12 @@
+[[scenario]]
+name = "perk-slayer"
+source = "perk audit 2026-10-23 §3.2, owner 2026-10-24: Slayer swings melee and unarmed weapons 30 % faster (docs/spec-notes/perk-entry-points.md §10)"
+note = "a machete (WeapNVMachete 000CE569) in Goodsprings; Slayer given by the console at 12 s, the machete drawn at 14 s and swung at 16 s"
+areas = ["combat", "perks", "melee"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000CE569", NVF_PLAY_TEST_CONSOLE = "12:player.addperk Slayer;12.3:close", NVF_PLAY_TEST_CONTROL = "14:weapon,16:fire" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'combat: swings at x1\.69 \(WeapNVMachete; perks x1\.30: Slayer\)', label = "Slayer: the machete swings 1.3 x as fast (its own multipliers 1.3: 1.69)" },
+]

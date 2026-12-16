@@ -16,6 +16,8 @@
 //!   only the inventory, `menu::open_menus`) [design].
 //! - nvforever draws it (`flashlight.rs`): a spot light on the player's camera while
 //!   [`Flashlight::on`].
+//! - It is the Pip-Boy light of the scripts too: TogglePipBoyLight reads it and switches
+//!   it ([`script_light`], #7045).
 //!
 //! - With a controller, once Toggle Light has a controller binding of its own (the split
 //!   holds, `crate::bindings::SPLITS`, docs/design/controller.md §2a), holding Menu Mode
@@ -130,7 +132,21 @@ pub struct FlashlightPlugin;
 
 impl Plugin for FlashlightPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Flashlight>().init_resource::<MenuKeyHold>().add_systems(Update, menu_key.in_set(PlaySet::Input));
+        app.init_resource::<Flashlight>()
+            .init_resource::<MenuKeyHold>()
+            .add_systems(Update, menu_key.in_set(PlaySet::Input))
+            .add_systems(Update, script_light.after(PlaySet::Scripts).before(PlaySet::Ui));
+    }
+}
+
+/// The Pip-Boy light scripts read and switch (TogglePipBoyLight) is this light (#7045):
+/// once a frame, after the scripts, the game is told whether it is on, and a script's on
+/// or off since then switches it (`fnv_game::Game::sync_pipboy_light`, which keeps the
+/// scripts' own timing). Detection, which counts the light, runs after this.
+pub fn script_light(mut light: ResMut<Flashlight>, mut script: Option<ResMut<crate::script::ScriptState>>) {
+    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+    if rt.game.sync_pipboy_light(light.on).is_some_and(|on| on != light.on) {
+        light.toggle();
     }
 }
 
@@ -144,6 +160,10 @@ pub(crate) fn menu_key(
     mut inventory: MessageWriter<OpenInventory>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     sim: Option<Res<crate::sim::SimState>>,
+    (phase3f, phase3g): (
+        Option<Res<crate::codemod_p3f::Phase3fBridge>>,
+        Option<Res<crate::codemod_p3g::Phase3gBridge>>,
+    ),
 ) {
     // The player's Night Vision Toggle tweak: with a night-vision scope up, the light's
     // key switches its night vision instead [design: docs/design/tweaks.md].
@@ -155,7 +175,9 @@ pub(crate) fn menu_key(
         }
         None => light.toggle(),
     };
-    let playing = *state.get() == PlayState::Playing;
+    let playing = *state.get() == PlayState::Playing
+        && !phase3f.is_some_and(|b| b.has_modal_open())
+        && !phase3g.is_some_and(|b| b.is_devtools_open());
     let light_on_hold = !input.bindings.split_moved(Control::ToggleLight);
     let threshold = hold_seconds(sim.as_ref().and_then(|s| s.world.setting_f32("fPlayerPipBoyLightTimer")));
     match hold.step_with_threshold(input.pressed(Control::MenuMode), input.just_pressed(Control::MenuMode), time.delta_secs(), playing, light_on_hold, threshold) {

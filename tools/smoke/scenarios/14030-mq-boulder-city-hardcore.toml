@@ -1,0 +1,44 @@
+[[scenario]]
+name = "mq-boulder-city-hardcore"
+kind = "tool"
+source = "addon-gra-report.md: the headless walkthrough crates/fnv-game/walkthrough/boulder-city-hardcore.actions.json, the boulder-city chain in Hardcore mode with Boone hired: needs rising with the clock (DEHY stage effect, water), ammunition weight, a Stimpak healing over time, Boone's death permanent (an essential-flagged teammate dies in Hardcore), to VMQ01 100 and VMQTops 10"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/boulder-city-hardcore.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/needs.rs", "crates/fnv-game/src/aid.rs", "crates/fnv-game/src/followers.rs", "crates/fnv-game/src/functions/actor.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/boulder-city-hardcore.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: carried weight with 100 9mm rounds (Hardcore ammunition weight).value", equals = 2.8999999165534973, label = "boulder-city-hardcore milestone: carried weight with 100 9mm rounds (Hardcore ammunition weight): value = 2.8999999165534973" },
+  { json = "observations.?label=milestone: Boone hired.var.bboonehired", equals = 1.0, label = "boulder-city-hardcore milestone: Boone hired: var.bboonehired = 1.0" },
+  { json = "observations.?label=milestone: Boone hired.var.bplayerhasfollower", equals = 1.0, label = "boulder-city-hardcore milestone: Boone hired: var.bplayerhasfollower = 1.0" },
+  { json = "observations.?label=Boone beside the player in Boulder City.cell", equals = "0x000DDE2F", label = "boulder-city-hardcore Boone beside the player in Boulder City: cell = 0x000DDE2F" },
+  { json = "observations.?label=milestone: dehydration after the travel.value", range = [33.5, 40.94], label = "boulder-city-hardcore milestone: dehydration after the travel: value within 10% of 37.22" },
+  { json = "observations.?label=milestone: VMS20 10 (negotiator).running", equals = true, label = "boulder-city-hardcore milestone: VMS20 10 (negotiator): running = true" },
+  { json = "observations.?label=milestone: VMS20 10 (negotiator).stage", equals = 10, label = "boulder-city-hardcore milestone: VMS20 10 (negotiator): stage = 10" },
+  { json = "observations.?label=milestone: VMS20 10 (negotiator).done.10", equals = true, label = "boulder-city-hardcore milestone: VMS20 10 (negotiator): done.10 = true" },
+  { json = "observations.?label=milestone: VMS20 10 (negotiator).var.negotiator", equals = 1.0, label = "boulder-city-hardcore milestone: VMS20 10 (negotiator): var.negotiator = 1.0" },
+  { json = "observations.?label=milestone: VMS20 10 (negotiator).objective.10.displayed", equals = true, label = "boulder-city-hardcore milestone: VMS20 10 (negotiator): objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS20 hostages freed.stage", equals = 10, label = "boulder-city-hardcore milestone: VMS20 hostages freed: stage = 10" },
+  { json = "observations.?label=milestone: VMS20 hostages freed.var.hostagesfreed", equals = 1.0, label = "boulder-city-hardcore milestone: VMS20 hostages freed: var.hostagesfreed = 1.0" },
+  { json = "observations.?label=milestone: VMS20 hostages freed.var.bgreatkhansspeech", equals = 1.0, label = "boulder-city-hardcore milestone: VMS20 hostages freed: var.bgreatkhansspeech = 1.0" },
+  { json = "observations.?label=milestone: VMS20 hostages freed.objective.70.displayed", equals = true, label = "boulder-city-hardcore milestone: VMS20 hostages freed: objective.70.displayed = true" },
+  { json = "observations.?label=milestone: the first dehydration stage's effect on the player.value", equals = 1.0, label = "boulder-city-hardcore milestone: the first dehydration stage's effect on the player: value = 1.0" },
+  { json = "observations.?label=milestone: the dehydration stage's effect gone after the water.value", equals = 0.0, label = "boulder-city-hardcore milestone: the dehydration stage's effect gone after the water: value = 0.0" },
+  { json = "observations.?label=milestone: health rising over the Stimpak's seconds.per_second", range = [5.13, 6.28], label = "boulder-city-hardcore milestone: health rising over the Stimpak's seconds: per_second within 10% of 5.71" },
+  { json = "observations.?label=milestone: VMS20 100 (Boulder City Showdown done).running", equals = false, label = "boulder-city-hardcore milestone: VMS20 100 (Boulder City Showdown done): running = false" },
+  { json = "observations.?label=milestone: VMS20 100 (Boulder City Showdown done).completed", equals = true, label = "boulder-city-hardcore milestone: VMS20 100 (Boulder City Showdown done): completed = true" },
+  { json = "observations.?label=milestone: VMS20 100 (Boulder City Showdown done).stage", equals = 100, label = "boulder-city-hardcore milestone: VMS20 100 (Boulder City Showdown done): stage = 100" },
+  { json = "observations.?label=milestone: VMS20 100 (Boulder City Showdown done).done.100", equals = true, label = "boulder-city-hardcore milestone: VMS20 100 (Boulder City Showdown done): done.100 = true" },
+  { json = "observations.?label=milestone: VMS20 100 (Boulder City Showdown done).var.bbouldercityoutcome", equals = 1.0, label = "boulder-city-hardcore milestone: VMS20 100 (Boulder City Showdown done): var.bbouldercityoutcome = 1.0" },
+  { json = "observations.?label=milestone: Boone dead for good (VNPCFollowers bBooneDead).var.bboonedead", equals = 1.0, label = "boulder-city-hardcore milestone: Boone dead for good (VNPCFollowers bBooneDead): var.bboonedead = 1.0" },
+  { json = "observations.?label=milestone: Boone dead for good (VNPCFollowers bBooneDead).var.bboonehired", equals = 0.0, label = "boulder-city-hardcore milestone: Boone dead for good (VNPCFollowers bBooneDead): var.bboonehired = 0.0" },
+  { json = "observations.?label=milestone: Boone still dead a day and a cell change later.dead", equals = true, label = "boulder-city-hardcore milestone: Boone still dead a day and a cell change later: dead = true" },
+  { json = "observations.?label=final: VMQ01 100.completed", equals = true, label = "boulder-city-hardcore final: VMQ01 100: completed = true" },
+  { json = "observations.?label=final: VMQ01 100.stage", equals = 100, label = "boulder-city-hardcore final: VMQ01 100: stage = 100" },
+  { json = "observations.?label=final: VMQ01 100.done.100", equals = true, label = "boulder-city-hardcore final: VMQ01 100: done.100 = true" },
+  { json = "observations.?label=final: VMQTops 10.running", equals = true, label = "boulder-city-hardcore final: VMQTops 10: running = true" },
+  { json = "observations.?label=final: VMQTops 10.stage", equals = 10, label = "boulder-city-hardcore final: VMQTops 10: stage = 10" },
+  { json = "observations.?label=final: VMQTops 10.done.10", equals = true, label = "boulder-city-hardcore final: VMQTops 10: done.10 = true" },
+  { json = "observations.?label=final: VMQTops 10.objective.10.displayed", equals = true, label = "boulder-city-hardcore final: VMQTops 10: objective.10.displayed = true" },
+  { json = "steps.*.error", count = 0, label = "boulder-city-hardcore: no step fails" },
+  { json = "given_errors.*", count = 0, label = "boulder-city-hardcore: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the findings are in the Gun Runners' Arsenal / Hardcore walkthrough report (addon-gra-report.md)"

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "softlock-hh-daniel-side-load"
+source = "issue #7008 (\"including after loading a save made during that wait\"): the second half of softlock-hh-daniel-side-save's round trip: the timer goes on from the save and Joshua greets the player at the Pine Creek marker"
+areas = ["quests", "save"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/functions/ai_state.rs", "crates/fnv-game/src/functions/actor.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVFOREVER_HOME = "hh-daniel-side-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SOFTLOCK_SECS = "20" }
+args = ["--play", "--load", "hh-daniel-side", "--no-voice", "--no-messages"]
+run_seconds = 70
+order = [[
+  { re = 'load: restored .*hh-daniel-side\.nvfsave', label = "the save made during the wait is loaded" },
+  { re = 'NVDLC02JoshuaRef: starts a conversation with 0x00000014 .*\(NVDLC02JoshuaMQ05ForceGreet1PACKAGE\), line 0x..00F8BD', label = "Joshua greets the player after the timer" },
+  "NVDLC02MQ05 stage 20 set",
+  { text = "player controls: all enabled", label = "stage 20 gives the controls back" },
+]]
+forbid = [{ re = 'softlock: controls_held', label = "the player is not left held" }]

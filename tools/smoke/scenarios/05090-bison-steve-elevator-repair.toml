@@ -1,0 +1,16 @@
+[[scenario]]
+name = "bison-steve-elevator-repair"
+source = "#6249 (player report): the Bison Steve Hotel elevator stayed broken after the Repair check. The repair (BisonSteveElevatorButton, SCPT 000E3E90) runs Disable 1 on both GenericDestroyOnLoad triggers (SCPT 000D7B47) and SetDestroyed 0 on both doors; riding at once loaded the far floor inside the 2 s fade hold, whose trigger's OnLoad read GetDisabled 0 and destroyed the far door again. A hold of a reference in a cell not loaded now ends as its cell loads (Game::set_loaded, doors.md section 7)"
+note = "the player starts upstairs (BisonSteve02 000D6FA8, the lower floor BisonSteve01 000D6FAF never loaded); Repair 50 by the console at 3 s; at the button BSUpperButton (000E3E9C) at 5 s, activates it at 6 s and picks Repair Elevator (button 1 of BisonElevatorMessage 000E3EB9) at 8 s; at the door BisonUpperElevator (000D702F) at 8.4 s, rides down at 8.6 s (inside the hold); BisonLowerElevator (000D702E) rides back up at 20 s [observed: fnvtool esm decode, script decompile, #6249]"
+areas = ["scripts", "doors"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/refs.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "5", NVF_PLAY_TEST_CONSOLE = "3:player.setav repair 50;3.3:close", NVF_PLAY_TEST_SCRIPT = "5:moveto:player:BSUpperButton,6:activate:BSUpperButton,8:button:1,8.4:moveto:player:BisonUpperElevator,8.6:activate:BisonUpperElevator,20:activate:BisonLowerElevator" }
+args = ["--cell", "BisonSteve02", "--play", "--no-voice"]
+run_seconds = 30
+order = [[
+  { re = 'script: message BisonElevatorMessage .*buttons', label = "the button shows the broken elevator box" },
+  { text = "script: menu 1001 (message BisonElevatorMessage) answered (button 1)", label = "Repair Elevator is picked" },
+  { re = 'script: travel to Some\(880559\) / None at', label = "the upper door takes the player down to BisonSteve01 at once" },
+  { re = 'script: travel to Some\(880552\) / None at', label = "and the lower door, not destroyed again by its trigger's OnLoad, takes the player back up to BisonSteve02" },
+]]
+forbid = [{ re = 'activate 0x000D702[EF] .*destroyed or prevented' }]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "hacking-stick"
+source = "#5768: on a controller the left stick moves the hacking cursor all four ways, as the D-pad (pad::menu_stick)"
+note = "As hacking-dpad, the left stick instead of the D-pad: the first push shows the cursor on character 0, Right steps off it, Left back, Down a row. A held push is one step (no repeat), so each push is held 0.2 s and let go."
+areas = ["hacking", "terminal", "controller"]
+paths = ["engine/nvf-play/src/terminal.rs", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/pad/**"]
+env = { NVFOREVER_HOME = "hacking-stick-home", NVF_PLAY_TEST_PAUSE = "1:4", NVF_PLAY_TEST_SETTINGS = "2:device:Controller", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TERMINAL = "30:science:25,31:open:000D74D5,40:exit", NVF_PLAY_TEST_KEYS = "33:pad-Left Stick Down:0.2,34:pad-Left Stick Right:0.2,35:pad-Left Stick Right:0.2,36:pad-Left Stick Left:0.2,37:pad-Left Stick Down:0.2" }
+args = ["--cell", "BisonSteve01", "--play", "--no-voice"]
+run_seconds = 42
+expect = [
+  "hacking, Easy (Science 25): 20 words",
+  { text = "terminal: step (0, 1): the cursor on character 0", label = "the first push shows the cursor where it is" },
+  { re = 'terminal: step \(1, 0\): the cursor on character [1-9]', label = "the stick pushed right moves the cursor right" },
+  { re = 'terminal: step \(-1, 0\): the cursor on character', label = "the stick pushed left reaches the hacking game" },
+  { re = 'terminal: step \(0, 1\): the cursor on character (1[2-9]|2[0-9]|3[0-5])', label = "the stick pushed down: a row (rows 1-2: Right may have crossed a word into row 1)" },
+  { re = 'terminal: step \(', count = 5, label = "five pushes, five steps: a held push does not repeat" },
+]

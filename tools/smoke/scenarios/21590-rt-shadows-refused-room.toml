@@ -1,0 +1,25 @@
+[[scenario]]
+name = "rt-shadows-refused-room"
+source = "[design, #3009 RT look S1a, plan R1.2.3] docs/design/rt-shadows.md: the plumbing with the room refused (test aid NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE=room) in Doc Mitchell's house: the device admits the bindings, but the view gets none, with the room's reason line"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/nvforever/src/rtgi_volume/entry/live/render.rs"]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "1", NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE = "room", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+order = [[
+  "rt shadows: the device admits the RT bindings",
+  "rt shadows: off for the world view: the room was refused: test aid NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE; the ALC shadows and the reflection cube act as chosen",
+  "loading screen down after",
+]]
+expect = [
+  { re = 'rt effects: view bind groups with RT entries 0$', label = "no view bind group with the RT entries (rt-shadows-refused-room)" },
+]
+forbid = [
+  { text = "rt shadows: on for the world view", label = "the view given the bindings (rt-shadows-refused-room)" },
+  { text = "the room bound for the effects", label = "the room bound for the effects' pass while refused (rt-shadows-refused-room)" },
+  { text = "the probe ray met", label = "the probe dispatched while refused (rt-shadows-refused-room)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-refused-room)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-refused-room)" },
+]

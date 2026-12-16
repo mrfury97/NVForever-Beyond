@@ -91,7 +91,7 @@ fn in_sight(phys: &mut PhysState, from: [f32; 3], to: [f32; 3], caller: Option<F
         return true;
     }
     let dir = [(b[0] - a[0]) / d, (b[1] - a[1]) / d, (b[2] - a[2]) / d];
-    let mut f = Filter { exclude_layers: layers::character_ignores().union(layers::actor_volumes()), no_actors: true, ..Default::default() };
+    let mut f = Filter { exclude_layers: layers::object_ignores().union(layers::actor_volumes()), no_actors: true, ..Default::default() };
     if let Some(c) = phys.player.as_ref() {
         f.exclude.push(c.key());
     }

@@ -1,0 +1,25 @@
+[[scenario]]
+name = "pad-bindings-write"
+source = "controller combos, double taps and holds on the Controls tab, the built-in holds split into their own controls (controller only), every overlap warned of and none refused (docs/design/controller.md §2a); the first half of a round trip (pad-bindings-read starts in the same home), run them together"
+note = "no controller is connected in a smoke run: the gestures' capture and the bindings' acting are covered by the unit tests (pad/capture.rs, pad/resolver.rs); this checks the rows, the aids, the overlap warnings and the INI"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/pad/**", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVFOREVER_HOME = "pad-bindings-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:19", NVF_PLAY_TEST_SETTINGS = "11:device:Controller,12:padbind:Toggle Light=LB + A,13:padbind:Holster Weapon=Double X,14:padbind:Rest=Hold Back,15:hold-time:0.5,16:double-tap:0.25,17:combo-window:0.15", NVF_PLAY_TEST_PAUSE_MENU = "11.5:defaults,12.6:shot:combo,13.6:shot:double,14.6:shot:hold,17.6:shot:timing" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 21
+expect = [
+  { text = "controls: input device Controller", label = "the Controls tab's first row picks the controller" },
+  { text = "controls: every control back to the game's controller buttons", label = "Defaults first, so a home kept from an earlier run starts from the game's buttons" },
+  { text = "controls: Toggle Light bound to controller LB + A (was With Menu Mode)", label = "a combo binds the light, split off Menu Mode's hold" },
+  { re = 'controls: warning: A does not act as Activate while LB is held', label = "the combo's overlap with Activate's A is warned of, not refused" },
+  { text = "controls: Holster Weapon bound to controller Double X (was With Ready Item)", label = "a double tap binds Holster Weapon, split off Ready Item's hold" },
+  { text = "controls: Rest bound to controller Hold Back (was Back)", label = "a hold binds Rest" },
+  { text = "controls: Hold Time 0.50 s", label = "the Hold time row is set" },
+  { text = "pause menu: screenshot pause_controls_combo.png", label = "a frame of the combo's row" },
+  { text = "pause menu: screenshot pause_controls_double.png", label = "a frame of the double tap's row" },
+  { text = "pause menu: screenshot pause_controls_hold.png", label = "a frame of the hold's row" },
+  { text = "pause menu: screenshot pause_controls_timing.png", label = "a frame of the timing rows" },
+  { text = "controls: Double Tap Window 0.25 s", label = "the Double-tap window row is set" },
+  { text = "controls: Combo Window 0.150 s", label = "the Combo window row is set (combos pressed nearly together, as seen in game)" },
+]
+order = [["controls: input device Controller", "controls: every control back to the game's controller buttons", "controls: Toggle Light bound to controller LB + A", "controls: Holster Weapon bound to controller Double X", "controls: Hold Time 0.50 s"]]

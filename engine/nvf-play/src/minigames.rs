@@ -1135,7 +1135,7 @@ fn call_opponent(d: &mut Darts, opp: &mut DartsOpponent, rt: &mut crate::script:
         return;
     };
     d.met += 1;
-    o.name = sim.ref_name(Some(&rt.game), o.actor.0).map(str::to_string).unwrap_or_else(|| tr("The opponent").into());
+    o.name = sim.ref_name(Some(&rt.game), o.actor.0).map(std::borrow::Cow::into_owned).unwrap_or_else(|| tr("The opponent").into());
     info!("darts: {} (0x{:08X}, {}) comes to the line, skill {:.2}", o.name, o.actor.0, if o.spawned { "a stranger" } else { "a regular" }, o.skill);
     d.status = trf("{who} steps up to play you.", &[("who", &o.name)]);
     d.foe_name = Some(o.name.clone());

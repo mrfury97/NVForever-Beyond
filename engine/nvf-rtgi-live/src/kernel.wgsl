@@ -1,9 +1,9 @@
 enable wgpu_ray_query;
 
 // The solver's bounce light around a point (nvf-rtgi gather.rs `probe`), over the words of tables.rs. Entry points:
-// `solve` writes a point's moments and counts, `replay` what each single ray met and brought, both of them `gather`;
-// `reach` a point's hits and backs alone (gather.rs `counted`), with the same rays and surfaces and nothing lit;
-// `meetings` the solver's triangle test of point i against primitive i.
+// `solve` writes a point's moments and counts, `solve_texture` its four texels of the volume's texture, `replay` what
+// each single ray met and brought, all of them `gather`; `reach` a point's hits and backs alone (gather.rs `counted`),
+// with the same rays and surfaces and nothing lit; `meetings` the solver's triangle test of point i against primitive i.
 //
 // Of surfaces in one place the rounding of the structure's distances picks one, and that of the solver's another.
 // The triangles near a point (tables.rs `Points`, its packed lists) and all that is about the structure's nearest one
@@ -14,7 +14,11 @@ enable wgpu_ray_query;
 //
 // No value is ever infinite or not a number: tables.rs and live.rs refuse what could make the products and sums here
 // overflow, and the guards are at `power` (no pow of 0 or less), `display_linear` (the same), `shading` (a normal that
-// vanishes), `lamp_light` (a lamp at the place itself) and the shadow segment's length.
+// vanishes), `lamp_light` (a lamp at the place itself) and the shadow segment's length. The physical source
+// (`p.physical`) has no power and no clip: its light is an albedo of at most 2^80 times lamps and directionals of at
+// most 1e6 display together (a decoded colour is no more than its display value), x 1.1 x 2.45 at most, below 5e30.
+// The window's sun (`p.window`) adds the directionals' display light to the lamps': the same 1e6 bound holds for all
+// of them together (tables.rs).
 
 const GROUP: u32 = 64u;
 // Corners are within 1e5 (tables.rs).
@@ -22,6 +26,13 @@ const FAR: f32 = 1e7;
 const NONE: u32 = 0xffffffffu;
 const FACE: u32 = 21u;
 const LAMP: u32 = 16u;
+// Of a lamp's row (tables.rs): the physical source's linear colour.
+const LAMP_LINEAR: u32 = 13u;
+// The physical light loop's constants (nvf-rtgi light.rs, nvforever lights/display_shader.rs `PHYSICAL_ATTENUATION`,
+// `PHYSICAL_SPECULAR_EDITS`).
+const PHYSICAL_SCALE: f32 = 0.22;
+const PHYSICAL_CORE: f32 = 0.09;
+const PHYSICAL_LAMP_GAIN: f32 = 1.1;
 const PLACE: u32 = 7u;
 // A direction's words (tables.rs): as given, for the moments; as the rays go, for the structure, the triangle test
 // and the side met; the shear, the axes and the still ones, the reciprocals.
@@ -68,17 +79,26 @@ struct Params {
     near: f32,
     // 0, which no compiler knows (`keep`).
     zero: u32,
-    pad0: u32,
-    pad1: u32,
-    pad2: u32,
-    pad3: u32,
+    // From a slab of the texture to the next, along z (`solve_texture`).
+    slab_step: u32,
+    // 1: the exterior window's points ([design], #3009; live.rs `Config::window`). `solve_texture` then writes each
+    // point's sky moments into the alphas of slabs 2 and 3 and decides its validity itself (`store_point`), and every
+    // lit surface bounces the directionals a shadow ray finds free (`gather`, the window's sun). 0: all is as it was,
+    // bit for bit.
+    window: u32,
+    // 1: the light is the physical source's ([design], #3009; nvf-rtgi `Source::Physical`, live.rs `slots`): a lit
+    // surface sends its albedo times the physical light loop's light of the lamps in sight and of the directionals,
+    // without an ambient and without a clip (`lamp_physical`, `sun`). 0: all is as it was, bit for bit; every step of
+    // the physical source is behind this word.
+    physical: u32,
+    emission_gain: f32,
 }
 
 @group(0) @binding(0) var scene: acceleration_structure;
 // What the bottom level structure is built from: three corners a primitive.
 @group(0) @binding(1) var<storage, read> corners: array<f32>;
 @group(0) @binding(2) var<storage, read> faces: array<u32>;
-// Materials, textures, vertex colours, the sRGB table, directions.
+// Materials, textures, vertex colours, the sRGB table, directions, emission samples, then the 256 linear byte values.
 @group(0) @binding(3) var<storage, read> data: array<u32>;
 // RGBA8 colour levels, and alpha levels of a byte a texel.
 @group(0) @binding(4) var<storage, read> texels: array<u32>;
@@ -86,8 +106,11 @@ struct Params {
 // The points, then their order, then the triangles near them, with their boxes.
 @group(0) @binding(6) var<storage, read> places: array<u32>;
 @group(0) @binding(7) var<uniform> p: Params;
-// Moments, answers, meetings or hits and backs, by the entry point.
+// Moments, answers, meetings, hits and backs, or the points that were not written, by the entry point.
 @group(0) @binding(8) var<storage, read_write> out: array<u32>;
+// The volume's texture (nvf-rtgi volume.rs), of `solve_texture` alone: write-only, which every device that stores to
+// rgba16float allows.
+@group(0) @binding(9) var atlas: texture_storage_3d<rgba16float, write>;
 
 fn df(i: u32) -> f32 {
     return bitcast<f32>(data[i]);
@@ -132,8 +155,42 @@ fn weights(b: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(1.0 - b.x - b.y, b.x, b.y);
 }
 
+const MATERIAL_WORDS: u32 = 17u;
+const MAX_SIDE: u32 = 16384u;
+const MAX_NEAR: u32 = 64u;
+const MAX_LIGHTS: u32 = 4096u;
+
+// Complete rows between two word offsets. Check a row number before multiplying it by the stride.
+fn rows(first: u32, end: u32, stride: u32) -> u32 {
+    return (end - min(first, end)) / stride;
+}
+
 fn material(tri: u32) -> u32 {
-    return (faces[tri * FACE] & 0x7fffffffu) * 16u;
+    let id = faces[tri * FACE] & 0x7fffffffu;
+    // Every room has at least one complete material and colour row.
+    return min(id, p.textures_at / MATERIAL_WORDS - 1u) * MATERIAL_WORDS;
+}
+
+fn colors(tri: u32) -> u32 {
+    let id = min(faces[tri * FACE + 1u], rows(p.colors_at, p.linear_at, 12u) - 1u);
+    return p.colors_at + id * 12u;
+}
+
+fn texture_header(texture: u32) -> u32 {
+    if texture == NONE || texture >= rows(p.textures_at, p.colors_at, 8u) {
+        return NONE;
+    }
+    return p.textures_at + texture * 8u;
+}
+
+// Check the entire selected level once, before wrap takes a remainder or taps computes an address.
+// Alpha offsets count bytes; colour offsets count words.
+fn level_fits(size: vec2<u32>, base: u32, shift: u32) -> bool {
+    if any(size == vec2<u32>(0u)) || any(size > vec2<u32>(MAX_SIDE)) {
+        return false;
+    }
+    let last = size.x * size.y - 1u;
+    return last <= NONE - base && ((base + last) >> shift) < arrayLength(&texels);
 }
 
 // ---- The solver's arithmetic.
@@ -270,9 +327,9 @@ fn taps(size: vec2<i32>, bits: u32, uv: vec2<f32>) -> Taps {
     return Taps(vec4<u32>(u32(y0 + x0), u32(y0 + x1), u32(y1 + x0), u32(y1 + x1)), w);
 }
 
-// A byte's 0..1.
-fn byte(b: u32) -> f32 {
-    return share(f32(b), 255.0);
+// The final 256 words are the correctly rounded linear values byte / 255.
+fn bytes_at() -> u32 {
+    return arrayLength(&data) - 256u;
 }
 
 fn display_linear(c: vec3<f32>) -> vec3<f32> {
@@ -280,30 +337,31 @@ fn display_linear(c: vec3<f32>) -> vec3<f32> {
     return select(above, c / 12.92, c <= vec3<f32>(0.04045));
 }
 
-fn texel_color(at: u32, srgb: bool) -> vec3<f32> {
+fn texel_color(at: u32, lut: u32) -> vec3<f32> {
     let c = texels[at];
     let b = vec3<u32>(c & 255u, (c >> 8u) & 255u, (c >> 16u) & 255u);
-    if srgb {
-        return vec3<f32>(df(p.linear_at + b.x), df(p.linear_at + b.y), df(p.linear_at + b.z));
-    }
-    return vec3<f32>(byte(b.x), byte(b.y), byte(b.z));
+    return vec3<f32>(df(lut + b.x), df(lut + b.y), df(lut + b.z));
 }
 
 // `at` counts bytes.
 fn texel_alpha(at: u32) -> f32 {
-    return byte((texels[at >> 2u] >> (8u * (at & 3u))) & 255u);
+    let b = (texels[at >> 2u] >> (8u * (at & 3u))) & 255u;
+    return df(bytes_at() + b);
 }
 
 // The alpha that is held against the cutoff: the solver's, of the weights `w`.
 fn alpha(tri: u32, m: u32, w: vec3<f32>) -> f32 {
-    let c = p.colors_at + faces[tri * FACE + 1u] * 12u;
+    let c = colors(tri);
     let a = times(blend(vec3<f32>(df(c + 3u), df(c + 7u), df(c + 11u)), w), df(m + 3u));
-    let texture = data[m + 11u];
-    if texture == NONE {
+    let t = texture_header(data[m + 11u]);
+    if t == NONE {
         return a;
     }
-    let t = p.textures_at + texture * 8u;
-    let k = taps(vec2<i32>(i32(data[t + 1u]), i32(data[t + 2u])), data[t + 6u], texture_at(tri, m, w));
+    let size = vec2<u32>(data[t + 1u], data[t + 2u]);
+    if !level_fits(size, data[t], 2u) {
+        return a;
+    }
+    let k = taps(vec2<i32>(size), data[t + 6u], texture_at(tri, m, w));
     let at = k.at + vec4<u32>(data[t]);
     return times(a, mix4(k.w, vec4<f32>(texel_alpha(at.x), texel_alpha(at.y), texel_alpha(at.z), texel_alpha(at.w))));
 }
@@ -315,25 +373,32 @@ fn solid(tri: u32, w: vec3<f32>) -> bool {
 }
 
 fn albedo(tri: u32, m: u32, w: vec3<f32>) -> vec3<f32> {
-    let f = p.colors_at + faces[tri * FACE + 1u] * 12u;
+    let f = colors(tri);
     var c = vec3<f32>(blend(vec3<f32>(df(f), df(f + 4u), df(f + 8u)), w), blend(vec3<f32>(df(f + 1u), df(f + 5u), df(f + 9u)), w), blend(vec3<f32>(df(f + 2u), df(f + 6u), df(f + 10u)), w));
     if (data[m + 12u] & DISPLAY_COLORS) != 0u {
         c = display_linear(c);
     }
-    c = c * df3(m);
-    let texture = data[m + 11u];
-    if texture == NONE {
+    c *= df3(m);
+    let t = texture_header(data[m + 11u]);
+    if t == NONE {
         return c;
     }
-    let t = p.textures_at + texture * 8u;
+    return textured(tri, m, w, c, t);
+}
+
+fn textured(tri: u32, m: u32, w: vec3<f32>, c: vec3<f32>, t: u32) -> vec3<f32> {
+    let size = vec2<u32>(data[t + 4u], data[t + 5u]);
+    if !level_fits(size, data[t + 3u], 0u) {
+        return c;
+    }
     let bits = data[t + 6u];
-    let k = taps(vec2<i32>(i32(data[t + 4u]), i32(data[t + 5u])), bits, texture_at(tri, m, w));
+    let k = taps(vec2<i32>(size), bits, texture_at(tri, m, w));
     let at = k.at + vec4<u32>(data[t + 3u]);
-    let srgb = (bits & 16u) != 0u;
-    let c0 = texel_color(at.x, srgb);
-    let c1 = texel_color(at.y, srgb);
-    let c2 = texel_color(at.z, srgb);
-    let c3 = texel_color(at.w, srgb);
+    let lut = select(bytes_at(), p.linear_at, (bits & 16u) != 0u);
+    let c0 = texel_color(at.x, lut);
+    let c1 = texel_color(at.y, lut);
+    let c2 = texel_color(at.z, lut);
+    let c3 = texel_color(at.w, lut);
     return c * vec3<f32>(mix4(k.w, vec4<f32>(c0.x, c1.x, c2.x, c3.x)), mix4(k.w, vec4<f32>(c0.y, c1.y, c2.y, c3.y)), mix4(k.w, vec4<f32>(c0.z, c1.z, c2.z, c3.z)));
 }
 
@@ -409,15 +474,52 @@ fn lamp_light(l: u32, at: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return lf3(l + 4u) * times(times(reach, facing), cone);
 }
 
-// Ambient and directionals.
-fn base(n: vec3<f32>) -> vec3<f32> {
+// The physical light loop's light of a lamp at a surface, nothing in the way, per unit albedo (nvf-rtgi light.rs
+// `Lamp::physical_light`, in its order of roundings): out of range where `lamp_light` is, the same cone and facing, the
+// windowed inverse square (1 - u^2)_+^2 x 0.22 / (u + 0.09) of u = d^2 / range^2 in place of the game's falloff, the
+// decoded colour (tables.rs) times 1.1. Read only where `p.physical` is 1.
+fn lamp_physical(l: u32, at: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let range = lf(l + 3u);
+    let d = lf3(l) - at;
+    let d2 = blend(d, d);
+    let rr = times(range, range);
+    if !(range > 0.0 && rr > 0.0) || d2 >= rr {
+        return vec3<f32>(0.0);
+    }
+    let u = share(d2, rr);
+    let w = clamp(keep(1.0 - times(u, u)), 0.0, 1.0);
+    if w == 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let att = times(times(w, w), quotient(PHYSICAL_SCALE, keep(u + PHYSICAL_CORE)));
+    var toward = vec3<f32>(0.0);
+    if d2 > 0.0 {
+        toward = -(d * (1.0 / sqrt(d2)));
+    }
+    let to = d * (1.0 / sqrt(max(d2, 1e-4)));
+    let facing = clamp(blend(n, to), 0.0, 1.0);
+    var cone = 1.0;
+    if lights[l + 7u] != 0u {
+        let c = clamp(keep(times(blend(lf3(l + 8u), toward), lf(l + 11u)) + lf(l + 12u)), 0.0, 1.0);
+        cone = times(c, c);
+    }
+    return lf3(l + LAMP_LINEAR) * times(times(times(att, facing), cone), PHYSICAL_LAMP_GAIN);
+}
+
+fn directional_count() -> u32 {
+    return min(min(lights[3], MAX_LIGHTS), rows(lights[12], min(lights[13], arrayLength(&lights)), 6u));
+}
+
+// The directionals alone, in their order (nvf-rtgi light.rs `Lights::sun`).
+fn sun(n: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
     let at = lights[12];
-    for (var k = 0u; k < lights[3]; k++) {
+    let count = directional_count();
+    for (var k = 0u; k < count; k++) {
         let d = at + 6u * k;
         sum += lf3(d) * clamp(dot(n, lf3(d + 3u)), 0.0, 1.0);
     }
-    return lf3(0u) + sum;
+    return sum;
 }
 
 // max(s, 0)^2.2, of every positive sum as it is (light.rs `lit`): no pow of 0 or less, whose place takes a 1 that is
@@ -437,6 +539,10 @@ fn near(at: vec3<f32>) -> vec3<u32> {
     let low = lf3(4u);
     let side = lf(7u);
     let cells = vec3<u32>(lights[8], lights[9], lights[10]);
+    // The CPU subdivides the longest axis into 32 cells. Keep the linear cell index in range.
+    if any(cells == vec3<u32>(0u)) || any(cells > vec3<u32>(64u)) || !(side > 0.0) {
+        return vec3<u32>(0u, 0u, NONE);
+    }
     var i = 0u;
     for (var k = 3u; k > 0u; k--) {
         let a = k - 1u;
@@ -446,7 +552,15 @@ fn near(at: vec3<f32>) -> vec3<u32> {
         }
         i = i * cells[a] + min(u32(c), cells[a] - 1u);
     }
-    return vec3<u32>(lights[lights[14] + i], lights[lights[14] + i + 1u], i);
+    let starts = lights[14];
+    let entries = lights[15];
+    if i + 1u >= rows(starts, min(entries, arrayLength(&lights)), 1u) {
+        return vec3<u32>(0u, 0u, NONE);
+    }
+    let length = rows(entries, arrayLength(&lights), 1u);
+    let first = min(lights[starts + i], length);
+    let end = clamp(lights[starts + i + 1u], first, first + min(length - first, MAX_LIGHTS));
+    return vec3<u32>(first, end, i);
 }
 
 // ---- The solver's triangle test (nvf-rtgi bvh.rs `meet`), in its own order of operations.
@@ -463,9 +577,9 @@ struct Meeting {
 fn meet(tri: u32, o: vec3<f32>, r: u32) -> Meeting {
     let at = p.directions_at + DIRECTION * r;
     let axes = data[at + AXES];
-    let x = axes & 3u;
-    let y = (axes >> 2u) & 3u;
-    let z = (axes >> 4u) & 3u;
+    let x = min(axes & 3u, 2u);
+    let y = min((axes >> 2u) & 3u, 2u);
+    let z = min((axes >> 4u) & 3u, 2u);
     let shear = df3(at + SHEAR);
     var c: array<vec3<f32>, 3>;
     for (var k = 0u; k < 3u; k++) {
@@ -529,6 +643,70 @@ fn as_rays_go(d: vec3<f32>) -> vec3<f32> {
     return select(d, vec3<f32>(0.0), a < vec3<f32>(times(1e-20, max(a.x, max(a.y, a.z)))));
 }
 
+// Whether nothing solid, of either side, is met along `start + t d` for t from `first` to `last`, both taken, as the
+// hardware takes a query's window.
+fn clear_window(start: vec3<f32>, d: vec3<f32>, first: f32, last: f32) -> bool {
+    var q: ray_query;
+    rayQueryInitialize(&q, scene, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xffu, first, last, start, as_rays_go(d)));
+    while rayQueryProceed(&q) {
+        let c = rayQueryGetCandidateIntersection(&q);
+        if c.kind == RAY_QUERY_INTERSECTION_TRIANGLE {
+            if solid(number(c.geometry_index, c.primitive_index), weights(c.barycentrics)) {
+                rayQueryConfirmIntersection(&q);
+            }
+        }
+    }
+    return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE;
+}
+
+// Ordinary world visibility to a finite light source from a point that is not lifted off a surface (an emission
+// sample seen from a probe point, `gather_point`). The open segment excludes rounding at its endpoint.
+fn clear_segment(start: vec3<f32>, to: vec3<f32>) -> bool {
+    let d = to - start;
+    let end = 1.0 - lift(to) / max(length(d), 1e-6);
+    if end <= 1e-20 {
+        return true;
+    }
+    let last = bitcast<f32>(bitcast<u32>(end) - 1u);
+    return clear_window(start, d, min(p.near, last), last);
+}
+
+// Where a shadow ray from a start lifted `l` off a surface begins, of a ray `len` long in units of its direction:
+// nothing within half the lift of the start stops it (trace.rs `sees`, #7336). A neighbouring surface's plane through
+// the start, where the hit was rounded onto an edge, is met at a distance of about 0 whose sign is the rounding's of
+// the triangle test, the hardware's here and the solver's there. The number above half the lift over the length,
+// after `near`: the solver's open start.
+fn past_half_lift(l: f32, len: f32) -> f32 {
+    return max(p.near, bitcast<f32>(bitcast<u32>(times(0.5, l) / len) + 1u));
+}
+
+// A lamp's shadow ray from `start`, lifted `l` off a surface, to `to` (trace.rs `sees`): stopped in the open
+// (half the lift, end) alone, from `past_half_lift` up to the last number below the end. None is in it where the two
+// meet, and of an end at 1e-20 or below nothing is traced: no number below it is taken, nor one that is none.
+fn clear_from_lift(start: vec3<f32>, l: f32, to: vec3<f32>) -> bool {
+    let d = to - start;
+    let len = max(length(d), 1e-6);
+    let end = 1.0 - lift(to) / len;
+    let begin = past_half_lift(l, len);
+    let last = bitcast<f32>(bitcast<u32>(max(end, 1e-20)) - 1u);
+    if end <= 1e-20 || begin > last {
+        return true;
+    }
+    return clear_window(start, d, begin, last);
+}
+
+// A directional's shadow ray from `start`, lifted `l` off a surface, along `toward` to no end (FAR, past every corner;
+// trace.rs `sees_towards`): stopped from `past_half_lift` on, as a lamp's. Of a length of 1e-6 at least and half a
+// lift of 0.2 at most (100,000, the corners' limit) the window starts by 2e5, before FAR; a `near` past FAR, for
+// looking into differences, traces nothing rather than a window that starts past its end. The solver has no FAR there.
+fn clear_towards_from_lift(start: vec3<f32>, l: f32, toward: vec3<f32>) -> bool {
+    let begin = past_half_lift(l, max(length(toward), 1e-6));
+    if begin > FAR {
+        return true;
+    }
+    return clear_window(start, toward, begin, FAR);
+}
+
 // Whether a triangle is one of a list's.
 fn listed(tri: u32, list: vec2<u32>) -> bool {
     for (var k = 0u; k < list.y; k++) {
@@ -564,6 +742,8 @@ struct Part {
     cx: vec4<f32>,
     cy: vec4<f32>,
     cz: vec4<f32>,
+    // Of the window alone (`p.window`), else 0: the rays that met nothing, and the sum of their up parts (`sky_of`).
+    sky: vec2<f32>,
 }
 
 var<private> seen: Seen;
@@ -576,7 +756,7 @@ var<workgroup> parts: array<Part, GROUP>;
 fn gather(at: vec3<f32>, first: u32, step: u32, list: vec2<u32>, shade: bool) -> Part {
     var rq: ray_query;
     var sq: ray_query;
-    var sum = Part(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    var sum = Part(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec2<f32>(0.0));
     for (var r = first; r < p.rays; r += step) {
         // As the rays go for all they meet; as given for the moments.
         let dir = direction(r, ALONG);
@@ -595,7 +775,7 @@ fn gather(at: vec3<f32>, first: u32, step: u32, list: vec2<u32>, shade: bool) ->
         // and corners there, the structure's has others.
         for (var i = 0u; i < list.y; i++) {
             let k = places[list.x + NEAR * i];
-            if !entered(list.x + NEAR * i, at, r) {
+            if k >= arrayLength(&faces) / FACE || !entered(list.x + NEAR * i, at, r) {
                 continue;
             }
             let m = meet(k, at, r);
@@ -652,6 +832,11 @@ fn gather(at: vec3<f32>, first: u32, step: u32, list: vec2<u32>, shade: bool) ->
             // Where the test meets none of them the structure's stays, if it is nearer than what is near the point.
             plain = !met && (order == NONE || t < best.t);
         } else if order == NONE {
+            // Nothing met, by the structure or the solver's test: open sky, for the window ([design], #3009). The
+            // direction as given, as the moments have it; Bevy's world is y up (nvf-rtgi lib.rs).
+            if p.window != 0u {
+                sum.sky += vec2<f32>(1.0, given.y);
+            }
             continue;
         }
         if order != NONE && !plain {
@@ -686,41 +871,55 @@ fn gather(at: vec3<f32>, first: u32, step: u32, list: vec2<u32>, shade: bool) ->
         if !shade {
             continue;
         }
-        var light = vec3<f32>(0.0);
-        if (flags & UNLIT) != 0u {
-            light = clamp(albedo(tri, m, w), vec3<f32>(0.0), vec3<f32>(1.0)) * p.emission;
-        } else {
+        let unlit = (flags & UNLIT) != 0u;
+        var total_light = vec3<f32>(0.0);
+        var under = vec3<f32>(0.0);
+        if !unlit {
             let n = shading(tri, flags, w, front);
             let these = near(spot);
             var lamps = vec3<f32>(0.0);
             var shadows = 0u;
+            let lamp_count = min(lights[11], rows(lights[13], min(lights[14], arrayLength(&lights)), LAMP));
             for (var k = these.x; k < these.y; k++) {
-                let lamp = lights[13] + lights[lights[15] + k] * LAMP;
-                let add = lamp_light(lamp, spot, n);
+                let id = lights[lights[15] + k];
+                if id >= lamp_count {
+                    continue;
+                }
+                let lamp = lights[13] + id * LAMP;
+                var add: vec3<f32>;
+                if p.physical != 0u {
+                    add = lamp_physical(lamp, spot, n);
+                } else {
+                    add = lamp_light(lamp, spot, n);
+                }
                 if all(add == vec3<f32>(0.0)) {
                     continue;
                 }
                 shadows += 1u;
-                let d = lf3(lamp) - start;
-                let end = 1.0 - lift(lf3(lamp)) / max(length(d), 1e-6);
-                var free = true;
-                // Stopped in the open (0, end) alone: after `near` and up to the last number below the end.
-                if end > 1e-20 {
-                    let last = bitcast<f32>(bitcast<u32>(end) - 1u);
-                    rayQueryInitialize(&sq, scene, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xffu, min(p.near, last), last, start, as_rays_go(d)));
-                    while rayQueryProceed(&sq) {
-                        let c = rayQueryGetCandidateIntersection(&sq);
-                        if c.kind == RAY_QUERY_INTERSECTION_TRIANGLE {
-                            if solid(number(c.geometry_index, c.primitive_index), weights(c.barycentrics)) {
-                                rayQueryConfirmIntersection(&sq);
-                            }
-                        }
-                    }
-                    free = rayQueryGetCommittedIntersection(&sq).kind == RAY_QUERY_INTERSECTION_NONE;
-                }
-                if free {
+                if clear_from_lift(start, l, lf3(lamp)) {
                     lamps += add;
                     seen.free += 1u;
+                }
+            }
+            // The window's sun ([design], #3009; nvf-rtgi gather.rs `sunlit`): a shadow ray towards each directional
+            // that faces the surface, from where the lamps' leave, to no end (FAR, past every corner), stopped as theirs
+            // by the first solid surface of either side; those it finds free join the lamps' side of the difference,
+            // which is taken against the ambient alone. Off the window, nothing of it: the directional is in `base`.
+            var sunlit = vec3<f32>(0.0);
+            if p.window != 0u {
+                let suns = lights[12];
+                let count = directional_count();
+                for (var k = 0u; k < count; k++) {
+                    let d = suns + 6u * k;
+                    let toward = lf3(d + 3u);
+                    let add = lf3(d) * clamp(blend(n, toward), 0.0, 1.0);
+                    if all(add == vec3<f32>(0.0)) {
+                        continue;
+                    }
+                    shadows += 1u;
+                    if clear_towards_from_lift(start, l, toward) {
+                        sunlit += add;
+                    }
                 }
             }
             sum.cy.w += f32(these.y - these.x);
@@ -728,10 +927,46 @@ fn gather(at: vec3<f32>, first: u32, step: u32, list: vec2<u32>, shade: bool) ->
             seen.cell = these.z;
             seen.lamps = these.y - these.x;
             seen.shadows = shadows;
-            if any(lamps != vec3<f32>(0.0)) {
-                let a = albedo(tri, m, w);
-                let under = base(n);
-                light = max(lit(a, under + lamps) - lit(a, under), vec3<f32>(0.0));
+            if p.window != 0u {
+                total_light = lamps + sunlit;
+                under = lf3(0u);
+            } else if p.physical != 0u {
+                total_light = lamps + sun(n);
+            } else if any(lamps != vec3<f32>(0.0)) {
+                total_light = lamps;
+                under = lf3(0u) + sun(n);
+            }
+        }
+        // One base sample site across all lighting modes, after the last shadow query.
+        var light = vec3<f32>(0.0);
+        var a = vec3<f32>(0.0);
+        if unlit || any(total_light != vec3<f32>(0.0)) {
+            a = albedo(tri, m, w);
+            if unlit {
+                light = clamp(a, vec3<f32>(0.0), vec3<f32>(1.0)) * p.emission;
+            } else if p.physical != 0u {
+                light = a * total_light;
+            } else {
+                light = max(lit(a, under + total_light) - lit(a, under), vec3<f32>(0.0));
+            }
+        }
+        var e = df3(m + 13u);
+        if any(e > vec3<f32>(0.0)) {
+            if unlit {
+                light = vec3<f32>(0.0);
+            }
+            if p.emission_gain > 0.0 && p.emission_gain <= 4.0 {
+                let glow = texture_header(data[m + 16u]);
+                if glow != NONE {
+                    e = textured(tri, m, w, e, glow);
+                }
+                if unlit {
+                    e = clamp(a * e, vec3<f32>(0.0), vec3<f32>(1.0));
+                }
+                light += e * p.emission_gain;
+                if p.physical == 0u {
+                    light = min(light, vec3<f32>(1.0));
+                }
             }
         }
         seen.light = light;
@@ -744,7 +979,7 @@ fn gather(at: vec3<f32>, first: u32, step: u32, list: vec2<u32>, shade: bool) ->
 }
 
 fn point_of(k: u32) -> u32 {
-    return places[p.order_at + p.first + k];
+    return min(places[p.order_at + p.first + k], p.order_at / PLACE - 1u);
 }
 
 fn position(point: u32) -> vec3<f32> {
@@ -755,7 +990,42 @@ fn position(point: u32) -> vec3<f32> {
 // Where its triangles' list is and how long (tables.rs `Points::words`).
 fn near_list(point: u32) -> vec2<u32> {
     let i = point * PLACE + 5u;
-    return vec2<u32>(places[i], places[i + 1u]);
+    let first = places[i];
+    let count = min(min(places[i + 1u], MAX_NEAR), rows(first, arrayLength(&places), NEAR));
+    return vec2<u32>(first, count);
+}
+
+// One independent emitter sample per lane at most. Its incident radiance is weighted by its projected
+// solid angle over the sphere. All ray counts and sky moments still describe only ordinary geometry.
+// The directional-ray terms are divided by p.rays in total(), so scale the already integrated term here.
+fn gather_point(point: u32, local: u32) -> Part {
+    let at = position(point);
+    var sum = gather(at, local, GROUP, near_list(point), true);
+    let samples_at = p.directions_at + DIRECTION * p.rays;
+    let stride = 11u;
+    if p.emission_gain <= 0.0 || local >= rows(samples_at, bytes_at(), stride) {
+        return sum;
+    }
+    let row = samples_at + local * stride;
+    let source = df3(row);
+    let d = source - at;
+    let distance2 = dot(d, d);
+    if distance2 <= 0.0 {
+        return sum;
+    }
+    let dir = d / sqrt(distance2);
+    let facing = dot(df3(row + 4u), -dir);
+    let cosine = clamp(select(facing, abs(facing), data[row + 7u] != 0u), 0.0, 1.0);
+    let sphere = 12.566371 * distance2;
+    let fraction = min(0.5 * sphere, df(row + 3u) * cosine) / sphere;
+    if fraction > 0.0 && clear_segment(at, source) {
+        let light = df3(row + 8u) * (p.emission_gain * fraction * f32(p.rays));
+        sum.c0 += vec4<f32>(light, 0.0);
+        sum.cx += vec4<f32>(light * (2.0 * dir.x), 0.0);
+        sum.cy += vec4<f32>(light * (2.0 * dir.y), 0.0);
+        sum.cz += vec4<f32>(light * (2.0 * dir.z), 0.0);
+    }
+    return sum;
 }
 
 // The workgroup's sums, the light's as means over all rays.
@@ -766,9 +1036,11 @@ fn total() -> Part {
         sum.cx += parts[i].cx;
         sum.cy += parts[i].cy;
         sum.cz += parts[i].cz;
+        sum.sky += parts[i].sky;
     }
     let each = vec4<f32>(vec3<f32>(quotient(1.0, f32(p.rays))), 1.0);
-    return Part(sum.c0 * each, sum.cx * each, sum.cy * each, sum.cz * each);
+    // The window's sums stay sums (`sky_of`).
+    return Part(sum.c0 * each, sum.cx * each, sum.cy * each, sum.cz * each, sum.sky);
 }
 
 fn put(o: u32, v: vec4<f32>) {
@@ -782,7 +1054,7 @@ fn put(o: u32, v: vec4<f32>) {
 @compute @workgroup_size(64)
 fn solve(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
     let point = point_of(group.x);
-    parts[local] = gather(position(point), local, GROUP, near_list(point), true);
+    parts[local] = gather_point(point, local);
     workgroupBarrier();
     if local == 0u {
         let sum = total();
@@ -792,6 +1064,91 @@ fn solve(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
         put(o + 8u, sum.cy);
         put(o + 12u, sum.cz);
     }
+}
+
+// Whether a half float holds each part, and it is a number, of its bits: |x| <= 65504, the largest half, as
+// nvf-rtgi volume.rs `to_half` has it. Infinity and what is no number are above it; no compiler takes this as true.
+fn halved(v: vec4<f32>) -> bool {
+    return all((bitcast<vec4<u32>>(v) & vec4<u32>(0x7fffffffu)) <= vec4<u32>(0x477fe000u));
+}
+
+// The window's sky moments of a point's sums ([design], #3009; nvf-rtgi gather.rs `sky` is the reference), with N
+// rays, M of which met nothing (by the structure and by the solver's test), d the direction as given, its y Bevy's
+// world up:
+//   S0   = M / N                          the share of open sky, 0..1
+//   S_up = 2 sum over the misses of d.y / N   twice the mean of (miss) x (d.y), -1..1
+// The directions are even over the sphere (nvf-rtgi `directions`, a Fibonacci spiral): an open flat ground point
+// (all the lower half met, none of the upper) has S0 = 1/2 and S_up = 1/2, exactly so of 256 rays; a point under an
+// infinite roof (and over a ground) 0 and 0; a point beside an infinite wall on such a ground about 1/4 and 1/4; a
+// point that meets nothing (open air) 1 and 0. A shader's read of a surface facing n, (S0 + S_up n.y) / (1/2 + n.y/2),
+// is then 1 on open flat ground whatever n is.
+fn sky_of(sum: Part) -> vec2<f32> {
+    let each = quotient(1.0, f32(p.rays));
+    return vec2<f32>(times(sum.sky.x, each), times(2.0, times(sum.sky.y, each)));
+}
+
+// As nvf-rtgi volume.rs packs a point that is reached: C0, 1 | Cx, v | Cy, 0 | Cz, 0 (v the luminance of C0), at the
+// point's texel and `slab_step` further along z for each slab (tables.rs `Points::words`). The four are written
+// together or not at all: of a point that a half float cannot hold, or that is no number, none is, as the packing
+// refuses it on the CPU. One word a point says which: 1 not written. live.rs `skipped_of`. The shell and the points
+// that are not reached are never written.
+//
+// In the window (`p.window`, [design]) the alphas of slabs 2 and 3 are m S0 and m S_up (`sky_of`), and the kernel
+// decides m: 0 where more than a quarter of the surfaces met show their back (inside rock, under the terrain: nvf-rtgi
+// `Probe::inside`, backs > hits / 4), or where a half float cannot hold the point; 1 else, a point that met nothing
+// too (open air, S0 = 1). A point of m = 0 has its four texels written as 0 (the window's texels are reused as it
+// moves, so none keeps an old point's light) and its word is 1 (not held) or 2 (inside). live.rs `inside_of`.
+fn store_point(point: u32, sum: Part) {
+    let c0 = vec4<f32>(sum.c0.xyz, 1.0);
+    let cx = vec4<f32>(sum.cx.xyz, blend(sum.c0.xyz, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    var cy = vec4<f32>(sum.cy.xyz, 0.0);
+    var cz = vec4<f32>(sum.cz.xyz, 0.0);
+    var inside = false;
+    if p.window != 0u {
+        let s = sky_of(sum);
+        cy.w = s.x;
+        cz.w = s.y;
+        // The hits and the backs are whole numbers below 2^24, exact as f32.
+        inside = u32(sum.cx.w) > u32(sum.c0.w) / 4u;
+    }
+    let held = halved(c0) && halved(cx) && halved(cy) && halved(cz);
+    out[point] = select(select(1u, 0u, held), 2u, held && inside);
+    let xy = places[point * PLACE + 3u];
+    let at = vec3<i32>(i32(xy & 0xffffu), i32(xy >> 16u), i32(places[point * PLACE + 4u]));
+    let step = vec3<i32>(0, 0, i32(p.slab_step));
+    if held && !inside {
+        textureStore(atlas, at, c0);
+        textureStore(atlas, at + step, cx);
+        textureStore(atlas, at + 2 * step, cy);
+        textureStore(atlas, at + 3 * step, cz);
+    } else if p.window != 0u {
+        for (var k = 0; k < 4; k++) {
+            textureStore(atlas, at + k * step, vec4<f32>(0.0));
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn solve_texture(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+    let point = point_of(group.x);
+    parts[local] = gather_point(point, local);
+    workgroupBarrier();
+    if local == 0u {
+        store_point(point, total());
+    }
+}
+
+// A test aid for `store_point`'s guard, nothing gathered: sums of 0.25 with one channel (C0 to Cz's red, green and
+// blue, by the point's number mod 12) the bits the point's word of `out` held before. live.rs `Target::Guard`.
+@compute @workgroup_size(64)
+fn guard(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x >= p.count {
+        return;
+    }
+    let point = point_of(id.x);
+    var c = array<f32, 12>(0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25);
+    c[point % 12u] = bitcast<f32>(out[point]);
+    store_point(point, Part(vec4<f32>(c[0], c[1], c[2], 0.0), vec4<f32>(c[3], c[4], c[5], 0.0), vec4<f32>(c[6], c[7], c[8], 0.0), vec4<f32>(c[9], c[10], c[11], 0.0), vec2<f32>(0.0)));
 }
 
 // One ray an invocation: ray i % rays of the batch's point i / rays. live.rs `Answer`.

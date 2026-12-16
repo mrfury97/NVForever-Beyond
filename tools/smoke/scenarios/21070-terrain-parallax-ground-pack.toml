@@ -1,0 +1,59 @@
+[[scenario]]
+name = "terrain-parallax-ground-pack"
+source = "[design, #3322] engine/nvforever/src/terrain.rs \"Parallax\", docs/spec-notes/pbr-materials.md \"Terrain layers: parallax\": the Terrain parallax switch on over generated ground sets (the test aid NVF_PLAY_TEST_PBR_GROUND_PACK, engine/nvf-assets/src/pbr_field/ground.rs, its line engine/nvforever/src/main.rs:1366), judged by a readback of the world view (the test aid NVF_PLAY_TEST_TERRAIN_PARALLAX_AB, engine/nvforever/src/terrain_parallax_ab.rs: its spot line in pose_player, its pose and under-the-centre lines (under_centre: terrain.rs ground_cover), the switch, shot and result lines in tick): on a spot where the folded layers with height maps make up what shows (not the quadrant base, not layers drawn over the folded ones, not a placed object), at a grazing view the switch alone changes the ground's texture at the centre (A and C, both off, agree; the texture decorrelates), and head-on it slides no texture and changes it little; the folded materials' lines terrain.rs sync_parallax and folded_material. Engineering comparator policy (thresholds from reasoning, module constants), not original-game pixels"
+areas = ["renderer", "graphics", "terrain", "textures"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_parallax_ab.rs", "engine/nvforever/src/terrain_parallax_ab/",
+  "engine/nvf-assets/src/pbr_field/ground.rs", "engine/nvf-assets/src/pbr_field/ground/", "engine/nvf-assets/src/texture.rs", "engine/nvf-assets/src/authored.rs",
+  "engine/nvf-assets/src/data.rs", "crates/fnv-pbr/",
+]
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "1", NVFOREVER_HOME = "terrain-parallax-ground-home", NVF_PLAY_TEST_SHOT_DIR = "terrain-parallax-ground-pack-shots", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PIPELINE_DEFS = "1", NVF_PLAY_TEST_TERRAIN_PARALLAX_AB = "9:grazing,40:head-on" }
+# On from the start with Authored materials (the height maps load with it), eye adaptation
+# off (its exposure steps could imitate a change); the aid poses the view on its own spot and
+# flips the switch off, on, off for each sequence and puts it back on after.
+args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,terrain-parallax,no-eye-adaptation"]
+run_seconds = 75
+timeout = 240
+expect = [
+  { re = 'pbr ground pack: [1-9]\d* height-only sets for the landscape textures \(\d+ generated files, depth 0\.08\) written under ', count = 1, label = "the generated ground sets are in the run's own fresh folder, mounted with the game's" },
+  "authored materials: on",
+  { re = 'authored materials: [1-9]\d* sets under ', count = 1, label = "the mount's index counts the generated sets" },
+  { re = 'terrain: the first 6 texture layers of a quadrant are folded into its base', label = "the GPU folds the layers (bindless), so the folded materials are the ones the march draws" },
+  { re = 'terrain: first folded material with authored height maps: [1-6] of [1-6] layers', count = 1, label = "the folded materials took the generated height maps" },
+  { re = 'pipeline \d+ shader-defs: .*TERRAIN_PARALLAX', label = "a folded main-pass pipeline with the march was asked for" },
+  { re = 'test aid NVF_PLAY_TEST_TERRAIN_PARALLAX_AB: 2 sequences of three shots: 9 s \(flip, grazing\), 40 s \(flip, head-on\)', count = 1 },
+  { re = 'terrain parallax ab: spot \(-?\d+, -?\d+, -?\d+\) for the readback, cell \(-?\d+, -?\d+\) quadrant \d: [1-6] folded layers \([1-6] with height maps, the base too\), \d+ drawn over them; shifted share (0\.9\d|1\.00)', count = 1, label = "a spot where the march moves almost all of what shows was found near the start" },
+  { re = 'terrain parallax ab at 9 s: under the centre: the landscape at .* shifted share (0\.[5-9]\d|1\.00)', count = 1, label = "grazing: the view's centre is on ground the march moves" },
+  { re = 'terrain parallax ab at 40 s: under the centre: the landscape at .* shifted share (0\.[5-9]\d|1\.00)', count = 1, label = "head-on: likewise" },
+  { re = 'terrain parallax ab at 9 s \(flip\): A-B \d+\.\d+, A-C \d+\.\d+, B-C \d+\.\d+ levels over \d+x\d+ px at the centre; B = A moved by \([+-]\d+, [+-]\d+\) px .*; changed$', count = 1, label = "grazing (about 20 degrees): the switch makes a real, stable change that decorrelates the texture at the centre (changed; a fitted translation is logged but not accepted on its own); the direction is not claimed: relief warps the texture" },
+  { re = 'terrain parallax ab at 40 s \(flip\): .*; still$', count = 1, label = "head-on (straight down): no common translation at the centre and a change of at most 0.3 of the texture's spread (relief still warps a few pixels 2 degrees off the vertical; not claimed unchanged)" },
+]
+order = [[
+  { re = 'graphics: .*terrain parallax', label = "the switch is on from the start" },
+  { re = 'terrain: parallax on \(\d+ folded quadrant materials, \d+ with height maps, 0 changed', label = "on from the first frame: every material made with it" },
+  { re = 'terrain parallax ab: spot ' },
+  { re = 'terrain parallax ab at 9 s: pose grazing: ' },
+  "terrain parallax ab at 9 s: switch off",
+  { re = 'terrain: parallax off \([1-9]\d* folded quadrant materials, [1-9]\d* with height maps, [1-9]\d* changed', label = "the flip edits the folded materials that hold height maps" },
+  { re = 'terrain parallax ab at 9 s: under the centre: ' },
+  { re = 'terrain parallax ab at 9 s: shot a with the switch off' },
+  "terrain parallax ab at 9 s: switch on",
+  { re = 'terrain parallax ab at 9 s: shot b with the switch on' },
+  "terrain parallax ab at 9 s: switch off",
+  { re = 'terrain parallax ab at 9 s: shot c with the switch off' },
+  "terrain parallax ab at 9 s: switch on",
+  { re = 'terrain parallax ab at 9 s \(flip\): ' },
+  { re = 'terrain parallax ab at 40 s: pose head-on: ' },
+  { re = 'terrain parallax ab at 40 s: shot a with the switch off' },
+  { re = 'terrain parallax ab at 40 s \(flip\): ' },
+]]
+forbid = [
+  { re = 'terrain parallax ab at .*; (bare|unclear|unsettled|flat)$', label = "a readback the measure could not judge: the centre not on ground the march moves (bare), the scene changing by itself or pipelines not ready (unsettled), no texture (flat), or neither moved nor still" },
+  { re = 'terrain parallax ab.*FAIL', label = "no spot found, a sequence skipped, or a shot that could not be measured" },
+  { text = "pbr ground pack: FAIL", label = "the ground pack was not written" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the march on" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (terrain parallax)" },
+  { text = "still being retried after", label = "a pipeline still retried at the cap (terrain parallax)" },
+]
+note = "Round 2 (2026-11-22). The first run (b76835100) looked down Goodsprings' main street from --pos=-72000,2152,8390 and found no shift anywhere on screen with the switch flipped; its log could not tell why (the street could be a quadrant's base, which takes no height map, or covered by layers past the first six of a quadrant, drawn on their own and unshifted, or a placed mesh). The aid now finds its own spot near the start (the 3 x 3 loaded cells): the nearest landscape vertex where the folded layers with height maps make up at least 0.9 of what shows, at it and its eight neighbours (terrain.rs CellCover: the cell's stitched layers, the folded material's height-map bits, layers drawn over them; layer alpha taken as 1), the physics' landscape under it and a grazing line of sight to it; it logs that spot, poses the view (grazing: about 20 degrees down, three eye heights back; head-on: standing on it, looking straight down) and logs what the centre's physics ray meets and its shifted share before shot A, so a 'bare' verdict says the scene, and a 'still' at the grazing view with a shifted share near 1 says the shader. To confirm with the run: a spot is found (else FAIL), the pose places the player on open ground (nothing in the way, not on a roof), and the thresholds against the first real numbers. Round 3: the run on cc1ee98ea found the spot (-71552, 3200) in cell (-18, 0), shifted share 0.88-0.92, and the ridge grid in strong relief in shot b only; grazing A-B 12.29, A-C 0.10, B-C 12.29, contrast 14.1, translation (+0, +0) (relief warps, it does not slide), so the grazing verdict is now 'changed' (since round 4: the A-B and B-C correlations at most 0.7, A-C at least 0.98; the run on 555ace098 measured 0.231 / 1.000 from its shots); head-on A-B 5.02, A-C 1.02 on contrast 32.5, correlation 0.945, is 'still' (no fitted translation, at most 0.3 of the contrast). Shots are saved as terrain-parallax-ground-pack-shots/terrain_parallax_ab_<seconds>s_<a|b|c>.png: look at them first when a verdict is not the expected one. The expected direction (dy > 0, the texture towards the camera) is the module's [design expectation]."
+manual = "Open terrain-parallax-ground-pack-shots/terrain_parallax_ab_9s_a.png and _b.png: the generated ridge grid in relief on the ground in b, none in a (and c); the 40 s pair alike at the centre but for a slight warp."

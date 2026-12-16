@@ -437,6 +437,7 @@ impl HudTiles<'_> {
                 text: note.text.clone(),
                 icon: note.icon.clone().unwrap_or_else(|| crate::corner_messages::DEFAULT_ICON.into()),
                 strength: f64::from(c.strength()),
+                source: note.source.clone(),
             })
         });
         let quest = self.quests.as_ref().filter(|_| shown.quests || shown.location).and_then(|q| {
@@ -503,8 +504,9 @@ impl HudTiles<'_> {
                     .as_ref()
                     .and_then(|t| t.0.as_ref())
                     .is_some_and(|t| matches!(t.action, crate::activate::outcome::Action::Locked { .. } | crate::activate::outcome::Action::UsePassword)),
-                // Only the two captured heights; further lines/wrapping await text
-                // layout [hypothesis: hud.md §14.3; design: widths deferred].
+                // Only the two captured heights; `tiles::write` replaces this with the
+                // name measured at its tile's font and wrap when the game's font is read
+                // (`FontKit::prompt_name_height`, #6229) [hypothesis: hud.md §14.3].
                 height: if p.name.lines().count() > 1 { 80.0 } else { 42.0 },
             }),
             marks: self.compass.as_ref().map_or_else(Vec::new, |view| {
@@ -811,6 +813,14 @@ fn write(
         let _span = info_span!("tiles::write::texts").entered();
         hud.texts(&mut rt.game, shown)
     };
+    // The prompt name's height as its tile wraps it, in place of the explicit lines'
+    // rule (`HudTiles::texts`), so a long name's second line is not under what stands
+    // below it (#6229).
+    if let Some(p) = texts.frame.prompt.as_mut() {
+        if let Some(height) = fonts.prompt_name_height(&rt.game.ui_tree, &p.name) {
+            p.height = height;
+        }
+    }
     let animation_span = info_span!("tiles::write::animation").entered();
     if let Some(root) = rt.game.ui_tree.find_tile("HUDMainMenu") {
         // [design] Reset clocks on tree rebuild/save-load, without touching the hand HUD.

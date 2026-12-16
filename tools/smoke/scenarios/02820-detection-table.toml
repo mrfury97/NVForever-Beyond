@@ -1,0 +1,27 @@
+[[scenario]]
+name = "detection-table"
+kind = "tool"
+source = "CLAUDE.md: after detection changes, fnvtool actor detect (docs/design/detection.md §4)"
+areas = ["detection"]
+paths = ["crates/fnv-game/src/detection.rs", "engine/nvforever/src/detection.rs", "crates/fnvtool/src/actor_detect.rs"]
+commands = [["actor", "detect", "--schema", "schemas/fnv", "{data}", "FalloutNV.esm", "--detector", "SunnyRef", "--light", "90", "--dark", "10"]]
+# The table of detection.md §4 ("never" is null in the output).
+expect = [
+  { json = "situations.?situation=standing, lit.detected_out_to", equals = 2590.0 },
+  { json = "situations.?situation=standing, lit.noticed_out_to", equals = 3420.0 },
+  { json = "situations.?situation=running, lit.detected_out_to", equals = 2940.0 },
+  { json = "situations.?situation=running, lit.noticed_out_to", equals = 3650.0 },
+  { json = "situations.?situation=standing, dark.detected_out_to", equals = 260.0 },
+  { json = "situations.?situation=standing, dark.noticed_out_to", equals = 1890.0 },
+  { json = "situations.?situation=sneaking, lit.detected_out_to", equals = 1840.0 },
+  { json = "situations.?situation=sneaking, lit.noticed_out_to", equals = 2420.0 },
+  { json = "situations.?situation=sneaking, dark.detected_out_to", null = true, label = "sneaking, dark: detected never" },
+  { json = "situations.?situation=sneaking, dark.noticed_out_to", null = true, label = "sneaking, dark: noticed never" },
+  { json = "situations.?situation=sneaking and walking, dark.detected_out_to", null = true, label = "sneaking and walking, dark: detected never" },
+  { json = "situations.?situation=sneaking and walking, dark.noticed_out_to", equals = 850.0 },
+  { json = "situations.?situation=behind a wall, walking.detected_out_to", null = true, label = "behind a wall, walking: detected never" },
+  { json = "situations.?situation=behind a wall, walking.noticed_out_to", equals = 1260.0 },
+  { json = "situations.?situation=sneaking, firing a normal gun, lit.detected_out_to", equals = 2800.0 },
+  { json = "situations.?situation=sneaking, firing a normal gun, lit.noticed_out_to", equals = 3200.0 },
+]
+manual = "on a failure, explain the change against the table in docs/design/detection.md §4"

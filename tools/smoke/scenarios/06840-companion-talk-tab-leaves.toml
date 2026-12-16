@@ -1,0 +1,18 @@
+[[scenario]]
+name = "companion-talk-tab-leaves"
+source = "#6090 (owner's playtest 2026-12-05): Tab at a companion's conversation ran one of his orders (Boone waited, ED-E opened its workbench), because his Wait and Fire lines carry the Goodbye flag and Tab took the first Goodbye offered. Tab now picks only a Goodbye that does nothing but leave (Game::choice_only_leaves), else leaves without choosing"
+note = "Boone hired as in companion-wheel-boone (VFreeformNovac.nSnipersRevengeStage 30 at 2.5 s, his recruit line at 3 s); the wheel is opened on him at 19 s and Talk starts his conversation; the talk aid answers it with leave (Tab) once he has spoken. He must not be sent to wait (his Wait package) nor fired"
+areas = ["followers", "dialogue"]
+paths = ["engine/nvf-play/src/dialogue.rs", "crates/fnv-game/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2.5:var:VFreeformNovac:nSnipersRevengeStage:30,3:info:0x0015F30D:CraigBooneREF", NVF_PLAY_TEST_WHEEL = "19:open:CraigBooneREF,20:talk", NVF_PLAY_TEST_TALK = "0:*=leave" }
+args = ["--cell", "NovacBoonesRoom", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'companion wheel: open on CraigBooneREF', label = "the wheel opens on the hired companion" },
+  { re = 'dialogue: (test aid leaves 0x00096BCE: every Goodbye offered does something|test aid leaves 0x00096BCE.s topic list|choose Some\(\d+\) by test aid)', label = "Tab leaves his conversation" },
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayerDEFAULT', label = "he still follows" },
+]
+forbid = [
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayerWAIT', label = "Tab sent him to wait" },
+  { re = 'CraigBooneREF says .(FollowersWait|FollowersFired)\]', label = "Tab ran his Wait or Fire line" },
+]

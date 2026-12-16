@@ -1,0 +1,13 @@
+[[scenario]]
+name = "save-fade-move-load"
+source = "#1589: a MoveToMarkerWithFade caught by a save is made on load, on the world that is played: he reads at the box (vMEGoodSpringsRef, -69594.8, 3438.5), not in the saloon"
+areas = ["save"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/refs.rs", "engine/nvf-play/src/script.rs"]
+env = { NVFOREVER_HOME = "save-fade-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "12:EasyPeteRef.getpos x;EasyPeteRef.getpos y;13:close" }
+args = ["--play", "--load", "smoke-fade", "--no-voice", "--no-npc-packages"]
+run_seconds = 17
+expect = [
+  { re = 'load: restored .*smoke-fade\.nvfsave', label = "the save is restored" },
+  { re = 'console: GetPos on EasyPeteRef >> -69594\.80', label = "x: at the box" },
+  { re = 'console: GetPos on EasyPeteRef >> 3438\.50', label = "y: at the box" },
+]

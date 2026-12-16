@@ -1,0 +1,17 @@
+[[scenario]]
+name = "light-shadows-travel-body"
+source = "#6597 (engine/nvforever/src/light_shadows.rs `moving_caster`, `skip_fixtures`): with lamp shadows on Quality, the player puts on the Vault 21 Jumpsuit (VaultSuit21 0x00104184) in Mick & Ralph's and at once travels into the Atomic Wrangler (coc), so the body is built anew under the travel's loading screen, where its shapes carry NoFrustumCulling (pipeline_prewarm.rs) and so have no bounds yet. The lamps pre-drawn under that screen keep those moving shapes out of their static caches (the performance line's count of them), so no unposed copy of the player's shadow (arms out) stays on a wall where nobody stands [hypothesis: the link to player report R-CFCVR8HZ; the frames of this run on main did not show the stale copy (2026-12-09), so the run shows the count, not the picture]. Frames looking round the Wrangler are checked by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/light_shadows.rs", "engine/nvforever/src/pipeline_prewarm.rs", "engine/nvforever/src/gpu_occlusion.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "00104184:1", NVF_PLAY_TEST_CONSOLE = "12:player.equipitem 00104184;12.05:coc FreesideAtomicWrangler;12.6:close", NVF_PLAY_TEST_LOOK = "28:180:-5,32:0:-5,38:180:-5", NVF_PLAY_TEST_MOVE = "33:1:0:walk,36:0:0", NVF_PLAY_TEST_SHOTS = "30:travel_body_door.png,40:travel_body_door_from_afar.png" }
+args = ["--cell", "FreesideMickandRalphs", "--play", "--hour", "22", "--no-voice", "--no-messages", "--light-shadows=quality"]
+run_seconds = 44
+expect = [
+  { re = 'light shadows: [1-9][0-9]* lights pre-drawn under the loading screen \([0-9]+ faces, [1-9][0-9]* into the static cache\)', label = "the lamps pre-drawn into their static caches under the travel's screen" },
+  { re = 'light shadows: performance pass over [0-9]+ frames: .*, [1-9][0-9]* moving casters without bounds kept out of the cache,', label = "the body built under the screen kept out of the lamps' static caches (#6597)" },
+]
+forbid = [
+  { re = 'static cache misses [1-9]', label = "a composite without its static layer" },
+  { text = "DeviceLost", label = "the GPU device was lost" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the lamp maps" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "nipton-crucified-death-keeps-vnipton"
+source = "issue #7356: the crucified Powder Gangers of Nipton (vNiptonSurvivorCrucifix and its siblings, SCPT 0x001547B9) have no OnDeath block, so killing them leaves VNipton (Booted) running and Vulpes greets the player [documented: FalloutNV.esm]; the player of R-YP57BE9P killed four of them before Vulpes came, which was not the cause"
+note = "Base game only, god mode, Nipton at 12:00. The hit aid kills two crucified men (0x00139FDE, 0x0013BF6E) at 3 and 4 s; at 8 s VNipton still runs. At 10 s the player is put in the south road's trigger, at 36 s at the greeting marker 0x0016B095, where Vulpes greets (as nipton-vulpes-recon-objective)"
+areas = ["quests", "dialogue-packages"]
+paths = ["docs/spec-notes/nipton-vulpes-greeting.md"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:kill:0x00139FDE,4:kill:0x0013BF6E,10:walk:0x0016B0AC,36:walk:0x0016B095", NVF_PLAY_TEST_CONSOLE = "8:GetQuestRunning VNipton;8.5:close" }
+args = ["--play", "--plugins", "FalloutNV.esm", "--world", "WastelandNV", "--pos=-33170,-94400,6950", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 60
+order = [[
+  { re = 'test aid: script Kill\("0x0013BF6E"\)', label = "two crucified men are killed" },
+  { text = "console: GetQuestRunning >> 1.00", label = "VNipton still runs" },
+  { re = 'test aid: script Walk\("0x0016B095"\)', label = "the player is put in front of the town hall" },
+  { text = "dialogue: conversation with vLegionaryVulpesIncultaREF started (topic GREETING)", label = "Vulpes greets the player" },
+]]

@@ -1,0 +1,38 @@
+# ------------------------------------------------------------------ weapon wheel
+
+[[scenario]]
+name = "weapon-wheel"
+source = "docs/design/weapon-wheel.md §9 step 4: hotkey taps, the held wheel with its slow clock, picking by pointer and key, cancel, Ammo Swap"
+note = "Written 2026-10-22 by the weapon-wheel session. The player is given a .357 Magnum Revolver (0x0008F216) with 24 rounds, a Varmint Rifle (0x0007EA24) with 40 5.56mm, 3 Stimpaks and the Merc Charmer Outfit (0x00034122). At 16 s the aid puts the revolver in slot 1, the rifle in 3, a Stimpak in 4, the outfit in 5, and tries a Stimpak in 2 (refused: Ammo Swap). Taps: 1 at 18 s (equip), 4 at 20 s (use a Stimpak). Key 1 is held at 22 s: the wheel opens 0.25 s later and the clock slows to 0.2, so the world-second steps after it come about five times later in real time; the pointer goes right at 23 s (slot 4), key 3 at 23.5 s picks slot 3, letting go at 24 s equips the rifle. Key 5 held at 26 s, cancelled at 27 s, let go at 27.5 s: nothing used. Taps: 2 at 29 s (Ammo Swap), 5 at 31 s and 33 s (outfit on, then off), 8 at 35 s (empty)"
+areas = ["hotkeys", "menus"]
+paths = ["engine/nvf-play/src/weapon_wheel.rs", "engine/nvf-play/src/weapon_wheel/**", "engine/nvf-play/src/hotkeys.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "0008F216:1,0008ED02:24,0007EA24:1,00004240:40,00015169:3,00034122:1", NVF_PLAY_TEST_HOTKEYS = "16:assign:1:WeapNV357Revolver,16.1:assign:3:WeapNVVarmintRifle,16.2:assign:4:Stimpak,16.3:assign:5:OutfitMerc01,16.4:assign:2:Stimpak,18:tap:1,20:tap:4,22:hold:1,23:point:90,23.5:press:3,24:release,26:hold:5,27:cancel,27.5:release,29:tap:2,31:tap:5,33:tap:5,35:tap:8" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--hour", "14", "--no-voice", "--no-messages"]
+run_seconds = 63
+expect = [
+  { re = 'hotkeys: slot 1 holds \.357 Magnum Revolver \(0x0008F216\)', label = "the aid puts the revolver in slot 1" },
+  { re = 'NVF_PLAY_TEST_HOTKEYS: Stimpak not assigned: AmmoSwap', label = "slot 2 is Ammo Swap and takes no item" },
+  { re = 'hotkeys: slot 1: equipped \.357 Magnum Revolver', label = "a tap of 1 equips the revolver" },
+  { re = 'hotkeys: slot 4: used Stimpak', label = "a tap of 4 uses a Stimpak" },
+  { re = 'weapon wheel: open on slot 1', label = "holding 1 opens the wheel on slot 1" },
+  { re = 'weapon wheel: the clock runs at 0\.20, blur 3\.0', label = "the game clock slows to 0.2 behind the wheel" },
+  { re = 'weapon wheel: picked slot 4 \(pointer\)', label = "the pointer to the right picks slot 4" },
+  { re = 'weapon wheel: picked slot 3 \(key\)', label = "key 3 picks slot 3" },
+  { re = 'ui sounds summary: .*UIPipBoyScroll (?P<n>\d+)', range = [2, 100], label = "each changed pick clicks, UIPipBoyScroll (#985)" },
+  { re = 'weapon wheel: closed: slot 3: equipped Varmint Rifle', label = "letting go of 1 equips what slot 3 holds" },
+  { re = 'weapon wheel: closed: nothing used', label = "a cancel closes the wheel doing nothing" },
+  { re = 'hotkeys: slot 2: Ammo Swap', label = "a tap of 2 is Ammo Swap" },
+  { re = 'hotkeys: slot 5: equipped Merc Charmer Outfit', label = "a tap of 5 puts the outfit on" },
+  { re = 'hotkeys: slot 5: took off Merc Charmer Outfit', label = "another tap takes it off" },
+  { re = 'hotkeys: slot 8: empty', label = "an empty slot does nothing" },
+  { re = 'ui sounds: inventory item put on: (?!none found)\S+', label = "equipping from a slot plays the item's put-on sound, as the ITEMS page" },
+  { re = 'ui sounds: inventory item used: (?!none found)\S+', label = "a Stimpak used from a slot plays its consume sound" },
+  { re = 'ui sounds: inventory item taken off: (?!none found)\S+', label = "taking the outfit off from a slot plays its take-off sound" },
+  { re = 'weapon wheel summary: 6 taps, opened 2 times, used slots \[3\], 1 cancelled', label = "the summary" },
+]
+forbid = [
+  { re = 'not available yet', label = "a hotkey says it is not built" },
+]
+order = [
+  ["weapon wheel: open on slot 1", "weapon wheel: the clock runs at 0.20", "weapon wheel: picked slot 4 (pointer)", "weapon wheel: picked slot 3 (key)", "weapon wheel: closed: slot 3: equipped Varmint Rifle"],
+]

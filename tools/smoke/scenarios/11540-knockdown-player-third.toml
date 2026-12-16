@@ -1,0 +1,14 @@
+[[scenario]]
+name = "knockdown-player-third"
+source = "docs/spec-notes/unconscious.md §5.4: the player knocked down in third person stays in third person, the camera following the ragdoll"
+note = "as knockdown-player, with the view put in third person at 4 s (the test aid's view switch)"
+areas = ["combat", "knockouts", "player", "camera"]
+paths = ["engine/nvforever/src/player_knockdown.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONTROL = "4:view", NVF_PLAY_TEST_SCRIPT = "14:moveto:EasyPeteRef:player:0:300:0", NVF_PLAY_TEST_CONSOLE = "16:EasyPeteRef.pushactoraway player 10;16.3:close" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  { re = 'player knockdown: the player falls \(pushed, third person\): ragdoll', label = "the body drops as a ragdoll, the view stays in third person" },
+  { re = 'player knockdown: the player is up [\d.]+ s after the fall; the controls are theirs again', label = "up again, still in third person" },
+  { re = 'death camera: the player died', count = 0, label = "the player does not die" },
+]

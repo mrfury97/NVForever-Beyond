@@ -25,14 +25,21 @@ pub struct GatherConfig {
     pub rays: usize,
     /// The share of the unlit surfaces' own light that counts, 0 to 1.
     pub emission: f32,
+    /// Linear gain on explicit surface emission, independent of the legacy unlit share.
+    pub emission_gain: f32,
     pub limits: GatherLimits,
     /// 1 to [`MOST_THREADS`].
     pub threads: usize,
 }
 
+impl GatherConfig {
+    pub const DEFAULT_EMISSION_GAIN: f32 = 0.25;
+    pub const EMISSION_GAINS: std::ops::RangeInclusive<f32> = 0.0..=4.0;
+}
+
 impl Default for GatherConfig {
     fn default() -> GatherConfig {
-        GatherConfig { spacing: 64.0, rays: 512, emission: 0.25, limits: GatherLimits::default(), threads: 1 }
+        GatherConfig { spacing: 64.0, rays: 512, emission: 0.25, emission_gain: Self::DEFAULT_EMISSION_GAIN, limits: GatherLimits::default(), threads: 1 }
     }
 }
 
@@ -56,6 +63,7 @@ impl GatherConfig {
             ("spacing", SPACINGS.contains(&self.spacing)),
             ("rays", (1..=MOST_RAYS).contains(&self.rays)),
             ("emission", EMISSIONS.contains(&self.emission)),
+            ("emission gain", Self::EMISSION_GAINS.contains(&self.emission_gain)),
             ("threads", (1..=MOST_THREADS).contains(&self.threads)),
         ];
         match fine.iter().find(|f| !f.1) {
@@ -93,8 +101,8 @@ impl GatherConfig {
 
     /// [`GatherConfig::flood`]; with `by`, its points made by what that says ([`Grid::flood_by`]).
     fn flood_by<'a>(&self, world: &'a PreparedScene, lights: &'a Lights<'a>, seeds: &[V3], by: Option<&mut Classify>, cancel: Cancel<'a>) -> Result<(Grid<'a>, BTreeSet<Place>, Coverage), Failed> {
-        let GatherConfig { spacing: space, rays, emission, limits, threads } = *self;
-        let mut grid = Grid::new(Work { world, lights, emission, rays, space, threads, limit: limits.points, cancel });
+        let GatherConfig { spacing: space, rays, emission, emission_gain, limits, threads } = *self;
+        let mut grid = Grid::new(Work { world, lights, emission, emission_gain, rays, space, threads, limit: limits.points, cancel });
         let (reached, coverage) = grid.flood_by(seeds, by)?;
         if reached.is_empty() {
             return unavailable(Reason::NothingReached { seeds: seeds.len() });
@@ -274,6 +282,9 @@ pub mod tests {
         for emission in [-1.0, 1.001, f32::MAX, f32::NAN, f32::INFINITY] {
             assert_eq!(of(GatherConfig { emission, ..config() }), Reason::Input("emission"));
         }
+        for emission_gain in [-1.0, 4.001, f32::NAN, f32::INFINITY] {
+            assert_eq!(of(GatherConfig { emission_gain, ..config() }), Reason::Input("emission gain"));
+        }
         for n in [0, MOST_RAYS + 1, usize::MAX] {
             assert_eq!(of(GatherConfig { rays: n, ..config() }), Reason::Input("rays"));
             assert_eq!(of(GatherConfig { threads: n, ..config() }), Reason::Input("threads"));
@@ -342,6 +353,7 @@ pub mod tests {
         let mut cases = vec![(vec![left()], limits(20, 1)), (vec![left()], limits(111, 1)), (vec![left()], limits(112, 1))];
         cases.extend([0.0, -1.0, f32::from_bits(1), 9.9e-4, 1.1e6, f32::NAN, f32::INFINITY].map(|spacing| (vec![left()], GatherConfig { spacing, ..config() })));
         cases.extend([-1.0, 1.001, f32::MAX, f32::NAN].map(|emission| (vec![left()], GatherConfig { emission, ..config() })));
+        cases.extend([-1.0, 4.001, f32::NAN].map(|emission_gain| (vec![left()], GatherConfig { emission_gain, ..config() })));
         for n in [0, MOST_RAYS + 1, usize::MAX] {
             cases.extend([GatherConfig { rays: n, ..config() }, GatherConfig { threads: n, ..config() }].map(|c| (vec![left()], c)));
         }

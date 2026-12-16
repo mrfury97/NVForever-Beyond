@@ -357,6 +357,54 @@ mod tests {
         }
     }
 
+    /// [`blended`] with every tap moved by its own rotation x the surface shift `s`, as the
+    /// terrain parallax march under anti-tiling reads it (nvforever terrain.wesl
+    /// `parallax_depth_at_taps`, #7343).
+    fn blended_moved(taps: &[Tap], s: [f32; 2]) -> f32 {
+        taps.iter().filter(|t| t.weight > 0.0).map(|t| {
+            let m = mul(t.rotation, s);
+            t.weight * texel([t.uv[0] + m[0], t.uv[1] + m[1]])
+        }).sum()
+    }
+
+    /// #7343: the height field the terrain parallax march reads under anti-tiling (the taps
+    /// frozen at the fragment's plain place, each moved by its rotation x the march's shift) is
+    /// continuous in the fragment's place for every shift, as the plain blend is
+    /// (`hex3_is_continuous_and_shared_corners_read_the_same_place`): a corner both places keep
+    /// has the same rotation, so its moved read moves only by the step turned with it, and the
+    /// corner across an edge weighs 0 on it. So the march, a fixed sequence of reads of that
+    /// field for one view, jumps nowhere a plain march would not (no seam along the lattice).
+    /// The bound: the stand-in texture's slope is at most about 11.2 a unit of uv, a read moves
+    /// by the step's length (2.4e-4 in the sweep, 2e-4 across an edge), and the weights move by
+    /// about 1e-4 or much less, so a jump of more than 0.01 (0.003 across an edge) would be a
+    /// seam. The shifts reach past the march's longest (0.08 x 2 / 0.25, 0.64 of a repeat at
+    /// the depth row's 200 %).
+    #[test]
+    fn a_march_over_moved_taps_is_continuous_across_lattice_edges() {
+        let step = [2e-4f32, 1.4e-4];
+        let shifts = [[0.0f32, 0.0], [0.2, -0.1], [-0.54, 0.31], [1.07, 0.0], [0.0, -1.07]];
+        for s in shifts {
+            let mut largest = 0.0f32;
+            for uv in sweep(0x7343, 2000) {
+                let a = hex3(uv);
+                let b = hex3([uv[0] + step[0], uv[1] + step[1]]);
+                largest = largest.max((blended_moved(&a, s) - blended_moved(&b, s)).abs());
+            }
+            assert!(largest < 0.01, "shift {s:?}: a jump of {largest} across a step of {step:?}");
+            for k in -5..5 {
+                let on_edge = [LATTICE * (k as f32 + 0.25 + 0.5 * 0.75), LATTICE * H * 0.75];
+                let below = hex3([on_edge[0], on_edge[1] - 1e-4]);
+                let above = hex3([on_edge[0], on_edge[1] + 1e-4]);
+                assert!((blended_moved(&below, s) - blended_moved(&above, s)).abs() < 3e-3, "shift {s:?}, edge {k}");
+            }
+        }
+        // No shift: the plain blend.
+        for uv in sweep(0x7344, 50) {
+            let t = hex3(uv);
+            assert_eq!(blended_moved(&t, [0.0, 0.0]), blended(&t));
+        }
+    }
+
     #[test]
     fn faint_taps_fade_to_nothing_and_one_always_stays() {
         let mut taps = vec![Tap { uv: [0.0; 2], rotation: IDENTITY, weight: 0.998, id: [0, 0] }, Tap { uv: [0.0; 2], rotation: IDENTITY, weight: 0.002, id: [1, 0] }];

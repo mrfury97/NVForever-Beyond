@@ -1,0 +1,17 @@
+[[scenario]]
+name = "weathers-collar-without-key"
+source = "issue #2466: without the key the collars still behave as the scripts say. The family freed with their collars on (vCCLeftMyHeart objective 50 completed and EvaluatePackage, as the begin script of the Speech line 'Run for it!', INFO 0x001364A4, does) runs for it, and the NVCCSlaveHeadPopper volume (SCPT 0x0013A3B8) kills whoever enters it still collared: PlaceAtMe FakeMediumExplosion, then KillActor with dismemberment flag 1 (the head explodes)"
+note = "The same start as weathers-key-freed, without the key: the collars are probed after the scripts' 6.5 s start threshold and before the family is released (objective 50 completed and the three packages evaluated by the test aid). Mrs. Weathers is followed by name: collared, released, enters a death volume, the explosion placed at her, her head exploded by KillActor, dead. First run (2026-11-14, combined build): all three crossed the north volume 0x0013A63F within 1.2 s of each other and each died by its explosion"
+areas = ["scripts", "ai"]
+paths = ["engine/nvf-play/src/script_trigger.rs", "crates/fnv-game/src/functions/items.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "7:objective:vCCLeftMyHeart:10,7.3:var:vCCEyeforaneye:iDeadCount:12,7.6:call:vCCSlavePenGateREF:Unlock,9:call:vCCMrsWeathersREF:GetItemCount:SlaveCollar,9.2:call:vCCSammyWeathersREF:GetItemCount:SlaveCollar,9.4:call:vCCKennyWeathersREF:GetItemCount:SlaveCollar,11:objective_done:vCCLeftMyHeart:50,11.5:call:vCCMrsWeathersREF:EvaluatePackage,11.6:call:vCCSammyWeathersREF:EvaluatePackage,11.7:call:vCCKennyWeathersREF:EvaluatePackage,50:call:vCCMrsWeathersREF:GetDead,50.2:call:vCCSammyWeathersREF:GetDead,50.4:call:vCCKennyWeathersREF:GetDead" }
+args = ["--play", "--world", "WastelandNV", "--pos=65600,-87700,-1780", "--hour", "12", "--npc-packages", "00130B99,001364C5,001364C4", "--no-voice", "--no-messages"]
+run_seconds = 60
+order = [[
+  { text = "script: test aid calls GetItemCount on vCCMrsWeathersREF = 1", label = "Mrs. Weathers wears her collar before she is released" },
+  { text = "script: test aid calls EvaluatePackage on vCCMrsWeathersREF", label = "she is released (objective 50 done, her package evaluated)" },
+  { re = 'script: vCCMrsWeathersREF entered trigger 0x0013A(3B6|63F|640|641)', label = "collared, she enters a death volume" },
+  { text = "combat: explosion FakeMediumExplosion", label = "the volume's script places its explosion (PlaceAtMe FakeMediumExplosion)" },
+  { re = 'dismember: Mrs\. Weathers 0x00130B99: Head exploded \(KillActor\)', label = "and its KillActor explodes her head" },
+  { text = "script: test aid calls GetDead on vCCMrsWeathersREF = 1", label = "she is dead" },
+]]

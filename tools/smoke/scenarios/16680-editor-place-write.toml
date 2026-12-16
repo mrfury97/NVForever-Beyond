@@ -1,0 +1,17 @@
+[[scenario]]
+name = "editor-place-write"
+source = "owner 2026-11-01 (local editor design): editor mode places a new reference and saves it as the plugin's own; editor-place-load finds it, so run them together"
+areas = ["editor"]
+paths = ["engine/nvf-play/src/editor.rs", "crates/fnv-esm/src/edit.rs"]
+# The bottle's base 0x0010A1F6, placed where the screen's centre points; the plugin's
+# first new reference is 0x0A000800 in the load order (the ten masters, then the plugin);
+# in the file it is 0x01000800, FalloutNV.esm being its one master (clean masters).
+env = { NVFOREVER_HOME = "editor-home-place", NVF_PLAY_TEST_EDITOR = "1", NVF_PLAY_TEST_EDITOR_REPLACE = "1", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "16:editor;17:editor place 0010A1F6;17.5:editor place 0010A1F6;18:editor undo;18.5:editor save EditPlace;19:editor;19.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 22
+expect = [
+  { re = 'editor: placed 0x0010A1F6 as 0x[0-9A-F]{8} at \(-?\d+, -?\d+, -?\d+\)', min = 2, label = "two placed in the run" },
+  { re = 'editor: undid the placing of 0x[0-9A-F]{8}', label = "the second one is undone" },
+  { re = 'editor: saved 0 references and 1 new \(0x0A000800\) into .*EditPlace\.esp', label = "one new reference saved, numbered after the masters" },
+  { re = 'editor: off; 0 reference\(s\) moved, 0 deleted, 1 placed this session', label = "counted as placed" },
+]

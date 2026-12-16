@@ -1,0 +1,14 @@
+[[scenario]]
+name = "gpu-blocks-small-card"
+source = "#2754 (a 2 GB card ran out of GPU memory at the default settings): with a small GPU budget the GPU allocator is asked for small blocks, the player is told once when the process holds over 95 % of the budget, and the exit says the most it held (engine/nvforever/src/memory_budget.rs)"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/memory_budget.rs", "engine/nvforever/src/dlss/mod.rs"]
+# The test aid's 700 MB is under what Goodsprings holds on foot (about 1,100 MB with small blocks), so the notice comes.
+env = { NVFOREVER_HOME = "gpu-blocks-home", NVF_PLAY_TEST_VRAM_MB = "700", NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  "memory budget: GPU memory is taken in small (8 to 64 MB) blocks: the test aid's GPU budget is 700 MB",
+  { re = 'memory budget: the GPU memory is almost full \(this process holds \d+ of 700 MB\); the player is told once', label = "told once past 95 % of the budget", count = 1 },
+  { re = 'memory budget: this process held at most \d+ of the 700 MB GPU budget in this run', label = "the most held, at the exit" },
+]

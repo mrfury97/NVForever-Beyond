@@ -1,0 +1,21 @@
+[[scenario]]
+name = "skill-books"
+source = "skill books (docs/spec-notes/skill-books.md §2-§5): two Guns and Bullets read from the inventory in Doc Mitchell's house, the second with Comprehension"
+areas = ["aid", "actor-values", "perks", "menus"]
+paths = ["crates/fnv-game/src/books.rs", "crates/fnv-sim/src/forms.rs", "engine/nvf-play/src/aid.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "0003403E:2", NVF_PLAY_TEST_SCRIPT = "10:perk:Comprehension", NVF_PLAY_TEST_DROP = "6:0003403E:use,14:0003403E:use" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 22
+# The house's start-up message boxes can hold the inventory shut for about 2 s after the
+# first read is asked for (seen 2026-10-30): the perk comes 4 s after it, so the first
+# read still lands before it.
+# The new player's Guns is 15; a book is worth fBookPerkBonus (3), Comprehension's entry
+# point 11 adds 1. Books Read counts each.
+expect = [
+  "book: the player read BookSkillGuns: Guns 15 → 18 (+3); Books Read 1",
+  "corner message: \"Guns increased to 18\"",
+  "test aid: the player has the perk Comprehension",
+  "book: the player read BookSkillGuns: Guns 18 → 22 (+4); perks: Comprehension (entry point 11); Books Read 2",
+  "on screen: Guns increased to 22",
+]

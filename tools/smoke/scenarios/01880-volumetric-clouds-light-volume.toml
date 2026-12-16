@@ -1,0 +1,24 @@
+[[scenario]]
+name = "volumetric-clouds-light-volume"
+source = "[design, #3032 stage 2g, checkpoints B1 and B2] docs/design/graphics-enhanced.md §3.23 (the light volume), engine/nvforever/src/volumetric_clouds_lightvol.rs (gpu, LvSchedule), volumetric_clouds_lightvol.wesl (lv_produce), volumetric_clouds_march.wesl (vc_light_handoff, LIGHT_VOLUME): at Goodsprings at noon under NVBlackMountainWeather with the row on, the light volume turns on with its activation line (both levels, 128 x 128 x 25 (the 24,000-unit domain) at 500 and 4,000 across, two sets a level and their bytes, the write route, sweeps over 8 and 32 frames, two near taps by default), its producer and the trace's light-volume variant compile, and the trace draws, without a shader, pipeline or rendering error"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/medium*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--graphics-only", "volumetric-clouds"]
+run_seconds = 20
+expect = [
+  { re = 'volumetric clouds: light volume on \(near and far; near 128x128x25 at 500 across, far 128x128x25 at 4000 across, 1000 up; 3\.1[23] MB in R16Float \(two sets a level\); write route: 2D array layers, one render pass a layer, top down; sweeps over 8 and 32 frames; 2 near taps; ', label = "the light volume turns on with its sizes, two sets, bytes, write route, spreads and taps" },
+  { re = 'pipeline \d+ ready after \d+ ms: nvf_cloud_light_producer_pipeline', label = "the producer compiles" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_trace_tiles_refined_pipeline_light_volume', label = "the trace's light-volume variant compiles" },
+  { re = 'volumetric medium: trace pass drawn \(', label = "the trace pass drew" },
+  { text = "volumetric medium: the trace read a completed near set of the light volume", label = "the trace drew with the near level's finished sweep (the fallback's trace reads no set)" },
+  { text = "volumetric medium: the trace read a completed far set of the light volume", label = "and with the far level's" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the light volume" },
+  { re = 'pipeline \d+ failed after \d+ ms: (medium_|nvf_cloud_light|volumetric_clouds_pipeline)', label = "a pipeline of the light volume, the medium or the proxy failed" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good with the light volume" },
+  { text = "failed to process shader", label = "the producer, the march module or the trace does not build with the light volume" },
+  { re = 'pipeline \d+ (ready|failed) after \d+ ms: (medium_trace|nvf_cloud_light)\w*_views', label = "a view variant of the trace or the producer built though no view is asked for" },
+  { text = "volumetric medium: hand-back to the flat layers", label = "the volume handed back with nothing changing (a false hand-back)" },
+]

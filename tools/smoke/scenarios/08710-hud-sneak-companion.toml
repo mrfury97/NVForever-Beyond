@@ -1,0 +1,23 @@
+# ------------------------------------------------------------------ the sneak word leaves companions out (issue #1159)
+
+[[scenario]]
+name = "hud-sneak-companion"
+source = "issue #1159 (docs/spec-notes/hud.md §9): sneaking with only a following companion near shows [HIDDEN], though the companion detects the player; #6106: nor does the companion set the detection meter (CAUTION, DANGER) its log lines report (engine/nvforever/src/detection.rs)"
+note = "Boone hired by his recruit line at 3 s in his room (as follower-boone; no one else in the cell); the player sneaks at 14 s, Boone following beside: his detection of the player is measured and logged, the sneak word stays [HIDDEN]"
+areas = ["hud", "detection", "followers"]
+paths = ["engine/nvf-play/src/hud.rs", "crates/fnv-game/src/followers.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:info:0x0015F30D:CraigBooneREF", NVF_PLAY_TEST_CONTROL = "14:sneak" }
+args = ["--cell", "NovacBoonesRoom", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 24
+expect = [
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayerDEFAULT', label = "hired: his Follow package" },
+  { re = 'detection: \S*Boone\S* .*→ the player: \S+ → detected', label = "Boone detects the player" },
+  { re = 'hud: sneak \[HIDDEN\]', label = "the sneak word is [HIDDEN]" },
+]
+forbid = [
+  { re = 'hud: sneak \[(DETECTED|CAUTION)\]', label = "Boone alone sets neither [DETECTED] nor [CAUTION]" },
+]
+order = [[
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayerDEFAULT', label = "hired" },
+  { re = 'detection: the player is HIDDEN \(only the player.s companions within reach\)', label = "then Boone, following and within reach, is left out of the meter: HIDDEN (#6106; before his hire he counts like anyone)" },
+]]

@@ -143,7 +143,14 @@ impl Plugin for WeatherFxPlugin {
             aid: Aid::from_env(),
             flashes: 0,
         })
-        .add_systems(Update, weather_fx.before(crate::sky::update_sky).before(nvf_play::sfx::SfxSet).run_if(nvf_play::photo_mode::view_live));
+        .add_systems(
+            Update,
+            weather_fx
+                .after(crate::codemod_weather::sync_and_fold)
+                .before(crate::sky::update_sky)
+                .before(nvf_play::sfx::SfxSet)
+                .run_if(nvf_play::photo_mode::view_live),
+        );
     }
 }
 
@@ -179,6 +186,8 @@ fn weather_fx(
     mut models: ModelCtx,
     mut loops: MessageWriter<LoopSound>,
     mut plays: MessageWriter<PlaySound>,
+    p3b: Option<Res<nvf_play::codemod_p3b::Phase3bBridge>>,
+    location: Option<Res<nvf_play::Location>>,
 ) {
     let fx = &mut *fx;
     let sfx = sfx.as_deref();
@@ -190,6 +199,12 @@ fn weather_fx(
         fx.aid.sound_id = Some(id);
     }
     let dt = time.delta_secs();
+    let sheltered = p3b
+        .as_deref()
+        .zip(location.as_deref().and_then(|l| l.interior))
+        .is_some_and(|(b, id)| {
+            b.environment_of(id).kind == nvf_play::codemod_p3b::EnvironmentKind::ShelteredExterior
+        });
     let outdoors = sky.interior.is_none();
     let current = sky.weather.clone();
     let prev = sky.prev.clone();
@@ -206,7 +221,7 @@ fn weather_fx(
     if outdoors {
         for (i, &(w, role)) in shown.iter().enumerate() {
             let (model, sounds) = effective(w, i == 0, &fx.aid);
-            let raining = fade_share_on(w.precipitation_fade, role);
+            let raining = !sheltered && fade_share_on(w.precipitation_fade, role);
             for s in &sounds {
                 let on = match s.kind {
                     WeatherSoundKind::Default | WeatherSoundKind::Wind => !matches!(role, Role::Outgoing(_)),
@@ -239,6 +254,12 @@ fn weather_fx(
             info!("weather fx: {} ({kind:?}) loops for {w}", sound_name(sfx, *id));
             fx.loops.push(*id);
         }
+    }
+
+    // A Code Mods 0.2 weather layer specifying precipitation (including explicit `none`)
+    // owns precipitation in place of the vanilla WTHR model; `None` (absent) keeps vanilla.
+    if sky.codemod_override.as_deref().and_then(|o| o.precipitation).is_some() {
+        want_precip = None;
     }
 
     // Precipitation: (re)placed when the model changes or its holder went with the world.
@@ -338,7 +359,7 @@ fn weather_fx(
         plays.write(PlaySound { sound: FormId(id), at: None });
         info!("weather fx: thunder {} after the flash", sound_name(sfx, id));
     }
-    let light = match &mut fx.flash {
+    let mut light = match &mut fx.flash {
         Some((t, colour)) if outdoors => {
             let s = flash_strength(*t) * FLASH_PEAK;
             *t += dt;
@@ -348,6 +369,13 @@ fn weather_fx(
     };
     if fx.flash.is_some_and(|(t, _)| t >= FLASH_SECONDS) || !outdoors {
         fx.flash = None;
+    }
+    if outdoors {
+        if let Some(ov) = sky.codemod_override.as_deref() {
+            light[0] += ov.lightning_flash[0];
+            light[1] += ov.lightning_flash[1];
+            light[2] += ov.lightning_flash[2];
+        }
     }
     sky.set_flash(light);
 }

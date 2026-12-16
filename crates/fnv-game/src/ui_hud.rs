@@ -5,7 +5,7 @@ use fnv_ui::{TileId, TraitWriteSerial, Ui, Value};
 
 mod copies;
 mod timelines;
-pub use copies::{build, CompassMark, Enemy, MarkKind, Frame, Prompt};
+pub use copies::{build, build_named, CompassMark, Enemy, MarkKind, Frame, Prompt};
 pub use timelines::{Animation, AnimationFrame, XpFrame};
 
 /// What the engine's HUD currently shows; no drawing or engine types here [design].
@@ -295,6 +295,15 @@ pub struct CrosshairPromptPreview {
 
 pub(crate) fn find_info(ui: &Ui, root: TileId) -> Option<TileId> {
     ui.find_child_path(root, "Info").or_else(|| ui.find_child_path(root, "InfoWrap/Info"))
+}
+
+/// The prompt's name tile, the code-made `Info/justify_center_text:2` (or under
+/// `InfoWrap/Info`) that [`Frame::prompt`]'s name and height are written into
+/// [observed: hud.md §14.2, `Info/*:7` the name]. The engine measures the name at this
+/// tile's own `font` and `wrapwidth` for [`Prompt::height`] (#6229).
+pub fn prompt_name_tile(ui: &Ui) -> Option<TileId> {
+    let root = ui.find_tile("HUDMainMenu")?;
+    copies::find_under(ui, find_info(ui, root)?, "justify_center_text:2")
 }
 
 struct ItemString {

@@ -1,0 +1,30 @@
+[[scenario]]
+name = "mq-honest-hearts"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/honest-hearts.actions.json (HonestHearts.esm, Daniel's path): Happy Trails Expedition's intro slides, Arrival at Zion, the Supply Train errands, The Grand Staircase and its errands, Gathering Storms, Flight from Zion with Prisoners of War (cell door OnOpen), Sanctity of the Dead and Retake the Bridge, the Pine Creek detonator, the end slides and Departing Paradise 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/honest-hearts.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/combat.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "HonestHearts.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/honest-hearts.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Happy Trails Expedition done (intro slides said).found", equals = true, label = "milestone: Happy Trails Expedition done (intro slides said): found = true" },
+  { json = "observations.?label=milestone: Arrival at Zion done.stage", equals = 100, label = "milestone: Arrival at Zion done: stage = 100" },
+  { json = "observations.?label=milestone: Roadside Attraction done.stage", equals = 100, label = "milestone: Roadside Attraction done: stage = 100" },
+  { json = "observations.?label=milestone: Gone Fishin' done.stage", equals = 100, label = "milestone: Gone Fishin' done: stage = 100" },
+  { json = "observations.?label=milestone: Tourist Trap done.stage", equals = 100, label = "milestone: Tourist Trap done: stage = 100" },
+  { json = "observations.?label=milestone: Deliverer of Sorrows done.stage", equals = 100, label = "milestone: Deliverer of Sorrows done: stage = 100" },
+  { json = "observations.?label=milestone: The Grand Staircase done.stage", equals = 100, label = "milestone: The Grand Staircase done: stage = 100" },
+  { json = "observations.?label=Flight from Zion timer ran (0).var.bruntimer", equals = 0, label = "#7008: Flight from Zion's timer ran" },
+  { json = "observations.?label=Joshua's force-greet package chosen.current", equals = true, label = "#7008: after the timer Joshua chooses NVDLC02JoshuaMQ05ForceGreet1PACKAGE" },
+  { json = "observations.?label=Joshua greets (Flight from Zion).info", equals = "0x0100F8BD", label = "#7008: his package greets the player with 0x0100F8BD" },
+  { json = "observations.?label=milestone: The Advance Scouts done.found", equals = true, label = "milestone: The Advance Scouts done: found = true" },
+  { json = "observations.?label=milestone: The Treacherous Road done.found", equals = true, label = "milestone: The Treacherous Road done: found = true" },
+  { json = "observations.?label=milestone: River Monsters done.found", equals = true, label = "milestone: River Monsters done: found = true" },
+  { json = "observations.?label=milestone: Gathering Storms done.stage", equals = 100, label = "milestone: Gathering Storms done: stage = 100" },
+  { json = "observations.?label=milestone: Prisoners of War done (door's OnOpen).found", equals = true, label = "milestone: Prisoners of War done (door's OnOpen): found = true" },
+  { json = "observations.?label=milestone: Sanctity of the Dead done.found", equals = true, label = "milestone: Sanctity of the Dead done: found = true" },
+  { json = "observations.?label=milestone: Retake the Bridge done.found", equals = true, label = "milestone: Retake the Bridge done: found = true" },
+  { json = "observations.?label=milestone: Flight from Zion done.stage", equals = 100, label = "milestone: Flight from Zion done: stage = 100" },
+  { json = "observations.?label=milestone: end slides said (Departing Paradise 10).found", equals = true, label = "milestone: end slides said (Departing Paradise 10): found = true" },
+  { json = "observations.?label=final: Departing Paradise done (door to the Mojave).stage", equals = 100, label = "final: Departing Paradise done (door to the Mojave): stage = 100" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the hh add-on report (handoff doc section to be added by the coordinator)"

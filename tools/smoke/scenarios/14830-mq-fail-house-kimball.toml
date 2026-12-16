@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-house-kimball"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-house-kimball.actions.json: fail path: a Lucky 38 Securitron destroyed by the player during The House Always Wins VI (Kimball's visit); VMQHouse6 fails at stage 200"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-house-kimball.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-house-kimball.actions.json"]]
+expect = [
+  { json = "observations.?label=final: VMQHouse6 200 (failed).failed", equals = true, label = "fail-house-kimball, final: VMQHouse6 200 (failed): failed = true" },
+  { json = "observations.?label=final: VMQHouse6 200 (failed).stage", equals = 200, label = "fail-house-kimball, final: VMQHouse6 200 (failed): stage = 200" },
+  { json = "observations.?label=final: VMQHouse6 200 (failed).done.200", equals = true, label = "fail-house-kimball, final: VMQHouse6 200 (failed): done.200 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-house-kimball: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-house-kimball: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

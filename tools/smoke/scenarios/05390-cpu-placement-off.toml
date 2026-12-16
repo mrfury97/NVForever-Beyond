@@ -1,0 +1,11 @@
+[[scenario]]
+name = "cpu-placement-off"
+source = "#1842: --cpu-cache-placement off (as NVForever.ini's [Settings] cpu-cache-placement=off) leaves the process on every processor (engine/nvforever/src/cpu_placement.rs)"
+areas = ["performance", "startup"]
+paths = ["engine/nvforever/src/cpu_placement.rs"]
+args = ["--cell", "GSDocMitchellHouse", "--cpu-cache-placement", "off"]
+run_seconds = 8
+expect = [
+  { text = "cpu placement: off by setting (--cpu-cache-placement off)", label = "the setting turns it off" },
+]
+forbid = [{ text = "restricted to the", label = "nothing is restricted when it is off" }]

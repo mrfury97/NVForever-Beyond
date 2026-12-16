@@ -1,0 +1,28 @@
+[[scenario]]
+name = "volumetric-light-solid-cores-blend"
+source = "[design, #3032 stage 3] docs/design/volumetric-medium.md (Solid cores of blended shapes), engine/nvforever/src/solid_cores.rs (drawn_source): volumetric-light-solid-cores with the Mesh terrain blend row on, which draws the tank (a blended STAT) with a clone of its material: the tank has its cores all the same (the row took them away, judged by eye in a play test, 2026-11-24). Smoke cannot read the depth at a pixel"
+areas = ["renderer", "graphics", "models"]
+paths = ["engine/nvforever/src/solid_cores.rs", "engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvforever/src/medium_air_compose*", "engine/nvforever/src/medium_air_demand.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/nif_material*", "engine/nvf-assets/src/nif_prepass.wesl"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_LOOK = "1:176:0", NVF_PLAY_DEBUG_SOLID_CORES = "ref:00106B5E" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68354,2129,8372", "--hour", "7", "--weather", "NVWastelandHazy", "--msaa", "4", "--sun-shadows", "--graphics-only", "volumetric-light,mesh-terrain-blend"]
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+run_seconds = 45
+expect = [
+  { text = "mesh terrain blend: start band=", label = "the Mesh terrain blend row is on" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light (terrain blend on)" },
+  { re = 'volumetric medium: light in the air on: grid \d+x\d+x\d+ to \d+ units, ', label = "the gate opens by day outdoors (terrain blend on)" },
+  { re = 'solid cores: [1-9]\d* \(draws of [1-9]\d* materials', label = "blended shapes with solid texels have their core draws (how many is not fixed) (terrain blend on)" },
+  { re = 'solid cores: reference 00106B5E: [1-9]\d* cores in view under a terrain blend clone', label = "the tank itself has cores, and the view holds them (terrain blend on)" },
+  { text = "volumetric medium: light in the air: composite drawn (", label = "the light was composed over them (terrain blend on)" },
+]
+forbid = [
+  { text = "solid cores: off", label = "the debug aid switched the cores off (terrain blend on)" },
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn (terrain blend on)" },
+  { re = 'pipeline \d+ failed after \d+ ms', label = "a pipeline failed with the cores (terrain blend on)" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error with the cores (terrain blend on)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the cores (terrain blend on)" },
+  { text = "failed to process shader", label = "a shader that does not build with the cores (terrain blend on)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good with the cores (terrain blend on)" },
+  { text = "panicked", label = "a panic with the cores (terrain blend on)" },
+]

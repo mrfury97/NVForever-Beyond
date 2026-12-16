@@ -1,0 +1,20 @@
+[[scenario]]
+name = "death-cam-first"
+source = "owner 2026-10-16: when the player dies the body drops as a ragdoll with the first-person view fixed to its head, in slow motion and blurred (engine/nvforever/src/death_cam.rs)"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/death_cam.rs", "engine/nvforever/src/ragdoll.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/imagespace.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/audio_out.rs"]
+env = { NVFOREVER_HOME = "death-cam-first-recovery-delay-home", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:setgs fPlayerDeathReloadTime 120;9.5:close;10:player.killactor;11:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 22
+order = [[
+  { re = 'sound speed: 1\.00 -> 0\.\d\d', label = "sounds slow with the death camera's slow motion (owner 2026-10-18)" },
+  { re = 'sound speed: 0\.\d\d -> 1\.00', label = "and come back to speed when it ends" },
+]]
+expect = [
+  { re = 'console: fPlayerDeathReloadTime: \S+ -> 120', count = 1, label = "explicit loaded-GMST camera-only fixture delay is applied", known_failing = "#3283: no plugin of the base game holds fPlayerDeathReloadTime, so setgs answers 'No game setting'; the run starts no death recovery anyway (assisted-run policy)" },
+  "death camera: the player died in first person: the body drops as a ragdoll, the view stays on its head",
+  "player controls: all held, the player is dead",
+  { re = 'death camera: the body is on the ground [\d.]+ s after the death', label = "the ragdoll comes to rest" },
+  "death camera: 1 death(s) shown, the player dead at exit",
+]
+forbid = [{ text = "death recovery:", label = "camera-only fixture does not dispatch recovery during its unchanged observation window" }]

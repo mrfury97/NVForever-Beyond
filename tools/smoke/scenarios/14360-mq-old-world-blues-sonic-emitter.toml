@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-old-world-blues-sonic-emitter"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/old-world-blues-sonic-emitter.actions.json (OldWorldBlues.esm): X-8 as the Old World Blues chain walks it, the Advanced Test (60), the EM pulse module (70) and a force field's OnHitWith the sonic weapon list (Sonic Emitter Upgrade 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/old-world-blues-sonic-emitter.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/combat.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "OldWorldBlues.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/old-world-blues-sonic-emitter.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: MQ00 done (the satellite takes the player to Big MT).stage", equals = 100, label = "old-world-blues-sonic-emitter milestone: MQ00 done (the satellite takes the player to Big MT): stage = 100" },
+  { json = "observations.?label=milestone: MQ00 done (the satellite takes the player to Big MT).completed", equals = true, label = "old-world-blues-sonic-emitter milestone: MQ00 done (the satellite takes the player to Big MT): completed = true" },
+  { json = "observations.?label=milestone: MQ01 done (the Think Tank sends the player after the three technologies).stage", equals = 100, label = "old-world-blues-sonic-emitter milestone: MQ01 done (the Think Tank sends the player after the three technologies): stage = 100" },
+  { json = "observations.?label=milestone: MQ01 done (the Think Tank sends the player after the three technologies).completed", equals = true, label = "old-world-blues-sonic-emitter milestone: MQ01 done (the Think Tank sends the player after the three technologies): completed = true" },
+  { json = "observations.?label=milestone: MQ02 done (X-2 antenna).stage", equals = 100, label = "old-world-blues-sonic-emitter milestone: MQ02 done (X-2 antenna): stage = 100" },
+  { json = "observations.?label=milestone: MQ02 done (X-2 antenna).completed", equals = true, label = "old-world-blues-sonic-emitter milestone: MQ02 done (X-2 antenna): completed = true" },
+  { json = "observations.?label=milestone: MQ03 done (X-8 Sonic Emitter frequency).found", equals = true, label = "old-world-blues-sonic-emitter milestone: MQ03 done (X-8 Sonic Emitter frequency): found = true" },
+  { json = "observations.?label=milestone: Sonic Emitter Upgrade done.stage", equals = 100, label = "old-world-blues-sonic-emitter milestone: Sonic Emitter Upgrade done: stage = 100" },
+  { json = "observations.?label=milestone: Sonic Emitter Upgrade done.completed", equals = true, label = "old-world-blues-sonic-emitter milestone: Sonic Emitter Upgrade done: completed = true" },
+  { json = "steps.*.error", count = 0, label = "old-world-blues-sonic-emitter: no step fails" },
+  { json = "given_errors.*", count = 0, label = "old-world-blues-sonic-emitter: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the add-ons group report of issue #918 (walk4-addons)"

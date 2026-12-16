@@ -1,0 +1,17 @@
+[[scenario]]
+name = "corpse-loot-dropped-weapon"
+source = "#1032: a weapon an NPC drops as it dies is still listed in its loot menu; taking it there picks the one reference up from the ground (engine/nvf-play/src/menu/model.rs Row::reference, World::dropped_beside)"
+note = "as death-weapon-drop: Chet is given a .357 and killed at 9 s; the container test aid opens his body at 12 s, logs it, takes all (which closes it), opens it again and stores one unit back"
+areas = ["combat", "menus"]
+paths = ["engine/nvf-play/src/menu/model.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:call:GSChetRef:AddItem:WeapNV357Revolver:1,3.5:call:GSChetRef:EquipItem:WeapNV357Revolver,4:combat:GSChetRef:player,9:call:GSChetRef:KillActor", NVF_PLAY_TEST_MENU = "00104C79", NVF_PLAY_TEST_DELAY = "12" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = 'combat: 0x00104C79 died: it drops its \.357 Magnum Revolver .*: reference 0xFF', label = "Chet drops his revolver as he dies" },
+  { re = 'test aid \[opened\]   Container: .*\.357 Magnum Revolver x1, \.357 Magnum Revolver x1,', label = "his loot menu lists the revolver lying beside him as well as the one he carries (Chet has his own .357; before #1032 one row)" },
+  { re = 'menu: picked up reference 0xFF[0-9A-F]{6} lying beside the container', label = "Take All picks the reference up" },
+  { re = 'reference 0xFF[0-9A-F]{6} gone: [1-9]\d* render entities updated', label = "the revolver on the ground goes" },
+  { re = 'test aid \[after storing one back\]   Container: 1 stacks, .*: \.357 Magnum Revolver x1$', label = "opened again, the body holds only the revolver stored back: the picked-up one is not listed again" },
+  { re = 'test aid \[after storing one back\]   Player: .*: \.357 Magnum Revolver x1, ', label = "the player kept the other: two taken, no copy" },
+]

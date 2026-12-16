@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pipeline-cache-write"
+source = "perf/pipeline-cache (2026-11-19): pipelines compile on their own pool, the start's screen draws every mesh unculled to ask for their pipelines, and the composed shaders and the driver's pipeline cache are saved in the home once the pipelines are quiet (engine/nvforever/src/pipeline_disk_cache.rs, pipeline_prewarm.rs; vendor bevy_shader nvf_composed.rs, bevy_render pipeline_cache.rs)"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/pipeline_disk_cache.rs", "engine/nvforever/src/pipeline_prewarm.rs", "engine/vendor/bevy_shader/**", "engine/vendor/bevy_render/src/render_resource/pipeline_cache.rs", "engine/vendor/bevy_render/src/render_resource/nvf_manifest.rs"]
+# The home may hold what an earlier smoke run saved: only the saving is checked here, the reading in pipeline-cache-read.
+env = { NVFOREVER_HOME = "pipeline-cache-home" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = 'pipeline compile pool: (?P<n>\d+) threads', range = [2, 8], label = "pipelines compile on a pool of their own" },
+  { re = 'pipeline prewarm: (?P<n>\d+) meshes drawn unculled under the screen', range = [50, 100000], label = "the start's screen drew the cell's meshes unculled" },
+  { re = 'composed shaders: saved (?P<n>\d+) ', range = [20, 100000], label = "the compositions are kept in the home" },
+  { re = 'pipeline list: saved (?P<n>\d+) ', range = [20, 100000], label = "the pipelines asked are listed in the home" },
+  { re = 'pipeline cache: saved (?P<n>\d+) bytes', range = [1, 134217728], label = "the driver's pipeline cache is kept in the home" },
+]
+forbid = ["composed shaders: not saved", "pipeline cache: not saved", "pipeline list: not saved", "Caught rendering error", "Mismatched pop_error_scope"]

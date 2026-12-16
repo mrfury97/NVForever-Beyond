@@ -1,0 +1,17 @@
+[[scenario]]
+name = "tiles-stats-skills-scroll"
+source = "[design] pipboy.md section 5.1.2: the model's first row moves the file's rows: with the list scrolled the row under a place is another, a pointer that moved there selects it, and its box stands where it is scrolled to"
+note = "the pointer on the list's first place at 31 s (rows 52 from y 110, observed in the original), then the aid's scroll=4 at 33 s with it still there: the row five down of name order comes under it, and takes the selection, as the original's does. Screen menu, as tiles-stats-special-scroll. Logs only: tiles_skills_scrolled shows the rows themselves."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_PIPBOY = "22:frame=screen,25:open,26:page=stats,27:tab=2,31:point=250:136,36:close", NVF_PLAY_TEST_PIPBOY_STATS = "33:scroll=4", NVF_PLAY_TEST_SHOTS = "33:tiles_skills_scrolled.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 40
+expect = [
+  { re = 'tiles: StatsMenu list scrolled to 4 of [1-9]', min = 1, label = "the model's value, read back from the tree" },
+  { re = 'tiles: pointer over StatsMenu/\S*stats_skills_container/Lockpick \(id -1\)', min = 1, label = "the row at the list's first place is the fifth: the file moved the rows by the value and the step code wrote" },
+  { re = 'pipboy stats: Skills: Lockpick \d+\S* ?\S* ?selected', label = "the row that came under the still pointer selects" },
+  { re = 'tiles: StatsMenu Skills from tiles: 13 rows, "Lockpick" selected, value \d+, boxed at 0,', min = 1, label = "its box where the row stands after the scroll" },
+  { text = "StatsMenu drawn by hand", count = 0, label = "a scrolled list keeps the page on its tiles: the rows out of sight are not asked to fit" },
+]
+order = [[{ re = 'pipboy stats: Skills: Barter' }, { re = 'list scrolled to 4 of [1-9]' }, { re = 'pipboy stats: Skills: Lockpick' }]]

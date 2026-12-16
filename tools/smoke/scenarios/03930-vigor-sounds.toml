@@ -1,0 +1,19 @@
+[[scenario]]
+name = "vigor-sounds"
+source = "playtest list 5 item 39 (2026-10-16): the Vigor Tester's sounds between pages and raising and lowering an attribute (docs/spec-notes/vigor-tester.md §6)"
+note = "vigor-tester's steps with Luck lowered once and raised once more, so that every sound is heard; not shared with it (a launch of its own, as vigor-tester)"
+areas = ["chargen", "vigor", "menus", "ui-sounds"]
+paths = ["engine/nvf-play/src/chargen/vigor*", "engine/nvf-play/src/ui_sounds.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "3:menu:1074", NVF_PLAY_TEST_VIGOR = "2:click:LookInside_Btn:0,4.5:raise,4.6:raise,4.7:done,5.5:page:review,8:select:luck,8.1:raise,8.15:lower,8.2:raise:L,8.3:raise:endurance,8.4:raise:L,8.5:click:P1_RT_Btn:0" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 20
+expect = [
+  "ui sounds: vigor tester category changed: OBJBookSpecialPageTurn",
+  "ui sounds: vigor tester value raised: OBJBookSpecialNumber",
+  "ui sounds: vigor tester value lowered: OBJBookSpecialNumberDown",
+  "ui sounds: vigor tester refused: UIMenuCancel",
+  "ui sounds: vigor tester accepted: OBJBookSpecialNumberFinished",
+  "done, S.P.E.C.I.A.L. 7 5 6 5 5 5 7 (click)",
+  { re = 'ui sounds summary:.*\b0 sounds not found' },
+]

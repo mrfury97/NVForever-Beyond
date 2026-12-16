@@ -1,0 +1,39 @@
+[[scenario]]
+name = "mq-birds-of-a-feather"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/birds-of-a-feather.actions.json, Birds of a Feather (VMS29a): hired (10), the Silver Rush door (20, the customers stood in by talks, Simon's fight ending by itself once the bomber is dead), the Legion contact (30), Jean-Baptiste and Cass (40), the warehouse trap (50), Gloria (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/birds-of-a-feather.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/birds-of-a-feather.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS29a 10.stage", equals = 10, label = "birds-of-a-feather milestone: VMS29a 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS29a 10.done.10", equals = true, label = "birds-of-a-feather milestone: VMS29a 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS29a 20.stage", equals = 20, label = "birds-of-a-feather milestone: VMS29a 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS29a 20.done.20", equals = true, label = "birds-of-a-feather milestone: VMS29a 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS29a 20.var.GuardState", equals = 1.0, label = "birds-of-a-feather milestone: VMS29a 20: var.GuardState = 1.0" },
+  { json = "observations.?label=milestone: VMS29a guard duty done.objective.20.completed", equals = true, label = "birds-of-a-feather milestone: VMS29a guard duty done: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VMS29a guard duty done.objective.25.displayed", equals = true, label = "birds-of-a-feather milestone: VMS29a guard duty done: objective.25.displayed = true" },
+  { json = "observations.?label=milestone: VMS29a 30.stage", equals = 30, label = "birds-of-a-feather milestone: VMS29a 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS29a 30.done.30", equals = true, label = "birds-of-a-feather milestone: VMS29a 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS29a package delivered.objective.30.completed", equals = true, label = "birds-of-a-feather milestone: VMS29a package delivered: objective.30.completed = true" },
+  { json = "observations.?label=milestone: VMS29a package delivered.objective.35.displayed", equals = true, label = "birds-of-a-feather milestone: VMS29a package delivered: objective.35.displayed = true" },
+  { json = "observations.?label=milestone: VMS29a sent to Jean-Baptiste.objective.35.completed", equals = true, label = "birds-of-a-feather milestone: VMS29a sent to Jean-Baptiste: objective.35.completed = true" },
+  { json = "observations.?label=milestone: VMS29a sent to Jean-Baptiste.objective.36.displayed", equals = true, label = "birds-of-a-feather milestone: VMS29a sent to Jean-Baptiste: objective.36.displayed = true" },
+  { json = "observations.?label=milestone: VMS29a Cass to be killed.objective.36.completed", equals = true, label = "birds-of-a-feather milestone: VMS29a Cass to be killed: objective.36.completed = true" },
+  { json = "observations.?label=milestone: VMS29a Cass to be killed.objective.40.displayed", equals = true, label = "birds-of-a-feather milestone: VMS29a Cass to be killed: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VMS29a back to Gloria.objective.49.displayed", equals = true, label = "birds-of-a-feather milestone: VMS29a back to Gloria: objective.49.displayed = true" },
+  { json = "observations.?label=milestone: VMS29a at the warehouse.stage", equals = 40, label = "birds-of-a-feather milestone: VMS29a at the warehouse: stage = 40" },
+  { json = "observations.?label=milestone: VMS29a at the warehouse.var.FinalFightState", equals = 3.0, label = "birds-of-a-feather milestone: VMS29a at the warehouse: var.FinalFightState = 3.0" },
+  { json = "observations.?label=milestone: VMS29a 50.stage", equals = 50, label = "birds-of-a-feather milestone: VMS29a 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS29a 50.done.50", equals = true, label = "birds-of-a-feather milestone: VMS29a 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS29a 50.var.FinalFightState", equals = 6.0, label = "birds-of-a-feather milestone: VMS29a 50: var.FinalFightState = 6.0" },
+  { json = "observations.?label=milestone: VMS29a Legion dead.objective.50.completed", equals = true, label = "birds-of-a-feather milestone: VMS29a Legion dead: objective.50.completed = true" },
+  { json = "observations.?label=milestone: VMS29a Legion dead.objective.55.displayed", equals = true, label = "birds-of-a-feather milestone: VMS29a Legion dead: objective.55.displayed = true" },
+  { json = "observations.?label=milestone: VMS29a Legion dead.var.LegionDead", equals = 1.0, label = "birds-of-a-feather milestone: VMS29a Legion dead: var.LegionDead = 1.0" },
+  { json = "observations.?label=final: VMS29a 100.stage", equals = 100, label = "birds-of-a-feather final: VMS29a 100: stage = 100" },
+  { json = "observations.?label=final: VMS29a 100.done.100", equals = true, label = "birds-of-a-feather final: VMS29a 100: done.100 = true" },
+  { json = "observations.?label=final: VMS29a 100.completed", equals = true, label = "birds-of-a-feather final: VMS29a 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "birds-of-a-feather: no step fails" },
+  { json = "given_errors.*", count = 0, label = "birds-of-a-feather: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and data notes are in the walk4 main-quest/faction group's report (issue #918)"

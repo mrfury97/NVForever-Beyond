@@ -1,0 +1,14 @@
+[[scenario]]
+name = "resolution-revert"
+source = "owner 2026-10-18: a resolution dropdown first in the settings page's Display group, and a 20 s countdown back to the resolution before unless it is kept (engine/nvforever/src/window_mode.rs, nvf-play settings.rs ChoiceList); no home, so the player's INI is neither read nor written"
+areas = ["main-menu"]
+paths = ["engine/nvforever/src/window_mode.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:36", NVF_PLAY_TEST_SETTINGS = "11:page,12:resolution=1024x768" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 38
+expect = [
+  { text = "settings: resolution 1024x768, until kept", label = "a resolution is chosen and waits to be kept" },
+  { text = "window: windowed, 1024x768", label = "the window takes it at once" },
+  { text = "settings: resolution back to 1280x800 (not kept)", label = "unanswered, it goes back after 20 s" },
+]
+order = [["window: windowed, 1280x800", "settings: resolution 1024x768, until kept", "window: windowed, 1024x768", "settings: resolution back to 1280x800 (not kept)", { text = "window: windowed, 1280x800" }]]

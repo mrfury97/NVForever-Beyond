@@ -419,7 +419,7 @@ owner to add to its pull request or issue (owner, 2026-10-29).
         flash period unresolved. Concurrent XP gains remain open (experience.md §6).
       - [design] Main-session smoke: `hud-needs-words`, `hud-crippled-limbs`,
         `environment-radiation`, `xp-meter`, `hud-sneak-target`, `perk-meltdown-anatomy`.
-        [documented: tools/smoke/scenarios.toml, paths] Other selected scenarios:
+        [documented: tools/smoke/scenarios/, paths] Other selected scenarios:
         `opening-no-hud`, `pipboy-general-locations`, `hud-ammo-label`,
         `hud-compass-north`, `hud-bars-partial`, `hardcore-setting`, `compass-reticle`,
         `explosion-radiation`, `tiles-environment-radiation`. [design] Game/smoke runs

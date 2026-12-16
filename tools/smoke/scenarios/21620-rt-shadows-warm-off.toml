@@ -1,0 +1,19 @@
+[[scenario]]
+name = "rt-shadows-warm-off"
+source = "[design, #3009 RT look S1a, plan R1.2.1] docs/design/rt-shadows.md: the warm restart without the aid in rt-shadows-warm-1's home: the list's RT recipes held back (said in one line), nothing of the RT effects, no validation error"
+note = "needs NVF_SMOKE_DEV_AIDS. Runs after rt-shadows-warm-2 in the same home."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/vendor/bevy_render/src/render_resource/nvf_manifest.rs", "engine/nvforever/src/pipeline_disk_cache.rs"]
+env = { NVFOREVER_HOME = "rt-shadows-warm-home", NVF_PIPELINE_MANIFEST = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'pipeline list: (?P<n>\d+) of them trace rays and are held back', range = [1, 100000], label = "the RT recipes held back without the aid (rt-shadows-warm-off)" },
+  { re = 'rt effects: view bind groups with RT entries 0$', label = "no view bind group with the RT entries (rt-shadows-warm-off)" },
+]
+forbid = [
+  { text = "rt shadows:", label = "a line of the RT effects with their aid off (rt-shadows-warm-off)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-warm-off)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-warm-off)" },
+]

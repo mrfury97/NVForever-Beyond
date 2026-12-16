@@ -22,7 +22,7 @@ the owner's. The original's menu itself is a separate option (#1730).
 Code: data `crates/fnv-actor/src/creator.rs` (with the controls file reader in
 `facegen.rs`); the look kept by the game `crates/fnv-game/src/chargen.rs` (`Look`,
 `apply_look`); the menu `engine/nvf-play/src/creator.rs`, `creator/model.rs`,
-`creator/view.rs`; the camera `engine/nvf-play/src/control.rs` (`Portrait`); the body
+`creator/view.rs`, `creator/presets.rs`; the camera `engine/nvf-play/src/control.rs` (`Portrait`); the body
 `engine/nvforever/src/player_body.rs`; the report `fnvtool actor creator` (§7).
 
 ## 1. When it opens
@@ -385,7 +385,7 @@ The rules:
 - Test aid `NVF_PLAY_TEST_CREATOR=<s>:<op>[,…]` (`creator.rs`), the camera's steps
   `orbit:<deg>:<deg>`, `pan:<right>:<up>`, `zoom:<factor>`, `view`; each camera change
   logs "creator: camera …" with the turn, tilt, distance, the point looked at and the
-  pan. Smoke scenarios (`tools/smoke/scenarios.toml`): `character-creator` opens menu
+  pan. Smoke scenarios (`tools/smoke/scenarios/`): `character-creator` opens menu
   1036 in Doc Mitchell's house, changes sex, origin, hair, two sliders, eyes,
   randomises and undoes, turns, zooms and pans the camera on the Face tab, zooms in on
   the whole body (aimed near the face), Done, with screenshots of each view;
@@ -468,3 +468,41 @@ The rules:
 - Log: "creator: as the plastic surgeon (ShowPlasticSurgeonMenu): the face, eyes and
   brows only" after "creator: open on …". Smoke scenario `plastic-surgeon-menu` (the
   console runs ShowPlasticSurgeonMenu in Doc Mitchell's house).
+
+## 12. Saved face presets [design]
+
+- **Basics tab rows**: `Saved faces` (shown when at least one valid preset exists on
+  disk) and `Preset name` sit at the end of the Basics tab in both the full creator
+  (`RaceMenu::Creator`) and the plastic surgeon (`RaceMenu::Surgeon`), omitted in the
+  barber (`RaceMenu::Barber`) and when no `EngineHome` path is attached.
+  - **`Saved faces`**: Left / Right (`A` / `D`) cycles presets sorted case-insensitively
+    by display name; `Enter` / `A` (or clicking `Load`) loads the selected preset and
+    pushes an undo step. Two-step delete: `Del` / `LS` (or clicking `Delete`) arms
+    confirmation; `Enter` / `A` / `Del` / `LS` (or clicking confirm) removes the file
+    after re-checking schema `1` and display name on disk; `Esc` / `B` (or clicking
+    cancel, moving rows, or hovering an action button) cancels.
+  - **`Preset name`**: `Enter` / `A` (or clicking the field) focuses typing (up to 48
+    characters); `Enter` while typing (or clicking `Save` / `Overwrite`) writes the
+    current look atomically, overwriting an existing preset with the same display name
+    (case-insensitive); `Esc` / `Tab` or leaving the row cancels typing.
+- **Storage and format**: saved under `<home>/face-presets/*.json` (`EngineHome` root)
+  with sanitized lowercase ASCII slugs (neutralizing Windows reserved device names and
+  disambiguating slug collisions). Writes stay strictly inside canonical `<home>` and
+  reject symlinks from `<home>` down (files and folders inside `<home>` must not be
+  symlinks, while `<home>` itself and its parent directories may traverse symlinks or
+  junctions such as `/home -> /var/home`). Each file stores `schema: 1`, `name`, and
+  `look` (`race`, `female`, `hair`, `hair_color`, `eyes`, `head_parts`, and FaceGen
+  arrays `fggs` / `fgga` / `fgts` of length 50 / 30 / 50); every form reference is a
+  `PortableFormRef` (`plugin` name + 24-bit file-local ID) matched case-insensitively
+  against the active load order so presets survive load-order changes.
+- **Missing-plugin and part fallbacks**: a missing or unplayable `race` refuses to load
+  without modifying the current look; missing `hair` falls back to the race's default
+  hair (or first listed hair) for that sex; missing `eyes` fall back to the race's first
+  listed eyes; missing `head_parts` (brows or facial hair from unloaded plugins) are
+  omitted, and facial hair on a female character is omitted unless female beards are
+  enabled. Any fallback adds a concise notice to the row's status text.
+- **Plastic surgeon (`RaceMenu::Surgeon`)**: loading a preset updates only FaceGen,
+  `eyes`, and brows from `head_parts` (applying the same missing-part fallbacks), while
+  keeping the player's current `race`, `female` sex, `hair`, `hair_color`, and facial
+  hair unchanged (the preset's own `race` must still exist in the active catalogue).
+  Saving from the surgeon still records the player's full current look.

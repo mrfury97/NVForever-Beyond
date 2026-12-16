@@ -84,6 +84,7 @@ fn apply(
         return;
     }
     let Some(mut parts) = parts else { return };
+    crate::anim_probe::add(crate::anim_probe::K::PathRuns, 1);
     let conditional: HashSet<u32> = rt.game.anim_paths.conditions.keys().filter(|(_, first, _)| !first).map(|(a, ..)| a.0).collect();
     let mut wanted: HashMap<u32, Vec<String>> = actors.iter().map(|(rig, _)| (rig.reference, Vec::new())).collect();
     let mut run = |rt: &mut nvf_play::script::Runtime| {
@@ -104,6 +105,13 @@ fn apply(
     // The files for the other clip players, written only when they change.
     if let Some(f) = files.as_mut() {
         let now: HashMap<u32, Vec<String>> = wanted.iter().filter(|(_, p)| !p.is_empty()).map(|(a, p)| (*a, p.clone())).collect();
+        if crate::anim_probe::on() {
+            use crate::anim_probe::{add, K};
+            add(K::PathActors, wanted.len() as u64);
+            add(K::PathOverridden, now.len() as u64);
+            add(K::PathCopiedBytes, now.values().flatten().map(|p| p.len() as u64).sum());
+            add(K::PathChanged, (f.0 != now) as u64);
+        }
         if f.0 != now {
             f.0 = now;
         }

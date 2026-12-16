@@ -1,0 +1,35 @@
+[[scenario]]
+name = "load-handoff"
+source = "[design] loading a save while playing keeps the window: the old run's loading screen stays up while a new run starts behind it with its window hidden, then the new window takes over (engine/nvforever/src/handoff.rs); (#1357) the new window takes over as soon as its own loading screen is up, and the old run ends then instead of holding its game through the whole load; [design]: the old run ends before the new run opens its GPU device, so the two never have one each"
+areas = ["save"]
+paths = ["engine/nvforever/src/handoff.rs", "engine/nvforever/src/handoff/cover.rs", "engine/nvf-play/src/loading.rs", "engine/nvf-play/src/save.rs", "engine/nvf-play/src/pause.rs", "engine/nvforever/src/readahead.rs"]
+# The save waits past the add-on packs' message boxes (each held 0.3 s), which run to about 13 s.
+env = { NVFOREVER_HOME = "handoff-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "20:save handoff-test;22:load handoff-test", NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 90
+# The old run ends by handing over, not at run_seconds; the new one by its test aid.
+ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its world is in"
+expect = [
+  { re = 'save: wrote .*handoff-test\.nvfsave', label = "the save is written" },
+  { re = 'loading screen up: .* for worldspace 000DA726 ', label = "a loading screen for the save's place comes up" },
+  { re = 'load: handing over to a new run with --load .*handoff-test\.nvfsave', count = 1, label = "a new run starts behind it" },
+  { re = 'load: .*handoff-test\.nvfsave .*starting at', label = "the new run starts at the saved place" },
+  { re = 'load: restored .*handoff-test\.nvfsave: \d+ changed references', label = "the new run restores the save" },
+  { re = 'handoff: window shown after [\d.]+ s$', label = "the new window is shown once its loading screen is up (not past the time limit)" },
+  { text = "the new run took over and its world is in; ending it", label = "the new run goes on loading alone and its world comes in" },
+  { re = 'load: the new run is about to open its GPU device after [\d.]+ s; ending this one', count = 1, label = "the old run ends when the new run is about to open its GPU device" },
+  { re = 'handoff: the old run \(process \d+\) ended [\d.]+ s after it was told; this run.s GPU device opens', count = 1, label = "the new run opens its GPU device only once the old run has ended" },
+  { text = "GPU device opens anyway", count = 0, label = "the old run does not hang past the wait" },
+  { re = 'the previous run did not end normally', count = 0, label = "the new run does not take the old one for a crash" },
+  { re = 'before the world was in|before it was ready', count = 0, label = "no time limit or failure" },
+  { text = "menu pause: the picture runs again", count = 0, label = "the world behind the loading screen stands still while the new run loads (owner 2026-10-23: a load from the main menu played the opening behind it)" },
+  { text = "the world loads anyway", count = 0, label = "the world does not wait on an old run still going" },
+]
+order = [[
+  { re = 'load: the new run is about to open its GPU device after [\d.]+ s; ending this one', label = "the old run ends" },
+  { re = 'handoff: the old run \(process \d+\) ended [\d.]+ s after it was told', label = "the new run sees it gone, then opens its GPU device" },
+  { re = 'bevy_render::renderer: AdapterInfo \{', label = "the new run's adapter (its device) comes after (never two devices at once; the wait's line is logged before the renderer starts, handoff.rs BeforeGpuLogPlugin, #5533)" },
+  { re = 'handoff: window shown after [\d.]+ s$', label = "the new window shows" },
+  { re = 'load: restored .*handoff-test\.nvfsave', label = "the save is put back" },
+  { text = "the new run took over and its world is in; ending it", label = "and the world comes in" },
+]]

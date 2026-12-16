@@ -1,0 +1,14 @@
+[[scenario]]
+name = "lucky38-door-opened"
+source = "#1541: once Victor's scripts open the outer door (SetOpenState 1), it slides aside and the player can walk in through the casino's door"
+areas = ["doors", "activation"]
+paths = ["crates/fnv-collide/src/anim.rs", "engine/nvforever/src/doors.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/doors.rs"]
+env = { NVF_PLAY_TEST_GOTO = "5:1300:5938:1100", NVF_PLAY_TEST_LOOK = "6:90:5", NVF_PLAY_TEST_CONSOLE = "7:00118E76.setopenstate 1;7.5:close", NVF_PLAY_TEST_SHOTS = "22:lucky38_door_opened.png", NVF_PLAY_TEST_MOVE = "22.5:1:0.15,29:0:0", NVF_PLAY_TEST_ACTIVATE = "29.5" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=3453,5400,1100", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 33
+manual = "lucky38_door_opened.png: the panels slid aside, the glass doors behind Victor"
+order = [[
+  "door 0x00118E76 opening",
+  { re = 'target 0x0013BB17 Door \(Open: Lucky 38 Casino\)', label = "the casino's door is offered" },
+  { text = '"result":"teleported","to_door":"0x00112078"', label = "the player goes in" },
+]]

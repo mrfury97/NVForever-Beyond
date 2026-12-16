@@ -1,0 +1,31 @@
+[[scenario]]
+name = "split-screen-opens-to-online-players"
+source = "[design] docs/design/split-screen.md (the lobby for this PC only, opened to online players on its own action): split screen's lobby asks the matchmaking service for no code; the Co-op page's Open to online players (`LobbyRequest::OpenOnline`) asks for one the normal online way, an online guest joins beside player 2, and Close to online players (`CloseOnline`) closes it again with player 2 staying"
+note = "The in-game matchmaking service (NVF_COOP_SIGNAL=local), its own online port (NVF_COOP_ONLINE_PORT) and a test guest (NVF_COOP_TEST_GUEST). Player 1's log only. The lobby aid opens the page at 20 s, the action runs at 30 s, the host admits the guest at 36 s and the close runs at 45 s; the guest joins in between and is told when the lobby closes online. Windows only, as split-screen-p2-joins"
+areas = ["coop", "split"]
+paths = ["engine/nvforever/src/coop.rs", "engine/nvforever/src/coop/connect.rs", "engine/nvf-coop/src/seam.rs", "engine/nvf-coop/src/net.rs", "engine/nvf-play/src/lobby.rs"]
+platforms = ["windows"]
+env = { NVFOREVER_HOME = "split-screen-online-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_SIGNAL = "local", NVF_COOP_ONLINE_PORT = "27973", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_PLAY_TEST_LOBBY = "20:open,30:open-online,36:admit,45:close-online" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--split"]
+run_seconds = 75
+expect = [
+  { re = 'co-op: hosting for this PC only \(127\.0\.0\.1:\d+, split screen\)', label = "the lobby for player 2 is local" },
+  { text = "co-op: Player 2 joined", label = "player 2 joins the loopback lobby" },
+  { text = "co-op: split screen's lobby opened to online players", label = "the action asks for a code", count = 1 },
+  { re = 'co-op: lobby code [A-Z0-9-]+ \(online', label = "the service gives a code" },
+  { text = "co-op test guest: SmokeGuest welcomed as player", label = "an online guest joins beside player 2" },
+  { text = "co-op: split screen's lobby closed to online players (player 2 stays)", label = "closed to online again" },
+  { re = '''split: player 2's game \(pid \d+\) exited''', label = "player 2's game quits only when the game does" },
+]
+order = [[
+  { text = "co-op: Player 2 joined", label = "player 2 joins first" },
+  { text = "co-op: split screen's lobby opened to online players", label = "then the lobby opens online" },
+  { text = "co-op test guest: SmokeGuest welcomed as player", label = "the online guest joins" },
+  { text = "co-op: split screen's lobby closed to online players (player 2 stays)", label = "then it closes online" },
+  { re = '''split: player 2's game \(pid \d+\) exited''', label = "player 2 stayed until the end" },
+]]
+forbid = [
+  { text = "panicked", label = "no panic" },
+  { text = "co-op: online code:", label = "the service did not fail" },
+  { text = "split: no lobby for player 2", label = "the loopback lobby opens" },
+]

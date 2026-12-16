@@ -1,0 +1,29 @@
+[[scenario]]
+name = "settings-scroll-headings"
+source = "#1953: the mouse wheel moves the window of a tab with headings (Gameplay) as of one without, the chosen row brought into the window (the top row once the chosen one leaves it) and the window not pulled back to the chosen row's heading; a notch up moves it back one line"
+note = "Gameplay's first lines (1-based): [Game] 1, difficulty 2, difficulty-player-damage 3, difficulty-npc-damage 4, difficulty-kill-xp 5 (the Custom level's rows), hardcore 6, reload-slows 7, UsePipBoy 8, pipboy-glance-size-first-person 9, pipboy-glance-size-third-person 10 (#7826), sound-cover 11 (#2688), npc-weapon-mods 12, sneak-bounding-box 13, child-world-door-handoff 14 (#3052), an empty line 15, [V.A.T.S.] 16 (the menu overhaul, owner 2026-11-15); the window is eleven lines (#2377, the heading links under the note). Six notches down from difficulty: rows 7-17, the choice carried along to the top row, reload-slows, all 11 drawn; a notch up: rows 6-16, whose last line is [V.A.T.S.], drawn as 6-14 (9 lines, the empty line and the heading left for the next window). The unit test settings_layout::the_settings_scroll_headings_scenario_ends_a_window_on_vats replays this and fails when a Gameplay row moves the heading (#8048): work the numbers again from it"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs"]
+# The single list (the Simple view, the default, #7958), whose window this checks line by line.
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:18", NVF_PLAY_TEST_SETTINGS = "11:tab:Gameplay", NVF_PLAY_TEST_PAUSE_MENU = "12:wheel-down,12.3:wheel-down,12.6:wheel-down,12.9:wheel-down,13.2:wheel-down,13.5:wheel-down,14:inspect,14.5:wheel-up,15.5:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  "pause menu: tab Gameplay; selected difficulty",
+  { re = 'pause menu: rows 2-12 of \d+ shown', label = "a notch of the wheel shows the next line" },
+  { re = 'pause menu: rows 3-13 of \d+ shown' },
+  { re = 'pause menu: rows 4-14 of \d+ shown', label = "three notches, three lines down" },
+  { re = 'pause menu: rows 5-15 of \d+ shown' },
+  { re = 'pause menu: rows 6-16 of \d+ shown' },
+  { re = 'pause menu: rows 7-17 of \d+ shown', label = "six notches, six lines down" },
+  { re = 'pause menu: inspect: Gameplay, keys on the rows, selected reload-slows, lines 7-17 of \d+', label = "the window stays moved, the chosen row its top row" },
+  "pause menu: inspect: window 11 lines, 11 drawn",
+  { re = 'pause menu: rows 6-16 of \d+ shown', label = "a notch up moves it back one line" },
+  { re = 'pause menu: inspect: Gameplay, keys on the rows, selected reload-slows, lines 6-14 of \d+', label = "the chosen row still in the window ([V.A.T.S.] on its last line left for the next window, with the empty line before it)" },
+  "pause menu: inspect: window 11 lines, 9 drawn",
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+  { re = 'pause menu: rows 1-11 of \d+ shown', label = "the window is never pulled back to the top (to the chosen row's heading)" },
+  { re = 'nvf_play::settings: settings: [a-zA-Z][\w-]* \S', label = "scrolling changes no setting" },
+]

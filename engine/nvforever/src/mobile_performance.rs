@@ -9,7 +9,7 @@ use nvf_play::settings::{self, ChoiceList, Setting, Settings, choice_part};
 
 pub(crate) const PRESET_KEY: &str = "mobile-performance";
 #[path = "mobile_performance_policy.rs"]
-mod policy;
+pub(crate) mod policy;
 use policy::{Level, Policy, Sample};
 
 pub(crate) const RESOLUTION_KEY: &str = "mobile-resolution";
@@ -432,6 +432,19 @@ impl Default for ThermalRuntime {
     }
 }
 impl ThermalRuntime {
+    /// A runtime whose policy stands at `level` (other modules' tests).
+    #[cfg(test)]
+    pub(crate) fn at_level(level: Level) -> Self {
+        let mut runtime = Self::default();
+        runtime.policy.level = level;
+        runtime
+    }
+
+    /// The limiter's cap in force for the page's `requested` ([`runtime_cap`]).
+    pub(crate) fn cap(&self, requested: u32) -> u32 {
+        self.policy.cap(requested)
+    }
+
     pub(crate) fn render_request(
         &self,
         requested: UpscalerChoice,
@@ -466,7 +479,7 @@ impl ThermalRuntime {
 pub(crate) fn runtime_cap(world: &World, requested: u32) -> u32 {
     world
         .get_resource::<ThermalRuntime>()
-        .map_or(requested, |r| r.policy.cap(requested))
+        .map_or(requested, |r| r.cap(requested))
 }
 
 fn thermal_update(

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "script-follow-stays"
+source = "issue #2012: a Follow package has no done state, so a script-added one is not done when it begins and stays (PackageType::has_done_state, Game::package_goal_met)"
+note = "GoodspringsSettler03Ref is put 300 units from the player and given DefaultFollowPlayerFar at 4 s; at 40 s it is asked whether that is still its package. Before the fix Follow met its goal when it began and the script package was dropped at the next periodic choice"
+areas = ["ai", "packages"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/package.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:GoodspringsSettler03Ref:player:300:0:0,4:call:GoodspringsSettler03Ref:AddScriptPackage:DefaultFollowPlayerFar,40:call:GoodspringsSettler03Ref:GetIsCurrentPackage:DefaultFollowPlayerFar" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler03Ref"]
+run_seconds = 45
+order = [[
+  { text = "GoodspringsSettler03Ref: package DefaultFollowPlayerFar", label = "the script package is taken up" },
+  { text = "script: test aid calls GetIsCurrentPackage on GoodspringsSettler03Ref = 1", label = "still its package at 40 s" },
+]]

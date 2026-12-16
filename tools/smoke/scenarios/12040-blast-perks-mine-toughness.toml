@@ -1,0 +1,15 @@
+[[scenario]]
+name = "blast-perks-mine-toughness"
+source = "#1569 (docs/spec-notes/perk-entry-points.md §2): a mine nobody put down is a blast with no cause: Toughness x 2 (+6 DT) takes off, Hit the Deck has no weapon to run on [hypothesis: that the original does the same]"
+note = "the same run with Toughness twice and Hit the Deck: DT 6, not 31. The damage falls off with where the player lands (88.4 at 30 units, 90.1 at 25), so the check reads the perks line: the damage unchanged and the DT, whatever the distance"
+areas = ["combat", "perks"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/damage.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:player.setav explosives 5;player.addperk Toughness;player.addperk Toughness;player.addperk HitTheDeck;player.hasperk Toughness;player.hasperk HitTheDeck;player.getav health;player.getav damagethreshold;4.6:close;12:player.getav health;12.4:close", NVF_PLAY_TEST_SCRIPT = "7:moveto:player:0x00172DB5:0:0:0" }
+args = ["--play", "--pos=-61200,-52600,6300", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'mines: 0x00000014 sets off mine 0x00172DB5', label = "the player sets the mine off (perks held)" },
+  { re = 'combat: blast MineFragExplosion on 0x00000014 at \d+: [\d.]+ health damage', label = "the blast catches the player (perks held)" },
+  { re = '''combat: perks on no one's blast on 0x00000014: attacker \[\], target \[Toughness\]: damage ([\d.]+) -> \1, DT 6\.0''', label = "Toughness alone sets the DT: Hit the Deck is not named, and the damage is left as it was" },
+  { re = 'combat: blast on 0x00000014: limb damage torso [1-9]', label = "the limb damage of the blast is logged (perks held)" },
+]

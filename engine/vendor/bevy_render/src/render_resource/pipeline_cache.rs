@@ -561,7 +561,8 @@ impl PipelineCache {
         self.nvf_manifest = manifest;
     }
 
-    /// NVForever pipeline list: the one this cache uses, if any.
+    /// NVForever pipeline list: the list set by [`Self::set_pipeline_manifest`] (nvforever's RT
+    /// effects tell it when the device admitted them, `PipelineManifest::admit_ray_queries`).
     pub fn pipeline_manifest(&self) -> Option<&Arc<PipelineManifest>> {
         self.nvf_manifest.as_ref()
     }
@@ -1651,17 +1652,17 @@ impl NvfListJob {
         if let Some(error) = error {
             bevy_log::debug!("pipeline list: {:?} not built: {error}", recipe_label(recipe));
             claim.failed();
-            self.manifest.note_replayed(false);
+            self.manifest.note_replayed(false, &entry);
         } else {
             claim.built(&made, nvf_module_list(&modules));
-            self.manifest.note_replayed(true);
+            self.manifest.note_replayed(true, &entry);
         }
     }
 
     fn fail(&self, entry: &Arc<nvf_manifest::Entry>) {
         if let Some(claim) = entry.try_claim() {
             claim.failed();
-            self.manifest.note_replayed(false);
+            self.manifest.note_replayed(false, entry);
         }
     }
 }

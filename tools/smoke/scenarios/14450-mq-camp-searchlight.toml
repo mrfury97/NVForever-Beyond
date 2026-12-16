@@ -1,0 +1,31 @@
+[[scenario]]
+name = "mq-camp-searchlight"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/camp-searchlight.actions.json: We Will All Go Together (VMS43 30) and Arachnophobia (VMS43a 30) at Camp Searchlight"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/camp-searchlight.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/camp-searchlight.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS43a 10.running", equals = true, label = "camp-searchlight, milestone: VMS43a 10: running = true" },
+  { json = "observations.?label=milestone: VMS43a 10.stage", equals = 10, label = "camp-searchlight, milestone: VMS43a 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS43a 10.done.10", equals = true, label = "camp-searchlight, milestone: VMS43a 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS43 10.running", equals = true, label = "camp-searchlight, milestone: VMS43 10: running = true" },
+  { json = "observations.?label=milestone: VMS43 10.stage", equals = 10, label = "camp-searchlight, milestone: VMS43 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS43 10.done.10", equals = true, label = "camp-searchlight, milestone: VMS43 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS43 20.stage", equals = 20, label = "camp-searchlight, milestone: VMS43 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS43 20.done.20", equals = true, label = "camp-searchlight, milestone: VMS43 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS43 20.var.DogTagCollected", equals = 10.0, label = "camp-searchlight, milestone: VMS43 20: var.DogTagCollected = 10.0" },
+  { json = "observations.?label=final: VMS43 30.stage", equals = 30, label = "camp-searchlight, final: VMS43 30: stage = 30" },
+  { json = "observations.?label=final: VMS43 30.done.30", equals = true, label = "camp-searchlight, final: VMS43 30: done.30 = true" },
+  { json = "observations.?label=final: VMS43 30.completed", equals = true, label = "camp-searchlight, final: VMS43 30: completed = true" },
+  { json = "observations.?label=milestone: VMS43a 15.stage", equals = 15, label = "camp-searchlight, milestone: VMS43a 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS43a 15.done.15", equals = true, label = "camp-searchlight, milestone: VMS43a 15: done.15 = true" },
+  { json = "observations.?label=milestone: VMS43a 15.var.EdwardsToEcho", equals = 1.0, label = "camp-searchlight, milestone: VMS43a 15: var.EdwardsToEcho = 1.0" },
+  { json = "observations.?label=milestone: VMS43a 17.stage", equals = 17, label = "camp-searchlight, milestone: VMS43a 17: stage = 17" },
+  { json = "observations.?label=milestone: VMS43a 17.done.17", equals = true, label = "camp-searchlight, milestone: VMS43a 17: done.17 = true" },
+  { json = "observations.?label=final: VMS43a 30.stage", equals = 30, label = "camp-searchlight, final: VMS43a 30: stage = 30" },
+  { json = "observations.?label=final: VMS43a 30.done.30", equals = true, label = "camp-searchlight, final: VMS43a 30: done.30 = true" },
+  { json = "steps.*.error", count = 0, label = "camp-searchlight: no step fails" },
+  { json = "given_errors.*", count = 0, label = "camp-searchlight: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

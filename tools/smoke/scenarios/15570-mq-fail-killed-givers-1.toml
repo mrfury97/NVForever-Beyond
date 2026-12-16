@@ -1,0 +1,44 @@
+[[scenario]]
+name = "mq-fail-killed-givers-1"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-killed-givers-1.actions.json: fail paths, quest givers killed before their quests (1): Marcus (Jacobstown's four quests), Michael Angelo, James Garret, Joana, Walter Phebus, Crandon and Jules"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-killed-givers-1.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-killed-givers-1.actions.json"]]
+expect = [
+  { json = "observations.?label=fail: VMS24 110.stage", equals = 110, label = "fail-killed-givers-1, fail: VMS24 110: stage = 110" },
+  { json = "observations.?label=fail: VMS24 110.done.110", equals = true, label = "fail-killed-givers-1, fail: VMS24 110: done.110 = true" },
+  { json = "observations.?label=fail: VMS24 110.failed", equals = true, label = "fail-killed-givers-1, fail: VMS24 110: failed = true" },
+  { json = "observations.?label=fail: VMS41 110.stage", equals = 110, label = "fail-killed-givers-1, fail: VMS41 110: stage = 110" },
+  { json = "observations.?label=fail: VMS41 110.done.110", equals = true, label = "fail-killed-givers-1, fail: VMS41 110: done.110 = true" },
+  { json = "observations.?label=fail: VMS41 110.failed", equals = true, label = "fail-killed-givers-1, fail: VMS41 110: failed = true" },
+  { json = "observations.?label=fail: VMS50 110.stage", equals = 110, label = "fail-killed-givers-1, fail: VMS50 110: stage = 110" },
+  { json = "observations.?label=fail: VMS50 110.done.110", equals = true, label = "fail-killed-givers-1, fail: VMS50 110: done.110 = true" },
+  { json = "observations.?label=fail: VMS50 110.failed", equals = true, label = "fail-killed-givers-1, fail: VMS50 110: failed = true" },
+  { json = "observations.?label=fail: VMS54 110.stage", equals = 110, label = "fail-killed-givers-1, fail: VMS54 110: stage = 110" },
+  { json = "observations.?label=fail: VMS54 110.done.110", equals = true, label = "fail-killed-givers-1, fail: VMS54 110: done.110 = true" },
+  { json = "observations.?label=fail: VMS54 110.failed", equals = true, label = "fail-killed-givers-1, fail: VMS54 110: failed = true" },
+  { json = "observations.?label=fail: VMS22 80/100.stage", equals = 100, label = "fail-killed-givers-1, fail: VMS22 80/100: stage = 100" },
+  { json = "observations.?label=fail: VMS22 80/100.done.80", equals = true, label = "fail-killed-givers-1, fail: VMS22 80/100: done.80 = true" },
+  { json = "observations.?label=fail: VMS22 80/100.done.100", equals = true, label = "fail-killed-givers-1, fail: VMS22 80/100: done.100 = true" },
+  { json = "observations.?label=fail: VMS22 80/100.failed", equals = true, label = "fail-killed-givers-1, fail: VMS22 80/100: failed = true" },
+  { json = "observations.?label=fail: VFSAtomicPimp 0.stage", equals = 0, label = "fail-killed-givers-1, fail: VFSAtomicPimp 0: stage = 0" },
+  { json = "observations.?label=fail: VFSAtomicPimp 0.done.0", equals = true, label = "fail-killed-givers-1, fail: VFSAtomicPimp 0: done.0 = true" },
+  { json = "observations.?label=fail: VFSAtomicPimp 0.failed", equals = true, label = "fail-killed-givers-1, fail: VFSAtomicPimp 0: failed = true" },
+  { json = "observations.?label=fail: VMS21a 150/160.stage", equals = 160, label = "fail-killed-givers-1, fail: VMS21a 150/160: stage = 160" },
+  { json = "observations.?label=fail: VMS21a 150/160.done.150", equals = true, label = "fail-killed-givers-1, fail: VMS21a 150/160: done.150 = true" },
+  { json = "observations.?label=fail: VMS21a 150/160.done.160", equals = true, label = "fail-killed-givers-1, fail: VMS21a 150/160: done.160 = true" },
+  { json = "observations.?label=fail: VMS21a 150/160.failed", equals = true, label = "fail-killed-givers-1, fail: VMS21a 150/160: failed = true" },
+  { json = "observations.?label=fail: VMS25 100.stage", equals = 100, label = "fail-killed-givers-1, fail: VMS25 100: stage = 100" },
+  { json = "observations.?label=fail: VMS25 100.done.100", equals = true, label = "fail-killed-givers-1, fail: VMS25 100: done.100 = true" },
+  { json = "observations.?label=fail: VMS25 100.failed", equals = true, label = "fail-killed-givers-1, fail: VMS25 100: failed = true" },
+  { json = "observations.?label=fail: VDialogueVegasNorth 29.stage", equals = 29, label = "fail-killed-givers-1, fail: VDialogueVegasNorth 29: stage = 29" },
+  { json = "observations.?label=fail: VDialogueVegasNorth 29.done.29", equals = true, label = "fail-killed-givers-1, fail: VDialogueVegasNorth 29: done.29 = true" },
+  { json = "observations.?label=fail: VDialogueVegasNorth 29.failed", equals = true, label = "fail-killed-givers-1, fail: VDialogueVegasNorth 29: failed = true" },
+  { json = "observations.?label=fail: VDialogueVegasNorth 110.stage", equals = 110, label = "fail-killed-givers-1, fail: VDialogueVegasNorth 110: stage = 110" },
+  { json = "observations.?label=fail: VDialogueVegasNorth 110.done.110", equals = true, label = "fail-killed-givers-1, fail: VDialogueVegasNorth 110: done.110 = true" },
+  { json = "observations.?label=fail: VDialogueVegasNorth 110.failed", equals = true, label = "fail-killed-givers-1, fail: VDialogueVegasNorth 110: failed = true" },
+  { json = "steps.*.error", count = 0, label = "fail-killed-givers-1: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-killed-givers-1: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

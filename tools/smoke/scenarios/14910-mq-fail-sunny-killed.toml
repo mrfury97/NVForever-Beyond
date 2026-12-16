@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-fail-sunny-killed"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-sunny-killed.actions.json: fail path: Sunny Smiles killed by the player during Back in the Saddle (VCG02 100) and Ain't That a Kick in the Head (VCG03 255)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-sunny-killed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-sunny-killed.actions.json"]]
+expect = [
+  { json = "observations.?label=final: VCG02 100 (failed, Sunny dead).failed", equals = true, label = "fail-sunny-killed, final: VCG02 100 (failed, Sunny dead): failed = true" },
+  { json = "observations.?label=final: VCG02 100 (failed, Sunny dead).stage", equals = 100, label = "fail-sunny-killed, final: VCG02 100 (failed, Sunny dead): stage = 100" },
+  { json = "observations.?label=final: VCG02 100 (failed, Sunny dead).done.100", equals = true, label = "fail-sunny-killed, final: VCG02 100 (failed, Sunny dead): done.100 = true" },
+  { json = "observations.?label=final: VCG03 255 (failed, Sunny dead).failed", equals = true, label = "fail-sunny-killed, final: VCG03 255 (failed, Sunny dead): failed = true" },
+  { json = "observations.?label=final: VCG03 255 (failed, Sunny dead).stage", equals = 255, label = "fail-sunny-killed, final: VCG03 255 (failed, Sunny dead): stage = 255" },
+  { json = "observations.?label=final: VCG03 255 (failed, Sunny dead).done.255", equals = true, label = "fail-sunny-killed, final: VCG03 255 (failed, Sunny dead): done.255 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-sunny-killed: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-sunny-killed: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

@@ -55,6 +55,18 @@ impl GameData {
         })
     }
 
+    /// Whether the VFS holds a material pack: any file under `textures\pbr\` (what
+    /// `fnv_pbr::PbrIndex::is_empty` says of the index), asked of the built index when there
+    /// is one, else of the VFS's paths without building it (Physical lighting's start line,
+    /// nvforever settings.rs `physical_pbr_start`, asks with Authored materials off too, when
+    /// the index is never built).
+    pub fn has_material_pack(&self) -> bool {
+        match self.pbr.index.get() {
+            Some(index) => !index.is_empty(),
+            None => !self.vfs.paths(|k| k.starts_with(fnv_pbr::PBR_DIR)).is_empty(),
+        }
+    }
+
     /// Whether [`GameData::pbr_index`] has been built (the setting off never asks: tests and
     /// the field, `pbr_field.rs`).
     pub(crate) fn pbr_index_built(&self) -> bool {
@@ -126,6 +138,18 @@ impl GameData {
         }
     }
 
+    /// [`Vfs::read_range`] for a reader that falls back to [`GameData::read`]: `None` when no
+    /// source has the file, and also when the test aid [`broken_files`] names it, so the whole
+    /// read garbles, drops or panics on it as the aid says rather than a part read going round
+    /// it. An error is given back, not logged.
+    pub fn read_range(&self, path: &str, offset: u64, len: usize) -> Option<std::io::Result<(Vec<u8>, fnv_vfs::SourceKind)>> {
+        let lower = path.to_ascii_lowercase();
+        if broken_files().iter().any(|(_, part)| lower.contains(part.as_str())) {
+            return None;
+        }
+        self.vfs.read_range(path, offset, len)
+    }
+
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
         let broken = broken_files().iter().find(|(_, part)| path.to_ascii_lowercase().contains(part.as_str()));
         if let Some((Broken::Missing, _)) = broken {
@@ -140,6 +164,29 @@ impl GameData {
         };
         test_broken(path, bytes)
     }
+}
+
+/// Say once per archive, in plain words, that a base archive lacks a file the game asked
+/// for: `path` was not found, and the highest archive with its folder is one of the run's
+/// base archives ([`fnv_vfs::archive_list`]). A base archive with the folder but not the
+/// file was damaged or cut down, for example by a BSA decompressor that stopped part way
+/// [hypothesis, #6139]; the per-file warnings alone do not say where to look. Gives the
+/// archive's name when this call is the one that said it.
+pub fn note_absent(data: &GameData, path: &str) -> Option<String> {
+    let archive = data.vfs.archive_lacking(path)?;
+    if !fnv_vfs::archive_list().iter().any(|a| a.eq_ignore_ascii_case(archive)) {
+        return None;
+    }
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if said.iter().any(|a| a == archive) {
+        return None;
+    }
+    said.push(archive.to_string());
+    warn!(
+        "{archive} lacks files the base game uses (first: {path}): it holds that folder but not the file. Reinstall the archive, or redo the BSA decompression your mod setup asked for"
+    );
+    Some(archive.to_string())
 }
 
 /// `bytes` of the file at `path` as the test aid [`broken_files`] has them: unchanged,
@@ -207,7 +254,10 @@ impl Plugin for ArchivePlugin {
         app.add_plugins(crate::nif_material::NifMaterialPlugin)
             .insert_resource(self.0.clone())
             .init_resource::<crate::texture::TextureCache>()
-            .init_resource::<crate::model::ModelCache>();
+            .init_resource::<crate::model::ModelCache>()
+            // Materials follow a texture reloaded in place (texture/view_swap.rs; idle unless
+            // a reload is asked for).
+            .add_plugins(crate::texture::view_swap::TextureViewSwapPlugin);
     }
 }
 
@@ -240,13 +290,19 @@ mod tests {
         }
         let data = GameData::new(Arc::new(Vfs::open(&dir, &[]).unwrap()), Arc::new(Schema::default()));
         assert!(data.pbr.index.get().is_none(), "built before it was asked for");
+        assert!(data.has_material_pack(), "files under textures\\pbr\\: a pack");
+        assert!(data.pbr.index.get().is_none(), "asking for a pack builds no index");
         let clone = data.clone();
         assert_eq!(data.pbr_index().counts().authored, 1);
+        assert!(data.has_material_pack());
         assert!(clone.pbr.index.get().is_some(), "a clone shares the built index");
         assert!(data.pbr_index().lookup(r"textures\walls\brick07.dds").is_some());
         let fresh = GameData::new(Arc::new(Vfs::open(&other, &[]).unwrap()), data.schema.clone());
         assert!(fresh.pbr.index.get().is_none());
+        assert!(!fresh.has_material_pack(), "no file under textures\\pbr\\: no pack");
+        assert!(fresh.pbr.index.get().is_none(), "asking for a pack builds no index");
         assert!(fresh.pbr_index().is_empty());
+        assert!(!fresh.has_material_pack(), "the built index says the same");
         // Mounting another VFS in place renews the index; the clone keeps the old pair.
         let mut moved = data.clone();
         moved.set_vfs(Arc::new(Vfs::open(&other, &[]).unwrap()));

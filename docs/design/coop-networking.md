@@ -404,7 +404,7 @@ The CO-OP launcher page's Steam mentions go too.
 | Unit | `stun.rs` encode and decode against RFC 8489's test vectors. `noise.rs` round trips, replay window, reordering. `ice.rs` pair sorting and its state machine on a fake clock. `code.rs` forms. |
 | Simulated NAT | A test-only `natsim` in `nvf-coop`: a userspace "router" between sockets on loopback with each NAT kind (full cone, restricted, port-restricted, symmetric, UDP blocked). The tests assert which pairs connect, directly or through a peer. This runs in `cargo test`. |
 | Service | The Rust stand-in service in-process, plus a conformance test that sends the same message script to the Worker under `wrangler dev` (NVForever-Data's tests, as `npm run dev:ingest` does for reports). |
-| Smoke | A `[[scenario]]`: a host and a guest on one PC through the stand-in service on loopback, expecting the guest in as player 2 and a `lan` or `direct` path. This is the duo run of 2026-11-24 made into data. Built 2026-11-25 as `coop-online-local-duo-browse` (tools/smoke/scenarios.toml): the service runs in the game (`NVF_COOP_SIGNAL=local`, `nvf-signal-server` in-process) and the guest is a session with no window in the same process (`NVF_COOP_TEST_GUEST`), since the smoke runner starts one game per scenario; the guest goes through the service, join approval, the checks and the Noise session as a second game would. |
+| Smoke | A `[[scenario]]`: a host and a guest on one PC through the stand-in service on loopback, expecting the guest in as player 2 and a `lan` or `direct` path. This is the duo run of 2026-11-24 made into data. Built 2026-11-25 as `coop-online-local-duo-browse` (tools/smoke/scenarios/): the service runs in the game (`NVF_COOP_SIGNAL=local`, `nvf-signal-server` in-process) and the guest is a session with no window in the same process (`NVF_COOP_TEST_GUEST`), since the smoke runner starts one game per scenario; the guest goes through the service, join approval, the checks and the Noise session as a second game would. |
 | Field | Phase 2 build: a `co-op connect:` log line per join with the pair kind chosen, NAT kinds, and time to connect. Gathered **only** through the player reports pipeline when a player opted in (charter: player reports), never from the service. |
 | Bandwidth | Repeat the section 1 measurement on the Strip, in a big fight, and in a 6-player lobby. |
 | Fuzz | Property tests (`proptest`, in `cargo test`; #4948) throw arbitrary and mutated bytes at every decoder a peer, a router or the network reaches, and check that none panics, that what decodes encodes back to bytes that decode the same, and that a valid message with a byte changed is refused or decodes as its bytes say. `crates/nvf-nat/tests/fuzz.rs`: STUN `decode` and `Gather`, `portmap::decode` and `Mapper`, the hosted relay's `decode`, `Server` (what it sends is bounded by what came in) and `Client`. `crates/nvf-signal/tests/fuzz.rs`: every `FromService` frame (valid, mutated, cut short, made up) through `HostClient`/`GuestClient::on_text`, `Code`, `JoinForm` and `BrowseQuery::parse`, `WireCandidate::parse`, and the stand-in's `create`, `open` and socket frames (every answer a valid `FromService`). `engine/nvf-coop/src/fuzz.rs`: `net.rs` `decode` under every kind byte and every body length, the reliable items (`repl` `unpack_*`, `ActorPose::read`, `progress::decode`, `Action::decode`, `Guard::admit_item`), the reliable stream over a link that drops, repeats and reorders frames with a peer's made-up frames mixed in, `noise::Secure::open` (random bytes never open, before or after a handshake; a sealed packet with any byte changed never opens) and `online::parse_probe`. nvf-play: `coop_social::wire::Msg::decode` and `world_marks::PingMsg::decode`. What they found and was fixed: a `Place` or `Exists` change carried a NaN or infinite position, rotation or scale through to the object (`repl` now reads them finite, as every other float); a name with control characters or invalid UTF-8 decoded as sent, while every encoder writes it cleaned (`net.rs` `Reader::name` cleans it); the lowest pitch byte and the lowest 24-bit position decoded one step past what the encoder writes (clamped). Cases found are kept in the `proptest-regressions` files. |
@@ -518,6 +518,15 @@ The follow-ups §16 listed, ported onto main's seam and Co-op screens [design]:
   (`coop/connect.rs` `set_load_order`, FNV-1a of the plugins' names in order); a guest's
   join by online code sends its own hash and the password typed, and the service and the
   checks refuse a mismatch before the host hears of it.
+- **Store editions (#8026)**: the hash leaves out a store edition's own record-less plugin at
+  the end of the load order (`coop/edition.rs` `STORE_ONLY`, first GOG's
+  `FalloutNV_lang.esp`; a file counts only when its name is listed and it holds no records),
+  so a Steam game and a GOG game with the same plugins otherwise join each other. Such a
+  file in the middle of the load order stays in the hash: it moves the plugins after it by
+  one slot, and their form IDs with them. Each side sends its edition (the wire's
+  `edition`); a different one shows both players a notice before joining (the guest at the
+  lobby's lookup, the host when the guest asks), in our own words. Any other difference is
+  refused as before.
 - **The per-guest path and ping line**: `Session::paths` gives each guest's address and the
   reliable stream's round trip (`rel.rs` measures it on items sent once, RFC 6298's
   smoothing); the host's lobby list says "(direct, 25 ms)" and the like
@@ -526,7 +535,10 @@ The follow-ups §16 listed, ported onto main's seam and Co-op screens [design]:
   puts its lobby in the new run's environment (`NVF_COOP_HOST`, `NVF_COOP_CODE`,
   `NVF_COOP_SECRET`, the host's choices; the secret and the password never go to a file)
   and lets its link go without a goodbye (`connect::hand_over`, at the handoff's cover,
-  `crate::handoff::Handoff::leaving`). The new run hosts on the same port with the same key,
+  `crate::handoff::Handoff::leaving`): not to its guests, and not to the matchmaking
+  service either, whose `bye` would end the lobby at once (`host_left`) for the new run and
+  for a guest that had rejoined the old run a moment before (`Transport::part_quietly`; the
+  service sees the socket close and keeps the lobby for its grace; #7517). The new run hosts on the same port with the same key,
   and takes its online code back from the service with the secret (`Stack::go_online_again`,
   `Online::host_again`); an address code is kept as it was. The guests' sessions start again
   by themselves: the host started again answers their data with the unknown-session hint

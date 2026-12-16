@@ -1,0 +1,14 @@
+[[scenario]]
+name = "mq-ending-house"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md: the headless walkthrough crates/fnv-game/walkthrough/ending-house.actions.json, the end slides from VHDHouseBattle 100 (the House ending, story state 63): VEnding starts, the narrator's SayTo chain runs every slide to VEndingConclusion, FadeToCreditsTimer fades out and calls ExitGame"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/ending-house.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/ending-house.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: ending global (63 = House).value", equals = 63.0, label = "milestone: ending global (63 = House): value = 63.0" },
+  { json = "observations.?label=milestone: VEnding started.var.bstartslideshow", equals = 1.0, label = "House ending, milestone: VEnding started: var.bstartslideshow = 1.0" },
+  { json = "observations.?label=milestone: VEndingConclusion said, credits timer started.found", equals = true, label = "House ending, milestone: VEndingConclusion said, credits timer started: found = true" },
+  { json = "observations.?label=final: FadeToCreditsTimer faded out (ExitGame called).var.bfadeoutdone", equals = 1.0, label = "House ending, final: FadeToCreditsTimer faded out (ExitGame called): var.bfadeoutdone = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

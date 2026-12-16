@@ -1,0 +1,18 @@
+[[scenario]]
+name = "ap-regen-held-in-pipboy"
+source = "issue #7009 (player report): AP came back while the Pip-Boy was up; under --menu-pause living (the default) the virtual clock runs in menus, but game logic stands still, so the AP spent before it opened stays spent until it is down (crate::pause::game_logic_held)"
+note = "60 AP damaged at 3 s, the Pip-Boy up at 3.5 s and down at 12 s: at fActionPointsRestoreRate 0.06 of the maximum a second, half a second gives back about 2-3 AP before it opens, the eight and a half seconds in the menu would give back about 40, which would take the spent AP out of the range on its close"
+areas = ["vats", "pipboy"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/pause.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:damage:player:ActionPoints:60", NVF_PLAY_TEST_PIPBOY = "3.5:open,12:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 15
+expect = [
+  { re = 'vats mode: AP regeneration held \(game logic stands still\) at [\d.]+ of \d+ AP \((?P<n>[\d.]+) spent\)', range = [45, 60], label = "the Pip-Boy holds the AP's regeneration with most of the 60 AP still spent" },
+  { re = 'vats mode: AP regeneration goes on at [\d.]+ of \d+ AP \((?P<n>[\d.]+) spent\)', range = [45, 60], label = "on closing the Pip-Boy as much AP is spent as when it opened (#7009)" },
+]
+order = [[
+  "vats mode: AP regeneration held",
+  "menu: close",
+  "vats mode: AP regeneration goes on",
+]]

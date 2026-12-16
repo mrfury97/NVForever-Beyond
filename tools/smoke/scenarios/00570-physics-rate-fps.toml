@@ -1,0 +1,19 @@
+[[scenario]]
+name = "physics-rate-fps"
+source = "the owner 2026-11-11 (rename the Match Display to Match FPS and implement it): Match FPS follows the game's own frame rate down when it stays low and back up when it recovers, between 60 and the display's ceiling (engine/nvf-play/src/phys_rate.rs `FpsFollow`, docs/spec-notes/physics.md §5.4)"
+note = "--log-frame-times with --frame-cap 120 gives Match FPS a ceiling of 120 on every display (phys_rate.rs display_hz: a cap without vertical sync is the ceiling); on a 60 Hz display under vertical sync the ceiling was 60, Match FPS started at its floor and had nothing to step down from, so the scenario could not pass (#3356). The test aid NVF_PLAY_TEST_SLOW_FRAMES holds every frame 30 ms longer from 25 to 35 real seconds after the start: under 34 frames a second, so Match FPS steps down to 60 after 2 s of it, and back up once the frames have recovered for 5 s (their rate depends on the machine, so only that it rises is checked). The cost guard is not what moves it"
+areas = ["physics"]
+paths = ["engine/nvf-play/src/phys_rate.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SLOW_FRAMES = "25:35:30" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--physics-hz", "fps", "--log-frame-times", "60", "--frame-cap", "120"]
+run_seconds = 55
+order = [[
+  { re = 'phys: physics rate \d+ Hz \(--physics-hz fps, Match FPS: ', label = "Match FPS from the command line" },
+  { re = 'test aid NVF_PLAY_TEST_SLOW_FRAMES: frames held 30 ms longer from 25\.0 s to 35\.0 s', label = "the frames are held" },
+  { re = 'phys: physics rate \d+ Hz -> 60 Hz: the frame rate held \d+ fps over 2 s \(Match FPS, up to \d+ Hz\)', label = "Match FPS steps down to 60 with the frames" },
+  { re = 'test aid NVF_PLAY_TEST_SLOW_FRAMES: frames no longer held', label = "the frames recover" },
+  { re = 'phys: physics rate 60 Hz -> \d+ Hz: the frame rate held \d+ fps over \d+ s \(Match FPS, up to \d+ Hz\)', label = "and Match FPS goes back up" },
+]]
+expect = [
+  { re = 'physics rate: \d+ Hz at exit, \d+ Hz asked for; 0 switches by the guard, (?P<n>\d+) by Match FPS', range = [2, 20], label = "Match FPS switched, the cost guard did not" },
+]

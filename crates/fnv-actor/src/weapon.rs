@@ -112,17 +112,25 @@ pub fn choice_damage(w: &Weapon) -> f32 {
 /// gun) before one thrown or laid ([`is_thrown`]), then the drawable weapon with the
 /// highest [`choice_damage`], the first carried on ties [engine choice standing in for
 /// Layer 6's equip logic, actors.md §9.3]; never one flagged Player Only or Not Used In
-/// Normal Combat (docs/spec-notes/weapon-data-fields.md §1).
+/// Normal Combat (docs/spec-notes/weapon-data-fields.md §1), nor one that can hurt
+/// nothing ([`can_hurt`]: the binoculars, #7803). `None` leaves the actor unarmed.
 pub fn choose_weapon(carried: &[FormId], weapons: &HashMap<FormId, Weapon>) -> Option<FormId> {
     let mut best: Option<((bool, f32), FormId)> = None;
     for &id in carried {
-        let Some(w) = weapons.get(&id).filter(|w| drawable(w) && !w.not_for_npcs) else { continue };
+        let Some(w) = weapons.get(&id).filter(|w| drawable(w) && !w.not_for_npcs && can_hurt(w)) else { continue };
         let key = (!is_thrown(w), choice_damage(w));
         if best.is_none_or(|(k, _)| (key.0 && !k.0) || (key.0 == k.0 && key.1 > k.1)) {
             best = Some((key, id));
         }
     }
     best.map(|b| b.1)
+}
+
+/// Whether a weapon can hurt anything: base damage above 0 or a projectile
+/// (`fnv_sim::forms::weapon_can_hurt`). The binoculars (base damage 0, no projectile)
+/// cannot, and no actor's own choice takes them (#7803).
+pub fn can_hurt(w: &Weapon) -> bool {
+    fnv_sim::forms::weapon_can_hurt(w.damage as f32, w.projectile.is_some())
 }
 
 /// Whether a weapon is thrown or laid rather than held (its animation type is Grenade
@@ -465,6 +473,29 @@ mod tests {
         assert_eq!(choose_weapon(&[varmint, gl, hunting], &ws), Some(hunting));
         // Alone, it is still drawn.
         assert_eq!(choose_weapon(&[gl], &ws), Some(gl));
+    }
+
+    #[test]
+    fn a_weapon_that_can_hurt_nothing_is_never_chosen() {
+        // #7803: the binoculars (WeapNVBinoculars: Pistol - Ballistic animation, base
+        // damage 0, no projectile) were Arcade's weapon; he struck with them for 0.
+        let (binoculars, pistol, launcher) = (FormId(1), FormId(2), FormId(3));
+        let mut fires = weapon(Some("w\\l.nif"), "Rifle - Ballistic (2 Hand)", 0, false);
+        fires.projectile = Some(FormId(0x10));
+        let ws = HashMap::from([
+            (binoculars, weapon(Some("w\\bn.nif"), "Pistol - Ballistic (1 Hand)", 0, false)),
+            (pistol, weapon(Some("w\\p.nif"), "Pistol - Ballistic (1 Hand)", 12, false)),
+            (launcher, fires),
+        ]);
+        assert!(!can_hurt(&ws[&binoculars]));
+        // Carrying only the binoculars, the actor holds nothing and fights unarmed.
+        assert_eq!(choose_weapon(&[binoculars], &ws), None);
+        // With a gun beside them, the gun, whichever is carried first.
+        assert_eq!(choose_weapon(&[binoculars, pistol], &ws), Some(pistol));
+        assert_eq!(choose_weapon(&[pistol, binoculars], &ws), Some(pistol));
+        // A weapon with base damage 0 that fires a projectile can still hurt: kept.
+        assert!(can_hurt(&ws[&launcher]));
+        assert_eq!(choose_weapon(&[binoculars, launcher], &ws), Some(launcher));
     }
 
     #[test]

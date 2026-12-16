@@ -1,0 +1,29 @@
+[[scenario]]
+name = "seamless-door-arrival"
+source = "#5771 (docs/design/seamless-doors.md §4, docs/spec-notes/packages.md §8): with the Seamless doors row on, the place staged behind a door gets a loading screen's arrival once it has loaded, out of sight: its residents are put where a loading-screen arrival puts them (the same packages and places as follower-boone's run with the row off: Manny Vargas at (25404, -32821, 8063) on the dinosaur, the caravan merchant at (40099, 5562, 5326) on the road to Freeside, Daisy Whitman in her motel room), and the player entering finds them there; nobody is put in the place the player is in"
+note = "Boone's room NovacBoonesRoom (0x000CAE83) at noon, packages on, the row on from the start: Novac is staged behind the room's door 0x000CED40 at the start and gets its arrival once loaded. The face aid puts the player in front of the door at 2 s and E is pressed at 3 s (Novac never drawn in the run: a held crossing). The body watch follows Manny Vargas (MannyVargasREF 0x0009649B) and the caravan merchant (VCaravanMerchant01NovacREF 0x001650BF). The player arrives at the door's XTEL (23776, -29504, 6995), about 3,850 units from Manny's place on the dinosaur; the merchant's placed position is about 880 units from it, and Manny's about 2,660"
+areas = ["ai", "loading"]
+paths = ["engine/nvforever/src/residents.rs", "crates/fnv-ai/src/arrive.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvforever/src/world.rs", "engine/nvforever/src/body_watch.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_BODY_WATCH = "0009649B,001650BF", NVF_PLAY_TEST_FACE = "2:000CED40", NVF_PLAY_TEST_ACTIVATE = "3" }
+args = ["--cell", "NovacBoonesRoom", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 10
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, Novac loaded ahead (arrival)" },
+  { re = "MannyVargasREF: put at its package's place on staging \\(NovacVargasPatrolToNest\\): \\(25404, -32821, 8063\\) in WastelandNV", label = "Manny on the dinosaur, where a loading screen's arrival puts him (arrival)" },
+  { re = "VCaravanMerchant01NovacREF: put at its package's place on staging \\(VCaravanNovacToFreeside2ContinueAny11am\\): \\(40099, 5562, 5326\\) in WastelandNV", label = "the caravan merchant on the road to Freeside, as after a loading screen (arrival)" },
+  { re = "VRemDaisyWhitmanRef: put at its package's place on staging \\(VRemDaisyWhitmanInside12x9\\): \\([^)]*\\) in NovacMotelRoomTwin1", label = "Daisy Whitman in her room behind a door of Novac, as after a loading screen (arrival)" },
+  { re = 'seamless: crossed 0x000CED40 into .* \(Held, ', label = "out into Novac: a held crossing (arrival)" },
+]
+order = [[
+  { re = 'ai \[[\d:]+\] WastelandNV staged behind a door: \d+ residents', label = "Novac staged" },
+  { re = "MannyVargasREF: put at its package's place on staging", label = "its residents put at their package's places" },
+  { re = 'ai \[[\d:]+\] staging over: \d+ residents put at their package', label = "its arrival over" },
+  { re = 'seamless: crossed 0x000CED40 into', label = "then the player goes out" },
+  { re = 'body watch: Actor 0009649B \S*: 1 in the current place \((?P<n>\d+) units from the player\), 0 in the staged place \(at the exit\)', range = [3650, 4050], label = "and finds Manny on the dinosaur, drawn once" },
+]]
+forbid = [
+  { re = "put at its package's place on staging .* in NovacBoonesRoom", label = "someone put in the room the player is in (arrival)" },
+  { re = "put at its package's place on arrival", label = "a loading screen's arrival: there is no loading screen (arrival)" },
+  { re = 'body watch: Actor 001650BF \S*: [1-9]\d* in the current place', after = 'seamless: crossed 0x000CED40', label = "the caravan merchant still in Novac (arrival)" },
+  { re = 'loading screen up: .* for worldspace', label = "a loading screen out into Novac (arrival)" },
+]

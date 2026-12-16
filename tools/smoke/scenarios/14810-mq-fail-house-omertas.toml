@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-house-omertas"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-house-omertas.actions.json: fail path: a Lucky 38 Securitron destroyed by the player during The House Always Wins IV (the Omertas); VMQHouse4 fails at stage 110"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-house-omertas.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-house-omertas.actions.json"]]
+expect = [
+  { json = "observations.?label=final: VMQHouse4 110 (failed).failed", equals = true, label = "fail-house-omertas, final: VMQHouse4 110 (failed): failed = true" },
+  { json = "observations.?label=final: VMQHouse4 110 (failed).stage", equals = 110, label = "fail-house-omertas, final: VMQHouse4 110 (failed): stage = 110" },
+  { json = "observations.?label=final: VMQHouse4 110 (failed).done.110", equals = true, label = "fail-house-omertas, final: VMQHouse4 110 (failed): done.110 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-house-omertas: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-house-omertas: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

@@ -1,0 +1,22 @@
+[[scenario]]
+name = "hud-enemy-bar-picked-neutral"
+source = "issue #935 (docs/spec-notes/hud.md §8, points 2 and 3; private jobs hud_enemy4 s2, s3, hud_enemy5 a1, a3a): out of combat a hurt neutral under the crosshair has the bar; once he is the activation target, his prompt up, it goes"
+note = "as hud-enemy-bar-hurt-neutral, Easy Pete held 350 units north and hurt, the view turned onto him at 6 s: his bar, which the rule before #935 never gave a neutral. At 8 s he is put 100 units north, within activation reach and still in the crosshair's line: in that frame he becomes the activation target, the prompt names him and the bar goes (the gap; the off line is logged just before the prompt's, by system order); the view turned onto him again at 9 and 10 s keeps him the target"
+areas = ["hud"]
+paths = ["engine/nvf-play/src/hud_target.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2.5:call:EasyPeteRef:SetRestrained:1,3:moveto:EasyPeteRef:player:0:350:0,4:damage:EasyPeteRef:Health:20,8:moveto:EasyPeteRef:player:0:100:0", NVF_PLAY_TEST_CONTROL = "6:aimnpc,9:aimnpc,10:aimnpc", NVF_PLAY_TEST_SHOTS = "7.5:enemy_bar_picked_neutral_before.png,10.5:enemy_bar_picked_neutral.png" }
+args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 12
+expect = [
+  { re = 'test aid: aiming at actor [0-9A-F]{8}', label = "the view turned onto Easy Pete" },
+  { re = 'reticle: prompt ".*" on "Easy Pete"', label = "he is the activation target, his prompt up" },
+  { gap = [{ re = 'reticle: prompt ".*" on "Easy Pete"' }, { text = "hud: enemy health off" }], range = [-0.5, 0.5], label = "the bar goes as he becomes the target" },
+]
+order = [
+  [{ re = 'hud: enemy health Easy Pete 0x[0-9A-F]{8} \d+ %' }, { re = 'reticle: prompt ".*" on "Easy Pete"' }],
+  [{ re = 'hud: enemy health Easy Pete 0x[0-9A-F]{8} \d+ %' }, { text = "hud: enemy health off" }],
+]
+forbid = [
+  { re = 'reticle: hostile spread', label = "Easy Pete stays neutral" },
+]
+manual = "enemy_bar_picked_neutral_before.png: Easy Pete's bar in the HUD's main colour, part empty, no prompt; enemy_bar_picked_neutral.png: the prompt under the crosshair names Easy Pete; no enemy bar"

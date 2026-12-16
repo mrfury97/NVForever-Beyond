@@ -1,5 +1,5 @@
 # The totals `fnvtool esm coverage --schema schemas/fnv <the ten masters>` must print (its
-# "summary"): the smoke scenario esm-coverage (tools/smoke/scenarios.toml) expects each
+# "summary"): the smoke scenario esm-coverage (tools/smoke/scenarios/) expects each
 # value below, by its JSON path, to equal the run's (issue #1000).
 #
 # A branch that adds or changes a schema entry changes these numbers and writes the new

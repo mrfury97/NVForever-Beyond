@@ -760,6 +760,8 @@ impl<'a> Game<'a> {
         if let Some(c) = &self.dialogue {
             return Err(format!("a conversation with {} is running", data.name(c.actor)));
         }
+        // What an earlier conversation's world asked for is not this one's.
+        self.break_after_line = None;
         // A talking activator speaks for its talking actor, else for itself
         // (`crate::talking_activators`): the activator must be there, the actor alive.
         let (actor, through) = self.talker(actor);
@@ -786,14 +788,26 @@ impl<'a> Game<'a> {
         // choices, which trade, play and change chips only (`crate::coop`).
         if self.coop_guest {
             if forced {
-                return Err(format!("{} does not start conversations with a co-op guest", data.name(actor)));
+                // Party mode: a script's force greet (StartConversation) is asked of the
+                // host, with its topic, as the player's own talk is: the host's world runs
+                // it for this player, so a story that opens with a forced talk (Old World
+                // Blues' Think Tank, #7518) goes on from a guest's seat too [design].
+                if self.party.remote {
+                    tracing::info!("party mode: {}'s force greet is asked of the host", data.name(actor));
+                    return self.party_ask_open_topic(actor, Some(topic).filter(|t| Some(*t) != data.greeting));
+                }
+                // Without it the talk is the host's: the host's game runs the same script
+                // with the host's player. E on the actor says to wait for the host
+                // (`Game::host_holds_talk`), not nothing (#7518).
+                self.coop_host_talks.insert(self.talker(actor).0, self.time);
+                return Err(format!("{} does not start conversations with a co-op guest: the host's game holds this talk", data.name(actor)));
             }
             // Party mode: the host's world runs the conversation (`crate::coop_party`).
             if self.party.remote {
                 return self.party_ask_open(actor);
             }
             let choices = self.guest_opening(actor, topic);
-            if !choices.iter().any(|c| Some(c.topic) != data.goodbye) {
+            if !choices.iter().any(|c| self.guest_offers(c)) {
                 if self.coop_view.lost {
                     return Err("The host cannot find you yet.".to_string());
                 }
@@ -803,6 +817,7 @@ impl<'a> Game<'a> {
             self.dialogue_serial = self.dialogue_serial.wrapping_add(1);
             let serial = self.dialogue_serial;
             self.dialogue = Some(Conversation { actor, through, line: None, choices, topic_list: true, lines: 0, then: None, ending: false });
+            self.force_greeter = None;
             self.consume_wake_talk(actor);
             self.emit(EventKind::DialogueStarted { actor, topic });
             self.dialogue_transition();
@@ -857,6 +872,8 @@ impl<'a> Game<'a> {
         self.dialogue_serial = self.dialogue_serial.wrapping_add(1);
         let serial = self.dialogue_serial;
         self.dialogue = Some(Conversation { actor, through, line: None, choices: Vec::new(), topic_list: false, lines: 0, then: None, ending: false });
+        // Who started it, for GetDialogueSubject (#7074).
+        self.force_greeter = forced.then_some(actor);
         // [design, #2724] Opening by any route fulfils this actor's pending walk-up;
         // consume it before the first line's scripts can run (`Game::speak`).
         self.walk_up_greets.remove(&actor);
@@ -1030,6 +1047,10 @@ impl<'a> Game<'a> {
         if between && self.break_off_for_combat(actor) {
             return;
         }
+        if between && self.break_after_line.is_some() {
+            self.end_dialogue_as(ended::BROKEN);
+            return;
+        }
         let Some(mut line) = current else { return };
         let Some(def) = dv.info(&line.info) else { return };
         let order = def.response_order();
@@ -1037,7 +1058,9 @@ impl<'a> Game<'a> {
         // The player's tweak: a response that has run out waits for the player's click
         // (`Game::skip_response`, which calls with no time passing) [design: docs/design/tweaks.md].
         // A line whose responses were all passed over (`Game::speak_from`) has none to hold.
-        if self.tweaks.no_auto_continue_dialogue && dt > 0.0 && line.remaining <= 1e-9 && line.response < order.len() {
+        // Not while the conversation waits for the line to end it (`Game::break_off_after_line`):
+        // the player who walked away is not there to click.
+        if self.tweaks.no_auto_continue_dialogue && self.break_after_line.is_none() && dt > 0.0 && line.remaining <= 1e-9 && line.response < order.len() {
             line.remaining = HELD_RESPONSE;
             if let Some(c) = self.dialogue.as_mut() {
                 c.line = Some(line);
@@ -1165,6 +1188,13 @@ impl<'a> Game<'a> {
         if self.break_off_for_combat(actor) {
             return;
         }
+        // Co-op: the player walked away while the line was said; it has finished, its end
+        // script ran, and the conversation closes now ([`Game::break_off_after_line`]).
+        if let Some(why) = self.break_after_line.take() {
+            tracing::info!("co-op: dialogue with {} ends after line {info}: {why}", self.data.name(actor));
+            self.end_dialogue_as(ended::BROKEN);
+            return;
+        }
         // A menu the end script opened (ShowBarterMenu, ShowRepairMenu, ShowRecipeMenu, a
         // container or any other the engine draws) holds the conversation: what follows the
         // line, its follow-up or the choices, waits until the menu is closed
@@ -1225,16 +1255,34 @@ impl<'a> Game<'a> {
         if !self.coop_game {
             return false;
         }
-        // The speaker is in a combat state, or something fights the player.
-        let me = FormId::PLAYER_REF;
-        let fight = self.awareness.state(actor).in_combat()
-            || self.awareness.actors.iter().any(|(r, a)| a.state == crate::awareness::State::Combat && self.combat_target_of(*r) == Some(me));
-        if !fight {
-            return false;
-        }
+        let Some(by) = self.talk_fight(actor) else { return false };
         let after = self.last_line_said.unwrap_or(FormId(0));
-        tracing::info!("co-op: dialogue interrupted after {after} by combat");
+        tracing::info!("co-op: dialogue interrupted after {after} by combat: a fight with {by}");
         self.end_dialogue_as(ended::COMBAT)
+    }
+
+    /// The fight that breaks off a co-op conversation with `actor`
+    /// ([`Game::break_off_for_combat`]), named by the actor in it: the speaker itself in a
+    /// combat state, or an actor in Combat with the player that stands in the player's own
+    /// cells. An actor left in Combat in a cell that is not loaded, or loaded only around a
+    /// guest (the host's [`Game::coop_cells`]), cannot reach the talk: before, one such
+    /// fight hours old ended every conversation the host began on its first frame (#6143)
+    /// [design].
+    pub fn talk_fight(&self, actor: FormId) -> Option<FormId> {
+        if self.awareness.state(actor).in_combat() {
+            return Some(actor);
+        }
+        let me = FormId::PLAYER_REF;
+        // The player's own cells, as fast travel reads them: with no guest away
+        // ([`Game::coop_cells`] empty) the loaded cells are the player's; with one away the
+        // loaded cells hold the guest's area too, so only [`Game::own_cells`] count.
+        let own = if self.coop_cells.is_empty() { &self.loaded_cells } else { &self.own_cells };
+        self.awareness
+            .actors
+            .iter()
+            .filter(|(r, a)| a.state == crate::awareness::State::Combat && self.combat_target_of(**r) == Some(me))
+            .map(|(r, _)| *r)
+            .find(|&r| self.cell_of(r).is_some_and(|c| own.contains(&c)) && self.present(r) && !self.is_dead(r))
     }
 
     /// The follow-up of `def` the actor says next in the player's conversation: the first
@@ -1993,6 +2041,32 @@ impl<'a> Game<'a> {
         self.end_dialogue_as(ended::BROKEN)
     }
 
+    /// Co-op: the world ends this player's conversation (the player walked away from the
+    /// speaker, nvf-play `coop_talk`), but as a fight does ([`Game::break_off_for_combat`]):
+    /// a line being said finishes first, its end script runs, and the conversation closes
+    /// after it, before its follow-up or choices ([`Game::finish_line`]); between lines it
+    /// closes at once. `why` is kept for the log. Returns whether it closed now; while it
+    /// waits for the line, [`Game::breaks_off_after_line`] says so [design, #7792: Sunny's
+    /// reward line (INFO 0x0010B3DB) cut at response 3 of 4 lost the end script VCG02 goes
+    /// on from; the line keeps its end script, as for a fight].
+    pub fn break_off_after_line(&mut self, why: &'static str) -> bool {
+        let Some(c) = self.dialogue.as_ref() else { return false };
+        // The host running a guest's talk says that talk's lines itself (`crate::coop_party`):
+        // nothing waits there.
+        if (c.line.is_some() || c.ending) && self.party.guest.is_none() {
+            self.break_after_line.get_or_insert(why);
+            return false;
+        }
+        self.break_after_line = None;
+        self.end_dialogue_as(ended::BROKEN)
+    }
+
+    /// Why the conversation closes once the line being said is over, if the world asked it
+    /// to ([`Game::break_off_after_line`]).
+    pub fn breaks_off_after_line(&self) -> Option<&'static str> {
+        self.break_after_line.filter(|_| self.dialogue.is_some())
+    }
+
     /// A Say Once line with choices that the world cut off before the player answered
     /// one (the conversation's last line, [`ended::BROKEN`] or [`ended::COMBAT`]) may be
     /// said again: it is no longer remembered as said [design, issue #7170: in co-op the
@@ -2016,6 +2090,7 @@ impl<'a> Game<'a> {
 
     pub(crate) fn end_dialogue_as(&mut self, reason: &'static str) -> bool {
         let Some(c) = self.dialogue.take() else { return false };
+        self.break_after_line = None;
         if reason == ended::BROKEN || reason == ended::COMBAT {
             self.keep_unanswered_line(c.actor);
         }
@@ -2025,6 +2100,7 @@ impl<'a> Game<'a> {
         if self.party.guest.take().is_some() && !self.party.closing_now() {
             self.party.out.push(crate::coop_party::Request::Leave);
         }
+        self.force_greeter = None;
         if let Some(l) = c.line {
             self.emit(EventKind::LineEnded { speaker: c.actor, info: l.info, cut: true });
         }

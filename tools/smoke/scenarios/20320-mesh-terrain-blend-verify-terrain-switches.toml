@@ -1,0 +1,46 @@
+[[scenario]]
+name = "mesh-terrain-blend-verify-terrain-switches"
+source = "[design] #2661: the change-driven conversion (graphics-enhanced.md §3.14 \"Per frame\"; engine/nvforever/src/mesh_terrain_blend.rs pass_needed) checked by the verify aid NVF_PLAY_TEST_MESH_BLEND_VERIFY=1 through mesh-terrain-blend-terrain-switches' two terrain switches and the bakes and publications they cause"
+note = "mesh-terrain-blend-terrain-switches' run with the verify aid: the three switches start on; height blending is flipped off at 11 s and anti-tiling at 11.5 s on the settings page"
+areas = ["rendering", "terrain", "graphics"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/terrain_surface.*", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvf-assets/src/nif_material.*", "engine/nvforever/src/world.rs", "engine/nvforever/src/fade.rs", "engine/nvf-play/src/fade.rs", "engine/nvforever/src/effect_shaders.rs", "engine/nvforever/src/texture_swap.rs", "engine/nvforever/src/nif_mirror.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:13", NVF_PLAY_TEST_SETTINGS = "11:terrain-height-blend,11.5:terrain-anti-tiling", NVF_PLAY_TEST_MESH_BLEND_VERIFY = "1" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages", "--graphics-only", "mesh-terrain-blend,terrain-height-blend,terrain-anti-tiling"]
+run_seconds = 24
+expect = [
+  { re = 'mesh terrain blend: start .* detail=layers', count = 1, label = "started once with layer detail, through the terrain switches" },
+  { re = 'terrain: height blending off ', count = 1, label = "the height blending row turned off once, through the terrain switches" },
+  { re = 'terrain: anti-tiling off ', count = 1, label = "the anti-tiling row turned off once, through the terrain switches" },
+  { re = 'mesh terrain blend: publication ', min = 2, label = "the switched materials bake and publish again, through the terrain switches" },
+  { re = 'mesh terrain blend: verify skipped-frames=([1-9][0-9]*) diverged=0 passes=', label = "the gate skipped frames, and the full pass run in them anyway changed nothing, through the terrain switches" },
+  { re = 'mesh terrain blend: verify skipped-frames=[1-9][0-9]* diverged=0 passes=[0-9]+ pass-first=1 pass-config=0 pass-publication=([2-9]|[1-9][0-9]+) pass-pending=[1-9][0-9]* pass-shapes=[1-9][0-9]* pass-materials=[0-9]+', label = "the triggers this case must fire did: the first publication and the switched materials' (at least two, above) each run a pass for the new publication; each new clone is pending a frame or more; the first conversion's removal of the ordinary materials runs a pass for the shapes; the look never changes while it is on, through the terrain switches" },
+  { re = 'mesh terrain blend: verify skipped-frames=[0-9]+ diverged=[1-9]', max = 0, label = "no skipped frame would have changed a shape, a clone, the census or the settlement, through the terrain switches" },
+  { re = 'mesh terrain blend: verify diverged', max = 0, label = "no divergence line, through the terrain switches" },
+  # [design] Standing still with the blend on from the start, the gate is quiet.
+  # [observed] smoke --slots 3, release build, final verify line: skipped-frames=3354
+  # passes=20 (first 1, publication 5, pending 10, shapes 4, materials 0)
+  # shapes-ordinary-census-only=3 (398b61cda). The failure the bounds guard against logged
+  # skipped-frames=1277 passes=1289 pass-shapes=1275 (070c331fa); the one change between the
+  # two heads is that census-only shapes' same-handle republications no longer run the pass, so those
+  # passes were taken to be them (an animated STAT's look, nvf-assets material_anim.rs),
+  # read from that and from the per-signal counts, not seen directly. These counts follow
+  # how loading spreads over frames, which differs between machines (disk, frame rate), so
+  # each bound, on every (cumulative) count line, is set well above what was seen and well
+  # below the more than 1000 of the failure it guards against: fewer than 100.
+  # [observed] #5387: the total of passes is not one count to bound. pass-pending counts the
+  # frames whose pass ends with a switched material's new clones not yet usable (prepared
+  # and bound by the renderer, mesh_terrain_blend.rs `usable`), so it follows how fast the
+  # machine prepares them. Here (smoke --slots 3, release build of main 873d543a0 + an audio
+  # change): pass-pending 21 at the start, 69-71 by the end in three runs; in a 70 s run it
+  # stopped at 70 ten seconds after the switches and stayed there (no clone left unusable).
+  # Contributors' runs counted 106-113 passes in all, mostly pending (#5284, #5191). So the
+  # kinds the failure above ran up (pass-shapes 1275 of 1289) keep the bound of 100 each,
+  # and pending, a burst after the start and after each switch, has its own: fewer than 300.
+  { re = 'mesh terrain blend: verify skipped-frames=.* pass-shapes=(?P<n>[0-9]+) ', range = [0, 99], all = true, label = "the gate stays quiet in standing play: fewer than 100 passes for changed shapes, through the terrain switches" },
+  { re = 'mesh terrain blend: verify skipped-frames=.* pass-publication=(?P<n>[0-9]+) ', range = [0, 99], all = true, label = "fewer than 100 passes for publications, through the terrain switches" },
+  { re = 'mesh terrain blend: verify skipped-frames=.* pass-materials=(?P<n>[0-9]+) ', range = [0, 99], all = true, label = "fewer than 100 passes for changed materials, through the terrain switches" },
+  { re = 'mesh terrain blend: verify skipped-frames=.* pass-pending=(?P<n>[0-9]+) ', range = [0, 299], all = true, label = "fewer than 300 passes while switched materials' clones are prepared (a burst after the start and after each switch, #5387), through the terrain switches" },
+  { re = 'mesh terrain blend: verify skipped-frames=.* shapes-ordinary-census-only=(?P<n>[0-9]+) ', range = [0, 99], all = true, label = "fewer than 100 passes for another handle on a census-only shape, through the terrain switches" },
+  { re = 'mesh terrain blend: rejected', max = 0, label = "the verify aid is accepted, through the terrain switches" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors, through the terrain switches" },
+]

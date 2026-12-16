@@ -1,0 +1,48 @@
+[[scenario]]
+name = "volumetric-light-switch"
+source = "[design, #3032 stage 3] docs/design/volumetric-medium.md (How it is switched; off means off), engine/nvforever/src/medium_air_demand.rs, medium_air_grid.rs, terrain_shadows.rs (the producer for the air alone), shafts.rs (the yield), solid_cores.rs: the Volumetric light row off at the start with the Sun shafts on and both shadow rows off, switched on, off and on again in play at Goodsprings at 17:30 under NVWastelandClear (NVF_PLAY_TEST_SETTINGS): off there is no terrain map and no pipeline of the light; on the map is produced, the light composed and the shafts yield; off the map's production stops, the heightfield with it, the cores go and the shafts resume; on again the same pipelines serve (each asked for once in the run), without a shader, pipeline or rendering error"
+areas = ["renderer", "graphics", "weather", "settings"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/shafts.rs", "engine/nvforever/src/solid_cores.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "12:14,26:28,36:38", NVF_PLAY_TEST_SETTINGS = "13:volumetric-light,27:volumetric-light,37:volumetric-light" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "17.5", "--weather", "NVWastelandClear", "--msaa", "4", "--sun-shadows", "--graphics-only", "light-shafts"]
+run_seconds = 50
+expect = [
+  { re = 'pipeline \d+ asked: medium_air_grid_pipeline', count = 1, label = "the grid's pipeline asked for once over both activations" },
+  { re = 'pipeline \d+ asked: medium_air_filter_pipeline', count = 1, label = "the filter's once" },
+  { re = 'pipeline \d+ asked: medium_air_compose_pipeline', count = 1, label = "the composite's once" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", count = 2, label = "asked for twice" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, multisampled depth yes)", count = 2, label = "composed in both activations" },
+  { text = "sun shafts: yielding to the light in the air", count = 2, label = "the shafts yield in both" },
+  { text = "terrain shadows: off", count = 1, label = "the map's production stops once, with the row" },
+  { gap = ["test aid NVF_PLAY_TEST_SETTINGS: volumetric-light", "terrain shadows: published v"], range = [0, 60], label = "the first map of the run is made after the row's first switch on, none before" },
+  { gap = ["test aid NVF_PLAY_TEST_SETTINGS: volumetric-light", { re = 'pipeline \d+ asked: medium_air_' }], range = [0, 60], label = "nor any pipeline of the light" },
+]
+order = [[
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: volumetric-light", label = "the row switched on in play" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the light asked for" },
+  { re = 'pipeline \d+ asked: medium_air_grid_pipeline', label = "its pipelines only now" },
+  { text = "terrain shadows: published v", label = "the terrain map only now" },
+  { text = "volumetric medium: light in the air: terrain map in use (", label = "and in use" },
+  { text = "volumetric medium: light in the air no longer wanted by the row", label = "the row switched off" },
+  { text = "terrain shadows: off", label = "the production stops" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "on again" },
+  { text = "terrain shadows: published v", label = "and a map again" },
+], [
+  { text = "sun shafts: yielding to the light in the air", label = "the shafts yield where the light draws" },
+  { text = "volumetric medium: light in the air no longer wanted by the row", label = "switched off" },
+  { text = "sun shafts: the light in the air no longer draws, the shafts resume", label = "the shafts resume" },
+  { text = "sun shafts: yielding to the light in the air", label = "and yield again" },
+], [
+  { text = "volumetric medium: light in the air no longer wanted by the row", label = "off" },
+  { text = "sun heightfield: off", label = "the heightfield goes with the production" },
+]]
+forbid = [
+  { re = 'sun visibility: cloud \w+ terrain on', label = "the air switched the surfaces' terrain variant on over the switches" },
+  { text = "sun visibility: cloud on", label = "the surfaces' cloud variant on over the switches" },
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn over the switches" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_', label = "a pipeline of the light failed over the switches" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error over the light's switches" },
+  { text = "Caught rendering error", label = "a rendering (validation) error over the light's switches" },
+  { text = "failed to process shader", label = "a shader of the light that does not build over the switches" },
+  { text = "panicked", label = "a panic over the light's switches" },
+]

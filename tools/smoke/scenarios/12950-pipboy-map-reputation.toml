@@ -1,0 +1,12 @@
+[[scenario]]
+name = "pipboy-map-reputation"
+source = "ESM full audit gap 16 (docs/spec-notes/pipboy.md §5.3): map markers carry their reputation (REFR WMI1), shown under the name on world-map hover"
+note = "FalloutNV.esm has 36 markers with WMI1 (Goodsprings, NCR, Powder Gangers …), no add-on has any; the hover line itself needs the pointer on a marker and is not asserted"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/read.rs", "engine/nvf-play/src/pipboy/data/model.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPBOY = "8:open,9:page=data,10:tab=1,13:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = 'pipboy data: \d+ map markers \((\d+) with a reputation\)', range = [30, 1000], label = "the markers' reputations are read (36 in FalloutNV.esm)" },
+]

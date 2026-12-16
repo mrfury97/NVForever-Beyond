@@ -113,14 +113,36 @@ body:
       label: Screenshots or video
       description: F12 takes a screenshot in game. Drag images or a short clip here.
 
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Build
+      description: |
+        Which kind of NVForever you ran. The version line shows it: bottom of the pause
+        menu in game ("NVForever 0.9.2" is Stable, "NVForever Nightly 12 Dec 2026 (after
+        0.9.2)" is Nightly) and the Version card in the launcher.
+      options:
+        - Stable (a numbered release)
+        - Nightly (an experimental build of main)
+        - Built from source
+    validations:
+      required: true
+
   - type: input
     id: version
     attributes:
       label: NVForever version
-      description: The release (for example `v0.1.0`), or the commit if you built it yourself (`git rev-parse --short HEAD`).
+      description: "The text of that version line, word for word (for example `0.9.2` or `Nightly 12 Dec 2026 (after 0.9.2)`), with the build id if the launcher shows one (`20261212.1`). If you built it yourself: the commit (`git rev-parse --short HEAD`)."
       placeholder: v0.1.0 / commit fea339c
     validations:
       required: true
+
+  - type: input
+    id: last-working
+    attributes:
+      label: Last version that worked
+      description: "If this worked in an earlier NVForever, the last version (or commit) where it did, written the same way as above. Leave it empty if you do not know or it never worked. A version here marks the report as a regression."
+      placeholder: Nightly 10 Dec 2026 (after 0.9.2)
 
   - type: dropdown
     id: build

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "vats-mode-third-person-hip"
+source = "owner 2026-10-23: in third person the VATS shots play the aiming clips for a target beyond 20 m and fire from the hip nearer, as the NPCs (docs/design/vats-mode.md §11.5, combat-ai.md §10.6)"
+note = "vats-mode-two-marks' setup (the Goodsprings dogs set on the player, god mode, a .357) in third person (view at 3 s): the dogs come at the player, so both marks are well within 20 m (1,400 units) and the shots leave from the hip"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/combat.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,3.2:view,4.5:reload,10.3:aimvats,10.36:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.38:mouse-left,10.42:e", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 18
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver', label = "V enters VATS mode in third person" },
+  "vats mode: firing 2 marked shots",
+  { re = 'vats mode: third person, mark 1 (?P<n>\d+) units away: fires from the hip \(within 20 m\)', range = [0, 1400], label = "a near mark is shot from the hip in third person" },
+  { re = 'vats mode: off \(2 shots fired', label = "both marks fired" },
+]]
+forbid = [{ re = 'vats mode: third person, .* aims down the sights', label = "no sights for marks within 20 m" }]

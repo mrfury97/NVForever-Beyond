@@ -1,0 +1,13 @@
+[[scenario]]
+name = "guard-must-reach-lets-go"
+source = "issue #6045: a Guard package with Must Reach Location (TrudyRef's GSTrudyGunfightPackage) holds only until she reaches its location; once its condition fails the periodic choice moves her on (Game::package_held, package_reached; docs/spec-notes/packages.md)"
+note = "Goodsprings at noon, only Trudy's packages run. She is enabled and put 300 units from TrudyPositionMarker; VMS16's bTrudyHelp and bGunFightStart are set to 1 (the package's conditions) and EvaluatePackage gives her the gunfight package, which walks her to the marker. VFreeformGoodsprings.TrudyToBar 1 makes her bar package valid. At 12 s bGunFightStart goes to 0, as VMS16 stage 100 does; before the fix she stayed on the gunfight package for good"
+areas = ["ai", "packages"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:var:VFreeformGoodsprings:TrudyToBar:1,2:enable:TrudyRef,2.5:call:TrudyRef:MoveTo:TrudyPositionMarker:300:0:0,3:var:VMS16:bTrudyHelp:1,3:var:VMS16:bGunFightStart:1,3.5:call:TrudyRef:EvaluatePackage,12:var:VMS16:bGunFightStart:0,34:call:TrudyRef:GetCurrentPackage" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--hour", "12", "--npc-packages", "TrudyRef", "--no-voice", "--no-messages"]
+run_seconds = 36
+order = [[
+  { re = 'TrudyRef: package GSTrudyGunfightPackage', label = "EvaluatePackage gives her the gunfight package" },
+  { re = 'TrudyRef: package (?!GSTrudyGunfightPackage)\S', label = "once its condition fails she leaves it at the next periodic choice" },
+]]

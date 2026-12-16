@@ -1,0 +1,32 @@
+[[scenario]]
+name = "tiles-hud-pointer"
+source = "[design] ui-tile-tree.md §4.1 step 1 (T8, menu-xml.md §3.2): with [UI] TileMenus=HUDMainMenu and the test aid NVF_PLAY_TEST_POINTER making the HUD take tile input, a target hotrect injected into it gets mouseover under the pointer and 0 when it leaves, clicked from a press and from the menu's injected _PCButton_O key (a real O press); the tile's own expressions latch what they saw (an or of mouseover, the documented count of clicked)"
+note = "the console injects the button at 10 s and closes at 10.4 s; the pointer at 12 s, a click at 13 s, O at 14 s, the pointer away at 16 s; the console reads the latched traits at 20 s (the open console hides the HUD, so the live mouseover is no longer readable then)"
+areas = ["ui", "hud", "console"]
+paths = [
+  "crates/fnv-ui/src/input.rs", "crates/fnv-ui/src/tree.rs",
+  "crates/fnv-game/src/ui_input.rs", "crates/fnv-game/src/ui_functions.rs", "crates/fnv-game/src/jip_events.rs",
+  "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/mod.rs",
+]
+env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_POINTER = "12:150:330,13:150:330:click,16:20:20", NVF_PLAY_TEST_KEYS = "14:o", NVF_PLAY_TEST_CONSOLE = "10:InjectUIComponent \"HUDMainMenu\" \"<hotrect name=%qNVFSmokeButton%q><id>7</id><target>1</target><x>100</x><y>300</y><width>200</width><height>60</height><_seen><copy src=%qme()%q trait=%q_seen%q/><or src=%qme()%q trait=%qmouseover%q/></_seen><_clicks><copy src=%qme()%q trait=%q_clicks%q/><add src=%qme()%q trait=%qclicked%q/></_clicks></hotrect><_PCButton_O>NVFSmokeButton</_PCButton_O>\";10.4:close;20:PrintC \"nvf t8 %g %g %g %g\", (GetUIFloat \"HUDMainMenu/NVFSmokeButton/_seen\"), (GetUIFloat \"HUDMainMenu/NVFSmokeButton/_clicks\"), (GetUIFloat \"HUDMainMenu/NVFSmokeButton/clicked\"), (GetUIFloat \"HUDMainMenu/NVFSmokeButton/mouseover\")" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--size", "1280x800"]
+run_seconds = 22
+expect = [
+  { re = 'console: InjectUIComponent "HUDMainMenu" .* >> 1', label = "the console compiles and runs InjectUIComponent" },
+  { re = 'tiles: pointer over HUDMainMenu/NVFSmokeButton \(id 7\), mouseover 1', count = 1, label = "the pointer finds the target hotrect and writes its mouseover" },
+  { re = 'tiles: clicked HUDMainMenu/NVFSmokeButton \(id 7\) by the pointer, clicked 1', count = 1, label = "a press clicks it" },
+  { re = 'tiles: clicked HUDMainMenu/NVFSmokeButton \(id 7\) by key O, clicked 1', count = 1, label = "the O key clicks the tile the menu's _PCButton_O names" },
+  { re = 'tiles: pointer over nothing', label = "the pointer leaves" },
+  { re = 'script: print "nvf t8 1 2 0 0"', label = "the tile's expressions saw mouseover 1 and two one-frame clicks; both back to 0" },
+]
+forbid = [
+  { re = 'tiles: key not followed', label = "no key trait left unfollowed" },
+]
+order = [[
+  { re = 'test aid: tile pointer at 150 330$' },
+  { re = 'tiles: pointer over HUDMainMenu/NVFSmokeButton' },
+  { re = 'tiles: clicked HUDMainMenu/NVFSmokeButton \(id 7\) by the pointer' },
+  { re = 'tiles: clicked HUDMainMenu/NVFSmokeButton \(id 7\) by key O' },
+  "tiles: pointer over nothing",
+  { re = 'script: print "nvf t8 ' },
+]]

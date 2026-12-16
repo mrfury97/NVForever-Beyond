@@ -1,0 +1,13 @@
+[[scenario]]
+name = "dance-fidgets-tree"
+kind = "tool"
+source = "docs/spec-notes/furniture.md §3: the courtesan outside Gomorrah (0012299D) on her dance marker (0012299C, ID 20) gets NVDance's fidgets, which ask IsCurrentFurnitureObj of a form list (DanceMarkerObjects); 0 before lists were looked into. 2026-10-20: 127 of 1000 checks, DanceFemaleFidget01-06"
+areas = ["idles", "furniture"]
+paths = ["crates/fnv-game/src/functions/furniture.rs", "crates/fnv-game/src/idles.rs"]
+commands = [
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "0012299D", "--furniture", "0012299C:20"],
+]
+expect = [
+  { json = "actors.?actor=VStreetHooker01REF.fidgets", schema = "fnv.actor.fidgets/1", range = [60, 250], label = "a dancer on her dance marker: dance fidgets, not none" },
+  { json = "actors.?actor=VStreetHooker01REF.by_idle.DanceFemaleFidget01", schema = "fnv.actor.fidgets/1", range = [5, 60], label = "the first of the female dance fidgets" },
+]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "benchmark-upload-reports-off"
+source = "[design, #5090] docs/design/player-reports.md section 3.4; the maintainer's answer 1 on #5219: an upload needs reports on. Without them the run completes, says so in one line, writes nothing to the reports folder and sends nothing (engine/nvforever/src/reports/bench_upload.rs)"
+note = "A fresh NVFOREVER_HOME has no answer in [Reports], so reports are off. NVF_REPORTS_ENDPOINT names port 9 on this machine, which refuses connections: even a wrong decision reaches no server"
+areas = ["benchmark", "reports"]
+paths = ["engine/nvforever/src/benchmark/upload.rs", "engine/nvforever/src/reports/bench_upload.rs", "engine/nvforever/src/reports/mod.rs", "engine/nvforever/src/benchmark/mod.rs", "engine/nvforever/src/main.rs"]
+env = { NVFOREVER_HOME = "benchmark-upload-off-home", NVF_REPORTS_ENDPOINT = "http://127.0.0.1:9" }
+args = ["--benchmark", "saloon-interior", "--size", "960x540", "--benchmark-upload"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { text = "benchmark upload: not sent: uploads need reports turned on (Settings > Gameplay > Bug Reports)", count = 1, label = "one line: reports must be on, and where to turn them on" },
+]
+forbid = [
+  { text = "benchmark upload: sent to", label = "a result sent without reports on" },
+  { text = "benchmark upload: not sent to", label = "an attempt without reports on" },
+]

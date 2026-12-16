@@ -1,0 +1,16 @@
+[[scenario]]
+name = "blast-ragdoll-corpse"
+source = "#2346: a blast never reached a corpse whose ragdoll had been built (its hit volume is dropped then, and blasts asked only the volumes); blasts now reach it by its ragdoll's bounds and bodies (engine/nvf-play/src/combat.rs view, blast_targets_near; PhysWorld::ragdoll_bounds) [design]"
+note = "the hit aid kills Chet at 8 s (500 damage with a knife on the torso: Dismember Only, and the torso cannot be severed, so he stays whole); his ragdoll settles (it is set at rest by MAX_AWAKE, 3 s of physics time, at the latest); at 20 s, twelve seconds after the kill, a frag grenade's explosion is placed at his corpse. The aids cannot wait for the rest line itself, so the margin covers physics running at a quarter of real time. The blast's lines come in the code's order: the corpse's roll reason, then the blast on him, then the explosion's summary (engine/nvf-play/src/combat.rs fly). A placed explosion has no source weapon, so the corpse line gives that reason instead of a roll (the source-weapon gate is left as it is until observer check 136)"
+areas = ["combat"]
+paths = ["crates/fnv-combat/src/projectile.rs", "engine/nvf-play/src/combat.rs", "crates/fnv-phys/src/ragdoll.rs", "engine/nvf-play/src/hitvol.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_HIT = "8:GSChetRef:500:WeapKnife:limb=EnduranceCondition", NVF_PLAY_TEST_CONSOLE = "20:GSChetRef.PlaceAtMe GrenadeFragExplosion 1;20.5:close", NVF_PLAY_TEST_GOTO = "5:-583:440:700", NVF_PLAY_TEST_LOOK = "5.5:0:-10,9:0:-35" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 24
+order = [[
+  { re = 'combat: .* 0x00104C79 killed', label = "the hit aid kills Chet" },
+  { re = 'ragdoll: actor 00104C79 at rest at ', label = "his ragdoll settles (its hit volume is gone)" },
+  { re = 'combat: blast GrenadeFragExplosion on corpse 0x00104C79: no dismemberment roll \(no source weapon\)', label = "the blast catches the settled corpse and says why no part is rolled for" },
+  { re = 'combat: blast GrenadeFragExplosion on 0x00104C79 at \d+', label = "its result on him" },
+  { re = 'combat: explosion GrenadeFragExplosion at ', label = "then the placed explosion's summary" },
+]]

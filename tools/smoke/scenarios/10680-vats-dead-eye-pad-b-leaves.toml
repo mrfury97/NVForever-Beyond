@@ -1,0 +1,24 @@
+[[scenario]]
+name = "vats-dead-eye-pad-b-leaves"
+source = "issue #2311: on a controller B (Menu Mode) leaves Dead Eye VATS and must not also open the Pip-Boy on its release or switch the flashlight when held (docs/design/vats-mode.md §11.8)"
+note = "vats-mode-actions-leave's setup with Input Device = Controller (pause menu 1 s to 2.5 s, the device picked at 2 s, a scratch home for the INI). RB at 10 s enters VATS, RT at 10.32 marks the aimed dog, B at 10.45 held 1.5 s (past the flashlight's 1 s) leaves with the mark dropped: no Pip-Boy, no light. B at 14 s, out of the mode, opens the Pip-Boy as usual, the only open of the run. Before the fix the held B switched the light on and nothing opened; a tap opened the Pip-Boy on the release"
+areas = ["combat", "vats", "controller"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/flashlight.rs"]
+env = { NVFOREVER_HOME = "vats-dead-eye-pad-b-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_PAUSE = "1:2.5", NVF_PLAY_TEST_SETTINGS = "2:device:Controller", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:pad-RB,10.32:pad-RT,10.45:pad-B:1.5,14:pad-B", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  { text = "controls: input device Controller", label = "the controller is picked" },
+  { re = 'vats mode: on \(WeapNV357Revolver', label = "RB enters VATS mode" },
+  { re = 'vats mode: marked .* mark 1; 26 AP reserved', label = "RT marks" },
+  { re = 'vats mode: off \(0 shots fired, 0 AP spent; Pip-Boy pressed\)', label = "B ends the mode, nothing spent" },
+  { text = "test aid: real input Pad(East) pressed", label = "B again, out of the mode" },
+  { re = 'menu: open Inventory', label = "the second B opens the Pip-Boy" },
+]]
+expect = [
+  { re = 'menu: open Inventory', count = 1, label = "the B that left opened no Pip-Boy" },
+]
+forbid = [
+  { text = "flashlight: on", label = "the held B switched the flashlight" },
+  { text = "vats mode: firing", label = "nothing was fired" },
+]

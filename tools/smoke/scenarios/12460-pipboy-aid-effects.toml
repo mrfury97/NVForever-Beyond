@@ -1,0 +1,15 @@
+[[scenario]]
+name = "pipboy-aid-effects"
+source = "owner's playtest list 7 items 5, 20 and 33 (docs/spec-notes/aid-items.md §14, pipboy.md §5): an aid item's EFFECTS are the effects whose conditions pass for the player, one line per value (Programmer's Digest one Science +10 without Comprehension or Retention, the Blood Pack HP +1 without Hematophage, the Stimpak one HP line); the ITEMS heading reads HP and DT; a skill book is listed on the Aid tab"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy/items.rs", "engine/nvf-play/src/pipboy/stats/read.rs", "crates/fnv-game/src/aid.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-aid-effects-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItem:MagazineNVScience:1,9.2:call:player:AddItem:BloodPack:1,9.4:call:player:AddItem:Stimpak:2,9.6:call:player:AddItem:BookSkillScience:1", NVF_PLAY_TEST_PIPBOY = "15:open,16:page=items,16.5:tab=2,17:key=down,17.4:key=down,17.8:key=down,18.2:key=down,18.6:key=down,19:key=down,19.4:key=down,19.8:key=down,21:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 23
+expect = [
+  { re = 'pipboy items: heading HP \d+/\d+, DT \d+\.\d;', label = "the heading's HP and DT are read" },
+  { re = 'pipboy items: Big Book of Science selected', label = "the skill book is on the Aid tab" },
+  { re = '''pipboy items: Programmer's Digest selected: .*effects: Some\("[^",]+ \+10"\)''', label = "one Science +10 for the magazine" },
+  { re = 'pipboy items: Blood Pack selected: .*effects: Some\("[^",]+ \+1"\)', label = "one HP +1 for the Blood Pack" },
+  { re = 'pipboy items: Stimpak selected: .*effects: Some\("[^",]+ \+\d+"\)', label = "one HP line for the Stimpak" },
+]

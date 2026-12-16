@@ -395,6 +395,7 @@ pub struct Sources<'w> {
     sim: ResMut<'w, crate::sim::SimState>,
     script: Option<ResMut<'w, crate::script::ScriptState>>,
     play: Option<Res<'w, crate::PlayWorld>>,
+    p2c1: Option<Res<'w, crate::codemod_p2c1::Phase2c1Bridge>>,
 }
 
 #[derive(SystemParam)]
@@ -407,6 +408,19 @@ pub struct Input<'w, 's> {
     asks: MessageWriter<'w, UseHint>,
     tiles: Option<Res<'w, crate::tiles::stats_menu::StatsTiles>>,
     taken: Option<Res<'w, super::KeysTaken>>,
+}
+
+/// Keep a cached [`read::Forms`] aligned with the active [`crate::PlayWorld`]'s load
+/// order and schema, rebuilding on replacement and clearing when `PlayWorld` is absent.
+fn sync_forms<'a>(slot: &'a mut Option<read::Forms>, play: Option<&crate::PlayWorld>) -> Option<&'a mut read::Forms> {
+    let Some(play) = play else {
+        *slot = None;
+        return None;
+    };
+    if !slot.as_ref().is_some_and(|f| f.matches(play.lo, play.schema)) {
+        *slot = Some(read::Forms::new(play.lo, play.schema));
+    }
+    slot.as_mut()
 }
 
 /// What [`prepare`] keeps between frames.
@@ -546,13 +560,59 @@ pub fn prepare(
         input.wheel.clear();
     }
     // What is shown.
-    let Some(play) = src.play.as_ref() else {
+    let Some(forms) = sync_forms(&mut mem.forms, src.play.as_deref()) else {
         prepared.snap = None;
         return;
     };
-    let forms = mem.forms.get_or_insert_with(|| read::Forms::new(play.lo, play.schema));
     let script = src.script.as_mut().map(|s| s.bypass_change_detection());
     let mut snap = read::snapshot(forms, src.sim.bypass_change_detection(), script);
+    if let Some(p2c1) = src.p2c1.as_deref() {
+        for eff in p2c1.player_effect_lines() {
+            let changes: Vec<model::Change> = eff
+                .modifiers
+                .iter()
+                .map(|&(code, delta)| {
+                    let t = forms.value(code);
+                    let short_fallback = match code {
+                        fnv_game::actor_values::ACTION_POINTS => Some("AP"),
+                        fnv_game::actor_values::CARRY_WEIGHT => Some("CW"),
+                        fnv_game::actor_values::CRITICAL_CHANCE => Some("CRIT"),
+                        fnv_game::actor_values::HEALTH => Some("HP"),
+                        fnv_game::actor_values::DAMAGE_RESISTANCE => Some("DR"),
+                        fnv_game::actor_values::RAD_RESISTANCE => Some("RAD RES"),
+                        fnv_game::actor_values::SPEED_MULTIPLIER => Some("SPD"),
+                        76 => Some("DT"), // DamageThreshold in fnv_script::table::AV_NAMES
+                        _ => None,
+                    };
+                    let label = t
+                        .short
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| short_fallback.map(str::to_string))
+                        .unwrap_or(t.name);
+                    model::Change {
+                        value: label,
+                        amount: delta.abs(),
+                        detrimental: delta < 0.0,
+                    }
+                })
+                .collect();
+            let mods_text = model::changes_text(&changes);
+            let cat = match eff.category {
+                fnv_codemod::phase2c1::EffectCategory::Buff => "Buff",
+                fnv_codemod::phase2c1::EffectCategory::Debuff => "Debuff",
+                fnv_codemod::phase2c1::EffectCategory::Chem => "Chem",
+                fnv_codemod::phase2c1::EffectCategory::Disease => "Disease",
+            };
+            let secs = eff.remaining_secs.max(0.0);
+            let name = eff.name.clone();
+            let text = if mods_text.is_empty() {
+                format!("{cat} ({secs:.0}s)")
+            } else {
+                format!("{mods_text} ({secs:.0}s)")
+            };
+            snap.effects.push(model::EffectLine { name, text });
+        }
+    }
     if mem.long {
         for row in &mut snap.special {
             row.description = long_description();
@@ -994,6 +1054,29 @@ fn radiation(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) {
     }
 }
 
+fn fit_text_width(c: &Ctx, font: usize, s: &str, max_w: f32) -> String {
+    if max_w <= 0.0 || c.width(font, s) <= max_w {
+        return s.to_string();
+    }
+    let ellipsis = "...";
+    let mut out = String::new();
+    for ch in s.chars() {
+        let mut cand = out.clone();
+        cand.push(ch);
+        cand.push_str(ellipsis);
+        if c.width(font, &cand) > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    if out.is_empty() {
+        ellipsis.to_string()
+    } else {
+        out.push_str(ellipsis);
+        out
+    }
+}
+
 /// EFF: one line per source of changes, the list in the middle of the status area.
 fn effects(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) {
     let th = c.line_height(2);
@@ -1008,12 +1091,19 @@ fn effects(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Snapshot) {
     let height = EFF_ROW * s.effects.len() as f32;
     let mut y = STATUS.min.y + ((STATUS.height() - height) / 2.0).max(0.0);
     let line_w = EFF_WIDTH - SCROLLBAR - ITEM_OFFSET / 2.0 - HIGHLIGHT_END - EFF_ROW_X;
+    let gap = 24.0;
+    let max_name_w = (line_w * 0.55).max(EFF_CHANGES_X - gap);
     for (i, e) in s.effects.iter().enumerate() {
         if y + EFF_ROW > STATUS.max.y {
             break;
         }
-        c.text(p, 2, &e.name, x, y + EFF_TEXT_Y, Align::Left, c.bright());
-        c.text(p, 2, &e.text, x + EFF_CHANGES_X, y + EFF_TEXT_Y, Align::Left, c.bright());
+        let name_fit = fit_text_width(c, 2, &e.name, max_name_w);
+        let name_w = c.width(2, &name_fit);
+        let changes_offset = EFF_CHANGES_X.max(name_w + gap);
+        let avail_text_w = (line_w - changes_offset).max(40.0);
+        let text_fit = fit_text_width(c, 2, &e.text, avail_text_w);
+        c.text(p, 2, &name_fit, x, y + EFF_TEXT_Y, Align::Left, c.bright());
+        c.text(p, 2, &text_fit, x + changes_offset, y + EFF_TEXT_Y, Align::Left, c.bright());
         // A line under each but the last [hypothesis: none under the one line on the
         // screenshot].
         if i + 1 < s.effects.len() {
@@ -1176,7 +1266,7 @@ fn general(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &Sna
                 let zoom = ICON_ZOOM * c.picture_zoom(icon, 256.0);
                 c.image_cut(p, icon, bx - 32.0, top - 80.0, 256.0 * ICON_ZOOM, 350.0, zoom, c.bright());
             }
-            centred(p, c, st.title, mid, top + 290.0, bw);
+            centred(p, c, &st.title, mid, top + 290.0, bw);
             centred(p, c, &st.name, mid, top + 340.0, bw);
         }
     } else if let Some((karma, word, picture)) = s.karma {
@@ -1264,6 +1354,8 @@ pub fn use_hints(
     mut asks: MessageReader<UseHint>,
     mut sim: ResMut<crate::sim::SimState>,
     mut script: Option<ResMut<crate::script::ScriptState>>,
+    play: Option<Res<crate::PlayWorld>>,
+    mut forms: Local<Option<read::Forms>>,
     mut used: MessageWriter<crate::ItemUsed>,
     mut sounds: MessageWriter<crate::ui_sounds::UiSound>,
     mut active: ResMut<crate::menu::ActiveMenu>,
@@ -1273,12 +1365,13 @@ pub fn use_hints(
     // Laid out in the Pip-Boy's screen texture, at its size whatever the UI scale (#1631).
     let _canvas = crate::interface::original_units();
     use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
+    let mut active_forms = sync_forms(&mut forms, play.as_deref());
     for &UseHint { hint, limb } in asks.read() {
-        let Some(item) = read::hint_item(&sim, hint) else {
+        let Some(item) = read::hint_item(active_forms.as_deref_mut(), &sim, hint) else {
             warn!("pipboy stats: hint {hint} names no item in the plugins");
             continue;
         };
-        let name = sim.name(item).unwrap_or("?").to_string();
+        let name = sim.name(item).as_deref().unwrap_or("?").to_string();
         let count = sim.world.item_count(FormId::PLAYER_REF, item).unwrap_or(0);
         // The player's tweak: no healing aid in a fight [design: docs/design/tweaks.md].
         if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
@@ -1416,6 +1509,10 @@ fn apply_aid(view: &mut StatsView, tab: usize, s: AidStep) {
 #[cfg(test)]
 #[path = "hd_art_tests.rs"]
 mod hd_art_tests;
+
+#[cfg(test)]
+#[path = "dobj_aid_tests.rs"]
+mod dobj_aid_tests;
 
 #[cfg(test)]
 mod tests {

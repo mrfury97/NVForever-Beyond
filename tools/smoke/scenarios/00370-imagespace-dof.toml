@@ -1,0 +1,17 @@
+[[scenario]]
+name = "imagespace-dof"
+source = "queue item 14 (docs/spec-notes/image-modifiers.md §8): a script's modifier with a depth of field blurs the picture by depth; the log names its strength, distance and range"
+note = "looking down Goodsprings' street at noon; AntNectarISFX (the Ant Nectar script's: strength 0.25, clean to 64, fully blurred from 1024) applied at 4 s and removed at 8 s; FlashBangISfx (the flash-bang explosion's, animated 10 s: strength 2 down to 0) applied at 10 s and ending by itself. Frames: dof_before.png at 3 s, dof_antnectar.png at 6.5 s"
+areas = ["imagespace"]
+paths = ["crates/fnv-world/src/image_modifier.rs", "engine/nvforever/src/imagespace*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "4:call:-:ApplyImageSpaceModifier:AntNectarISFX,8:call:-:RemoveImageSpaceModifier:AntNectarISFX,10:call:-:ApplyImageSpaceModifier:FlashBangISfx", NVF_PLAY_TEST_SHOTS = "3:dof_before.png,6.5:dof_antnectar.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 24
+order = [[
+  { re = 'depth of field: strength 0\.[23], distance 64, range 1024 \(AntNectarISFX\)$', label = "Ant Nectar's depth of field: clean to 64, blurred from 1024" },
+  { re = 'depth of field: off$', label = "gone when the script removes it" },
+  { re = 'depth of field: strength 2\.0, distance 0, range 0 \(FlashBangISfx\)$', label = "the flash-bang's: strength 2 at its start" },
+  { re = 'depth of field: strength 1\.0, distance 0, range 0 \(FlashBangISfx\)$', label = "strength 1 about half way" },
+  { re = 'depth of field: off$', label = "off when the flash-bang's modifier has run its 10 s" },
+]]
+manual = "dof_antnectar.png against dof_before.png: the far street and hills softly blurred, the near ground sharp"

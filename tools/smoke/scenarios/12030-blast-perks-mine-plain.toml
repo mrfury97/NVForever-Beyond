@@ -1,0 +1,15 @@
+[[scenario]]
+name = "blast-perks-mine-plain"
+source = "#1569 (docs/spec-notes/perk-entry-points.md §2): the frag mine's blast on the player with no perks: it hits, and no perk changes it"
+note = "the mines-blast-limbs set-up, Health 200, no armour. The damage falls off with where the player lands (88.4 at 30 units, 90.1 at 25), so the blast line carries no figure"
+areas = ["combat", "perks"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/damage.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:player.setav explosives 5;player.getav health;player.getav damagethreshold;4.6:close;12:player.getav health;12.4:close", NVF_PLAY_TEST_SCRIPT = "7:moveto:player:0x00172DB5:0:0:0" }
+args = ["--play", "--pos=-61200,-52600,6300", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'mines: 0x00000014 sets off mine 0x00172DB5', label = "the player sets the mine off" },
+  { re = 'combat: blast MineFragExplosion on 0x00000014 at \d+: [\d.]+ health damage', label = "the blast catches the player (no perks)" },
+  { re = 'combat: blast on 0x00000014: limb damage torso [1-9]', label = "the limb damage of the blast is logged" },
+]
+forbid = [{ re = "combat: perks on .*blast", label = "no perk changes the blast" }]

@@ -1,0 +1,28 @@
+[[scenario]]
+name = "pbr-authored-field-off"
+source = "[design, #2981] docs/spec-notes/pbr-materials.md: the Authored materials setting off: the material path builds no index, loads no textures\\pbr\\ file and leaves every material the game's own"
+areas = ["renderer", "textures", "nif"]
+paths = ["engine/nvf-assets/src/authored.rs", "engine/nvf-assets/src/pbr_field.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_PBR_FIELD = "1", NVFOREVER_HOME = "pbr-field-home", NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--graphics-only", "no-authored-materials"]
+run_seconds = 20
+timeout = 180
+expect = [
+  "authored materials: off",
+  { text = 'pbr field: setting off, no index built and no textures\pbr\ file loaded by the material path', count = 1 },
+  { re = 'pbr field: readback \d means plain=', count = 2, label = "each readback logs the panels' means with the setting off" },
+  { re = "pbr field: first rendered readback PASS", count = 1, label = "first readback with the setting off" },
+  { re = "pbr field: second rendered readback PASS", count = 1, label = "second readback with the setting off" },
+  { text = "pbr field: setting off, plain-material panels identical and the reference distinct PASS", count = 1 },
+  { text = "authored materials summary: off (setting)", count = 1 },
+  { text = "pbr field height: panels (height, height-control) tilted 50 degrees about Y: setting off, neither has a depth map", count = 1, label = "setting off: neither height panel has a depth map" },
+  { re = 'pbr field height: readback \d PASS', count = 2, label = "setting off: both stripes straight, the shifts within tolerance, in both readbacks" },
+  { text = "pbr field height: setting off, no depth map on either panel, both stripes straight PASS", count = 1 },
+]
+forbid = [
+  { re = '(?i)pbr field:.*(FAIL|timeout|missing|wrong byte count)' },
+  { re = '(?i)pbr field height:.*FAIL', label = "setting off: no height failure" },
+  { re = 'authored materials: \d+ sets under' },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error' },
+]
+note = "The same field with the setting off: the index is never built (no 'authored materials: N sets' line), the material path loads no pbr file (the fixture's own check reads the generated files first), the plain, lit, dark and flat panels draw the same and the reference (its game normal map) differs from them."

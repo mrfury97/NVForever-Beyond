@@ -1,0 +1,23 @@
+[[scenario]]
+name = "fast-travel-primm"
+source = "owner request 2026-10-17: fast travel from the Pip-Boy's World Map (docs/spec-notes/fast-travel.md): a script block refuses, then Yes takes the player to Primm's arrival marker behind a loading screen and moves the clock on"
+note = "Primm 0x000CDF46 made a travel target by ShowMap's canTravel; EnableFastTravel 0 at 6 s refuses the first ask (sNoFastTravelScriptBlock), EnableFastTravel 1 at 18 s lets the second through; the marker's linked reference 0x00169225 (-56411, -53185) is where the player arrives"
+areas = ["pipboy", "fast-travel", "loading"]
+paths = ["engine/nvf-play/src/pipboy/data/travel.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/test_aid.rs", "engine/nvf-play/src/loading.rs", "engine/nvf-play/src/mem_status.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:call:-:ShowMap:0x000CDF46:1,6.5:call:-:EnableFastTravel:0,18:call:-:EnableFastTravel:1", NVF_PLAY_TEST_PIPBOY = "12:open,14:page=data,15:tab=1,16:travel=000CDF46,17:key=use,20:travel=000CDF46,22:key=use" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 45
+order = [[
+  { re = 'fast travel: to Primm \(0x000CDF46\) refused \(Script\); the box says "[^"]+"', label = "refused while a script blocks it" },
+  'fast travel: answered "OK"',
+  { re = 'fast travel: asks "[^"]+" \(0x000CDF46\)', label = "travel to Primm's marker asked" },
+  'fast travel: answered "Yes"',
+  { re = 'fast travel: to Primm \(0x000CDF46\): arrive at its linked reference 0x00169225', label = "the destination is the marker's linked reference" },
+  "pipboy: down",
+  { re = 'fast travel: \d+\.\d\d hours passed', label = "the clock moved on by the travel time" },
+  { re = 'travel: memory before it: process private (\d+ MB|unknown), system commit (\d+ of \d+ MB|unknown), RAM (\d+ of \d+ MB free|unknown)', label = "the memory before the travel is in the log, its figures or 'unknown' where the platform has none (#5687)" },
+  { re = 'travel to worldspace 000DA726 \(WastelandNV\): feet \(-564\d\d, -531\d\d', label = "the player stands at Primm's arrival marker" },
+]]
+expect = [
+  { text = 'the box says "Fast travel is blocked here for now."', count = 0, label = "the refusal in sNoFastTravelScriptBlock's words, FalloutNV.esm's, not NVForever's stand-in" },
+]

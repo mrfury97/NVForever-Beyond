@@ -1,0 +1,14 @@
+[[scenario]]
+name = "trigger-primitive-hidden"
+source = "issue #1599 (docs/spec-notes/level-design.md §4.1): a reference with a primitive (XPRM) is a trigger volume; it is not drawn and not offered under the crosshair, even where the activator it was copied from has a model and a name"
+note = "Sloan: QJSnufflesCrippleTrigger 0x00140C37, a box primitive whose activator names a vault control panel and \"Poor Snuffles\", 195 units above Snuffles. The player stands 90 units south of it, within reach, and looks up at it; its OnLoad (Snuffles' crippled leg) still runs"
+areas = ["renderer", "physics"]
+paths = ["crates/fnv-world/src/placed.rs", "crates/fnv-phys/src/placed.rs", "engine/nvforever/src/world.rs", "engine/nvf-play/src/script_draw.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_GOTO = "3:-29745:7055:6500", NVF_PLAY_TEST_LOOK = "4:0:25,6:0:35,8:0:45,10:0:55", NVF_PLAY_TEST_SHOTS = "7:trigger_primitive.png" }
+args = ["--world", "WastelandNV", "--pos=-29745,7055,6500", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { text = 'script: OnLoad of FalloutNV.esm|SCPT 0x00140C33 ran on Some(0x00140C37)', label = "the trigger is still there for its script" },
+  { text = 'limping: QJSnufflesRef 0x000E5E50 limps on a crippled leg', label = "the OnLoad crippled Snuffles" },
+  { re = 'target 0x00140C37', count = 0, label = "the trigger is never under the crosshair" },
+]

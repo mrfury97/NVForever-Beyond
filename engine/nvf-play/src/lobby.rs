@@ -465,6 +465,11 @@ pub struct LobbyScreen {
     /// A change of the wheel's loadout asked for (slot, the emote put in it or None to
     /// empty it), made by [`input`] next frame.
     edit: Option<(usize, Option<usize>)>,
+    /// The other players as voice chat shows them (co-op id, name, muted by this player) while
+    /// Voice chat is on, as of this frame, and a Mute pressed (the id), made by [`input`] next
+    /// frame. A mute is this game's own (nothing goes over the wire).
+    mutes: Vec<(u8, String, bool)>,
+    mute_ask: Option<u8>,
     /// The lobby browser: the host's choices, the password shown as typed, the password
     /// typed to join, the Join screen's tab, its search, filters and sort, the row opened
     /// (its code) and its Report asked.
@@ -483,6 +488,35 @@ pub struct LobbyScreen {
     /// followed.
     scroll: usize,
     followed: Option<Act>,
+    /// The long list on the screen (the Emotes, Questlines or Browse list) and its first row
+    /// shown: moved by the wheel, and by keys to keep the chosen row in sight, never by the
+    /// pointer resting on a row. `None` (or another list's): round the chosen row.
+    list_first: Option<(ListKind, usize)>,
+    /// The cursor was last moved by the pointer: the page's window does not follow it.
+    hovered: bool,
+    /// The Custom multipliers the lobby's difficulty lock plays at while it is Custom
+    /// ([`lock_custom`]), as of this frame.
+    custom: Option<fnv_game::difficulty::CustomDifficulty>,
+}
+
+/// Which long list a [`List`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListKind {
+    Emotes(usize),
+    Lines,
+    Browse,
+}
+
+/// The long list on the screen now: which, its rows (headings too), the row of the one
+/// chosen (none: a button outside the list), the row shown round when the list opens with
+/// none chosen, and the rows shown at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct List {
+    kind: ListKind,
+    total: usize,
+    at: Option<usize>,
+    home: usize,
+    shown: usize,
 }
 
 impl LobbyScreen {
@@ -499,6 +533,8 @@ impl LobbyScreen {
         self.reporting = false;
         self.scroll = 0;
         self.followed = None;
+        self.list_first = None;
+        self.hovered = false;
         if mode == Mode::Join {
             self.selected = CODE_AT;
         }
@@ -599,6 +635,8 @@ enum Act {
     Lobby,
     Pane(LobbyTab),
     Setting(usize),
+    /// The Social tab's Mute for the player with this co-op id (voice chat, this game only).
+    Mute(u8),
 }
 
 pub struct LobbyPlugin;
@@ -654,6 +692,7 @@ fn option_acts(screen: &LobbyScreen, state: &LobbyState) -> Vec<Act> {
     }
     if tab == LobbyTab::Social {
         v.push(Act::Emotes);
+        v.extend(screen.mutes.iter().map(|(id, _, _)| Act::Mute(*id)));
     }
     v.extend(tab_rows(screen, state, tab).into_iter().filter(|r| r.locked.is_none()).map(|r| Act::Setting(r.row)));
     v.push(Act::Back);
@@ -864,7 +903,7 @@ fn input(
     sync: Option<Res<QuestSyncView>>,
     lobby: Option<Res<crate::lobby_settings::LobbySettings>>,
     mut split: Option<ResMut<crate::split_screen::SplitScreen>>,
-    (mut loadout, book): (Option<ResMut<crate::emotes::EmoteSlots>>, Option<Res<crate::emotes::EmoteBook>>),
+    (mut loadout, book, mut chat, mates): (Option<ResMut<crate::emotes::EmoteSlots>>, Option<Res<crate::emotes::EmoteBook>>, Option<ResMut<crate::coop_voice::VoiceChat>>, Option<Res<crate::coop_mates::SocialMates>>),
     (mut wheel, mut moved, hold, mut wheel_px): (MessageReader<bevy::input::mouse::MouseWheel>, MessageReader<bevy::window::CursorMoved>, Option<Res<crate::menu::WheelHold>>, Local<f32>),
 ) {
     let wheel_steps = wheel_steps(&mut wheel_px, wheel.read().map(|w| if w.unit == bevy::input::mouse::MouseScrollUnit::Line { w.y } else { w.y / 40.0 }).sum());
@@ -899,6 +938,16 @@ fn input(
             l.save();
         }
     }
+    // A Mute pressed last frame (voice chat's own state, this game only), and the players as
+    // the Social tab lists them: the others, while Voice chat is on.
+    if let (Some(id), Some(c)) = (screen.mute_ask.take(), chat.as_deref_mut()) {
+        let now = c.toggle_mute(id);
+        info!("lobby: voice mute of player {id} {}", if now { "on" } else { "off" });
+    }
+    let mutes = mutes_of(chat.as_deref(), mates.as_deref());
+    if screen.mutes != mutes {
+        screen.mutes = mutes;
+    }
     // A row pressed last frame: kept at once (`crate::lobby_settings::set_text`).
     if let Some((k, v)) = screen.set_ask.take() {
         commands.queue(move |world: &mut World| {
@@ -910,6 +959,10 @@ fn input(
     let rows = lobby.as_deref().map(|l| crate::lobby_settings::views(l, hosting)).unwrap_or_default();
     if screen.rows != rows {
         screen.rows = rows;
+    }
+    let custom = lobby.as_deref().and_then(lock_custom);
+    if screen.custom != custom {
+        screen.custom = custom;
     }
     let sync = sync.as_deref().cloned().unwrap_or_default();
     if screen.sync != sync {
@@ -1128,10 +1181,18 @@ fn input(
     if screen.frame <= screen.opened + 1 {
         return;
     }
-    // The wheel moves a screen taller than the view (drawn by [`window`]).
-    // (Whole rows, kept by [`wheel_steps`]; up is positive.)
+    // A long list keeps the rows it shows until the wheel or a key moves them: pinned here,
+    // so the pointer taking another row never scrolls it [design].
+    let open_list = list_now(&screen, &state);
+    screen.list_first = open_list.map(|l| (l.kind, shown_first(&screen, &l)));
+    // The wheel scrolls the long list, or else a screen taller than the view (drawn by
+    // [`window`]); it never moves the cursor. (Whole rows, kept by [`wheel_steps`]; up is
+    // positive.)
     if wheel_steps != 0 {
-        screen.scroll = screen.scroll.saturating_add_signed(-(wheel_steps as isize));
+        match open_list {
+            Some(l) => screen.list_first = Some((l.kind, list_wheel(shown_first(&screen, &l), l.total, l.shown, -wheel_steps))),
+            None => screen.scroll = screen.scroll.saturating_add_signed(-(wheel_steps as isize)),
+        }
     }
     let list = acts(&screen, &state);
     if list.is_empty() {
@@ -1142,13 +1203,17 @@ fn input(
     for (p, act) in &buttons {
         if let Some(i) = list.iter().position(|a| a == act) {
             match p {
-                PointerState::Hovered if hover_takes(pointer_moved, wheel_held) => screen.selected = i,
+                PointerState::Hovered if hover_takes(pointer_moved, wheel_held) => {
+                    screen.selected = i;
+                    screen.hovered = true;
+                }
                 PointerState::Hovered => {}
                 PointerState::Pressed => chosen = Some(*act),
                 PointerState::None => {}
             }
         }
     }
+    let before = screen.selected;
     if let Some(to) = sink(&screen, &state) {
         for k in typed.iter().filter(|k| k.state.is_pressed()) {
             match &k.logical_key {
@@ -1175,18 +1240,24 @@ fn input(
     if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::ArrowRight]) {
         screen.selected = (screen.selected + 1) % list.len();
     }
-    // The Emotes menu's long lists: Page Up and Down, Home and End, and the mouse wheel move
-    // the cursor too, and the window follows it [design].
+    // The Emotes menu's long lists: Page Up and Down, Home and End move the cursor too
+    // [design].
+    let mut jumped = false;
     if screen.mode == Some(Mode::Options) && screen.emotes.is_some() {
-        // The last button (Back) is not on the way: jumps and the wheel stop at the row before.
+        // The last button (Back) is not on the way: jumps stop at the row before.
         let reach = emote_reach(list.len());
         for (key, jump) in [(KeyCode::PageUp, EmoteJump::PageUp), (KeyCode::PageDown, EmoteJump::PageDown), (KeyCode::Home, EmoteJump::Home), (KeyCode::End, EmoteJump::End)] {
             if keys.just_pressed(key) {
                 screen.selected = emote_jump(screen.selected, reach, jump);
+                jumped = true;
             }
         }
-        if wheel_steps != 0 {
-            screen.selected = emote_wheel(screen.selected, reach, -wheel_steps);
+    }
+    // A key moved the cursor: the page's window and a long list follow it into sight.
+    if screen.selected != before || jumped {
+        screen.hovered = false;
+        if let Some(l) = list_now(&screen, &state) {
+            screen.list_first = Some((l.kind, list_follow(shown_first(&screen, &l), l.at, l.total, l.shown)));
         }
     }
     if keys.just_pressed(KeyCode::Escape) {
@@ -1209,6 +1280,7 @@ fn take(screen: &mut LobbyScreen, state: &LobbyState, act: Act, asks: &mut Messa
     match act {
         // Taken by `sync_press`.
         Act::QuestSync | Act::Questlines | Act::Line(_) | Act::Confirm | Act::Cancel => {}
+        Act::Mute(id) => screen.mute_ask = Some(id),
         Act::Emotes => {
             screen.emotes = Some(None);
             screen.selected = 0;
@@ -1462,6 +1534,18 @@ enum Piece {
     Heads(Vec<(Act, String, usize)>),
     /// A row of the Browse table: its cells, one a column.
     Cells(Act, Vec<String>, Shade),
+    /// A note in dim small print (empty: none now), as tall as the tallest of the notes it
+    /// may show, so what is under it never moves.
+    Note(String, Vec<String>),
+}
+
+/// The other players voice chat lists on the Social tab: (co-op id, name, muted by this
+/// player), while Voice chat is on; none otherwise.
+fn mutes_of(chat: Option<&crate::coop_voice::VoiceChat>, mates: Option<&crate::coop_mates::SocialMates>) -> Vec<(u8, String, bool)> {
+    match (chat, mates) {
+        (Some(c), Some(m)) if c.enabled => m.mates.iter().filter(|p| Some(p.id) != m.me).map(|p| (p.id, p.name.clone(), c.muted.contains(&p.id))).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn on_off(on: bool) -> &'static str {
@@ -1520,15 +1604,57 @@ fn emote_jump(selected: usize, len: usize, jump: EmoteJump) -> usize {
     }
 }
 
-/// The cursor after the mouse wheel turned `down` rows (negative: up), stopping at the ends.
-fn emote_wheel(selected: usize, len: usize, down: i32) -> usize {
-    (selected as i64 + i64::from(down)).clamp(0, len.saturating_sub(1) as i64) as usize
+/// The long list on the screen, if one is: the Emotes list for a slot, the Questlines menu,
+/// or the Browse tab's table (the same screens [`pieces`] draws them on).
+fn list_now(screen: &LobbyScreen, state: &LobbyState) -> Option<List> {
+    if screen.mode == Some(Mode::Options) {
+        if let Some(slot) = screen.emotes {
+            let n = slot?;
+            let (rows, at) = emote_rows(screen, n);
+            return Some(List { kind: ListKind::Emotes(n), total: rows.len(), at, home: rows.len().saturating_sub(1), shown: EMOTE_ROWS });
+        }
+    }
+    if guest_menus(screen, state) {
+        if screen.confirm.is_some() || !screen.lines {
+            return None;
+        }
+        let (rows, at) = line_rows(screen);
+        return Some(List { kind: ListKind::Lines, total: rows.len(), at, home: 0, shown: LINE_ROWS });
+    }
+    let browsing = screen.mode == Some(Mode::Join) && screen.tab == Tab::Browse && matches!(state.joining, Joining::Idle | Joining::Failed(_)) && opened_row(screen, state).is_none();
+    browsing.then(|| {
+        let at = match join_acts(screen, state).get(screen.selected) {
+            Some(Act::Row(i)) => Some(*i),
+            _ => None,
+        };
+        List { kind: ListKind::Browse, total: shown_rows(screen, state).len(), at, home: 0, shown: BROWSE_ROWS }
+    })
 }
 
-/// The first row of the window of [`EMOTE_ROWS`] over `total` rows that has row `at` in the
-/// middle (or as near as the ends allow): the cursor is always inside it.
-fn emote_window(at: usize, total: usize) -> usize {
-    at.saturating_sub(EMOTE_ROWS / 2).min(total.saturating_sub(EMOTE_ROWS))
+/// The first row `l` shows: where the wheel or a key left it, or (just opened) a window round
+/// the chosen row, always within the list's ends.
+fn shown_first(screen: &LobbyScreen, l: &List) -> usize {
+    let last = l.total.saturating_sub(l.shown);
+    match screen.list_first {
+        Some((k, f)) if k == l.kind => f.min(last),
+        _ => l.at.unwrap_or(l.home).saturating_sub(l.shown / 2).min(last),
+    }
+}
+
+/// The first row after the wheel turned `down` rows (negative: up), stopping at the ends.
+fn list_wheel(first: usize, total: usize, shown: usize, down: i32) -> usize {
+    (first as i64 + i64::from(down)).clamp(0, total.saturating_sub(shown) as i64) as usize
+}
+
+/// The first row after a key chose row `at` (none: a button outside the list): the least move
+/// that brings it into sight; a row already in sight leaves the list still.
+fn list_follow(first: usize, at: Option<usize>, total: usize, shown: usize) -> usize {
+    let f = match at {
+        Some(a) if a < first => a,
+        Some(a) if a >= first + shown => a + 1 - shown,
+        _ => first,
+    };
+    f.min(total.saturating_sub(shown))
 }
 
 /// What the emote list says of an emote in the loadout: the slot being set, or another slot
@@ -1544,7 +1670,7 @@ fn emote_held(loadout: &[Option<usize>], e: usize, slot: usize) -> String {
 /// The Emotes menu: the wheel's slots, or (`slot` chosen) the emotes for it by category, a
 /// window of [`EMOTE_ROWS`] round the one chosen.
 fn emote_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, slot: Option<usize>) {
-    use crate::emotes::{Category, CATALOG};
+    use crate::emotes::CATALOG;
     let name = |e: Option<usize>| e.map_or(tr("Empty").to_string(), |e| CATALOG[e].name.to_string());
     v.push(Piece::Title(tr("Emotes").into()));
     let Some(n) = slot else {
@@ -1555,6 +1681,16 @@ fn emote_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, slot: Option<usize>) {
         return;
     };
     v.push(Piece::Line(trf("Slot {n}: {name}. Choose its emote:", &[("n", &(n + 1)), ("name", &name(screen.loadout[n]))]), Shade::Bright));
+    let (rows, at) = emote_rows(screen, n);
+    let total = rows.len();
+    let first = shown_first(screen, &List { kind: ListKind::Emotes(n), total, at, home: total.saturating_sub(1), shown: EMOTE_ROWS });
+    window_rows(v, rows, first, EMOTE_ROWS);
+}
+
+/// The Emotes list for slot `n`, by category under their headings, then Empty this slot; and
+/// the row of the one chosen.
+fn emote_rows(screen: &LobbyScreen, n: usize) -> (Vec<Piece>, Option<usize>) {
+    use crate::emotes::{Category, CATALOG};
     let mut rows: Vec<Piece> = Vec::new();
     for c in Category::ALL {
         let mut first = true;
@@ -1568,16 +1704,20 @@ fn emote_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, slot: Option<usize>) {
     }
     rows.push(Piece::Row(Act::EmptySlot, format!("  {}", tr("Empty this slot"))));
     let chosen = screen.installed.get(screen.selected).map(|&e| Act::Equip(e)).or((screen.selected == screen.installed.len()).then_some(Act::EmptySlot));
-    // Back (no row of the list) chosen: the window shows the bottom.
-    let at = rows.iter().position(|r| matches!(r, Piece::Row(a, _) if Some(*a) == chosen)).unwrap_or(rows.len() - 1);
+    let at = rows.iter().position(|r| matches!(r, Piece::Row(a, _) if Some(*a) == chosen));
+    (rows, at)
+}
+
+/// `shown` of `rows` from `first`, with a dim line above and below saying how many are out of
+/// sight.
+fn window_rows(v: &mut Vec<Piece>, rows: Vec<Piece>, first: usize, shown: usize) {
     let total = rows.len();
-    let first = emote_window(at, total);
     if first > 0 {
         v.push(Piece::Line(trf("  ({n} more above: Up and Down scroll)", &[("n", &first)]), Shade::Dim));
     }
-    v.extend(rows.into_iter().skip(first).take(EMOTE_ROWS));
-    if first + EMOTE_ROWS < total {
-        v.push(Piece::Line(trf("  ({n} more below: Up and Down scroll)", &[("n", &(total - first - EMOTE_ROWS))]), Shade::Dim));
+    v.extend(rows.into_iter().skip(first).take(shown));
+    if first + shown < total {
+        v.push(Piece::Line(trf("  ({n} more below: Up and Down scroll)", &[("n", &(total - first - shown))]), Shade::Dim));
     }
 }
 
@@ -1628,8 +1768,10 @@ fn option_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, state: &LobbyState) {
         }
     }
     if tab == LobbyTab::Social {
-        v.push(Line(tr("Emotes: yours alone, kept in your settings.").into(), Shade::Dim));
         v.push(Button(Act::Emotes, tr("Emotes").into()));
+        for (id, name, muted) in &screen.mutes {
+            v.push(Button(Act::Mute(*id), trf("Mute {name}: {state}", &[("name", name), ("state", &on_off(*muted))])));
+        }
     }
     for r in &rows {
         if r.locked.is_none() {
@@ -1638,12 +1780,48 @@ fn option_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, state: &LobbyState) {
             v.push(Off(row_text(r)));
         }
     }
-    let chosen = acts(screen, state).get(screen.selected).copied();
-    if let Some(Act::Setting(i)) = chosen {
-        if let Some(r) = crate::lobby_settings::ROWS.get(i) {
-            v.push(Line(tr(r.note).into(), Shade::Dim));
-        }
+}
+
+/// The Custom multipliers the lobby's difficulty lock plays at, while the lock is Custom: the
+/// host's as this guest received them, or this game's own (its Settings, live) while it hosts
+/// or sets the lobby up; `None` for any other lock, or a host's numbers that do not read.
+fn lock_custom(l: &crate::lobby_settings::LobbySettings) -> Option<fnv_game::difficulty::CustomDifficulty> {
+    if l.choice("difficulty-lock") != "Custom" {
+        return None;
     }
+    match l.host() {
+        Some(_) => l.difficulty_lock().map(|(_, c)| c),
+        None => Some(crate::difficulty::custom()),
+    }
+}
+
+/// The Custom lock's numbers as the Lobby menu shows them, by the Settings page's own names
+/// for its three Custom rows [design: our own words].
+fn custom_text(c: fnv_game::difficulty::CustomDifficulty) -> String {
+    let pct = |m: f64| format!("{:.0}%", m * 100.0);
+    trf(
+        "Custom difficulty, from the host's Settings (Gameplay): {dealt_label} {dealt}, {taken_label} {taken}, {xp_label} {xp}.",
+        &[("dealt_label", &tr("Player damage")), ("dealt", &pct(c.dealt)), ("taken_label", &tr("NPC damage")), ("taken", &pct(c.taken)), ("xp_label", &tr("Kill XP")), ("xp", &pct(c.kill_xp))],
+    )
+}
+
+/// What a Lobby menu button does, said in the note under the buttons while it is chosen.
+fn act_note(act: Act) -> Option<&'static str> {
+    match act {
+        Act::Setting(i) => crate::lobby_settings::ROWS.get(i).map(|r| r.note),
+        Act::Emotes => Some("Emotes: yours alone, kept in your settings."),
+        _ => None,
+    }
+}
+
+/// The Lobby menu's note, under the buttons and Back: the chosen button's words, in a slot as
+/// tall as the longest note of the page's buttons, kept when none is chosen, so no button
+/// moves as the cursor does [design].
+fn option_note(screen: &LobbyScreen, state: &LobbyState) -> Piece {
+    let list = acts(screen, state);
+    let room = list.iter().filter_map(|&a| act_note(a)).map(|n| tr(n).to_string()).collect();
+    let now = list.get(screen.selected).and_then(|&a| act_note(a)).map_or_else(String::new, |n| tr(n).to_string());
+    Piece::Note(now, room)
 }
 
 fn pieces(screen: &LobbyScreen, state: &LobbyState) -> Vec<Piece> {
@@ -1769,6 +1947,14 @@ fn pieces(screen: &LobbyScreen, state: &LobbyState) -> Vec<Piece> {
     }
     if screen.mode.is_some() {
         v.push(Button(Act::Back, tr("Back").into()));
+    }
+    // (The Emotes, Questlines and confirm screens returned above: this is the Lobby menu.)
+    if screen.mode == Some(Mode::Options) {
+        v.push(option_note(screen, state));
+        // The Custom lock's numbers, under everything (no button moves when they come or go).
+        if let Some(c) = screen.custom.filter(|_| screen.lobby_tab == LobbyTab::Gameplay) {
+            v.push(Line(custom_text(c), Shade::Dim));
+        }
     }
     v
 }
@@ -1908,12 +2094,8 @@ fn browse_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, state: &LobbyState) -
     if let Some(why) = failed {
         v.push(Line(why, Shade::Bright));
     }
-    // A window of rows round the one chosen.
-    let chosen = match join_acts(screen, state).get(screen.selected) {
-        Some(Act::Row(i)) => *i,
-        _ => 0,
-    };
-    let first = chosen.saturating_sub(BROWSE_ROWS / 2).min(rows.len().saturating_sub(BROWSE_ROWS));
+    // A window of the rows: where the wheel or a key left it.
+    let first = list_now(screen, state).map_or(0, |l| shown_first(screen, &l));
     if first > 0 {
         v.push(Line(trf("  ({n} more above: Up and Down scroll)", &[("n", &first)]), Shade::Dim));
     }
@@ -1948,12 +2130,20 @@ fn in_lobby(v: &mut Vec<Piece>, state: &LobbyState) {
 /// heading, Synced or Sitting out, a window of [`LINE_ROWS`] round the one chosen
 /// [design: our own words].
 fn line_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen) {
-    use fnv_game::coop_questlines::{bit, Kind, LINES};
     v.push(Piece::Title(tr("Questlines").into()));
     v.push(Piece::Line(tr("Sit out a questline and its quests stay as your own save has them. The story before it splits off stays shared.").into(), Shade::Bright));
     if screen.sync.on != Some(true) {
         v.push(Piece::Line(tr("Quest sync is off: these apply once it is on.").into(), Shade::Dim));
     }
+    let (rows, at) = line_rows(screen);
+    let total = rows.len();
+    let first = shown_first(screen, &List { kind: ListKind::Lines, total, at, home: 0, shown: LINE_ROWS });
+    window_rows(v, rows, first, LINE_ROWS);
+}
+
+/// The Questlines list: every line under its kind's heading; and the row of the one chosen.
+fn line_rows(screen: &LobbyScreen) -> (Vec<Piece>, Option<usize>) {
+    use fnv_game::coop_questlines::{bit, Kind, LINES};
     let mut rows = Vec::new();
     for k in Kind::ALL {
         let mut first = true;
@@ -1966,16 +2156,8 @@ fn line_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen) {
         }
     }
     let chosen = (screen.selected < LINES.len()).then_some(Act::Line(screen.selected));
-    let at = rows.iter().position(|r| matches!(r, Piece::Row(a, _) if Some(*a) == chosen)).unwrap_or(0);
-    let first = at.saturating_sub(LINE_ROWS / 2).min(rows.len().saturating_sub(LINE_ROWS));
-    let total = rows.len();
-    if first > 0 {
-        v.push(Piece::Line(trf("  ({n} more above: Up and Down scroll)", &[("n", &first)]), Shade::Dim));
-    }
-    v.extend(rows.into_iter().skip(first).take(LINE_ROWS));
-    if first + LINE_ROWS < total {
-        v.push(Piece::Line(trf("  ({n} more below: Up and Down scroll)", &[("n", &(total - first - LINE_ROWS))]), Shade::Dim));
-    }
+    let at = rows.iter().position(|r| matches!(r, Piece::Row(a, _) if Some(*a) == chosen));
+    (rows, at)
 }
 
 /// The confirm box: the shared quests part way through, what happens to them, Confirm or
@@ -2102,7 +2284,8 @@ fn draw(
     let inner = WIDTH - 2.0 * PAD;
     let measure = |v: &[Piece]| place(v, inner, |p| height(p, |t| f.small.font.lines(t, Some(inner)).len()), |t| f.entry.font.width(t)).1;
     // Taller than the view: a window of the pieces, the rest scrolled.
-    let follow = screen.followed != chosen;
+    // (A cursor the pointer moved is under the pointer already: the window keeps still.)
+    let follow = screen.followed != chosen && !screen.hovered;
     let room = 960.0 / crate::interface::unit_scale() - TOP - BOTTOM - 2.0 * PAD - 2.0 * LINE;
     let (now, first, marker) = window(now, room, &measure, chosen, follow, screen.scroll);
     if screen.scroll != first {
@@ -2145,6 +2328,9 @@ fn draw(
                     }
                     Piece::Line(t, shade) => {
                         p.spawn(at(inner, h)).with_children(|n| wrapped(n, &f.small, t, inner, STEP, color(*shade)));
+                    }
+                    Piece::Note(t, _) => {
+                        p.spawn(at(inner, h)).with_children(|n| wrapped(n, &f.small, t, inner, STEP, color(Shade::Dim)));
                     }
                     Piece::Big(t) => {
                         let w = f.entry.font.width(t);
@@ -2307,6 +2493,7 @@ fn height(p: &Piece, lines: impl Fn(&str) -> usize) -> f32 {
     match p {
         Piece::Title(_) => ITEM + 8.0,
         Piece::Line(t, _) => lines(t).max(1) as f32 * STEP + 6.0,
+        Piece::Note(t, room) => room.iter().chain([t]).map(|t| lines(t)).max().unwrap_or(0).max(1) as f32 * STEP + 6.0,
         Piece::Big(_) => ITEM + 16.0,
         Piece::Button(..) | Piece::Off(_) | Piece::Input(..) | Piece::Bar(_) => ITEM + 6.0,
         Piece::Row(..) | Piece::Heads(_) | Piece::Cells(..) => STEP + 6.0,
@@ -2861,6 +3048,55 @@ mod tests {
     /// The menu's three tabs and what is on each, for the host (everything editable but the
     /// guest's own switch) and for a guest (only its progression switch and its emotes).
     #[test]
+    fn mute_is_a_button_per_other_player_on_the_social_tab() {
+        use crate::coop_mates::{Mate, SocialMates};
+        use crate::coop_voice::VoiceChat;
+        // Listed only while Voice chat is on, the others only, with this player's own mutes.
+        let mates = SocialMates { me: Some(1), mates: vec![Mate { id: 2, name: "Ada".into(), ..default() }, Mate { id: 3, name: "Bo".into(), ..default() }], ..default() };
+        let mut chat = VoiceChat::default();
+        assert!(mutes_of(Some(&chat), Some(&mates)).is_empty(), "Voice chat off: nothing to mute");
+        assert!(mutes_of(None, Some(&mates)).is_empty() && mutes_of(Some(&chat), None).is_empty());
+        chat.enabled = true;
+        chat.muted.insert(3);
+        let list = mutes_of(Some(&chat), Some(&mates));
+        assert_eq!(list, vec![(2, "Ada".to_string(), false), (3, "Bo".to_string(), true)]);
+
+        let state = LobbyState { players: vec!["Cass (you)".into(), "Ada".into(), "Bo".into()], guest: true, ..default() };
+        let mut screen = opened(Mode::Options);
+        screen.mutes = list;
+        let tabs = LobbyTab::ALL.map(Act::Pane).to_vec();
+        assert!(!acts(&screen, &state).iter().any(|a| matches!(a, Act::Mute(_))), "not on Gameplay");
+        run_take(&mut screen, &state, &[tabs[2]]);
+        assert_eq!(acts(&screen, &state), [tabs.clone(), vec![Act::Emotes, Act::Mute(2), Act::Mute(3), Act::Back]].concat());
+        let p = pieces(&screen, &state);
+        assert!(p.contains(&Piece::Button(Act::Mute(2), "Mute Ada: Off".into())), "{p:?}");
+        assert!(p.contains(&Piece::Button(Act::Mute(3), "Mute Bo: On".into())), "{p:?}");
+        assert!(fits(&p));
+        // A press is only this game's own ask: no request goes out for the network.
+        let asked = run_take(&mut screen, &state, &[Act::Mute(2)]);
+        assert!(asked.is_empty(), "nothing goes over the wire");
+        assert_eq!(screen.mute_ask, Some(2));
+    }
+
+    #[test]
+    fn a_mute_pressed_toggles_the_voice_chat_mute() {
+        use crate::coop_voice::VoiceChat;
+        let mut app = App::new();
+        app.init_resource::<VoiceChat>().init_resource::<LobbyScreen>().init_resource::<LobbyState>().init_resource::<CoopSwitch>().add_message::<LobbyRequest>();
+        app.init_resource::<ButtonInput<KeyCode>>().add_message::<KeyboardInput>().init_resource::<Time<Real>>().insert_resource(LobbyAid(Vec::new()));
+        app.add_message::<bevy::input::mouse::MouseWheel>().add_message::<bevy::window::CursorMoved>();
+        app.add_systems(Update, input);
+        app.world_mut().resource_mut::<VoiceChat>().enabled = true;
+        app.world_mut().resource_mut::<LobbyScreen>().mute_ask = Some(2);
+        app.update();
+        assert!(app.world().resource::<VoiceChat>().muted.contains(&2), "muted for this player");
+        assert_eq!(app.world().resource::<LobbyScreen>().mute_ask, None);
+        app.world_mut().resource_mut::<LobbyScreen>().mute_ask = Some(2);
+        app.update();
+        assert!(app.world().resource::<VoiceChat>().muted.is_empty(), "pressed again: unmuted");
+    }
+
+    #[test]
     fn the_lobby_menu_has_gameplay_progression_and_social_tabs() {
         use crate::lobby_settings::{LobbySettings, GUEST_ONLY, HOST_SETS, ROWS};
         let key = |a: Act| match a {
@@ -2873,7 +3109,7 @@ mod tests {
         let tabs = LobbyTab::ALL.map(Act::Pane).to_vec();
         // Gameplay.
         let rows: Vec<&str> = acts(&host, &state).into_iter().map(key).filter(|k| !k.is_empty()).collect();
-        assert_eq!(rows, ["friendly-fire", "kill-in-conversation", "difficulty-lock", "coop-ask"]);
+        assert_eq!(rows, ["friendly-fire", "kill-in-conversation", "difficulty-lock", "coop-ask", "coop-voice-range"]);
         assert_eq!(acts(&host, &state)[..3], tabs[..]);
         let p = pieces(&host, &state);
         assert!(p.contains(&Piece::Title("Lobby".into())));
@@ -2966,30 +3202,31 @@ mod tests {
         assert_eq!(screen.mode, None, "closed, back to the pause menu it was opened from");
     }
 
-    /// The Emotes list: the window always holds the cursor, jump keys and the wheel stop at the
-    /// ends, and the list says which slot an emote is in.
+    /// The Emotes list: a key's move keeps the cursor in the window, jump keys and the wheel
+    /// stop at the ends, and the list says which slot an emote is in.
     #[test]
     fn the_emote_list_follows_the_cursor_and_marks_the_slot() {
         for total in [1, EMOTE_ROWS, EMOTE_ROWS + 1, 40] {
-            for at in 0..total {
-                let first = emote_window(at, total);
-                assert!((first..first + EMOTE_ROWS.min(total)).contains(&at), "row {at} of {total} in view");
-                assert!(first + EMOTE_ROWS <= total.max(EMOTE_ROWS));
+            for from in 0..total {
+                for at in 0..total {
+                    let first = list_follow(from.min(total.saturating_sub(EMOTE_ROWS)), Some(at), total, EMOTE_ROWS);
+                    assert!((first..first + EMOTE_ROWS.min(total)).contains(&at), "row {at} of {total} in view");
+                    assert!(first + EMOTE_ROWS <= total.max(EMOTE_ROWS));
+                }
             }
         }
         assert_eq!(emote_jump(0, 30, EmoteJump::PageUp), 0);
         assert_eq!(emote_jump(0, 30, EmoteJump::PageDown), EMOTE_ROWS - 2);
         assert_eq!(emote_jump(28, 30, EmoteJump::PageDown), 29);
         assert_eq!((emote_jump(12, 30, EmoteJump::Home), emote_jump(12, 30, EmoteJump::End)), (0, 29));
-        assert_eq!((emote_wheel(0, 30, -3), emote_wheel(28, 30, 5), emote_wheel(4, 30, 2)), (0, 29, 6));
-        assert_eq!(emote_wheel(0, 0, 1), 0);
+        assert_eq!((list_wheel(0, 30, EMOTE_ROWS, -3), list_wheel(18, 30, EMOTE_ROWS, 5), list_wheel(4, 30, EMOTE_ROWS, 2)), (0, 20, 6));
+        assert_eq!(list_wheel(0, 0, EMOTE_ROWS, 1), 0);
         let loadout = [Some(5), None, Some(7)];
         assert!(emote_held(&loadout, 5, 0).contains(&tr("this slot").to_string()));
         assert!(emote_held(&loadout, 7, 0).contains('3'), "held by another slot");
         assert_eq!(emote_held(&loadout, 9, 0), "");
         // The end of the list is Empty this slot, not Back; the window shows it either way.
         assert_eq!(emote_jump(0, emote_reach(31), EmoteJump::End), 29);
-        assert_eq!(emote_wheel(29, emote_reach(31), 4), 29);
         assert_eq!(emote_reach(1), 1);
         let mut screen = opened(Mode::Options);
         screen.installed = (0..crate::emotes::CATALOG.len()).collect();
@@ -3013,5 +3250,141 @@ mod tests {
         assert!(!hover_takes(false, false), "a redraw under a resting pointer");
         assert!(!hover_takes(true, true), "the wheel holds the cursor");
         assert!(hover_takes(true, false));
+    }
+
+    /// Every piece's slot on the page, measured as [`measured`] does.
+    fn slots_of(p: &[Piece]) -> Vec<Slot> {
+        place(p, WIDTH - 2.0 * PAD, |x| height(x, |t| t.len().div_ceil(50)), |t| t.chars().count() as f32 * 14.0).0
+    }
+
+    /// The Lobby menu's buttons never move with the cursor: on every tab, for host and guest,
+    /// the pieces' places are the same whichever button is chosen; the note stands under the
+    /// grid and Back, in a slot kept when it is empty; Social is a two-by-two grid.
+    #[test]
+    fn the_lobby_menus_buttons_keep_still_as_the_cursor_moves() {
+        use crate::lobby_settings::LobbySettings;
+        let host_state = LobbyState::default();
+        let gs = guest_state();
+        let mut host = opened(Mode::Options);
+        host.rows = view_of(&LobbySettings::default(), false);
+        let mut guest = opened(Mode::Options);
+        guest.rows = view_of(&LobbySettings::default(), false);
+        guest.sync = QuestSyncView { guest: true, on: Some(true), ..default() };
+        for (screen, state) in [(&mut host, &host_state), (&mut guest, &gs)] {
+            for tab in LobbyTab::ALL {
+                screen.lobby_tab = tab;
+                screen.selected = 0;
+                let still = slots_of(&pieces(screen, state));
+                for i in 0..acts(screen, state).len() {
+                    screen.selected = i;
+                    let p = pieces(screen, state);
+                    assert_eq!(slots_of(&p), still, "{tab:?}, button {i} chosen: {p:?}");
+                    assert!(matches!(p.last(), Some(Piece::Note(..))), "the note is last: {p:?}");
+                    assert!(matches!(p[p.len() - 2], Piece::Button(Act::Back, _)), "Back in the grid, above the note");
+                }
+            }
+        }
+        // Social (host): Emotes, the two games options and Back, two and two; Emotes' note
+        // under them while it is chosen, the slot kept empty while a tab is.
+        host.lobby_tab = LobbyTab::Social;
+        let list = acts(&host, &host_state);
+        host.selected = list.iter().position(|a| *a == Act::Emotes).unwrap();
+        let p = pieces(&host, &host_state);
+        let grid: Vec<Slot> = slots_of(&p).into_iter().zip(&p).filter(|(_, x)| matches!(x, Piece::Button(..))).map(|(s, _)| s).collect();
+        assert_eq!(grid.len(), 4);
+        assert_eq!((grid[0].y, grid[1].y, grid[2].y, grid[3].y), (grid[0].y, grid[0].y, grid[2].y, grid[2].y), "two rows of two");
+        assert!(grid[2].y > grid[0].y);
+        assert!(matches!(p.last(), Some(Piece::Note(t, _)) if t.starts_with("Emotes:")), "{p:?}");
+        assert!(!p.iter().any(|x| matches!(x, Piece::Line(t, _) if t.starts_with("Emotes:"))), "no note above the grid");
+        host.selected = 0;
+        assert!(matches!(pieces(&host, &host_state).last(), Some(Piece::Note(t, _)) if t.is_empty()));
+    }
+
+    /// A long list keeps still under the pointer: once shown, the cursor moving (the pointer
+    /// taking a row) leaves its first row where it was; the wheel moves it, stopping at the
+    /// ends; a key's move brings the cursor into sight with the least move.
+    #[test]
+    fn hover_never_scrolls_a_list_the_wheel_does_and_keys_keep_the_cursor_in_sight() {
+        let mut screen = opened(Mode::Options);
+        screen.installed = (0..crate::emotes::CATALOG.len()).collect();
+        screen.loadout = crate::emotes::EmoteSlots::default().slots;
+        let state = LobbyState::default();
+        run_take(&mut screen, &state, &[Act::Emotes, Act::Slot(0)]);
+        let l = list_now(&screen, &state).expect("the Emotes list");
+        assert!(l.total > EMOTE_ROWS, "a list longer than the window");
+        // Pinned (as `input` does each frame), then the pointer takes every row in turn.
+        let pinned = shown_first(&screen, &l);
+        screen.list_first = Some((l.kind, pinned));
+        let shown = |s: &LobbyScreen| pieces(s, &state).into_iter().filter(|p| matches!(p, Piece::Row(..))).collect::<Vec<_>>();
+        let rows = shown(&screen);
+        for i in 0..acts(&screen, &state).len() {
+            screen.selected = i;
+            let now = list_now(&screen, &state).unwrap();
+            assert_eq!(shown_first(&screen, &now), pinned, "row {i} taken by the pointer");
+            let still: Vec<String> = shown(&screen).iter().map(|p| format!("{p:?}")).collect();
+            assert_eq!(still, rows.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>());
+        }
+        // The wheel scrolls (and stops at the ends) without the cursor.
+        screen.selected = 0;
+        let down = list_wheel(pinned, l.total, l.shown, 3);
+        assert_eq!(down, (pinned + 3).min(l.total - l.shown));
+        screen.list_first = Some((l.kind, down));
+        assert_eq!(screen.selected, 0);
+        assert_eq!(list_wheel(0, l.total, l.shown, -5), 0);
+        assert_eq!(list_wheel(l.total, l.total, l.shown, 5), l.total - l.shown);
+        // Keys: a row in sight leaves the list still; one out of sight is brought just in.
+        assert_eq!(list_follow(5, Some(8), 40, 10), 5);
+        assert_eq!(list_follow(5, Some(15), 40, 10), 6);
+        assert_eq!(list_follow(5, Some(2), 40, 10), 2);
+        assert_eq!(list_follow(5, None, 40, 10), 5, "a button outside the list leaves it");
+        // The Questlines and Browse lists keep the same rule.
+        let gs = guest_state();
+        let mut lines = opened(Mode::Options);
+        lines.sync = QuestSyncView { guest: true, on: Some(true), ..default() };
+        run_take(&mut lines, &gs, &[Act::Pane(LobbyTab::Progression), Act::Questlines]);
+        let l = list_now(&lines, &gs).expect("the Questlines list");
+        assert_eq!(l.kind, ListKind::Lines);
+        lines.list_first = Some((l.kind, 1));
+        for i in 0..acts(&lines, &gs).len() {
+            lines.selected = i;
+            assert_eq!(shown_first(&lines, &list_now(&lines, &gs).unwrap()), 1.min(l.total.saturating_sub(l.shown)));
+        }
+        let mut browse = opened(Mode::Join);
+        browse.tab = Tab::Browse;
+        let all: Vec<PublicLobby> = (0..20).map(|i| lobby_row(&format!("C{i:02}"), &format!("Lobby {i}"), 1, Some(30))).collect();
+        let bs = LobbyState { browse: Browse::Ready(all), ..default() };
+        let l = list_now(&browse, &bs).expect("the Browse list");
+        assert_eq!((l.kind, l.total), (ListKind::Browse, 20));
+        browse.list_first = Some((l.kind, 4));
+        for i in 0..join_acts(&browse, &bs).len() {
+            browse.selected = i;
+            assert_eq!(shown_first(&browse, &list_now(&browse, &bs).unwrap()), 4);
+        }
+    }
+
+    /// The Custom lock's numbers: a guest reads the host's `difficulty-lock-custom`, the
+    /// Gameplay tab shows them under the note by the Settings page's names, and no other lock
+    /// shows any.
+    #[test]
+    fn the_custom_lock_shows_the_hosts_numbers() {
+        use crate::lobby_settings::{LobbySettings, CUSTOM_KEY};
+        let mut l = LobbySettings::default();
+        l.set_session(true);
+        l.set_host(Some(vec![("difficulty-lock".into(), "Custom".into()), (CUSTOM_KEY.into(), "1.5,0.75,1".into())]));
+        let c = lock_custom(&l).expect("the host's Custom numbers");
+        let text = custom_text(c);
+        assert_eq!(text, "Custom difficulty, from the host's Settings (Gameplay): Player damage 150%, NPC damage 75%, Kill XP 100%.");
+        l.set_host(Some(vec![("difficulty-lock".into(), "Hard".into())]));
+        assert_eq!(lock_custom(&l), None, "a level lock: no numbers");
+        l.set_host(Some(vec![("difficulty-lock".into(), "Custom".into()), (CUSTOM_KEY.into(), "fast".into())]));
+        assert_eq!(lock_custom(&l), None, "numbers that do not read: none shown");
+        let gs = guest_state();
+        let mut guest = opened(Mode::Options);
+        guest.custom = Some(c);
+        let p = pieces(&guest, &gs);
+        assert!(matches!(p.last(), Some(Piece::Line(t, Shade::Dim)) if *t == text), "{p:?}");
+        assert!(matches!(p[p.len() - 2], Piece::Note(..)), "under the note slot");
+        guest.lobby_tab = LobbyTab::Social;
+        assert!(!pieces(&guest, &gs).iter().any(|x| matches!(x, Piece::Line(t, _) if *t == text)), "Gameplay only");
     }
 }

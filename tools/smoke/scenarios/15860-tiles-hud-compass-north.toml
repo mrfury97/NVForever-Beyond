@@ -1,0 +1,14 @@
+[[scenario]]
+name = "tiles-hud-compass-north"
+source = "[design] ui-tile-tree.md §6.2 step 3 (T12a): hud-compass-north with [UI] TileMenus=HUDMainMenu: the compass window's strip drawn from its tile and moved by the heading (no trait moves it, hud.md §14.4; 1024 units a turn, the heading at x 148 of the window, §14.5)"
+note = "as hud-compass-north: facing due north outdoors in Goodsprings, N under the bracket's downward triangle"
+areas = ["ui", "hud"]
+paths = ["crates/fnv-game/src/ui_hud.rs", "crates/fnv-game/src/ui_hud/*", "crates/fnv-ui/src/tree.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/compass_strip.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.2", NVF_PLAY_TEST_SHOTS = "14:tiles_hud_compass_north.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-69850,5700,8650", "--heading", "0", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = 'tiles: HUDMainMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\); hand-built HUD hidden\s*$', label = "the whole HUD tree draws" },
+  { re = 'tiles: the compass strip baked into one window image of \d+ x \d+ texels', label = "the tile-drawn strip is one baked image with its fade, as the hand-built HUD's (crate::compass_strip)" },
+]
+manual = "tiles_hud_compass_north.png: N just right of the downward triangle of the tile-drawn compass bracket (about 4 pixels at 1280 x 720, as the original's), the strip fading out at its right end with no hard end tick; compare with hud_compass_north.png"

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "ai-procedure-codes"
+source = "docs/spec-notes/packages.md §4, procedure codes: GetCurrentAIProcedure reads what an actor does within its package as the original's AI observer samples show: a loaded sandboxing actor never 45 (that is an unloaded one's)"
+note = "in Chet's store (GSGeneralStore) at noon with the residents run by the AI; at 18 s, 24 s and 30 s the console reads Chet's package and procedure: his package from 6 to 22 is GSChetStoreSandbox (fnvtool ai day GSChetRef), and the original read 0 for him sandboxing in his store (function probes fp7_packages_locks); a sandboxer the AI runs reads 0, 7, 46, 48, 10, 8 or 21, never 45. Trudy, used first, has no valid package at any hour, here and in the original (0)"
+areas = ["ai", "scripts"]
+paths = ["crates/fnv-game/src/functions/ai_state.rs", "crates/fnv-game/src/ai.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/sandbox.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "18:GSChetRef.getcurrentaipackage;18.2:GSChetRef.getcurrentaiprocedure;18.4:close;24:GSChetRef.getcurrentaiprocedure;24.2:close;30:GSChetRef.getcurrentaiprocedure;30.2:close" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 36
+expect = [
+  { re = 'console: GetCurrentAIPackage on GSChetRef >> 36\.00', label = "Chet sandboxes at noon" },
+  { re = 'console: GetCurrentAIProcedure on GSChetRef >> (0|7|46|48|10|8|21)\.00', count = 3, label = "what he does in the sandbox, as the original's codes" },
+  { re = 'console: GetCurrentAIProcedure on GSChetRef >> 45\.00', count = 0, label = "never the unloaded actor's 45" },
+]

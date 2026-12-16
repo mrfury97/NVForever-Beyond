@@ -1,0 +1,13 @@
+[[scenario]]
+name = "creature-flying-stance"
+source = "owner's playtest 2026-10-16 (engine/nvforever/src/creature_pace.rs): cazadors scurry on the ground while calm and fly (their h2h clips) when alert or in combat"
+note = "the player placed among the Tribal Village's cazadors (god mode): they detect and attack"
+areas = ["actors", "combat"]
+paths = ["engine/nvforever/src/creature_pace.rs", "engine/nvforever/src/actors.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--play", "--pos=-74027,30369,8200", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 30
+order = [[
+  { re = 'alert: VSpawnTier\dCazador\S* \w+ Normal → (Alert|Combat)', label = "a cazador alerted" },
+  { re = 'creature pace: VSpawnTier\dCazador\S* 0x\w+ takes its alert stance', label = "it takes its flying stance" },
+]]

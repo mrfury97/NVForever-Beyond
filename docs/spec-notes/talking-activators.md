@@ -111,7 +111,7 @@ package aimed at one: `a_dialogue_package_aimed_at_a_talking_activator_talks_to_
 - **A Goodbye greeting** the player gets through one opens a conversation, as a force
   greet's does (dialogue.md §5): the dialogue menu holds the player while the line is
   said and the Goodbye flag then ends it [owner statement 2026-10-22: "even if the line
-  has a goodbye it still draws into dialogue"]. Chris Haversam's "I'm letting you in"
+  has a goodbye it still draws into dialogue"]. Chris Haversam's greeting that lets the player in
   (INFO 000CD87E) from the REPCONN intercom by the locked door
   (REPCONMidToTopDoorIntercom, RocketLabMid) is one: Chris is upstairs in RocketLabTop,
   and the line's end script unlocks the door [observed: FalloutNV.esm]. Said at the

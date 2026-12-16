@@ -1,0 +1,15 @@
+[[scenario]]
+name = "pilot-ai-due"
+source = "issue #2365 (spooknik's coverage review): the quest pilot's steps left to the AI (`patrol_point`, an actor entering a trigger) succeeded at once and nothing looked whether the actor did it. They are checked afterwards: done once the actor is within 256 units of the point, an `ai_not_done` finding after 180 s or when the chain ends first"
+note = "A tiny chain kept beside the smoke tests (tools/smoke/pilot/ai-due.actions.json)"
+areas = ["quests", "ai"]
+paths = ["engine/nvforever/src/pilot.rs", "tools/smoke/pilot/ai-due.actions.json"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "900", NVF_PLAY_TEST_UNATTENDED = "1" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--no-music", "--pilot", "{repo}/tools/smoke/pilot/ai-due.actions.json"]
+run_seconds = 90
+ends = "pilot: done:"
+order = [[
+  { re = 'pilot: step \d+: the AI did what step 1 left to it: SunnyRef reaching SunnyRef', label = "a step the AI has done is said done" },
+  { re = 'pilot: finding ai_not_done: .*step 2 left to the AI: SunnyRef reaching VERGSCoyote6REF, the chain ended first', label = "one it never did is a finding at the chain's end" },
+  { re = 'pilot: done: 1 chain\(s\), 4 steps \(0 failed\)', label = "the run ends with no failed step" },
+]]

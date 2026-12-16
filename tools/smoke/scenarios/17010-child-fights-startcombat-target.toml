@@ -1,0 +1,14 @@
+[[scenario]]
+name = "child-fights-startcombat-target"
+source = "issue #6084 (owner decision 2026-12-05, \"scripted fights only\"): a child fights the target a script's StartCombat gave it. Fallout 3's birthday party (CG02) has Butch, a child, StartCombat the young player and Officer Gomez stop it; under #2438 alone Butch fled at once. Here the same Legion child as child-flees-never-fights (FortChildCM 0x0011E506) is given Butch's confidence (Foolhardy, SetAV Confidence 4: its own record is Cowardly, and a Cowardly actor flees every fight, StartCombat too, #2520) and set on the player with StartCombat: it fights with its fists and does not flee (fnv_game Game::never_fights)"
+note = "god mode; the child is the first reference the console places (0xFF000000); 25 s of the fight. TTW's own data is not a smoke data dir, so the party itself is not run here"
+areas = ["combat", "ai"]
+paths = ["engine/nvforever/src/npc_combat.rs", "crates/fnv-game/src/combat_group.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "8:player.placeatme 0011E506 1;8.5:ff000000.setav confidence 4;9:ff000000.startcombat player;9.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 36
+expect = [
+  { re = 'console: PlaceAtMe on player >> 0xFF000000', label = "the child is placed" },
+  { re = 'npc combat: (FortChildCM )?0xFF000000 (swings at|power attack|goes on its combo|attacks)', label = "the child attacks the player" },
+  { re = 'npc combat: (FortChildCM )?0xFF000000 flees from the player', max = 0, label = "the child does not flee" },
+]

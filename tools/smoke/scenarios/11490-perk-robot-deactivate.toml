@@ -1,0 +1,25 @@
+[[scenario]]
+name = "perk-robot-deactivate"
+source = "#3479 (docs/spec-notes/perk-activation.md §2): with Robotics Expert, E on a hostile robot opens the perk's Deactivate while the player sneaks undetected (before, E did nothing to a hostile actor, so the choice never opened); without it, standing, or once it is shut down, E still does nothing (#2536)"
+note = "VCrTier0CrProtectron (00167ED5: Very Aggressive, no Allow PC Dialogue) placed 300 units from the player at 3 s (the first created reference, 0xFF000000), the coyotes there disabled; the unseen test aid keeps it from detecting the player (GetDetected 0). E is pressed standing at 10 s, crouched at 15 s (the list's first button answered by the menu aid after 1 s) and again at 23 s"
+areas = ["scripts", "perks", "activation"]
+paths = ["crates/fnv-game/src/activate_choices.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_hud.rs", "engine/nvf-play/src/activate.rs", "crates/fnv-actor/src/anim_sounds.rs", "engine/nvforever/src/anim_sounds.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:call:VERGSCoyote1REF:Disable,2.1:call:VERGSCoyote2REF:Disable,2.2:call:VERGSCoyote3REF:Disable,2.3:call:VERGSCoyote4REF:Disable,2.4:call:VERGSCoyote5REF:Disable,2.5:call:VERGSCoyote6REF:Disable,3:call:player:PlaceAtMe:VCrTier0CrProtectron:1:300:0", NVF_PLAY_TEST_CONSOLE = "5:player.addperk 00031DC2;5.3:close;19:FF000000.getunconscious;19.3:close", NVF_PLAY_TEST_FACE = "9.5:FF000000,14.5:FF000000,22.5:FF000000", NVF_PLAY_TEST_CONTROL = "9.8:aimref=FF000000,11:sneak,14.8:aimref=FF000000,22.8:aimref=FF000000", NVF_PLAY_TEST_ACTIVATE = "10,15,23" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 26
+order = [[
+  { re = 'activate 0xFF000000 Protectron: nothing to do \(hostile\)', label = "standing: E does nothing to the hostile robot" },
+  { re = 'activate: .* offers the perks. choices \["Deactivate"\] and no default action', label = "crouched and undetected: the perk's choice" },
+  { re = 'activate: the player chose Deactivate \(Robot', label = "Deactivate is chosen" },
+  { re = 'GetUnconscious.*>> 1\.00', label = "the robot is shut down" },
+  { re = 'activate 0xFF000000 Protectron: nothing to do', label = "and not offered again" },
+]]
+expect = [
+  { re = 'activate: .* offers the perks. choices', count = 1, label = "the list opens once" },
+  { re = 'anim sounds: FF000000 is out cold: its Conscious and Movement Loops stop', count = 1, label = "the shut-down robot's loops stop (#5519)" },
+  { re = 'anim sounds summary: .*, (?P<n>\d+) other sound keys', range = [0, 4], label = "the switched-off idle's deactivate sound is not repeated (#5519: 17 before the fix, 1 after; 111 and 1 in a 60 s run)" },
+]
+forbid = [
+  { re = 'Protectron \(Talk\)', label = "Talk on the robot" },
+  { re = 'reticle: prompt "[^"]+" on "Protectron"', label = "an action prompt on the robot" },
+]

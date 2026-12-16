@@ -226,6 +226,12 @@ impl Follow {
 /// [documented: GECK wiki SetWindDirection]) at the speed of [`wind_byte`]; `None` for a
 /// direction that is not a finite number.
 pub fn wind_velocity(sky: &SkyState) -> Option<Vec2> {
+    if sky.interior.is_none() {
+        if let Some(wind_game) = sky.codemod_override.as_deref().and_then(|o| o.wind_vector_game) {
+            let v = Vec2::new(wind_game[0], -wind_game[1]);
+            return v.is_finite().then_some(v);
+        }
+    }
     let d = crate::tree::wind_vector(sky);
     let d = Vec2::new(d.x, d.z).try_normalize()?;
     let v = d * (wind_byte(sky) / 255.0 * SPEED_AT_FULL);

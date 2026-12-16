@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-data-quests-screen"
+source = "[design] pipboy.md section 5.3.1, issue 1513, the owner 2026-10-31: the same Quests tab in the screen menu: no title, the heading's line run on, the page names' header still the shell's; Misc drawn from the file there too"
+note = "the same steps as tiles-data-quests without the clicks; shots to compare with tiles-data-off-screen."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/tiles/draw.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "10:frame=screen,12:open,13:page=data,14:tab=2,17:tab=3,19:tab=2,21:close", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_SHOTS = "16:tiles_data_quests_screen.png,18:tiles_data_misc_screen.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { text = "pipboy: frame Screen", min = 1, label = "the screen menu" },
+  { re = 'tiles: MapMenu page from tiles: tab quests, .*, screen menu$', min = 1, label = "the screen menu's layout" },
+  { re = 'tiles: MapMenu page from tiles: tab misc notes, \d+ rows, .*, screen menu$', min = 1, label = "Misc in the screen menu's layout" },
+  { text = "MapMenu drawn by hand", count = 0, label = "the file has every name the page needs" },
+]
+order = [["tiles: MapMenu draws quests from tiles", "tiles: MapMenu draws misc from tiles", "tiles: MapMenu draws quests from tiles"]]

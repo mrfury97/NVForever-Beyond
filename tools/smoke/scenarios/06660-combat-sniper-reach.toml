@@ -1,0 +1,15 @@
+[[scenario]]
+name = "combat-sniper-reach"
+source = "owner request 2026-10-18: a sniper rifle hangs back where a shotgun closes in (docs/design/combat-ai.md §16)"
+note = "as combat-shotgun-reach with a sniper rifle (WeapSniperRifle: max range 3548): about 3,000 units away the player is within its reach, so she fires from afar (down the sights) and never holds fire for the distance; she stops at most 2,500 units off"
+areas = ["combat"]
+paths = ["engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/combat_tactics.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:FiendVioletRef:AddItem:WeapSniperRifle:1,3.5:call:FiendVioletRef:EquipItem:WeapSniperRifle,4:combat:FiendVioletRef:player" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "FiendVioletRef"]
+run_seconds = 45
+expect = [
+  { re = 'npc combat: FiendVioletRef \S+ fights the player with WeapSniperRifle \(gun\)', label = "Violet fights with the sniper rifle" },
+  { re = 'FiendVioletRef 0x000F570B aims down the sights, its target (?P<n>[\d,]+) units away', range = [1800, 3548], label = "she fires from afar, down the sights" },
+  { re = 'npc gun reach summary: .*? (?P<n>\d+) shots beyond it', range = [0, 0], label = "no shot beyond a gun's reach in the summary" },
+]
+forbid = [{ re = 'npc combat: FiendVioletRef \S+ holds fire: the player is beyond its weapon.s reach', label = "she holds fire for the distance" }]

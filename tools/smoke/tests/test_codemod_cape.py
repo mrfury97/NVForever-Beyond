@@ -24,7 +24,7 @@ spec.loader.exec_module(fixture)
 class CodeModCape(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.suite = load(HERE / "scenarios.toml")
+        cls.suite = load(HERE / "scenarios")
         cls.scenario = cls.suite.by_name()["codemod-cape"]
 
     def test_authored_fixture_is_reproducible_and_stages_in_an_empty_home(self):

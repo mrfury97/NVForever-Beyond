@@ -1,0 +1,15 @@
+[[scenario]]
+name = "hud-compass-north"
+source = "[observed: hud.md §14.5] the original's compass puts the heading at x 148 of the 345-wide window (a bearing-0 tick's x 139 plus its bar at texel 9; N under the bracket's triangle), not the window's middle; 1024 strip units to the turn"
+note = "facing due north outdoors in Goodsprings: N stands under the bracket's downward triangle"
+areas = ["hud"]
+paths = ["engine/nvf-play/src/compass.rs", "engine/nvf-play/src/hud.rs", "engine/nvf-play/src/compass_strip.rs", "engine/nvf-play/src/repeat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.2", NVF_PLAY_TEST_SHOTS = "14:hud_compass_north.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-69850,5700,8650", "--heading", "0", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = 'compass: heading at x 148(\.0)? of 345', label = "the heading stands at the bracket's triangle, not the window's middle" },
+  { re = 'compass: heading at x 148(\.0)? of 345, the strip.s N at 154(\.0)?, fading from 273(\.0)?', label = "T12e: the strip's N 6 units right of the marks' heading point, as the original's at heading 0, and the strip fading out from x 273 of the window (hud.md §4)" },
+  { re = 'compass: the strip baked into one window image of 345 x \d+ texels, faded from 273(\.0)? to 341(\.0)?', label = "the window's strip is one image, its fade in the texels' alpha, no slices (crate::compass_strip, hud.md §4)" },
+]
+manual = "hud_compass_north.png: N just right of the downward triangle of the compass's bracket line (its middle about 4 pixels right of the tip at 1280 x 720, as the original's), the strip fading out over its last 70 units on the right (the original's from x 250 to 300 pixels), the step-shaped end caps and thick bars between the letters of the atlas pieces"

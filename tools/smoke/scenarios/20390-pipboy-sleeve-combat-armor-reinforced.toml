@@ -1,0 +1,12 @@
+[[scenario]]
+name = "pipboy-sleeve-combat-armor-reinforced"
+source = "#2457 (docs/spec-notes/actors.md §1.2): Combat Armor, Reinforced's model (`mark1combat.nif`) is one of the 31 upper-body models of FalloutNV.esm with no `Arms…` shape; in first person it is drawn by its arm partitions too"
+note = "the player wears Combat Armor, Reinforced (ArmorCombatReinforced 0x00126500) with the Pip-Boy 3000 in Goodsprings; the Pip-Boy comes up at 4 s, a frame at 7 s: the armour's sleeve on the upper arm and elbow, nothing of its chest in the view"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "00126500", NVF_PLAY_TEST_PIPBOY = "4:open", NVF_PLAY_TEST_SHOTS = "7:pipboy_sleeve_combat_reinforced.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 9
+expect = [
+  { re = '(?i)player First rig part \S+ \S*mark1combat\.nif: no Arms shape, the arm partitions of \[".+"\] are drawn', label = "the arms rig draws the armour's arm partitions" },
+]

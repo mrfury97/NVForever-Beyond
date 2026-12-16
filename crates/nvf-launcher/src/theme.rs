@@ -424,6 +424,103 @@ thread_local! {
     static SCOPED: Cell<Option<Palette>> = const { Cell::new(None) };
     /// Goes up whenever what [`p`] returns changes, so egui's style is set again.
     static REVISION: Cell<u64> = const { Cell::new(0) };
+    /// The see-through panels' alpha this frame: 255 (opaque) unless a background picture is
+    /// drawn under them.
+    static PANEL_ALPHA: Cell<u8> = const { Cell::new(255) };
+}
+
+/// Sets the see-through panels' alpha for this frame ([`see_through`]).
+#[cfg(feature = "desktop")]
+pub fn set_panel_alpha(alpha: u8) {
+    PANEL_ALPHA.with(|a| a.set(alpha));
+}
+
+/// A backing's fill over this frame's background picture: `fill` at the frame's alpha, blended
+/// as the readability floor works it out (`readable::over`). Opaque when no picture is drawn.
+#[cfg(feature = "desktop")]
+pub fn see_through(fill: Color32) -> Color32 {
+    match PANEL_ALPHA.with(Cell::get) {
+        255 => fill,
+        a => crate::readable::panel_fill(fill, a),
+    }
+}
+
+/// A see-through panel's own fill (the window's background, the top, side and bottom bars):
+/// `fill`, or clear while a background picture is drawn, so the picture shows at full strength
+/// wherever the panel draws nothing; what it draws gets a backing ([`backed`]).
+#[cfg(feature = "desktop")]
+pub fn clear(fill: Color32) -> Color32 {
+    match PANEL_ALPHA.with(Cell::get) {
+        255 => fill,
+        _ => Color32::TRANSPARENT,
+    }
+}
+
+/// Runs `add` in a see-through panel and, while a background picture is drawn, puts a backing
+/// of `fill` at the frame's alpha ([`see_through`]) behind every shape it drew: text, widgets,
+/// lines, cards, whatever a page adds later. The readability floor holds over each backing;
+/// the picture shows untouched between them.
+#[cfg(feature = "desktop")]
+pub fn backed<R>(ui: &mut egui::Ui, fill: Color32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if PANEL_ALPHA.with(Cell::get) == 255 {
+        return add(ui);
+    }
+    let (layer, clip) = (ui.layer_id(), ui.clip_rect());
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let r = add(ui);
+    let rects: Vec<egui::Rect> = ui.ctx().graphics(|g| {
+        g.get(layer).map_or_else(Vec::new, |list| {
+            list.all_entries()
+                .skip(slot.0 + 1)
+                .map(|c| c.shape.visual_bounding_rect().intersect(c.clip_rect).intersect(clip))
+                .filter(|r| r.is_positive() && r.is_finite())
+                .collect()
+        })
+    });
+    let (fill, radius) = (see_through(fill), p().radius(4));
+    let shapes = backings(rects, BACKING_PAD).into_iter().map(|r| egui::Shape::rect_filled(r, radius, fill)).collect();
+    ui.ctx().graphics_mut(|g| g.entry(layer).set(slot, clip, egui::Shape::Vec(shapes)));
+    r
+}
+
+/// How far a backing reaches past what it backs: lines of text a row apart share one backing,
+/// cards a gap apart keep the picture between them.
+#[cfg(feature = "desktop")]
+const BACKING_PAD: f32 = 4.0;
+
+/// Past this many shapes a panel gets one backing round them all (the merge is quadratic).
+#[cfg(feature = "desktop")]
+const BACKING_MAX: usize = 1500;
+
+/// The backings for shapes at `rects`: each grown by `pad`, those that then touch merged into
+/// their bounding box until none touch.
+#[cfg(feature = "desktop")]
+fn backings(rects: Vec<egui::Rect>, pad: f32) -> Vec<egui::Rect> {
+    let mut out: Vec<egui::Rect> = rects.into_iter().map(|r| r.expand(pad)).collect();
+    if out.len() > BACKING_MAX {
+        let all = out.iter().fold(egui::Rect::NOTHING, |a, r| a.union(*r));
+        return vec![all];
+    }
+    loop {
+        let mut merged = false;
+        let mut i = 0;
+        while i < out.len() {
+            let mut j = i + 1;
+            while j < out.len() {
+                if out[i].intersects(out[j]) {
+                    let r = out.swap_remove(j);
+                    out[i] = out[i].union(r);
+                    merged = true;
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        if !merged {
+            return out;
+        }
+    }
 }
 
 /// The colours to draw with: [`scoped`]'s inside it, else the preview's while the theme editor
@@ -993,4 +1090,99 @@ mod tests {
         assert_eq!(a["weak"], 0xFF9A_A3B2u32);
         assert_eq!(a.as_object().map(|o| o.len()), Some(8));
     }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn backings_merge_what_touches_and_keep_gaps() {
+        use egui::{pos2, Rect};
+        let line = |y: f32| Rect::from_min_max(pos2(10.0, y), pos2(200.0, y + 14.0));
+        // Two lines of text 4 px apart share one backing; a card 30 px below keeps its own.
+        let card = Rect::from_min_max(pos2(10.0, 70.0), pos2(400.0, 160.0));
+        let b = backings(vec![line(10.0), line(28.0), card], 4.0);
+        assert_eq!(b.len(), 2, "{b:?}");
+        assert!(b.contains(&Rect::from_min_max(pos2(6.0, 6.0), pos2(204.0, 46.0))), "{b:?}");
+        assert!(b.contains(&card.expand(4.0)));
+        // A chain merges in any order.
+        let b = backings(vec![line(100.0), line(10.0), line(46.0), line(28.0), line(64.0), line(82.0)], 4.0);
+        assert_eq!(b, vec![Rect::from_min_max(pos2(6.0, 6.0), pos2(204.0, 118.0))]);
+        // Every backing covers what it backs.
+        let rects: Vec<Rect> = (0..40).map(|i| Rect::from_min_size(pos2((i * 37 % 300) as f32, (i * 53 % 400) as f32), egui::vec2(20.0, 10.0))).collect();
+        let b = backings(rects.clone(), 4.0);
+        for r in &rects {
+            assert!(b.iter().any(|k| k.contains_rect(r.expand(4.0))), "{r:?}");
+        }
+        for (i, x) in b.iter().enumerate() {
+            for y in &b[i + 1..] {
+                assert!(!x.intersects(*y), "{x:?} {y:?}");
+            }
+        }
+        assert!(backings(Vec::new(), 4.0).is_empty());
+    }
+
+    /// One headless frame of a panel drawing a label, at panel alpha `alpha`: the panel's own
+    /// fill, every filled rectangle drawn and where the label's words were drawn.
+    #[cfg(feature = "desktop")]
+    fn panel_frame(alpha: u8) -> (Color32, Vec<(egui::Rect, Color32)>, egui::Rect) {
+        let ctx = egui::Context::default();
+        set_panel_alpha(alpha);
+        let fill = clear(CLASSIC.bg);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
+                backed(ui, CLASSIC.bg, |ui| {
+                    ui.label("Readable over the picture");
+                });
+            });
+        });
+        set_panel_alpha(255);
+        fn rects(s: &egui::Shape, out: &mut Vec<(egui::Rect, Color32)>, text: &mut egui::Rect) {
+            match s {
+                egui::Shape::Rect(r) => out.push((r.rect, r.fill)),
+                egui::Shape::Text(_) => *text = text.union(s.visual_bounding_rect()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| rects(s, out, text)),
+                _ => {}
+            }
+        }
+        let (mut found, mut text) = (Vec::new(), egui::Rect::NOTHING);
+        for c in &out.shapes {
+            rects(&c.shape, &mut found, &mut text);
+        }
+        out.textures_delta.clear();
+        (fill, found, text)
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn a_panel_backs_what_it_draws_only_over_a_picture() {
+        // No picture: the panel is opaque and nothing is added.
+        let (fill, rects, _) = panel_frame(255);
+        assert_eq!(fill, CLASSIC.bg);
+        assert!(rects.iter().all(|(_, c)| *c == CLASSIC.bg), "{rects:?}");
+        // A picture: the panel is clear and its label sits on a backing at the frame's alpha.
+        let (fill, rects, label) = panel_frame(200);
+        assert_eq!(fill, Color32::TRANSPARENT);
+        let backing = crate::readable::panel_fill(CLASSIC.bg, 200);
+        assert!(rects.iter().any(|(r, c)| *c == backing && r.contains_rect(label.expand(BACKING_PAD - 0.5))), "{rects:?} {label:?}");
+        // Only behind what is drawn: the panel's empty lower half stays clear.
+        assert!(rects.iter().filter(|(_, c)| *c == backing).all(|(r, _)| r.bottom() < 150.0), "{rects:?}");
+    }
+
+    /// The merge's cost at the cap, both apart and in one chain. Measured well under 1 ms on a
+    /// desktop; the bound is loose (a frame is ~16 ms) so a busy shared CI runner never trips it,
+    /// while a merge gone quadratic-per-pass (seconds at the cap) still fails.
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn backings_at_the_cap_are_quick() {
+        use egui::{pos2, vec2, Rect};
+        let apart: Vec<Rect> = (0..BACKING_MAX).map(|i| Rect::from_min_size(pos2((i % 40) as f32 * 30.0, (i / 40) as f32 * 30.0), vec2(10.0, 10.0))).collect();
+        let chain: Vec<Rect> = (0..BACKING_MAX).rev().map(|i| Rect::from_min_size(pos2(0.0, i as f32 * 12.0), vec2(100.0, 10.0))).collect();
+        for rects in [apart, chain] {
+            let t = std::time::Instant::now();
+            let b = backings(rects, 4.0);
+            let took = t.elapsed();
+            assert!(!b.is_empty());
+            assert!(took < std::time::Duration::from_millis(250), "{took:?}");
+        }
+    }
+
 }

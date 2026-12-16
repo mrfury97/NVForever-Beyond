@@ -1,0 +1,10 @@
+{
+ "format": "fnv.script.actions/1",
+ "title": "smoke: a run in which GetGameRestarted answered true gets the Script Runner's step budget, the runs before and after it keep 100,000 (PR #7571)",
+ "actions": [
+  {"op": "query", "label": "plain loop before", "script": "int i\nBegin Function { }\nwhile i < 75000\nlet i := i + 1\nloop\nSetFunctionValue i\nEnd\n"},
+  {"op": "query", "label": "setup loop", "script": "int i\nBegin Function { }\nif GetGameRestarted\nwhile i < 75000\nlet i := i + 1\nloop\nendif\nSetFunctionValue i\nEnd\n"},
+  {"op": "query", "label": "plain loop right after", "script": "int i\nBegin Function { }\nwhile i < 75000\nlet i := i + 1\nloop\nSetFunctionValue i\nEnd\n"},
+  {"op": "query", "label": "plain loop later", "script": "int i\nBegin Function { }\nwhile i < 75000\nlet i := i + 1\nloop\nSetFunctionValue i\nEnd\n"}
+ ]
+}

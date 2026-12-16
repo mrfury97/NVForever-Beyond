@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mccarran-vms08-markers"
+source = "issue #2464 (owner): I Put a Spell on You's marker for Lt. Boyd pointed outside. VMS08 objective 20 (\"Ask around about suspicious activity at Camp McCarran\") has three targets [documented: the QUST 0x000E790F QSTA/CTDA records, read with fnvtool esm decode]: LieutenantBoydREF 0x000F0678 in CampMCTermInt02 (GetDead 0), SupplyOfficerContrerasREF 0x000E5517 in CampMCTermInt04, the Supply Shack (bAskedContreras 0, GetDead 0), and CorporalSterlingRef 0x000F570E outdoors (bAskedSterling 0, GetDead 0). With the player beside Capt. Curtis in the Terminal Building all three are marked: Boyd at herself, the other two at the first door of the way to them, both leading out of the building (engine/nvf-play/src/compass.rs quest_mark_at)"
+note = "the player stands beside CaptainCurtisREF (976, -288, 18240); the objective is shown and the quest made active by the console at 6 s"
+areas = ["hud", "quests"]
+paths = ["engine/nvf-play/src/compass.rs", "crates/fnv-game/src/quest_targets.rs", "engine/nvf-play/src/pipboy/data.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "6:setobjectivedisplayed VMS08 20 1;6.5:forceactivequest VMS08;7:close" }
+args = ["--cell", "CampMCTermInt02", "--pos=900,-288,18250", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = 'quest targets: VMS08 objective 20 target 0x000F0678 LieutenantBoydREF marked', label = "Boyd is marked" },
+  { re = 'quest targets: VMS08 objective 20 target 0x000E5517 SupplyOfficerContrerasREF marked', label = "Contreras is marked" },
+  { re = 'quest targets: VMS08 objective 20 target 0x000F570E CorporalSterlingRef marked', label = "Sterling is marked" },
+  { re = 'compass: quest target 0x000F0678 placed at \([-\d]+, [-\d]+, [-\d]+\) itself', label = "Boyd's mark is Boyd herself (same interior)" },
+  { re = 'compass: quest target 0x000E5517 placed at .* at door ', label = "Contreras's mark is at a door (another interior)" },
+  { re = 'compass: quest target 0x000F570E placed at .* at door ', label = "Sterling's mark is at a door (outdoors)" },
+]

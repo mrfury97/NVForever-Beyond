@@ -1,0 +1,13 @@
+[[scenario]]
+name = "explosion-ground-orientation"
+source = "ESM audit gap 28 (docs/spec-notes/explosion-effects.md, engine/nvforever/src/shot_fx.rs): an EXPL without Always Uses World Orientation is turned to the ground under it"
+note = "as missile-explosion with the grenade launcher: its 40mmGrenadeExplosion lacks the flag, so its model's +z goes along the ground's normal by the Prospector Saloon"
+areas = ["combat", "particles"]
+paths = ["engine/nvforever/src/shot_fx.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "0007EA25", NVF_PLAY_TEST_GIVE = "0007EA26:4", NVF_PLAY_TEST_LOOK = "2:46:-8", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = 'combat: explosion 40mmGrenadeExplosion at' },
+  { re = 'shot fx: 1 explosions turned to the ground under them, 0 upright', label = "the grenade's explosion follows the ground" },
+]

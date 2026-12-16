@@ -2,7 +2,8 @@
 //! dropdown with its way back, the theme editor, the launcher-update popup, and the files.
 
 use super::*;
-use crate::custom_theme::{self as custom, Custom};
+use super::pictures::{PicAct, PicView, Want};
+use crate::custom_theme::{self as custom, Custom, Fit};
 use crate::readable;
 use crate::theme::{builtin, Field, Palette, THEMES};
 
@@ -34,15 +35,24 @@ pub(super) struct Themes {
 
 /// The theme editor's state: the theme as edited, unsaved until Save & Apply.
 pub(super) struct Editor {
-    draft: Custom,
+    pub(super) draft: Custom,
     /// Its folder on disk; `None` for a theme not saved yet.
-    saved: Option<String>,
+    pub(super) saved: Option<String>,
     name: String,
     /// Show: the edits drawn across the launcher.
-    show: bool,
+    pub(super) show: bool,
     hex: HashMap<Field, String>,
     said: Option<(String, bool)>,
     ask: Option<Ask>,
+    /// A background picture picked in this edit and not saved yet: a file elsewhere (copied
+    /// into the theme on Save) or one in the theme's folder.
+    pub(super) pick: Option<Want>,
+    /// The picture path box.
+    pub(super) path_text: String,
+    /// The pictures in the saved theme's folder.
+    pub(super) files: Vec<String>,
+    /// Test aid: the editor opens scrolled to the Background picture section.
+    scroll_to_picture: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -54,6 +64,13 @@ enum Ask {
 }
 
 impl Editor {
+    /// The editor on `draft` (`saved`: its folder, for a saved theme). The one way an editor is
+    /// made, so the picture state is always set up.
+    fn new(draft: Custom, saved: Option<String>) -> Editor {
+        let name = draft.name.clone();
+        Editor { draft, saved, name, show: false, hex: HashMap::new(), said: None, ask: None, pick: None, path_text: String::new(), files: Vec::new(), scroll_to_picture: false }
+    }
+
     /// The colours the edits give.
     fn palette(&self) -> (Palette, Color32) {
         if self.draft.simple { self.draft.simple_palette() } else { (self.draft.palette, self.draft.palette.bg) }
@@ -61,11 +78,11 @@ impl Editor {
 }
 
 impl App {
-    fn themes_dir(&self) -> Option<PathBuf> {
+    pub(super) fn themes_dir(&self) -> Option<PathBuf> {
         self.home.as_ref().map(|h| custom::dir(&h.root))
     }
 
-    fn custom_in_use(&self) -> Option<&Custom> {
+    pub(super) fn custom_in_use(&self) -> Option<&Custom> {
         let folder = self.themes.in_use.strip_prefix(custom::PREFIX)?;
         self.themes.customs.iter().find(|c| c.folder == folder)
     }
@@ -187,6 +204,9 @@ impl App {
         if let Some(n) = &self.themes.note {
             hover = format!("{hover}\n{n}");
         }
+        if let Some(n) = self.picture_note() {
+            hover = format!("{hover}\n{n}");
+        }
         let combo = egui::ComboBox::from_id_salt("theme")
             .selected_text(RichText::new(shown).small())
             .width(130.0)
@@ -252,6 +272,7 @@ impl App {
         if open && !self.themes.was_open {
             self.rescan_themes(false);
             self.resolve_theme();
+            self.pictures.recheck();
         }
         self.themes.was_open = open;
         if let Some(id) = pick.filter(|id| *id != in_use) {
@@ -289,8 +310,25 @@ impl App {
                 (d, None)
             }
         };
-        let name = draft.name.clone();
-        self.themes.editor = Some(Editor { draft, saved, name, show: false, hex: HashMap::new(), said: None, ask: None });
+        // Customise from a theme with a picture copies the picture too: read again from that
+        // theme's folder and written into the new one on Save.
+        let source = match (&saved, self.themes_dir(), self.custom_in_use()) {
+            (None, Some(dir), Some(c)) => match super::pictures::in_folder(&dir, c) {
+                Some(Ok(w)) => Some(w),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut ed = Editor::new(draft, saved);
+        if let Some(Want::InFolder(p)) = source {
+            if let Some(pic) = ed.draft.picture.as_mut() {
+                pic.0.insert("file".into(), "".into());
+                pic.0.insert("copied".into(), false.into());
+            }
+            ed.pick = Some(Want::Picked(p));
+        }
+        self.themes.editor = Some(ed);
+        self.refresh_picture_list();
     }
 
     fn close_editor(&mut self) {
@@ -298,12 +336,35 @@ impl App {
         self.themes.editor = None;
     }
 
-    /// Files dropped while the editor is open go to it, never to the mod installer.
+    /// Files dropped while the editor is open go to it, never to the mod installer: the first
+    /// picture becomes the draft's background picture (Simple mode switches to Advanced to show
+    /// it), anything else gets a line.
     pub(super) fn drop_on_editor(&mut self, ctx: &egui::Context) -> bool {
-        let Some(ed) = self.themes.editor.as_mut() else { return false };
-        let names: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).collect());
-        let line = custom::drop_line(names.iter().map(String::as_str));
-        ed.said = Some((line.into(), false));
+        if self.themes.editor.is_none() {
+            return false;
+        }
+        // A file dropped without a path (an empty one) happens only on the web build.
+        let dropped: Vec<Option<PathBuf>> =
+            ctx.input(|i| i.raw.dropped_files.iter().map(|f| Some(f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty())).collect());
+        if dropped.iter().any(Option::is_none) && dropped.iter().all(Option::is_none) {
+            self.editor_said(crate::theme_picture::Reason::NoPath.text(), true);
+            return true;
+        }
+        let paths: Vec<PathBuf> = dropped.into_iter().flatten().collect();
+        let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let (first, line) = custom::drop_route(&refs, Path::is_file);
+        let mut said: Vec<&str> = Vec::new();
+        if let Some(i) = first {
+            if let Some(ed) = self.themes.editor.as_mut().filter(|e| e.draft.simple) {
+                ed.draft.simple = false;
+                said.push("Switched to Advanced to use the picture.");
+            }
+            self.use_picture(paths[i].clone());
+        }
+        said.extend(line);
+        if let Some(ed) = self.themes.editor.as_mut() {
+            ed.said = (!said.is_empty()).then(|| (said.join(" "), false));
+        }
         true
     }
 
@@ -317,6 +378,9 @@ impl App {
         let (palette, used_bg) = ed.palette();
         theme::set_preview(ed.show.then_some(palette));
         let base = *ed.draft.base();
+        let fit = ed.draft.picture.as_ref().map_or(Fit::Cover, |p| p.fit().0);
+        let pv = self.pictures.view(&palette, fit);
+        let Some(ed) = self.themes.editor.as_mut() else { return };
         let mut act = None;
         theme::scoped(ctx, base, || {
             let mut open = true;
@@ -326,7 +390,7 @@ impl App {
                 .resizable(true)
                 .default_width(580.0)
                 .default_height(560.0)
-                .show(ctx, |ui| act = editor_ui(ui, ed, &palette, used_bg));
+                .show(ctx, |ui| act = editor_ui(ui, ed, &palette, used_bg, &pv));
             if !open {
                 act = Some(Act::Close);
             }
@@ -343,6 +407,7 @@ impl App {
                 let _ = self.save_draft(anyway);
             }
             Act::Delete { forever } => self.delete_draft(forever),
+            Act::Picture(p) => self.picture_act(p),
             Act::OpenFolder => {
                 let saved = self.themes.editor.as_ref().and_then(|e| e.saved.clone());
                 match (saved, self.themes_dir()) {
@@ -375,16 +440,53 @@ impl App {
                 return false;
             }
         };
+        // A picture picked in this edit must have loaded: a damaged file is never saved. An
+        // untouched saved picture is written back as it is, whatever its state.
+        let mut new_picture: Option<(Arc<Vec<u8>>, &'static str)> = None;
+        if let Some(pick) = &ed.pick {
+            use super::pictures::Load;
+            let refused = match (self.pictures.draft.load, &self.pictures.draft.bytes) {
+                (Load::Failed(r), _) => Some(format!("Background picture not usable. {} Remove it or pick another.", r.text())),
+                (Load::Ready, Some(b)) if matches!(pick, Want::Picked(_)) => match super::pictures::ext_of(b) {
+                    Some(ext) => {
+                        new_picture = Some((b.clone(), ext));
+                        None
+                    }
+                    None => Some(format!("Background picture not usable. {} Remove it or pick another.", crate::theme_picture::Reason::NotPicture.text())),
+                },
+                (Load::Ready, _) if matches!(pick, Want::InFolder(_)) => None,
+                _ => Some("Loading the picture…".to_string()),
+            };
+            if let Some(line) = refused {
+                // Simple mode has no Remove: switch so it is on screen.
+                let line = if ed.draft.simple && line != "Loading the picture…" {
+                    ed.draft.simple = false;
+                    format!("{line} Switched to Advanced.")
+                } else {
+                    line
+                };
+                ed.said = Some((line, true));
+                return false;
+            }
+        }
         let (palette, _) = ed.palette();
         let fails = readable::fails(&palette);
         if fails && !anyway {
             ed.ask = Some(Ask::SaveAnyway);
             return false;
         }
-        if let Err(e) = guard_write(&dir.join(&folder), game.as_ref()) {
-            ed.said = Some((e.to_string(), true));
+        if let Err(e) = guard_both(&dir.join(&folder), game.as_ref()) {
+            ed.said = Some((e, true));
             return false;
         }
+        #[cfg(windows)]
+        if let Some(o) = ed.saved.as_ref().filter(|o| **o != folder) {
+            if self.pictures.reading_under(&dir.join(o)) {
+                ed.said = Some((crate::theme_picture::Reason::StillReading.text().into(), true));
+                return false;
+            }
+        }
+        let before = ed.saved.as_ref().and_then(|o| self.themes.customs.iter().find(|c| c.folder == *o)).cloned();
         let mut t = ed.draft.clone();
         t.name = ed.name.trim().to_string();
         t.palette = palette;
@@ -408,7 +510,8 @@ impl App {
                 let _ = custom::rename(dir, &folder, o);
             }
         };
-        if let Err(e) = custom::save(&dir, &t) {
+        let picture = new_picture.as_ref().map(|(b, ext)| custom::NewPicture { bytes: b, ext });
+        if let Err(e) = custom::save_with(&dir, &mut t, picture) {
             undo(&dir);
             ed.said = Some((format!("The theme was not saved: {e}"), true));
             return false;
@@ -420,12 +523,27 @@ impl App {
             return false;
         }
         self.ini_text = ini_set(&self.ini_text, LAUNCHER, "Theme", &id);
+        // The picture the theme had, if the launcher copied it and it is no longer named, goes
+        // to the bin (a file the player placed is never touched).
+        let now = t.picture.as_ref().and_then(|p| p.file()).map(str::to_string);
+        if let Some(old) = before.as_ref().and_then(custom::deletable_picture).filter(|o| Some(o) != now.as_ref()) {
+            let file = dir.join(&folder).join(&old);
+            if let Err(e) = trash::delete(&file) {
+                eprintln!("launcher: the old picture {} stays: {e}", file.display());
+            }
+        }
+        let drawn = super::pictures::in_folder(&dir, &t).and_then(Result::ok).map(|w| match w {
+            Want::InFolder(p) | Want::Picked(p) => p,
+        });
+        self.pictures.promote(drawn);
         if let Some(ed) = self.themes.editor.as_mut() {
+            ed.pick = None;
             ed.draft = t;
             ed.saved = Some(folder);
             ed.show = false;
             ed.said = Some(("Saved and in use.".into(), false));
         }
+        self.refresh_picture_list();
         theme::set_preview(None);
         self.rescan_themes(false);
         // A save is the player's word on how it looks: no update popup for it.
@@ -434,7 +552,7 @@ impl App {
         true
     }
 
-    fn editor_said(&mut self, line: &str, bad: bool) {
+    pub(super) fn editor_said(&mut self, line: &str, bad: bool) {
         match self.themes.editor.as_mut() {
             Some(ed) => ed.said = Some((line.to_string(), bad)),
             None => self.message = Some((line.to_string(), bad)),
@@ -450,8 +568,14 @@ impl App {
             return;
         };
         let path = dir.join(&folder);
-        if let Err(e) = guard_write(&path, self.game().as_ref()) {
-            self.editor_said(&e.to_string(), true);
+        if let Err(e) = guard_both(&path, self.game().as_ref()) {
+            self.editor_said(&e, true);
+            return;
+        }
+        // Windows cannot bin a folder with a file open in it.
+        #[cfg(windows)]
+        if self.pictures.reading_under(&path) {
+            self.editor_said(crate::theme_picture::Reason::StillReading.text(), true);
             return;
         }
         if self.themes.in_use == format!("{}{folder}", custom::PREFIX) {
@@ -511,27 +635,56 @@ impl App {
         if choice == 1 {
             let mut draft = c.clone();
             draft.filled = false;
-            let name = draft.name.clone();
-            self.themes.editor = Some(Editor { draft, saved: Some(folder), name, show: false, hex: HashMap::new(), said: None, ask: None });
+            self.themes.editor = Some(Editor::new(draft, Some(folder)));
+            self.refresh_picture_list();
         }
     }
 
     /// Test aid: `NVF_LAUNCHER_OPEN=theme-editor` opens the editor (on the custom theme in use,
-    /// else a new one) and `theme-popup` the update popup for the custom theme in use, for
-    /// screenshots (`NVF_LAUNCHER_SHOT`).
+    /// else a new one), `theme-editor-picture` the same scrolled to the Background picture
+    /// section, and `theme-popup` the update popup for the custom theme in use, for screenshots
+    /// (`NVF_LAUNCHER_SHOT`).
     pub(super) fn theme_test_open(&mut self) {
         match std::env::var("NVF_LAUNCHER_OPEN").as_deref() {
-            Ok("theme-editor") => {
+            Ok(which @ ("theme-editor" | "theme-editor-picture")) => {
                 let edit = self.custom_in_use().is_some();
                 self.open_editor(edit);
                 if let Some(ed) = self.themes.editor.as_mut() {
                     ed.show = true;
+                    ed.scroll_to_picture = which == "theme-editor-picture";
                 }
             }
             Ok("theme-popup") => self.themes.popup = self.custom_in_use().map(|c| c.folder.clone()),
             _ => {}
         }
     }
+}
+
+/// `guard_write` on the path as given and on its real path (a theme folder that is a link or a
+/// junction into the game folder is refused): `guard_write` compares paths as text, and Windows'
+/// real paths start `\\?\`, which is taken off. A path not made yet is checked through its
+/// nearest existing folder.
+fn guard_both(path: &Path, game: Option<&GameInstall>) -> Result<(), String> {
+    guard_write(path, game).map_err(|e| e.to_string())?;
+    let mut existing = path.to_path_buf();
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(|n| n.to_os_string()) else { return Ok(()) };
+        rest.push(name);
+        if !existing.pop() {
+            return Ok(());
+        }
+    }
+    let Ok(real) = std::fs::canonicalize(&existing) else { return Ok(()) };
+    let text = real.to_string_lossy();
+    let mut real = match text.strip_prefix(r"\\?\") {
+        Some(t) => PathBuf::from(t),
+        None => real.clone(),
+    };
+    for n in rest.into_iter().rev() {
+        real.push(n);
+    }
+    guard_write(&real, game).map_err(|e| e.to_string())
 }
 
 fn custom_tooltip(c: &Custom) -> String {
@@ -545,11 +698,12 @@ enum Act {
     Save { anyway: bool },
     Delete { forever: bool },
     OpenFolder,
+    Picture(PicAct),
 }
 
 /// The editor's contents. `palette` is what the edits give, `used_bg` the Background Simple
 /// mode used.
-fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Color32) -> Option<Act> {
+fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Color32, pv: &PicView) -> Option<Act> {
     let mut act = None;
     let base = builtin(ed.draft.based_on);
     let misses = readable::misses(palette);
@@ -611,6 +765,9 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
             if !gone.is_empty() {
                 ui.label(RichText::new(format!("Colours you picked by hand are now hard to read: {}. Reset beside each in Advanced works it out again.", gone.join(", "))).small().color(theme::p().bad));
             }
+            if ed.pick.is_some() || ed.draft.picture.is_some() || ed.draft.extra.contains_key("picture") {
+                ui.label(RichText::new("This theme has a background picture (Advanced).").small().color(theme::p().weak));
+            }
         } else {
             egui::Grid::new("theme-advanced").num_columns(4).striped(true).show(ui, |ui| {
                 for f in Field::ALL {
@@ -659,6 +816,15 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
             ui.checkbox(&mut ed.draft.palette.upper_headings, "Headings in capitals");
             ui.checkbox(&mut ed.draft.palette.glow, "Glow around the open page");
             ui.checkbox(&mut ed.draft.palette.scanlines, "Offer scanlines");
+            ui.add_space(6.0);
+            ui.separator();
+            let title = ui.label(RichText::new("Background picture").strong());
+            if std::mem::take(&mut ed.scroll_to_picture) {
+                title.scroll_to_me(Some(egui::Align::TOP));
+            }
+            if let Some(p) = picture_section(ui, ed, pv) {
+                act = Some(Act::Picture(p));
+            }
         }
     });
     ui.separator();
@@ -699,6 +865,92 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
         }
     });
     act
+}
+
+/// The editor's Background picture section (Advanced mode).
+fn picture_section(ui: &mut egui::Ui, ed: &mut Editor, pv: &PicView) -> Option<PicAct> {
+    use super::pictures::Load;
+    let mut out = None;
+    let weak = theme::p().weak;
+    let has = ed.pick.is_some() || ed.draft.picture.is_some() || ed.draft.extra.contains_key("picture");
+    if has {
+        ui.horizontal(|ui| {
+            match (&pv.thumb, pv.load) {
+                (Some(t), _) => {
+                    let [w, h] = t.size();
+                    let k = 160.0 / w.max(h).max(1) as f32;
+                    ui.image((t.id(), Vec2::new(w as f32 * k, h as f32 * k)));
+                }
+                (None, Load::Loading) => {
+                    ui.label(RichText::new("Loading…").small().color(weak));
+                }
+                _ => {}
+            }
+            if let Some(r) = pv.reason {
+                ui.label(RichText::new(format!("Background picture not shown. {}", r.text())).small().color(theme::p().bad));
+            }
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        #[cfg(windows)]
+        if ui.button("Choose…").clicked() {
+            out = Some(PicAct::Choose);
+        }
+        ui.add(egui::TextEdit::singleline(&mut ed.path_text).hint_text("The picture's full path").desired_width(240.0));
+        if ui.button("Use").on_hover_text("PNG, JPEG or WebP; iPhone HEIC photos need converting").clicked() {
+            out = Some(PicAct::Typed);
+        }
+        if ui.add_enabled(has, egui::Button::new("Remove")).clicked() {
+            out = Some(PicAct::Remove);
+        }
+    });
+    if ed.saved.is_some() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("In this theme's folder:").small().color(weak));
+            let current = ed.draft.picture.as_ref().and_then(|p| p.file()).map(str::to_string);
+            for f in &ed.files {
+                if ui.selectable_label(current.as_deref() == Some(f.as_str()) && matches!(ed.pick, None | Some(Want::InFolder(_))), RichText::new(f).small()).clicked() {
+                    out = Some(PicAct::List(f.clone()));
+                }
+            }
+            if ui.button(RichText::new("Refresh").small()).on_hover_text("Read the folder again and load the picture again").clicked() {
+                out = Some(PicAct::Refresh);
+            }
+        });
+    }
+    if let Some(p) = ed.draft.picture.as_mut() {
+        let (fit, known) = p.fit();
+        ui.horizontal(|ui| {
+            ui.label("Fit");
+            for f in Fit::ALL {
+                if ui.radio(known && fit == f, f.label()).clicked() {
+                    p.set_fit(f);
+                }
+            }
+            if !known {
+                ui.label(RichText::new("Drawn as Cover.").small().color(weak));
+            }
+        });
+        let least = readable::least_percent(pv.floor.alpha);
+        let mut shown = readable::effective_percent(p.request(), pv.floor.alpha);
+        ui.horizontal(|ui| {
+            ui.label("Panel opacity");
+            let open = least < 100 && !pv.floor.unreadable;
+            if ui.add_enabled(open, egui::Slider::new(&mut shown, least.min(100)..=100).suffix(" %")).changed() {
+                p.set_request(shown);
+            }
+        });
+        let line = if pv.floor.unreadable {
+            crate::theme_picture::Reason::Hidden.text().to_string()
+        } else if least >= 100 {
+            crate::theme_picture::Reason::Solid.text().to_string()
+        } else {
+            format!("Lower than {least} % makes text hard to read.")
+        };
+        ui.label(RichText::new(line).small().color(weak));
+    }
+    ui.label(RichText::new("Use your own pictures; don't use or share the game's art.").small().color(weak));
+    out
 }
 
 /// An opaque colour picker.

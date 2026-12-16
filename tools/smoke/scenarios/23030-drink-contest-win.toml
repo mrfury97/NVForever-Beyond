@@ -1,0 +1,23 @@
+[[scenario]]
+name = "drink-contest-win"
+source = "[design] docs/design/drink.md (the win stage): at the Prospector Saloon's bottle the test aid starts a contest of the player, steered well, against the two nearest people; the player wins, steps onto the stage, tap-dances in the one lit win shot, and the view comes back at the contest's end"
+areas = ["minigames"]
+paths = ["engine/nvf-play/src/drink_world.rs", "engine/nvf-play/src/emotes.rs", "engine/nvforever/src/drink_stage.rs", "crates/fnv-game/src/drink_table.rs"]
+env = { NVFOREVER_HOME = "drink-contest-win-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "1:215:-600:3457", NVF_PLAY_TEST_EXTRA_GAMES = "2:on", NVF_PLAY_TEST_DRINK_TABLE = "6:42:3:2", NVF_PLAY_TEST_DRINK_SHOTS = "drink-win-shots" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 120
+manual = "in target/smoke/drink-win-shots: drink_win.png and drink_board.png the player on the stage south-east of the marks, seen from the front and above, lit, tap-dancing, nobody in anybody, the camera in no wall"
+order = [[
+  { re = 'drink world: test aid starts a contest at bottle FF7FA102 \(seed 42, skill Some\(3\.0\), 2 NPC\(s\)\)', label = "a contest at the saloon's bottle against two NPCs" },
+  { re = 'drink contest: slot 0 \(You\) wins', label = "the player wins" },
+  { re = 'drink world: goodsprings: player slot 0 wins: the win camera at \(-\d+, -\d+, \d+\) looks at the stage \(-60, -700, 3556\)', label = "the win camera on the stage" },
+  { re = 'drink world: goodsprings: the winner steps onto the stage \(-60, -700\) facing 200 deg', label = "the winner steps onto the stage, facing the camera" },
+  { re = 'drink world: goodsprings: this player wins: the drink ends, the tap-dance until the contest', label = "the winner starts the tap dance" },
+  { re = 'drink stage: the fill light comes up at', label = "the fill light fades up on the winner" },
+  { text = "drink contest: closed", label = "the contest's screen closes" },
+  { re = 'drink world: goodsprings: the contest is over: the win camera lets go', label = "the win camera lets go" },
+  { re = 'drink world: goodsprings: the contest is over: the dance ends, back to standing', label = "the dance ends at the contest's end" },
+  { re = 'drink world: goodsprings: this player stands again', label = "the view is back" },
+  { re = 'drink stage: the fill light is down', label = "the fill light fades down after the dance" },
+]]
+note = "Checks a won contest: the player outlasts the others, takes the pot and dances in the win shot."

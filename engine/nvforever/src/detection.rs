@@ -60,17 +60,23 @@
 //!   sunlight, 0); indoors the brightest channel of the cell's ambient colour (the
 //!   Goodsprings cave 36.08 = 92/255, ambient (73, 92, 83)); plus each point light that
 //!   reaches the target, its brightest channel with the game's falloff 1 − (d/r)²
-//!   [hypothesis: the rooms with lamps read 99–100]; capped at 100. Outdoors the
+//!   [hypothesis: the rooms with lamps read 99–100]; capped at 100. A light's channels
+//!   are its display values (bytes / 255, as `lights::display_color` stores them, with no
+//!   second sRGB curve), and a light at intensity 0 counts nothing ([`light_strength`],
+//!   #7045). The player's own light level goes to player.GetActorLightAmount every
+//!   round, whether or not an NPC measures the player. Outdoors the
 //!   sunlight counts only when a ray from the target's chest towards the sun meets
 //!   nothing within [`SUN_REACH`] (where the target is in the loaded collision;
 //!   elsewhere it counts); a shaded target gets the weather's ambient instead, as indoors
 //!   [hypothesis, docs/design/detection.md §8]. While the player's flashlight (the Pip-Boy
-//!   light, flashlight.rs) is on, the game's Pip-Boy light counts as a point light at the
+//!   light, flashlight.rs; a script's TogglePipBoyLight switches it too, #7045) is on, the game's Pip-Boy light counts as a point light at the
 //!   player's chest: the LIGH [`PIPBOY_LIGHT`] with its own radius and colour
 //!   [documented: FalloutNV.esm, the loading screen "The light generated from your Pip-Boy
 //!   light actually makes you less stealthy" and Broad Daylight's "the light's sneak
 //!   penalty"; observed: the base effect PipLight 00021EC4, archetype Light, names that
 //!   LIGH; hypothesis: the penalty is that light in the light level, docs/design/detection.md §9].
+//!   Only the game's lights count ([`WorldLight`]): not the lamps of the minigames, the
+//!   creator view or photo mode, which are our own.
 //!   Our own flashlight cone is not counted: it is not the game's light. Nor is another
 //!   co-op player's (`flashlight::PeerFlashlight`): on the host, where their puppets are
 //!   measured, each puppet whose player has the flashlight on gets the Pip-Boy light at
@@ -85,8 +91,9 @@
 //! - **Turning** (IsTurning): the heading changed by more than [`TURN_RATE`] per second
 //!   since the last measurement, left or right [hypothesis: the game's threshold is not
 //!   documented].
-//! - **AI off** (SetActorsAI 0): the actor does not detect anyone [documented: GECK wiki
-//!   SetActorsAI, "will not process … detection"]; it can still be detected.
+//! - **AI off** (SetActorsAI 0): the actor does not detect anyone nor hear events
+//!   [documented: GECK wiki SetActorsAI, "will not process … detection"]; it can still be
+//!   detected.
 //! - **Action sound**: an actor's (or the player's) loudest shot since the last
 //!   measurement, at the
 //!   weapon's sound level (WEAP VNAM: iSoundLevelLoud, Normal, Silent) [documented:
@@ -105,12 +112,16 @@
 //! Detection topic lines are logged here (`alert:` lines); how alerted actors look is
 //! `alert.rs`.
 //!
-//! **The events' sound levels** (docs/design/detection.md §8) [hypothesis; the original's
-//! are not documented]: an impact sounds at its IPCT's sound level, else the firing
-//! weapon's; a projectile in flight raises an event where it is each measurement at its
-//! PROJ's sound level (Beam for a beam, else Bullet), owned by the shooter; an explosion
-//! raises an Explosion event at its EXPL's level, owned by whoever set it off (none
-//! without a cause).
+//! **The events' sound levels** (docs/design/detection.md §8): a shot's impact sounds at
+//! its IPCT's sound level, else its shot's (the weapon as fired, its mods on), and a
+//! projectile in flight raises an event where it is each measurement at its PROJ's sound
+//! level (Beam for a beam, else Bullet), owned by the shooter [hypothesis]; a silenced
+//! shot's flight and impact are Silent whatever the PROJ and IPCT say [observed: #7418, a
+//! silenced .22 shot passing and landing beside a Fiend raised its detection about a
+//! fifth as much as a 9mm pistol's at the same angle]; an impact that is not a shot's (a
+//! blow, an explosion's ground, a severed limb) sounds at its IPCT's level alone, never at
+//! an earlier shot's (#7364) [design]; an explosion raises an Explosion event at its
+//! EXPL's level, owned by whoever set it off (none without a cause).
 
 use crate::limbs::ActorRig;
 use crate::locomotion::Dying;
@@ -121,7 +132,7 @@ use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use fnv_combat::data::WeaponStats;
 use fnv_game::awareness::{Change, DetectionEvent, EventType, State};
-use fnv_game::detection::{Band, Settings, Situation};
+use fnv_game::detection::{Band, Settings, Situation, SoundLevel};
 use fnv_game::sight::in_view;
 use fnv_phys::{layers, Filter, Owner, Queries};
 use fnv_game::functions::senses::Motion;
@@ -165,7 +176,8 @@ impl Plugin for DetectionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DetectionState>()
             .add_message::<crate::coop::PuppetShot>()
-            .add_systems(Update, measure.after(nvf_play::PlaySet::Scripts).before(crate::residents::drive))
+            // After the scripts' Pip-Boy light reached the flashlight (#7045).
+            .add_systems(Update, measure.after(nvf_play::PlaySet::Scripts).after(nvf_play::flashlight::script_light).before(crate::residents::drive))
             .add_systems(Last, report);
     }
 }
@@ -223,6 +235,8 @@ struct Stats {
 #[derive(Resource, Default)]
 pub struct DetectionState {
     settings: Option<Settings>,
+    /// The `fnv_sim::World::settings_generation` `settings` were read at.
+    settings_generation: u64,
     next: f32,
     /// Whether the player's noise was under the sound cover at the last measurement
     /// (#2688): told in the log when it changes.
@@ -233,11 +247,9 @@ pub struct DetectionState {
     headings: HashMap<u32, (f32, f32)>,
     /// The loudest shot each shooter fired since the last measurement.
     shots: HashMap<u32, f64>,
-    /// The sound level of each shooter's last shot: its impacts make that sound.
-    shot_levels: HashMap<u32, f64>,
-    /// Impacts of shots (where, whose, the IPCT's sound), and actors hit (who, by whom),
-    /// since the last measurement.
-    impacts: Vec<([f32; 3], u32, Option<f64>)>,
+    /// Impacts (where, whose, how loud: [`impact_loudness`]), and actors hit (who, by
+    /// whom), since the last measurement.
+    impacts: Vec<([f32; 3], u32, f64)>,
     hits: Vec<(u32, u32)>,
     /// Explosions since the last measurement: where, whose, how loud.
     explosions: Vec<([f32; 3], u32, f64)>,
@@ -328,6 +340,24 @@ fn strength(c: [f32; 3]) -> f32 {
     c[0].max(c[1]).max(c[2])
 }
 
+/// A light's [`strength`] from its colour and intensity as stored, or none for a light at
+/// intensity 0 or below, which lights nothing (a grass fire's or a muzzle flash's before
+/// it lights) (#7045). The game's lights keep their display values (bytes / 255) in a
+/// `LinearRgba` unconverted (`lights::display_color`), and those are read as they are, as
+/// the light level is fitted on the bytes (docs/design/detection.md §3): converting them
+/// to sRGB again made a 0.15 lamp count 0.42. A colour made as sRGB (`Color::srgb`, the
+/// casino tables' lamps) reads as its sRGB values, as before.
+fn light_strength(color: Color, intensity: f32) -> Option<f32> {
+    if intensity <= 0.0 {
+        return None;
+    }
+    let c = match color {
+        Color::LinearRgba(c) => [c.red, c.green, c.blue],
+        other => other.to_srgba().to_f32_array_no_alpha(),
+    };
+    Some(strength(c))
+}
+
 /// The light level at a point, 0–100 (see the module notes).
 fn light_at(sky: Option<&SkyState>, lights: &[([f32; 3], f32, f32)], at: [f32; 3], sunlit: bool) -> f64 {
     use fnv_world::sky::ColorType;
@@ -392,6 +422,30 @@ pub(crate) fn eyes_of(phys: Option<&PhysState>, id: u32, feet: [f32; 3], eye: f3
 /// [design: the ceiling turret's starts 47 up; feet and a crouch start at 0].
 const LIFTED: f32 = 16.0;
 
+/// The detection settings: read once, and again after a game setting changed at run time
+/// (SetNumericGameSetting, `setgs`; `fnv_sim::World::settings_generation`, #7365).
+fn current_settings(state: &mut DetectionState, g: &fnv_game::game::Game) -> Settings {
+    let generation = g.world.settings_generation();
+    if state.settings_generation != generation {
+        state.settings_generation = generation;
+        state.settings = None;
+    }
+    *state.settings.get_or_insert_with(|| {
+        let s = Settings::read(g);
+        info!(
+            "detection: base {}, skill × {}, reach {} ({} outdoors), noticed above {}, detected above {}, view ±{}°",
+            s.base_value,
+            s.skill_mult,
+            s.max_distance(false),
+            s.max_distance(true),
+            s.noticed_min,
+            s.seen_min,
+            s.view_cone_half
+        );
+        s
+    })
+}
+
 /// Where the player's camera looks for a dead or dying actor, game space: its ragdoll's
 /// trunk (the heaviest body's mass centre) where it has one, else the middle of its hit
 /// volume as drawn (its widest part: a body lying in its death pose is low), else
@@ -399,7 +453,7 @@ const LIFTED: f32 = 16.0;
 /// Fred Wilks' body lay at z 454 with the player's feet at 449 (#3232) [observed: the
 /// report's log, `ragdoll: actor 060393EA at rest at (1896, -1574, 454)`].
 fn body_point(phys: Option<&PhysState>, id: u32, feet: [f32; 3]) -> [f32; 3] {
-    let world = phys.map(|p| &p.world);
+    let world = phys.map(|p| &*p.world);
     world.and_then(|w| w.ragdoll_center(id)).or_else(|| world.and_then(|w| w.actor_aim_point(id))).unwrap_or([feet[0], feet[1], feet[2] + BODY_LIFT])
 }
 
@@ -408,14 +462,15 @@ fn body_point(phys: Option<&PhysState>, id: u32, feet: [f32; 3]) -> [f32; 3] {
 const BODY_LIFT: f32 = 12.0;
 
 /// The bodies (`(reference, point)`) the player's camera sees, for GetLineOfSight
-/// (#3232): within the camera's ±95° about where it looks and with nothing solid
+/// (#3232): within the camera's ±`half_field`° about where it looks (half of
+/// fDetectionViewCone, ±95° by default) and with nothing solid
 /// between it and the point (`clear`, which answers each (from, [point, point]) at once
 /// as [`sights`] does; actors and the corpses' own ragdolls do not block). Bodies are in
 /// no detection pair, so this is their only measurement; the player sees drawn actors at
 /// any distance, bodies too (the module notes). Without a camera nothing is seen.
-fn bodies_seen(camera: Option<([f32; 3], [f32; 2])>, bodies: &[(u32, [f32; 3])], clear: impl FnOnce(&[([f32; 3], [[f32; 3]; 2])]) -> Vec<bool>) -> Vec<FormId> {
+fn bodies_seen(camera: Option<([f32; 3], [f32; 2])>, half_field: f32, bodies: &[(u32, [f32; 3])], clear: impl FnOnce(&[([f32; 3], [[f32; 3]; 2])]) -> Vec<bool>) -> Vec<FormId> {
     let Some((at, ahead)) = camera else { return Vec::new() };
-    let asked: Vec<(u32, [f32; 3])> = bodies.iter().copied().filter(|&(_, p)| in_view(at, ahead, p)).collect();
+    let asked: Vec<(u32, [f32; 3])> = bodies.iter().copied().filter(|&(_, p)| in_view(at, ahead, p, half_field)).collect();
     if asked.is_empty() {
         return Vec::new();
     }
@@ -441,7 +496,7 @@ struct SightFilters {
 
 impl SightFilters {
     fn of(phys: &PhysState) -> SightFilters {
-        let mut walk = Filter { exclude_layers: layers::character_ignores().union(layers::actor_volumes()).union(see_through()), ..Default::default() };
+        let mut walk = Filter { exclude_layers: layers::object_ignores().union(layers::actor_volumes()).union(see_through()), ..Default::default() };
         walk.exclude.extend(phys.player.as_ref().map(|c| c.key()));
         let statics = Filter { no_actors: true, ..walk.clone() };
         SightFilters { walk, statics }
@@ -754,8 +809,8 @@ type Watched = (&'static ActorRig, &'static GlobalTransform, &'static InheritedV
 
 /// The light sources, the camera and the worldspace's records.
 type Scene<'w, 's> = (
-    Query<'w, 's, (Entity, &'static PointLight, &'static GlobalTransform, &'static InheritedVisibility), NotFlashlight>,
-    Query<'w, 's, (Entity, &'static SpotLight, &'static GlobalTransform, &'static InheritedVisibility), NotFlashlight>,
+    Query<'w, 's, (Entity, &'static PointLight, &'static GlobalTransform, &'static InheritedVisibility), WorldLight>,
+    Query<'w, 's, (Entity, &'static SpotLight, &'static GlobalTransform, &'static InheritedVisibility), WorldLight>,
     Query<'w, 's, &'static GlobalTransform, With<PlayerCamera>>,
     Option<Res<'w, WorldData>>,
     Option<Res<'w, crate::coop::LitPuppets>>,
@@ -763,6 +818,16 @@ type Scene<'w, 's> = (
 
 /// Lights that are no flashlight: this player's or another co-op player's.
 type NotFlashlight = (Without<crate::flashlight::PlayerFlashlight>, Without<crate::flashlight::PeerFlashlight>);
+
+/// The game's lights, the ones the light level counts (#7045): the placed LIGH lights
+/// (`lights::SessionLight`) and the others of the world the lamp shadows already tell
+/// apart (`light_shadows::ShadowSource`: muzzle flashes, explosions, grass fires, a
+/// script's AttachLight). Not our own scenes' and tools' lights, which carry neither: the
+/// minigames' (the Vigor Tester's key and fill lights on its camera, the caravan, poker
+/// and roulette tables' lamps, the pool table's), the creator view's, photo mode's, the
+/// torture benchmark's [design: they are not the game's lights, as the flashlight cone
+/// is not].
+type WorldLight = (NotFlashlight, Or<(With<crate::lights::SessionLight>, With<crate::light_shadows::ShadowSource>)>);
 
 /// What the player is doing and where, the player's weapons and the sky.
 type Inputs<'w> = (
@@ -779,14 +844,33 @@ type Inputs<'w> = (
 /// as it was fired, the mods on the message on (`WeaponStats::modded`: a Silence mod
 /// makes it Silent), not of whatever is equipped when the shot is measured; no weapon
 /// data, or no level, is silent. The shooter's loudest shot since the last measurement
-/// is its action sound (`shots`); its last shot's level is what its impacts sound like
-/// (`shot_levels`).
+/// is its action sound (`shots`). Its flight and impacts carry the shot's own level
+/// (`ShotVisual::shot`, `ImpactFx::shot`), not a shooter's last (#7364).
 fn hear_shot(state: &mut DetectionState, weapon: Option<&WeaponStats>, s: &ShotFired) {
-    let fired = weapon.map(|w| if s.mods == 0 { w.sound_level.clone() } else { w.modded(s.mods).sound_level });
-    let loud = fired.flatten().map_or(0.0, |l| state.settings.unwrap_or_default().firing_sound(&l));
+    let loud = nvf_play::combat::shot_level(weapon, s.mods).map_or(0.0, |l| state.settings.unwrap_or_default().level_sound(l));
     let heard = state.shots.entry(s.shooter.0).or_default();
     *heard = heard.max(loud);
-    state.shot_levels.insert(s.shooter.0, loud);
+}
+
+/// How loud an impact is (docs/design/detection.md §8): a shot's (`shot`, the weapon's
+/// level as fired) at its IPCT's sound level (`own`), else at the shot's [hypothesis], and
+/// Silent for a silenced shot whatever its IPCT says [observed: #7418]; what is not a
+/// shot's (a blow, an explosion's ground, a severed limb) at its IPCT's level alone, no
+/// level silent, never an earlier shot's (#7364) [design].
+fn impact_loudness(settings: &Settings, own: Option<SoundLevel>, shot: Option<SoundLevel>) -> f64 {
+    let level = match shot {
+        Some(SoundLevel::Silent) => Some(SoundLevel::Silent),
+        _ => own.or(shot),
+    };
+    level.map_or(0.0, |l| settings.level_sound(l))
+}
+
+/// How loud a projectile in flight is (docs/design/detection.md §8): its PROJ's sound
+/// level (`proj`) [hypothesis], Silent for a silenced shot's [observed: #7418], no level
+/// silent.
+fn flight_loudness(settings: &Settings, proj: Option<SoundLevel>, shot: Option<SoundLevel>) -> f64 {
+    let level = if shot == Some(SoundLevel::Silent) { proj.map(|_| SoundLevel::Silent) } else { proj };
+    level.map_or(0.0, |l| settings.level_sound(l))
 }
 
 /// Whether the player moves, for its footstep sound and IsMoving: faster than
@@ -834,13 +918,13 @@ fn measure(
         let loud = level.map_or(0.0, |l| state.settings.unwrap_or_default().firing_sound(l));
         let heard = state.shots.entry(s.shooter.0).or_default();
         *heard = heard.max(loud);
-        state.shot_levels.insert(s.shooter.0, loud);
     }
     let settings_now = state.settings.unwrap_or_default();
     let level = |l: Option<&str>| l.map(|l| settings_now.firing_sound(l));
+    let parse = |l: Option<&str>| l.and_then(SoundLevel::parse);
     for i in impacts.read().filter(|i| i.shooter.0 != 0) {
-        let own = level(sfx.as_deref().and_then(|s| s.forms.impacts.get(&i.impact)).and_then(|x| x.sound_level.as_deref()));
-        state.impacts.push((i.point, i.shooter.0, own));
+        let own = parse(sfx.as_deref().and_then(|s| s.forms.impacts.get(&i.impact)).and_then(|x| x.sound_level.as_deref()));
+        state.impacts.push((i.point, i.shooter.0, impact_loudness(&settings_now, own, i.shot)));
     }
     for b in booms.read() {
         let (Some(by), Some(c)) = (b.cause, combat.as_deref()) else { continue };
@@ -849,7 +933,7 @@ fn measure(
     }
     if let (Some(v), Some(c)) = (visuals.as_deref(), combat.as_deref()) {
         for f in v.flying.iter().filter(|f| f.owner.0 != 0) {
-            let loud = level(c.forms.projectiles.get(&f.projectile).and_then(|p| p.sound_level.as_deref())).unwrap_or(0.0);
+            let loud = flight_loudness(&settings_now, parse(c.forms.projectiles.get(&f.projectile).and_then(|p| p.sound_level.as_deref())), f.shot);
             state.flying.insert(f.id, (f.pos, f.owner.0, loud, f.beam.is_some()));
         }
     }
@@ -871,18 +955,8 @@ fn measure(
     state.next = now + INTERVAL;
     let (Some(player), Some(sim)) = (player, sim.as_deref_mut()) else { return };
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
-    let settings = *state.settings.get_or_insert_with(|| {
-        let s = Settings::read(&rt.game);
-        info!(
-            "detection: base {}, skill × {}, reach {} ({} outdoors), noticed above {}, detected above 0",
-            s.base_value,
-            s.skill_mult,
-            s.max_distance(false),
-            s.max_distance(true),
-            s.noticed_min
-        );
-        s
-    });
+    let settings = current_settings(state, &rt.game);
+    let half_field = settings.view_cone_half as f32;
     let exterior = location.as_deref().is_none_or(|l| l.interior.is_none());
     let reach = settings.max_distance(exterior) as f32;
 
@@ -991,13 +1065,13 @@ fn measure(
     // The light sources that are on: game-space centre, radius, strength.
     let mut lights = Vec::new();
     for (e, l, g, v) in &point_lights {
-        if v.get() && !crate::world::in_staged_place(&staged, e) {
-            lights.push((bevy_to_game(g.translation()).to_array(), l.range, strength(l.color.to_srgba().to_f32_array_no_alpha())));
+        if let Some(lum) = light_strength(l.color, l.intensity).filter(|_| v.get() && !crate::world::in_staged_place(&staged, e)) {
+            lights.push((bevy_to_game(g.translation()).to_array(), l.range, lum));
         }
     }
     for (e, l, g, v) in &spot_lights {
-        if v.get() && !crate::world::in_staged_place(&staged, e) {
-            lights.push((bevy_to_game(g.translation()).to_array(), l.range, strength(l.color.to_srgba().to_f32_array_no_alpha())));
+        if let Some(lum) = light_strength(l.color, l.intensity).filter(|_| v.get() && !crate::world::in_staged_place(&staged, e)) {
+            lights.push((bevy_to_game(g.translation()).to_array(), l.range, lum));
         }
     }
     // The Pip-Boy light, on the player while it is on (the module notes).
@@ -1018,7 +1092,7 @@ fn measure(
     // Another player's Pip-Boy light, on their puppet's chest, for that puppet alone.
     let own_light = |p: &Person| puppet_light(pip, lit_puppets, p.id, p.chest());
     // Outdoors with the sun up, whether something shades each one from it.
-    let sun = sky.as_deref().filter(|s| s.interior.is_none()).map(SkyState::sun_dir_game).filter(|d| d[2] > 0.0);
+    let sun = sky.as_deref().filter(|s| s.interior.is_none()).map(SkyState::real_sun_dir_game).filter(|d| d[2] > 0.0);
     let mut sunlit = vec![true; people.len()];
     if let Some(d) = sun {
         // Who stands in the loaded collision is lit when nothing is between it and the
@@ -1050,6 +1124,8 @@ fn measure(
     if let Some(&l) = light.first() {
         let (lo, hi) = state.stats.player_light.unwrap_or((l, l));
         state.stats.player_light = Some((lo.min(l), hi.max(l)));
+        // player.GetActorLightAmount, every round: no NPC need measure the player (#7045).
+        rt.game.set_player_light(l);
     }
     if pip_on {
         state.stats.pip_light_on += 1;
@@ -1097,7 +1173,6 @@ fn measure(
     let flying: Vec<_> = std::mem::take(&mut state.flying).into_values().collect();
     let mut raised = [0usize; 3];
     let hits = std::mem::take(&mut state.hits);
-    let shot_levels = state.shot_levels.clone();
     let (mut events, mut hurt) = (0, 0);
     let mut heard: Vec<(String, DetectionEvent, f64, f32)> = Vec::new();
     let player_shot = shots.get(&FormId::PLAYER_REF.0).copied().unwrap_or(0.0);
@@ -1228,13 +1303,13 @@ fn measure(
         let camera_asks: Vec<_> = (0..ordered.len())
             .filter_map(|k| {
                 let (d, t) = (&people[ordered[k].0], &people[ordered[k].1]);
-                d.camera.filter(|&(at, ahead)| in_view(at, ahead, t.chest())).map(|(at, _)| (k, at, true))
+                d.camera.filter(|&(at, ahead)| in_view(at, ahead, t.chest(), half_field)).map(|(at, _)| (k, at, true))
             })
             .collect();
         let mut camera_sight = vec![false; ordered.len()];
         look(camera_asks, &mut camera_sight);
         // The bodies the camera sees: player.GetLineOfSight on a dead actor (#3232).
-        let seen = bodies_seen(people[0].camera, &bodies, |asks| sights(phys.as_deref_mut(), land, world, exterior, asks, &mut counts));
+        let seen = bodies_seen(people[0].camera, half_field, &bodies, |asks| sights(phys.as_deref_mut(), land, world, exterior, asks, &mut counts));
         g.set_camera_sights(seen);
         for (k, &(i, j)) in ordered.iter().enumerate() {
             let (d, t) = (&people[i], &people[j]);
@@ -1248,7 +1323,7 @@ fn measure(
                 distance: dist as f64,
                 exterior,
                 line_of_sight: eye_sight[k],
-                in_view: in_view(d.view, d.forward, target),
+                in_view: in_view(d.view, d.forward, target, half_field),
                 light: light[j],
                 moving: t.moving,
                 running: t.running,
@@ -1292,8 +1367,7 @@ fn measure(
 
         // Detection events: impacts, projectiles in flight, explosions (the module
         // notes), CreateDetectionEvent.
-        for (at, by, own) in impacts {
-            let level = own.or_else(|| shot_levels.get(&by).copied()).unwrap_or(0.0);
+        for (at, by, level) in impacts {
             g.queue_detection_event(DetectionEvent { owner: FormId(by), at, level, kind: EventType::Bullet });
             raised[0] += 1;
         }
@@ -1306,12 +1380,13 @@ fn measure(
             raised[2] += 1;
         }
         let evs: Vec<DetectionEvent> = g.take_detection_events().into_iter().filter(|ev| !((unseen() || g.toggles.detection_off) && ev.owner == FormId::PLAYER_REF)).collect();
-        // Actors hear events; the player (first) does not take part.
+        // Actors hear events; the player (first) does not take part, nor actors with
+        // their AI off (SetActorsAI 0: no detection [documented: GECK wiki SetActorsAI]).
         let mut hearers: Vec<(usize, usize, f32)> = Vec::new();
         for (e, ev) in evs.iter().enumerate() {
             for (i, d) in people.iter().enumerate().skip(1) {
                 let dist = distance(d.feet, ev.at);
-                if FormId(d.id) != ev.owner && dist <= reach {
+                if !ai_off[i] && FormId(d.id) != ev.owner && dist <= reach {
                     hearers.push((e, i, dist));
                 }
             }
@@ -1328,7 +1403,8 @@ fn measure(
                     line_of_sight: clear,
                     // An event is heard, not seen [hypothesis].
                     in_view: false,
-                    sneaking: ev.owner == FormId::PLAYER_REF && people[0].sneaking,
+                    // The owner's own sneak state, the player's or an NPC's (#7363) [design].
+                    sneaking: g.event_owner_sneaks(ev.owner, people[0].sneaking),
                     action_sound: ev.level,
                     detector_alert: g.awareness.state(FormId(d.id)).in_combat(),
                     detector_asleep: g.asleep(FormId(d.id)),
@@ -1592,6 +1668,22 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<DetectionState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fnv_game::sight::HALF_FIELD_OF_VIEW;
+
+    #[test]
+    fn a_setting_changed_at_run_time_is_read_on_the_next_round() {
+        // #7365: the settings are kept between rounds, and read again after a change.
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::default());
+        let mut g = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+        let mut state = DetectionState::default();
+        // fSneakSoundsMult's built-in default (`fnv_sim::settings::BUILTIN_DEFAULTS`).
+        assert_eq!(current_settings(&mut state, &g).sounds_mult, 1.6f32 as f64);
+        g.run_source("SetNumericGameSetting \"fSneakSoundsMult\" 3.5", Default::default()).unwrap();
+        assert_eq!(current_settings(&mut state, &g).sounds_mult, 3.5);
+        g.run_source("SetNumericGameSetting \"fSneakSoundsMult\" 0.5", Default::default()).unwrap();
+        assert_eq!(current_settings(&mut state, &g).sounds_mult, 0.5);
+    }
 
     #[test]
     fn a_big_battle_casts_only_each_fighters_target_whatever_the_budget() {
@@ -1631,6 +1723,29 @@ mod tests {
         world.spawn((PointLight::default(), crate::flashlight::PeerFlashlight(1, nvf_coop::net::LightLook::default())));
         let seen: Vec<Entity> = world.query_filtered::<Entity, (With<PointLight>, NotFlashlight)>().iter(&world).collect();
         assert_eq!(seen, vec![lamp]);
+    }
+
+    /// #7045 follow-up: the light level counts the game's lights (a placed LIGH, an
+    /// attached or effect light), not a minigame's or a viewer's lamp, which carries
+    /// neither marker, nor a flashlight.
+    #[test]
+    fn only_the_games_lights_count_for_the_light_level() {
+        use crate::light_shadows::{ShadowSource, SourceKind};
+        let mut world = World::new();
+        let placed = world.spawn((PointLight::default(), crate::lights::SessionLight::test_stub())).id();
+        let attached = world.spawn((PointLight::default(), ShadowSource(SourceKind::Attached))).id();
+        let flash = world.spawn((SpotLight::default(), ShadowSource(SourceKind::MuzzleFlash))).id();
+        // The Vigor Tester's key light, a table lamp, a flashlight.
+        world.spawn(PointLight::default());
+        world.spawn(SpotLight::default());
+        world.spawn((PointLight::default(), crate::flashlight::PlayerFlashlight));
+        let mut points: Vec<Entity> = world.query_filtered::<Entity, (With<PointLight>, WorldLight)>().iter(&world).collect();
+        points.sort();
+        let mut wanted = vec![placed, attached];
+        wanted.sort();
+        assert_eq!(points, wanted);
+        let spots: Vec<Entity> = world.query_filtered::<Entity, (With<SpotLight>, WorldLight)>().iter(&world).collect();
+        assert_eq!(spots, vec![flash]);
     }
 
     #[test]
@@ -1680,6 +1795,23 @@ mod tests {
         assert!((light_at(None, &[dim], [300.0, 0.0, 0.0], true) - 50.0).abs() < 1e-6);
     }
 
+    /// #7045: a game light's stored display values are its strength, with no second sRGB
+    /// curve (0.15 stays 0.15; through `to_srgba` it was 0.4235), a light at intensity 0
+    /// gives none, and a colour made as sRGB reads as its sRGB values.
+    #[test]
+    fn a_lights_strength_is_its_display_value_and_none_while_dark() {
+        let lamp = crate::lights::display_color([0.15, 0.15, 0.15]);
+        let lum = light_strength(lamp, 1.0).expect("a lit lamp");
+        assert!((lum - 0.15).abs() < 1e-6, "{lum}");
+        // Half its radius off, over the 0.5 base: 50 + 100 × 0.15 × 0.75.
+        assert!((light_at(None, &[([0.0; 3], 200.0, lum)], [100.0, 0.0, 0.0], true) - 61.25).abs() < 1e-4);
+        assert_eq!(light_strength(lamp, 0.0), None, "a grass fire's light before it lights");
+        assert_eq!(light_strength(lamp, -1.0), None);
+        // The RedLight of o29_light, (255, 57, 47): its brightest channel, 1, either way.
+        assert_eq!(light_strength(crate::lights::display_color([1.0, 57.0 / 255.0, 47.0 / 255.0]), 1.0), Some(1.0));
+        assert_eq!(light_strength(Color::srgb(0.5, 0.4, 0.3), 1.0), Some(0.5));
+    }
+
     /// People keep main's eye height, standing or crouched, at any scale: their hit
     /// volume starts at their feet, so `eyes_of` gives feet + eye, as before #1537. Only a
     /// body drawn clear of its origin and ending below its eyes (a ceiling turret) has
@@ -1717,7 +1849,7 @@ mod tests {
         let behind = (2, [1964.0, -1200.0, 460.0]);
         let walled = (3, [2100.0, -1600.0, 460.0]);
         let mut asked = Vec::new();
-        let seen = bodies_seen(camera, &[fred, behind, walled], |asks| {
+        let seen = bodies_seen(camera, HALF_FIELD_OF_VIEW, &[fred, behind, walled], |asks| {
             asked = asks.to_vec();
             asks.iter().map(|(_, [p, _])| *p != walled.1).collect()
         });
@@ -1725,16 +1857,16 @@ mod tests {
         // The line is cast from the camera to where the body lies, not to a standing
         // actor's chest; the body behind the camera is never asked.
         assert_eq!(asked, vec![(eye, [fred.1, fred.1]), (eye, [walled.1, walled.1])]);
-        assert!(bodies_seen(None, &[fred], |_| panic!("no camera, no rays")).is_empty());
+        assert!(bodies_seen(None, HALF_FIELD_OF_VIEW, &[fred], |_| panic!("no camera, no rays")).is_empty());
         // Where the physics knows nothing of the body: a little above its origin.
         assert_eq!(body_point(None, 7, [10.0, 20.0, 30.0]), [10.0, 20.0, 30.0 + BODY_LIFT]);
     }
 
     /// #2117: a shot is heard at the loudness of the weapon as fired, its mod flags on
     /// the message: a Normal weapon with a Silence mod in slot 3 is Normal without the
-    /// mod and Silent with it, in the action sound and in the level its impacts get; a
-    /// mod that is not a silencer changes nothing, a naturally silent weapon stays
-    /// silent, and the loudest shot since the last measurement is kept.
+    /// mod and Silent with it; a mod that is not a silencer changes nothing, a naturally
+    /// silent weapon stays silent, and the loudest shot since the last measurement is
+    /// kept.
     #[test]
     fn a_shot_is_heard_at_the_modded_weapons_level() {
         use fnv_combat::data::WeaponMod;
@@ -1748,22 +1880,69 @@ mod tests {
         let heard = |w: &WeaponStats, mods: u8| {
             let mut state = DetectionState::default();
             hear_shot(&mut state, Some(w), &shot(7, mods));
-            (state.shots[&7], state.shot_levels[&7])
+            state.shots[&7]
         };
-        assert_eq!(heard(&pistol, 0), (normal, normal), "no mods: the base level");
-        assert_eq!(heard(&pistol, 4), (silent, silent), "the Silence slot's flag");
-        assert_eq!(heard(&pistol, 5), (silent, silent), "the Silence slot among others");
-        assert_eq!(heard(&pistol, 1), (normal, normal), "an unrelated mod");
-        assert_eq!(heard(&quiet, 0), (silent, silent), "a naturally silent weapon");
-        assert_eq!(heard(&quiet, 1), (silent, silent), "a naturally silent weapon, modded");
+        assert_eq!(heard(&pistol, 0), normal, "no mods: the base level");
+        assert_eq!(heard(&pistol, 4), silent, "the Silence slot's flag");
+        assert_eq!(heard(&pistol, 5), silent, "the Silence slot among others");
+        assert_eq!(heard(&pistol, 1), normal, "an unrelated mod");
+        assert_eq!(heard(&quiet, 0), silent, "a naturally silent weapon");
+        assert_eq!(heard(&quiet, 1), silent, "a naturally silent weapon, modded");
+        // The level its flight and impacts carry is the same (`combat::shot_level`).
+        assert_eq!(nvf_play::combat::shot_level(Some(&pistol), 4), Some(SoundLevel::Silent));
+        assert_eq!(nvf_play::combat::shot_level(Some(&pistol), 1), Some(SoundLevel::Normal));
+        assert_eq!(nvf_play::combat::shot_level(None, 4), None);
         // A weapon without data is not heard.
         let mut state = DetectionState::default();
         hear_shot(&mut state, None, &shot(8, 4));
-        assert_eq!((state.shots[&8], state.shot_levels[&8]), (0.0, 0.0));
-        // Loud then silenced: the action sound keeps the loudest, the impacts the last.
+        assert_eq!(state.shots[&8], 0.0);
+        // Loud then silenced: the action sound keeps the loudest.
         let mut state = DetectionState::default();
         hear_shot(&mut state, Some(&pistol), &shot(9, 0));
         hear_shot(&mut state, Some(&pistol), &shot(9, 4));
-        assert_eq!((state.shots[&9], state.shot_levels[&9]), (normal, silent));
+        assert_eq!(state.shots[&9], normal);
+    }
+
+    /// #7418: a silenced shot's flight and impact are Silent though its PROJ is Normal and
+    /// its IPCT Normal or Loud; a plain shot's are as before (the PROJ's level, the IPCT's
+    /// else the shot's).
+    #[test]
+    fn a_silenced_shots_flight_and_impact_are_silent() {
+        use SoundLevel::{Loud, Normal, Silent};
+        let d = Settings::default();
+        let (loud, normal, silent) = (d.level_sound(Loud), d.level_sound(Normal), d.level_sound(Silent));
+        // Silenced.
+        assert_eq!(flight_loudness(&d, Some(Normal), Some(Silent)), silent);
+        assert_eq!(flight_loudness(&d, Some(Loud), Some(Silent)), silent);
+        assert_eq!(impact_loudness(&d, Some(Normal), Some(Silent)), silent);
+        assert_eq!(impact_loudness(&d, Some(Loud), Some(Silent)), silent);
+        assert_eq!(impact_loudness(&d, None, Some(Silent)), silent);
+        // A PROJ without a level is not heard in flight, silenced or not.
+        assert_eq!(flight_loudness(&d, None, Some(Silent)), 0.0);
+        assert_eq!(flight_loudness(&d, None, Some(Normal)), 0.0);
+        // Plain shots: unchanged.
+        assert_eq!(flight_loudness(&d, Some(Normal), Some(Normal)), normal);
+        assert_eq!(flight_loudness(&d, Some(Normal), Some(Loud)), normal);
+        assert_eq!(flight_loudness(&d, Some(Normal), None), normal);
+        assert_eq!(impact_loudness(&d, Some(Loud), Some(Normal)), loud);
+        assert_eq!(impact_loudness(&d, Some(Normal), Some(Loud)), normal);
+        assert_eq!(impact_loudness(&d, None, Some(Loud)), loud);
+        assert_eq!(impact_loudness(&d, None, Some(Normal)), normal);
+    }
+
+    /// #7364: a blow's (or an explosion's ground) impact after the same actor's loud shot
+    /// is heard at its own IPCT's level, silent without one: nothing of the earlier shot
+    /// is kept for it.
+    #[test]
+    fn a_blow_after_a_gunshot_keeps_no_stale_level() {
+        let d = Settings::default();
+        let loud_gun = WeaponStats { sound_level: Some("Loud".into()), ..Default::default() };
+        let mut state = DetectionState::default();
+        hear_shot(&mut state, Some(&loud_gun), &ShotFired { projectile: FormId(1), weapon: FormId(2), mods: 0, shooter: FormId(7), at: None, dir: None });
+        assert_eq!(state.shots[&7], d.level_sound(SoundLevel::Loud));
+        // The blow's ImpactFx carries no shot level.
+        assert_eq!(impact_loudness(&d, None, None), 0.0);
+        assert_eq!(impact_loudness(&d, Some(SoundLevel::Normal), None), d.level_sound(SoundLevel::Normal));
+        assert_eq!(impact_loudness(&d, Some(SoundLevel::Silent), None), d.level_sound(SoundLevel::Silent));
     }
 }

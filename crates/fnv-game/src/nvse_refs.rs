@@ -110,6 +110,41 @@ impl Game<'_> {
         }
         self.world.placed.get(r).is_some_and(|p| p.flags & fnv_sim::refs::FLAG_PERSISTENT != 0 || p.in_persistent_group)
     }
+
+    /// The placed references of `base` that the plugins mark persistent (the flag, or a
+    /// persistent group), before [`Game::persistent`]'s overrides. The placed table is the
+    /// plugins' and never changes in a game, so the index is built once, on the first call
+    /// (again only if the world is rebuilt on another table): a walk of every placed
+    /// reference per call took 41 ms in a 244-plugin load order, and one script asking
+    /// for about 110 bases in a row held a frame 4.6 s [observed: 2026-12-12, the script
+    /// profiler, GetFormRefs].
+    pub(crate) fn persistent_placed_of_base(&mut self, base: FormId) -> &[FormId] {
+        let table = std::ptr::from_ref(self.world.placed) as usize;
+        if self.persistent_by_base.as_ref().is_none_or(|(t, _)| *t != table) {
+            let mut by_base: std::collections::HashMap<FormId, Vec<FormId>> = std::collections::HashMap::new();
+            for (&r, p) in &self.world.placed.refs {
+                if p.flags & fnv_sim::refs::FLAG_PERSISTENT != 0 || p.in_persistent_group {
+                    by_base.entry(p.base).or_default().push(r);
+                }
+            }
+            self.persistent_by_base = Some((table, by_base));
+        }
+        self.persistent_by_base.as_ref().and_then(|(_, m)| m.get(&base)).map_or(&[], Vec::as_slice)
+    }
+
+    /// [`Game::refs_in_cell`] of one base: the cell's references are checked against the
+    /// base first, so only its own pay for the cell and deletion checks.
+    pub(crate) fn refs_of_base_in_cell(&self, cell: FormId, base: FormId) -> Vec<FormId> {
+        let base_of = |r: FormId| crate::functions::base_of(self, r).unwrap_or(r);
+        let mut out: Vec<FormId> = self.world.placed.by_cell.get(&cell).into_iter().flatten().copied().filter(|&r| base_of(r) == base).collect();
+        let mut changed = Vec::new();
+        self.world.changed_in_cell(cell, &mut changed);
+        out.extend(changed.into_iter().filter(|&r| base_of(r) == base));
+        out.sort();
+        out.dedup();
+        out.retain(|&r| self.cell_of(r) == Some(cell) && !self.world.peek(r).is_some_and(|s| s.deleted()));
+        out
+    }
 }
 
 fn int(args: &[XVal], k: usize, dflt: i64) -> i64 {

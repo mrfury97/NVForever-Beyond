@@ -1,0 +1,23 @@
+[[scenario]]
+name = "tiles-data-local"
+source = "[design] pipboy.md section 5.3.1, issue 1513: with [UI] TileMenus=MapMenu the DATA page's Local Map is drawn from map_menu.xml outdoors: its frame (the outline's grid) placed from the viewport the hand-built page shares (MapView), the outline given as the runtime picture nvf:local_map once made and painted from MM_LocalMap_ParentImage's traits, the doors and markers as MapMarkerTemplate rows by record, the arrow turned by the heading, the highlight box; Place Marker's box painted over the tiles and answered by keys (the marker placed and shown); a drag off the outline makes a new one, given again as it is made; with the Pip-Boy up no frame of the visit drawn by hand"
+note = "pipboy-custom-marker's pointer (canvas 527, 350) and pipboy-list5's drag; the outline is made a few hundred rays a frame, so its picture comes a moment after the tab shows (the frame count's 'before it was prepared' covers the Pip-Boy coming up, not the outline: the page is drawn from its tiles while the picture is not made yet). Shots: tiles_data_local.png (the outline and the marker), tiles_data_local_dragged.png, to compare with tiles-data-local-off's."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/view.rs", "engine/nvf-play/src/pipboy/data/outline.rs", "engine/nvf-play/src/pipboy/data/marker.rs", "engine/nvf-play/src/tiles/runtime_images.rs", "engine/nvf-play/src/tiles/draw.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=0,16:point=527:350,17:placemarker,18:key=use,20:drag=-1500:0,24:tab=2,26:close", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_SHOTS = "19:tiles_data_local.png,23:tiles_data_local_dragged.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 29
+expect = [
+  { text = "tiles: MapMenu draws local map from tiles", min = 1, label = "the Local Map is drawn from its file" },
+  { re = 'pipboy data: local map outline \d+x\d+ samples 96 apart, [1-9]\d* landed \(exterior\)', min = 1, label = "the outline made outdoors (the model's)" },
+  { re = 'tiles: MapMenu local map picture given, \d+ x \d+ texels', min = 2, label = "the outline given as the runtime picture, and again for the new one after the drag" },
+  { re = 'tiles: MapMenu page from tiles: tab local map, \d+ markers, \d+ quest markers, (no )?custom marker, picture \d+ x \d+, "[^"]*" highlighted, magnification \d\.\d\d, hints: X [^,]+, device$', min = 1, label = "the frame with its picture, the rows and the hints written" },
+  { re = 'pipboy data: question box over the tiles \(2 answers\)', count = 1, label = "Place Marker's question over the tiles" },
+  { re = 'pipboy map: custom marker placed at \(-?\d+, -?\d+\) in 0x[0-9A-F]{8}', count = 1, label = "Yes places the marker" },
+  { re = 'tiles: MapMenu page from tiles: tab local map, .*, custom marker, ', min = 1, label = "the custom marker written on the Local Map" },
+  { text = "pipboy data: map dragged by (-1500, 0)", count = 1, label = "the drag, the model's" },
+  { re = 'tiles: MapMenu local map frames: [1-9]\d* from tiles, 0 by hand after a failed pass, 0 by hand with nothing prepared, \d+ by hand as the Pip-Boy came up or went down', count = 1, label = "with the Pip-Boy up no frame of the visit to the Local Map drawn by hand, as the outline filled in and was replaced (the logs show structure, the shots show the outline painted)" },
+  { text = "MapMenu drawn by hand", count = 0, label = "no fallback warned of" },
+]
+order = [["tiles: MapMenu draws local map from tiles", { re = 'tiles: MapMenu local map picture given' }, { re = 'pipboy data: question box over the tiles' }, "pipboy map: custom marker placed at", "pipboy data: map dragged by (-1500, 0)", { re = 'tiles: MapMenu local map picture given' }, { re = 'tiles: MapMenu local map frames: ' }, "tiles: MapMenu draws quests from tiles"]]
+forbid = [{ text = "tiles: MapMenu local map picture taken away", label = "the drag leaves the last picture on screen while the new outline is made (#3326: it was taken away for about 330 ms, the map blinked)" }]

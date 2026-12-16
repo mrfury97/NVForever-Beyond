@@ -1,0 +1,13 @@
+[[scenario]]
+name = "npc-burst-fire"
+source = "#1448: an NPC's automatic weapon fires in bursts with pauses between them (fnv_combat::burst, docs/design/combat-ai.md), embedded weapons too; before, Securitrons held the trigger nonstop"
+note = "a sentry bot (CrSentryBotMGHard 0x000E585E, an automatic embedded gun) created at 3 s (the first created reference, 0xFF000000) at a Joshua tree about 580 units from the player (TreeJoshBNV 0x00122CCA) and set on the player; god mode. The coyotes (VERGSCoyote1-6REF) are disabled so it fights the player alone, on its minigun. The earlier setup race (created on the player, it took up its missile launcher inside the blast and kept it) was #1621, fixed by #1622 (body weapons: a gun suits no target within its own blast)"
+areas = ["combat"]
+paths = ["engine/nvforever/src/npc_combat.rs", "crates/fnv-combat/src/burst.rs", "crates/fnv-combat/src/vats.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:call:VERGSCoyote1REF:Disable,2.1:call:VERGSCoyote2REF:Disable,2.2:call:VERGSCoyote3REF:Disable,2.3:call:VERGSCoyote4REF:Disable,2.4:call:VERGSCoyote5REF:Disable,2.5:call:VERGSCoyote6REF:Disable,3:call:0x00122CCA:PlaceAtMe:CrSentryBotMGHard:1,6:combat:0xFF000000:player" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 30
+expect = [
+  { re = 'npc combat: .* fires a burst of (?P<n>\d+) rounds at .*, then lets go for', range = [3, 8], all = true, label = "every burst is 3 to 8 rounds" },
+  { re = 'npc combat: .* fires a burst of \d+ rounds at .*, then lets go for', min = 2, label = "and bursts again after a pause" },
+]

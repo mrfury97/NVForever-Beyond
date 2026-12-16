@@ -1,0 +1,23 @@
+[[scenario]]
+name = "seamless-door-talk"
+source = "#5771 (docs/design/seamless-doors.md §5; the playtest of #6118, item 1): a conversation started while a seamless door's black holds the game waits for it, as behind a loading screen, and the view never turns or zooms to a speaker in the other place: one drawn in the staged place is not drawn for the conversation view"
+note = "the Prospector Saloon's inside door 0x0010618E: the player starts in the saloon with the row on from the start, Goodsprings loaded ahead; the face aid puts the player in front of the door at 0.2 s, E at 2 s (Goodsprings never drawn in the run: a held black), and Sunny Smiles (SunnyRef 0x00104E85, in the saloon) starts a conversation with the player at 2.1 s, a stand-in for an NPC greeting the player at the door. The world waits under the black, so the conversation starts once it clears, with Sunny in the place left. Without the fix the view turned 52,000 units to her and showed a rock face"
+areas = ["activation", "dialogue"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/dialogue_zoom.rs", "engine/nvforever/src/dialogue_look.rs", "engine/nvforever/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_FACE = "0.2:0010618E", NVF_PLAY_TEST_ACTIVATE = "2", NVF_PLAY_TEST_SCRIPT = "2.1:call:0x00104E85:StartConversation:player", NVF_PLAY_TEST_SHOTS = "4:seamless_talk_01.png,8:seamless_talk_02.png" }
+args = ["--play", "--cell", "GSProspectorSaloonInterior", "--pos=150,-700,3500", "--heading", "200", "--pitch", "0", "--hour", "12", "--no-voice", "--no-npc-packages", "--no-messages"]
+run_seconds = 10
+manual = "seamless_talk_*.png: Goodsprings in front of the saloon, the view level, never a rock face or the sky"
+expect = [
+  { re = 'seamless: door 0x0010618E holds black into ', label = "E on the saloon's inside door holds black (talk)" },
+  { re = 'menu pause: the picture stands still \(a seamless door.s black\)', label = "the game is held under the black (talk)" },
+  { re = 'seamless: crossed 0x0010618E into .* \(Held, ', label = "out through the door: a held crossing (talk)" },
+  { re = 'dialogue: conversation with SunnyRef started', after = 'seamless: crossed 0x0010618E', label = "Sunny's conversation waits for the black (talk)" },
+  { text = "dialogue zoom: no zoom in the conversation with SunnyRef: the speaker is not drawn", label = "no zoom to a speaker in the place left (talk)" },
+  { text = "dialogue look: SunnyRef is nowhere to be found: the view stays", label = "the view does not turn to a speaker in the place left (talk)" },
+]
+forbid = [
+  { re = 'dialogue zoom: in on SunnyRef', label = "the view zooms across the places to Sunny (talk)" },
+  { re = 'dialogue look: the view turns to SunnyRef', after = 'seamless: crossed 0x0010618E', label = "the view turns across the places to Sunny (talk)" },
+  { re = 'loading screen up: ', after = 'test aid: ready after', label = "a loading screen after the start's (talk)" },
+]

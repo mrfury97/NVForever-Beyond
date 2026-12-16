@@ -1,0 +1,36 @@
+[[scenario]]
+name = "mq-nothin-but-a-hound-dog"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/nothin-but-a-hound-dog.actions.json: Nothin' But a Hound Dog (VMS24): after G.I. Blues to 40, the King's Rex, Julie Farkas, Rey's brain from Old Lady Gibson, Doctor Henry's transplant (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/nothin-but-a-hound-dog.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/nothin-but-a-hound-dog.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS24 1.running", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 1: running = true" },
+  { json = "observations.?label=milestone: VMS24 1.stage", equals = 1, label = "nothin-but-a-hound-dog, milestone: VMS24 1: stage = 1" },
+  { json = "observations.?label=milestone: VMS24 1.done.1", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 1: done.1 = true" },
+  { json = "observations.?label=milestone: VMS24 1.objective.1.displayed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 1: objective.1.displayed = true" },
+  { json = "observations.?label=milestone: VMS24 10.stage", equals = 10, label = "nothin-but-a-hound-dog, milestone: VMS24 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS24 10.done.10", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS24 10.objective.2.completed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 10: objective.2.completed = true" },
+  { json = "observations.?label=milestone: VMS24 10.objective.10.displayed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS24 20.stage", equals = 20, label = "nothin-but-a-hound-dog, milestone: VMS24 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS24 20.done.20", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS24 20.objective.10.completed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 20: objective.10.completed = true" },
+  { json = "observations.?label=milestone: VMS24 20.objective.20.displayed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMS24 20.objective.25.displayed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 20: objective.25.displayed = true" },
+  { json = "observations.?label=milestone: VMS24 20.objective.30.displayed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 20: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VMS24 50.stage", equals = 50, label = "nothin-but-a-hound-dog, milestone: VMS24 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS24 50.done.50", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS24 50.objective.20.completed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 50: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VMS24 50.objective.50.displayed", equals = true, label = "nothin-but-a-hound-dog, milestone: VMS24 50: objective.50.displayed = true" },
+  { json = "observations.?label=milestone: VMS24 50.var.bGotDogBrain", equals = 1.0, label = "nothin-but-a-hound-dog, milestone: VMS24 50: var.bGotDogBrain = 1.0" },
+  { json = "observations.?label=final: VMS24 100.stage", equals = 100, label = "nothin-but-a-hound-dog, final: VMS24 100: stage = 100" },
+  { json = "observations.?label=final: VMS24 100.done.100", equals = true, label = "nothin-but-a-hound-dog, final: VMS24 100: done.100 = true" },
+  { json = "observations.?label=final: VMS24 100.completed", equals = true, label = "nothin-but-a-hound-dog, final: VMS24 100: completed = true" },
+  { json = "observations.?label=final: VMS24 100.objective.50.completed", equals = true, label = "nothin-but-a-hound-dog, final: VMS24 100: objective.50.completed = true" },
+  { json = "observations.?label=final: VMS24 100.var.nTransplantResult", equals = 1.0, label = "nothin-but-a-hound-dog, final: VMS24 100: var.nTransplantResult = 1.0" },
+  { json = "steps.*.error", count = 0, label = "nothin-but-a-hound-dog: no step fails" },
+  { json = "given_errors.*", count = 0, label = "nothin-but-a-hound-dog: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fifth batch's walkthrough report (issue #932)"

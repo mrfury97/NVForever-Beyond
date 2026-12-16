@@ -1,0 +1,13 @@
+[[scenario]]
+name = "force-greet"
+source = "CLAUDE.md: after changes to Dialogue packages (fnv-ai goal::talk, carry talk_step; docs/design/actor-behaviour.md §5.6)"
+areas = ["ai", "dialogue-packages"]
+paths = ["crates/fnv-ai/src/goal.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:activate:ProspectorSaloonDoor" }
+args = ["--cell", "Goodsprings", "--play", "--npc-packages", "SunnyRef", "--no-voice"]
+run_seconds = 45
+expect = [
+  "SunnyRef: walks up to 0x00000014 to talk",
+  "dialogue: conversation with SunnyRef started (topic GREETING)",
+  { re = 'ai summary.*\b1 talks started by dialogue packages' },
+]

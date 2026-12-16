@@ -1,0 +1,12 @@
+[[scenario]]
+name = "dawn-glow-waits-for-sunrise"
+source = "[documented + hypothesis] #5857 (player report R-R84VRK45: a bright band along the whole horizon at 05:53, NVWastelandClear, the volumetric medium on), docs/spec-notes/world.md §6 'Dawn glow and the climate's sunrise', engine/nvforever/src/sky.rs dawn_glow_share: NVDefaultClimate's TNAM begins the sunrise at 06:00, so under Physical lighting at 05:53 outside Goodsprings the twilight glow is held at 0 though its own gate is open (the sun about 3 degrees down), with the Volumetric light row on"
+areas = ["renderer", "sky"]
+paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/atmo_luts.rs", "engine/nvforever/src/sky.wesl", "crates/fnv-world/src/sky.rs"]
+args = ["--explore", "--cell", "Goodsprings", "--pos=-67758,2867,8900", "--heading", "90", "--pitch", "2", "--hour", "5.88", "--weather", "NVWastelandClear", "--graphics-only", "physical-pbr,volumetric-light"]
+run_seconds = 16
+expect = [
+  { re = 'sky: 05:5\d  climate NVDefaultClimate  weather NVWastelandClear ', label = "05:5x, the Mojave's climate, clear weather" },
+  { re = 'sky: twilight glow x0\.00 \(gate 0\.[5-9]\d with the sun at -[2-4]\.\d°, dawn hold 0\.00, sunrise begins 06:00\)', label = "the glow's gate is open (the sun about 3 degrees down) but the dawn hold keeps it at 0 until the climate's sunrise (06:00)" },
+]
+forbid = ["Caught rendering error", { re = 'sky: twilight glow x(0\.0[1-9]|0\.[1-9]|1)', label = "any twilight glow before 06:00" }]

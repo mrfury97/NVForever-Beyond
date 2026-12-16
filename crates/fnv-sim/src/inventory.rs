@@ -73,6 +73,14 @@ pub fn condition_mult(condition: f32) -> f32 {
     1.0 - (CONDITION_DAMAGE_THRESHOLD - condition.clamp(0.0, 1.0)).max(0.0) * CONDITION_DAMAGE_PENALTY
 }
 
+/// The share of the documented fall below half condition the original gives at the
+/// default penalty: a worn Leather Armor, Reinforced (DT 10, health 250) gave DT 8 at 62
+/// health and 6 at 1, where the documented `1 − (0.5 − condition) × 1.0`
+/// (`fnv_combat::condition::armor_mult`) gives 7.5 and 5.0 [observed: #7272, capture `o299_hover`, the Pip-Boy card and the heading after a
+/// re-equip]. 0.8 fits both, 60 % of the DT at zero condition [hypothesis: that the
+/// factor multiplies the penalty, so a script's or the tweak's penalty scales it too].
+pub const ARMOR_CONDITION_SLOPE: f32 = 0.8;
+
 impl Extra {
     pub fn is_plain(&self) -> bool {
         *self == Extra::default()
@@ -300,6 +308,25 @@ impl WeightRules {
             0.0
         } else {
             self.unit(w, kind)
+        }
+    }
+
+    /// Whether an item of `kind` weighs anything at all to the carrier, `hardcore` saying
+    /// whether Hardcore mode is on: ammunition weighs nothing outside it, or as the
+    /// player's Hardcore Tweaks say ([`WeightRules::ammo_weight`]) [observed in game: see
+    /// [`Inventory::totals`]].
+    pub fn counts_weight(&self, kind: ItemKind, hardcore: bool) -> bool {
+        kind != ItemKind::Ammo || self.ammo_weight.unwrap_or(hardcore)
+    }
+
+    /// The weight one unit of authored weight `w` (its mods applied) adds to the carrier's
+    /// total: [`WeightRules::counts_weight`], then [`WeightRules::effective_unit`]. The rule
+    /// [`Inventory::totals_with`] counts by, and the one item figures show (#7396).
+    pub fn counted_unit(&self, w: f32, kind: ItemKind, worn: bool, power_armor: bool, hardcore: bool) -> f32 {
+        if self.counts_weight(kind, hardcore) {
+            self.effective_unit(w, kind, worn, power_armor)
+        } else {
+            0.0
         }
     }
 }
@@ -693,16 +720,16 @@ impl Inventory {
 
     /// [`Inventory::totals`] with a carrier's [`WeightRules`].
     pub fn totals_with(&self, forms: &FormStore, hardcore: bool, rules: &WeightRules) -> Totals {
-        self.totals_with_overrides(forms, hardcore, rules, |id| forms.item(id).map(|i| (i, None, i.power_armor)))
+        self.totals_with_overrides(forms, hardcore, rules, |id| forms.item(id).map(|i| { let pa = i.power_armor; (i, None, pa) }))
     }
 
     /// [`Inventory::totals_with`] using a caller-supplied item resolver for runtime
     /// `TempCloneForm` items and live `weight`/`power_armor` overrides.
-    pub fn totals_with_overrides<'a, F>(&self, _forms: &'a FormStore, hardcore: bool, rules: &WeightRules, lookup: F) -> Totals
+    pub fn totals_with_overrides<I, F>(&self, _forms: &FormStore, hardcore: bool, rules: &WeightRules, lookup: F) -> Totals
     where
-        F: Fn(FormId) -> Option<(&'a crate::forms::Item, Option<f32>, bool)>,
+        I: std::ops::Deref<Target = crate::forms::Item>,
+        F: Fn(FormId) -> Option<(I, Option<f32>, bool)>,
     {
-        let hardcore = rules.ammo_weight.unwrap_or(hardcore);
         let mut t = Totals::default();
         for (id, s) in &self.items {
             let (id, n) = (*id, s.total());
@@ -710,7 +737,7 @@ impl Inventory {
                 Some((i, weight_ov, power_armor)) => {
                     let eff_weight = weight_ov.or(i.weight);
                     match eff_weight {
-                        _ if i.kind == ItemKind::Ammo && !hardcore => {}
+                        _ if !rules.counts_weight(i.kind, hardcore) => {}
                         // The records have no weight field; in game they weigh nothing,
                         // like caps [observed by the owner, inventory screen, 2026-10-08].
                         None if matches!(
@@ -724,7 +751,7 @@ impl Inventory {
                             };
                             for &(e, c) in &s.groups {
                                 let unit = (base_w - mod_delta(e.mods)).max(0.0);
-                                t.weight += rules.effective_unit(unit, i.kind, e.equipped, power_armor) as f64 * c as f64;
+                                t.weight += rules.counted_unit(unit, i.kind, e.equipped, power_armor, hardcore) as f64 * c as f64;
                             }
                         }
                         None => t.unknown_weight.push(id),

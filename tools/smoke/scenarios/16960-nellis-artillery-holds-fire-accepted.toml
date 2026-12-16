@@ -1,0 +1,17 @@
+[[scenario]]
+name = "nellis-artillery-holds-fire-accepted"
+source = "issue #2449 (owner): the Boomers' artillery kept shelling the player after Pearl took them in. NellisArtilleryScript's OnTriggerEnter passes over the player while VMS15 (Volare!) is running or done, and its OnTriggerLeave then passes over the player too, so a player counted in before VMS15 started is never counted out. In v0.7.0 a chosen Goodbye line closed the conversation at once and Pearl's line 0x001050FD (whose end script sets VMS15 stage 20) finished in the world some 40 s later, after the player could be back in the field; since #2157 the line holds the player until it is said"
+note = "the player starts at the Nellis fast-travel marker, outside the artillery's triggers; the console sets VMS15 stage 20 (Pearl's line) and puts the player inside NellisArtilleryActivatorREF (0x000FF806, as nellis-artillery-fires does); god mode. No shell may come"
+areas = ["scripts", "dialogue"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "8:setstage 000FF5DF 20;8.3:getquestrunning 000FF5DF;8.6:player.setpos x 28955;player.setpos y 121500;player.setpos z 6000;9:close" }
+args = ["--world", "WastelandNV", "--pos=34322,125976,4400", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  { re = 'console: GetQuestRunning >> 1\.00', label = "Volare! runs (the stage Pearl's line sets)" },
+  { text = "script: player entered trigger NellisArtilleryActivatorREF", label = "the player is in the artillery's trigger" },
+]]
+expect = [
+  { re = 'script: ArtillerySoundMarkerREF moved to', max = 0, label = "the barrage does not start for a player the Boomers took in" },
+  { re = 'combat: explosion NellisArtilleryExplosion at', max = 0, label = "no shell lands" },
+]

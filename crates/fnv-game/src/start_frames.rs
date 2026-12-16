@@ -4,9 +4,10 @@
 //! Those frames run every mod's `MenuMode 1013` blocks (and MenuMode blocks for any menu)
 //! many times inside one engine frame, before a save is read. A mod list's script that
 //! never returned there froze the load with nothing in the log to say which [observed:
-//! a player's 0.9.1 log, 2026-12-06, the last line the start menu's UI sync]. So the frames
-//! stop at a time limit, the slowest scripts are counted, and [`StartFramesProgress`]
-//! tells a watchdog on another thread which script is running.
+//! a player's 0.9.1 log, 2026-12-06, the last line the start menu's UI sync]. So the
+//! slowest scripts are counted and [`StartFramesProgress`] tells a watchdog on another
+//! thread which script is running. The frames end on the game's state, not on the clock
+//! (#7900): a time limit cut them short on a slow machine and left mods out of MCM's list.
 
 use fnv_sim::FormId;
 use std::collections::HashMap;
@@ -50,18 +51,28 @@ impl StartFramesProgress {
 /// What the start menu's frames did.
 #[derive(Debug, Clone, Default)]
 pub struct StartFramesReport {
-    /// Frames run.
+    /// Frames run: the frames asked for, more while a MenuMode instance that started late
+    /// had not run its frames ([`crate::game::Game::came_through_start_menu_within`]).
     pub ran: u32,
     /// Frames asked for.
     pub asked: u32,
     /// The time they took.
     pub elapsed: Duration,
-    /// They stopped at the time limit before the frames asked for.
-    pub cut_short: bool,
+    /// They took longer than the watchdog's limit. Nothing was cut short: the caller
+    /// warns, so the machine's slowness shows in the log and the player reports (#7900).
+    pub over_limit: bool,
+    /// The MenuMode instances still running that had not run their frames when the most
+    /// frames ([`MOST_FRAMES_FACTOR`]) ran out, for the log; empty when every one had.
+    pub unfinished: Vec<String>,
     /// The scripts that took longest over all the frames, slowest first, at most
     /// [`SLOWEST_KEPT`]: FormID, label ([`Running::label`]), total time.
     pub slowest: Vec<(FormId, Arc<str>, Duration)>,
 }
+
+/// The most start-menu frames, as a multiple of the frames asked for: a quest started
+/// during them gets its frames as long as it starts within these [design: a frame count,
+/// not a time, so every machine runs the same frames, #7900].
+pub const MOST_FRAMES_FACTOR: u32 = 4;
 
 /// How many of the slowest scripts a report names.
 pub const SLOWEST_KEPT: usize = 5;

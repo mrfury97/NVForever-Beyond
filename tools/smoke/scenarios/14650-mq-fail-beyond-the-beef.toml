@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-beyond-the-beef"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-beyond-the-beef.actions.json: Beyond the Beef failed (VMS18 255): Ted killed first"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-beyond-the-beef.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-beyond-the-beef.actions.json"]]
+expect = [
+  { json = "observations.?label=final: VMS18 255.stage", equals = 255, label = "fail-beyond-the-beef, final: VMS18 255: stage = 255" },
+  { json = "observations.?label=final: VMS18 255.done.255", equals = true, label = "fail-beyond-the-beef, final: VMS18 255: done.255 = true" },
+  { json = "observations.?label=final: VMS18 255.failed", equals = true, label = "fail-beyond-the-beef, final: VMS18 255: failed = true" },
+  { json = "steps.*.error", count = 0, label = "fail-beyond-the-beef: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-beyond-the-beef: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

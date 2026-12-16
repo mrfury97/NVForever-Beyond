@@ -4,7 +4,7 @@
 //! folder. Without it each test prints why it was skipped and passes.
 
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::quest_targets::{outdoor_marker_door, DoorGraph, Place};
+use fnv_game::quest_targets::{outdoor_marker_door, DoorGraph, DoorWays, Place};
 use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
@@ -12,15 +12,7 @@ use serde_json::Value as Json;
 use std::path::{Path, PathBuf};
 
 fn data_dir() -> Option<PathBuf> {
-    let Some(dir) = std::env::var_os("FNVLAB_DATA_DIR").map(PathBuf::from) else {
-        eprintln!("skipped: FNVLAB_DATA_DIR is not set (no game data)");
-        return None;
-    };
-    if !dir.join("FalloutNV.esm").is_file() {
-        eprintln!("skipped: FalloutNV.esm is not in {}", dir.display());
-        return None;
-    }
-    Some(dir)
+    nvf_test_data::data_dir()
 }
 
 struct Loaded {
@@ -84,6 +76,34 @@ fn colonel_moore_is_marked_outdoors_at_the_dam_and_from_the_strip_at_its_gate() 
     assert_eq!(graph.first_door(&world, strip, there, false), gate, "from the Strip: its gate to Freeside");
     let path = graph.path(&world, strip, there, false).expect("a way from the Strip");
     assert!(path.contains(&door), "the way from the Strip goes in at the World Map's door: {path:?}");
+}
+
+/// GetCurrentQuestObjectiveTeleportLinks's shared search (`DoorWays`) gives every quest
+/// target of the master the path `DoorGraph::path` gives it, from the Strip, the Mojave
+/// and an interior, through the master's own locked doors.
+#[test]
+fn shared_door_ways_match_a_search_per_target_on_the_master() {
+    let Some(dir) = data_dir() else { return };
+    let l = load(&dir);
+    let refs = &l.refs;
+    let world = World::new(&l.forms, refs, SimConfig::default());
+    let graph = DoorGraph::build(refs);
+    let mut targets: Vec<(Place, bool)> = Vec::new();
+    for def in l.data.quests.values() {
+        for t in def.objectives.values().flat_map(|o| o.targets.iter()) {
+            if let Some(cell) = t.target.and_then(|r| refs.get(r)).and_then(|p| p.cell) {
+                targets.push((Place::of_cell(refs, cell), t.ignores_locks));
+            }
+        }
+    }
+    let moore_cell = refs.cell_by_edid("HooverDamIntPowerPlant01b").expect("Moore's cell");
+    let starts = [world_of_cell(refs, "StripFSGate"), world_of_cell(refs, "FreesideExtEastGate"), Place::Interior(moore_cell)];
+    for from in starts {
+        let mut ways = DoorWays::new(&graph, from);
+        for &(to, ignores_locks) in &targets {
+            assert_eq!(ways.path(&world, to, ignores_locks), graph.path(&world, from, to, ignores_locks), "{from:?} -> {to:?}");
+        }
+    }
 }
 
 /// Every quest target indoors in the master: how many a door outdoors leads straight to,

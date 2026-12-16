@@ -1,0 +1,14 @@
+[[scenario]]
+name = "scope-3d-lens-tube"
+source = "owner 2026-10-26: 3D scopes test version on an open scope tube (Ratslayer's VarmintScope, engine/nvforever/src/scope_lens.rs)"
+note = "Ratslayer (000E5B17) with --scope-3d drawn at 9 s, Block held 12-16 s at noon; screenshot at 15 s"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/scope_lens.rs", "engine/nvforever/src/scope_view.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "000E5B17", NVF_PLAY_TEST_GIVE = "0007EA27:20", NVF_PLAY_TEST_CONTROL = "9:weapon,12:aim,16:aim", NVF_PLAY_TEST_SHOTS = "15" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--scope-3d"]
+run_seconds = 20
+expect = [
+  { re = 'scope lens: \S*varmintrifleunique\.nif eyepiece at', label = "Ratslayer's eyepiece is known" },
+  { re = 'scope view: meshes.interface.HUD.varmitscope\.NIF in the lens \(3D scope\)', label = "the reticle and the zoomed world are drawn on the lens" },
+  { re = 'scope view: \S+ drawn \(', count = 0, label = "no full-screen picture" },
+]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "leveled-list-edit-lookups-one-run"
+source = "[design] docs/spec-notes/actor-list-additions.md, nvse_leveled::keeps_actor_sources (#7577): inside one script run, a leveled-list edit defers the walk of placed actors' inventory sources; lookups (EditorIDToFormID, GetModIndex) do not trigger it and still answer; a command that reads a source (GetItemCount) settles first; the edit lands"
+note = "VarGoodspringsPowderGanger is the LVLN that LvlGoodspringsPowderGanger takes its Traits from [documented: docs/spec-notes/actors.md, the extender's base-form getters]. GoodspringsPowderGangerHM is an NPC_ from the same note. Caps001 is 0000000F and FalloutNV.esm is mod index 0 [hypothesis: the usual vanilla IDs]. The list's entry count is data, so it is compared with `above`, not pinned"
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-game/src/nvse_leveled.rs", "crates/fnv-game/src/game.rs", "docs/spec-notes/actor-list-additions.md"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "8:PrintC \"nvf lvl before %g\", (GetNumLevItems VarGoodspringsPowderGanger);8.5:PrintC \"nvf lvl run %g %i %g %g\", (LeveledListAddForm VarGoodspringsPowderGanger GoodspringsPowderGangerHM 1 1 0), (EditorIDToFormID \"Caps001\"), (GetModIndex \"FalloutNV.esm\"), (player.GetItemCount Caps001 >= 0);9:PrintC \"nvf lvl after %g\", (GetNumLevItems VarGoodspringsPowderGanger);9.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 13
+expect = [
+  { re = 'script: print "nvf lvl before \d+"', label = "the list's entry count before the edit" },
+  { re = 'script: print "nvf lvl run 0 0000000F 0 1"', label = "in one run: the edit returns 0, the lookups answer while sources are stale, GetItemCount (a source reader) settles and answers" },
+  { re = 'script: print "nvf lvl after (\d+)"', above = 'script: print "nvf lvl before (\d+)"', label = "the edit landed: one entry more than before" },
+]
+forbid = [
+  { re = 'script error in ', label = "no script error in the run" },
+]

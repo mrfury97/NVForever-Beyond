@@ -33,6 +33,9 @@ pub(super) fn scaled_face(source: &Face, factor: f32) -> Face {
     if let Some(vector) = &mut face.vector {
         vector.em *= factor;
         vector.base *= factor;
+        // The sharp line's start shift is in interface units too (as
+        // `crate::interface::scaled_face`): the layout takes it back at the scaled size.
+        vector.shift *= factor;
     }
     face
 }
@@ -105,6 +108,9 @@ struct Key {
     ui_scale: f32,
     colour: [u8;3],
     labels: crate::pad::Labels,
+    /// The screens' letters (`crate::vector_font::letters`): the Menu Font row changed, so
+    /// the kit's faces are loaded again and the menu drawn again in them.
+    letters: u32,
 }
 
 type ModelSurfaces<'w> = (
@@ -123,7 +129,7 @@ fn draw(
     windows: Query<(Entity,&Window),With<PrimaryWindow>>, roots: Query<Entity,With<TouchNativeRoot>>,
     (state,paused,script,creator): Availability<'_>,
     scale: Option<Res<UiScale>>, glyphs: Option<Res<crate::pad::PadGlyphs>>,
-    mut kit: Local<Option<(bool,Kit)>>, mut shown: Local<Option<Key>>,
+    mut kit: Local<Option<((bool,u32),Kit)>>, mut shown: Local<Option<Key>>,
     mut reveal: ResMut<RevealRequest>,
     (request,device,classic,split,art): ModelSurfaces<'_>,
 ) {
@@ -148,13 +154,16 @@ fn draw(
         .map(|view| Key {window:entity,camera,view:view.clone(),list:menu.list.clone(),selected:menu.selected,
             size:Vec2::new(window.width(),window.height()),settings:*touch,
             armed:gestures.armed==Some(menu.selected),data:data.is_some(),
-            ui_scale,colour:crate::interface::hud_rgb(),labels:crate::pad::labels()})});
+            ui_scale,colour:crate::interface::hud_rgb(),labels:crate::pad::labels(),
+            letters:crate::vector_font::letters()})});
     if *shown == key {return;}
     for entity in &roots {commands.entity(entity).despawn();}
     let Some(key) = key else {*shown=None;return;};
     let (Some(mut images),Some(glyphs)) = (images,glyphs) else {*shown=None;return;};
-    if kit.as_ref().is_none_or(|(loaded,_)|*loaded!=key.data) {
-        *kit = Some((key.data,crate::dialogue_menu::load_kit(data.as_deref(),&mut images,
+    // Keyed by the letters too: `load_kit` takes the sharp faces while the Menu Font row
+    // says Sharp (`crate::interface::screen_face`), the game's otherwise.
+    if kit.as_ref().is_none_or(|(loaded,_)|*loaded!=(key.data,key.letters)) {
+        *kit = Some(((key.data,key.letters),crate::dialogue_menu::load_kit(data.as_deref(),&mut images,
             crate::interface::bc_supported(formats.as_deref()))));
     }
     let (_,source) = kit.as_ref().unwrap();
@@ -194,6 +203,18 @@ mod tests {
         let published = world.get::<Camera>(camera).unwrap();
         assert!(published.is_active && published.viewport.is_none());
         (root, camera)
+    }
+
+    #[test]
+    fn a_scaled_sharp_face_moves_its_lines_start_with_its_letters() {
+        let Some(m) = crate::vector_font::metrics() else { return };
+        let mut face = crate::vector_font::face_with(m, crate::vector_font::FONT_HANDLE, 31.0,
+            crate::vector_font::REGULAR, 36.0, false);
+        face.vector.as_mut().unwrap().shift = 4.0;
+        let half = scaled_face(&face, 0.5);
+        let v = half.vector.unwrap();
+        assert_eq!((half.font.size, v.em, v.shift), (18.0, 15.5, 2.0),
+            "the start shift is in interface units, as the em: halved with it");
     }
 
     #[test]

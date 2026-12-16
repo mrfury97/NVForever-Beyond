@@ -1,0 +1,24 @@
+[[scenario]]
+name = "surface-buffer-view-single-sample"
+source = "[design, #6151] docs/design/graphics-enhanced.md §3.28: the surface buffer's developer view in its count-only form (stats) on a single-sample view, where no resolve pass runs, with the weight channel's pipeline left out; the count is said every 3 s"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids. Written 2026-12-12 for #6151 S2; first run on S2's branch 2026-12-13 on a dev-aids build (passes)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/surface_buffer.rs", "engine/nvforever/src/surface_buffer/", "engine/nvforever/src/surface_buffer_resolve.wesl", "engine/nvforever/src/surface_buffer_view.wesl", "engine/nvforever/src/surface_buffer_count.wesl", "engine/nvf-assets/src/surface_buffer.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/vendor/bevy_core_pipeline/src/core_3d/main_opaque_pass_3d_node.rs", "engine/vendor/bevy_pbr/src/material.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/vendor/bevy_pbr/src/render/forward_io.wesl", "engine/vendor/bevy_pbr/src/wireframe.rs"]
+env = { NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW = "stats" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--msaa", "1", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { text = "surface buffer view: stats (developer aid NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW); stats every 3 s", count = 1, label = "the count alone" },
+  { re = 'surface buffer: on \(single-sample; targets Rgb10a2Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "the view puts the buffer on" },
+  { re = 'surface buffer stats: [0-9.]+% of [1-9]\d* pixels with data', label = "the count is read back and said" },
+]
+forbid = [
+  { text = "surface buffer: a view's opaque pass drew nothing", label = "the buffer's textures fit the view every frame" },
+  { text = "surface buffer stats: a readback of", label = "the count's readback has its 16 bytes" },
+  { text = "Caught rendering error", label = "a rendering (validation) error in the count" },
+  { text = "GPU validation error", label = "a validation error in the count" },
+  { text = "Shader validation error", label = "a shader of the buffer that does not compile" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "panicked", label = "no panic" },
+]

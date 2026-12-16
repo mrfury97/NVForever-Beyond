@@ -5,7 +5,8 @@ Rules, for every file in .github/workflows:
 - the workflow's own `permissions:` (before `jobs:`) gives `contents: read` and writes
   nothing, so a job holds a token that can write only where it says so itself;
 - a job's `contents: write` is allowed only in a job named in WRITERS (release.yml's
-  publish job, which creates the release);
+  publish job, which creates the release), and any other write only where
+  OTHER_WRITERS names the job and the permission (main-red.yml's alarm: `issues`);
 - every action outside GitHub's own `actions/` owner is pinned to a full 40-character
   commit SHA, with its tag or branch in a comment after it (`@<sha> # v2`), which
   Dependabot reads and updates with the SHA.
@@ -26,6 +27,9 @@ from pathlib import Path
 
 # (workflow file name, job) pairs that may hold `contents: write`.
 WRITERS = {("release.yml", "publish")}
+# (workflow file name, job, permission) triples that may write something else: the alarm
+# for a red main opens, comments on and closes its issue (#7891).
+OTHER_WRITERS = {("main-red.yml", "alarm", "issues")}
 # Owners whose actions may stay on a tag (GitHub's own).
 FIRST_PARTY = {"actions"}
 
@@ -101,7 +105,7 @@ def problems_in(name: str, text: str) -> list[str]:
             out.append(f"{name}: the workflow's permissions do not give contents: read")
     for j, p in sorted(job_perms.items()):
         for k, v in sorted(p.items()):
-            if "write" in v and not (k == "contents" and (name, j) in WRITERS):
+            if "write" in v and not (k == "contents" and (name, j) in WRITERS) and (name, j, k) not in OTHER_WRITERS:
                 out.append(f"{name}: job {j} writes {k}, and is not listed in WRITERS")
     return out
 

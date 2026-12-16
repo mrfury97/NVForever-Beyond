@@ -35,6 +35,14 @@
 //!   into it as the air control takes it. Each ends the sprint eased, never at once
 //!   ([`StanceMotion::sprint_share`] on one spring of [`SHARE_SECONDS`] both ways); held
 //!   on, the sprint comes back when the stop is gone (but after running out of AP).
+//! - **Hold or Toggle** ([`SprintMode`], Controls › Movement's `sprint-mode` row, greyed
+//!   while Sprint or the Global Toggle is off) [design, #6634: a player's request]: Hold (the
+//!   default) sprints while the control is held, as above. Toggle: a press starts the sprint
+//!   and it runs with the control let go, until the control is pressed again
+//!   ([`Blocked::PressedAgain`]) or any stop above ends it (the keys not going ahead, aiming,
+//!   an attack, a reload, sneaking, no AP and the rest); after a stop it waits for a new
+//!   press, it never comes back by itself. A press while a stop holds does nothing. Keyboard
+//!   and controller alike: the Sprint control is whichever key or button it is bound to.
 //! - **Out of breath** ([`StanceMotion::winded`]): stopping a sprint with AP under
 //!   [`WINDED_BELOW`] of the most leaves the player winded, more the lower the AP
 //!   ([`winded_strength`]): it comes on over [`WINDED_ONSET_SECONDS`] and fades over
@@ -98,6 +106,31 @@ pub const WINDED_FADE_SECONDS: f32 = 6.0;
 /// [`HEARTBEAT_FAST_BELOW`] the faster one [design, #3000].
 pub const HEARTBEAT_SLOW_BELOW: f32 = 0.4;
 pub const HEARTBEAT_FAST_BELOW: f32 = 0.2;
+
+/// How the Sprint control sprints: held, or toggled by a press (the `sprint-mode` row)
+/// [design, #6634].
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SprintMode {
+    #[default]
+    Hold,
+    Toggle,
+}
+
+impl SprintMode {
+    pub const ALL: [SprintMode; 2] = [SprintMode::Hold, SprintMode::Toggle];
+
+    /// As the page lists it.
+    pub fn name(self) -> &'static str {
+        match self {
+            SprintMode::Hold => "Hold",
+            SprintMode::Toggle => "Toggle",
+        }
+    }
+
+    pub fn by_name(name: &str) -> Option<SprintMode> {
+        SprintMode::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(name.trim()))
+    }
+}
 
 /// Which heartbeat a sprint asks for ([`Sprint::heart`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -262,6 +295,8 @@ impl Winded {
 pub enum Blocked {
     SwitchedOff,
     KeyLetGo,
+    /// Toggle: the control pressed again.
+    PressedAgain,
     Aiming,
     Attacking,
     Reloading,
@@ -279,6 +314,7 @@ impl Blocked {
         match self {
             Blocked::SwitchedOff => "Sprint switched off",
             Blocked::KeyLetGo => "the control let go",
+            Blocked::PressedAgain => "the control pressed again",
             Blocked::Aiming => "aiming",
             Blocked::Attacking => "attacking",
             Blocked::Reloading => "reloading",
@@ -299,8 +335,10 @@ pub struct SprintInput {
     pub dt: f32,
     /// [`MovementInertia::sprint_on`].
     pub on: bool,
-    /// `PlayerControl::sprint_held`.
+    /// `PlayerControl::sprint_held`: the control is down now.
     pub held: bool,
+    /// Hold or Toggle ([`SprintMode`]).
+    pub mode: SprintMode,
     /// The keys (after the locks and the walk rules), as [`MoveIntent`].
     pub forward: f32,
     pub right: f32,
@@ -322,7 +360,7 @@ pub struct SprintInput {
 
 impl Default for SprintInput {
     fn default() -> Self {
-        SprintInput { dt: 0.0, on: true, held: false, forward: 0.0, right: 0.0, sneaking: false, aiming: false, attacking: false, reloading: false, swapping_weapon: false, encumbered: false, in_water: false, toddler: false, ap: None, ap_per_second: SPRINT_AP_PER_SECOND }
+        SprintInput { dt: 0.0, on: true, held: false, mode: SprintMode::Hold, forward: 0.0, right: 0.0, sneaking: false, aiming: false, attacking: false, reloading: false, swapping_weapon: false, encumbered: false, in_water: false, toddler: false, ap: None, ap_per_second: SPRINT_AP_PER_SECOND }
     }
 }
 
@@ -348,6 +386,10 @@ pub struct Sprint {
     pub sprinting: bool,
     /// The AP ran out: no sprint until the control is let go.
     spent_out: bool,
+    /// The control was down last frame (a new press is a frame it goes down).
+    was_held: bool,
+    /// Toggle: a press started a sprint that no stop has ended yet.
+    latched: bool,
     winded: Winded,
     /// This sprint's seconds and AP spent (for the log at its end).
     pub seconds: f32,
@@ -361,11 +403,14 @@ pub struct Sprint {
 }
 
 impl Sprint {
-    /// What stops a sprint now, if anything.
-    fn blocked(&self, i: &SprintInput) -> Option<Blocked> {
+    /// What stops a sprint now, if anything. `wanted`: the control asks for one (held, or
+    /// toggled on); `pressed_off`: Toggle's press that switched it off.
+    fn blocked(&self, i: &SprintInput, wanted: bool, pressed_off: bool) -> Option<Blocked> {
         Some(if !i.on {
             Blocked::SwitchedOff
-        } else if !i.held {
+        } else if pressed_off {
+            Blocked::PressedAgain
+        } else if !wanted {
             Blocked::KeyLetGo
         } else if i.aiming {
             Blocked::Aiming
@@ -395,11 +440,33 @@ impl Sprint {
     /// One frame: whether the player sprints, the AP to spend, the share and out of breath.
     pub fn update(&mut self, i: SprintInput) -> SprintStep {
         let dt = i.dt.max(0.0);
-        if !i.held {
+        let pressed = i.held && !self.was_held;
+        self.was_held = i.held;
+        // Hold: the control held asks for a sprint. Toggle: a new press switches it on, or
+        // off again; a press while it cannot sprint does nothing (a stop clears it below).
+        let mut pressed_off = false;
+        let wanted = match i.mode {
+            SprintMode::Hold => {
+                self.latched = false;
+                i.held
+            }
+            SprintMode::Toggle => {
+                if pressed {
+                    pressed_off = self.latched;
+                    self.latched = !self.latched;
+                }
+                self.latched
+            }
+        };
+        if !wanted {
             self.spent_out = false;
         }
         let mut step = SprintStep::default();
-        let blocked = self.blocked(&i);
+        let blocked = self.blocked(&i, wanted, pressed_off);
+        // Toggle: whatever stops it ends it; it waits for a new press.
+        if blocked.is_some() {
+            self.latched = false;
+        }
         let mut sprinting = blocked.is_none();
         let mut ended = blocked;
         let mut ap_after = i.ap;
@@ -413,6 +480,7 @@ impl Sprint {
                     step.spend = ap.now.max(0.0);
                     left = 0.0;
                     self.spent_out = true;
+                    self.latched = false;
                     sprinting = false;
                     ended = Some(Blocked::OutOfAp);
                 }
@@ -509,7 +577,7 @@ pub fn update(
     (phys, combat): (Option<Res<crate::phys::PhysState>>, Option<Res<crate::combat::Combat>>),
     weapon_wheel: Option<Res<crate::weapon_wheel::WeaponWheel>>,
     toddler: Option<Res<crate::player::PlayerToddler>>,
-    (mut sprint, mut stance, tuning): (ResMut<Sprint>, ResMut<StanceMotion>, Res<SprintTuning>),
+    (mut sprint, mut stance, tuning, mode): (ResMut<Sprint>, ResMut<StanceMotion>, Res<SprintTuning>, Option<Res<SprintMode>>),
     mut script: Option<ResMut<crate::script::ScriptState>>,
     mut sim: Option<ResMut<crate::sim::SimState>>,
 ) {
@@ -530,6 +598,7 @@ pub fn update(
         dt: time.delta_secs(),
         on,
         held: control.sprint_held,
+        mode: mode.as_deref().copied().unwrap_or_default(),
         forward: intent.forward,
         right: intent.right,
         sneaking: control.sneak || intent.sneak,
@@ -562,6 +631,49 @@ pub fn update(
     stance.winded = sprint.winded();
 }
 
+/// Take `sprint-mode`'s choice by its name.
+fn pick_mode(w: &mut World, name: &str) -> bool {
+    match SprintMode::by_name(name) {
+        Some(m) => {
+            *w.resource_mut::<SprintMode>() = m;
+            true
+        }
+        None => false,
+    }
+}
+
+/// The `sprint-mode` row (Controls › Movement, after the Sprint control; a list: Hold or
+/// Toggle; greyed while Sprint or the Global Toggle is off, `settings_layout::NEEDS`)
+/// [design, #6634].
+pub(crate) fn add_sprint_mode(app: &mut App) {
+    use crate::settings::{add_choice_list, ChoiceList, Setting};
+    app.init_resource::<SprintMode>();
+    add_choice_list(
+        app,
+        Setting {
+            key: "sprint-mode",
+            group: crate::pause::GROUP_MENUS,
+            label: "Sprint mode",
+            note: SPRINT_MODE_NOTE,
+            switches: "",
+            get: |_| false,
+            set: |_, _| {},
+            slider: None,
+        },
+        ChoiceList {
+            names: |_| SprintMode::ALL.iter().map(|m| m.name().to_string()).collect(),
+            chosen: |w| w.resource::<SprintMode>().name().to_string(),
+            pick: pick_mode,
+            save: |w| w.resource::<SprintMode>().name().to_string(),
+            load: pick_mode,
+            ask_keep: false,
+        },
+    );
+}
+
+/// The `sprint-mode` row's note.
+pub const SPRINT_MODE_NOTE: &str = "Hold: sprint while the Sprint control is held. Toggle: a press sprints until you press it again, stop going forward, aim, attack, reload, sneak or run out of AP.";
+
 /// The sprint and its values, between the frame's walk rules and the physics steps.
 pub struct SprintPlugin;
 
@@ -569,6 +681,7 @@ impl Plugin for SprintPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Sprint>()
             .init_resource::<StanceMotion>()
+            .init_resource::<SprintMode>()
             .insert_resource(SprintTuning::from_env())
             .add_systems(Update, update.after(crate::control::detach_camera).after(crate::PlaySet::Input).before(crate::PlaySet::Physics));
     }
@@ -846,6 +959,124 @@ mod tests {
         assert_eq!(s.heart(), HeartPace::Slow);
         s.update(SprintInput { on: false, ..held(Some(Ap { now: 30.0, max: 100.0 })) });
         assert_eq!(s.heart(), HeartPace::Off);
+    }
+
+    /// Toggle (#6634): the control down this frame, or up, with the keys ahead.
+    fn toggle(down: bool, ap: Option<Ap>) -> SprintInput {
+        SprintInput { held: down, mode: SprintMode::Toggle, ..held(ap) }
+    }
+
+    /// A press and release in Toggle: down one frame, then up for the rest of `seconds`.
+    fn tap(s: &mut Sprint, ap: Option<Ap>, seconds: f32) -> Vec<SprintStep> {
+        let mut steps = vec![s.update(toggle(true, ap))];
+        steps.extend(run(s, toggle(false, ap), seconds));
+        steps
+    }
+
+    #[test]
+    fn toggle_a_press_starts_a_sprint_that_runs_with_the_control_let_go() {
+        let ap = Some(Ap { now: 500.0, max: 500.0 });
+        let mut s = Sprint::default();
+        let steps = tap(&mut s, ap, 2.0);
+        assert!(steps[0].started, "the press starts it");
+        assert!(steps[1..].iter().all(|st| st.ended.is_none() && st.spend > 0.0), "let go, it runs on and spends");
+        assert!(s.sprinting && s.share() > 0.99);
+        // Held down for a while is one press, not many: still on.
+        let mut s = Sprint::default();
+        run(&mut s, toggle(true, ap), 1.0);
+        assert!(s.sprinting);
+        run(&mut s, toggle(false, ap), 1.0);
+        assert!(s.sprinting, "letting go after a long press keeps it");
+        // Hold mode is unchanged: let go, it ends.
+        let mut s = Sprint::default();
+        s.update(held(ap));
+        let st = s.update(SprintInput { held: false, ..held(ap) });
+        assert_eq!(st.ended, Some(Blocked::KeyLetGo));
+    }
+
+    #[test]
+    fn toggle_ends_on_a_second_press_and_on_every_stop_and_then_waits_for_a_press() {
+        let ap = Some(Ap { now: 500.0, max: 500.0 });
+        // Pressed again.
+        let mut s = Sprint::default();
+        tap(&mut s, ap, 1.0);
+        // Eased out to none within two seconds, as the other stops are.
+        let steps = tap(&mut s, ap, 2.0);
+        assert_eq!(steps[0].ended, Some(Blocked::PressedAgain));
+        assert!(!s.sprinting && s.share() == 0.0 && steps.iter().all(|st| !st.started), "off, and it stays off");
+        // Every stop ends it; with the stop gone it does not come back without a new press.
+        let stops = [
+            (SprintInput { forward: 0.0, ..toggle(false, ap) }, Blocked::NotAhead),
+            (SprintInput { forward: -1.0, ..toggle(false, ap) }, Blocked::NotAhead),
+            (SprintInput { aiming: true, ..toggle(false, ap) }, Blocked::Aiming),
+            (SprintInput { attacking: true, ..toggle(false, ap) }, Blocked::Attacking),
+            (SprintInput { reloading: true, ..toggle(false, ap) }, Blocked::Reloading),
+            (SprintInput { sneaking: true, ..toggle(false, ap) }, Blocked::Sneaking),
+            (SprintInput { swapping_weapon: true, ..toggle(false, ap) }, Blocked::SwappingWeapon),
+            (SprintInput { encumbered: true, ..toggle(false, ap) }, Blocked::Encumbered),
+            (SprintInput { in_water: true, ..toggle(false, ap) }, Blocked::InWater),
+            (SprintInput { toddler: true, ..toggle(false, ap) }, Blocked::Toddler),
+            (SprintInput { on: false, ..toggle(false, ap) }, Blocked::SwitchedOff),
+        ];
+        for (i, why) in stops {
+            let mut s = Sprint::default();
+            tap(&mut s, ap, 1.0);
+            assert!(s.sprinting, "{why:?}: running before the stop");
+            let st = s.update(i);
+            assert_eq!(st.ended, Some(why));
+            let after = run(&mut s, toggle(false, ap), 1.5);
+            assert!(!s.sprinting && s.share() == 0.0 && after.iter().all(|st| !st.started && st.spend == 0.0), "{why:?}: stays off with the stop gone");
+            assert!(tap(&mut s, ap, 0.1)[0].started, "{why:?}: a new press starts it again");
+        }
+        // A press while a stop holds does nothing, then or after.
+        let mut s = Sprint::default();
+        s.update(SprintInput { aiming: true, ..toggle(true, ap) });
+        run(&mut s, toggle(false, ap), 0.5);
+        assert!(!s.sprinting, "pressed while aiming: no sprint once the aim ends");
+        let mut s = Sprint::default();
+        s.update(SprintInput { forward: 0.0, ..toggle(true, ap) });
+        run(&mut s, toggle(false, ap), 0.5);
+        assert!(!s.sprinting, "pressed standing still: no sprint when the keys go ahead");
+        // A jump does not stop it (nothing in the input says airborne), as in Hold.
+    }
+
+    #[test]
+    fn toggle_ends_when_the_ap_runs_out_and_a_new_press_needs_ap() {
+        let mut s = Sprint::default();
+        let mut ap = Ap { now: 3.0, max: 100.0 };
+        let mut ended = None;
+        let mut winded = None;
+        for f in 0..60 {
+            let st = s.update(toggle(f == 0, Some(ap)));
+            ap.now -= st.spend;
+            ended = ended.or(st.ended);
+            winded = winded.or(st.winded);
+        }
+        assert_eq!(ended, Some(Blocked::OutOfAp));
+        assert!(!s.sprinting && ap.now == 0.0 && winded.is_some(), "spent to 0, out of breath");
+        // The AP comes back a little: still off, it waits for a press.
+        let back = Some(Ap { now: 5.0, max: 100.0 });
+        assert!(run(&mut s, toggle(false, back), 0.5).iter().all(|st| !st.started));
+        // A press at 0 AP does nothing, and nothing later.
+        let empty = Some(Ap { now: 0.0, max: 100.0 });
+        assert!(tap(&mut s, empty, 0.2).iter().all(|st| !st.started && st.spend == 0.0));
+        assert!(run(&mut s, toggle(false, back), 0.5).iter().all(|st| !st.started), "not by itself once AP is back");
+        assert!(tap(&mut s, back, 0.1)[0].started, "a press with AP back sprints");
+    }
+
+    #[test]
+    fn the_mode_reads_by_name_and_hold_is_the_default() {
+        assert_eq!(SprintMode::default(), SprintMode::Hold);
+        assert_eq!(SprintMode::by_name(" toggle "), Some(SprintMode::Toggle));
+        assert_eq!(SprintMode::by_name("Hold"), Some(SprintMode::Hold));
+        assert_eq!(SprintMode::by_name("Sometimes"), None);
+        assert!(SPRINT_MODE_NOTE.chars().count() <= 200);
+        // Toggled on, then the mode changed to Hold with the control up: it ends.
+        let ap = Some(Ap { now: 500.0, max: 500.0 });
+        let mut s = Sprint::default();
+        tap(&mut s, ap, 0.5);
+        let st = s.update(SprintInput { held: false, ..held(ap) });
+        assert_eq!(st.ended, Some(Blocked::KeyLetGo));
     }
 
     #[test]

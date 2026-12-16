@@ -1,0 +1,22 @@
+[[scenario]]
+name = "rt-shadows-warm-2"
+source = "[design, #3009 RT look S1a, plan R1.2.1] docs/design/rt-shadows.md: the warm restart, second run in rt-shadows-warm-1's home: the list read, its RT recipes held until the RT admission and then replayed by the list (at least one, none failed), the spike drawn again, no validation error"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. Runs after rt-shadows-warm-1 in the same home."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/vendor/bevy_render/src/render_resource/nvf_manifest.rs", "engine/nvforever/src/pipeline_disk_cache.rs"]
+env = { NVFOREVER_HOME = "rt-shadows-warm-home", NVF_PIPELINE_MANIFEST = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "spike", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { re = 'pipeline list: (?P<n>\d+) pipelines from earlier runs', range = [1, 100000], label = "the list read (rt-shadows-warm-2)" },
+  { re = 'rt shadows: spike: .*: PASS$', label = "the spike drawn again (rt-shadows-warm-2)" },
+  { text = "pipeline list: the RT effects admitted", label = "the list told once the device admitted the RT effects (rt-shadows-warm-2)" },
+  { re = 'recipes that trace rays handed on after the RT admission, (?P<n>\d+) replayed, 0 failed, \d+ built by the game.s own task, 0 given up waiting for their shaders$', range = [1, 100000], label = "the complete summary of the RT recipes handed on: some replayed by the list, none failed or given up (rt-shadows-warm-2)" },
+]
+forbid = [
+  { re = 'recipes that trace rays handed on after the RT admission, \d+ replayed, [1-9]\d* failed', label = "an RT recipe failed in replay (rt-shadows-warm-2)" },
+  { re = 'pipeline list: \d+ listed; .*, [1-9]\d* failed, \d+ left to build', label = "a replay failure in the list (rt-shadows-warm-2)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-warm-2)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-warm-2)" },
+]

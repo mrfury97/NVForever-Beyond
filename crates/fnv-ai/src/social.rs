@@ -205,7 +205,7 @@ pub(crate) struct Social {
     /// Until when each actor that commented on a fight watches quietly.
     observed: BTreeMap<FormId, f64>,
     /// Spectators running from a fight: when they last set off.
-    fleeing: BTreeMap<FormId, f64>,
+    pub(crate) fleeing: BTreeMap<FormId, f64>,
     /// The player's body last frame: a gun's shot going, a throw going.
     player_was: (bool, bool),
     /// The reference in the player's iron sights last frame (`None` when not aiming).
@@ -836,7 +836,8 @@ impl Ai {
     /// conversation between actors to the speaker (`Game::facings`: SayTo lines, hellos,
     /// conversations; not a line whose script asked for no turning); who waits for a
     /// partner turns to it as it comes. Not on furniture, on its way, or turning with its
-    /// Dialogue package already.
+    /// Dialogue package already; nor to one in another interior or worldspace, whose
+    /// coordinates are not this space's [design: as a script's Look, #7056].
     fn face_listeners(&mut self, game: &mut Game, dt: f32) {
         let mut pairs: Vec<(FormId, FormId)> = game.facings().into_iter().filter(|f| f.body).map(|f| (f.who, f.to)).collect();
         pairs.extend(self.agents.iter().filter_map(|(id, a)| match a.chat {
@@ -851,7 +852,7 @@ impl Ai {
             if !self.is_high(who) || a.using.is_some() || walking || a.talk == Some(Talking::Speaking) {
                 continue;
             }
-            if let Some(at) = goal::place_of_ref(game, to) {
+            if let Some(at) = goal::place_of_ref(game, to).filter(|at| at.space == a.walker.space) {
                 self.face(game, who, at, dt);
             }
         }
@@ -869,7 +870,7 @@ impl Ai {
     /// nothing turns the body back: a standing actor keeps its heading, a walker takes its
     /// route's again [observed: same]. Not turned (its head still is, the engine's): an
     /// actor out of the loaded area, dead, in furniture, or turning to the player for its
-    /// Dialogue package.
+    /// Dialogue package; nor one whose target is in another interior or worldspace (#7056).
     fn face_looks(&mut self, game: &mut Game, dt: f32) {
         let wanted = game.body_looks();
         let over: Vec<FormId> = self.social.looks.keys().copied().filter(|a| !wanted.iter().any(|(w, t)| w == a && self.social.looks.get(a).is_some_and(|l| l.0 == *t))).collect();
@@ -910,7 +911,9 @@ impl Ai {
                 }
                 continue;
             }
-            let Some(at) = goal::place_of_ref(game, to) else { continue };
+            // A target in another interior or worldspace: its coordinates are not this
+            // space's, so the body is not turned to them (#7056).
+            let Some(at) = goal::place_of_ref(game, to).filter(|at| at.space == a.walker.space) else { continue };
             let (feet, space, walking) = (a.walker.feet, a.walker.space, a.activity == Activity::Travelling);
             let d = [at.pos[0] - feet[0], at.pos[1] - feet[1]];
             if d[0].hypot(d[1]) < 1.0 {

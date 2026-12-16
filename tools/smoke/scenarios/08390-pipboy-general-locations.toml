@@ -1,0 +1,13 @@
+[[scenario]]
+name = "pipboy-general-locations"
+source = "outstanding.md §2 Interface (2026-10-19; hud.md §11, misc-stats.md): leaving the start finds Goodsprings: the HUD's XP meter shows +10 XP and the Pip-Boy's General list counts it under Locations Discovered (the tab opens on its Reputation list: mode, then down from Quests Completed)"
+areas = ["hud", "pipboy"]
+paths = ["engine/nvf-play/src/xp_meter.rs", "engine/nvf-play/src/compass.rs", "engine/nvf-play/src/pipboy/stats/*", "crates/fnv-game/src/misc_stats.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "2.5", NVF_PLAY_TEST_PIPBOY = "20:open,21:page=stats,22:tab=4,26:close", NVF_PLAY_TEST_PIPBOY_STATS = "23:mode,23.5:down" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 28
+expect = [
+  { re = 'compass: discovered .*\+10 XP', label = "the town found, 10 XP" },
+  { re = 'xp meter: \+10 XP', label = "the HUD's +10 XP line" },
+  { re = 'pipboy stats: General \(General\): Locations Discovered [1-9]\d* selected', label = "Locations Discovered counts it" },
+]

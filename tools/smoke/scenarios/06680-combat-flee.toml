@@ -1,0 +1,15 @@
+[[scenario]]
+name = "combat-flee"
+source = "owner's list 2: NPCs flee (GECK wiki Confidence and Combat Flee; docs/design/combat-ai.md §12.2): a cowardly bighorner shot once in its pen"
+note = "GSBigHorner: Unaggressive, Confidence 0 (Cowardly, threshold 1000): hurt, it fails its first flee check; where it flees to depends on the pen's navmesh (to cover, 2026-10-12)"
+areas = ["combat", "combat-groups"]
+paths = ["crates/fnv-game/src/combat_group.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "14:weapon,16:aimactor,16.2:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-69850,5700,8650", "--hour", "12"]
+run_seconds = 45
+expect = [
+  { re = 'npc combat: \S+ 0x\S+ flees from the player: group threat ratio [\d.]+ below its confidence 1000', label = "a cowardly creature hurt by the player flees" },
+  { re = 'ai \[.*: flees from the player (to cover|away|through door)|is cornered by the player', label = "it runs to a flee spot (or is cornered)" },
+  { re = 'reached its flee spot from the player|is cornered by the player', label = "it reaches its flee spot" },
+  { re = 'battle summary: .*?(?P<n>\d+) flights \(', range = [1, 10], label = "flights in the battle summary" },
+]

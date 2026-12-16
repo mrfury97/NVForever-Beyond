@@ -29,6 +29,14 @@ use std::collections::{HashMap, HashSet};
 /// mod's tiled background may cover the screen].
 pub const MAX_TEXELS: u64 = 1 << 22;
 
+/// The longest side of a baked image, in texels: wgpu's default `max_texture_dimension_2d`,
+/// which every adapter Bevy opens gives at least [documented: wgpu `Limits::default`], so
+/// a longer box keeps Bevy's tiling as a larger one does. A side bounded by the texels in
+/// all alone could pass the device's limit: a World Map route line (`PathLineTemplate`, a
+/// `tile` picture its length times the magnification) baked 17,643 texels by a few and the
+/// GPU refused it [observed: #7631's crash log; design: #7631].
+pub const MAX_SIDE: u32 = 8192;
+
 /// RGBA8 texels of `piece` (left, top, width, height, in texels) of a `width`-texel-wide
 /// RGBA8 picture `src`, repeated from the piece's top left to fill `out` (width, height)
 /// texels; `None` when the piece is empty or not inside the picture.
@@ -52,7 +60,8 @@ pub fn repeat_rgba(src: &[u8], width: usize, piece: [usize; 4], out: (usize, usi
 /// How many texels across and down a box of `size` interface units holds of a picture of
 /// `texels` drawn `repeat` units a repeat (its texels times its zoom), whole texels up,
 /// and the node those texels make in units (as large as the box or a fraction of a texel
-/// larger, cut to the box) [design].
+/// larger, cut to the box); none past [`MAX_TEXELS`] in all or [`MAX_SIDE`] a side
+/// [design].
 pub fn texels_for(size: (f64, f64), repeat: (f64, f64), texels: (f64, f64)) -> Option<((u32, u32), (f64, f64))> {
     if !(repeat.0 > 0.0 && repeat.1 > 0.0 && texels.0 > 0.0 && texels.1 > 0.0) || !(size.0.is_finite() && size.1.is_finite()) {
         return None;
@@ -61,7 +70,7 @@ pub fn texels_for(size: (f64, f64), repeat: (f64, f64), texels: (f64, f64)) -> O
     // A hair under a whole texel is that texel: 296 / 1 is 296 texels, not 297.
     let count = |s: f64, p: f64| (s / p - 1e-6).ceil().max(0.0);
     let (w, h) = (count(size.0, per.0), count(size.1, per.1));
-    if w < 1.0 || h < 1.0 || w * h > MAX_TEXELS as f64 {
+    if w < 1.0 || h < 1.0 || w * h > MAX_TEXELS as f64 || w > f64::from(MAX_SIDE) || h > f64::from(MAX_SIDE) {
         return None;
     }
     Some(((w as u32, h as u32), (w * per.0, h * per.1)))
@@ -210,7 +219,7 @@ impl Repeats {
     /// `out` is decoded on demand, keeping every CPU decode and baked image within
     /// [`MAX_TEXELS`] [design].
     pub fn baked(&mut self, path: &str, piece: Option<[u32; 4]>, out: (u32, u32), data: &GameData, images: &mut Assets<Image>) -> Option<Handle<Image>> {
-        if out.0 == 0 || out.1 == 0 || u64::from(out.0) * u64::from(out.1) > MAX_TEXELS {
+        if out.0 == 0 || out.1 == 0 || u64::from(out.0) * u64::from(out.1) > MAX_TEXELS || out.0 > MAX_SIDE || out.1 > MAX_SIDE {
             return None;
         }
         let fresh = self.load(path, data);
@@ -322,6 +331,39 @@ mod tests {
         assert_eq!(texels_for((16.0, 20.0), (4.0, 16.0), (8.0, 32.0)), Some(((32, 40), (16.0, 20.0))));
         assert_eq!(texels_for((0.0, 20.0), (8.0, 32.0), (8.0, 32.0)), None);
         assert_eq!(texels_for((1e6, 1e6), (1.0, 1.0), (1.0, 1.0)), None);
+    }
+
+    /// #7631: a World Map route line (a `tile` picture of one texel a unit) across a modded
+    /// map 7,230 units wide at a magnification of 1, zoomed in the Pip-Boy's steps of 1.25 up
+    /// to its most, 4. Every image it would bake stays within [`MAX_SIDE`] a side (the 2.44
+    /// that asked for 17,643 texels keeps Bevy's tiling), and at a magnification of 1 the
+    /// line bakes as before.
+    #[test]
+    fn a_route_line_across_a_large_map_never_bakes_past_the_side_limit() {
+        let mut mags = vec![1.0f64];
+        while *mags.last().unwrap() < 4.0 {
+            let next = (mags.last().unwrap() * 1.25).min(4.0);
+            mags.push(next);
+        }
+        assert_eq!(mags.last(), Some(&4.0));
+        for map in [7230.0, 7230.0 * 2f64.sqrt(), 16384.0] {
+            for &mag in &mags {
+                let length = map * mag;
+                if let Some(((w, h), _)) = texels_for((length, 2.0), (1.0, 2.0), (1.0, 2.0)) {
+                    assert!(w <= MAX_SIDE && h <= MAX_SIDE, "{w} x {h} at magnification {mag} on a map {map} wide");
+                }
+            }
+        }
+        assert_eq!(texels_for((7230.0, 2.0), (1.0, 2.0), (1.0, 2.0)), Some(((7230, 2), (7230.0, 2.0))), "magnification 1 bakes as before");
+        assert_eq!(texels_for((7230.0 * 2.44, 2.0), (1.0, 2.0), (1.0, 2.0)), None, "the report's 17,643 texels are not baked");
+        assert_eq!(texels_for((8192.0, 1.0), (1.0, 1.0), (1.0, 1.0)), Some(((8192, 1), (8192.0, 1.0))));
+        assert_eq!(texels_for((1.0, 8193.0), (1.0, 1.0), (1.0, 1.0)), None);
+        // Asked straight, the bake refuses a side past the limit before reading anything.
+        let (dir, data) = temp_data("side-limit", &[]);
+        let mut images = Assets::<Image>::default();
+        assert!(Repeats::default().baked("textures\\interface\\path.dds", None, (17643, 2), &data, &mut images).is_none());
+        assert_eq!(images.len(), 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

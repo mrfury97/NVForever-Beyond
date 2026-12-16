@@ -49,6 +49,16 @@ struct NvfAmbientOcclusion {
 // 1 [engineering choice: a surface the depth prepass does not hold is never darkened].
 const NVF_AO_MIN_WEIGHT: f32 = 0.001;
 
+// The factor the occlusion put on the view cube's specular light in this fragment's lighting
+// (#6151): the hook (ssao_lighting/hook.rs) sets it to the very value it scales that light by,
+// display-value lighting's `nvf_ao_spec` in a world view (`ENV_LIGHT_HOOKED`), Physical
+// lighting's specular occlusion of the sky's light, the share of `nvf_ibl_spec_ao` beside the
+// specular occlusion (`PHYSICAL_IBL_AO_HOOKED`). The thin surface buffer's writer (nvf_assets
+// nif_material.wesl `nvf_surface_cube_ao`) reads it after `apply_pbr_lighting`, so its weight W
+// takes the same factor and the two cannot drift. 1 where nothing set it (outside a world view
+// under display-value lighting, or the hook not in).
+var<private> nvf_cube_spec_ao: f32 = 1.0;
+
 // Whether the debug view is asked for.
 fn nvf_ao_debug() -> bool {
     return nvf_ao.params.y > 0.5;

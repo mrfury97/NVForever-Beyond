@@ -1,0 +1,15 @@
+[[scenario]]
+name = "texture-size-kept-levels-read"
+source = "PR #7502 (with Texture size below Full, the levels left out are not read from disk; engine/nvf-assets/src/texture.rs read_kept_levels, ranged_summary): at Half, with streaming off, Goodsprings' loose and uncompressed-archive textures load from their kept levels and the larger levels stay unread; nothing fails to draw"
+note = "compressed archive entries are read whole by design (one inflate either way), so the count is a share of the textures, not all of them"
+areas = ["graphics", "streaming"]
+paths = ["engine/nvf-assets/src/texture.rs", "engine/nvf-assets/src/data.rs", "crates/fnv-bsa/src/lib.rs", "crates/fnv-vfs/src/lib.rs", "crates/fnv-dds/src/lib.rs", "engine/nvforever/src/world.rs"]
+env = { NVF_TEXTURE_SIZE = "1", NVF_TEXTURE_STREAMING = "0" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { text = "texture size: Half (largest mip level left out)", count = 1, label = "the aid's size" },
+  { text = "texture streaming: off (test aid NVF_TEXTURE_STREAMING=0)", count = 1, label = "streaming off, so the setting alone decides the levels" },
+  { re = 'textures read in part: [1-9]\d* loaded from their kept levels, \d+\.\d MiB left unread', label = "textures load from their kept levels" },
+]
+forbid = [{ text = "Caught rendering error", label = "a rendering (validation) error" }]

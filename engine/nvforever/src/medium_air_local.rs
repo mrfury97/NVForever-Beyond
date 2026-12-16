@@ -68,6 +68,56 @@ const HAZE_NEAR_FADE: f32 = 320.0;
 const HAZE_NO_WATER: f32 = -1.0e20;
 const HAZE_BASE_DUST_SIGMA: f32 = 1.6e-5;
 const HAZE_BASE_MIST_SIGMA: f32 = 2.4e-5;
+/// The haze patches' two noise layers: (cell size in world units, how much faster than the
+/// wind the layer drifts) [design]. Must match `haze_wisps` in `medium_air_local.wesl`.
+pub(crate) const HAZE_LAYERS: [(f64, f64); 2] = [(1850.0, 1.0), (680.0, 1.45)];
+/// The haze noise's lattice repeats every this many cells on each axis (the shader hashes
+/// the cell index modulo it), and each layer's drift phase wraps at the same count, so a
+/// wrap moves the noise's input by a whole period and changes nothing on screen (#7925).
+/// 1,024 cells is 1.9 million units for the coarse layer and 696,000 for the fine one,
+/// longer than a worldspace, so the repeat itself is never seen [design]. Must match
+/// `HAZE_LATTICE_PERIOD` in `medium_air_local.wesl`.
+pub(crate) const HAZE_LATTICE_PERIOD: f64 = 1024.0;
+
+/// The haze's drift velocity (Bevy XZ, units a second) from the wind the trees sway in
+/// ([`crate::tree::wind_vector`]: xyz the direction it blows to, w the strength 0..1, the
+/// weather's wind byte over 255, faded with the weather), so trees, haze and dust share one
+/// wind (#7925). The speed is the haze's own [design]: 22 units a second plus 1.15 per wind
+/// byte. A direction that is not a finite number gives no drift.
+pub(crate) fn haze_drift_velocity(wind: Vec4) -> Vec2 {
+    let Some(dir) = Vec2::new(wind.x, wind.z).try_normalize() else {
+        return Vec2::ZERO;
+    };
+    let byte = if wind.w.is_finite() { wind.w.clamp(0.0, 1.0) * 255.0 } else { 0.0 };
+    dir * (22.0 + 1.15 * byte)
+}
+
+/// How far the wind has carried the haze, per noise layer, in that layer's cells: kept in
+/// `f64` within `0..`[`HAZE_LATTICE_PERIOD`] on each axis, so it neither loses precision
+/// over a long session nor jumps where it wraps.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HazeDrift {
+    cells: [bevy::math::DVec2; 2],
+}
+
+impl HazeDrift {
+    /// Carry the haze `dt` seconds along `velocity` (Bevy XZ, units a second).
+    pub(crate) fn advance(&mut self, velocity: Vec2, dt: f32) {
+        if !velocity.is_finite() || !dt.is_finite() {
+            return;
+        }
+        let moved = velocity.as_dvec2() * f64::from(dt);
+        for (phase, (cell, rate)) in self.cells.iter_mut().zip(HAZE_LAYERS) {
+            *phase = (*phase + moved * (rate / cell)).rem_euclid(bevy::math::DVec2::splat(HAZE_LATTICE_PERIOD));
+        }
+    }
+
+    /// The shader's `haze_drift`: xy the coarse layer's phase, zw the fine layer's, in cells.
+    pub(crate) fn uniform(&self) -> Vec4 {
+        let [a, b] = self.cells.map(|c| c.as_vec2());
+        Vec4::new(a.x, a.y, b.x, b.y)
+    }
+}
 
 /// One local point or spot light in `medium_air_local.wesl`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
@@ -89,8 +139,11 @@ pub struct AirLocalLightsUniform {
     pub header: Vec4,
     /// x: Mojave dust sigma_t; y: dawn/dusk valley & water mist sigma_t; z: water height; w: max haze distance.
     pub haze_params: Vec4,
-    /// xy: wind drift XZ; z: dust scale height; w: mist scale height.
+    /// xy: unused; z: dust scale height; w: mist scale height.
     pub haze_wind: Vec4,
+    /// Wind drift of the haze noise in cells ([`HazeDrift::uniform`]): xy the coarse
+    /// layer's, zw the fine layer's, each within `0..`[`HAZE_LATTICE_PERIOD`].
+    pub haze_drift: Vec4,
     /// rgb: Physical linear HDR sun/moon scatter light; w: local lamp dust boost.
     pub haze_sun: Vec4,
     /// rgb: Physical linear HDR horizon/ambient fill; w: near clear-air fade start.
@@ -104,6 +157,7 @@ impl Default for AirLocalLightsUniform {
             header: Vec4::new(0.0, 0.0, LOCAL_LIGHT_MAX_DIST, 0.0),
             haze_params: Vec4::new(0.0, 0.0, HAZE_NO_WATER, 0.0),
             haze_wind: Vec4::new(0.0, 0.0, HAZE_DUST_SCALE_H, HAZE_MIST_SCALE_H),
+            haze_drift: Vec4::ZERO,
             haze_sun: Vec4::new(0.0, 0.0, 0.0, 1.0),
             haze_ambient: Vec4::new(0.0, 0.0, 0.0, HAZE_NEAR_FADE),
             lights: [AirLocalLight::default(); MAX_AIR_LOCAL_LIGHTS],
@@ -319,7 +373,7 @@ pub(crate) fn collect_air_local_lights(
         (&GlobalTransform, &SpotLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>),
         Without<crate::flashlight::PlayerFlashlight>,
     >,
-    mut wind_drift: Local<Vec2>,
+    mut wind_drift: Local<HazeDrift>,
     mut out: ResMut<AirLocalLights>,
 ) {
     let tune = tuning.as_deref().copied().unwrap_or_default();
@@ -384,16 +438,13 @@ pub(crate) fn collect_air_local_lights(
 
     // Ground-hugging Mojave dust & valley/water mist parameters derived from WTHR + sky + worldspace.
     let outdoors = air_cam.is_some_and(|c| c.outdoors);
-    let (haze_params, haze_wind, haze_sun, haze_ambient) = if let Some(sky) = sky.as_deref().filter(|_| outdoors) {
+    let (haze_params, haze_wind, haze_drift, haze_sun, haze_ambient) = if let Some(sky) = sky.as_deref().filter(|_| outdoors) {
         let w = &sky.weather;
         let sun_elev = sky.sun_elevation();
         let (dust_sigma, mist_sigma, local_boost) = compute_ground_haze_densities(true, k, w.wind_speed, w.rainy, w.classification, sun_elev);
         let dt = time.as_deref().map_or(0.0, Time::delta_secs).clamp(0.0, 0.25);
-        // Prevailing Mojave SW wind (235 deg from north) unless overridden by script wind.
-        let wind_deg = sky.script_wind.unwrap_or(235.0);
-        let (ws, wc) = wind_deg.to_radians().sin_cos();
-        let speed_units = 22.0 + 1.15 * f32::from(w.wind_speed);
-        *wind_drift = (*wind_drift + Vec2::new(ws, -wc) * (speed_units * dt)).rem_euclid(Vec2::splat(65_536.0));
+        // The trees' wind (one source for trees, haze and dust, #7925).
+        wind_drift.advance(haze_drift_velocity(crate::tree::wind_vector(sky)), dt);
         let water_y = world
             .as_deref()
             .and_then(|wd| {
@@ -419,19 +470,21 @@ pub(crate) fn collect_air_local_lights(
         let active_haze = dust_sigma > 1e-8 || mist_sigma > 1e-8;
         (
             Vec4::new(dust_sigma, mist_sigma, water_y, if active_haze { HAZE_MAX_DIST } else { 0.0 }),
-            Vec4::new(wind_drift.x, wind_drift.y, HAZE_DUST_SCALE_H, HAZE_MIST_SCALE_H),
+            Vec4::new(0.0, 0.0, HAZE_DUST_SCALE_H, HAZE_MIST_SCALE_H),
+            wind_drift.uniform(),
             sun_scatter.extend(local_boost),
             amb_scatter.extend(HAZE_NEAR_FADE),
         )
     } else {
         let d = AirLocalLightsUniform::default();
-        (d.haze_params, d.haze_wind, d.haze_sun, d.haze_ambient)
+        (d.haze_params, d.haze_wind, d.haze_drift, d.haze_sun, d.haze_ambient)
     };
 
     let mut uniform = AirLocalLightsUniform {
         header: Vec4::new(count as f32, sigma_s, LOCAL_LIGHT_MAX_DIST, 0.0),
         haze_params,
         haze_wind,
+        haze_drift,
         haze_sun,
         haze_ambient,
         lights: [AirLocalLight::default(); MAX_AIR_LOCAL_LIGHTS],
@@ -752,6 +805,126 @@ mod tests {
         assert!(light_on_world_layer(Some(&RenderLayers::layer(0))));
         assert!(light_on_world_layer(Some(&RenderLayers::from_layers(&[0, 3]))));
         assert!(!light_on_world_layer(Some(&RenderLayers::layer(5))));
+    }
+
+    /// WGSL's `fract`: `x - floor(x)` (Rust's `fract` truncates toward zero instead).
+    fn wfract(v: Vec2) -> Vec2 {
+        v - v.floor()
+    }
+    /// The shader's `haze_lattice`, `hash21` and `value_noise_2d_periodic`, in f32 as there.
+    fn lattice(i: Vec2) -> Vec2 {
+        let p = HAZE_LATTICE_PERIOD as f32;
+        i - p * (i / p).floor()
+    }
+    fn hash21(p: Vec2) -> f32 {
+        let mut q = wfract(p * Vec2::new(0.1031, 0.1030));
+        q += q.dot(Vec2::new(q.y, q.x) + 33.33);
+        let r = (q.x + q.y) * q.x;
+        r - r.floor()
+    }
+    fn noise(p: Vec2) -> f32 {
+        let (i, f) = (p.floor(), wfract(p));
+        let u = f * f * (3.0 - 2.0 * f);
+        let h = |o: Vec2| hash21(lattice(i + o));
+        let (a, b, c, d) = (h(Vec2::ZERO), h(Vec2::X), h(Vec2::Y), h(Vec2::ONE));
+        let lerp = |x: f32, y: f32, t: f32| x + (y - x) * t;
+        lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y)
+    }
+    /// One layer's noise input as `haze_wisps` forms it: (lattice cell, place in the cell).
+    fn layer_input(world_xz: Vec2, layer: usize, drift: Vec4) -> (Vec2, Vec2, f32) {
+        let (cell, _) = HAZE_LAYERS[layer];
+        let phase = if layer == 0 { Vec2::new(drift.x, drift.y) } else { Vec2::new(drift.z, drift.w) };
+        let p = world_xz * (1.0 / cell as f32) - phase;
+        (lattice(p.floor()), wfract(p), noise(p))
+    }
+
+    #[test]
+    fn haze_shader_and_rust_agree_on_the_lattice_period() {
+        assert!(LOCAL_WGSL.contains(&format!("const HAZE_LATTICE_PERIOD: f32 = {HAZE_LATTICE_PERIOD:.1};")));
+        for (cell, _) in HAZE_LAYERS {
+            assert!(LOCAL_WGSL.contains(&format!("world_xz * (1.0 / {cell:.1})")), "{cell}");
+        }
+    }
+
+    #[test]
+    fn haze_noise_input_is_the_same_just_before_and_after_a_drift_wrap() {
+        let period = HAZE_LATTICE_PERIOD;
+        let speed = haze_drift_velocity(Vec4::new(1.0, 0.0, 0.0, 130.0 / 255.0)).x;
+        for (layer, &(cell, rate)) in HAZE_LAYERS.iter().enumerate() {
+            // Within a hundredth of a second of the wrap on both axes, both directions.
+            for sign in [1.0_f32, -1.0] {
+                let edge = if sign > 0.0 { period - 1e-3 } else { 1e-3 };
+                let mut before = HazeDrift::default();
+                before.cells[layer] = bevy::math::DVec2::splat(edge);
+                let mut after = before;
+                let dt = 0.02;
+                after.advance(Vec2::splat(sign * speed), dt);
+                // It did wrap.
+                let a = after.cells[layer];
+                assert!(if sign > 0.0 { a.x < 1.0 } else { a.x > period - 1.0 }, "layer {layer}: {a}");
+                // The continuous phase, unwrapped: where the noise must be.
+                let moved = f64::from(sign * speed) * f64::from(dt) * rate / cell;
+                let want = (edge + moved) as f32;
+                for world in [Vec2::ZERO, Vec2::new(12_345.0, -67_890.0), Vec2::new(-150_000.0, 90_000.0)] {
+                    let (ci, cf, cn) = {
+                        let p = world * (1.0 / cell as f32) - Vec2::splat(want);
+                        (lattice(p.floor()), wfract(p), noise(p))
+                    };
+                    let (wi, wf, wn) = layer_input(world, layer, after.uniform());
+                    assert_eq!(ci, wi, "layer {layer} at {world}");
+                    assert!((cf - wf).abs().max_element() < 1e-3, "layer {layer} at {world}: {cf} {wf}");
+                    assert!((cn - wn).abs() < 1e-3, "layer {layer} at {world}: {cn} {wn}");
+                    // And just before, the noise was within a step of it: no jump.
+                    let (_, _, bn) = layer_input(world, layer, before.uniform());
+                    assert!((bn - wn).abs() < 1e-2, "layer {layer} at {world}: {bn} {wn}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn haze_drift_keeps_its_precision_over_a_long_session() {
+        // Eight hours at the windiest weather, frame by frame at 60 fps, in one-hour steps of
+        // the same length: the phase stays in range and the wrap loses nothing.
+        let v = haze_drift_velocity(Vec4::new(0.6, 0.0, -0.8, 130.0 / 255.0));
+        let mut d = HazeDrift::default();
+        for _ in 0..8 * 3600 {
+            d.advance(v, 1.0);
+        }
+        let u = d.uniform();
+        assert!(u.cmpge(Vec4::ZERO).all() && u.cmplt(Vec4::splat(HAZE_LATTICE_PERIOD as f32)).all(), "{u}");
+        for (layer, (cell, rate)) in HAZE_LAYERS.into_iter().enumerate() {
+            let want = (v.as_dvec2() * (8.0 * 3600.0) * (rate / cell)).rem_euclid(bevy::math::DVec2::splat(HAZE_LATTICE_PERIOD));
+            assert!((d.cells[layer] - want).abs().max_element() < 1e-6, "layer {layer}");
+        }
+    }
+
+    #[test]
+    fn haze_drifts_with_the_trees_wind() {
+        let mut sky = crate::sky::SkyState::default();
+        sky.weather.wind_speed = 50;
+        sky.fade = 1.0;
+        for script in [None, Some(0.0), Some(90.0), Some(235.0)] {
+            sky.script_wind = script;
+            let tree = crate::tree::wind_vector(&sky);
+            let v = haze_drift_velocity(tree);
+            assert!(v.normalize().dot(Vec2::new(tree.x, tree.z)) > 0.9999, "{script:?}: {v} {tree}");
+            assert!((v.length() - (22.0 + 1.15 * 50.0)).abs() < 0.5, "{script:?}: {v}");
+            // The drift moves the pattern with the wind: the noise input at a point a little
+            // downwind later equals the input here now.
+            let mut d = HazeDrift::default();
+            let before = d.uniform();
+            d.advance(v, 1.0);
+            for (layer, &(_, rate)) in HAZE_LAYERS.iter().enumerate() {
+                let here = layer_input(Vec2::new(500.0, -300.0), layer, before);
+                let downwind = layer_input(Vec2::new(500.0, -300.0) + v * rate as f32, layer, d.uniform());
+                assert_eq!(here.0, downwind.0, "{script:?} layer {layer}");
+                assert!((here.1 - downwind.1).abs().max_element() < 1e-4, "{script:?} layer {layer}");
+            }
+        }
+        // No direction, no drift.
+        assert_eq!(haze_drift_velocity(Vec4::new(f32::NAN, 0.0, 0.0, 0.5)), Vec2::ZERO);
+        assert_eq!(haze_drift_velocity(Vec4::ZERO), Vec2::ZERO);
     }
 
     #[test]

@@ -116,21 +116,42 @@ const GREY_BLOOD_TEXTURES: &[(&str, u8)] = &[("decals\\fxbloodsplatterdecals01.d
 /// the median showed the colour itself and every brighter texel above it, a flat,
 /// saturated "ketchup" red in daylight [design, #6939: player reports R-UVSVRP4Y,
 /// R-HHBBXSFA, R-2KT3HLHS]. No texel is brighter than the DODT colour, and the base colour
-/// (not clamped in PBR) stays at 1 or below. The original's look is observer check
-/// 5447-blood-decal-colour.
-fn decal_tint(color: [u8; 3], diffuse: &str, splatter: bool) -> Color {
+/// (not clamped in PBR) stays at 1 or below.
+///
+/// No blood is lighter than the human blood: the brightest texel's strongest channel is
+/// at most [`BLOOD_PEAK`], the hue and saturation stay the DODT colour's. The insects'
+/// colours are near white (`BloodSpoutBugData` (241, 255, 193), `BloodSpoutAntData`
+/// (255, 245, 176) [observed: `fnvtool esm decode`, FalloutNV.esm IPCT 0x000B549D and
+/// 0x00031DE6, each one's own DODT colour]); shown at full strength they came out a
+/// pale grey-white under the sun, next to the bugs' pale green spray [design, #6976:
+/// player report R-AJLWGHB8]. Darkened to the human blood's lightness they read as an
+/// olive or khaki goo. The original's look is observer checks 5447-blood-decal-colour
+/// and 6976-radscorpion-decal-colour.
+///
+/// `world` is a decal on the world (a splatter behind a shot actor or a dismembered
+/// limb's blood), not on a body.
+fn decal_tint(color: [u8; 3], diffuse: &str, world: bool) -> Color {
     let [r, g, b] = color;
     let tint = Color::srgb_u8(r, g, b);
     let key = diffuse.replace('/', "\\").to_ascii_lowercase();
-    match GREY_BLOOD_TEXTURES.iter().find(|(path, _)| key.ends_with(path)).filter(|_| splatter) {
+    match GREY_BLOOD_TEXTURES.iter().find(|(path, _)| key.ends_with(path)).filter(|_| world) {
         Some(&(_, brightest)) => {
-            let gain = 1.0 / Color::srgb_u8(brightest, brightest, brightest).to_linear().red;
             let l = tint.to_linear();
+            let peak = l.red.max(l.green).max(l.blue);
+            let cap = Color::srgb_u8(BLOOD_PEAK, 0, 0).to_linear().red;
+            let lighten = if peak > cap { cap / peak } else { 1.0 };
+            let gain = lighten / Color::srgb_u8(brightest, brightest, brightest).to_linear().red;
             Color::LinearRgba(LinearRgba::new(l.red * gain, l.green * gain, l.blue * gain, 1.0))
         }
         None => tint,
     }
 }
+
+/// The strongest channel of the human blood's DODT colour, `BloodSpoutRedData`
+/// (0x0002ED48) (170, 0, 4) [observed: `fnvtool esm decode`, FalloutNV.esm IPCT
+/// 0x0002ED48, its own DODT colour]: the lightest any blood splatter on
+/// the grey blood texture is drawn ([`decal_tint`]) [design, #6976].
+const BLOOD_PEAK: u8 = 170;
 
 pub const NOTE: &str = "Bullet holes, scorch marks and blood splatters kept on the world before the oldest fade out over 10 seconds. Higher limits cost GPU time.";
 
@@ -505,7 +526,7 @@ fn place(
         };
         let material = materials.add(ForwardDecalMaterial {
             base: StandardMaterial {
-                base_color: decal_tint(data.color, diffuse, hit.splatter),
+                base_color: decal_tint(data.color, diffuse, hit.actor.is_none()),
                 base_color_texture: Some(base),
                 specular_texture: normal.clone().filter(|_| masked),
                 normal_map_texture: normal,
@@ -841,7 +862,7 @@ mod tests {
         let before = world.resource::<Decals>().placed;
         let mut hits = world.resource_mut::<Messages<ImpactFx>>();
         hits.clear();
-        hits.write(ImpactFx { impact, shooter: FormId(0), point: [5.0, 6.0, 7.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: splatter, no_decal: false, splatter });
+        hits.write(ImpactFx { impact, shooter: FormId(0), point: [5.0, 6.0, 7.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: splatter, no_decal: false, splatter, shot: None });
         world.run_system_once(place).unwrap();
         assert_eq!(world.resource::<Decals>().placed, before + 1, "actual impact producer must create the recipient");
         let entity = world.resource::<Decals>().live.back().unwrap().entity;
@@ -939,7 +960,7 @@ mod tests {
             };
             let material = emit_decal(&mut world, Some(name), false);
             let h = material.normal_map_texture.as_ref().unwrap();
-            bc5_fixture::normal(world.resource::<Assets<Image>>(), h, size);
+            bc5_fixture::normal(world.resource::<Assets<Image>>(), h, size, name == "unsigned.dds");
             assert_ne!(h, &linear);
             assert_eq!(material.reflectance, nvf_assets::nif_spawn::UNMASKED_SPECULAR);
             assert!(material.specular_texture.is_none(), "synthesized alpha is not a decal mask");
@@ -1040,11 +1061,11 @@ mod tests {
     }
 
     fn hit_world(x: f32) -> ImpactFx {
-        ImpactFx { impact: FormId(0x202), shooter: FormId(0), point: [x, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false }
+        ImpactFx { impact: FormId(0x202), shooter: FormId(0), point: [x, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None }
     }
 
     fn hit_actor(actor: u32) -> ImpactFx {
-        ImpactFx { impact: FormId(0x202), shooter: FormId(0), point: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: Some(actor), no_spray: false, no_decal: false, splatter: false }
+        ImpactFx { impact: FormId(0x202), shooter: FormId(0), point: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: Some(actor), no_spray: false, no_decal: false, splatter: false, shot: None }
     }
 
     /// #3776: A world decal under the limit stays indefinitely (well past `DECAL_LIFETIME`),
@@ -1254,17 +1275,26 @@ mod tests {
         let median = Color::LinearRgba(LinearRgba::new(red.red * lin(49), 0.0, red.blue * lin(49), 1.0)).to_srgba();
         assert!(median.red > 100.0 / 255.0 && median.red < 130.0 / 255.0, "the median texel: {median:?}");
         assert!(want.red * lin(49) < 0.02, "the plain multiply is near black");
-        // Insect blood (255, 245, 176) and (241, 255, 193): no texel brighter than white
-        // (PR #5658 review), the brightest one the colour itself.
-        for colour in [[255, 245, 176], [241, 255, 193]] {
+        // #6976: insect blood (255, 245, 176), (241, 255, 193) and the glowing ones'
+        // (215, 255, 94) keep their hue, but no lighter than the human blood: the brightest
+        // texel's strongest channel is the red's 170, not near white.
+        for colour in [[255, 245, 176], [241, 255, 193], [215, 255, 94]] {
             let t = decal_tint(colour, r"Decals\FXBloodSplatterDecals01.dds", true).to_linear();
             let want = Color::srgb_u8(colour[0], colour[1], colour[2]).to_linear();
-            for (c, w) in [(t.red, want.red), (t.green, want.green), (t.blue, want.blue)] {
-                assert!(c * lin(74) <= 1.0 + 1e-5, "{colour:?} gives {t:?}, brighter than white");
-                assert!((c * lin(74) - w).abs() < 1e-4, "{colour:?} gives {t:?}");
+            let top = [t.red, t.green, t.blue].map(|c| c * lin(74));
+            let peak = top.iter().fold(0.0f32, |a, &c| a.max(c));
+            assert!((peak - want.red.max(want.green).max(want.blue) * lin(170)).abs() < 1e-4, "{colour:?} gives {t:?}");
+            assert!((peak - Color::srgb_u8(170, 170, 170).to_linear().red).abs() < 1e-4, "{colour:?}: as light as the red");
+            for (c, w) in top.iter().zip([want.red, want.green, want.blue]) {
+                assert!((c / peak - w / want.red.max(want.green).max(want.blue)).abs() < 1e-4, "{colour:?} keeps its hue: {t:?}");
             }
         }
-        // Not a splatter, or another texture: the plain multiply.
+        // The bug blood's median texel reads as an olive green, not near white (it was
+        // about sRGB (167, 180, 135)).
+        let bug = decal_tint([241, 255, 193], r"Decals\FXBloodSplatterDecals01.dds", true).to_linear();
+        let median = Color::LinearRgba(LinearRgba::new(bug.red * lin(49), bug.green * lin(49), bug.blue * lin(49), 1.0)).to_srgba();
+        assert!(median.green < 130.0 / 255.0 && median.green > median.red && median.red > median.blue, "the bug blood's median texel: {median:?}");
+        // On a body, or another texture: the plain multiply.
         assert_eq!(decal_tint([170, 0, 4], r"Decals\FXBloodSplatterDecals01.dds", false), Color::srgb_u8(170, 0, 4));
         assert_eq!(decal_tint([255, 255, 255], r"Decals\ImpactDecalBallistic01.dds", true), Color::srgb_u8(255, 255, 255));
     }

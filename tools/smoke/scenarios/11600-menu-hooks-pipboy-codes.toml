@@ -1,0 +1,24 @@
+[[scenario]]
+name = "menu-hooks-pipboy-codes"
+source = "docs/design/script-stubs.md §3.15: the Pip-Boy reports its pages' MenuMode codes (STATS 1003, DATA 1023, ITEMS 1002); ResetPipboyManager puts its pages back to ITEMS and its light (the flashlight) off; AutoDisplayObjectives 1 holds the objective list on the HUD (the test aid call:)"
+areas = ["scripts", "pipboy", "menus"]
+paths = [
+  "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/quest_messages.rs", "crates/fnv-game/src/functions/ui.rs",
+  "crates/fnv-game/src/functions/misc.rs", "crates/fnv-game/src/game.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPBOY = "14:open,15:page=stats,16:page=data,17:page=items,18:page=data,19:close", NVF_PLAY_TEST_CONTROL = "21:flashlight", NVF_PLAY_TEST_SCRIPT = "23:call:-:ResetPipboyManager,24:call:-:AutoDisplayObjectives:1,26:call:-:AutoDisplayObjectives:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 32
+order = [[
+  "pipboy: menu code 1003",
+  "pipboy: menu code 1023",
+  "pipboy: menu code 1002",
+  "pipboy: menu code 1023",
+  "pipboy: down",
+  "flashlight: on",
+  "script: test aid calls ResetPipboyManager",
+  "flashlight: off",
+  "pipboy: manager reset (ResetPipboyManager): page ITEMS tab Weapons, light off",
+  "quest messages: objectives held on screen (AutoDisplayObjectives)",
+  "quest messages: objectives go after their time (AutoDisplayObjectives)",
+]]

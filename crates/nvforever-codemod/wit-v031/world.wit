@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Code-mod API 0.3.1. The frozen 0.1, 0.2, and 0.3 packages are the checked
+// copies under deps/api-0.1.0, deps/api-0.2.0, and deps/api-0.3.0.
+package nvforever:api@0.3.1;
+
+// Gated by `input.bind` (api = "0.3.1").
+interface input-camera-ext {
+    use nvforever:api/types@0.1.0.{error};
+    use nvforever:api/modifier-types@0.2.0.{layer-spec};
+    use nvforever:api/input-camera@0.2.0.{camera-layer-patch};
+
+    enum body-visibility {
+        inherit,
+        hide-third-person,
+        hide-all,
+    }
+
+    set-camera-layer-with-body: func(
+        spec: layer-spec,
+        patch: camera-layer-patch,
+        visibility: body-visibility,
+    ) -> result<_, error>;
+}
+
+// Gated by `assets.preload` (api = "0.3.1").
+interface assets {
+    use nvforever:api/types@0.1.0.{error};
+
+    enum asset-kind {
+        static-gltf,
+        skinned-gltf,
+        pcm-voice,
+        lip,
+    }
+
+    enum failure-reason {
+        invalid-asset,
+        unsupported-format,
+        budget,
+        timeout,
+        no-support,
+        no-path,
+        retired,
+        internal,
+    }
+
+    record asset-request {
+        path: string,
+        kind: asset-kind,
+    }
+
+    record asset-ticket {
+        token: u64,
+    }
+
+    variant asset-state {
+        queued,
+        preparing,
+        uploading,
+        ready,
+        cancelled,
+        failed(failure-reason),
+    }
+
+    record asset-budget-snapshot {
+        cpu-staging-bytes: u64,
+        gpu-resident-bytes: u64,
+        cpu-staging-cap-bytes: u64,
+        gpu-resident-cap-bytes: u64,
+        pending-jobs: u32,
+        pending-job-cap: u32,
+        cache-hits: u64,
+        budget-denials: u64,
+    }
+
+    preload: func(request: asset-request) -> result<asset-ticket, error>;
+    get-status: func(ticket: asset-ticket) -> result<asset-state, error>;
+    cancel: func(ticket: asset-ticket) -> result<bool, error>;
+    release: func(ticket: asset-ticket) -> result<_, error>;
+    budget-snapshot: func() -> result<asset-budget-snapshot, error>;
+}
+
+// Gated by `world.build` (api = "0.3.1").
+interface world-builder-ext {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/world-builder@0.3.0.{owned-handle as cell-handle};
+    use assets.{failure-reason};
+    use nvforever:api/anim-ik@0.3.0.{owned-handle as rig-handle};
+    record interactable {
+        key: string,
+        label: string,
+        action: string,
+        %world: u32,
+        interior: option<u32>,
+        rig: option<rig-handle>,
+        position: vec3,
+        radius: f32,
+    }
+    register-interactable: func(spec: interactable) -> result<u32, error>;
+    unregister-interactable: func(handle: u32) -> result<bool, error>;
+
+    enum environment-kind {
+        interior,
+        exterior,
+        sheltered-exterior,
+    }
+
+    record environment-spec {
+        kind: environment-kind,
+        climate: option<u32>,
+    }
+
+    record travel-ticket {
+        token: u64,
+    }
+
+    record arrival {
+        cell: cell-handle,
+        feet: vec3,
+        heading-deg: f32,
+    }
+
+    variant travel-state {
+        pending,
+        committed(arrival),
+        cancelled,
+        superseded,
+        failed(failure-reason),
+    }
+
+    set-cell-environment: func(cell: cell-handle, spec: environment-spec) -> result<_, error>;
+    request-travel: func(
+        cell: cell-handle,
+        feet: option<vec3>,
+        heading-deg: option<f32>,
+    ) -> result<travel-ticket, error>;
+    travel-status: func(ticket: travel-ticket) -> result<travel-state, error>;
+    cancel-travel: func(ticket: travel-ticket) -> result<bool, error>;
+    release-travel: func(ticket: travel-ticket) -> result<_, error>;
+}
+
+// Gated by `events` (api = "0.3.1").
+interface events-v031 {
+    use assets.{asset-ticket, asset-state};
+    use world-builder-ext.{travel-ticket, travel-state};
+    use nvforever:api/types@0.1.0.{vec3};
+    record activation { handle: u32, key: string, player: u32, position: vec3 }
+
+    enum extension-event-kind {
+        travel-finished,
+        asset-finished,
+        interactable-activated,
+    }
+
+    variant extension-event {
+        travel-finished(tuple<travel-ticket, travel-state>),
+        asset-finished(tuple<asset-ticket, asset-state>),
+        interactable-activated(activation),
+    }
+
+    subscribe-v031: func(kind: extension-event-kind);
+    unsubscribe-v031: func(kind: extension-event-kind);
+}
+
+// Gated by anim.rig. Voice additionally requires audio.play.
+interface anim-ik-ext {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/anim-ik@0.3.0.{owned-handle as rig-handle};
+    use nvforever:api/modifier-types@0.2.0.{owned-handle as sound-handle};
+    enum motion-state { moving, arrived, cancelled, blocked, no-support }
+    move-rig-to: func(rig: rig-handle, destination: vec3, speed: f32, ground: bool) -> result<u32, error>;
+    motion-status: func(ticket: u32) -> result<motion-state, error>;
+    cancel-motion: func(ticket: u32) -> result<bool, error>;
+    set-rig-morph: func(rig: rig-handle, target: string, weight: f32) -> result<_, error>;
+    clear-rig-morph: func(rig: rig-handle, target: string) -> result<_, error>;
+    record voice { audio: string, lip: option<string>, jaw: option<string>, channels: list<tuple<string, string>>, fade-ms: u32 }
+    play-voice-with-lip: func(rig: rig-handle, spec: voice) -> result<sound-handle, error>;
+}
+
+// Gated by `audio.play` (api = "0.3.1").
+interface audio-3d-ext {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, vec3, error};
+    use nvforever:api/modifier-types@0.2.0.{owned-handle};
+
+    variant sound-source-ex {
+        asset(string),
+        form(form-id),
+        vfs-path(string),
+    }
+
+    record initial-audio-decision {
+        send: option<f32>,
+        no-reverb: bool,
+        level-db: option<f32>,
+        muffle: option<f32>,
+        lowpass-hz: option<f32>,
+    }
+
+    record play-sound-options {
+        category: option<string>,
+        initial-decision: option<initial-audio-decision>,
+    }
+
+    is-playing: func(handle: owned-handle) -> bool;
+    stop-sound-fade: func(handle: owned-handle, fade-ms: u32) -> result<_, error>;
+    play-sound-2d-ex: func(
+        source: sound-source-ex,
+        volume: f32,
+        pitch: f32,
+        opts: play-sound-options,
+    ) -> result<owned-handle, error>;
+    play-sound-3d-ex: func(
+        source: sound-source-ex,
+        pos: vec3,
+        volume: f32,
+        pitch: f32,
+        min-dist: f32,
+        max-dist: f32,
+        opts: play-sound-options,
+    ) -> result<owned-handle, error>;
+    attach-sound-to-ref-ex: func(
+        source: sound-source-ex,
+        target: ref-id,
+        volume: f32,
+        pitch: f32,
+        min-dist: f32,
+        max-dist: f32,
+        loop-audio: bool,
+        opts: play-sound-options,
+    ) -> result<owned-handle, error>;
+}
+
+// Gated by `game.read` (api = "0.3.1").
+interface spatial-query-ext {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/spatial-query@0.2.0.{ray-hit};
+
+    enum ray-filter {
+        sound,
+        sight,
+        static-only,
+    }
+
+    record ray {
+        %from: vec3,
+        to: vec3,
+    }
+
+    raycast-batch: func(rays: list<ray>, filter: ray-filter) -> result<list<option<ray-hit>>, error>;
+}
+
+// Gated by `world.sim` (api = "0.3.1").
+interface world-sim-ext {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/world-sim@0.3.0.{reverb-preset, reverb-zone-shape};
+
+    record reverb-preset-params {
+        room: s32,
+        room-hf: s32,
+        room-rolloff: f32,
+        decay-time: f32,
+        decay-hf-ratio: f32,
+        reflections: s32,
+        reflections-delay: f32,
+        reverb: s32,
+        reverb-delay: f32,
+        diffusion: f32,
+        density: f32,
+        hf-reference: f32,
+    }
+
+    variant reverb-preset-choice {
+        named(reverb-preset),
+        custom(reverb-preset-params),
+    }
+
+    record custom-reverb-zone-spec {
+        world-id: u32,
+        cell-id: option<u32>,
+        center: vec3,
+        half-extents: vec3,
+        shape: reverb-zone-shape,
+        preset: reverb-preset-choice,
+        wet-scale: f32,
+        occlusion-boost: f32,
+        priority: s32,
+        fade-distance: f32,
+    }
+
+    set-custom-reverb-zone: func(layer: string, spec: custom-reverb-zone-spec) -> result<_, error>;
+    /// Override the listener's active room reverb preset (takes precedence over spatial zones
+    /// and vanilla `XCAS`). Linearly ramps the wet scale used by new sounds from `0.0` to `1.0`
+    /// over `fade-ms` (`0..=5000`) on activation or preset change, or from the current scale to
+    /// `0.0` before restoring prior reverb on clear. Playing sounds keep the preset and wet send
+    /// chosen at start. Use `audio-live.set-send` only on sounds that started with a wet decoder.
+    set-listener-override: func(preset: option<reverb-preset-params>, fade-ms: u32) -> result<_, error>;
+    preset-at: func(pos: vec3) -> option<reverb-preset-params>;
+}
+
+// Gated by `audio.control` (api = "0.3.1").
+interface audio-live {
+    use nvforever:api/types@0.1.0.{form-id, ref-id, vec3, error};
+    use world-sim-ext.{reverb-preset-params};
+
+    type sound-id = u64;
+
+    record sound-info {
+        id: sound-id,
+        form: option<form-id>,
+        path: string,
+        category: string,
+        source: option<ref-id>,
+        position: option<vec3>,
+        looping: bool,
+        reverb-control: u8,
+        min-distance: f32,
+        max-distance: f32,
+        distance-gain: f32,
+    }
+
+    record listener-info {
+        position: vec3,
+        forward: vec3,
+        up: vec3,
+        cell: option<form-id>,
+        interior: bool,
+    }
+
+    record audio-decision {
+        send: option<f32>,
+        preset: option<reverb-preset-params>,
+        no-reverb: bool,
+        level-db: option<f32>,
+        lift: option<f32>,
+        muffle: option<f32>,
+        lowpass-hz: option<f32>,
+    }
+
+    record sound-start-item {
+        info: sound-info,
+        built-in: audio-decision,
+    }
+
+    record category-audio-rule {
+        send-scale: option<f32>,
+        muffle-scale: option<f32>,
+        level-db: option<f32>,
+        lowpass-hz: option<f32>,
+        no-reverb: option<bool>,
+    }
+
+    set-category-rule: func(category: string, rule: category-audio-rule) -> result<_, error>;
+    clear-category-rule: func(category: string) -> result<bool, error>;
+    register-sound-hook: func(categories: list<string>) -> result<_, error>;
+    active-sounds: func() -> list<sound-info>;
+    listener: func() -> listener-info;
+    set-muffle: func(id: sound-id, k: f32, ease-ms: u32) -> result<_, error>;
+    /// Adjust the wet send on an existing reverb decoder. Dry starts remain dry.
+    set-send: func(id: sound-id, send: f32, ease-ms: u32) -> result<_, error>;
+    set-gain: func(id: sound-id, db: f32, ease-ms: u32) -> result<_, error>;
+    set-lowpass: func(id: sound-id, hz: f32, ease-ms: u32) -> result<_, error>;
+    clear: func(id: sound-id) -> result<_, error>;
+}
+
+world code-mod-host-v031 {
+    include nvforever:api/code-mod-host-v03@0.3.0;
+    import input-camera-ext;
+    import assets;
+    import world-builder-ext;
+    import anim-ik-ext;
+    import events-v031;
+    import audio-3d-ext;
+    import spatial-query-ext;
+    import world-sim-ext;
+    import audio-live;
+}
+
+world code-mod-v031 {
+    include nvforever:api/code-mod-v03@0.3.0;
+    import input-camera-ext;
+    import assets;
+    import world-builder-ext;
+    import anim-ik-ext;
+    import events-v031;
+    import audio-3d-ext;
+    import spatial-query-ext;
+    import world-sim-ext;
+    import audio-live;
+    use events-v031.{extension-event};
+    use audio-live.{audio-decision, sound-id, sound-start-item};
+    export on-event-v031: func(e: extension-event);
+    export on-sounds-start: func(items: list<sound-start-item>) -> list<audio-decision>;
+    export on-audio-tick: func(dt: f32);
+    export on-sounds-stop: func(ids: list<sound-id>);
+}

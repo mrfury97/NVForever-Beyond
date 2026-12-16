@@ -84,8 +84,11 @@ impl Game<'_> {
         } / aim_move_div.max(1.0);
         let standing = if m.sneaking { 0.0 } else { setting(self, "fStandingSpreadPenalty", 0.1) };
 
-        let left_arm = self.is_crippled(actor, crate::combat::LEFT_ARM);
-        let right_arm = self.is_crippled(actor, crate::combat::RIGHT_ARM);
+        // Ignore Crippled Limbs (72) takes the crippled arms out of the spread
+        // [documented: GECK wiki Stats List].
+        let ignore = self.ignores_crippled_limbs(actor);
+        let left_arm = !ignore && self.is_crippled(actor, crate::combat::LEFT_ARM);
+        let right_arm = !ignore && self.is_crippled(actor, crate::combat::RIGHT_ARM);
         // Crippled-arm spread penalty by `WEAP.DNAM.animation_type`
         // [observed: `w4d_09_spread_all_anim_types` in `wave4d_extenders.json` (#3802 / PR #3803)
         // and `w6t2p2_07_spread_anim_7_9_2_1_0` in `wave6_t2_observed_matches.json` (2026-11-24:

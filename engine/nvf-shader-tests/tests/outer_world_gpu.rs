@@ -126,6 +126,8 @@ fn outer_world_draw_main_pass_validates_in_display_and_physical_pbr() {
                         }
                         if multisampled {
                             defs.push("MULTISAMPLED");
+                        } else {
+                            defs.push("NVF_SURFACE_BUFFER");
                         }
                         let compiled = compiler.compile("nvforever/outer_world_draw.wesl", &defs);
                         assert!(

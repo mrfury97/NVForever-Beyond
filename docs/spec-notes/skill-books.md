@@ -96,7 +96,7 @@ No skill book carries the flag (§1).
 - Unit tests: `fnv_game::books` (points, the top), `fnv-sim` synthetic tests (a skill book
   used up, a plain book refused, a book that can't be taken stays unless a script
   activates it).
-- Smoke test `skill-books` (tools/smoke/scenarios.toml): two Guns and Bullets given, one
+- Smoke test `skill-books` (tools/smoke/scenarios/): two Guns and Bullets given, one
   read from the inventory menu, Comprehension added, the second read: Guns +3, then +4
   with the perk, Books Read 1 then 2.
 

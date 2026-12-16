@@ -120,7 +120,7 @@ fn with_fight(test: impl FnOnce(&mut Pilot, &mut Hands<'_, '_>)) {
         ..Default::default()
     };
     let mut nav = crate::nav::NavState::without_graph();
-    nav.graph = fnv_nav::NavGraph::assemble(&[(&mesh, Some(CELL.0), Some(space))]);
+    nav.graph = std::sync::Arc::new(fnv_nav::NavGraph::assemble(&[(&mesh, Some(CELL.0), Some(space))]));
     let mut index = fnv_world::WorldIndex::default();
     index.cells.insert(CELL.0, fnv_world::index::Cell { form_id: CELL.0, data_flags: 1, ..Default::default() });
     world.index = Box::leak(Box::new(index));

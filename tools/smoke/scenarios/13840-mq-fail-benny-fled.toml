@@ -1,0 +1,28 @@
+[[scenario]]
+name = "mq-fail-benny-fled"
+kind = "tool"
+source = "the headless main-quest branch walkthrough crates/fnv-game/walkthrough/fail-benny-fled.actions.json: Benny talked out of the ambush and fled (VMQTops 80 with VStoryEventBennyFled), Vulpes and the Fort with the chip on Caesar, the chip handed back (VMQ02 5), the vault destroyed (VMQHouse1 fails, 110), Benny's fate (VMQ02 objective 8) and Benny killed at the Fort (objective 9)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-benny-fled.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-benny-fled.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQTops 20 (invited to the suite).stage", equals = 20, label = "fail-benny-fled, milestone: VMQTops 20 (invited to the suite): stage = 20" },
+  { json = "observations.?label=milestone: VMQTops 20 (invited to the suite).var.bennyambush", equals = 1.0, label = "fail-benny-fled, milestone: VMQTops 20 (invited to the suite): var.bennyambush = 1.0" },
+  { json = "observations.?label=milestone: Benny fled (VStoryEventBennyFled).value", equals = 1.0, label = "fail-benny-fled, milestone: Benny fled (VStoryEventBennyFled): value = 1.0" },
+  { json = "observations.?label=milestone: VMQTops 80 (Benny fled).done.80", equals = true, label = "fail-benny-fled, milestone: VMQTops 80 (Benny fled): done.80 = true" },
+  { json = "observations.?label=milestone: VMQTops 80 (Benny fled).completed", equals = true, label = "fail-benny-fled, milestone: VMQTops 80 (Benny fled): completed = true" },
+  { json = "observations.?label=milestone: VMQ02 1 (sent to the Fort).found", equals = true, label = "fail-benny-fled, milestone: VMQ02 1 (sent to the Fort): found = true" },
+  { json = "observations.?label=milestone: VMQ02 2 (at the Fort).found", equals = true, label = "fail-benny-fled, milestone: VMQ02 2 (at the Fort): found = true" },
+  { json = "observations.?label=milestone: VMQ02 3 (met Caesar).found", equals = true, label = "fail-benny-fled, milestone: VMQ02 3 (met Caesar): found = true" },
+  { json = "observations.?label=milestone: VMQ02 5 (chip handed back).found", equals = true, label = "fail-benny-fled, milestone: VMQ02 5 (chip handed back): found = true" },
+  { json = "observations.?label=milestone: VMQ02 7 (vault destroyed).found", equals = true, label = "fail-benny-fled, milestone: VMQ02 7 (vault destroyed): found = true" },
+  { json = "observations.?label=fail: VMQHouse1 110 (vault destroyed).failed", equals = true, label = "fail-benny-fled, fail: VMQHouse1 110 (vault destroyed): failed = true" },
+  { json = "observations.?label=fail: VMQHouse1 110 (vault destroyed).stage", equals = 110, label = "fail-benny-fled, fail: VMQHouse1 110 (vault destroyed): stage = 110" },
+  { json = "observations.?label=milestone: VMQ02 objective 8 (deal with Benny).objective.8.displayed", equals = true, label = "fail-benny-fled, milestone: VMQ02 objective 8 (deal with Benny): objective.8.displayed = true" },
+  { json = "observations.?label=milestone: Benny killed at the Fort.value", equals = 1.0, label = "fail-benny-fled, milestone: Benny killed at the Fort: value = 1.0" },
+  { json = "observations.?label=final: the chip on the player.count", equals = 1, label = "fail-benny-fled, final: the chip on the player: count = 1" },
+  { json = "observations.?label=final: VMQ02 objective 9 (Benny dealt with, the chip back).failed", equals = false, label = "fail-benny-fled, final: VMQ02 objective 9 (Benny dealt with, the chip back): failed = false" },
+  { json = "observations.?label=final: VMQ02 objective 9 (Benny dealt with, the chip back).stage", equals = 10, label = "fail-benny-fled, final: VMQ02 objective 9 (Benny dealt with, the chip back): stage = 10" },
+  { json = "observations.?label=final: VMQ02 objective 9 (Benny dealt with, the chip back).running", equals = true, label = "fail-benny-fled, final: VMQ02 objective 9 (Benny dealt with, the chip back): running = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the fail paths, their ways on and the stalls are in the fails report (handoff doc section to be added by the coordinator)"

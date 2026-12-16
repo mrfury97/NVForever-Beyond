@@ -1,0 +1,41 @@
+# ---- walk4 mainfac chains (issue #918) ----
+
+[[scenario]]
+name = "mq-gi-blues"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/gi-blues.actions.json (the Kings' tribe outcome the Yes Man / House chains give as done), G.I. Blues (VMS19): the King's job and Orris (stage 10), the beaten locals (30), the soldiers (40), the NCR barker's quiz and the supply drop (objective 90), the runner's news and the King's StartConversation (50), the NCR troops killed, the King's greeting (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/gi-blues.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/gi-blues.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS19 10.stage", equals = 10, label = "gi-blues milestone: VMS19 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS19 10.done.10", equals = true, label = "gi-blues milestone: VMS19 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS19 10.objective.10.displayed", equals = true, label = "gi-blues milestone: VMS19 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS19 30.stage", equals = 30, label = "gi-blues milestone: VMS19 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS19 30.done.30", equals = true, label = "gi-blues milestone: VMS19 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS19 30.objective.31.completed", equals = true, label = "gi-blues milestone: VMS19 30: objective.31.completed = true" },
+  { json = "observations.?label=milestone: VMS19 30.objective.60.displayed", equals = true, label = "gi-blues milestone: VMS19 30: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VMS19 objective 65.objective.60.completed", equals = true, label = "gi-blues milestone: VMS19 objective 65: objective.60.completed = true" },
+  { json = "observations.?label=milestone: VMS19 objective 65.objective.65.displayed", equals = true, label = "gi-blues milestone: VMS19 objective 65: objective.65.displayed = true" },
+  { json = "observations.?label=milestone: VMS19 40.stage", equals = 40, label = "gi-blues milestone: VMS19 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS19 40.done.40", equals = true, label = "gi-blues milestone: VMS19 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS19 40.objective.65.completed", equals = true, label = "gi-blues milestone: VMS19 40: objective.65.completed = true" },
+  { json = "observations.?label=milestone: VMS19 40.objective.70.displayed", equals = true, label = "gi-blues milestone: VMS19 40: objective.70.displayed = true" },
+  { json = "observations.?label=milestone: VMS19 password.objective.75.completed", equals = true, label = "gi-blues milestone: VMS19 password: objective.75.completed = true" },
+  { json = "observations.?label=milestone: VMS19 password.objective.80.displayed", equals = true, label = "gi-blues milestone: VMS19 password: objective.80.displayed = true" },
+  { json = "observations.?label=milestone: VMS19 password.var.LearnedPassword", equals = 1.0, label = "gi-blues milestone: VMS19 password: var.LearnedPassword = 1.0" },
+  { json = "observations.?label=milestone: VMS19 50.stage", equals = 50, label = "gi-blues milestone: VMS19 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS19 50.done.50", equals = true, label = "gi-blues milestone: VMS19 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS19 50.objective.90.completed", equals = true, label = "gi-blues milestone: VMS19 50: objective.90.completed = true" },
+  { json = "observations.?label=milestone: VMS19 50.objective.95.displayed", equals = true, label = "gi-blues milestone: VMS19 50: objective.95.displayed = true" },
+  { json = "observations.?label=milestone: VMS19 50.var.NCRFight", equals = 1.0, label = "gi-blues milestone: VMS19 50: var.NCRFight = 1.0" },
+  { json = "observations.?label=milestone: VMS19 objective 100.var.NumNCRKilled", equals = 7.0, label = "gi-blues milestone: VMS19 objective 100: var.NumNCRKilled = 7.0" },
+  { json = "observations.?label=milestone: VMS19 objective 100.objective.96.completed", equals = true, label = "gi-blues milestone: VMS19 objective 100: objective.96.completed = true" },
+  { json = "observations.?label=milestone: VMS19 objective 100.objective.100.displayed", equals = true, label = "gi-blues milestone: VMS19 objective 100: objective.100.displayed = true" },
+  { json = "observations.?label=final: VMS19 100.stage", equals = 100, label = "gi-blues final: VMS19 100: stage = 100" },
+  { json = "observations.?label=final: VMS19 100.done.100", equals = true, label = "gi-blues final: VMS19 100: done.100 = true" },
+  { json = "observations.?label=final: VMS19 100.completed", equals = true, label = "gi-blues final: VMS19 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "gi-blues: no step fails" },
+  { json = "given_errors.*", count = 0, label = "gi-blues: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and data notes are in the walk4 main-quest/faction group's report (issue #918)"

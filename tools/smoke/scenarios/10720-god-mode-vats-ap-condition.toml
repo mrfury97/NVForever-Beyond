@@ -1,0 +1,19 @@
+[[scenario]]
+name = "god-mode-vats-ap-condition"
+source = "issue #2743 (owner decision 2026-11-15): in god mode the player has unlimited Action Points and the weapon loses no condition. vats-mode-two-marks's run"
+note = "vats-mode-two-marks's setup (god mode, the .357, two dogs marked and shot): each attack's 26 AP is counted as its cost and none is taken from the player; the two shots wear the revolver by nothing"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "crates/fnv-combat/src/vats.rs", "crates/fnv-game/src/vats.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/control.rs", "engine/nvf-play/src/audio_out.rs", "engine/nvf-play/src/sfx.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats,10.36:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.38:mouse-left,10.42:e", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 18
+order = [[
+  { re = 'vats mode: god mode: Action Points are unlimited, an attack takes none \((?P<n>\d+) now\)', range = [1, 1000], label = "entering VATS in god mode: the AP are unlimited" },
+  { re = 'vats mode: marked .* mark 2; 52 AP reserved, unlimited AP left', label = "two marks, not held to the AP" },
+  { re = "vats mode: god mode: attack 1 takes none of the player's Action Points: \\d+ left", label = "the first attack takes none" },
+  { re = "vats mode: god mode: attack 2 takes none of the player's Action Points: \\d+ left", label = "nor the second" },
+  { re = 'vats mode: off \(2 shots fired, 52 AP spent; all shots fired\)', label = "both shots fired (52 AP their cost)" },
+]]
+expect = [
+  { re = "condition summary: the player's weapons lost 0\\.0 health, .*, armour lost 0\\.0 health", label = "the revolver and the armour lost no condition" },
+]

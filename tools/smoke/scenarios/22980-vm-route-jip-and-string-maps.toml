@@ -1,0 +1,13 @@
+[[scenario]]
+name = "vm-route-jip-and-string-maps"
+source = "PR 7595: named extender calls routed by table (crates/fnv-script/src/vm/route.rs). SetOnKeyDownEventHandler (a SetOn<event>EventHandler name, routed to the JIP stage by its dynamic rule) registers (1) and removes (1) its handler [jip_events.rs jip_set: true on add, true when one is removed]. A string map's foreach visits its keys in case-insensitive order and a lookup ignores the key's case (cmp_lowercase) [observed in the unit tests: tests/jip10.rs variable_writes_and_string_map_foreach_through_the_game_host, 'Abc']"
+note = "Self-contained: no mod data, unlike jam-sprint-off/-stops, which also cover the SetOn...EventHandler route but need JustAssortedMods. A lambda kept in a ref as the handler, and the snippet's string-map lookup aM[\"B\"] finding key \"b\", are [hypothesis] for the game build; the removal uses the same ref so that jip_set's 'same func' test can match"
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-script/src/vm.rs", "crates/fnv-script/src/vm/route.rs", "crates/fnv-game/src/game.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:RunScriptSnippet 0 \"ref rF%rlet rF := ({int iK} => 0)%rPrintC %qnvf jip keydown on %%g off %%g%q, (SetOnKeyDownEventHandler rF 1 48), (SetOnKeyDownEventHandler rF 0 48)\";9.5:RunScriptSnippet 0 \"array_var aM%rarray_var aE%rstring_var sK%rlet aM := ar_Map %qb%q::2, %qA%q::1, %qc%q::3%rlet sK := %q%q%rforeach aE <- aM%rlet sK := sK + aE[%qkey%q]%rloop%rPrintC %qnvf smap %%z %%g%q, sK, aM[%qB%q]\";10:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 12
+expect = [
+  { re = 'script: print "nvf jip keydown on 1 off 1"', label = "SetOnKeyDownEventHandler reaches the JIP stage: registered, then removed" },
+  { re = 'script: print "nvf smap Abc 2"', label = "string-map foreach in case-insensitive key order; a lookup in another case finds the key" },
+]

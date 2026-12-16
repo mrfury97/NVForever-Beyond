@@ -1,0 +1,12 @@
+[[scenario]]
+name = "own-sounds-whiz"
+source = "ESM audit group 5 (docs/spec-notes/audio.md §15.2): Violet's hunting rifle shots that miss the player (god mode) whiz by: PROJ DATA Sound FXBulletWhiz once where each passes the listener"
+note = "the combat-sights setup (Violet 0x000F570B, at 38 s the player put about 1,000 units from her); 4 whizzes 139-223 units from the listener seen 2026-10-22"
+areas = ["audio", "own-sounds", "combat"]
+paths = ["engine/nvforever/src/own_sounds.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOTO = "38:-45600:64896:4400" }
+args = ["--cell", "Goodsprings", "--pos=-45000,64896,7000", "--play", "--hour", "12", "--no-voice", "--npc-packages", "FiendVioletRef"]
+run_seconds = 55
+expect = [
+  { re = 'own sounds summary:.* (?P<n>\d+) whizzed by', range = [1, 100], label = "a missed shot whizzes by" },
+]

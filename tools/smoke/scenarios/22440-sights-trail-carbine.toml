@@ -1,0 +1,12 @@
+[[scenario]]
+name = "sights-trail-carbine"
+source = "owner 2026-11-17 (video of the Trail Carbine down its true iron sights: the right forearm filled the bottom of the view) and 2026-11-30 (the gun closer to the eye, MIN_GRIP_AHEAD 12 -> 3 with the arms zooming with the view): the screenshot is for checking that the forearm stays out of the view (engine/nvforever/src/iron_sights.rs)"
+note = "the Trail Carbine equipped at 2.5 s, drawn at 4 s, Block held from 8 s; screenshot at 10 s down the sights"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/iron_sights.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:WeapNVTrailCarbine:1,2:call:player:AddItem:Ammo44Magnum:60,2.5:call:player:EquipItem:WeapNVTrailCarbine", NVF_PLAY_TEST_CONTROL = "4:weapon,8:aim", NVF_PLAY_TEST_SHOTS = "10:trail_sights.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--first-person-body"]
+run_seconds = 12
+expect = [
+  { re = 'true iron sights: the sights are on the eye', label = "aimed, the Trail Carbine's sights come onto the eye" },
+]

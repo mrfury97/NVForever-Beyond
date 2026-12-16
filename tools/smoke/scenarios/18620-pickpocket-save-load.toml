@@ -1,0 +1,19 @@
+[[scenario]]
+name = "pickpocket-save-load"
+source = "[design] issue #1592 finding 3; docs/spec-notes/pickpocket.md section 5: restore the plant before advancing time, then explode and kill exactly once"
+note = "[design] Run after pickpocket-save-write in the same isolated home. gl_nvfplant.txt queries GetPlantedExplosive, GetDead and GetItemCount before the first tick. Resuming must consume the saved dynamite and kill Chet once; later console queries check the final state."
+areas = ["save", "crime", "menus"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/pickpocket.rs", "crates/fnv-game/tests/factions.rs", "crates/fnv-game/tests/synthetic.rs", "engine/nvf-play/src/pickpocket.rs", "engine/nvf-play/src/save.rs", "tools/smoke/fixtures/pickpocket-save-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/pickpocket-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12:GSChetRef.GetPlantedExplosive;12.2:GSChetRef.GetDead;12.4:GSChetRef.GetItemCount WeapNVDynamite;13:close" }
+args = ["--play", "--load", "nvf-planted", "--no-voice", "--no-messages"]
+run_seconds = 17
+expect = [
+  { text = 'script: print "nvf planted load live=1 dead=0 count=1"', count = 1, label = "the load hook sees a live saved plant before time advances" },
+  { text = "script runner: gl_nvfplant.txt ran (game load)", count = 1, label = "the authored load hook ran" },
+  { re = "pickpocket: Dynamite explodes in 0x00104C79's pocket: it dies", count = 1, label = "exactly one saved blast and death" },
+  { re = 'crime: murder against GSChetRef 0x00104C79;', count = 1, label = "one murder is judged" },
+  { re = 'console: GetPlantedExplosive on GSChetRef >> 0\.00', count = 1, label = "the plant has gone" },
+  { re = 'console: GetDead on GSChetRef >> 1\.00', count = 1, label = "Chet is dead" },
+  { re = 'console: GetItemCount on GSChetRef >> 0\.00', count = 1, label = "the dynamite was consumed" },
+]
+order = [[{ text = 'script: print "nvf planted load live=1 dead=0 count=1"' }, { re = "pickpocket: Dynamite explodes in 0x00104C79's pocket: it dies" }, "console: GetDead on GSChetRef >> 1.00"]]

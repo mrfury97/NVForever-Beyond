@@ -1,0 +1,13 @@
+[[scenario]]
+name = "jukebox-tubes"
+source = "owner report 2026-10-27: the Prospector Saloon's jukebox (JukeBoxDirtyNVCountry, jukeboxdirtynv.nif) lacked the original's glowing cyan tubes: shape JukeBox01:1's unlit shader names JBLightTubesClean.dds, an NiTexturingProperty after it jblighttubesdirty.dds, and the shader's texture now wins (nif_spawn.rs shape_props). Tube colour measured (73, 127, 109) against the original's (77, 131, 106)"
+areas = ["rendering", "effects"]
+paths = ["engine/nvf-assets/src/nif_spawn.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOTO = "2:270:-12:3460", NVF_PLAY_TEST_LOOK = "2.5:90:-5", NVF_PLAY_TEST_SHOTS = "7:jukebox_tubes.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--hour", "21", "--size", "1280x720"]
+run_seconds = 10
+manual = "jukebox_tubes.png: the side tubes and arch bright cyan with green neon edges, flickering with the Idle sequence"
+expect = [
+  { re = 'activator: 00107D73 \(JukeBoxDirtyNVCountry\) on: plays its idle', label = "the jukebox is on and plays its idle" },
+  { re = 'test aid: screenshot .*jukebox_tubes\.png', label = "the frame is saved" },
+]

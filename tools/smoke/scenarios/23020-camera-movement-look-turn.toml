@@ -1,0 +1,16 @@
+[[scenario]]
+name = "camera-movement-look-turn"
+source = "PR #7495, docs/spec-notes/ext-unlisted-rest.md GetCameraMovement [hypothesis: radians, Z grows turning right, X grows looking down]: the look input's turn of the engine's last frame reaches the scripts' GetCameraMovement; the LOOK aid, which stands in for the mouse, turns 10 degrees right and 10 down in one frame"
+note = "needs the LOOK aid to write player::LookTurn and the 'scripts: look turn N told' line in tell_look_turn (coverage-B.md, 7495); the first aid step at 10 s turns from wherever the start faced, so the second step is the one checked"
+areas = ["scripts", "extender", "controls"]
+paths = ["engine/nvf-play/src/player.rs", "engine/nvf-play/src/test_aid.rs", "crates/fnv-game/src/functions/senses.rs", "crates/fnv-game/src/nvse_unlisted2.rs", "crates/fnv-game/tests/unlisted.rs", "docs/spec-notes/ext-unlisted-rest.md"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_LOOK = "10:90:0,12:100:-10" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  "test aid: look heading 100.0 pitch -10.0",
+  { re = 'scripts: look turn \d told \(GetCameraMovement\): z 0\.174\d x 0\.174\d rad', count = 1, label = "a right turn gives Z > 0, a turn down X > 0, in radians" },
+]
+forbid = [
+  { re = 'scripts: look turn \d told \(GetCameraMovement\): z -0\.174', label = "not the mirrored sign" },
+]

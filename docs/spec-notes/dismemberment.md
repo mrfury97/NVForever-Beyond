@@ -347,6 +347,37 @@ kill 100 % and a torso kill 100 %: the torso part was the error.
   [documented: GECK wiki KillActor]; shooting corpses dismembers them, an everyday sight in the
   original). A corpse hit uses the killing hit's odds, its part counted as crippled
   [hypothesis: not measured].
+  [design] For a targeted corpse hit, NVForever uses the existing limb damage
+  calculation and reports the remaining condition. Only the transition to zero
+  sets `HitResult::crippled`. This skips live hit events, credit, disarm, HUD
+  notices and flinch. God mode still prevents player damage.
+  Selection and odds stay unchanged for intact and depleted parts, live killing
+  blows and untargeted blasts. The original proposal to require depletion before
+  selection remains unconfirmed [hypothesis]. Neither run below measured a loss,
+  and the low-condition control started above zero.
+
+  [observed: 2026-11-30, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9,
+  JIP LN NVSE 57.30, NVForeverCapture 12, `FalloutNV.esm` only]. Generate the full- and
+  low-condition jobs with the [corpse limb probe](../../tools/capture/jobs/make_corpse_limb_wear.py)
+  (add `--low-condition` for the second job). Start a fresh character with `coc TestDance`,
+  equip the stock 9mm pistol, remove Bloody Mess, spawn a Wastelander, and kill it without
+  a weapon hit. In the low-condition run, the job used `DamageAV` after death to set all
+  six conditions to `5.0000` before firing. Use the player and weapon readbacks to identify
+  the pistol hits. The right-leg hits reported `10.2400` limb damage, with condition
+  `100.0000 → 89.7600` in the full-condition run and `5.0000 → 0.0000` with `cripple=1`
+  in the low-condition run. The low-condition torso hit also reached zero with `cripple=1`.
+
+  ```text
+  T108_LIMB|corpse_before|target=FF001099|dead=1|head_av=100.0000|head_gone=0|hit_location=-1|hit_limb_damage=0.0000|hit_health_damage=0.0000|cripple=0|sever=0|explode=0|attacker=00000000|weapon=00000000|av_head_torso_larm_rarm_lleg_rleg=100.0000,100.0000,100.0000,100.0000,100.0000,100.0000|gone_head_torso_larm_rarm_lleg_rleg=0,0,0,0,0,0
+  T108_LIMB|corpse_01|target=FF001099|dead=1|head_av=100.0000|head_gone=0|hit_location=10|hit_limb_damage=10.2400|hit_health_damage=9.6000|cripple=0|sever=0|explode=0|attacker=00000014|weapon=000E3778|av_head_torso_larm_rarm_lleg_rleg=100.0000,100.0000,100.0000,100.0000,100.0000,89.7600|gone_head_torso_larm_rarm_lleg_rleg=0,0,0,0,0,0
+  T108_LIMB|corpse_before|target=FF001099|dead=1|head_av=5.0000|head_gone=0|hit_location=-1|hit_limb_damage=0.0000|hit_health_damage=0.0000|cripple=0|sever=0|explode=0|attacker=00000000|weapon=00000000|av_head_torso_larm_rarm_lleg_rleg=5.0000,5.0000,5.0000,5.0000,5.0000,5.0000|gone_head_torso_larm_rarm_lleg_rleg=0,0,0,0,0,0
+  T108_LIMB|corpse_01|target=FF001099|dead=1|head_av=5.0000|head_gone=0|hit_location=0|hit_limb_damage=9.6000|hit_health_damage=21.6000|cripple=1|sever=0|explode=0|attacker=00000014|weapon=000E3778|av_head_torso_larm_rarm_lleg_rleg=5.0000,0.0000,5.0000,5.0000,5.0000,5.0000|gone_head_torso_larm_rarm_lleg_rleg=0,0,0,0,0,0
+  T108_LIMB|corpse_03|target=FF001099|dead=1|head_av=5.0000|head_gone=0|hit_location=10|hit_limb_damage=10.2400|hit_health_damage=9.6000|cripple=1|sever=0|explode=0|attacker=00000014|weapon=000E3778|av_head_torso_larm_rarm_lleg_rleg=5.0000,0.0000,5.0000,5.0000,5.0000,0.0000|gone_head_torso_larm_rarm_lleg_rleg=0,0,0,0,0,0
+  ```
+
+  All gone-state readbacks in these controls stayed zero. The
+  [observer check](../handoff/observer-checks/4800-corpse-limb-wear.md) tracks the
+  dismemberment comparison. HUD feedback and weapon drops were outside this original-game run.
 
 The hit must land on a body part: a projectile's or the player's blow's; since 2026-10-25 a
 blast's, the part the line from the blast's centre to the actor first meets, and an NPC's
@@ -388,6 +419,30 @@ one roll decides, with these odds [observed, §4.1, unless tagged]:
    Dismember/Explode, the torso).
 5. The part and every severable or explodable part sharing its actor value are gone (§2.2).
    Only the Explodable ones among them explode; the others are severed.
+6. **An exploded torso takes the whole body** (#7231): with the torso, the original
+   records Head 1 and the first segment of each arm and leg gone (locations 0, 1, 3, 5,
+   7, 10), and never the brain, a second or third segment or the weapon (2, 4, 6, 8, 9,
+   11 to 14). All 267 kills with the torso gone showed exactly that set: 261 exploded,
+   and 6 with the Dismembered flag set [observed: batch o41, #7739,
+   `dismember_tally.py --rows` over the dismember_odds campaign, 2,573 kills of
+   Wastelanders, 2026-10-25; observer check 7231-torso-explosion-head-gone step 1]. Ours
+   records, for every other actor value, the severable or explodable part with the
+   lowest location, exploded (the brain and the later segments share an actor value with
+   Head 1 and the first segment) [observed for people, as above; hypothesis: creatures
+   alike, the samples are of people]. NVForever draws none of the body (§6) [design], so
+   IsLimbGone agrees with the picture. The others throw no gore of their own: the torso's
+   explosion is the one seen. Whether the original draws the head and limbs, as pieces or
+   not at all, is not measured [hypothesis: observer check
+   7231-torso-explosion-head-gone, step 3]. A torso recorded severed (`takes_whole_body`
+   needs an explosion; people's torso is Explodable only, §2.2) takes nothing with it in
+   ours, although the original's 6 flagged kills show the whole set [hypothesis: those may
+   be explosions the flag marks, not severed torsos]. The report
+   behind it: Cook-Cook killed by a torso explosion with Bloody Mess showed no head, but
+   `IsLimbGone 1` read 0, so his OnDeath gave the intact head, and taking it ran
+   `HeadCookCookScript`'s `KillActor player 1`, which exploded the undrawn head a second
+   time (sound included) [observed: player log, #7231]. Now the head is gone with the
+   torso, the bounty script gives the mangled head, and the later KillActor finds the head
+   already gone and does nothing (§4.2, "a part that is already gone").
 
 The masters' settings of §3 are not read: iCombatExplodePartChance 75 equals the measured
 chance and iMess* names fit Bloody Mess, but no reading of them gives every measured rate
@@ -425,7 +480,21 @@ and whether each was severed or exploded (`RefExtra::limbs_gone`).
   (`RefExtra::last_hit`) [design: `crates/fnv-game/src/combat.rs`]. A save from before the
   record reads −1: what killed is unknown and is not taken from the last hit [design].
 - **Dismembered Limbs** misc stat (36): +1 per part gone by the player's hit
-  [hypothesis: counted per part, the player's kills only].
+  [hypothesis: counted per part, the player's kills only]; a torso explosion counts each
+  part it takes with it (§4.2 step 6) [hypothesis].
+- **OnDeath after the killing hit's roll** (#7230): in the game, where the engine rolls a
+  hit's dismemberment later in the frame (`nvf-play` `dismember::resolve`), a death from a
+  hit holds its OnDeath blocks and handlers until the frame's rolls are recorded
+  (`Game::run_held_deaths`; the next frame's `Game::tick` runs any left), so `IsLimbGone`
+  in OnDeath sees the part the killing hit took. The actor is dead (GetDead, death items)
+  from the hit on. The three bounty Fiends' OnDeath blocks choose the mangled head by
+  `IsLimbGone 1` [observed: FalloutNV.esm, CookCookScript 0x000F81BB, FiendVioletScript
+  0x000F81B9, FiendDriverNephiScript 0x000F81BA]. In the original OnDeath came 2.0 s
+  (fDyingTimer) after the death (npc-behaviour-compare.md §16.3) [hypothesis: that the
+  roll is recorded before it]. The 2 s wait starts once the roll is recorded and
+  OnDeath runs when it is over (npc-behaviour-compare.md §16.3, #7372), so a goo or ash
+  death whose GooEnd or DisintegrateEnd the effect's script sets within those 2 s reads
+  as such in OnDeath. Headless runs (no roll after the hit) start it with the hit.
 
 The engine (`engine/nvforever/src/dismember.rs`) [design]:
 
@@ -443,6 +512,22 @@ The engine (`engine/nvforever/src/dismember.rs`) [design]:
   owner's playtest list 7 item 26, 2026-10-23) [observed in code]. Log: `dismember: <ref>'s
   shape was given its whole mesh back: drawn without its gone parts again`.
   A model with no cap for the part shows the open cut (owner: "some may not have meatcaps").
+- **A redrawn shape stays drawn (#8177).** Every redraw gives a shape a mesh just made, on
+  the shape's own entity. The renderer draws such a shape only if the new mesh reached the
+  GPU before it chose the shape's pipeline again; otherwise it skips the shape and does not
+  try again until its mesh or material changes [documented: Bevy's
+  `specialize_material_meshes`, engine/vendor/bevy_pbr/src/material.rs: a mesh not yet on
+  the GPU is passed over without going in the pending queue, unlike a material not ready].
+  While playing, uploads are capped per frame (`world.rs` `UPLOAD_BYTES_PER_FRAME`), and a
+  kill that dismembers also loads the gore's models, explosion and blood that frame, so the
+  cut body's meshes can wait a frame or more: the whole corpse is then not drawn
+  [hypothesis: the player report of #8177, "targets vanish upon death on a random basis,
+  then reappear nearby on the ground", every kill in its log dismembered; the log has no
+  line that shows it]. Rule: each redrawn shape is marked changed again over the next
+  frames, at the ages a newly spawned entity is (`world.rs` `LateMeshes::replaced`,
+  `LATE_MESH_FRAMES`, about 2 s), so it is drawn once its mesh is there. Log, while the
+  cap is on: `dismember: <ref>: N shapes given new meshes under the GPU upload limit:
+  watched until they are drawn`; the exit's streaming summary counts the shapes watched.
 - **Cutting a severed part's skin apart.** Vertices near a joint are weighted to bones on both
   sides of the cut, so a triangle there stretched from the body to the flying piece (owner,
   2026-10-22: a severed head hung on a long strip of the neck and collar). A shape skinned to
@@ -517,7 +602,8 @@ The engine (`engine/nvforever/src/dismember.rs`) [design]:
   under it. Each box is the bounds of its shapes. Debris models are picked in proportion to
   their percentages [hypothesis].
 - Exploding the **torso** draws none of the body. The invisible ragdoll stays, so the corpse is
-  still searched where it lies.
+  still searched where it lies. The head and limbs are gone with it (§4.2 step 6, #7231),
+  and only the torso's gore is thrown.
 - An exploded part's ragdoll bodies stay jointed and undrawn. The body's skin partly weighted to
   them keeps its shape, and the stump and its torso cap follow them.
 

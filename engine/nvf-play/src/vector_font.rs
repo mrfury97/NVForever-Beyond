@@ -29,9 +29,208 @@
 
 use bevy::prelude::*;
 use fnv_font::{Font, Glyph};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// The font file, built into the program.
 pub const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/RobotoCondensed[wght].ttf");
+
+/// The font's asset, one handle for every screen ([`ensure_font`] puts the font under it).
+pub const FONT_HANDLE: Handle<bevy::text::Font> = bevy::asset::uuid_handle!("6b3c1f0e-5a8d-4e27-9c41-2f7d8e90a6b5");
+
+/// Put the font under [`FONT_HANDLE`] once.
+pub fn ensure_font(fonts: &mut Assets<bevy::text::Font>) -> Handle<bevy::text::Font> {
+    if fonts.get(&FONT_HANDLE).is_none() {
+        let _ = fonts.insert(FONT_HANDLE.id(), bevy::text::Font::from_bytes(FONT_BYTES.to_vec()));
+    }
+    FONT_HANDLE
+}
+
+/// **The HUD, the menus and the minigames in the sharp font too** [design:
+/// "can it also be implemented for the rest of the game like subtitles/dialog menu
+/// choices/loading screen tips"; "Terminals, Pip-Boy and any in-game place where the font is
+/// used as part of the world should be left out. Only menus/hud/minigames"]: the screens
+/// drawn over the view take their faces through [`screen_face`] (via
+/// `crate::interface::screen_face`), which gives the sharp face of the game's font while the
+/// Menu Font row says Sharp (the row alone, [`follow_menu_font`]).
+/// The Pip-Boy's pages and the terminals keep calling `crate::interface::face`: their letters
+/// are on a screen in the world. [`follow_menu_font`] keeps this flag and [`letters`] up to
+/// date, so a screen that keeps its faces makes them again when the row changes.
+static SHARP: AtomicBool = AtomicBool::new(false);
+static LETTERS: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the screens over the view are drawn in the sharp font (module notes of [`SHARP`]).
+pub fn sharp() -> bool {
+    SHARP.load(Ordering::Relaxed)
+}
+
+/// Counts the changes of [`sharp`]: a screen that keeps its faces (or its drawn lines) makes
+/// them again when this differs from the count it made them at.
+pub fn letters() -> u32 {
+    LETTERS.load(Ordering::Relaxed)
+}
+
+/// Set [`sharp`]; a change counts in [`letters`].
+pub fn set_sharp(on: bool) {
+    if SHARP.swap(on, Ordering::Relaxed) != on {
+        LETTERS.fetch_add(1, Ordering::Relaxed);
+        info!("interface: the HUD, menus and minigames in the {} font", if on { "sharp (Roboto Condensed)" } else { "game's own" });
+    }
+}
+
+/// Follow the Menu Font row each frame, the font's asset put in place before the first sharp
+/// face is drawn. The row alone: a language the game's font has no letters for turns only
+/// the places upstream drew sharp for it sharp (the main and pause menus and Quick Loot's
+/// letters, which ask `crate::pause::MenuFont::drawn_sharp` themselves); the HUD, the other
+/// menus and the minigames keep the game's font at Original, as upstream draws them
+/// [design: "vanilla and clean should stay separate"].
+pub fn follow_menu_font(menu_font: Option<Res<crate::pause::MenuFont>>, fonts: Option<ResMut<Assets<bevy::text::Font>>>) {
+    let on = menu_font.as_deref().is_some_and(row_sharp) && metrics().is_some();
+    if on {
+        let Some(mut fonts) = fonts else { return };
+        ensure_font(&mut fonts);
+    }
+    set_sharp(on);
+}
+
+/// Whether the Menu Font row says Sharp ([`follow_menu_font`]: not the language's fallback).
+fn row_sharp(menu_font: &crate::pause::MenuFont) -> bool {
+    menu_font.sharp
+}
+
+/// A text in Bevy's own font (NVForever's pieces with no game font: the sneak gauges' labels,
+/// the location markers' names) drawn in the sharp font while [`sharp`], at its own size.
+#[derive(Component, Clone, Copy, Default)]
+pub struct SharpText;
+
+/// The font `TextFont` of a [`SharpText`] should hold: the sharp font, without the kerning
+/// and ligatures as every sharp line ([`features`]), or Bevy's own.
+fn sharp_text_font(font: &mut bevy::text::TextFont, on: bool) {
+    let (handle, features) = if on { (FONT_HANDLE, features()) } else { (Handle::default(), bevy::text::FontFeatures::default()) };
+    *font = bevy::text::TextFont { font_features: features, ..font.clone().with_font(handle) };
+}
+
+/// Give each new [`SharpText`], and every one when the letters change ([`letters`]), the
+/// font it should be in.
+#[allow(clippy::type_complexity)]
+pub fn follow_sharp_texts(mut seen: Local<u32>, mut texts: ParamSet<(Query<&mut bevy::text::TextFont, Added<SharpText>>, Query<&mut bevy::text::TextFont, With<SharpText>>)>) {
+    let on = sharp();
+    if crate::interface::letters_changed(&mut seen) {
+        for mut font in &mut texts.p1() {
+            sharp_text_font(&mut font, on);
+        }
+    } else {
+        for mut font in &mut texts.p0() {
+            sharp_text_font(&mut font, on);
+        }
+    }
+}
+
+/// The 'H' of font 7, the font the menus' sizes were set by ([`ENTRY_EM`]), in interface
+/// units, its glow included [observed: playtest screenshots, module notes].
+const FONT7_CAP: f32 = 30.0;
+
+/// The game's font `raster` (read from `path`) as the screens over the view draw it: as it
+/// is unless [`sharp`]; else the sharp font at the size that matches the game font's
+/// capitals to font 7's ([`ENTRY_EM`] at [`FONT7_CAP`]), its lines as far apart as the game
+/// font's. Futura Caps (font 8, the big titles and numbers) is drawn bold and in capitals,
+/// as its own letters are. Each line starts where the game font's letters started
+/// ([`ink_leads`]); `images` holds the game font's picture.
+pub fn screen_face(raster: crate::interface::Face, path: &str, images: &Assets<Image>) -> crate::interface::Face {
+    if sharp() {
+        sharp_face(raster, path, images)
+    } else {
+        raster
+    }
+}
+
+/// [`screen_face`] as it is drawn while [`sharp`], whatever the switch says now: a screen that
+/// keeps both faces and picks one as it draws (the tile-drawn quantity prompt,
+/// `crate::tiles::draw`). `raster` as it is when the sharp font did not read.
+pub fn sharp_face(raster: crate::interface::Face, path: &str, images: &Assets<Image>) -> crate::interface::Face {
+    let leads = raster_leads(&raster, images);
+    sharpened(raster, path, true, &leads)
+}
+
+/// [`screen_face`] with the switch and the game font's [`ink_leads`] given: `raster` as it
+/// is when `on` is false.
+fn sharpened(raster: crate::interface::Face, path: &str, on: bool, leads: &[(char, f32)]) -> crate::interface::Face {
+    if !on {
+        return raster;
+    }
+    let Some(m) = metrics() else { return raster };
+    let (em, weight, caps) = sharp_size(&raster, path);
+    let mut face = face_with(m, FONT_HANDLE, em, weight, raster.font.size, caps);
+    if let Some(v) = face.vector.as_mut() {
+        v.shift = lead_shift(m, em, caps, leads);
+    }
+    face
+}
+
+/// The characters whose start is measured ([`ink_leads`]).
+const LEAD_SAMPLE: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+/// How far the letters in the game font's picture start after their place in a line, for
+/// each of [`LEAD_SAMPLE`] it draws: its room before the picture and the picture's first
+/// column holding the letter (not its glow: half bright and half opaque at least), in the
+/// font's units. The game's pictures hold a margin for the glow, so its letters start
+/// later than the sharp font's: 6.3 units on average in font 7 (Baked-in Monofonto
+/// Large), 7.8 in font 8 (Futura Caps), 3.1 in font 6, 1 to 2.3 in the others, where
+/// Roboto Condensed's letters start 0.05 of the em after theirs [observed: the nine fonts
+/// of `Fallout - Textures2.bsa` read with `fnvtool bsa extract`, 2026-11-24; the owner's
+/// test of 2026-11-24: the sharp lines started too far left].
+pub fn ink_leads(font: &fnv_font::Font, rgba: &[u8], tex_w: u32, tex_h: u32) -> Vec<(char, f32)> {
+    let (w, h) = (tex_w as usize, tex_h as usize);
+    let core = |x: usize, y: usize| {
+        let at = 4 * (y * w + x);
+        rgba.get(at..at + 4).is_some_and(|p| (u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])) * u32::from(p[3]) >= 128 * 3 * 255)
+    };
+    LEAD_SAMPLE
+        .chars()
+        .filter_map(|c| {
+            let g = font.glyph(c as u8);
+            if !g.drawn() {
+                return None;
+            }
+            let (x0, y0) = ((g.uv[0] * tex_w as f32).round() as usize, (g.uv[1] * tex_h as f32).round() as usize);
+            let (x1, y1) = (((g.uv[2] * tex_w as f32).round() as usize).min(w), ((g.uv[3] * tex_h as f32).round() as usize).min(h));
+            let per_unit = (x1.saturating_sub(x0)) as f32 / g.width;
+            let first = (x0..x1).find(|&x| (y0..y1).any(|y| core(x, y)))?;
+            Some((c, g.before + (first - x0) as f32 / per_unit))
+        })
+        .collect()
+}
+
+/// [`ink_leads`] of a game font read with its picture as plain texels (a `.tex`); none for a
+/// stand-in or a block-compressed picture.
+fn raster_leads(raster: &crate::interface::Face, images: &Assets<Image>) -> Vec<(char, f32)> {
+    use bevy::render::render_resource::TextureFormat;
+    let Some(image) = raster.image.as_ref().and_then(|(h, _)| images.get(h)) else { return Vec::new() };
+    if !matches!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb) {
+        return Vec::new();
+    }
+    image.data.as_deref().map_or_else(Vec::new, |data| ink_leads(&raster.font, data, image.width(), image.height()))
+}
+
+/// How far right a sharp line is drawn so its letters start where the game font's did, on
+/// average over `leads` ([`ink_leads`]; 0 without them): the line's ink starts where it did,
+/// whether it was set from its start, its middle or its end, within a few units.
+fn lead_shift(m: &Metrics, em: f32, caps: bool, leads: &[(char, f32)]) -> f32 {
+    if leads.is_empty() {
+        return 0.0;
+    }
+    let sharp = |c: char| m.lead(if caps { c.to_ascii_uppercase() } else { c }) * em;
+    leads.iter().map(|&(c, lead)| lead - sharp(c)).sum::<f32>() / leads.len() as f32
+}
+
+/// The sharp size, weight and capitals for game font `raster` read from `path`
+/// ([`screen_face`]): its 'H' when the font was read, else its line's height.
+pub fn sharp_size(raster: &crate::interface::Face, path: &str) -> (f32, u16, bool) {
+    let h = raster.font.glyph(b'H');
+    let cap = if raster.image.is_some() && h.drawn() && h.ascent > 0.0 { h.ascent } else { raster.font.size * FONT7_CAP / 36.0 };
+    let em = (ENTRY_EM * cap / FONT7_CAP * 2.0).round() / 2.0;
+    let caps = path.to_ascii_lowercase().contains("futura_caps");
+    (em.max(8.0), if caps { BOLD } else { REGULAR }, caps)
+}
 
 /// The em of the entries' and rows' letters and of the small print (the note, the version,
 /// "Report a Bug"), in interface units (module notes): cap heights of about 22 and 17.
@@ -54,6 +253,8 @@ pub struct Metrics {
     pub cap_height: f32,
     pub x_height: f32,
     advances: Vec<u16>,
+    /// Each glyph's room before its outline (`hmtx`'s left side bearings), in font units.
+    lsbs: Vec<i16>,
     /// Character ranges and how each maps to glyphs (cmap format 4 or 12).
     map: Vec<Range>,
     /// How the advances vary with the weight; `None` for a font without a weight axis or
@@ -271,6 +472,7 @@ pub fn read(b: &[u8]) -> Result<Metrics, String> {
     }
     let n_metrics = u16_at(hhea, 34).unwrap_or(0) as usize;
     let advances: Vec<u16> = (0..n_metrics).filter_map(|i| u16_at(hmtx, 4 * i)).collect();
+    let lsbs: Vec<i16> = (0..n_metrics).filter_map(|i| i16_at(hmtx, 4 * i + 2)).collect();
     let (mut ascent, mut descent) = (f32::from(i16_at(hhea, 4).unwrap_or(0)), -f32::from(i16_at(hhea, 6).unwrap_or(0)));
     let (mut cap_height, mut x_height) = (0.7 * units_per_em, 0.5 * units_per_em);
     if let Some(os2) = os2 {
@@ -284,7 +486,7 @@ pub fn read(b: &[u8]) -> Result<Metrics, String> {
             cap_height = f32::from(i16_at(os2, 88).unwrap_or(0)).max(1.0);
         }
     }
-    Ok(Metrics { units_per_em, ascent, descent, cap_height, x_height, advances, map: read_cmap(cmap)?, var: read_variation(b) })
+    Ok(Metrics { units_per_em, ascent, descent, cap_height, x_height, advances, lsbs, map: read_cmap(cmap)?, var: read_variation(b) })
 }
 
 /// The Unicode subtable's ranges: format 12 (3,10 or 0,4…) before format 4 (3,1 or 0,3).
@@ -352,6 +554,12 @@ impl Metrics {
         f32::from(a) / self.units_per_em
     }
 
+    /// The room before character `c`'s outline as a part of the em, at the default weight
+    /// (0 for a glyph past `hmtx`'s long metrics).
+    pub fn lead(&self, c: char) -> f32 {
+        f32::from(self.lsbs.get(usize::from(self.glyph(c))).copied().unwrap_or(0)) / self.units_per_em
+    }
+
     /// Character `c`'s advance as a part of the em at weight `w` (the default's where the
     /// font does not vary).
     pub fn advance_at(&self, c: char, w: u16) -> f32 {
@@ -399,8 +607,15 @@ pub fn metrics() -> Option<&'static Metrics> {
 /// code page's codes, and a language the install was not made for (Russian on an English
 /// install, whose code page is Windows-1252) would otherwise read as `?`.
 pub fn metric_table(m: &Metrics, em: f32, line: f32, w: u16) -> Font {
+    metric_table_with(m, em, line, w, false)
+}
+
+/// [`metric_table`]; with `caps`, every letter measured as its capital (the text is drawn so,
+/// `crate::interface::VectorFace::caps`).
+pub fn metric_table_with(m: &Metrics, em: f32, line: f32, w: u16, caps: bool) -> Font {
     let page = fnv_util::text::code_page();
     let glyph = |c: char| {
+        let c = if caps { c.to_uppercase().next().unwrap_or(c) } else { c };
         let adv = m.advance_at(c, w) * em;
         let rise = if c.is_lowercase() { m.x_height } else { m.cap_height } / m.units_per_em * em;
         if c.is_whitespace() || c.is_control() {
@@ -417,8 +632,13 @@ pub fn metric_table(m: &Metrics, em: f32, line: f32, w: u16) -> Font {
 /// A face of the font at `em` units and weight `w`, measured by [`metric_table`], its lines
 /// `line` apart.
 pub fn face(m: &Metrics, font: Handle<bevy::text::Font>, em: f32, w: u16, line: f32) -> crate::interface::Face {
-    let vector = crate::interface::VectorFace { font, em, weight: w, base: baseline_below_top(m, em) };
-    crate::interface::Face { font: metric_table(m, em, line, w), image: None, vector: Some(vector) }
+    face_with(m, font, em, w, line, false)
+}
+
+/// [`face`]; with `caps`, drawn and measured in capitals ([`metric_table_with`]).
+pub fn face_with(m: &Metrics, font: Handle<bevy::text::Font>, em: f32, w: u16, line: f32, caps: bool) -> crate::interface::Face {
+    let vector = crate::interface::VectorFace { font, em, weight: w, base: baseline_below_top(m, em), caps, shift: 0.0 };
+    crate::interface::Face { font: metric_table_with(m, em, line, w, caps), image: None, vector: Some(vector) }
 }
 
 /// The OpenType features turned off so the drawn text is as wide as [`metric_table`]
@@ -511,6 +731,142 @@ mod tests {
         let sum: f32 = "Graphics".chars().map(|c| m.advance_at(c, BOLD) * ENTRY_EM).sum();
         assert!((b.width("Graphics") - sum).abs() < 1e-3);
         assert_ne!(b.width("Graphics"), metric_table(&m, ENTRY_EM, 36.0, REGULAR).width("Graphics"));
+    }
+
+    /// A game font as read: its 'H' `cap` units high, its lines `line` apart, a picture.
+    fn raster(cap: f32, line: f32) -> crate::interface::Face {
+        let mut font = crate::interface::plain_font(line, 15.0);
+        font.glyphs[usize::from(b'H')] = Glyph { width: 14.0, height: cap, ascent: cap, after: 1.0, ..default() };
+        crate::interface::Face { font, image: Some((Handle::default(), Vec2::ONE)), vector: None }
+    }
+
+    #[test]
+    fn a_screens_game_font_becomes_the_sharp_font_at_its_size() {
+        let font7 = "textures\\fonts\\baked-in_monofonto_large.fnt";
+        // Off: the game's font as it is (the default, and the Pip-Boy's and terminals' way).
+        let off = sharpened(raster(30.0, 36.0), font7, false, &[]);
+        assert!(off.vector.is_none() && off.image.is_some());
+        // Font 7 (an 'H' of 30) at the menus' em, regular, its lines as far apart as before.
+        let on = sharpened(raster(30.0, 36.0), font7, true, &[]);
+        let v = on.vector.as_ref().expect("sharp");
+        assert_eq!((v.em, v.weight, v.caps, v.shift), (ENTRY_EM, REGULAR, false, 0.0));
+        assert_eq!((on.font.size, on.image.is_none()), (36.0, true));
+        // A bigger font's capitals stay as much bigger; to half units.
+        assert_eq!(sharp_size(&raster(45.0, 52.0), "x.fnt").0, 46.5);
+        // Futura Caps: bold capitals, measured as drawn.
+        let caps = sharpened(raster(40.0, 52.0), "textures\\fonts\\glow_futura_caps_large.fnt", true, &[]);
+        let v = caps.vector.as_ref().unwrap();
+        assert_eq!((v.weight, v.caps), (BOLD, true));
+        assert_eq!(caps.font.width("Level up"), caps.font.width("LEVEL UP"));
+        // A stand-in (the font not read): sized by its line, font 7's at the menus' em.
+        let stand_in = crate::interface::Face { font: crate::interface::plain_font(36.0, 17.0), image: None, vector: None };
+        assert_eq!(sharp_size(&stand_in, font7).0, ENTRY_EM);
+    }
+
+    #[test]
+    fn a_sharp_line_starts_where_the_game_fonts_letters_did() {
+        // An 'H' picture 16 units wide, 1 unit after its place: two columns of glow (bright,
+        // faint), then the letter from its fifth column on.
+        let picture = |texels_per_unit: usize| {
+            let (w, h) = (16 * texels_per_unit, 8);
+            let mut rgba = vec![0u8; 4 * w * h];
+            for y in 2..6 {
+                for x in 3 * texels_per_unit..w {
+                    let a = if x < 5 * texels_per_unit { 60 } else { 255 };
+                    rgba[4 * (y * w + x)..4 * (y * w + x) + 4].copy_from_slice(&[255, 220, 150, a]);
+                }
+            }
+            let mut font = crate::interface::plain_font(36.0, 15.0);
+            font.glyphs[usize::from(b'H')] = Glyph { uv: [0.0, 0.0, 1.0, 1.0], width: 16.0, height: 8.0, ascent: 8.0, before: 1.0, after: -2.0 };
+            (font, rgba, w as u32, h as u32)
+        };
+        let (font, rgba, w, h) = picture(1);
+        assert_eq!(ink_leads(&font, &rgba, w, h), vec![('H', 6.0)], "the glow is not the letter");
+        // A mod's picture at twice the texels: the same units.
+        let (font, rgba, w, h) = picture(2);
+        assert_eq!(ink_leads(&font, &rgba, w, h), vec![('H', 6.0)]);
+        // The sharp 'H' starts its lead into its place: the line goes right by the rest.
+        let m = metrics().unwrap();
+        let on = sharpened(raster(30.0, 36.0), "textures\\fonts\\baked-in_monofonto_large.fnt", true, &[('H', 6.0)]);
+        let shift = on.vector.unwrap().shift;
+        assert!((shift - (6.0 - m.lead('H') * ENTRY_EM)).abs() < 1e-4 && shift > 3.0, "{shift}");
+        // Roboto Condensed's 'H' starts 157 font units into its 2048.
+        assert_eq!(m.lead('H'), 157.0 / 2048.0);
+        // Futura Caps measures each letter against the sharp capital it is drawn as.
+        let caps = sharpened(raster(40.0, 52.0), "textures\\fonts\\glow_futura_caps_large.fnt", true, &[('h', 6.0)]);
+        let v = caps.vector.unwrap();
+        assert!((v.shift - (6.0 - m.lead('H') * v.em)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn bevys_own_font_pieces_follow_the_letters() {
+        use bevy::text::{FontSource, TextFont};
+        let size = crate::interface::font_units(13.0);
+        let mut font = TextFont { font_size: size, ..default() };
+        sharp_text_font(&mut font, true);
+        assert_eq!((&font.font, font.font_size), (&FontSource::Handle(FONT_HANDLE), size), "sharp, at its own size");
+        assert_eq!(font.font_features, features());
+        sharp_text_font(&mut font, false);
+        assert_eq!(font.font, FontSource::Handle(Handle::default()), "Bevy's own again");
+        // A new one gets the letters of the moment (whichever the switch says now).
+        let mut app = App::new();
+        app.add_systems(Update, follow_sharp_texts);
+        let text = app.world_mut().spawn((SharpText, TextFont { font_size: size, ..default() })).id();
+        app.update();
+        let want = if sharp() { FONT_HANDLE } else { Handle::default() };
+        assert_eq!(app.world().get::<TextFont>(text).unwrap().font, FontSource::Handle(want));
+    }
+
+    /// The HUD, the other menus and the minigames follow the row alone: a language the game's
+    /// font lacks turns only upstream's own sharp places sharp (`MenuFont::drawn_sharp`).
+    #[test]
+    fn the_screens_follow_the_row_not_the_languages_fallback() {
+        assert!(!row_sharp(&crate::pause::MenuFont { sharp: false }));
+        assert!(row_sharp(&crate::pause::MenuFont { sharp: true }));
+    }
+
+    #[test]
+    fn kept_faces_are_made_again_when_the_letters_change() {
+        let mut kept = crate::interface::Kept::<u32>::default();
+        assert!(kept.stale());
+        let mut made = 0;
+        assert_eq!(*kept.get_or_make(|| { made += 1; 7 }), 7);
+        assert_eq!(*kept.get_or_make(|| { made += 1; 8 }), 7, "kept");
+        assert!(!kept.stale() && made == 1);
+        LETTERS.fetch_add(1, Ordering::Relaxed);
+        assert!(kept.stale());
+        assert_eq!(*kept.get_or_make(|| 9), 9, "made again");
+        let mut seen = letters();
+        assert!(!crate::interface::letters_changed(&mut seen));
+        LETTERS.fetch_add(1, Ordering::Relaxed);
+        assert!(crate::interface::letters_changed(&mut seen) && !crate::interface::letters_changed(&mut seen));
+    }
+
+    #[test]
+    fn a_faded_lines_glow_fades_with_it_and_stays_dark() {
+        use crate::interface::{glow_follows_ink, GlowInk, Halo, DROP_ALPHA, GLOW_RINGS};
+        use bevy::ui::widget::TextShadow;
+        let mut app = App::new();
+        app.add_systems(Update, glow_follows_ink);
+        let ring = GLOW_RINGS[0].1;
+        let amber = Color::srgba(1.0, 0.7, 0.2, 1.0);
+        let line = app.world_mut().spawn(GlowInk(1.0)).id();
+        let halo = app.world_mut().spawn((Halo(ring), TextColor(Color::BLACK.with_alpha(ring)), TextShadow { color: Color::BLACK.with_alpha(ring), ..default() }, ChildOf(line))).id();
+        let words = app.world_mut().spawn((TextColor(amber), TextShadow { color: Color::BLACK.with_alpha(DROP_ALPHA), ..default() }, ChildOf(line))).id();
+        app.update();
+        // The words fade to half: the glow and the drop shadow with them.
+        app.world_mut().get_mut::<TextColor>(words).unwrap().0 = amber.with_alpha(0.5);
+        app.update();
+        let alpha = |e: Entity| app.world().get::<TextColor>(e).unwrap().0.alpha();
+        let shadow = |e: Entity| app.world().get::<TextShadow>(e).unwrap().color.alpha();
+        assert!((alpha(halo) - ring * 0.5).abs() < 1e-6 && (shadow(halo) - ring * 0.5).abs() < 1e-6);
+        assert!((shadow(words) - DROP_ALPHA * 0.5).abs() < 1e-6);
+        // A screen recolouring every text under its node (the enemy's red) leaves the glow black.
+        app.world_mut().get_mut::<TextColor>(halo).unwrap().0 = Color::srgba(1.0, 0.0, 0.0, 0.5);
+        app.update();
+        assert_eq!(app.world().get::<TextColor>(halo).unwrap().0, Color::BLACK.with_alpha(ring * 0.5));
+        // Dark words have no glow at all.
+        assert!(crate::interface::dark_ink(Color::BLACK) && !crate::interface::dark_ink(amber));
     }
 
     #[test]

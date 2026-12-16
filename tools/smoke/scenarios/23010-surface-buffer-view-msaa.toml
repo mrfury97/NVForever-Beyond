@@ -1,0 +1,30 @@
+[[scenario]]
+name = "surface-buffer-view-msaa"
+source = "[design, #6151] docs/design/graphics-enhanced.md §3.28: the surface buffer's developer view (NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW, engine/nvforever/src/surface_buffer/view.rs) on a 4x view: the first-sample resolve (surface_buffer/resolve.rs) and the count run every frame and the count is said every 3 s; the roughness channel drawn over the screen; with the generated authored sets mounted and the reflections row on, the NIF writer (nvf-assets nif_material.wesl) compiles with the gate and the cube"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids. Written 2026-12-12 for #6151 S2; first run on S2's branch 2026-12-13 on a dev-aids build (passes). Nothing in Goodsprings is authored with the generated sets, so the count's data share is expected near 0 here; a real pack (--mod-layer) is the main session's. Run it with the Vulkan validation layers on as well."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/surface_buffer.rs", "engine/nvforever/src/surface_buffer/", "engine/nvforever/src/surface_buffer_resolve.wesl", "engine/nvforever/src/surface_buffer_view.wesl", "engine/nvforever/src/surface_buffer_count.wesl", "engine/nvf-assets/src/surface_buffer.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/vendor/bevy_core_pipeline/src/core_3d/main_opaque_pass_3d_node.rs", "engine/vendor/bevy_pbr/src/material.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/vendor/bevy_pbr/src/render/forward_io.wesl", "engine/vendor/bevy_pbr/src/wireframe.rs"]
+env = { NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW = "roughness", NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "surface-buffer-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SHOTS = "12:surface_buffer_view_msaa.png" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--msaa", "4", "--no-voice", "--no-messages", "--graphics-only", "authored-materials,authored-reflections"]
+run_seconds = 20
+timeout = 180
+manual = "surface_buffer_view_msaa.png in the run's folder: dark purple wherever nothing authored is drawn (all of Goodsprings with the generated sets), the HUD over it"
+expect = [
+  { text = "surface buffer view: roughness (developer aid NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW); stats every 3 s", count = 1, label = "the view says which channel" },
+  { re = 'surface buffer: on \(MSAA 4x with resolve; targets Rgb10a2Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "the view puts the buffer on, multisampled" },
+  { re = 'surface buffer stats: [0-9.]+% of [1-9]\d* pixels with data; roughness under 0\.3: [0-9.]+%, under 0\.45: [0-9.]+%', label = "the count is read back and said" },
+  { text = "authored reflections: on (", count = 1, label = "the reflections row on, so the NIF writer compiles with the gate" },
+]
+forbid = [
+  { text = "surface buffer: off", label = "the view keeps the buffer on with multisampling" },
+  { text = "surface buffer: a view's opaque pass drew nothing", label = "the buffer's textures fit the 4x view under the developer view" },
+  { text = "surface buffer stats: a readback of", label = "the count's readback has its 16 bytes" },
+  { text = "Caught rendering error", label = "a rendering (validation) error in the resolve, count or view" },
+  { text = "GPU validation error", label = "a validation error in the resolve, count or view" },
+  { text = "Shader validation error", label = "a shader of the buffer that does not compile" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error', label = "no shader or validation error" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "DeviceLost", label = "the GPU device was lost" },
+  { text = "panicked", label = "no panic" },
+]

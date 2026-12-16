@@ -1,0 +1,33 @@
+[[scenario]]
+name = "nellis-pete-mural-story"
+source = "issue #3458 (crates/fnv-ai/src/carry.rs, the release of a restrained actor): Pete in the Nellis museum (NellisPeteREF 0x000FF26C) tells the Boomers' story on his PetePatrol package (0x00107DB9, a patrol that does not repeat; condition VFreeformNellis.iPeteLecture == 1). Each mural marker's result script restrains him and says one part (PeteMarkerRef1 01, Ref2 02, Ref5 05, Ref8 08); NellisPeteSCRIPT's SayToDone blocks chain 02-03, 05-07 and 08-10 and release him after 01, 03, 07 and 10, and 10 sets VFreeformNellis.iHeardStory to 1 [observed: the records]. The release began his package again, the patrol started over at Ref1 (0 units away) and he said part 01 every 10 s for good"
+note = "iPeteLecture is set and his package evaluated at 3 s, as the topic VFreeformNellisNellisPeteTopic005 starts the lecture. The chain from Ref1 is Ref1 -> Ref2 -> Ref5 -> Ref8; no marker on it says part 04 (Ref4 0x00107DB2 links to Ref5, but nothing links to Ref4) [observed: the records], so 04 is not expected. INFOs: 01 0x00107473, 02 0x00107479, 03 0x00107475, 05 0x00107478, 06 0x00107474, 07 0x0010747A, 08 0x00107477, 09 0x00107472, 10 0x00107476."
+areas = ["ai", "dialogue", "scripts"]
+paths = ["crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:var:VFreeformNellis:iPeteLecture:1,3.5:call:NellisPeteREF:EvaluatePackage", NVF_PLAY_TEST_CONSOLE = "150:sqv VFreeformNellis;150.3:close" }
+args = ["--play", "--cell", "NellisMuseum", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all,NellisPeteREF"]
+run_seconds = 160
+expect = [
+  { text = "script: NellisPeteREF says 0x00107473", count = 1, label = "part 01 is said once" },
+  { text = "script: NellisPeteREF says 0x00107479", count = 1, label = "part 02 is said once" },
+  { text = "script: NellisPeteREF says 0x00107475", count = 1, label = "part 03 is said once" },
+  { text = "script: NellisPeteREF says 0x00107478", count = 1, label = "part 05 is said once" },
+  { text = "script: NellisPeteREF says 0x00107474", count = 1, label = "part 06 is said once" },
+  { text = "script: NellisPeteREF says 0x0010747A", count = 1, label = "part 07 is said once" },
+  { text = "script: NellisPeteREF says 0x00107477", count = 1, label = "part 08 is said once" },
+  { text = "script: NellisPeteREF says 0x00107472", count = 1, label = "part 09 is said once" },
+  { text = "script: NellisPeteREF says 0x00107476", count = 1, label = "part 10 is said once" },
+  { re = 'NellisPeteREF: walks to .*\(patrol point PeteMarkerRef1\)', count = 1, label = "he walks to the first mural once" },
+  { re = 'console:\s+iHeardStory = 1\b', label = "VFreeformNellis.iHeardStory ends at 1" },
+]
+order = [[
+  "script: NellisPeteREF says 0x00107473",
+  "script: NellisPeteREF says 0x00107479",
+  "script: NellisPeteREF says 0x00107475",
+  "script: NellisPeteREF says 0x00107478",
+  "script: NellisPeteREF says 0x00107474",
+  "script: NellisPeteREF says 0x0010747A",
+  "script: NellisPeteREF says 0x00107477",
+  "script: NellisPeteREF says 0x00107472",
+  "script: NellisPeteREF says 0x00107476",
+]]

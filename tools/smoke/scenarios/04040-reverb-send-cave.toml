@@ -1,0 +1,12 @@
+[[scenario]]
+name = "reverb-send-cave"
+source = "ESM audit 2026-10-24 gap 7 (docs/spec-notes/audio.md §15.5): SOUN Reverb Attenuation Control sets how much of a sound goes into the reverb; the 10mm shots in the Goodsprings cave send less than all of it"
+note = "the reverb-cave-exit setup"
+areas = ["audio"]
+paths = ["engine/nvf-play/src/reverb.rs", "engine/nvf-play/src/sfx.rs", "crates/fnv-combat/src/fx.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "6:weapon,8:fire,8.4:fire", NVF_PLAY_TEST_SCRIPT = "11:activate:0x0015315F" }
+args = ["--cell", "SLGoodspringsCaveINT", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { re = 'reverb summary: .* (?P<n>\d+) sounds through a reverb \(mean send 0\.\d\d\)', range = [2, 400], label = "the shots went through the cave's reverb, sending part of themselves" },
+]

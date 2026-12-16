@@ -1,0 +1,13 @@
+[[scenario]]
+name = "bed-suitcase-target"
+source = "issue #3323 (simulation.md §5, crosshair activation): the Suitcase 0x000AFA24 lying on BedQueenRight 0x000D72C7 in BisonSteve02 is the target, not the bed whose render box (floor to headboard) encloses it: a bed's boxes are set aside when one wholly holds, along the ray, an activatable box entered before the first collision hit (pick::set_aside_enclosing) [design]"
+note = "FalloutNV.esm: the suitcase at (1623.07, -3061.47, 303.52) lying on its side, the bed at (1672.21, -3093.25, 285.01), turned ~0. At 25 s the player's feet go 75 units north of the suitcase (1623, -2986), onto the floor at 256.7 (the run of 2026-11-21), eye ~369 (112 over the feet); at 27 s the view looks south (180), 40 degrees down, the ray reaching the suitcase's height (303.5) at its middle (~100 units away; at 50 degrees, the first try, it passed in front of the suitcase into the bed's box at 82, by Bounds); a shot at 28.5 s (bed_suitcase.png) to check the aim; E at 30 s opens its container menu. Before the fix the bed, its box entered first along the ray, is the expected target at this pose (`target 0x000D72C7 ... (Activate)`), unconfirmed until the main session's run on a main build shows it. The north side is a guess from the coordinates: the pose counts as confirmed only when the same scenario fails on a main build (the bed targeted) and passes on this change (the suitcase's menu); if the shot shows a wall or the headboard in the way, move the point, do not loosen the lines. NVF_PLAY_TEST_PICK_LOG logs, with each new target, the raw first hit, each box the ray enters (entry-exit, rough, bed) and the boxes set aside: read it before changing the pose or the code"
+areas = ["activate", "furniture"]
+paths = ["engine/nvf-play/src/activate/pick.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOTO = "25:1623:-2986:330", NVF_PLAY_TEST_LOOK = "27:180:-40", NVF_PLAY_TEST_PICK_LOG = "1", NVF_PLAY_TEST_SHOTS = "28.5:bed_suitcase.png", NVF_PLAY_TEST_ACTIVATE = "30" }
+args = ["--cell", "BisonSteve02", "--play", "--no-voice"]
+run_seconds = 36
+order = [[
+  { re = 'target 0x000AFA24 Suitcase \(Open[^)]*\) by (Collision|Bounds)', label = "the crosshair on the suitcase lying on the bed" },
+  { text = 'menu: open Container(0x000AFA24) "Suitcase"', label = "E opens the suitcase" },
+]]

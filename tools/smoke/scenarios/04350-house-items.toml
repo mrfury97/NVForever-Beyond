@@ -1,0 +1,17 @@
+[[scenario]]
+name = "house-items"
+note = "--no-messages added 2026-10-12 (fixes workstream): on a loaded machine the add-on packs' twelve start-up message boxes came up while the test aids ran (a menu request ignored, the game clock held for about 10 s while the aids' clock ran on); with it they close on the frame they open. Expectations unchanged"
+source = "CLAUDE.md: after changes to item, container or world sounds (audio.md §11): handle items in a house"
+areas = ["world-sounds", "audio"]
+paths = ["engine/nvf-play/src/world_sounds.rs", "engine/nvf-play/src/dropped*", "engine/nvf-play/src/menu.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "11:activate:0x001730E9,11.5:activate:0x001767B5", NVF_PLAY_TEST_MENU = "00105658", NVF_PLAY_TEST_DELAY = "18" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  "001730E9 (0x00004323) picked up, sound ITMPistolUp",
+  { text = "dropped, sound UIItemsClothingDown", known_failing = "main 2026-10-12, alone and shared: the inventory test aid drops the BB Gun picked up at 11 s (FF000000 (0x00004323) dropped, sound ITMPistolDown)" },
+  { re = 'world sounds summary:.*2 pick-ups, 1 drops; 5 items taken from and 1 put in containers; containers opened 1 and closed 1 times', known_failing = "main 2026-10-15 (bisected: 39bd3a3 rolls 5, d6ea476 = #264 creature-data rolls 3): the refrigerator 0x00105658 is VLootFridgeClosed01Tier1Wasteland, five leveled-list entries that may each come up empty, rolled from the world's one seeded random stream when first read. Since #264 actors with an Inventory template roll their template's items (World::set_inventory_sources), so the draws before the fridge changed and it now holds 3 items (Absinthe, Mole Rat Meat, Pinyon Nuts; before: also Beer and Purified Water x2) and Take All takes 3. A different roll, not lost items; the counts that do not depend on the roll are checked on the next line" },
+  { re = 'world sounds summary:.*2 pick-ups, 1 drops; \d+ items taken from and 1 put in containers; containers opened 2 and closed 2 times', label = "the summary's pick-ups, drops, items put in and containers opened and closed (items taken depend on the fridge's roll; opened and closed twice since Take All closes the menu, list 5 item 60: before, once)" },
+  { re = 'Took everything \((?P<n>\d+) items\)', range = [1, 1e9], label = "Take All took one or more items from the fridge" },
+  "test aid: Take All closed the menu; open container 0x00105658 again",
+]

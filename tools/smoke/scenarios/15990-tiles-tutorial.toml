@@ -1,0 +1,91 @@
+[[scenario]]
+name = "tiles-tutorial"
+source = "[design] ui-tile-tree.md §6.2 step 3 (T15b part 2, docs/handoff/ui-tile-tree-tasks.md, tutorial-menu.md §5): with [UI] TileMenus=TutorialMenu the tutorial menu is drawn from the game's TutorialMenu tiles (menu 1059 builds it; the model writes the page's strings, the count, the buttons' state and the scroll), the hand-built drawing is not spawned, a message whose text overflows its column scrolls by key, wheel, arrow and page area to its bound, a second message is a page with bounded Next and Previous by key and pointer, E and a click on Close close it, it opens again, and over the Pip-Boy its close gives the Pip-Boy back; the world is blurred from the first frame drawn from tiles to the close (radius 3, tutorial-menu.md §5, image-modifiers.md §5), over the Pip-Boy the stronger of the two, and its close leaves the Pip-Boy's own blur"
+note = "NVF_PLAY_TEST_SCRIPT_MENUS is off so the test aid's auto-close hides nothing. 0x0007235B overflows in the original at this size (text 625 high, 215 to scroll, hud_menus capture), 0x00072358 is the short HelpHealingLimbs. All aids on one clock (NVF_PLAY_AIDS_FROM_SCRIPTS 0) as the tile pointer keeps the time since the start, so the first step stands well after a late script start. At 1280 x 720 the screen is 1706.7 x 960 interface units, TM_Background at 170.7, 96 (tutorial_menu.xml): the scrollbar's x 204 to 236, its top 268 and bottom 692, the down arrow 692 to 708, so (220, 700) is the arrow and (220, 600) the page area under the marker at value 120 (marker 32 high at 268 + value x 392/215, 54.70 at 30 and 392 at the bound as the original reads, hud_tutorial_more; 625 and 215 need the message's single line breaks kept, tiles::tutorial_menu::body_text); the buttons' right side 1455, Next y 268 to 320, Previous 320 to 372, Close 656 to 708. Compare the shots with tutorial-default-drawing's at the same times: tiles_tutorial_top and _bottom are the top and bottom of the scroll, tiles_tutorial_two_pages the first of two pages, tiles_tutorial_page2 the second, tiles_tutorial_over_pipboy the menu over the Pip-Boy and tiles_tutorial_over_pipboy_closed the Pip-Boy with its own blur after the close"
+areas = ["ui", "menus", "scripts"]
+paths = [
+  "engine/nvf-play/src/tiles/tutorial_menu.rs", "engine/nvf-play/src/tutorial_menu.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs",
+  "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/pad.rs",
+  "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs",
+  "engine/nvforever/src/imagespace.rs", "engine/nvforever/src/imagespace.wesl", "engine/nvforever/src/imagespace_blur.wesl",
+]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "TutorialMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:ShowTutorialMenu:0x0007235B,28:call:-:ShowTutorialMenu:0x00072358,36:call:-:ShowTutorialMenu:0x00072358,41:call:-:ShowTutorialMenu:0x00072358", NVF_PLAY_TEST_KEYS = "22:down,22.5:down,23:wheel-down,27:up,27.5:wheel-up,30:a,30.5:a,31.5:s,32:s,34:e,42:e", NVF_PLAY_TEST_POINTER = "23.5:220:700,24:220:700:click,24.5:220:600,25:220:600:click,25.5:220:700:click,26:off,32.2:1420:294,32.5:1420:294:click,33:1420:346,33.2:1420:346:click,33.5:off,37.5:1420:680,38:1420:680:click,38.5:off", NVF_PLAY_TEST_PIPBOY = "40:open,43:page=stats,44:close", NVF_PLAY_TEST_SHOTS = "21.5:tiles_tutorial_top.png,26.5:tiles_tutorial_bottom.png,29:tiles_tutorial_two_pages.png,31:tiles_tutorial_page2.png,37:tiles_tutorial_short.png,41.5:tiles_tutorial_over_pipboy.png,42.5:tiles_tutorial_over_pipboy_closed.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 48
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=TutorialMenu \(from test aid NVF_PLAY_TEST_TILE_MENUS\): TutorialMenu drawn from tiles', label = "the switch is read from the test aid" },
+  { re = 'ui: built TutorialMenu \(menus\\[^,]+\.xml, [1-9]\d* tiles\)', min = 3, label = "each opening builds its file" },
+  { re = 'tiles: TutorialMenu drawn from tiles \(\d+ file tiles, 0 code tiles\)', min = 3, label = "the menu's tree draws" },
+  { text = "TutorialMenu drawn by hand", count = 0, label = "the file has every path the model needs" },
+  { re = 'tiles: TutorialMenu drawn from tiles: page 1/1 "[^"]+", count hidden, text height \d+, column 440 high, scroll to [1-9]', label = "the first message overflows its column" },
+  { re = 'tiles: TutorialMenu drawn from tiles: page 1/1 "[^"]+", count hidden, text height 625, column 440 high, scroll to 215\b', label = "the message's own line breaks: 20 lines and the range of the original (625 = 36 + 19 x 31, 625 + 30 - 440)" },
+  { re = 'tiles: TutorialMenu scroll drawn at 0 of [1-9]\d*(\.\d+)?, text y 21\b', label = "it opens at the top" },
+  { re = 'tiles: TutorialMenu scroll drawn at 0 of 215, text y 21, marker y 0\b', label = "the marker at the top of its track" },
+  { re = 'tiles: TutorialMenu scroll drawn at 30 of 215, text y -9, marker y 54\.\d+', label = "the marker a step on, as the original's 54.70 at 30" },
+  { re = 'tiles: TutorialMenu scroll drawn at 30 of \d+(\.\d+)?, text y -9\b', label = "Down scrolls one step, the text moved by the file" },
+  { re = 'tiles: TutorialMenu scroll drawn at 60 of \d+(\.\d+)?, text y -39\b', label = "a second Down" },
+  { re = 'tiles: TutorialMenu scroll drawn at 90 of \d+(\.\d+)?, text y -69\b', label = "the wheel" },
+  { re = 'tiles: TutorialMenu scroll drawn at 120 of \d+(\.\d+)?, text y -99\b', label = "a click on the down arrow" },
+  { re = 'tiles: TutorialMenu scroll drawn at (\d+(?:\.\d+)?) of \1, text y -', label = "the page area scrolls to the bound" },
+  { re = 'tiles: TutorialMenu scroll drawn at 215 of 215, text y -194, marker y 392\b', label = "at the bound the marker reaches the bottom of its track (424 - 32)" },
+  { text = "tiles: TutorialMenu Scroll(30.0) on its tiles", count = 2, label = "the two clicks on the down arrow, the keys not acting twice" },
+  { text = "tiles: TutorialMenu Scroll(410.0) on its tiles", count = 1, label = "a click on the page area: the column's height less a step" },
+  { re = 'tiles: TutorialMenu scroll drawn at \S+, not the \S+ written', count = 0, label = "the scroll never draws the file's own count of the clicks" },
+  { re = 'tiles: TutorialMenu drawn from tiles: page 1/2 "[^"]+", count 1/2', label = "a second message is a page, and the count shows" },
+  { re = 'tiles: TutorialMenu drawn from tiles: page 2/2 "[^"]+", count 2/2', label = "the next page" },
+  { re = 'tutorial menu: page 1/2 "(?!Healing Limbs)[^"]+"', label = "two distinct messages: the first" },
+  { text = 'tutorial menu: page 2/2 "Healing Limbs"', count = 2, label = "and the second, by A and by the pointer; the A at the last page does nothing" },
+  { text = "tutorial menu: page 1/2", count = 3, label = "a page shown three times: the second message's arrival, S and the pointer; the S at the first page does nothing" },
+  { re = 'tiles: TutorialMenu scroll drawn at 0 of \d+(\.\d+)?, text y 21\b', min = 3, label = "a turned page starts at its top" },
+  { text = "tiles: TutorialMenu Next on its tiles", count = 1, label = "a click on Next, the keys not acting twice" },
+  { text = "tiles: TutorialMenu Previous on its tiles", count = 1, label = "a click on Previous" },
+  { text = "tiles: TutorialMenu Close on its tiles", count = 1, label = "a click on Close" },
+  { text = "tutorial menu: closed (key)", count = 2, label = "E closes it, once a press" },
+  { text = "tutorial menu: closed (click)", count = 1, label = "a click closes it" },
+  { re = 'test aid: closed menu 1059 after', count = 0, label = "no test aid closed it" },
+  { re = 'ui: dropped TutorialMenu', min = 3, label = "the closed menu drops its tiles" },
+  { text = "tile menu blur: TutorialMenu radius 3", count = 3, label = "the world blurred once for each of the three openings" },
+  { text = "tile menu blur: off", count = 3, label = "and clear again at each close" },
+  { text = "tile menu blur: the screen's own blur 3.5 stays", count = 1, label = "tiles_tutorial_over_pipboy: the close leaves the Pip-Boy's own blur, and only that close leaves one" },
+]
+order = [[
+  "script: test aid calls ShowTutorialMenu",
+  "tiles: TutorialMenu Scroll(410.0) on its tiles",
+  "script: test aid calls ShowTutorialMenu",
+  'tutorial menu: page 2/2 "Healing Limbs"',
+  "tutorial menu: closed (key)",
+  "ui: dropped TutorialMenu",
+  "script: test aid calls ShowTutorialMenu",
+  "tiles: TutorialMenu Close on its tiles",
+  "tutorial menu: closed (click)",
+  "pipboy: up",
+  "script: test aid calls ShowTutorialMenu",
+  "tutorial menu: closed (key)",
+  "pipboy: menu code 1003",
+  "pipboy: down",
+], [
+  { re = 'tiles: TutorialMenu scroll drawn at (\d+(?:\.\d+)?) of \1, text y -', label = "at the first page's bottom" },
+  { re = 'tiles: TutorialMenu drawn from tiles: page 2/2 ' },
+  { re = 'tiles: TutorialMenu scroll drawn at 0 of \d+(\.\d+)?, text y 21\b', label = "A's turn starts the page at its top, before any reopening" },
+  "tutorial menu: closed (key)",
+], [
+  "script: test aid calls ShowTutorialMenu",
+  { text = "tiles: TutorialMenu drawn from tiles (", label = "the first frame drawn from tiles" },
+  { text = "tile menu blur: TutorialMenu radius 3", label = "the blur starts with it, not with the opening" },
+  "tutorial menu: closed (key)",
+  "tile menu blur: off",
+  "script: test aid calls ShowTutorialMenu",
+  { text = "tile menu blur: TutorialMenu radius 3", label = "reopened" },
+  "tutorial menu: closed (click)",
+  "tile menu blur: off",
+], [
+  { text = "pipboy: up", label = "tiles_tutorial_over_pipboy: the Pip-Boy up first" },
+  "script: test aid calls ShowTutorialMenu",
+  "tile menu blur: TutorialMenu radius 3",
+  "test aid: screenshot …tiles_tutorial_over_pipboy.png",
+  "tutorial menu: closed (key)",
+  "tile menu blur: off",
+  { text = "tile menu blur: the screen's own blur 3.5 stays", label = "what was behind the menu shows: fBlurRadiusPipboy, the clip held" },
+  "test aid: screenshot …tiles_tutorial_over_pipboy_closed.png",
+  "pipboy: down",
+]]

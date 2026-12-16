@@ -1,0 +1,17 @@
+[[scenario]]
+name = "tiles-stats-perks"
+source = "[design] pipboy.md section 5.1.2, issue 1513: with [UI] TileMenus=StatsMenu the Perks tab is drawn from stats_menu.xml: a row per perk from the shared template, the rank as the value where a perk has ranks"
+note = "the aid gives two ranks of a perk and one of another before the page opens (00044CB1 Intense Training, read.rs; 00031DB7 Light Step, traps.md; as the first run read them); the points are canvas units [hypothesis: rows 52 high from the list top]: the pointer on row 1 at 30 s, a click on row 0 at 32 s. Shots: compare tiles_perks_device with tiles_perks_off_device at the same time."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY_STATS = "20:perk=00044CB1,20.05:perk=00044CB1,20.1:perk=00031DB7", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=3,30:point=250:188,32:click=250:136,34:close", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_SHOTS = "29:tiles_perks_device.png,31:tiles_perks_device_row.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 38
+expect = [
+  { re = 'tiles: StatsMenu Perks from tiles: 2 rows, "[^"]+ \(2\)" selected, .* boxed at -1,', label = "two rows; the first selected, its rank of 2 in its own words" },
+  { re = 'tiles: StatsMenu Perks from tiles: 2 rows, "[^"(]+" selected, .* boxed at [0-9]', label = "the pointer on the other, of one rank: no suffix" },
+  { re = 'tiles: pointer over StatsMenu/\S*stats_perks_container/.+ \(id -1\)', min = 1, label = "a tile hit on a row, its tile with id -1" },
+  { text = "tiles: StatsMenu Row(0) on its tiles", count = 1, label = "the click on row 0 acted once, through its tile" },
+  { re = 'pipboy stats: Perks: .+ selected', min = 2, label = "the page's own log line, for each row selected" },
+  { text = "StatsMenu drawn by hand", count = 0, label = "the file has every name the tab needs" },
+]

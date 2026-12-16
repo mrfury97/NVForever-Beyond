@@ -20,6 +20,8 @@ const BARE_REF: u32 = 0x320;
 const PACKED_REF: u32 = 0x321;
 const MORALE_REF: u32 = 0x322;
 const IDLE_REF: u32 = 0x323;
+const SCARED_REF: u32 = 0x324;
+const PACK_FLEE: u32 = 0x864;
 
 fn acbs() -> fnv_esm::raw::Subrecord {
     let mut d = 0u32.to_le_bytes().to_vec();
@@ -42,7 +44,7 @@ fn plugin_bytes() -> Vec<u8> {
         record(b"NPC_", 0, NPC, &[sub(b"EDID", z("Fleer")), acbs()]),
     ]
     .concat();
-    let refs = [placed(BARE_REF, "BareRef"), placed(PACKED_REF, "PackedRef"), placed(MORALE_REF, "MoraleRef"), placed(IDLE_REF, "IdleRef")].concat();
+    let refs = [placed(BARE_REF, "BareRef"), placed(PACKED_REF, "PackedRef"), placed(MORALE_REF, "MoraleRef"), placed(IDLE_REF, "IdleRef"), placed(SCARED_REF, "ScaredRef")].concat();
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]);
     let children = group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &refs));
     // A Travel package with every behaviour bit clear, as `factions.rs` builds one.
@@ -57,10 +59,21 @@ fn plugin_bytes() -> Vec<u8> {
             sub(b"PSDT", [&[0xFF, 0xFF, 0, 0xFF][..], &0u32.to_le_bytes()].concat()),
         ],
     );
+    // A Flee Not Combat package (type 10), its other fields as the Travel's.
+    let flee = record(
+        b"PACK",
+        0,
+        PACK_FLEE,
+        &[
+            sub(b"EDID", z("FleeIt")),
+            sub(b"PKDT", [&0x1000u32.to_le_bytes()[..], &[10, 0], &[0; 6]].concat()),
+            sub(b"PSDT", [&[0xFF, 0xFF, 0, 0xFF][..], &0u32.to_le_bytes()].concat()),
+        ],
+    );
     [
         tes4(),
         top(b"NPC_", &npcs),
-        top(b"PACK", &pack),
+        top(b"PACK", &[pack, flee].concat()),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
     ]
     .concat()
@@ -174,4 +187,36 @@ fn remove_script_package_on_an_idle_actor_is_a_no_op() {
     // Twice, too.
     run(&mut g, "IdleRef.RemoveScriptPackage");
     assert_eq!(n(&mut g, "IdleRef.IsFleeing"), 0.0);
+}
+
+/// A Flee Not Combat package running from a threat reads as the original's run-time flee
+/// package: IsFleeing 1, GetCurrentAIPackage 10 FLEE, GetCurrentAIProcedure 16 FLEE
+/// [observed: #7392's capture]; with no threat its own 18 FLEE_NON_COMBAT, and IsFleeing 0.
+#[test]
+fn a_flee_not_combat_package_with_a_threat_reads_flee_and_is_fleeing() {
+    use fnv_game::ai::AiPhase;
+    let f = fixture();
+    let mut g = game(&f);
+    let a = FormId(SCARED_REF);
+    run(&mut g, "ScaredRef.AddScriptPackage FleeIt");
+    assert_eq!(n(&mut g, "ScaredRef.GetIsCurrentPackage FleeIt"), 1.0);
+    // Not run by the AI layer, or with nothing to flee: its own package.
+    assert_eq!((n(&mut g, "ScaredRef.GetCurrentAIPackage"), n(&mut g, "ScaredRef.IsFleeing")), (18.0, 0.0));
+    g.set_ai_phase(a, Some(AiPhase::There));
+    assert_eq!(n(&mut g, "ScaredRef.GetCurrentAIProcedure"), 34.0);
+    // A threat: running from it, or standing at its location facing it.
+    g.set_ai_phase(a, Some(AiPhase::Fleeing));
+    assert_eq!([n(&mut g, "ScaredRef.GetCurrentAIPackage"), n(&mut g, "ScaredRef.GetCurrentAIProcedure"), n(&mut g, "ScaredRef.IsFleeing")], [10.0, 16.0, 1.0]);
+    assert!(g.flees_by_package(a));
+    g.package_goal_met(a);
+    assert_eq!([n(&mut g, "ScaredRef.GetCurrentAIPackage"), n(&mut g, "ScaredRef.GetCurrentAIProcedure"), n(&mut g, "ScaredRef.IsFleeing")], [10.0, 16.0, 1.0]);
+    // Safe again: its own package, done.
+    g.set_ai_phase(a, Some(AiPhase::There));
+    assert_eq!([n(&mut g, "ScaredRef.GetCurrentAIPackage"), n(&mut g, "ScaredRef.GetCurrentAIProcedure"), n(&mut g, "ScaredRef.IsFleeing")], [18.0, 17.0, 0.0]);
+    // In combat the fight reads first, and its own flight stays COMBAT / FLEE.
+    g.set_ai_phase(a, Some(AiPhase::Fleeing));
+    g.start_combat(a, FormId::PLAYER_REF);
+    assert_eq!((n(&mut g, "ScaredRef.GetCurrentAIPackage"), n(&mut g, "ScaredRef.GetCurrentAIProcedure")), (5.0, 13.0));
+    g.start_flight(a, FormId::PLAYER_REF, [0.0; 3]);
+    assert_eq!((n(&mut g, "ScaredRef.GetCurrentAIPackage"), n(&mut g, "ScaredRef.GetCurrentAIProcedure")), (5.0, 16.0));
 }

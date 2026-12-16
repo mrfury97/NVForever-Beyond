@@ -155,26 +155,30 @@ impl DepthStencilViews {
     }
 
     /// Create the appropriate views for a depth-stencil texture based on its texture format.
+    /// Reuses the cached aspect views on [`CachedTexture`] so downstream bind-group caches
+    /// keyed by [`TextureViewId`](crate::render_resource::TextureViewId) stay valid across frames.
     fn from_texture(texture: &CachedTexture) -> Self {
         let depth_view = || {
-            texture.texture.create_view(&TextureViewDescriptor {
-                aspect: wgpu::TextureAspect::DepthOnly,
-                ..Default::default()
+            texture.depth_view.clone().unwrap_or_else(|| {
+                texture.texture.create_view(&TextureViewDescriptor {
+                    aspect: wgpu::TextureAspect::DepthOnly,
+                    ..Default::default()
+                })
             })
         };
 
         let stencil_view = || {
-            texture.texture.create_view(&TextureViewDescriptor {
-                aspect: wgpu::TextureAspect::StencilOnly,
-                ..Default::default()
+            texture.stencil_view.clone().unwrap_or_else(|| {
+                texture.texture.create_view(&TextureViewDescriptor {
+                    aspect: wgpu::TextureAspect::StencilOnly,
+                    ..Default::default()
+                })
             })
         };
 
         match texture.texture.format().channels() {
             wgpu_types::TextureChannel::DEPTH_STENCIL => DepthStencilViews::DepthStencil {
-                combined_view: texture
-                    .texture
-                    .create_view(&TextureViewDescriptor::default()),
+                combined_view: texture.default_view.clone(),
                 depth_view: depth_view(),
                 stencil_view: stencil_view(),
             },

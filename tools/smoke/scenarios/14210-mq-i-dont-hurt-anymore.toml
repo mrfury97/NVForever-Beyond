@@ -1,0 +1,26 @@
+[[scenario]]
+name = "mq-i-dont-hurt-anymore"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/i-dont-hurt-anymore.actions.json: I Don't Hurt Anymore (VMS56): Corporal Betsy talked into treatment (Medicine 40), Usanagi makes time (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/i-dont-hurt-anymore.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/i-dont-hurt-anymore.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS56 10.running", equals = true, label = "i-dont-hurt-anymore, milestone: VMS56 10: running = true" },
+  { json = "observations.?label=milestone: VMS56 10.stage", equals = 10, label = "i-dont-hurt-anymore, milestone: VMS56 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS56 10.objective.10.displayed", equals = true, label = "i-dont-hurt-anymore, milestone: VMS56 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS56 20.stage", equals = 20, label = "i-dont-hurt-anymore, milestone: VMS56 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS56 20.var.nBetsyDefiant", equals = 1.0, label = "i-dont-hurt-anymore, milestone: VMS56 20: var.nBetsyDefiant = 1.0" },
+  { json = "observations.?label=milestone: VMS56 20.objective.20.displayed", equals = true, label = "i-dont-hurt-anymore, milestone: VMS56 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMS56 40.stage", equals = 40, label = "i-dont-hurt-anymore, milestone: VMS56 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS56 40.var.nResolution", equals = 3.0, label = "i-dont-hurt-anymore, milestone: VMS56 40: var.nResolution = 3.0" },
+  { json = "observations.?label=milestone: VMS56 40.objective.40.displayed", equals = true, label = "i-dont-hurt-anymore, milestone: VMS56 40: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VMS56 50.stage", equals = 50, label = "i-dont-hurt-anymore, milestone: VMS56 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS56 50.objective.50.displayed", equals = true, label = "i-dont-hurt-anymore, milestone: VMS56 50: objective.50.displayed = true" },
+  { json = "observations.?label=final: VMS56 100.stage", equals = 100, label = "i-dont-hurt-anymore, final: VMS56 100: stage = 100" },
+  { json = "observations.?label=final: VMS56 100.done.100", equals = true, label = "i-dont-hurt-anymore, final: VMS56 100: done.100 = true" },
+  { json = "observations.?label=final: VMS56 100.completed", equals = true, label = "i-dont-hurt-anymore, final: VMS56 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "i-dont-hurt-anymore: no step fails" },
+  { json = "given_errors.*", count = 0, label = "i-dont-hurt-anymore: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "hud-enemy-bar-full-hostile"
+source = "issue #935 (docs/spec-notes/hud.md §8, point 1; private jobs hud_enemy4 g3, hud_enemy3 h1): a hostile in combat with the player, aimed at, at full health has no bar (before the change it had one)"
+note = "the Goodsprings dogs of perk-meltdown-anatomy set on the player (god mode) at 3 s, never hurt; aimactor turns the view onto the nearest actor every second from 6 s. The red crosshair shows a hostile was under it"
+areas = ["hud", "combat"]
+paths = ["engine/nvf-play/src/hud_target.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_CONTROL = "6:aimactor,7:aimactor,8:aimactor,9:aimactor,10:aimactor", NVF_PLAY_TEST_SHOTS = "8.2:enemy_bar_full_hostile.png" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB", "--size", "1280x720"]
+run_seconds = 12
+expect = [
+  { re = 'test aid: aiming at actor [0-9A-F]{8}', label = "the view turned onto a dog" },
+  { re = 'reticle: hostile spread', label = "a hostile under the crosshair (it turns red)" },
+]
+forbid = [
+  { re = 'hud: enemy health \S', label = "no bar for a hostile at full health" },
+]
+manual = "enemy_bar_full_hostile.png: the crosshair red over a dog; no enemy bar"

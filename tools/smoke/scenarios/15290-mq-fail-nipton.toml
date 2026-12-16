@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-fail-nipton"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-nipton.actions.json: Nipton (vMojaveGhost, VNipton), the deaths: vMojaveGhost 10 as in nipton, then Vulpes Inculta at Nipton, Ranger Ghost, Nipton's survivor, Boxcars killed (vMojaveGhost 20, vMojaveGhost 66, VNipton 35, VNipton 70)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-nipton.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-nipton.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: vMojaveGhost 10.stage", equals = 10, label = "fail-nipton, milestone: vMojaveGhost 10: stage = 10" },
+  { json = "observations.?label=milestone: vMojaveGhost 20.stage", equals = 20, label = "fail-nipton, milestone: vMojaveGhost 20: stage = 20" },
+  { json = "observations.?label=milestone: vMojaveGhost 20.done.20", equals = true, label = "fail-nipton, milestone: vMojaveGhost 20: done.20 = true" },
+  { json = "observations.?label=milestone: vMojaveGhost 66.stage", equals = 66, label = "fail-nipton, milestone: vMojaveGhost 66: stage = 66" },
+  { json = "observations.?label=milestone: vMojaveGhost 66.done.66", equals = true, label = "fail-nipton, milestone: vMojaveGhost 66: done.66 = true" },
+  { json = "observations.?label=milestone: VNipton 35.stage", equals = 35, label = "fail-nipton, milestone: VNipton 35: stage = 35" },
+  { json = "observations.?label=milestone: VNipton 35.done.35", equals = true, label = "fail-nipton, milestone: VNipton 35: done.35 = true" },
+  { json = "observations.?label=final: VNipton 70.stage", equals = 70, label = "fail-nipton, final: VNipton 70: stage = 70" },
+  { json = "observations.?label=final: VNipton 70.done.70", equals = true, label = "fail-nipton, final: VNipton 70: done.70 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-nipton: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-nipton: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

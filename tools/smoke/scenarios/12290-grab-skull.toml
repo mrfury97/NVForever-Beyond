@@ -1,0 +1,23 @@
+[[scenario]]
+name = "grab-skull"
+source = "docs/spec-notes/grab.md §5: the tutorial's brahmin skull in Doc Mitchell's house picked up with Grab (Z) and put back, then held with Activate (E) and carried while the view turns 120°, dropped clear of the top it lay on and was carried along (at 90° it was let go on that top's edge and tumbled off it spinning, a roll on the floor that passed 300 units in about one run in three on the physics-tickrate branch, 2026-11-15); its OnGrab and OnRelease blocks run"
+areas = ["grab", "physics"]
+paths = ["engine/nvf-play/src/grab.rs", "crates/fnv-phys/src/grab.rs", "engine/nvf-play/src/activate.rs", "crates/fnv-game/src/functions/senses.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00104C10", NVF_PLAY_TEST_GRAB = "16:z:2:0:at=00104C10,22:e:3:120:at=00104C10" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 36
+order = [[
+  { re = 'grab: picked up loose object .*00104C10\) by Aid: 5\.0 kg', label = "Z picks up the 5 kg skull" },
+  "grab: the grabbed object's OnGrab ran",
+  { re = 'grab: carrying .*00104C10\) at .*, (?P<n>[\d.]+) units from where it is held', range = [0, 10], label = "held where it is wanted" },
+  { re = 'grab: dropped .*00104C10\) after 2\.\d s \(let go\)', label = "let go when Z comes up" },
+  "grab: the released object's OnRelease ran",
+  { re = 'grab: .*00104C10\) came to rest at', label = "it comes to rest" },
+  { re = 'grab: picked up loose object .*00104C10\) by Aid: 5\.0 kg', label = "E held picks it up again" },
+  { re = 'grab: carrying .*00104C10\)', label = "carried" },
+  { re = 'grab: dropped .*00104C10\) after 2\.\d s \(let go\) at .*, (?P<n>[\d.]+) units from where it was picked up', range = [30, 300], label = "carried round with the view and dropped there (held 3 s less E's 0.4 s)" },
+  { re = 'grab: .*00104C10\) came to rest at .*, (?P<n>[\d.]+) units from where it was picked up', range = [30, 300], label = "it rests away from where it lay" },
+]]
+expect = [
+  { re = 'grab: .*\(it caught on something\)', count = 0, label = "never caught while carried" },
+]

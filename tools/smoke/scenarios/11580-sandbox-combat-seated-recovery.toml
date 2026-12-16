@@ -1,0 +1,24 @@
+[[scenario]]
+name = "sandbox-combat-seated-recovery"
+source = "docs/design/alert.md §5: #1497 active sandbox furniture interruption"
+note = "Wait for actual furniture state 3 and matching sandbox intent; StartCombat, actual movement takeover and complete physical release, then StopCombat and a new completed sandbox activity."
+areas = ["ai", "combat", "furniture"]
+paths = ["crates/fnv-ai/src/alert.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/sandbox.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/residents/sandbox_interrupt.rs"]
+args = ["--cell", "GSGeneralStore", "--play", "--npc-packages", "GSChetRef", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SANDBOX_INTERRUPT = "GSChetRef:seated:player:stop" }
+run_seconds = 220
+expect = [
+  { re = 'sandbox interruption: precondition .*state: 3.*on_furniture=true', count = 1, label = "actor physically seated before interruption" },
+  { re = 'sandbox interruption: furniture released .*physical=None on_furniture=false', count = 1, label = "furniture exit completed before combat ends" },
+  { re = 'sandbox interruption: PASS .*mode=Stop', count = 1, label = "fresh activity completed after getting up" },
+  { re = 'sandbox interruption: (FAIL|invalid)', count = 0, label = "setup and recovery remained valid" },
+]
+order = [[
+  'sandbox interruption: precondition',
+  'sandbox interruption: StartCombat',
+  'sandbox interruption: combat takeover',
+  'sandbox interruption: furniture released',
+  'sandbox interruption: StopCombat',
+  'sandbox interruption: recovered',
+  'sandbox interruption: PASS',
+]]

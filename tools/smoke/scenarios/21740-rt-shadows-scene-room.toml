@@ -1,0 +1,23 @@
+[[scenario]]
+name = "rt-shadows-scene-room"
+source = "[design, #3009 RT look S2] docs/design/rt-shadows.md \"S2\": the comparison's arm NVF_PLAY_DEBUG_RT_SHADOWS_SCENE=room in Doc Mitchell's house: the shadows trace the bounce light's structure as S1b did; the room is not taken apart and no structure of the effects' own is made"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_DEBUG_RT_SHADOWS_SCENE = "room", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 16
+order = [[
+  "the bounce light's structure traced as captured (NVF_PLAY_DEBUG_RT_SHADOWS_SCENE=room)",
+  { re = 'rt shadows: the visibility pass runs: \d+x\d+ half res, 4 slots, hard rays', label = "the pass runs (rt-shadows-scene-room)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: hard: (?P<n>\d+) rays and \d+ alpha candidates a frame', range = [1, 1000000000], label = "rays traced every frame (rt-shadows-scene-room)" },
+]]
+forbid = [
+  { text = "the effects' structure built", label = "a structure of the effects' own made in the room arm (rt-shadows-scene-room)" },
+  { text = "the room taken apart for the effects", label = "the room taken apart in the room arm (rt-shadows-scene-room)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-scene-room)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-scene-room)" },
+]

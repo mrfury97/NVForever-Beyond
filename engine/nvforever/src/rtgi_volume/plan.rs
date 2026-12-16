@@ -104,14 +104,19 @@ pub(super) fn plan(request: Option<Key>, now: &Now, held: Option<Key>) -> Plan {
 }
 
 /// Whether a view may get the bindings: while a start's or a travel's screen is up, until it first
-/// settles (as `pipeline_prewarm`'s `released`), so that their pipelines are waited for.
+/// settles (as `pipeline_prewarm`'s `released`), so that their pipelines are waited for. Another
+/// destination under the same screen (a travel that replaces one that was settling) opens it again.
 #[derive(Debug, Default)]
 pub(super) struct Latch {
     released: bool,
+    at: Option<Place>,
 }
 
 impl Latch {
-    pub(super) fn step(&mut self, screen: bool, settling: bool) -> bool {
+    pub(super) fn step(&mut self, screen: bool, settling: bool, here: Option<Place>) -> bool {
+        if std::mem::replace(&mut self.at, here) != here {
+            self.released = false;
+        }
         self.released = screen && (self.released || settling);
         screen && !self.released
     }

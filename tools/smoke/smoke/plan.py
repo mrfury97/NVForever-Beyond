@@ -1,13 +1,13 @@
 """Launch planning: scenarios that name the same `launch` share one game run.
 
 A shared run is safe when the members start the same way (identical nvforever
-arguments) and their test aids do not fight: a timed aid (`[timed]` in the scenario
-file) gets the members' items joined, moved by each member's `offset`; any other aid
+arguments) and their test aids do not fight: a timed aid (`[timed]` in
+tools/smoke/suite.toml) gets the members' items joined, moved by each member's `offset`; any other aid
 must have the same value in every member that sets it (a member that does not set it
 runs with it too, which the plan lists as a note). Members whose run is shared keep
 their own expectations, all checked against the shared log. Which scenarios share a
-launch is chosen by hand in the scenario file and was checked by running them both
-ways (docs in the file); `--no-merge` runs every scenario on its own.
+launch is chosen by hand in the scenario files and was checked by running them both
+ways (tools/smoke/scenarios/README.md); `--no-merge` runs every scenario on its own.
 
 A run can start every game launch the same way on top of its scenarios' arguments
 (`run`/`plan --size WxH --extra-args ARGS`, `with_window`): the extra arguments are added
@@ -161,8 +161,8 @@ def with_window(args: list[str], size: str | None = None, extra: list[str] = ())
 
 def plan(suite: Suite, chosen: list[Scenario], no_merge: bool = False,
          size: str | None = None, extra: list[str] = ()) -> list[Launch]:
-    """Launches for the chosen scenarios, in the scenario file's order; every game launch
-    with the run's window `size` and `extra` arguments (`with_window`)."""
+    """Launches for the chosen scenarios, in `chosen`'s order (for a selection, the
+    order of the scenario files' numbers); every game launch with the run's window `size` and `extra` arguments (`with_window`)."""
     if no_merge:
         out = [merge(s.name, [s], suite.timed) for s in chosen]
     else:

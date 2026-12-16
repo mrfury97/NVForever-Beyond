@@ -269,6 +269,44 @@ fn multi_cell_getrefs_cached_loaded_type_array_and_followers_match_semantics() {
     assert_eq!(eval_num(&mut g, r#"SetFunctionValue (GetUIFloatAlt "TestHUD/List/Row:1/x")"#), 99.0);
 }
 
+/// `GameData::forms_of_type` as it was before the one-pass index: a walk of every form
+/// and a sort, for one type. The oracle for the index.
+fn forms_of_type_by_walk(d: &GameData, code: i32) -> Vec<FormId> {
+    let mut out: Vec<FormId> = d.sigs.iter().filter(|(_, s)| crate::data::loaded_type_code(s) == Some(code)).map(|(&f, _)| f).collect();
+    out.sort_by_key(|f| {
+        if f.0 < 0x800 {
+            (0u8, u8::MAX - (f.0 >> 8) as u8, u64::from(u32::MAX - f.0))
+        } else {
+            match d.item_order.get(f).or_else(|| d.actor_order.get(f)) {
+                Some(&(p, o)) => (1, p, u64::from(o)),
+                None => (2, 0, u64::from(f.0)),
+            }
+        }
+    });
+    out
+}
+
+/// GetLoadedTypeArray's lists come from one pass over every form, each type put in order
+/// when first asked for, and are the same lists as a walk and sort per type gave, asked
+/// first or again, in any order of types [observed: 2026-12-12, the script profiler, 244
+/// plugins: a walk per new type cost GetLoadedTypeArray 4.5 to 7.3 ms a call]. A fixture
+/// that adds a form gets the index built again.
+#[test]
+fn loaded_type_lists_from_the_index_match_a_walk_per_type() {
+    let mut f = fixture();
+    let codes: Vec<i32> = (-1..=130).collect();
+    for &code in codes.iter().chain(codes.iter().rev()) {
+        assert_eq!(f.data.forms_of_type(code), forms_of_type_by_walk(&f.data, code), "type {code}");
+    }
+    assert_eq!(f.data.forms_of_type(40), vec![WEAP_LOW, WEAP_A, WEAP_B]);
+    assert_eq!(f.data.forms_of_type(43), vec![CREA_BASE]);
+
+    f.data.sigs.insert(FormId(0x900), *b"WEAP");
+    assert_eq!(f.data.forms_of_type(40), forms_of_type_by_walk(&f.data, 40));
+    assert_eq!(f.data.forms_of_type(40), vec![WEAP_LOW, WEAP_A, WEAP_B, FormId(0x900)]);
+    assert_eq!(f.data.forms_of_type(43), forms_of_type_by_walk(&f.data, 43));
+}
+
 /// GetLoadedTypeArray lists any type GetType gives, not only inventory types, and a mod
 /// index of -1 filters nothing: Securitrons On Alert finds its Securitrons with
 /// `GetLoadedTypeArray 43 -1` (creature bases) and `60 -1` (placed creatures), and with

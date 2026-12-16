@@ -1,0 +1,18 @@
+[[scenario]]
+name = "freeside-store-shadow"
+source = "issue #7153 (player report: a building in Freeside casts a wrong sun shadow on the street at 17:40), docs/design/graphics-enhanced.md §3.2 \"Both sides of every NIF shape in the sun's maps\", engine/nvf-assets/src/nif_material.rs shadow_both_sides: Freeside's store shells (architecture\\urban\\georgetown\\*.nif) turn no faces toward a sun behind them, so with back faces culled in the sun's maps they cast only two bars across the street; every NIF shape is now drawn from both sides there"
+note = "The report's spot and shadow rows (FreesideWorld -2946,-3606,1021, 17:42, NVUrbanClear, longer shadows, terrain shadows, physical lighting), looking east down the street away from the low sun (azimuth about 260). [observed 2026-12-10: before the fix the street was sunlit with two long straight bars on it; with --hide georgetown the bars went; with both sides drawn the street lies in the stores' shade]"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvf-assets/src/nif_material.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_LOOK = "12:80:-5", NVF_PLAY_TEST_SHOTS = "15:freeside_store_shadow_17h_east.png" }
+args = ["--play", "--world", "FreesideWorld", "--pos=-2946,-3606,1021", "--hour", "17.7", "--weather", "NVUrbanClear", "--no-actors", "--no-voice", "--no-messages", "--size", "1600x900", "--sun-shadows", "--graphics-only", "fine-shadows,terrain-shadows,physical-pbr"]
+run_seconds = 20
+manual = "freeside_store_shadow_17h_east.png: the street and the sidewalk in front of the player lie in the stores' shade as one even shadow; no long straight bars on a sunlit road"
+expect = [
+  { text = "graphics: longer shadows, light glow, terrain shadows, physical PBR lighting", label = "the report's shadow rows are on" },
+  { re = 'sun shadows: cascades far bounds \[700, 2000, 5000, 12000\]', label = "the sun casts its four cascades to 12,000" },
+  { re = 'test aid: screenshot .*freeside_store_shadow_17h_east\.png', label = "the frame is saved" },
+]
+forbid = [
+  { text = "panicked", label = "a panic" },
+]

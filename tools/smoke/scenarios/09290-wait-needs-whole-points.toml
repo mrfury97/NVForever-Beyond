@@ -1,0 +1,15 @@
+[[scenario]]
+name = "wait-needs-whole-points"
+source = "issue #1177: in Hardcore an hour waited raises Dehydration, Hunger and Sleep Deprivation by 12, 4 and 2, whole points [observed: the owner in the original, 2026-10-31: 3 hours waited from 0 gave 36, 12, 6] (docs/spec-notes/aid-items.md §11)"
+note = "Hardcore on at 3 s; the three needs set to 100 just before the Wait menu opens (T, no bed), 3 hours waited. The tenth of a second of play between the set and the menu adds at most 0.01, which the log's whole numbers hide"
+areas = ["wait", "aid", "hardcore"]
+paths = ["crates/fnv-game/src/needs.rs", "engine/nvf-play/src/aid.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:hardcore:1,13.9:set_av:player:Dehydration:100,13.9:set_av:player:Hunger:100,13.9:set_av:player:SleepDeprivation:100", NVF_PLAY_TEST_WAIT = "14:open,15:hours=3,16:accept" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 28
+expect = [
+  "test aid: Hardcore mode on",
+  "wait menu: open as wait",
+  { re = 'wait: hour 1 passed for the player .*; Dehydration 100 → 112, Hunger 100 → 104, Sleep Deprivation 100 → 102(?![\d.])', label = "the first hour: 12, 4 and 2" },
+  { re = 'wait: hour 3 passed for the player .*; Dehydration 124 → 136, Hunger 108 → 112, Sleep Deprivation 104 → 106(?![\d.])', label = "three hours: 36, 12 and 6" },
+]

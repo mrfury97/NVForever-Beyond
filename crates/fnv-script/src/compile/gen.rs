@@ -164,6 +164,8 @@ pub(super) struct Gen<'a> {
     in_arg_any: bool,
     /// Inside parentheses: an expression, where a string variable is its value.
     in_paren: bool,
+    /// [`Self::xexpr`] calls open: how deep the expression being parsed is nested.
+    xnest: usize,
     /// Compiling a line that is a call on its own (not `let`, `if eval` or any other
     /// expression).
     call_line: bool,
@@ -254,6 +256,7 @@ impl<'a> Gen<'a> {
             in_args: false,
             in_arg_any: false,
             in_paren: false,
+            xnest: 0,
             call_line: false,
             set_line: false,
             declared_types_win: false,
@@ -1109,6 +1112,9 @@ impl<'a> Gen<'a> {
             put16(&mut body, e.len() as u16);
             body.extend_from_slice(&e);
         }
+        if opcode == op::IF && self.chains.len() + self.loops == crate::MAX_NESTING {
+            self.block_too_deep();
+        }
         let at = self.emit(None, opcode, &body);
         let new = Chain { skip_at: at, stmt: here };
         if opcode == op::IF {
@@ -1122,6 +1128,13 @@ impl<'a> Gen<'a> {
             self.diag("unmatched_marker", false, if opcode == op::ELSE { "Else" } else { "ElseIf" });
             self.chains.push(new);
         }
+    }
+
+    /// An `If`, `While` or `ForEach` inside [`crate::MAX_NESTING`] open ones: an error, as
+    /// the decoder would not rebuild it (#7909). The statement is still written so the
+    /// markers after it pair up.
+    fn block_too_deep(&mut self) {
+        self.diag("nested_too_deep", true, format!("blocks nested deeper than {} levels", crate::MAX_NESTING));
     }
 
     fn statement(&mut self, kw: &Kw) {
@@ -1326,6 +1339,9 @@ impl<'a> Gen<'a> {
             Kw::While(toks) => {
                 let e = self.xwhole(toks).unwrap_or(crate::ir::XExpr::Num { value: 0.0, text: "0".into() });
                 let json = serde_json::to_vec(&e).unwrap_or_default();
+                if self.chains.len() + self.loops == crate::MAX_NESTING {
+                    self.block_too_deep();
+                }
                 self.emit(None, op::X_WHILE, &json);
                 self.loops += 1;
             }
@@ -1350,6 +1366,9 @@ impl<'a> Gen<'a> {
                     source: crate::ir::XExpr::Num { value: 0.0, text: "0".into() },
                 });
                 let json = serde_json::to_vec(&head).unwrap_or_default();
+                if self.chains.len() + self.loops == crate::MAX_NESTING {
+                    self.block_too_deep();
+                }
                 self.emit(None, op::X_FOREACH, &json);
                 self.loops += 1;
             }

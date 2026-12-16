@@ -77,10 +77,10 @@ impl PostEffects {
         PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }) }
     }
 
-    /// Apply a visual preset's `[bloom]` and `[post]` sharpening controls onto `base`
-    /// parameters. Neutral defaults (`BloomPreset::default()`, `sharpening = 1.0`) return
+    /// Apply a visual preset's resolved `[bloom]` slot and `[post]` sharpening controls onto
+    /// `base` parameters. Neutral defaults (`BloomSlot::default()`, `sharpening = 1.0`) return
     /// `base` bit-identically; off switches (`z == 0` or `w == 0`) stay off.
-    pub fn with_preset(base: Vec4, bloom: crate::tone_presets::BloomPreset, post: crate::tone_presets::PostPreset) -> Self {
+    pub fn with_preset(base: Vec4, bloom: crate::tone_presets::BloomSlot, post: crate::tone_presets::PostPreset) -> Self {
         if bloom.is_default() && post.sharpening == 1.0 {
             return PostEffects { params: base };
         }
@@ -95,10 +95,10 @@ fn effective_glow_intensity(base: f32, physical: bool, interior: bool) -> f32 {
     if physical && interior { base * 0.60 } else { base }
 }
 
-/// Apply a visual preset's `[bloom]` controls onto the HDR light glow's intensity and
+/// Apply a visual preset's resolved `[bloom]` slot onto the HDR light glow's intensity and
 /// low-frequency halation boost. Default returns `(base_intensity, GLOW_LOW_FREQUENCY_BOOST)`
 /// bit-identically.
-fn glow_with_preset(base_intensity: f32, bloom: crate::tone_presets::BloomPreset) -> (f32, f32) {
+fn glow_with_preset(base_intensity: f32, bloom: crate::tone_presets::BloomSlot) -> (f32, f32) {
     if bloom.is_default() {
         return (base_intensity, GLOW_LOW_FREQUENCY_BOOST);
     }
@@ -179,7 +179,7 @@ fn halation_boost(mode_boost: f32, halation: f32) -> f32 {
 /// ([`halation_boost`]). The default preset gives [`bloom_for_mode`] exactly.
 fn glow_bloom_with_preset(
     base_intensity: f32,
-    preset: crate::tone_presets::BloomPreset,
+    preset: crate::tone_presets::BloomSlot,
     physical: bool,
     interior: bool,
 ) -> bevy::post_process::bloom::Bloom {
@@ -348,7 +348,10 @@ fn image_space_glow(
         interior,
     );
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
-    let bloom_preset = presets.as_deref().map_or(crate::tone_presets::BloomPreset::default(), |t| t.effective_values(in_studio).bloom);
+    let bloom_preset = presets.as_deref().map_or(
+        crate::tone_presets::BloomSlot::default(),
+        |t| t.effective_bloom(in_studio, interior, sky.sun_elevation()),
+    );
     let mut pass = modified_bright_pass(hdr.v[fnv_world::imagespace::HDR_BRIGHT_SCALE], ratio(fnv_world::imagespace::HDR_BRIGHT_SCALE), ratio(fnv_world::imagespace::HDR_BRIGHT_CLAMP));
     if let Some(t) = tuning.as_deref() {
         pass.strength = (pass.strength * t.bright_pass_scale).clamp(0.0, 4.0);
@@ -387,28 +390,34 @@ fn image_space_glow(
 }
 
 /// Rescale [`PostEffects`] from [`PostEffectsBase`] whenever the active visual preset,
-/// character creator studio state, or base graphics switches change.
+/// character creator studio state, per-period bloom override, or base graphics switches change.
 fn sync_post_effects_preset(
     presets: Option<Res<crate::tone_presets::TonePresets>>,
     creator: Option<Res<nvf_play::creator::CreatorMenu>>,
     tuning: Option<Res<PostTuning>>,
+    sky: Option<Res<crate::sky::SkyState>>,
     mut was_studio: Local<bool>,
+    mut last_bloom: Local<Option<crate::tone_presets::BloomSlot>>,
     mut cams: Query<(Ref<PostEffectsBase>, &mut PostEffects)>,
 ) {
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
     let studio_changed = in_studio != *was_studio;
     *was_studio = in_studio;
-    let preset_changed = studio_changed
-        || presets.as_ref().is_some_and(|p| p.is_changed())
-        || tuning.as_ref().is_some_and(|t| t.is_changed());
+    let (interior, sun_elev) = sky.as_deref().map_or((false, 0.0), |s| (s.interior.is_some(), s.sun_elevation()));
     let (bloom, post) = presets.as_deref().map_or(
-        (crate::tone_presets::BloomPreset::default(), crate::tone_presets::PostPreset::default()),
+        (crate::tone_presets::BloomSlot::default(), crate::tone_presets::PostPreset::default()),
         |t| {
             let p = t.effective_values(in_studio);
-            (p.bloom, p.post)
+            (p.bloom.resolve(interior, sun_elev), p.post)
         },
     );
     let knee_scale = tuning.as_deref().map_or(1.0, |t| t.bloom_knee_scale);
+    let bloom_changed = last_bloom.is_none_or(|prev| prev != bloom);
+    *last_bloom = Some(bloom);
+    let preset_changed = studio_changed
+        || bloom_changed
+        || presets.as_ref().is_some_and(|p| p.is_changed())
+        || tuning.as_ref().is_some_and(|t| t.is_changed());
     for (base, mut fx) in &mut cams {
         if !preset_changed && !base.is_changed() {
             continue;
@@ -770,11 +779,11 @@ mod tests {
     fn visual_preset_bloom_and_sharpening_respect_switches_and_default_noop() {
         let base = PostEffects::new_with_hdr_glow(true, true, false).params;
         assert_eq!(
-            PostEffects::with_preset(base, crate::tone_presets::BloomPreset::default(), crate::tone_presets::PostPreset::default()).params,
+            PostEffects::with_preset(base, crate::tone_presets::BloomSlot::default(), crate::tone_presets::PostPreset::default()).params,
             base,
             "default preset is bit-identical"
         );
-        let bloom = crate::tone_presets::BloomPreset { intensity: 1.5, threshold: -0.1, halation: 0.25 };
+        let bloom = crate::tone_presets::BloomSlot { intensity: 1.5, threshold: -0.1, halation: 0.25 };
         let post = crate::tone_presets::PostPreset { sharpening: 0.5, ..Default::default() };
         let scaled = PostEffects::with_preset(base, bloom, post).params;
         assert!((scaled.x - (base.x - 0.1)).abs() < 1e-6);
@@ -788,7 +797,7 @@ mod tests {
         assert_eq!(still_off.w, 0.0);
 
         // HDR glow scaling + halation boost.
-        assert_eq!(glow_with_preset(0.09, crate::tone_presets::BloomPreset::default()), (0.09, GLOW_LOW_FREQUENCY_BOOST));
+        assert_eq!(glow_with_preset(0.09, crate::tone_presets::BloomSlot::default()), (0.09, GLOW_LOW_FREQUENCY_BOOST));
         let (gi, lf) = glow_with_preset(0.09, bloom);
         assert!((gi - 0.135).abs() < 1e-6 && (lf - 0.25).abs() < 1e-6);
     }
@@ -805,7 +814,7 @@ mod tests {
 
     #[test]
     fn default_preset_halation_gives_bloom_for_mode_exactly() {
-        let default = crate::tone_presets::BloomPreset::default();
+        let default = crate::tone_presets::BloomSlot::default();
         for physical in [false, true] {
             for interior in [false, true] {
                 let want = bloom_for_mode(GLOW_INTENSITY, physical, interior);
@@ -814,7 +823,7 @@ mod tests {
             }
         }
         // A preset that changes only the strength leaves the mode's boost alone too.
-        let stronger = crate::tone_presets::BloomPreset { intensity: 1.5, ..Default::default() };
+        let stronger = crate::tone_presets::BloomSlot { intensity: 1.5, ..Default::default() };
         for physical in [false, true] {
             let want = bloom_for_mode(GLOW_INTENSITY, physical, false).low_frequency_boost;
             assert_eq!(glow_bloom_with_preset(GLOW_INTENSITY, stronger, physical, false).low_frequency_boost.to_bits(), want.to_bits());
@@ -825,7 +834,7 @@ mod tests {
     fn physical_halation_adds_to_the_modes_boost_clamped_to_the_larger_of_range_top_and_mode() {
         let top = crate::tone_presets::BLOOM_HALATION_RANGE.1;
         assert_eq!(top, 0.7);
-        let preset = |halation: f32| crate::tone_presets::BloomPreset { halation, ..Default::default() };
+        let preset = |halation: f32| crate::tone_presets::BloomSlot { halation, ..Default::default() };
         let boost = |halation: f32, interior: bool| glow_bloom_with_preset(GLOW_INTENSITY, preset(halation), true, interior).low_frequency_boost;
 
         // Under the cap: the sum.

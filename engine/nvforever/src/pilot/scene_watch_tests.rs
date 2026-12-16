@@ -84,7 +84,7 @@ fn walk_scene(check: impl FnOnce(&mut Pilot, &mut Walk, &mut Hands<'_, '_>)) {
         ..Default::default()
     };
     let mut nav = crate::nav::NavState::without_graph();
-    nav.graph = fnv_nav::NavGraph::assemble(&[(&mesh, None, Some(space))]);
+    nav.graph = std::sync::Arc::new(fnv_nav::NavGraph::assemble(&[(&mesh, None, Some(space))]));
     let mut hands = Hands {
         script: &mut script,
         sim: &mut sim,

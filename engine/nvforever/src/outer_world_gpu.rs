@@ -2648,6 +2648,12 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
         if vk.contains(MeshPipelineKey::NVF_AMBIENT_OCCLUSION) {
             shader_defs.push("NVF_AMBIENT_OCCLUSION".into());
         }
+        if vk.contains(MeshPipelineKey::NVF_RTGI_VOLUME) {
+            shader_defs.push("NVF_RTGI_VOLUME".into());
+        }
+        if vk.contains(MeshPipelineKey::NVF_RT_EFFECTS) {
+            shader_defs.push("NVF_RT_EFFECTS".into());
+        }
         if vk.contains(MeshPipelineKey::NVF_SKIN_ALBEDO) {
             shader_defs.push("NVF_SKIN_ALBEDO".into());
         }
@@ -2685,6 +2691,14 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
             Some(Face::Back)
         };
 
+        let mut fragment_defs = shader_defs.clone();
+        let mut targets = vec![Some(ColorTargetState {
+            format: key.target_format,
+            blend: None,
+            write_mask: ColorWrites::ALL,
+        })];
+        bevy::pbr::nvf_surface_buffer_fragment(vk, &mut fragment_defs, &mut targets);
+
         RenderPipelineDescriptor {
             label: Some(format!("nvf_outer_world_main_b{}", key.bucket).into()),
             layout: vec![
@@ -2694,20 +2708,16 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
             ],
             vertex: VertexState {
                 shader: OUTER_WORLD_DRAW_SHADER,
-                shader_defs: shader_defs.clone(),
+                shader_defs,
                 entry_point: Some("vertex".into()),
                 buffers: vec![OuterWorldGpuBuffers::vertex_buffer_layout()],
                 constants: default(),
             },
             fragment: Some(FragmentState {
                 shader: OUTER_WORLD_DRAW_SHADER,
-                shader_defs,
+                shader_defs: fragment_defs,
                 entry_point: Some("fragment".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: key.target_format,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
+                targets,
                 constants: default(),
             }),
             primitive: PrimitiveState {

@@ -1,0 +1,25 @@
+[[scenario]]
+name = "terrain-base-height"
+source = "[design, #3846] engine/nvforever/src/terrain.rs \"Parallax\", docs/spec-notes/pbr-materials.md \"The base marches too\": over generated height sets (NVF_PLAY_TEST_PBR_GROUND_PACK=1) a quadrant without painted layers is drawn by the folded material and its base's height map moves with the Terrain parallax switch, at the aid's spot on such a quadrant (NVF_PLAY_TEST_TERRAIN_PARALLAX_AB, base); off again the picture is the first one"
+areas = ["renderer", "graphics", "terrain", "textures"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_parallax_ab.rs", "engine/nvforever/src/terrain_parallax_ab/",
+]
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "1", NVFOREVER_HOME = "terrain-base-height-home", NVF_PLAY_TEST_SHOT_DIR = "terrain-base-height-shots", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TERRAIN_PARALLAX_AB = "9:grazing:base" }
+args = ["--pos=-76000,-15400,12000", "--heading", "90", "--play", "--no-voice", "--no-messages", "--no-grass", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,terrain-parallax,no-eye-adaptation"]
+run_seconds = 38
+timeout = 180
+expect = [
+  { re = 'pbr ground pack: [1-9]\d* height-only sets for the landscape textures', count = 1, label = "the generated ground sets are in (terrain-base-height)" },
+  { re = "terrain: first quadrant without painted layers drawn by the folded material", count = 1, label = "a quadrant of its base alone takes the folded material" },
+  { re = 'terrain parallax ab: spot .* 0 folded layers \(0 with height maps, the base too\), 0 drawn over them; shifted share 1\.00', count = 1, label = "a spot on ground of a base alone, with a height map" },
+  { re = 'terrain parallax ab at 9 s: under the centre: the landscape at .* 0 folded layers \(0 with height maps, the base too\)', count = 1, label = "the view's centre is on that ground" },
+  { re = 'terrain parallax ab at 9 s \(flip\): .*; changed$', count = 1, label = "the switch moves the base's ground, and off again is as before" },
+]
+forbid = [
+  { re = 'terrain parallax ab.*FAIL', label = "no spot found, or a shot that could not be measured (terrain-base-height)" },
+  { text = "pbr ground pack: FAIL", label = "the ground pack was not written (terrain-base-height)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the base's height" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (terrain-base-height)" },
+]
+manual = "Open terrain-base-height-shots/terrain_parallax_ab_9s_a.png and _b.png: the ridge grid in relief in b only."

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "weather-release-not-held"
+source = "issue #6097 (report R-3HWQEC9A): Lonesome Road's finale trigger (LonesomeRoad.esm SCPT 0x0100C479) runs ForceWeather NVDLC04WastelandClear without the override flag and later ReleaseWeatherOverride; the Mojave, whose NVDefaultClimate has volatility 0, kept that weather for good. In the original a release leaves a weather forced without the flag (it was still shown 2.3 game hours later) and a teleport into another region ends it [observed: captures o36b/o36f_weather_6097, world.md §6]; sky.rs release_script_weather does the same"
+note = "The same calls in Goodsprings with a vanilla weather (NVHooverDamWeather), so the check needs no add-on: forced at 6 s without the flag, still shown at 9 s (nothing rolls under volatility 0), released at 10 s, still shown at 14 s"
+areas = ["sky", "weather"]
+paths = ["engine/nvforever/src/sky.rs", "crates/fnv-game/src/weather.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "6:ForceWeather NVHooverDamWeather;6.3:close;9:GetIsCurrentWeather NVHooverDamWeather;9.3:close;10:ReleaseWeatherOverride;10.3:close;14:GetIsCurrentWeather NVHooverDamWeather;14.3:close" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 18
+order = [[
+  { re = 'weather: NVHooverDamWeather by a script \(at once\)', label = "ForceWeather without the flag" },
+  { re = 'console: GetIsCurrentWeather >> 1\.00', label = "still shown 3 s later: volatility 0 rolls nothing" },
+  { re = 'weather: a script releases the weather, which is not held: it stays until the next roll', label = "the release leaves a weather not held (#6097)" },
+  { re = 'console: GetIsCurrentWeather >> 1\.00', label = "still shown after the release, as in the original" },
+]]

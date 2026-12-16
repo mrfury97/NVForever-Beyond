@@ -1,0 +1,23 @@
+[[scenario]]
+name = "vats-dead-eye-tab-leaves"
+source = "issue #2311: Tab (Menu Mode) leaves Dead Eye VATS and must not also open the Pip-Boy on its release or switch the flashlight when held (docs/design/vats-mode.md §11.8)"
+note = "vats-mode-actions-leave's setup on the keyboard: V at 10 s enters, a mark at 10.32, Tab at 10.36 held 1.5 s (past the flashlight's 1 s) leaves with the mark dropped: no Pip-Boy, no light. Tab at 14 s, out of the mode, opens the Pip-Boy as usual, the only open of the run"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/flashlight.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.36:tab:1.5,14:tab", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver', label = "V enters VATS mode for Tab to leave" },
+  { re = 'vats mode: marked .* mark 1; 26 AP reserved', label = "a mark is made before Tab" },
+  { re = 'vats mode: off \(0 shots fired, 0 AP spent; Pip-Boy pressed\)', label = "Tab ends the mode, nothing spent" },
+  { text = "test aid: real input Key(Tab) pressed", label = "Tab again, out of the mode" },
+  { re = 'menu: open Inventory', label = "the second Tab opens the Pip-Boy" },
+]]
+expect = [
+  { re = 'menu: open Inventory', count = 1, label = "the Tab that left opened no Pip-Boy" },
+]
+forbid = [
+  { text = "flashlight: on", label = "the held Tab switched the flashlight" },
+  { text = "vats mode: firing", label = "nothing was fired" },
+]

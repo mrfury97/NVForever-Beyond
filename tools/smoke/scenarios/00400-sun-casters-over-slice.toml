@@ -1,0 +1,12 @@
+[[scenario]]
+name = "sun-casters-over-slice"
+source = "docs/design/graphics-enhanced.md §5.7 (#1378, 2026-11-03): each of the sun's cascades draws only the casters over the outline of the view's slice it covers, not its whole square: at Novac 07:00 about 78, 750 and 1,750 casters (154, 1,420 and 3,200 before); held at the 3 cascades those counts were taken with (the default is 4 since #2843)"
+areas = ["renderer", "graphics", "sky"]
+paths = ["engine/nvforever/src/sky.rs"]
+env = { NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "Novac", "--play", "--no-voice", "--no-messages", "--hour", "7", "--sun-shadows", "--log-frame-times", "8", "--graphics-cycle", "vanilla,cascades=3"]
+run_seconds = 25
+expect = [
+  { re = 'shadow casters per cascade: .*Sun for view: \[\d+, (?P<n>\d+), \d+\]', range = [200, 1100], label = "the middle cascade draws the casters over its slice (about 750; 1,420 with the whole square)" },
+  { re = 'shadow casters per cascade: .*Sun for view: \[\d+, \d+, (?P<n>\d+)\]', range = [500, 2400], label = "the last cascade draws the casters over its slice (about 1,750; 3,200 with the whole square)" },
+]

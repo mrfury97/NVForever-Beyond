@@ -1,0 +1,24 @@
+[[scenario]]
+name = "benny-suite-flee-blackout-lifts"
+source = "issue #7220: the scene's other outcome, Benny fleeing (VDialogueBennyBennyTopic027, INFO 0x0014782E: bSexSceneDone 1, VStoryEventBennyFled 1, eight hours on), also takes the MQ08AllBlackedOutISFX blackout off, fades in and gives the controls back; then the timer's quest script disables Benny"
+note = "as benny-suite-kill-blackout-lifts, answering the scene's conversation with Topic027"
+areas = ["dialogue", "quests", "imagespace"]
+paths = ["crates/fnv-game/src/dialogue.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "10:player.addperk BlackWidow;10.3:BennyREF.moveto player 0 120 0;10.6:DisablePlayerControls;10.9:ApplyImageSpaceModifier FadeToBlack2sISFX;11.2:StartQuest vBennySexTimer;11.5:set vBennySexTimer.fTimer to 0;11.8:set vBennySexTimer.bRunTimer to 1;12.1:close;70:GetGlobalValue VStoryEventBennyFled;70.3:BennyREF.GetDisabled;70.6:close", NVF_PLAY_TEST_TALK = "12:*=VDialogueBennyBennyTopic027" }
+args = ["--cell", "2ETopsBennysFloor", "--play", "--pos=739,1014,7240", "--heading", "90", "--hour", "14", "--no-voice", "--no-messages"]
+run_seconds = 75
+order = [[
+  { re = 'image space modifiers on the screen: .*MQ08AllBlackedOutISFX', label = "the timer blacks the screen out" },
+  { re = 'dialogue: choice \d+ made: .*\[VDialogueBennyBennyTopic027\]', label = "Benny is let go" },
+  { re = 'dialogue: conversation with .*Benny.* ended \(goodbye, ', label = "the line is said to its end" },
+  { re = 'player controls: all enabled', label = "the controls come back" },
+  { re = 'image space modifiers on the screen: FadeInFromBlack2sISFX$', label = "after he left, the blackout is taken off and the fade in plays" },
+  { text = "screen black: no longer", label = "the screen is no longer black once he left" },
+]]
+expect = [
+  { re = 'console: GetGlobalValue >> 1\.0', label = "Benny fled (VStoryEventBennyFled 1)" },
+  { re = 'console: GetDisabled on BennyREF >> 1\.0', label = "and the timer's quest script disabled him" },
+]
+forbid = [
+  { text = "panicked", label = "a panic" },
+]

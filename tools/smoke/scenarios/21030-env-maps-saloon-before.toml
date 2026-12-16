@@ -1,0 +1,33 @@
+[[scenario]]
+name = "env-maps-saloon-before"
+source = "#2841: the same scene as env-maps-saloon with the debug switch NVF_PLAY_DEBUG_ENV_NON_WINDOW=0 (engine/nvf-assets/src/env_map.rs): only window shapes reflect, as with #2669 alone; the before frames from the same build (env_saloon_before.png, env_saloon_before_b.png)"
+note = "placement checked as in env-maps-saloon (PlaceAtMe IDs, GetDistance, the pistol equipped and drawn); two frames from the same two places. The baseline of this branch's own build; the upstream comparison is the same scene on a main build (069ef9bde), which the main session takes"
+areas = ["rendering"]
+paths = ["engine/nvf-assets/src/env_map.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/nif_surface_bindings.wesl", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/texture.rs"]
+env = { NVF_PLAY_DEBUG_ENV_NON_WINDOW = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GOTO = "2:469:244:3457", NVF_PLAY_TEST_LOOK = "2.5:270:-30,10.5:250:-30", NVF_PLAY_TEST_CONTROL = "3:weapon", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:SSBottleEmpty:1,3.5:call:player:PlaceAtMe:WhiskeyBottle01Empty01:1,4:moveto:0xFF000000:player:-60:-15:30,4.2:moveto:0xFF000001:player:-60:15:30,6:call:0xFF000000:GetDistance:player,6.1:call:0xFF000001:GetDistance:player,10:call:player:SetPos:Y:269", NVF_PLAY_TEST_SHOTS = "9:env_saloon_before.png,12:env_saloon_before_b.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+manual = "env_saloon_before.png, env_saloon_before_b.png: the same views as env_saloon.png and env_saloon_b.png with no reflections on the bottles or the pistol"
+expect = [
+  { re = 'debug switch NVF_PLAY_DEBUG_ENV_\*: environment maps drawn with .*non_window: false', label = "the switch is read" },
+  { re = 'test aid: screenshot .*env_saloon_before\.png', label = "the frame is saved" },
+  { re = 'test aid: screenshot .*env_saloon_before_b\.png', label = "the second angle is saved (before)" },
+  { re = 'script: test aid calls SetPos on ', label = "the player is moved 25 units north for the second frame (before)" },
+  { re = 'test aid: look heading 250\.0 pitch -30\.0$', label = "and turned towards the bottles (before)" },
+  { re = 'script: test aid calls PlaceAtMe on .* = FF000000', label = "the Sarsaparilla bottle is the first created reference, as the moveto steps assume (before)" },
+  { re = 'script: test aid calls PlaceAtMe on .* = FF000001', label = "the whiskey bottle is the second (before)" },
+  { re = 'script: test aid calls GetDistance on .* = (?P<n>[0-9.]+)', range = [40, 100], all = true, label = "each bottle stands about 70 units from the player (before)" },
+  { re = 'script: test aid calls GetDistance on ', count = 2, label = "both distances are read (before)" },
+  { re = 'test aid: the player equips 0x0000434F', label = "the 10mm Pistol is equipped (before)" },
+  { re = 'test aid: control .*weapon out true', label = "the pistol is drawn (before)" },
+]
+order = [[
+  { re = 'test aid: screenshot .*env_saloon_before\.png', label = "the first frame (before)" },
+  { re = 'script: test aid calls SetPos on ', label = "then the move (before)" },
+  { re = 'test aid: look heading 250\.0 pitch -30\.0$', label = "then the turn (before)" },
+  { re = 'test aid: screenshot .*env_saloon_before_b\.png', label = "then the second frame (before)" },
+]]
+forbid = [
+  { re = 'test aid: script (Call|MoveTo)\(.*\): \S', label = "no placement step failed (before)" },
+  { re = 'shape\(s\) with an environment map, no window flag', label = "no shape without the window flag reflects" },
+]

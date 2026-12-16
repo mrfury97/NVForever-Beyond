@@ -1,0 +1,18 @@
+[[scenario]]
+name = "g5-self-kill-1"
+source = "#1614: the player at 50 Health fires a 40 mm grenade at their own feet and dies of it: no kill XP, statistic or challenge (docs/spec-notes/experience.md, a design choice)"
+note = "the blast misses the player on some runs (#1581, 2 of 3 on main), so the death line is marked; player-own-hit-no-credit is the same check with no blast"
+areas = ["combat"]
+paths = ["crates/fnv-game/src/combat.rs", "crates/fnv-game/src/challenges.rs", "crates/fnv-game/src/misc_stats.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_EQUIP = "0007EA25", NVF_PLAY_TEST_GIVE = "0007EA26:8", NVF_PLAY_TEST_CONSOLE = "4:player.damageav health 150;player.getav health;player.getav xp;4.6:close", NVF_PLAY_TEST_LOOK = "6:46:-75", NVF_PLAY_TEST_CONTROL = "7:weapon,10:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 18
+expect = [
+  { re = 'combat: explosion 40mmGrenadeExplosion at', label = "the grenade goes off" },
+  { re = 'combat: the player died, killed by Player', label = "the player dies of it", known_failing = "#1581: the blast misses the player on some runs" },
+]
+forbid = [
+  { text = "death recovery:", label = "assisted death remains in this run without opening recovery or loading another save" },
+  { re = 'xp: \S+ XP from a kill', label = "no kill XP" },
+  { re = 'challenge: (Lord Death|Kaboom|The Rifleman) ', label = "no kill challenge" },
+]

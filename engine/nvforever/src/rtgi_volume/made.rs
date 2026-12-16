@@ -2,14 +2,22 @@
 //! volume made by hand, not solved, bound the way a solved one is in every interior, and the read
 //! of it on the GPU compared once with the CPU's (`nvf_rtgi::Reader`) [design].
 //!
+//! `NVF_PLAY_DEBUG_RTGI_MADE=sky` (#3009 exterior S3): outdoors instead, a window's volume made by
+//! hand around the camera ([`made_sky`]): the sky moments in bands, so the window's read is seen
+//! before anything solves one ([`ask_sky`]). No readback.
+//!
 //! While the screen of a start or a travel is up the view has the empty texture, so its pipelines
 //! are the ones that read; afterwards the made one takes its place (the same key). It stands around
 //! the camera, and everywhere else the light is the one without support (rtgi-volume.md): what is
 //! seen means nothing.
+//!
+//! Not asked of the known-crash rule (#8069, admit.rs `driver_rule`): a developer's aid alone, in a
+//! build with the aids, which traces no rays (its volume is made by hand on the CPU and read once on
+//! the GPU).
 
 use super::gpu::RtgiGpu;
 use super::plan::Key;
-use super::{place, Did, Fit, Place, RtgiCounts, RtgiRequest, RtgiVolumeUniform};
+use super::{exterior_place, place, sky_strength, Did, Fit, Place, RtgiCounts, RtgiRequest, RtgiVolumeUniform};
 use bevy::asset::{load_internal_asset, uuid_handle};
 use bevy::pbr::NvfRtgiVolumeBindings;
 use bevy::prelude::*;
@@ -30,7 +38,31 @@ use std::sync::{Arc, Mutex};
 const SHADER: Handle<Shader> = uuid_handle!("f5b7a1c3-2e64-4d0e-9a38-61c0f7d25b12");
 
 pub(super) fn wanted() -> bool {
-    crate::dev_aids::var("NVF_PLAY_DEBUG_RTGI_MADE").as_deref() == Some("1")
+    matches!(crate::dev_aids::var(AID).as_deref(), Some("1" | "sky"))
+}
+
+const AID: &str = "NVF_PLAY_DEBUG_RTGI_MADE";
+
+/// The aid's exterior arm, `sky`.
+fn sky_wanted() -> bool {
+    crate::dev_aids::var(AID).as_deref() == Some("sky")
+}
+
+/// F8's view for the made window (`NVF_PLAY_DEBUG_RTGI_SKY_VIEW`, a developer's): 0 the light, 1 the
+/// bounce alone, 2 the share of the ambient taken away, 3 V.
+const SKY_VIEW_AID: &str = "NVF_PLAY_DEBUG_RTGI_SKY_VIEW";
+
+pub(super) fn sky_view() -> f32 {
+    match crate::dev_aids::var(SKY_VIEW_AID).map(|t| t.trim().to_string()).as_deref() {
+        None | Some("0") => 0.0,
+        Some("1") => 1.0,
+        Some("2") => 2.0,
+        Some("3") => 3.0,
+        Some(other) => {
+            warn!("{SKY_VIEW_AID}={other:?} is not 0, 1, 2 or 3; the light");
+            0.0
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -40,7 +72,7 @@ const POINTS: [u32; 3] = [3, 2, 4];
 const SPACING: f32 = 64.0;
 const OFFSET: f32 = 24.0;
 /// The light's constants of the aid alone.
-pub(super) const FIT: Fit = Fit { b: 0.25, g: 1.0, pay: 1.0, least: 0.25, pull: 0.25 };
+pub(super) const FIT: Fit = Fit { b: 0.25, g: 1.0, pay: 1.0, least: 0.25, pull: 0.25, direction: 0.0 };
 /// The points that do not count, and one that does and is black.
 pub(super) const UNSUPPORTED: [[u32; 3]; 3] = [[1, 0, 0], [0, 1, 2], [2, 1, 3]];
 const BLACK: [u32; 3] = [2, 0, 1];
@@ -109,6 +141,90 @@ fn texel_at(atlas: [u32; 3], deep: u32, at: [usize; 3], slab: usize) -> usize {
 fn stored(v: &SolvedVolume, at: [usize; 3], slab: usize) -> [f32; 4] {
     let from = texel_at(v.atlas, v.dimensions[2], at, slab);
     std::array::from_fn(|k| half::f16::from_le_bytes([v.rgba16f_le[from + 2 * k], v.rgba16f_le[from + 2 * k + 1]]).to_f32())
+}
+
+// ---------------------------------------------------------------------------------------
+// The made window (`sky`) [design]: points on world multiples of the spacing, 48 x 24 x 48 of
+// them about the camera (3 km across, 512 units below it to 1 km above), every one counting but
+// in strips along z; the sky moments in bands along x, so that V comes in steps.
+
+pub(super) const SKY_POINTS: [u32; 3] = [48, 24, 48];
+/// The points below the camera's.
+const SKY_BELOW: i32 = 8;
+/// Points a band is wide, along x.
+const SKY_BAND: i32 = 4;
+/// The openness o of the bands, in turn: S0 = S_up = o / 2, so V is o for every normal that does not
+/// face down past -1/2 (and 1 everywhere a band is open), half floats holding each exactly.
+pub(super) const SKY_OPEN: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
+/// Every this many points along z, a strip of [`SKY_BAND`] points that does not count: the stock light.
+const SKY_STRIP: i32 = 32;
+
+/// The openness of a point (multiples of the spacing), none where it does not count.
+pub(super) fn sky_open(at: [i32; 3]) -> Option<f32> {
+    if at[2].rem_euclid(SKY_STRIP) < SKY_BAND {
+        return None;
+    }
+    Some(SKY_OPEN[at[0].div_euclid(SKY_BAND).rem_euclid(SKY_OPEN.len() as i32) as usize])
+}
+
+/// The four texels of a window's point: no light (C0 = Cx = Cy = Cz = 0), m, and the sky moments.
+pub(super) fn sky_texels(at: [i32; 3]) -> [[f32; 4]; SLABS] {
+    let Some(o) = sky_open(at) else { return [[0.0; 4]; SLABS] };
+    [[0.0, 0.0, 0.0, 1.0], [0.0; 4], [0.0, 0.0, 0.0, 0.5 * o], [0.0, 0.0, 0.0, 0.5 * o]]
+}
+
+/// The made window whose first point is at `low` times the spacing.
+pub(super) fn made_sky(low: [i32; 3]) -> SolvedVolume {
+    let atlas = [SKY_POINTS[0] + 2, SKY_POINTS[1] + 2, SLABS as u32 * (SKY_POINTS[2] + 2)];
+    let mut rgba16f_le = vec![0u8; 8 * (atlas[0] * atlas[1] * atlas[2]) as usize];
+    let mut reached = 0;
+    for z in 0..SKY_POINTS[2] {
+        for y in 0..SKY_POINTS[1] {
+            for x in 0..SKY_POINTS[0] {
+                let world = [low[0] + x as i32, low[1] + y as i32, low[2] + z as i32];
+                reached += usize::from(sky_open(world).is_some());
+                for (slab, texel) in sky_texels(world).into_iter().enumerate() {
+                    let to = texel_at(atlas, SKY_POINTS[2], [x as usize + 1, y as usize + 1, z as usize + 1], slab);
+                    for (k, c) in texel.into_iter().enumerate() {
+                        rgba16f_le[to + 2 * k..to + 2 * k + 2].copy_from_slice(&half::f16::from_f32(c).to_le_bytes());
+                    }
+                }
+            }
+        }
+    }
+    let points = SKY_POINTS.iter().product::<u32>() as usize;
+    SolvedVolume {
+        low,
+        origin: low.map(|c| c as f32 * SPACING),
+        spacing: SPACING,
+        offset: OFFSET,
+        emission: 0.0,
+        dimensions: SKY_POINTS,
+        atlas,
+        rgba16f_le,
+        counts: Counts { points, reached, unknown: points - reached, ..default() },
+        coverage: default(),
+        stats: default(),
+    }
+}
+
+/// The made window's first point for a camera at `about`: the camera's point in the middle of x and
+/// z, [`SKY_BELOW`] points above the bottom.
+pub(super) fn sky_low(about: Vec3) -> [i32; 3] {
+    let at = sky_point(about);
+    [at[0] - SKY_POINTS[0] as i32 / 2, at[1] - SKY_BELOW, at[2] - SKY_POINTS[2] as i32 / 2]
+}
+
+/// The point nearest to `p`, in spacings.
+fn sky_point(p: Vec3) -> [i32; 3] {
+    std::array::from_fn(|k| (p[k] / SPACING).round() as i32)
+}
+
+/// Whether a camera at `about` is still in the middle half of a made window about `centre` (x and z):
+/// else another is made about it.
+pub(super) fn sky_keeps(centre: [i32; 3], about: Vec3) -> bool {
+    let at = sky_point(about);
+    [0, 2].into_iter().all(|k| (at[k] - centre[k]).abs() <= SKY_POINTS[k] as i32 / 4)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -278,6 +394,11 @@ pub(super) struct MadePlugin;
 
 impl Plugin for MadePlugin {
     fn build(&self, app: &mut App) {
+        if sky_wanted() {
+            info!("rtgi: NVF_PLAY_DEBUG_RTGI_MADE=sky: a window's volume made by hand outdoors, strength {:.2}", sky_strength());
+            app.add_systems(PostUpdate, ask_sky);
+            return;
+        }
         info!("rtgi: NVF_PLAY_DEBUG_RTGI_MADE: a volume made by hand in every interior, its read checked once on the GPU");
         load_internal_asset!(app, SHADER, "../rtgi_readback.wesl", |s, _| Shader::from_wesl(s, "embedded://nvforever/rtgi_readback.wesl"));
         let told = Told::default();
@@ -422,6 +543,50 @@ fn ask(
             commands.insert_resource(request);
         }
         Err(why) => error!("rtgi: the made volume: {why}"),
+    }
+}
+
+/// What tells where the view is: the streamer, the scripts' state and the world's data (one system parameter).
+type Whereabouts<'w> = (Option<Res<'w, crate::world::Streamer>>, Option<Res<'w, nvf_play::script::ScriptState>>, Option<Res<'w, crate::world::WorldData>>);
+/// The request of the exterior visit the player is in (`sky`): the empty texture under the screen,
+/// the made window about the camera once it is down, and another (the next revision) whenever the
+/// camera leaves the middle half of it. Indoors, none.
+fn ask_sky(
+    mut commands: Commands,
+    mut centre: Local<Option<[i32; 3]>>,
+    request: Option<Res<RtgiRequest>>,
+    (streamer, script, world): Whereabouts,
+    loading: Option<Res<nvf_play::loading::Loading>>,
+    camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
+) {
+    let Some(here) = exterior_place(streamer.as_deref(), script.as_deref(), world.as_deref()) else {
+        if request.is_some() {
+            commands.remove_resource::<RtgiRequest>();
+        }
+        return;
+    };
+    let Some(request) = request.filter(|r| r.place == here) else {
+        *centre = None;
+        commands.insert_resource(RtgiRequest::window_empty(here, 1));
+        return;
+    };
+    if loading.is_some_and(|l| l.active()) {
+        return;
+    }
+    let Ok(camera) = camera.single() else { return };
+    let about = camera.translation();
+    if request.solved.is_some() && centre.is_some_and(|c| sky_keeps(c, about)) {
+        return;
+    }
+    let revision = request.revision + u64::from(request.solved.is_some());
+    let low = sky_low(about);
+    match RtgiRequest::window(here, revision, Arc::new(made_sky(low)), sky_strength(), 1.0) {
+        Ok(request) => {
+            *centre = Some(sky_point(about));
+            info!("rtgi: the made window, revision {revision}: {:?} points from {low:?} (spacing {SPACING}), strength {:.2}", SKY_POINTS, sky_strength());
+            commands.insert_resource(request.viewed(sky_view()));
+        }
+        Err(why) => error!("rtgi: the made window: {why}"),
     }
 }
 

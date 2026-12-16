@@ -6,7 +6,7 @@ use crate::common;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig};
+use fnv_game::game::{Game, GameConfig, GameSnapshot};
 use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
@@ -88,8 +88,42 @@ struct Fixture {
     refs: RefTable,
 }
 
+/// An add-on of its own (no masters): a corpse and a living actor placed in its own cell.
+/// Loaded second, its forms take load-order index 01.
+const ADDON_CORPSE: u32 = 0x900;
+const ADDON_ALIVE: u32 = 0x901;
+const ADDON_CELL: u32 = 0x210;
+
+fn addon_ref(base: u32) -> FormId {
+    FormId(0x0100_0000 | (base + 0x10))
+}
+
+fn addon_bytes() -> Vec<u8> {
+    let npcs = [npc(ADDON_CORPSE, "TestAddOnGeneralDEAD", Some(0), None), npc(ADDON_ALIVE, "TestAddOnGuard", Some(40), None)].concat();
+    let cell = record(b"CELL", 0, ADDON_CELL, &[sub(b"EDID", z("TestAddOnCell"))]);
+    let refs: Vec<u8> = [ADDON_CORPSE, ADDON_ALIVE]
+        .iter()
+        .flat_map(|&b| record(b"ACHR", 0, b + 0x10, &[sub(b"NAME", b.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]))
+        .collect();
+    let children = group(ADDON_CELL.to_le_bytes(), 6, &group(ADDON_CELL.to_le_bytes(), 9, &refs));
+    [
+        tes4(),
+        top(b"NPC_", &npcs),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
+    ]
+    .concat()
+}
+
 fn fixture() -> Fixture {
-    let plugins = vec![Plugin::parse(&plugin_bytes(), "DeadOnSpawn.esm".into()).unwrap()];
+    fixture_of(false)
+}
+
+/// The base plugin, and the add-on after it with `addon`.
+fn fixture_of(addon: bool) -> Fixture {
+    let mut plugins = vec![Plugin::parse(&plugin_bytes(), "DeadOnSpawn.esm".into()).unwrap()];
+    if addon {
+        plugins.push(Plugin::parse(&addon_bytes(), "DeadAddOn.esp".into()).unwrap());
+    }
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
@@ -151,4 +185,77 @@ fn a_death_in_play_is_queued_once_and_a_laid_out_corpse_is_not() {
     assert!(!g.kill(alive, None), "already dead");
     assert_eq!(g.take_deaths(), vec![alive], "once");
     assert!(g.take_deaths().is_empty(), "taken");
+}
+
+/// A save written out and read back as a load reads it (serde, so a missing field takes
+/// its default as in an older save).
+fn written(g: &Game) -> GameSnapshot {
+    serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap()
+}
+
+fn load<'a>(f: &'a Fixture, s: &GameSnapshot) -> Game<'a> {
+    let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
+    Game::restore(&f.data, world, GameConfig::default(), s).unwrap()
+}
+
+#[test]
+fn a_save_loaded_with_an_added_plugin_lays_out_its_corpses() {
+    // Issue #7984: an add-on added to a game under way (Lonesome Road's General Retslaf).
+    let before = fixture_of(false);
+    let mut g = game(&before);
+    g.new_game();
+    let base_corpse = FormId(reference(NPC_CORPSE));
+    let base_alive = FormId(reference(NPC_ALIVE));
+    // A base corpse a script brought back stays alive through the load.
+    g.extra.entry(base_corpse).or_default().dead = false;
+    let save = written(&g);
+
+    let after = fixture_of(true);
+    let mut g = load(&after, &save);
+    assert!(g.starts_dead(addon_ref(ADDON_CORPSE)));
+    assert!(g.is_dead(addon_ref(ADDON_CORPSE)), "the add-on's corpse lies dead");
+    assert!(!g.is_dead(addon_ref(ADDON_ALIVE)), "its living actor is alive");
+    assert!(!g.is_dead(base_corpse), "the save's own corpse keeps its saved state");
+    assert!(!g.is_dead(base_alive));
+    assert!(g.is_dead(FormId(reference(CREA_CORPSE))), "the new game's other corpses stay dead");
+    // Laid out as a new game does: no killer, no count, no death in play.
+    assert_eq!(g.extra[&addon_ref(ADDON_CORPSE)].killer, None);
+    assert!(g.player.dead_count.is_empty());
+    assert!(g.take_deaths().is_empty());
+    assert!(!g.kill(addon_ref(ADDON_CORPSE), Some(FormId::PLAYER_REF)), "already dead");
+}
+
+#[test]
+fn an_added_plugins_corpse_is_laid_out_once() {
+    let before = fixture_of(false);
+    let mut g = game(&before);
+    g.new_game();
+    let save = written(&g);
+    let after = fixture_of(true);
+    let g = load(&after, &save);
+    assert!(g.is_dead(addon_ref(ADDON_CORPSE)));
+    // A cell reset brings it back alive (its run-time state dropped, `crate::respawn`):
+    // the next load knows it was laid out and leaves it alive.
+    let mut save = written(&g);
+    assert!(save.corpses_laid_out.contains(&addon_ref(ADDON_CORPSE)), "the save records it");
+    save.extra.remove(&addon_ref(ADDON_CORPSE));
+    let g = load(&after, &save);
+    assert!(!g.is_dead(addon_ref(ADDON_CORPSE)), "not laid out a second time");
+}
+
+#[test]
+fn a_save_from_before_the_record_keeps_its_corpses_as_saved() {
+    // An older save has no `corpses_laid_out`: its new game's corpses are known by their
+    // run-time state, and only the added plugin's are laid out.
+    let before = fixture_of(false);
+    let mut g = game(&before);
+    g.new_game();
+    let base_corpse = FormId(reference(NPC_CORPSE));
+    g.extra.entry(base_corpse).or_default().dead = false;
+    let mut save = written(&g);
+    save.corpses_laid_out.clear();
+    let after = fixture_of(true);
+    let g = load(&after, &save);
+    assert!(!g.is_dead(base_corpse), "known by its saved state");
+    assert!(g.is_dead(addon_ref(ADDON_CORPSE)));
 }

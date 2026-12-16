@@ -213,10 +213,11 @@ uGridsToLoad=5).
     time and 0.33-0.46 s on the main thread under the screen]. The mapping and its checks:
     docs/spec-notes/nif.md §6 "Stored tangents". A shape that stores none, or unusable ones
     (wrong length, not finite, a zero vector or a bitangent along the normal at a vertex a
-    triangle uses), generates them as before; so do actor parts (`nvf_assets::actor`), which
-    #3072 rewrites. Test aid `NVF_STORED_TANGENTS=0`: all generated. A run ends with
-    `models: normal-map tangents of <n> shapes read from their files (…), <n> generated
-    (…)`. Bench (a local probe, not in the repo: the 230 static models of the Novac start
+    triangle uses), generates them as before. Actor parts (`nvf_assets::actor`) take them
+    the same way (after #3087), with the same checks; whether
+    they shorten actor pop-in is not measured yet. Test aid `NVF_STORED_TANGENTS=0`: all
+    generated. A run ends with `models: normal-map tangents of <n> shapes read from their
+    files (…), <n> generated (…)` and the same line for `actor parts:`. Bench (a local probe, not in the repo: the 230 static models of the Novac start
     prepared without the game, on the calling thread and on the read pool, the time
     `generate_tangents` took counted apart; 7 alternating runs each, medians, a busy
     machine) [observed 2026-11-19]:
@@ -824,8 +825,10 @@ for five minutes, at most 2048 per cache. Those numbers were set on the owner's 
 nvforever `memory_budget.rs` from the machine's RAM (`GlobalMemoryStatusEx`) and the GPU's
 memory budget (`VK_EXT_memory_budget`, read through wgpu's Vulkan device: the device-local
 heaps' `heapBudget`). Under 16 GB of RAM or an 8 GB budget they scale down by the smaller
-share, to no less than 30 s and 128 entries. An integrated GPU has no GPU budget: its
-memory is the RAM.
+share, to no less than 30 s and 128 entries. Desktop integrated GPUs use the RAM
+budget. On Android, unified GPU heap figures help size caches and feed diagnostics.
+System RAM drives cache pressure there, so the unified GPU reading cannot trigger
+the GPU warning or automatic graphics reductions [design, #5128].
 
 Every 2 s the GPU budget is read again (other programs change it) with this process's
 use of the same heaps (`heapUsage`: what the driver gave the process, blocks the
@@ -854,6 +857,27 @@ smoke game ran beside it for part of the lap): pressed at 77 s again and held, m
 kept about 3,990 at the end; mean 17.5 ms against 17.2, 1 % low 43.7 ms against 35.3,
 one 432 ms frame, actors drawn 1.4 s against 0.8 s. Still not measured on an idle
 machine, or with a real 2 GB card, which pages rather than pressing.
+
+Texture streaming, a first version (nvforever `texture_streaming.rs`) [design]: to try it,
+turn on the Graphics row Texture streaming (Detail and Distance, after Texture size; off by
+default) and start again, as for Texture size, or set the test aid `NVF_TEXTURE_STREAMING`
+for a run (`1` on, `0` off), which wins over the row; the start's line `texture streaming:
+on (...)` or `off (...)` says which decided. A benchmark never reads the row, and it stays
+off while `NVF_PLAY_TEST_TEXTURE_SWAP` is set. What it does: a texture a world model
+asks for first loads two levels blurrier than the Texture size setting allows (at most down
+to its last three levels), a sixteenth of the memory; every round of the drawn NIF shapes
+gives each of its textures the level its object's size on screen calls for (two texels of
+the file's largest side per pixel of the bounding sphere, a deliberately crude rule), and
+`TextureCache::reload_at` reloads it straight to that level once it has been wanted for
+0.5 s, at most 4 reloads in flight and 2 started a frame, none behind a loading screen. A
+texture goes one level blurrier only while the caches are pressed or the texture cache's
+bytes are over the texture byte bound, after 10 s of being wanted blurrier. First-person,
+Pip-Boy, landscape and interface textures, clamped copies, and anything asked for outside a
+world model's preparation load at the floor as before and are never reloaded. Measured
+before it was built, on a 16 GB card with a heavy mod list: reloading 8 or 32 of the
+largest textures one level cost about 6-17 ms on each of about five frames, 150-850 ms of
+reading on the read pool, and gave the memory back (ledger -512 MB for 8 textures, the
+driver -484 MB). Not measured with streaming on yet.
 
 ## 6. A new game through character creation in Doc Mitchell's house (#2406, 2026-11-15)
 

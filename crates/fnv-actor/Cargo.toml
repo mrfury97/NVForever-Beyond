@@ -17,5 +17,8 @@ rand_core = "0.9"
 rayon = "1"
 
 [dev-dependencies]
+# Finds the game data for the game-data tests: a counted skip line without it, a failure
+# with NVF_REQUIRE_GAME_DATA=1 (docs/game-data-tests.md).
+nvf-test-data = { path = "../nvf-test-data" }
 # The archives, for the real-data test of the `.tri` reader (skipped without game data).
 fnv-vfs = { path = "../fnv-vfs" }

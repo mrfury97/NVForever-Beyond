@@ -37,7 +37,9 @@
 //!   ([`crate::pad::LiveKeys`]): W, A, S and D walk and are not rows and tabs, the arrows are.
 //!   Q and E (Controls: Glance: Previous Page and Next Page, free to share a key with a game
 //!   control) change the page, round; Left and Right change the page's tabs; F1, F2 and F3
-//!   show the pages. Pointer, wheel,
+//!   show the pages. In third person, where the screen is drawn small with no device beside it,
+//!   a row of STATS, ITEMS and DATA buttons over the screen shows a page with a left click
+//!   ([`PageButton`], #6622); it lies off the screen, so the click never reaches the page. Pointer, wheel,
 //!   drag and click are the pages' own. The glance key again, or Esc, puts it down; Tab makes
 //!   it the full Pip-Boy (the game pauses, the arm comes on up).
 //! - **Putting itself down.** Fast travel from the DATA page's map goes through the page's
@@ -70,6 +72,110 @@ pub const GLANCE_HOLD: f32 = 0.31;
 
 /// The setting's key (`crate::settings`).
 pub const SETTING_KEY: &str = "PipBoyGlance";
+
+/// The keys of the glance's two size rows (Gameplay › Game, `crate::settings`, #6621): the screen
+/// held on the arm in first person, and the flat screen drawn in the lower left in third person
+/// (`super::glance_flat`).
+pub const SIZE_FIRST_KEY: &str = "pipboy-glance-size-first-person";
+/// See [`SIZE_FIRST_KEY`].
+pub const SIZE_THIRD_KEY: &str = "pipboy-glance-size-third-person";
+
+/// The sizes the two rows offer, against the glance's own size (1, the look before the rows)
+/// [design, #6621: small enough to keep the world in view, large enough to read on a small or
+/// far screen; six choices, so a list].
+pub const SIZES: [f32; 6] = [0.7, 0.85, 1.0, 1.15, 1.3, 1.5];
+
+/// The glance's size in first and in third person (#6621), each one of [`SIZES`]: 1 keeps the
+/// look it had before the rows. Read by nvforever `player_body.rs` (the arm's lens, through
+/// [`first_person_frame`]) and `super::flat_screen` (the flat image, [`third_person_scale`]).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct GlanceSize {
+    pub first_person: f32,
+    pub third_person: f32,
+}
+
+impl Default for GlanceSize {
+    fn default() -> Self {
+        GlanceSize { first_person: 1.0, third_person: 1.0 }
+    }
+}
+
+/// The view's vertical field of view (radians) the first-person glance's place was tuned at:
+/// the game's default field of view, 75 degrees across 4:3 [design: `player_body.rs`
+/// `GLANCE_SHIFT` was picked at nvforever's `--fov` default, 75]. See [`fov_share`].
+pub fn tuned_vfov() -> f32 {
+    crate::free_cam::vertical_fov(75.0)
+}
+
+/// How far the first-person glance's shift is stretched at a view of vertical field of view
+/// `vfov` (radians) so that it lands on the same part of the screen as at [`tuned_vfov`]: 1
+/// there. The arm itself is drawn the same share of the screen at any field of view (its lens
+/// magnification divides the view's out, `player_body::arms_magnification`), but the shift is a
+/// distance across the view at the arm's depth, which the screen shows smaller as the view
+/// widens; stretched by the ratio of the half-angles' tangents it shows the same [design, #6621:
+/// the glance stays in the lower left at a wide or narrow field of view].
+pub fn fov_share(vfov: f32) -> f32 {
+    let tuned = tuned_vfov();
+    if !vfov.is_finite() || vfov <= 0.0 || vfov >= std::f32::consts::PI || vfov == tuned {
+        return 1.0;
+    }
+    (vfov / 2.0).tan() / (tuned / 2.0).tan()
+}
+
+/// The first-person glance's lens scale and shift (`player_body.rs` `GLANCE_SCALE`,
+/// `GLANCE_SHIFT`, passed in as `scale` and `shift`) for the size chosen and a view of vertical
+/// field of view `vfov` (radians): the scale times the size, so the screen is drawn that much
+/// bigger or smaller; the shift kept on the same part of the screen at any field of view
+/// ([`fov_share`]). At size 1 and the default field of view they are as given.
+pub fn first_person_frame(scale: f32, shift: Vec2, size: f32, vfov: f32) -> (f32, Vec2) {
+    (scale * fit_size(size), shift * fov_share(vfov))
+}
+
+/// The third-person (flat) glance's size against the screen menu's: `base`
+/// (`super::GLANCE_FLAT_SCALE`) times the size chosen.
+pub fn third_person_scale(base: f32, size: f32) -> f32 {
+    base * fit_size(size)
+}
+
+/// `size` as one of [`SIZES`]' range: a stray number (an edited INI) cannot hide the glance or
+/// blow it up past the largest choice.
+fn fit_size(size: f32) -> f32 {
+    if size.is_finite() {
+        size.clamp(SIZES[0], SIZES[SIZES.len() - 1])
+    } else {
+        1.0
+    }
+}
+
+fn size_names() -> Vec<String> {
+    SIZES.iter().map(|s| format!("{:.0}%", s * 100.0)).collect()
+}
+
+fn size_name(size: f32) -> String {
+    size_names()[crate::settings::nearest(&SIZES, size)].clone()
+}
+
+/// A choice of the size rows from its name, or (an INI edited by hand) a number: a share
+/// (1.15) or a percentage (115).
+fn size_of(text: &str) -> Option<f32> {
+    crate::settings::choice_of(text, &size_names(), |v| crate::settings::nearest(&SIZES, if v > 2.0 { v / 100.0 } else { v })).map(|i| SIZES[i])
+}
+
+fn first_chosen(w: &World) -> String {
+    size_name(w.resource::<GlanceSize>().first_person)
+}
+
+fn third_chosen(w: &World) -> String {
+    size_name(w.resource::<GlanceSize>().third_person)
+}
+
+fn take_first(w: &mut World, text: &str) -> bool {
+    size_of(text).map(|s| w.resource_mut::<GlanceSize>().first_person = s).is_some()
+}
+
+fn take_third(w: &mut World, text: &str) -> bool {
+    size_of(text).map(|s| w.resource_mut::<GlanceSize>().third_person = s).is_some()
+}
 
 /// The glance's setting, and the arm's phase as the body and the crosshair read it: a mirror of
 /// the Pip-Boy's while it is the live one ([`mirror`]).
@@ -145,6 +251,11 @@ pub struct GlanceFace {
     /// Where the screen's middle lies, in the arm's frame about the eye (x right, y ahead, z up): the point the
     /// turn is made about, so the device turns in place.
     pub centre: [f32; 3],
+    /// The share of the turn `player_body` did not apply in the pose last measured: 1 less the rise's ease,
+    /// 0 once the arm is up. The screen measured while the arm comes up is turned only that much less, so
+    /// [`face_step_within`] measures it as it would be with the whole turn: without it the turn wound up
+    /// while the arm rose and overshot as the ease reached 1, then settled back (#5935).
+    pub lag: f32,
 }
 
 /// The most the live Pip-Boy's arm turns in a frame to face the eye, radians (about 7 degrees: the usual 35 degrees
@@ -163,17 +274,46 @@ pub fn face_step(face: GlanceFace, n: [f32; 3], to_eye: [f32; 3], gain: f32) -> 
 pub fn face_step_within(face: GlanceFace, n: [f32; 3], to_eye: [f32; 3], gain: f32, most: f32) -> (GlanceFace, f32) {
     let heading = |v: [f32; 3]| v[0].atan2(v[2]);
     let elevation = |v: [f32; 3]| v[1].atan2(v[0].hypot(v[2]));
+    // The normal as the whole turn would leave it: a yaw turns it towards a greater heading, a pitch to a
+    // lower elevation, and `lag` of the turn was not applied (#5935).
+    let lag = face.lag.clamp(0.0, 1.0);
+    let (n_heading, n_elevation) = (heading(n) + lag * face.yaw, elevation(n) - lag * face.pitch);
     let dot = (n[0] * to_eye[0] + n[1] * to_eye[1] + n[2] * to_eye[2]) / ((n[0].powi(2) + n[1].powi(2) + n[2].powi(2)).sqrt() * (to_eye[0].powi(2) + to_eye[1].powi(2) + to_eye[2].powi(2)).sqrt()).max(1e-9);
     let angle = dot.clamp(-1.0, 1.0).acos().to_degrees();
     // At most [`FACE_STEP`] a frame: one bad reading (a screen not yet posed) cannot throw the arm out of the view.
     let step = |d: f32| (gain * d).clamp(-most, most);
-    let yaw = (face.yaw + step(heading(to_eye) - heading(n))).clamp(-1.3, 1.3);
-    let pitch = (face.pitch + step(elevation(n) - elevation(to_eye))).clamp(-0.9, 0.9);
-    (GlanceFace { yaw, pitch, centre: face.centre }, angle)
+    let yaw = (face.yaw + step(heading(to_eye) - n_heading)).clamp(-1.3, 1.3);
+    let pitch = (face.pitch + step(n_elevation - elevation(to_eye))).clamp(-0.9, 0.9);
+    (GlanceFace { yaw, pitch, ..face }, angle)
+}
+
+/// Which screens of the arm coming up are measured, degrees [design]: the steepest the screen's normal may point
+/// up or down from the view's level, and the most the screen may be off the ray to the eye. For most of the rise
+/// the clip holds the screen with its back or its edge to the eye, or its normal nearly straight up or down:
+/// there its heading and elevation say nothing of the turn the screen needs (a reading 88 degrees off asked for
+/// a turn of 220 degrees), and measured as the whole turn (`GlanceFace::lag`) such readings set the turn at its
+/// ends, the arm coming up turned 50 to 75 degrees the wrong way. The screen of the arm nearly up reads 35 to 40
+/// degrees off the eye before any turn, which is the turn it needs, well within both
+/// [design: NVForever's smoke pipboy-glance-equip-holds-arm, 2026-12-11, a reading each frame of the rise].
+pub const RISE_READ_STEEPEST: f32 = 60.0;
+/// See [`RISE_READ_STEEPEST`].
+pub const RISE_READ_MOST: f32 = 60.0;
+
+/// One step of the correction while the arm comes up, measured as the whole turn: from a screen that faces the
+/// eye (`n`, the screen's posed normal as measured, either side) within [`RISE_READ_MOST`], its normal within
+/// [`RISE_READ_STEEPEST`] of level, by the share of the rise made (`1 - lag`): the clip still moves the screen
+/// early in the rise, so the readings nearest the end count most. `None` for a reading not taken: the turn found
+/// so far holds.
+pub fn face_rising(face: GlanceFace, n: [f32; 3], to_eye: [f32; 3]) -> Option<(GlanceFace, f32)> {
+    let dot = n[0] * to_eye[0] + n[1] * to_eye[1] + n[2] * to_eye[2];
+    let steep = n[1].atan2(n[0].hypot(n[2])).abs().to_degrees();
+    let gain = 1.0 - face.lag.clamp(0.0, 1.0);
+    let (next, angle) = face_step_within(face, n, to_eye, gain, 1.3);
+    (dot > 0.0 && steep <= RISE_READ_STEEPEST && angle <= RISE_READ_MOST).then_some((next, angle))
 }
 
 pub(super) fn setup(app: &mut App) {
-    app.init_resource::<GlanceFace>().init_resource::<Glance>().init_resource::<ControlHold>().init_resource::<crate::pad::LiveKeys>();
+    app.init_resource::<GlanceFace>().init_resource::<GlanceSize>().init_resource::<Glance>().init_resource::<ControlHold>().init_resource::<crate::pad::LiveKeys>();
     crate::settings::add_setting(
         app,
         crate::settings::Setting {
@@ -186,6 +326,17 @@ pub(super) fn setup(app: &mut App) {
             set: |w, on| w.resource_mut::<Glance>().on = on,
             slider: None,
         },
+    );
+    let size_row = |key: &'static str, label: &'static str, note: &'static str| crate::settings::Setting { key, group: crate::pause::GROUP_MENUS, label, note, switches: "", get: |_| false, set: |_, _| {}, slider: None };
+    crate::settings::add_choice_list(
+        app,
+        size_row(SIZE_FIRST_KEY, "Pip-Boy glance size, first person", "How big the Pip-Boy glance's screen is drawn on the arm in first person. It keeps its place at any field of view."),
+        crate::settings::ChoiceList { names: |_| size_names(), chosen: first_chosen, pick: take_first, save: first_chosen, load: take_first, ask_keep: false },
+    );
+    crate::settings::add_choice_list(
+        app,
+        size_row(SIZE_THIRD_KEY, "Pip-Boy glance size, third person", "How big the Pip-Boy glance's screen is drawn in the lower left in third person."),
+        crate::settings::ChoiceList { names: |_| size_names(), chosen: third_chosen, pick: take_third, save: third_chosen, load: take_third, ask_keep: false },
     );
 }
 
@@ -385,6 +536,147 @@ fn step_page(page: Page, by: i32) -> Page {
     Page::ALL[(at + by).rem_euclid(Page::ALL.len() as i32) as usize]
 }
 
+// ---- The page buttons over the third-person glance's small screen (#6622) -----------------
+
+/// One of the page buttons drawn in a row over the live Pip-Boy's small screen in third person
+/// (`super::flat_screen`, [`super::glance_flat`]): there is no device in view whose STATS, ITEMS and
+/// DATA buttons the mouse could click, so the row stands in for them [design, #6622: the full
+/// Pip-Boy's page buttons sit on the device beside its screen; here the row sits over the screen,
+/// clear of the HUD under it].
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageButton(pub Page);
+
+/// The row's height, as a share of the small screen's height [design].
+pub const BUTTON_ROW_H: f32 = 0.09;
+/// The room between the row's foot and the screen's top, a share of the screen's height [design].
+pub const BUTTON_ROW_GAP: f32 = 0.015;
+/// The room between two buttons, a share of the screen's width [design].
+pub const BUTTON_GAP: f32 = 0.015;
+
+/// Where each page's button lies, as shares of the small screen's size from its top left (x
+/// across its width, y down its height; the row is over the screen, so its y are below 0): the
+/// three pages in the device's order, equal, across the screen's width.
+pub fn button_boxes() -> [(Page, Rect); 3] {
+    let w = (1.0 - BUTTON_GAP * (Page::ALL.len() as f32 - 1.0)) / Page::ALL.len() as f32;
+    let (top, foot) = (-(BUTTON_ROW_GAP + BUTTON_ROW_H), -BUTTON_ROW_GAP);
+    let mut i = 0.0;
+    Page::ALL.map(|p| {
+        let x = i * (w + BUTTON_GAP);
+        i += 1.0;
+        (p, Rect::new(x, top, x + w, foot))
+    })
+}
+
+/// The page whose button is under `cursor`, the small screen's top left at `screen_min` and its size
+/// `screen_size` (all in the same pixels). Never one for a point on the screen itself, so a click on a
+/// button is never also a click on the page, and the screen's clicks are the page's alone.
+pub fn button_at(cursor: Vec2, screen_min: Vec2, screen_size: Vec2) -> Option<Page> {
+    if !(cursor.is_finite() && screen_size.is_finite() && screen_size.min_element() > 0.0) {
+        return None;
+    }
+    let share = (cursor - screen_min) / screen_size;
+    if share.y >= 0.0 {
+        return None;
+    }
+    button_boxes().into_iter().find(|(_, r)| share.x >= r.min.x && share.x < r.max.x && share.y >= r.min.y && share.y < r.max.y).map(|(p, _)| p)
+}
+
+/// The share of the screen's height the buttons' names stand: the row's, less room above and below.
+const BUTTON_TEXT: f32 = BUTTON_ROW_H * 0.62;
+
+/// Draw the row of page buttons as children of the small screen's image node, `screen_h` its height in
+/// hundredths of the window's height. Their looks follow the page shown and the pointer
+/// ([`page_buttons`]).
+pub(super) fn spawn_page_buttons(s: &mut ChildSpawnerCommands, screen_h: f32) {
+    for (p, r) in button_boxes() {
+        let pct = |v: f32| Val::Percent(100.0 * v);
+        s.spawn((
+            PageButton(p),
+            Node {
+                position_type: PositionType::Absolute,
+                left: pct(r.min.x),
+                top: pct(r.min.y),
+                width: pct(r.width()),
+                height: pct(r.height()),
+                border: UiRect::all(Val::Px(2.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::BLACK.with_alpha(0.6)),
+            BorderColor::all(button_look(false, false).0),
+            Pickable::IGNORE,
+            Name::new(format!("Pip-Boy glance page button {}", p.title())),
+        ))
+        .with_children(|b| {
+            b.spawn((Text::new(p.title()), TextFont { font_size: bevy::text::FontSize::Vh(screen_h * BUTTON_TEXT), ..default() }, TextColor(button_look(false, false).2), Pickable::IGNORE));
+        });
+    }
+}
+
+/// A button's border, fill and text colours: the page shown boxed and filled as the screen menu's
+/// header shows it (`super::frame`), one under the pointer boxed brightly, the others dimmed.
+fn button_look(shown: bool, hovered: bool) -> (Color, Color, Color) {
+    use super::frame::{DIMMED, FILL, LINE, TEXT};
+    use crate::interface::pipboy_amber as amber;
+    let back = Color::BLACK.with_alpha(0.6);
+    match (shown, hovered) {
+        (true, _) => (amber(LINE), amber(FILL.0 * 0.5).with_alpha(0.75), amber(TEXT)),
+        (false, true) => (amber(LINE), back, amber(TEXT)),
+        (false, false) => (amber(DIMMED), back, amber(DIMMED)),
+    }
+}
+
+type ButtonNodes<'w, 's> = Query<'w, 's, (&'static PageButton, &'static mut BackgroundColor, &'static mut BorderColor, &'static Children)>;
+
+/// The page buttons over the third-person glance's small screen: a left click on one shows its page
+/// (as the device's buttons and the glance's Previous and Next Page controls do, through
+/// [`PipBoyInput::Page`]); the page shown and the button under the pointer light up. The screen's
+/// clicks are not touched: a button lies off the screen ([`button_at`]), where the screen's pointer
+/// (`super::flat_pointer`) is none and no click reaches the page. The game's own mouse controls
+/// are held while the glance is up ([`ControlHold`]), so the click is not an attack either.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn page_buttons(
+    pip: Res<PipBoy>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    pad_pointer: Option<Res<crate::pad::pointer::PadPointer>>,
+    screens: Query<(&ComputedNode, &UiGlobalTransform), With<super::FlatScreen>>,
+    mut buttons: ButtonNodes,
+    mut texts: Query<&mut TextColor>,
+    (prompt, active, taken): (Res<crate::menu::PromptKeys>, Res<ActiveMenu>, Res<super::KeysTaken>),
+    mut out: MessageWriter<PipBoyInput>,
+) {
+    if buttons.is_empty() {
+        return;
+    }
+    let screen = screens.iter().next().map(|(n, at)| (at.translation - n.size() / 2.0, n.size()));
+    let cursor = windows.single().ok().filter(|_| !crate::pad::pointer::asleep(pad_pointer.as_deref())).and_then(|w| w.physical_cursor_position());
+    let ready = pip.live && pip.phase == Phase::Up && super::glance_flat(&pip);
+    let under = match (cursor, screen) {
+        (Some(c), Some((min, size))) if ready => button_at(c, min, size),
+        _ => None,
+    };
+    for (button, mut fill, mut border, children) in &mut buttons {
+        let (line, back, ink) = button_look(button.0 == pip.page, under == Some(button.0));
+        fill.set_if_neq(BackgroundColor(back));
+        border.set_if_neq(BorderColor::all(line));
+        for c in children {
+            if let Ok(mut t) = texts.get_mut(*c) {
+                t.set_if_neq(TextColor(ink));
+            }
+        }
+    }
+    // "How many?" and the pages' text fields hold the page as they hold the keys.
+    if prompt.held(&active) || taken.taken() {
+        return;
+    }
+    if let Some(p) = under.filter(|_| mouse.as_ref().is_some_and(|m| m.just_pressed(MouseButton::Left))) {
+        info!("pipboy glance: page button {}", p.title());
+        out.write(PipBoyInput::Page(p));
+    }
+}
+
 /// The glance's phase and clip, as the Pip-Boy's while it is the live one, else down: what the
 /// body (nvforever `player_body.rs`, `pipboy_check.rs`) and the crosshair read.
 pub(super) fn mirror(pip: Res<PipBoy>, mut glance: ResMut<Glance>) {
@@ -422,8 +714,211 @@ pub(super) fn hold_controls(pip: Res<PipBoy>, bindings: Res<crate::bindings::Bin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first-person size and place (#6621): unchanged at size 1 and the default field of view;
+    /// the scale follows the size; the shift lands on the same share of the screen at any field of view.
+    #[test]
+    fn the_first_person_glance_keeps_its_look_by_default_and_its_place_at_any_fov() {
+        let (scale, shift) = (0.46, Vec2::new(-7.2, -1.9));
+        let tuned = crate::free_cam::vertical_fov(75.0);
+        assert_eq!(first_person_frame(scale, shift, 1.0, tuned), (scale, shift), "today's look, exactly");
+        assert_eq!(fov_share(tuned), 1.0);
+        for fov in [55.0_f32, 75.0, 90.0, 110.0] {
+            let v = crate::free_cam::vertical_fov(fov);
+            for size in SIZES {
+                let (k, at) = first_person_frame(scale, shift, size, v);
+                assert!((k - scale * size).abs() < 1e-6, "the size scales the lens: {fov} {size}");
+                // A distance across the view at one depth shows as its share of the half-view's tangent.
+                let on_screen = at / (v / 2.0).tan();
+                let tuned_on_screen = shift / (tuned / 2.0).tan();
+                assert!((on_screen - tuned_on_screen).length() < 1e-4, "{fov} degrees, size {size}: {on_screen} against {tuned_on_screen}");
+            }
+        }
+        // Wider than the default: the shift stretches; narrower: it shrinks.
+        assert!(fov_share(crate::free_cam::vertical_fov(100.0)) > 1.0);
+        assert!(fov_share(crate::free_cam::vertical_fov(60.0)) < 1.0);
+        // No usable angle: as tuned.
+        for bad in [0.0, -1.0, f32::NAN, std::f32::consts::PI] {
+            assert_eq!(fov_share(bad), 1.0, "{bad}");
+        }
+    }
+
+    /// The third-person (flat) size: the base times the size, the base at 1; a stray stored number is
+    /// held to the list's range.
+    #[test]
+    fn the_third_person_glance_is_scaled_by_its_size() {
+        let base = 0.42;
+        assert_eq!(third_person_scale(base, 1.0), base);
+        assert!((third_person_scale(base, 0.7) - 0.294).abs() < 1e-6);
+        assert!((third_person_scale(base, 1.5) - 0.63).abs() < 1e-6);
+        assert!((third_person_scale(base, 9.0) - 0.63).abs() < 1e-6, "no larger than the largest choice");
+        assert!((third_person_scale(base, 0.0) - 0.294).abs() < 1e-6, "no smaller than the smallest");
+        assert_eq!(third_person_scale(base, f32::NAN), base);
+        assert_eq!(first_person_frame(0.46, Vec2::ZERO, f32::INFINITY, 1.0).0, 0.46);
+    }
+
+    /// The two rows: lists of six (so never sliders), 100% by default, each its own view's size, and the
+    /// INI's text read back by name or by number.
+    #[test]
+    fn the_size_rows_are_lists_that_keep_each_views_size() {
+        let mut app = App::new();
+        setup(&mut app);
+        let w = app.world_mut();
+        assert_eq!(*w.resource::<GlanceSize>(), GlanceSize::default());
+        assert_eq!(size_names(), ["70%", "85%", "100%", "115%", "130%", "150%"]);
+        assert!(SIZES.len() <= crate::settings::LIST_MOST, "a list, not a slider");
+        assert_eq!((first_chosen(w), third_chosen(w)), ("100%".to_string(), "100%".to_string()));
+        assert!(take_first(w, "130%"));
+        assert_eq!(w.resource::<GlanceSize>().first_person, 1.3);
+        assert_eq!(w.resource::<GlanceSize>().third_person, 1.0, "the other view's size stays");
+        assert!(take_third(w, "85"), "a percentage");
+        assert_eq!(w.resource::<GlanceSize>().third_person, 0.85);
+        assert!(take_third(w, "1.15"), "a share");
+        assert_eq!(third_chosen(w), "115%");
+        assert!(!take_first(w, "huge"));
+        assert_eq!(first_chosen(w), "130%");
+        let settings = w.resource::<crate::settings::Settings>();
+        for key in [SIZE_FIRST_KEY, SIZE_THIRD_KEY] {
+            let i = settings.index(key).unwrap_or_else(|| panic!("{key} registered"));
+            assert!(settings.choices(i).is_some(), "{key} is a list");
+            assert!(settings.list()[i].note.chars().count() <= crate::settings::NOTE_BUDGET, "{key}'s note");
+        }
+    }
+
+    /// The page buttons (#6622): the three pages in the device's order, side by side across the small
+    /// screen's width, all over the screen and none on it.
+    #[test]
+    fn the_page_buttons_stand_in_a_row_over_the_screen() {
+        let boxes = button_boxes();
+        assert_eq!(boxes.map(|(p, _)| p), Page::ALL);
+        for (i, (_, r)) in boxes.iter().enumerate() {
+            assert!(r.min.x >= 0.0 && r.max.x <= 1.0 + 1e-6, "within the screen's width: {r:?}");
+            assert!(r.max.y < 0.0 && r.min.y < r.max.y, "over the screen: {r:?}");
+            assert!(r.width() > 0.3, "wide enough for its name: {r:?}");
+            if let Some((_, next)) = boxes.get(i + 1) {
+                assert!(r.max.x < next.min.x, "apart from the next: {r:?} {next:?}");
+            }
+        }
+        assert!((boxes[0].1.min.x).abs() < 1e-6 && (boxes[2].1.max.x - 1.0).abs() < 1e-5, "the row as wide as the screen");
+    }
+
+    /// A point on a button finds its page; a point on the screen, between the buttons or off the row finds
+    /// none, so the screen's clicks stay the page's.
+    #[test]
+    fn a_point_finds_the_page_button_under_it_and_never_one_on_the_screen() {
+        let (min, size) = (Vec2::new(100.0, 450.0), Vec2::new(400.0, 300.0));
+        let at = |share: Vec2| min + share * size;
+        for (p, r) in button_boxes() {
+            assert_eq!(button_at(at(r.center()), min, size), Some(p), "{p:?}'s middle");
+            assert_eq!(button_at(at(r.min + Vec2::splat(1e-3)), min, size), Some(p), "{p:?}'s top left corner");
+            assert_eq!(button_at(at(r.max), min, size), None, "{p:?}'s far corner is outside");
+        }
+        let row = button_boxes()[0].1.center().y;
+        assert_eq!(button_at(at(Vec2::new(0.5, 0.5)), min, size), None, "the screen's middle");
+        assert_eq!(button_at(at(Vec2::new(0.1, 0.0)), min, size), None, "the screen's top edge");
+        assert_eq!(button_at(at(Vec2::new(0.1, -BUTTON_ROW_GAP / 2.0)), min, size), None, "between the row and the screen");
+        let gap = (button_boxes()[0].1.max.x + button_boxes()[1].1.min.x) / 2.0;
+        assert_eq!(button_at(at(Vec2::new(gap, row)), min, size), None, "between two buttons");
+        assert_eq!(button_at(at(Vec2::new(-0.01, row)), min, size), None, "left of the row");
+        assert_eq!(button_at(at(Vec2::new(1.01, row)), min, size), None, "right of the row");
+        assert_eq!(button_at(at(Vec2::new(0.5, -0.5)), min, size), None, "far over the row");
+        assert_eq!(button_at(at(Vec2::new(0.5, row)), min, Vec2::ZERO), None, "no screen laid out");
+        assert_eq!(button_at(Vec2::NAN, min, size), None);
+    }
+
+    /// The glance in third person, its small screen laid out at `min` (physical pixels) and `size`, the
+    /// buttons drawn, the cursor at `cursor` and the left button pressed if `press`: the page shown after
+    /// the frame and the page buttons' log of inputs.
+    fn click_buttons(live: bool, cursor: Vec2, press: bool, prompt: bool) -> (Page, Vec<PipBoyInput>) {
+        use crate::menu::PromptKeys;
+        let (min, size) = (Vec2::new(100.0, 450.0), Vec2::new(400.0, 300.0));
+        let mut app = App::new();
+        app.add_message::<PipBoyInput>().init_resource::<ActiveMenu>().init_resource::<super::super::KeysTaken>().insert_resource(PromptKeys(prompt));
+        app.insert_resource(PipBoy { live, phase: Phase::Up, page: Page::Items, ..default() });
+        let mut mouse = ButtonInput::<MouseButton>::default();
+        if press {
+            mouse.press(MouseButton::Left);
+        }
+        app.insert_resource(mouse);
+        let mut window = Window::default();
+        window.set_physical_cursor_position(Some(cursor.as_dvec2()));
+        app.world_mut().spawn((window, bevy::window::PrimaryWindow));
+        app.world_mut().spawn((super::super::FlatScreen, ComputedNode { size, ..default() }, UiGlobalTransform::from_xy(min.x + size.x / 2.0, min.y + size.y / 2.0)));
+        app.add_systems(Startup, |mut commands: Commands| {
+            commands.spawn(Node::default()).with_children(|s| spawn_page_buttons(s, 40.0));
+        });
+        app.add_systems(Update, (page_buttons, super::super::apply_input).chain());
+        app.update();
+        let sent = app.world().resource::<Messages<PipBoyInput>>().iter_current_update_messages().copied().collect();
+        (app.world().resource::<PipBoy>().page, sent)
+    }
+
+    /// A left click on a page button shows its page (and nothing else: the page under it gets no
+    /// click, the button lying off the screen); a click on the screen, a cursor over a button with no
+    /// click, the full Pip-Boy and the "How many?" prompt change nothing.
+    #[test]
+    fn a_click_on_a_page_button_shows_its_page() {
+        let (min, size) = (Vec2::new(100.0, 450.0), Vec2::new(400.0, 300.0));
+        let on = |p: Page| min + button_boxes().into_iter().find(|(q, _)| *q == p).unwrap().1.center() * size;
+        assert_eq!(click_buttons(true, on(Page::Data), true, false), (Page::Data, vec![PipBoyInput::Page(Page::Data)]));
+        assert_eq!(click_buttons(true, on(Page::Stats), true, false), (Page::Stats, vec![PipBoyInput::Page(Page::Stats)]));
+        assert_eq!(click_buttons(true, on(Page::Items), true, false).0, Page::Items, "the page shown already");
+        assert_eq!(click_buttons(true, min + size / 2.0, true, false), (Page::Items, vec![]), "a click on the screen is the page's");
+        assert_eq!(click_buttons(true, on(Page::Data), false, false), (Page::Items, vec![]), "only pointed at");
+        assert_eq!(click_buttons(false, on(Page::Data), true, false), (Page::Items, vec![]), "not the glance");
+        assert_eq!(click_buttons(true, on(Page::Data), true, true), (Page::Items, vec![]), "the prompt has the input");
+    }
+
+    /// The arm coming up at 60 fps over half a second, its pose turned by the rise's ease of the turn
+    /// (`player_body`), the screen 35 degrees off the eye at the start: the turn rises to its final value
+    /// and does not overshoot it (#5935).
+    #[test]
+    fn the_rising_arm_turns_straight_to_the_eye_without_overshoot() {
+        let (h0, e0) = (0.6_f32, -0.25_f32);
+        let dir = |h: f32, e: f32| [h.sin() * e.cos(), e.sin(), h.cos() * e.cos()];
+        let run = |measure_whole: bool| {
+            let mut face = GlanceFace::default();
+            let (mut most_yaw, mut most_pitch) = (0.0_f32, 0.0_f32);
+            for frame in 0..60 {
+                let ease = (frame as f32 / 30.0).min(1.0);
+                // The pose: the screen's normal turned by `ease` of the turn.
+                let n = dir(h0 + ease * face.yaw, e0 - ease * face.pitch);
+                face.lag = if measure_whole { 1.0 - ease } else { 0.0 };
+                face = match (ease < 1.0, measure_whole) {
+                    (true, true) => face_rising(face, n, [0.0, 0.0, 1.0]).map_or(face, |(f, _)| f),
+                    (true, false) => face_step_within(face, n, [0.0, 0.0, 1.0], 1.0, 1.3).0,
+                    (false, _) => face_step(face, n, [0.0, 0.0, 1.0], 0.35).0,
+                };
+                most_yaw = most_yaw.max(-face.yaw);
+                most_pitch = most_pitch.max(-face.pitch);
+            }
+            (face, most_yaw, most_pitch)
+        };
+        let (face, most_yaw, most_pitch) = run(true);
+        assert!((face.yaw + h0).abs() < 0.01 && (face.pitch - e0).abs() < 0.01, "faces the eye: {face:?}");
+        assert!(most_yaw <= h0 * 1.01 && most_pitch <= -e0 * 1.01, "no overshoot: {most_yaw} {most_pitch}");
+        // As before the fix: the turn winds up while the arm rises.
+        let (_, wound, _) = run(false);
+        assert!(wound > h0 * 1.3, "the old measure overshoots: {wound}");
+    }
     use crate::ItemUsed;
     use fnv_sim::forms::ItemKind;
+
+    /// The screen of the rising arm read with its back or its edge to the eye, or its normal nearly straight up,
+    /// leaves the turn as it is; one that faces the eye is measured as the whole turn, by the share of the rise made.
+    #[test]
+    fn the_rising_arm_reads_only_a_screen_that_faces_the_eye() {
+        let face = GlanceFace { yaw: 0.2, pitch: -0.1, centre: [0.0; 3], lag: 0.5 };
+        let eye = [0.0, 0.0, 1.0];
+        assert_eq!(face_rising(face, [0.3, 0.1, -0.9], eye), None, "its back to the eye");
+        assert_eq!(face_rising(face, [0.0, 0.95, 0.3], eye), None, "its normal nearly straight up");
+        assert_eq!(face_rising(face, [-0.95, 0.0, 0.1], eye), None, "edge-on to the eye");
+        let (next, angle) = face_rising(face, [0.3, 0.0, 0.95], eye).expect("faces the eye");
+        assert!(angle < 20.0 && next != face, "{next:?} {angle}");
+        // Half the rise made: half the step the whole-turn measure asks for.
+        let whole = face_step_within(face, [0.3, 0.0, 0.95], eye, 1.0, 1.3).0;
+        assert!(((next.yaw - face.yaw) * 2.0 - (whole.yaw - face.yaw)).abs() < 1e-5, "{next:?} {whole:?}");
+    }
 
     /// Coming up, the arm is turned all the way at once, wherever it started; in view it turns by a
     /// small step a frame.
@@ -630,7 +1125,7 @@ mod tests {
     /// moves the arm at most `FACE_STEP`, so the screen stays in the view; good readings after it bring it back.
     #[test]
     fn one_bad_reading_cannot_throw_the_arm_out_of_the_view() {
-        let settled = GlanceFace { yaw: 0.6, pitch: -0.05, centre: [1.0, 2.0, 3.0] };
+        let settled = GlanceFace { yaw: 0.6, pitch: -0.05, centre: [1.0, 2.0, 3.0], lag: 0.0 };
         // The normal pointing straight back from the eye, the eye far to one side: the worst reading.
         let (next, _) = face_step(settled, [0.0, 0.0, -1.0], [1.0, 0.0, -0.01], 0.35);
         assert!((next.yaw - settled.yaw).abs() <= FACE_STEP + 1e-6, "{next:?}");

@@ -83,7 +83,7 @@ fn a_spawned_human_npc_hides_crouched_at_its_flee_spot() {
         g.start_combat(a, FormId::PLAYER_REF);
         assert!(g.awareness.state(a).in_combat(), "{a:?} fights");
         assert!(!g.sneaks(a), "{a:?} stands to fight before it flees");
-        let flight = Flight { from: FormId::PLAYER_REF, from_at: [0.0; 3], since: 0.0, spot: None, arrived: Some(0.0), forced: false };
+        let flight = Flight { from: FormId::PLAYER_REF, from_at: [0.0; 3], since: 0.0, spot: None, arrived: Some(0.0), cornered: None, forced: false };
         g.awareness.tactics.flights.insert(a, flight);
         assert!(g.at_flee_spot(a));
     }

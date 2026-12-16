@@ -1,0 +1,33 @@
+[[scenario]]
+name = "terrain-height-blend"
+source = "[design, #2550] engine/nvforever/src/terrain.rs \"Height blending\", terrain.wesl and terrain_weights.wesl: the Terrain height blending switch (off by default and in both presets) switched on while the game runs flips the loaded folded materials and their TERRAIN_HEIGHT_BLEND pipeline compiles and is ready; off and on again flips them back, without a rendering or pipeline error. Pictures of the on/off look are taken by hand"
+areas = ["renderer", "graphics", "terrain", "settings"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_weights.wesl",
+  "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/pipeline_gate.rs",
+  "engine/nvf-play/src/settings_layout.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:terrain-height-blend,13:terrain-height-blend,14:terrain-height-blend" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 22
+expect = [
+  { re = 'terrain: the first 6 texture layers of a quadrant are folded into its base', label = "the GPU folds the layers (bindless), so the height-blended shader is the one drawing" },
+]
+order = [[
+  "settings: terrain-height-blend on",
+  { re = 'terrain: height blending on \(\d+ folded quadrant materials, [1-9]\d* changed', label = "switching on flipped the loaded folded materials" },
+  { re = 'graphics: light glow, terrain height blending$' },
+  { re = 'terrain height blending pipeline \d+ ready', label = "the TERRAIN_HEIGHT_BLEND pipeline asked for after the switch compiled and is ready" },
+  "settings: terrain-height-blend off",
+  { re = 'terrain: height blending off \(\d+ folded quadrant materials, [1-9]\d* changed', label = "switching off flipped them back" },
+  { re = 'graphics: light glow$' },
+  "settings: terrain-height-blend on",
+  { re = 'terrain: height blending on \(\d+ folded quadrant materials, [1-9]\d* changed', label = "flipped on again (the ready pipeline is reused)" },
+  { re = 'graphics: light glow, terrain height blending$', label = "on again" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the height-blended terrain" },
+  { re = 'terrain height blending pipeline \d+ failed', label = "the TERRAIN_HEIGHT_BLEND pipeline failed" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (a terrain.wesl that does not compile)" },
+  { text = "still being retried after", label = "a pipeline still retried at the cap" },
+]

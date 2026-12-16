@@ -10,7 +10,7 @@
 //! game's own sockets (STUN asks and probes must leave from them, so the NAT's mappings are
 //! the game's).
 //!
-//! **Probes** are packets of their own, under the co-op magic and version:
+//! **Probes** are packets of their own, under the co-op family magic:
 //! `0xE5` probe and `0xE6` answer, each with the guest's number in the lobby (u32) and a
 //! check id (u64). They are not authenticated: a forged answer at most sends the guest's
 //! handshake to a wrong address, and the guest takes a session only from the host key the
@@ -127,6 +127,11 @@ pub enum OnlineEvent {
     AwaitingHost,
     /// A guest: the host let this game in.
     LetIn,
+    /// The other side's game is another store edition than this one (#8026): its record-less
+    /// store files differ, which the load-order check leaves out. Joining goes on; the
+    /// player is told. `name`: the guest asking (on the host), None for the host (on a guest).
+    /// `mine` and `theirs` as [`HostInfo::edition`] (`""`: none of the store files).
+    OtherEdition { name: Option<String>, mine: String, theirs: String },
 }
 
 /// A player asking to join, waiting for the host's answer.
@@ -176,6 +181,9 @@ pub struct HostInfo {
     /// The lobby's password, empty for none: its hash goes to the service once the code is
     /// known (the code salts it).
     pub password: String,
+    /// This game's store edition, as its record-less store files say it (`""`: none of them;
+    /// #8026). Sent with the lobby; never refuses a join, a guest of another one is told.
+    pub edition: String,
 }
 
 struct Peer {
@@ -251,6 +259,17 @@ pub struct Online {
     /// reaches: offered to the others at this network's public address with its port, once
     /// STUN or the router names that address ([`relay_seen_from_outside`]).
     relay_behind_nat: Option<SocketAddr>,
+    /// This game's store edition ([`HostInfo::edition`]); None: not known (a host taking its
+    /// lobby back after a restart), so no notice.
+    edition: Option<String>,
+}
+
+/// The notice for another side's store edition, when both are known and they differ
+/// (#8026). A side that said nothing (a build from before the field, or a service that does
+/// not pass it on) brings none.
+pub fn other_edition(mine: Option<&str>, theirs: Option<&str>, name: Option<&str>) -> Option<OnlineEvent> {
+    let (mine, theirs) = (mine?, theirs?);
+    (!mine.eq_ignore_ascii_case(theirs)).then(|| OnlineEvent::OtherEdition { name: name.map(str::to_owned), mine: mine.into(), theirs: theirs.into() })
 }
 
 /// The guest's own checks' owner of birthday sockets (a host's are its guests' numbers).
@@ -271,17 +290,19 @@ impl Online {
     pub fn host(service: &str, info: HostInfo, key: &[u8; 32], locals: Vec<SocketAddr>) -> Self {
         let body = CreateLobby {
             wire: WIRE_VERSION,
-            protocol: crate::net::VERSION as u32,
-            build: env!("CARGO_PKG_VERSION").into(),
+            protocol: crate::net::FAMILY,
+            build: nvf_build::describe().into(),
             load_order_hash: info.load_order_hash.clone(),
             max_players: (crate::net::MAX_GUESTS + 1) as u8,
             host_key: key_hex(key),
             name: info.name.clone(),
             listing: info.listing.clone(),
             origin: Some(crate::BUILD_ORIGIN.into()),
+            edition: Some(info.edition.clone()),
         };
         let mut o = Self::new(service, Some(SignalIo::create(service, body)), Side::Host { client: None, peers: HashMap::new(), asking: HashMap::new(), secret: None, code: None }, locals);
         o.host_password = info.password;
+        o.edition = Some(info.edition);
         o
     }
 
@@ -292,12 +313,14 @@ impl Online {
         o
     }
 
-    /// A guest joining `code`, with the lobby's password (empty: none).
-    pub fn guest(service: &str, code: Code, name: &str, load_order_hash: &str, locals: Vec<SocketAddr>, password: &str) -> Self {
+    /// A guest joining `code`, with the lobby's password (empty: none) and this game's store
+    /// edition ([`HostInfo::edition`]).
+    pub fn guest(service: &str, code: Code, name: &str, load_order_hash: &str, edition: &str, locals: Vec<SocketAddr>, password: &str) -> Self {
         let hash = (!password.is_empty()).then(|| nvf_signal::wire::password_hash(&code, password));
         let side = Side::Guest { name: name.into(), client: None, me: None, host_key: None, remotes: Vec::new(), agent: None, load_order_hash: load_order_hash.into(), connected: false };
         let mut o = Self::new(service, Some(SignalIo::lookup(service, code)), side, locals);
         o.join_hash = hash;
+        o.edition = Some(edition.into());
         o.start_stun(&default_stun(), Instant::now());
         o
     }
@@ -321,7 +344,15 @@ impl Online {
         if birthday_only {
             log::info!("co-op: online: test aid: plain checks off ({BIRTHDAY_ONLY_ENV}); only the birthday punch can find a path");
         }
-        Self { service: service.into(), io, side, locals, gather: None, gathered: false, found, events: Vec::new(), reopen_at: None, portmap, no_stun: false, nat: report::Nat::Unknown, my_key: None, go_at: None, relays: Relays::default(), banned: Vec::new(), failed: false, host_password: String::new(), listing_sent: None, join_hash: None, socket_asks: Vec::new(), sends_from: Vec::new(), birthday_only, relay_behind_nat }
+        Self { service: service.into(), io, side, locals, gather: None, gathered: false, found, events: Vec::new(), reopen_at: None, portmap, no_stun: false, nat: report::Nat::Unknown, my_key: None, go_at: None, relays: Relays::default(), banned: Vec::new(), failed: false, host_password: String::new(), listing_sent: None, join_hash: None, socket_asks: Vec::new(), sends_from: Vec::new(), birthday_only, relay_behind_nat, edition: None }
+    }
+
+    /// A guest: the host's store edition as the lobby's info gave it, against this game's.
+    fn note_edition(&mut self, name: Option<&str>, theirs: Option<&str>) {
+        let theirs = nvf_signal::wire::clean_edition(theirs);
+        if let Some(e) = other_edition(self.edition.as_deref(), theirs.as_deref(), name) {
+            self.events.push(e);
+        }
     }
 
     /// The host key the service gave a guest: the only key its Noise session may have.
@@ -479,8 +510,8 @@ impl Online {
             }
             FromIo::LookedUp(info) => {
                 if let Side::Guest { load_order_hash, .. } = &self.side {
-                    if info.protocol != crate::net::VERSION as u32 {
-                        return self.fail(format!("The host runs another version of NVForever ({}): update both games to the same one.", info.build));
+                    if let Some(why) = host_refusal(&info.build, info.protocol, nvf_build::this()) {
+                        return self.fail(why);
                     }
                     if !info.load_order_hash.is_empty() && !load_order_hash.is_empty() && info.load_order_hash != *load_order_hash {
                         return self.fail("The host runs a different load order: both games need the same plugins in the same order.".into());
@@ -489,8 +520,9 @@ impl Online {
                         return self.fail("The host's lobby is full.".into());
                     }
                     if info.locked && self.join_hash.is_none() {
-                        self.fail("This lobby has a password: type it on the Join screen.".into());
+                        return self.fail("This lobby has a password: type it on the Join screen.".into());
                     }
+                    self.note_edition(None, info.edition.as_deref());
                 }
             }
             FromIo::Open => {
@@ -508,7 +540,7 @@ impl Online {
                         }
                     },
                     Side::Guest { name, client, .. } => {
-                        *client = Some(GuestClient::joining(name, &key_hex(my_key), &found, self.join_hash.as_deref(), Some(crate::BUILD_ORIGIN)));
+                        *client = Some(GuestClient::joining(name, &key_hex(my_key), &found, self.join_hash.as_deref(), Some(crate::BUILD_ORIGIN), self.edition.as_deref()));
                     }
                     Side::Host { secret: None, .. } => {}
                 }
@@ -568,7 +600,7 @@ impl Online {
                             let short = format!("{}-{}", &code[..3.min(code.len())], &code[3.min(code.len())..]);
                             self.events.push(OnlineEvent::Code { code: short, secret: secret.clone().unwrap_or_default() });
                         }
-                        HostEvent::JoinRequest { peer, name, key, candidates, origin } => {
+                        HostEvent::JoinRequest { peer, name, key, candidates, origin, edition } => {
                             // Two players of one name (the default "Courier"): the ask names
                             // the key's first characters too, as its fingerprint starts.
                             // A build from elsewhere says so (#4939): self-reported, so only a hint.
@@ -586,6 +618,9 @@ impl Online {
                                 c.decline(peer, "banned");
                                 self.events.push(OnlineEvent::Note(format!("{name} (guest {peer}) asks to join: banned, turned away")));
                                 continue;
+                            }
+                            if let Some(e) = other_edition(self.edition.as_deref(), edition.as_deref(), Some(&name)) {
+                                self.events.push(e);
                             }
                             // Join approval: the host is asked, unless it turned that off. The
                             // game's own link still turns a full lobby away.
@@ -1250,7 +1285,6 @@ fn helpers(ids: &[PeerNo]) -> Vec<Helper> {
 fn probe(kind: u8, peer: PeerNo, check_id: u64) -> Vec<u8> {
     let mut b = Vec::with_capacity(18);
     b.extend_from_slice(&crate::net::MAGIC);
-    b.push(crate::net::VERSION);
     b.push(kind);
     b.extend_from_slice(&peer.to_le_bytes());
     b.extend_from_slice(&check_id.to_le_bytes());
@@ -1259,7 +1293,7 @@ fn probe(kind: u8, peer: PeerNo, check_id: u64) -> Vec<u8> {
 
 /// A probe or an answer: kind, the guest's number, the check id.
 pub fn parse_probe(b: &[u8]) -> Option<(u8, PeerNo, u64)> {
-    if b.len() != 18 || b[..4] != crate::net::MAGIC || b[4] != crate::net::VERSION || !matches!(b[5], KIND_PROBE | KIND_ANSWER | KIND_RELAY_PROBE | KIND_RELAY_ANSWER) {
+    if b.len() != 18 || !b.starts_with(&crate::net::MAGIC) || !matches!(b[5], KIND_PROBE | KIND_ANSWER | KIND_RELAY_PROBE | KIND_RELAY_ANSWER) {
         return None;
     }
     Some((b[5], u32::from_le_bytes(b[6..10].try_into().ok()?), u64::from_le_bytes(b[10..18].try_into().ok()?)))
@@ -1339,8 +1373,38 @@ fn route_addrs(v4_port: Option<u16>, v6_port: Option<u16>) -> Vec<SocketAddr> {
     out
 }
 
+/// Why a guest of build `mine` does not join a host whose lobby says build `host_build` and
+/// co-op protocol `protocol`, if it does not. Stable builds check the family here, then negotiate at join.
+/// A nightly joins only the very same nightly (docs/design/nightly-channel.md §3).
+fn host_refusal(host_build: &str, protocol: u32, mine: &nvf_build::Build) -> Option<String> {
+    let host = nvf_build::Build::parse(host_build);
+    if !mine.plays_with(&host) {
+        return Some(format!("The host runs NVForever {}, this game NVForever {}: both need the same build.", host.display(), mine.display()));
+    }
+    (protocol != crate::net::FAMILY).then(|| format!("The host's build ({host_build}) uses an incompatible co-op protocol."))
+}
+
 #[cfg(test)]
 mod tests {
+    /// A nightly joins only the same nightly; stable builds check the family
+    /// (docs/design/nightly-channel.md §3).
+    #[test]
+    fn a_nightly_joins_only_the_same_nightly() {
+        use super::host_refusal;
+        use nvf_build::Build;
+        let p = crate::net::FAMILY;
+        let stable = Build::parse("0.9.2");
+        let nightly = Build::parse("0.9.2+nightly.20261210.1");
+        assert_eq!(host_refusal("0.9.2", p, &stable), None);
+        assert_eq!(host_refusal("0.9.1", p, &stable), None, "an older stable build with the same protocol, as before");
+        assert!(host_refusal("0.9.2", p + 1, &stable).unwrap().contains("incompatible co-op protocol"));
+        assert_eq!(host_refusal("0.9.2+nightly.20261210.1", p, &nightly), None);
+        let why = host_refusal("0.9.2", p, &nightly).unwrap();
+        assert_eq!(why, "The host runs NVForever 0.9.2, this game NVForever Nightly 10 Dec 2026 (after 0.9.2): both need the same build.");
+        assert!(host_refusal("0.9.2+nightly.20261211.1", p, &nightly).is_some());
+        assert!(host_refusal("0.9.2+nightly.20261210.1", p, &stable).is_some());
+    }
+
     /// A join with no path and no relay asks the host for UPnP only when the host's port
     /// was not opened (#5002 test 6).
     #[test]
@@ -1582,5 +1646,60 @@ mod tests {
         assert_eq!(answer, Some((from, probe(KIND_ANSWER, 1, 42))));
         o.session_made(&unhex32(&key).unwrap());
         assert_eq!(o.on_probe(&probe(KIND_PROBE, 1, 43), from, None, now), None, "checks over once the guest's session is made");
+    }
+
+    /// A guest looking up a lobby whose host's load order hash is `hash` and edition `edition`,
+    /// with this game's own (`"same"` as its hash).
+    fn looked_up(mine: Option<&str>, hash: &str, edition: Option<&str>) -> Vec<OnlineEvent> {
+        let mut o = guest_at(3, "10.0.0.3:50003", false);
+        if let Side::Guest { load_order_hash, .. } = &mut o.side {
+            *load_order_hash = "same".into();
+        }
+        o.edition = mine.map(str::to_owned);
+        let info = nvf_signal::wire::LobbyInfo {
+            protocol: crate::net::FAMILY,
+            build: nvf_build::describe().into(),
+            origin: "lootjunkieazza/nvforever".into(),
+            load_order_hash: hash.into(),
+            players: 1,
+            max_players: 6,
+            full: false,
+            locked: false,
+            edition: edition.map(str::to_owned),
+        };
+        o.take_io(FromIo::LookedUp(info), Instant::now(), &[3; 32]);
+        o.take_events()
+    }
+
+    /// #8026: a host of another store edition (its record-less store file left out of the
+    /// load order's hash, so the hashes match) is joined, and the guest is told; the same
+    /// edition, or one a side did not say, brings no notice; another load order still fails.
+    #[test]
+    fn another_edition_is_joined_with_a_notice() {
+        let ev = looked_up(Some(""), "same", Some("GOG"));
+        assert_eq!(ev, vec![OnlineEvent::OtherEdition { name: None, mine: String::new(), theirs: "GOG".into() }]);
+        assert!(looked_up(Some("GOG"), "same", Some("gog")).is_empty(), "the same edition");
+        assert!(looked_up(Some("GOG"), "same", None).is_empty(), "a host from before the field");
+        assert!(looked_up(None, "same", Some("GOG")).is_empty(), "this game's not known");
+        let ev = looked_up(Some(""), "other", Some("GOG"));
+        assert!(matches!(ev.as_slice(), [OnlineEvent::Failed(why)] if why.contains("different load order")), "{ev:?}");
+    }
+
+    /// #8026: the host is told when a guest of another store edition asks to join, before it
+    /// lets it in; a guest of its own edition, or one that says nothing, brings no notice.
+    #[test]
+    fn a_host_is_told_of_a_guest_of_another_edition() {
+        let mut o = Online::new("http://127.0.0.1:1", None, Side::Host { client: Some(HostClient::new("s")), peers: HashMap::new(), asking: HashMap::new(), secret: Some("s".into()), code: None }, vec!["192.168.1.2:47960".parse().unwrap()]);
+        o.edition = Some(String::new());
+        let now = Instant::now();
+        let key = "ab".repeat(32);
+        o.on_text(&format!(r#"{{"type":"join","peer":1,"name":"G","key":"{key}","candidates":[],"edition":"GOG"}}"#), now);
+        let ev = o.take_events();
+        let notice = ev.iter().position(|e| *e == OnlineEvent::OtherEdition { name: Some("G".into()), mine: String::new(), theirs: "GOG".into() });
+        let ask = ev.iter().position(|e| matches!(e, OnlineEvent::JoinAsk { peer: 1, .. }));
+        assert!(notice.is_some() && (ask.is_none() || notice < ask), "told before the ask: {ev:?}");
+        o.on_text(&format!(r#"{{"type":"join","peer":2,"name":"H","key":"{key}","candidates":[],"edition":""}}"#), now);
+        o.on_text(&format!(r#"{{"type":"join","peer":3,"name":"I","key":"{key}","candidates":[]}}"#), now);
+        assert!(!o.take_events().iter().any(|e| matches!(e, OnlineEvent::OtherEdition { .. })));
     }
 }

@@ -655,6 +655,22 @@ impl PackageDef {
         [self.location, self.location2].iter().flatten().any(|l| l.kind == LocationKind::NearLinked)
             || [self.target, self.target2].iter().flatten().any(|t| t.kind == TargetKind::LinkedReference)
     }
+
+    /// Whether the package cannot be chosen by an actor without a linked reference
+    /// (`Game::check_package`): one that uses the linked reference
+    /// ([`PackageDef::uses_linked_ref`]), except a Follow package.
+    /// - Patrol and Ambush located near the linked reference are skipped [documented:
+    ///   GECK wiki, How Are Packages Evaluated / Category:Packages; observed: two coyotes
+    ///   without one ran their sandbox past DefaultPatrolCasual, 15,518 samples,
+    ///   packages.md §4].
+    /// - A Follow aimed at the linked reference is still chosen [observed: the Primm NCR
+    ///   trooper 0x00156FF5, no XLKR, ran DefaultFollowLinkedClose, the first of its
+    ///   list, in all four census samples, issue #6030, packages.md §3].
+    /// - Travel, Guard, Sandbox and the other types are skipped [hypothesis: not yet
+    ///   observed either way; issue #6030 names the observer check that settles it].
+    pub fn needs_linked_ref(&self) -> bool {
+        self.ty != PackageType::Follow && self.uses_linked_ref()
+    }
 }
 
 /// The integer code of an enumeration value of PACK subrecord `sub`, field `field`.
@@ -877,6 +893,12 @@ mod tests {
             ..Default::default()
         };
         assert!(follow.uses_linked_ref());
+        // Only the Follow is chosen without the link (#6030).
+        assert!(default_patrol.needs_linked_ref());
+        assert!(!follow.needs_linked_ref());
+        assert!(!patrol.needs_linked_ref());
+        let travel = PackageDef { ty: PackageType::Travel, location: near(LocationKind::NearLinked), ..Default::default() };
+        assert!(travel.needs_linked_ref());
     }
 
     #[test]

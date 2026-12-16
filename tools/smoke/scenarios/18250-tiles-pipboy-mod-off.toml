@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-pipboy-mod-off"
+source = "[design] weapon-mods.md section 5.1, issue #1513: with the tile switch empty the hand-built mod menu stays the default; the same weapon and mod as tiles-pipboy-mod and comparison shots"
+note = "The Pip-Boy aid's keys only, at 1280x720."
+areas = ["ui", "pipboy", "menus"]
+paths = ["engine/nvf-play/src/tiles/item_mod_menu.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/pipboy/item_mod.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs"]
+env = { NVFOREVER_HOME = "tiles-pipboy-mod-off-home", NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItem:Weap10mmPistol:1,9.3:call:player:EquipItem:Weap10mmPistol,9.6:call:player:AddItem:ModNV10mmPistolExtMags:1", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=items,13.5:tab=0,15:mod=open,19:mod=down,21:mod=use,26:mod=cancel,28:close", NVF_PLAY_TEST_SHOTS = "16:default_pipboy_mod_open.png,20:default_pipboy_mod_chosen.png,23:default_pipboy_mod_attached.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 31
+expect = [
+  { text = "tiles: ItemModMenu", count = 0, label = "no mod menu adapter runs" },
+  { text = "pipboy hints: mod menu: ", min = 1, label = "the hand-built menu draws" },
+  { re = 'pipboy mod: 10mm Pistol \+ 10mm Pistol Extended Mags \(slot 1, flags 1\)', label = "the hand-built menu attaches" },
+  "pipboy mod: cancel",
+]
+order = [["pipboy mod: open", "pipboy mod: 10mm Pistol + 10mm", "pipboy mod: cancel"]]

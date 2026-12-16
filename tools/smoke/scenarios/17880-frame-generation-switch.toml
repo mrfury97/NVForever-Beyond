@@ -1,0 +1,19 @@
+[[scenario]]
+name = "frame-generation-switch"
+source = "h9x000/NVForever#1, docs/design/frame-generation.md \"Presentation and pacing\": frame generation switched off and on again on the settings page: its presenter thread ends before Bevy takes the window's images again, a new one starts and presents, no validation errors"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/fg_presenter.rs", "engine/vendor/bevy_render/src/view/window/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**"]
+env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:10,13:15", NVF_PLAY_TEST_SETTINGS = "9:frame-generation=Off,14:frame-generation=FSR 3.1" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--fsr", "quality", "--frame-generation", "--no-voice", "--no-lodgen"]
+run_seconds = 32
+expect = [
+  { text = "frame generation: presenting on a thread of its own", count = 2, label = "a presenter at the start and a new one after switching back on" },
+]
+order = [[
+  { text = "frame generation: presenting on a thread of its own", label = "the first presenter starts" },
+  { text = "frame generation: off", label = "switched off on the settings page" },
+  { text = "frame generation: on (FSR", label = "switched on again" },
+  { text = "frame generation: presenting on a thread of its own", label = "a new presenter starts" },
+  { re = 'frame generation: [1-9]\d* real frames and .* on the presenter thread', label = "frames presented by it" },
+]]
+forbid = [{ text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }, { text = "panicked", label = "a panic" }]

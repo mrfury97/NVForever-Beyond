@@ -1,0 +1,29 @@
+[[scenario]]
+name = "rtgi-live-quiet"
+source = "[design, #3009] docs/design/rtgi-live.md: with the entry's switch on, Doc Mitchell's house from a start held quiet for a minute after it is lit: the light read every frame and nothing accepted that starts work; a round at most (something the scripts switch as the game starts), and none after"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume/entry/live*", "engine/nvforever/src/rtgi_volume/entry/live/**", "engine/nvforever/src/rtgi_collect/capture.rs",
+  "engine/nvforever/src/lights.rs", "engine/nvforever/src/emittance.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 75
+order = [[
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the house lit at its entry" },
+  { re = 'rtgi live: in this run \d+ lights accepted', label = "the exit's line" },
+]]
+expect = [
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: ready', count = 1, label = "the points made" },
+  { re = 'rtgi live: in this run \d+ lights accepted, (?P<n>\d+) rounds', range = [0, 1], label = "a round at most in a quiet minute" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: round \d+: ', max = 1, label = "no round after the first" },
+  { re = 'rtgi live: in this run .*; quiet for the last (?P<n>[\d.]+) s', range = [20, 100000], label = "no batch in the 20 s and more after the last round" },
+]
+forbid = [
+  { re = 'rtgi live: .*refused', label = "live updates refused (quiet)" },
+  { text = "the light is not read", label = "the light's walk refused (quiet)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (quiet)" },
+  { text = "GPU validation error", label = "a validation error (quiet)" },
+]

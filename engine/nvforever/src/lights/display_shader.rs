@@ -26,9 +26,50 @@ pub(crate) const FRESNEL_EDIT: (&str, &str) = (
     let F = select(fresnel(F0, LdotH), F0, view_bindings::lights.ambient_color.a < 0.0);",
 );
 
+/// Distance from the player's flashlight, game units, from which it lights at its full
+/// brightness (about 5.7 m) [design, #5647]. Nearer, [`flashlight_near_factor`] takes it down.
+pub const FLASHLIGHT_NEAR_FULL: f32 = 400.0;
+/// What is left of the flashlight's brightness on a surface right at the light [design, #5647]:
+/// a wall a step away is still lit.
+pub const FLASHLIGHT_NEAR_FLOOR: f32 = 0.15;
+
+/// The player's flashlight's near ramp (#5647), the factor on its display-value brightness at
+/// `distance` game units from the light: [`FLASHLIGHT_NEAR_FLOOR`] at the light, rising by a
+/// smoothstep to 1 at [`FLASHLIGHT_NEAR_FULL`] and 1 beyond. The game's falloff
+/// ([`GAME_ATTENUATION`]) over the flashlight's 2800 units is flat near the light (99.5 % at
+/// 200 units), so a face at dialogue range took the full brightness 2.0 head-on, on top of
+/// the sun and ambient, and the display sum clipped skin channel by channel to flat orange
+/// and white; its highlight, taken as linear light (`nvf_light_colour`, brightness^2.2), went
+/// to white spots. CPU mirror of `nvf_flashlight_near` in [`SPECULAR_EDITS`] [design].
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn flashlight_near_factor(distance: f32) -> f32 {
+    let x = (distance.max(0.0) / FLASHLIGHT_NEAR_FULL).clamp(0.0, 1.0);
+    FLASHLIGHT_NEAR_FLOOR + (1.0 - FLASHLIGHT_NEAR_FLOOR) * (x * x * (3.0 - 2.0 * x))
+}
+
+/// The game's falloff ([`GAME_ATTENUATION`]) at `distance` from a light of `range`; CPU mirror.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn game_attenuation(distance: f32, range: f32) -> f32 {
+    (1.0 - (distance * distance) / (range * range).max(1e-6)).clamp(0.0, 1.0)
+}
+
+/// The display-value attenuation of a point or spot light on a world surface (not a
+/// first-person shape): the game's falloff, times [`flashlight_near_factor`] for the player's
+/// flashlight. CPU mirror of `nvf_point_display`'s attenuation.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn display_attenuation(distance: f32, range: f32, flashlight: bool) -> f32 {
+    game_attenuation(distance, range) * if flashlight { flashlight_near_factor(distance) } else { 1.0 }
+}
+
 /// Bevy's point and directional lights convert display-space light colour uniforms into linear
-/// light in world views.
-pub(crate) const SPECULAR_EDITS: [(&str, &str); 3] = [
+/// light in world views. The player's flashlight (`flashlight.rs`, known by its mark) takes its
+/// near ramp ([`flashlight_near_factor`]) on its display-value colour first, so its highlight
+/// falls with it as brightness^2.2; first-person shapes keep their own share instead (#3121).
+pub(crate) const SPECULAR_EDITS: [(&str, &str); 4] = [
+    (
+        "    render::mesh_view_types::{POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, RectLight},",
+        "    render::mesh_view_types::{POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT, RectLight},",
+    ),
     (
         "fn getDistanceAttenuation(",
         "// NVForever (nvforever lights.rs SPECULAR_EDITS): a light's colour uniform as linear light;
@@ -41,12 +82,29 @@ fn nvf_light_colour(c: vec3<f32>) -> vec3<f32> {
     return pow(max(c * k, vec3(0.0)), vec3(2.2)) / k;
 }
 
+// NVForever (nvforever lights/display_shader.rs flashlight_near_factor, #5647): the player's
+// flashlight (the one light with the lightmapped-diffuse flag cleared) at 0.15 of its
+// brightness at the light, rising by a smoothstep to full at 400 units; 1 for every other
+// light, and on first-person shapes, which take their own share (#3121).
+fn nvf_flashlight_near(light_id: u32, distance_square: f32) -> f32 {
+    @if(FIRST_PERSON_DEPTH)
+    let nvf_fp = true;
+    @if(!FIRST_PERSON_DEPTH)
+    let nvf_fp = false;
+    let flashlight = (view_bindings::clustered_lights.data[light_id].flags & POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT) == 0u;
+    if nvf_fp || !flashlight {
+        return 1.0;
+    }
+    let x = saturate(sqrt(max(distance_square, 0.0)) / 400.0);
+    return 0.15 + 0.85 * (x * x * (3.0 - 2.0 * x));
+}
+
 fn getDistanceAttenuation(",
     ),
     (
         "    return color_times_NdotL * (*light).color_inverse_square_range.rgb *
         rangeAttenuation * texture_sample;",
-        "    return color_times_NdotL * nvf_light_colour((*light).color_inverse_square_range.rgb) *
+        "    return color_times_NdotL * nvf_light_colour((*light).color_inverse_square_range.rgb * nvf_flashlight_near(light_id, distance_square)) *
         rangeAttenuation * texture_sample;",
     ),
     ("color *= (*light).color.rgb * texture_sample;", "color *= nvf_light_colour((*light).color.rgb) * texture_sample;"),
@@ -344,16 +402,36 @@ fn nvf_first_person_diffuse(light_id: u32) -> f32 {
     return nvf_fp_scale;
 }
 
+// The player's flashlight's near ramp on the display sum's diffuse (#5647), the same as
+// `lighting::nvf_flashlight_near` on its highlight (nvforever lights/display_shader.rs
+// `flashlight_near_factor`): 0.15 of its brightness at the light, rising by a smoothstep to
+// full at 400 units; 1 for every other light, and on first-person shapes, which take
+// their own share (`nvf_first_person_diffuse`). Kept here so the sum does not depend on
+// the lighting module's patch.
+@if(!PREPASS_FRAGMENT)
+fn nvf_flashlight_near_diffuse(light_id: u32, distance_square: f32) -> f32 {
+    @if(FIRST_PERSON_DEPTH)
+    let nvf_fp = true;
+    @if(!FIRST_PERSON_DEPTH)
+    let nvf_fp = false;
+    if nvf_fp || !nvf_is_flashlight(light_id) {
+        return 1.0;
+    }
+    let x = saturate(sqrt(max(distance_square, 0.0)) / 400.0);
+    return 0.15 + 0.85 * (x * x * (3.0 - 2.0 * x));
+}
+
 // A clustered point or spot light's diffuse light on a surface at P facing N, as display
 // values: colour × fade × attenuation × N.L (the uniform holds colour × fade × pi × light
-// unit, nvforever lights.rs `lumens`), the flashlight's scaled on first-person shapes
+// unit, nvforever lights.rs `lumens`), the flashlight's taken down near the light
+// (`nvf_flashlight_near_diffuse`, #5647) and scaled on first-person shapes
 // (`nvf_first_person_diffuse`).
 @if(!PREPASS_FRAGMENT)
 fn nvf_point_display(light_id: u32, P: vec3<f32>, N: vec3<f32>) -> vec3<f32> {
     let light = &view_bindings::clustered_lights.data[light_id];
     let to_light = (*light).position_radius.xyz - P;
     let d2 = dot(to_light, to_light);
-    let attenuation = lighting::getDistanceAttenuation(d2, (*light).color_inverse_square_range.w);
+    let attenuation = lighting::getDistanceAttenuation(d2, (*light).color_inverse_square_range.w) * nvf_flashlight_near_diffuse(light_id, d2);
     let n_dot_l = saturate(dot(N, to_light * inverseSqrt(max(d2, 0.0001))));
     return (*light).color_inverse_square_range.rgb * (attenuation * n_dot_l * nvf_first_person_diffuse(light_id) * view_bindings::view.exposure / 3.14159265);
 }
@@ -643,4 +721,137 @@ fn nvf_first_person_physical(light_id: u32, light_contrib: vec3<f32>, specular: 
 /// now comes from crates.io as published, and this stays as a guard for any patched copy.
 pub fn unix_lines(source: &str) -> String {
     source.replace("\r\n", "\n")
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// The flashlight's reach, brightness and colour (`flashlight.rs` `RANGE`, `BRIGHTNESS`,
+    /// `COLOUR_RGB`, which its tests hold to these; this file is also compiled alone, by
+    /// nvf-shader-tests, so it names no other module).
+    pub(crate) const RANGE: f32 = 2800.0;
+    pub(crate) const BRIGHTNESS: f32 = 2.0;
+    pub(crate) const COLOUR_RGB: [u8; 3] = [255, 242, 219];
+
+    #[test]
+    fn the_near_ramp_runs_from_its_floor_to_full() {
+        assert_eq!(flashlight_near_factor(0.0), FLASHLIGHT_NEAR_FLOOR);
+        assert_eq!(flashlight_near_factor(-5.0), FLASHLIGHT_NEAR_FLOOR, "a distance under 0 is the light's own");
+        assert_eq!(flashlight_near_factor(FLASHLIGHT_NEAR_FULL), 1.0);
+        for d in [FLASHLIGHT_NEAR_FULL + 1.0, 700.0, 1400.0, RANGE, 1.0e6] {
+            assert_eq!(flashlight_near_factor(d), 1.0, "{d}: full past the ramp");
+        }
+        // Rising, and smooth at both ends (a smoothstep: flat where it meets the floor and 1).
+        let mut last = flashlight_near_factor(0.0);
+        for i in 1..=400 {
+            let n = flashlight_near_factor(i as f32);
+            assert!(n >= last && n <= 1.0, "{i}: {n} after {last}");
+            assert!(n - last < 0.005, "{i}: no step ({last} to {n})");
+            last = n;
+        }
+        assert!(flashlight_near_factor(1.0) - FLASHLIGHT_NEAR_FLOOR < 1e-4);
+        assert!(1.0 - flashlight_near_factor(FLASHLIGHT_NEAR_FULL - 1.0) < 1e-4);
+    }
+
+    #[test]
+    fn the_game_falloff_is_the_shaders_and_flat_near_the_light() {
+        assert_eq!(GAME_ATTENUATION, "return saturate(1.0 - distanceSquare * inverseRangeSquared);");
+        assert_eq!(game_attenuation(0.0, RANGE), 1.0);
+        assert_eq!(game_attenuation(RANGE, RANGE), 0.0);
+        assert_eq!(game_attenuation(2.0 * RANGE, RANGE), 0.0);
+        assert!((game_attenuation(RANGE * 0.5, RANGE) - 0.75).abs() < 1e-6);
+        // The cause of #5647: over the flashlight's reach a face at dialogue range gets
+        // all but the whole of its brightness.
+        assert!(game_attenuation(150.0, RANGE) > 0.997);
+    }
+
+    #[test]
+    fn other_lights_keep_the_game_falloff() {
+        for range in [200.0, 512.0, RANGE] {
+            for d in [0.0, 50.0, 150.0, 300.0, 600.0, 1500.0] {
+                assert_eq!(display_attenuation(d, range, false), game_attenuation(d, range), "{range} {d}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_flashlight_is_as_bright_as_before_from_five_metres_out() {
+        // The issue's normal range, 5 to 20 m ahead (350 to 1400 units), and on to its reach.
+        for d in [350.0f32, 400.0, 500.0, 700.0, 1000.0, 1400.0, 2000.0, 2700.0] {
+            let before = game_attenuation(d, RANGE);
+            let after = display_attenuation(d, RANGE, true);
+            assert!(after <= before && after >= 0.95 * before, "{d}: {after} against {before}");
+            if d >= FLASHLIGHT_NEAR_FULL {
+                assert_eq!(after, before, "{d}: unchanged past the ramp");
+            }
+        }
+    }
+
+    /// The display value a surface of display albedo `albedo` (red, green, blue) shows under
+    /// `ambient` (sun and sky, display values) and the flashlight `distance` units away,
+    /// head-on, in the beam's lit core: the shader's sum, held to 1 per channel.
+    fn lit(albedo: [f32; 3], ambient: f32, distance: f32) -> [f32; 3] {
+        let colour = COLOUR_RGB.map(|c| f32::from(c) / 255.0);
+        let flash = BRIGHTNESS * display_attenuation(distance, RANGE, true);
+        [0, 1, 2].map(|c| (albedo[c] * (ambient + flash * colour[c])).min(1.0))
+    }
+
+    #[test]
+    fn a_face_at_dialogue_range_keeps_its_skin_tone_at_night() {
+        // Skin in display values, red over green over blue [hypothesis: a light face texture],
+        // a night's ambient, a face 100 to 150 units from the light (talking range: the
+        // 0.9.1 report activated Joe Cobb at 148).
+        let skin = [0.72, 0.52, 0.42];
+        for d in [100.0, 125.0, 150.0] {
+            let old = [0, 1, 2].map(|c| (skin[c] * (0.25 + BRIGHTNESS * game_attenuation(d, RANGE))).min(1.0));
+            assert_eq!(old[0], 1.0, "{d}: before, red clipped (the report)");
+            let now = lit(skin, 0.25, d);
+            assert!(now.iter().all(|&v| v < 1.0), "{d}: no channel clipped: {now:?}");
+            assert!(now[0] > now[1] && now[1] > now[2], "{d}: skin keeps its order: {now:?}");
+            assert!(now[0] > skin[0] * 0.25, "{d}: still lit by it");
+        }
+        // Farther out the ramp eases off toward the light's full strength, where a light face
+        // clips as it did before (as a bright wall 5 to 20 m ahead does): dimmer than before
+        // on the way.
+        for d in [200.0, 300.0] {
+            let old = [0, 1, 2].map(|c| (skin[c] * (0.25 + BRIGHTNESS * game_attenuation(d, RANGE))).min(1.0));
+            let now = lit(skin, 0.25, d);
+            assert!(now[1] < old[1] && now[2] < old[2], "{d}: {now:?} against {old:?}");
+        }
+    }
+
+    #[test]
+    fn the_highlight_falls_with_the_brightness() {
+        // The highlight takes the light's display colour as linear light (nvf_light_colour,
+        // a 2.2 power): at talking range it is a small part of what it was.
+        let before = (BRIGHTNESS * game_attenuation(150.0, RANGE)).powf(2.2);
+        let after = (BRIGHTNESS * flashlight_near_factor(150.0)).powf(2.2) * game_attenuation(150.0, RANGE);
+        assert!(after < 0.25 * before, "{after} against {before}");
+    }
+
+    #[test]
+    fn the_shader_carries_the_ramps_constants() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_lighting.wesl");
+        let source = unix_lines(&std::fs::read_to_string(path).expect("vendored pbr_lighting.wesl"));
+        let display = lighting_patched(&source, false).expect("display lighting patches");
+        let ramp = format!(
+            "    let x = saturate(sqrt(max(distance_square, 0.0)) / {:.1});\n    return {:.2} + {:.2} * (x * x * (3.0 - 2.0 * x));",
+            FLASHLIGHT_NEAR_FULL,
+            FLASHLIGHT_NEAR_FLOOR,
+            1.0 - FLASHLIGHT_NEAR_FLOOR,
+        );
+        assert_eq!(display.matches(&ramp).count(), 1, "{ramp}");
+        assert_eq!(display.matches("fn nvf_flashlight_near(").count(), 1);
+        assert_eq!(display.matches("nvf_flashlight_near(light_id, distance_square)").count(), 1, "point_light's highlight, which spot_light goes through");
+        // Physical lighting is left as it was.
+        let physical = lighting_patched(&source, true).expect("physical lighting patches");
+        assert!(!physical.contains("nvf_flashlight_near"));
+        // The display sum's diffuse takes it too.
+        let functions = unix_lines(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/bevy_pbr/src/render/pbr_functions.wesl")).expect("vendored pbr_functions.wesl"));
+        let sum = display_patched(&functions).expect("display sum patches");
+        assert_eq!(sum.matches("* nvf_flashlight_near_diffuse(light_id, d2);").count(), 1);
+        assert_eq!(sum.matches(&ramp).count(), 1, "the sum's own copy of the ramp: {ramp}");
+        assert!(!sum.contains("lighting::nvf_flashlight_near("), "the sum composes with an unpatched lighting module");
+    }
 }

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "console-mixed-line-order"
+source = "PR #5753 (#5702, docs/spec-notes/ext-itr.md): a single console line mixing script statements and an overlay command waits for each queued script-frame reply before running the next statement so all three execute in order without stalling"
+note = "One NVF_PLAY_TEST_CONSOLE line runs `tgm; tcg; tai` (script statement, overlay word, script statement) and then closes; order asserts all three replies appear in submission order."
+areas = ["console", "scripts"]
+paths = ["engine/nvf-play/src/console.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "6:tgm; tcg; tai;8:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 14
+order = [[
+  { text = "console: God mode on", label = "first script statement (tgm) runs" },
+  { re = 'console: Collision geometry on \(within \d+ units of the camera\)', label = "overlay word (tcg) runs after tgm replies" },
+  { text = "console: Actors' AI off", label = "second script statement (tai) runs after tcg without stalling" },
+  { text = "console: close", label = "console closes cleanly after the mixed line" },
+]]

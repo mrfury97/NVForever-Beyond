@@ -1,0 +1,16 @@
+[[scenario]]
+name = "vats-miss-fortune"
+source = "perk audit 2026-10-23 §3.1, owner 2026-10-24: Miss Fortune appears in VATS mode and her gun's object effect strikes the mark (docs/design/vats-mode.md §18)"
+note = "as vats-mysterious-stranger with the perk MissFortunePerk and the helper forced to her: her gun (WeapNVMissFortuneGun) carries VMissFortuneGunObjectEffect, whose spell's script knocks the target down, paralyses or cripples it, or blows up what it carries. The classic style since #6815, as vats-mysterious-stranger (vats-miss-fortune-first is the dead-eye style)"
+areas = ["combat", "vats", "perks"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "crates/fnv-game/src/vats.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_VATS_HELPER = "fortune", NVF_PLAY_TEST_VATS_ROLL = "miss", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player,3:perk:MissFortunePerk", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:s,11.5:mouse-left,12.5:e", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  { re = 'vats mode: Miss Fortune comes for mark 1 ', label = "Miss Fortune comes" },
+  { re = 'vats mode: Miss Fortune fires at ', label = "she fires at the mark" },
+  { re = 'hit effect: VMissFortuneGunObjectEffect on ', label = "her gun's object effect lands on it" },
+  { re = 'vats mode: Miss Fortune leaves', label = "and she leaves" },
+]]
+forbid = [{ re = 'vats mode: the Mysterious Stranger comes', label = "the Stranger comes without his perk" }]

@@ -61,6 +61,43 @@ fn open_and_assert(app: &mut App, merchant: u32, stock: u32, item: u32) {
     assert_eq!(trade.withheld.iter().map(|(id, _)| id.0).collect::<Vec<_>>(), vec![item]);
 }
 
+/// #7737: a terminal item's result script calls ShowBarterMenu (the Lucky 38 suite's
+/// "Upgrade Suite?"). The request waits while the terminal is up, the terminal closes for
+/// it, and the barter menu opens over the world instead of being dropped as "a menu is
+/// already open".
+#[test]
+fn show_barter_menu_from_a_terminal_closes_it_and_opens_barter() {
+    use crate::terminal::{Page, Session, TerminalScreen};
+    let bytes = fixture();
+    let plugins = [Plugin::parse(&bytes, "MerchantSource.esm".into()).unwrap()];
+    let mut script = crate::script::ScriptState::over_plugins(&plugins);
+    let rt = script.rt.as_mut().unwrap();
+    let (forms, refs) = (rt.game.world.forms, rt.game.world.placed);
+    let sim = SimState { forms, refs, world: std::mem::replace(&mut rt.game.world, fnv_sim::World::new(forms, refs, Default::default())) };
+    let mut app = App::new();
+    app.add_plugins(bevy::state::app::StatesPlugin)
+        .insert_state(PlayState::Menu)
+        .insert_resource(script).insert_resource(sim)
+        .insert_resource(TerminalScreen(Some(Session { reference: FormId(0x311), base: FormId(0x821), page: Page::LockedOut([String::new(), String::new()]) })))
+        .init_resource::<ActiveMenu>().init_resource::<FreshMenu>()
+        .add_message::<OpenContainer>().add_message::<crate::pickpocket::OpenPickpocket>()
+        .add_message::<OpenInventory>().add_message::<OpenBarter>()
+        .add_systems(Update, (scripts_open_barter, open_menus, crate::terminal::leave_for_barter.run_if(in_state(PlayState::Menu))).chain())
+        .add_systems(OnExit(PlayState::Menu), crate::terminal::close);
+    app.update();
+    assert!(app.world().resource::<TerminalScreen>().0.is_some(), "nothing asked: the terminal stays");
+
+    // The item's result script.
+    source(&mut app, "Ref301.ShowBarterMenu 0\n");
+    app.update();
+    assert!(app.world().resource::<ActiveMenu>().0.is_none(), "not over the terminal");
+    assert_eq!(app.world().resource::<crate::script::ScriptState>().rt.as_ref().unwrap().game.barter_requests.len(), 1, "the request waits, not dropped");
+    app.update();
+    assert!(app.world().resource::<TerminalScreen>().0.is_none(), "the terminal closed");
+    let menu = app.world().resource::<ActiveMenu>().0.as_ref().expect("the barter menu opened");
+    assert_eq!(menu.mode, Mode::Barter(FormId(0x301)));
+}
+
 #[test]
 fn source_merchant_clear_and_setter_reach_actual_barter_stock_before_and_after_restore() {
     let bytes = fixture();

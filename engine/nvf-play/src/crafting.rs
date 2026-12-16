@@ -38,6 +38,11 @@
 //! the menu 1024 by 800 in the middle of the screen, the list's box at (20, 20) 464 wide,
 //! the recipe's box 560 further right; the titles in font 6, the values in font 3, the
 //! rows in font 2; Accept and Exit at y 670; observed: the screenshots for the rest].
+//! With the Menu Font row at Sharp the brackets, the cards' lines, the highlight box, the
+//! title's arrows and the scroll bar are the shared kit's (`crate::vector_menu`); each box
+//! stands over its own backing, the rest of the screen left as it is, and the title, its
+//! arrows and the recipe box's words are placed by their ink. The game's font keeps
+//! upstream's places and the darkened screen.
 //! With `[UI] TileMenus=RecipeMenu` the file itself draws the menu (`crate::tiles::recipe_menu`,
 //! crafting.md section 4): the rules here stay, what it asks comes as [`RecipeInput`], and
 //! [`draw`] spawns only a sheet that takes the pointer and the prompt.
@@ -46,7 +51,7 @@
 //! prompt), `shot` (a screenshot `recipe_menu.png` in the working folder). Open the menu through a script, e.g. the console aid's `player.craft
 //! WorkbenchRecipes`.
 
-use crate::interface::{amber, bc_supported, face, plain_font, u};
+use crate::interface::{amber, bc_supported, plain_font, u};
 use crate::menu::readability::Typeface as Face;
 use crate::menu::look::ROWS_BAR_W;
 use crate::menu::model::keep_in_view;
@@ -55,6 +60,7 @@ use crate::script::ScriptState;
 use crate::sim::SimState;
 use crate::start_menu::{color, highlight_colors, Shade, LINE};
 use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
+use crate::vector_menu::{self, Dir, Drawing, ARROW_GAP, LINE_GAP};
 use fnv_util::words::trf;
 use crate::{PlaySet, PlayState};
 use bevy::image::CompressedImageFormatSupport;
@@ -82,22 +88,63 @@ const BUTTONS_TOP: f32 = 670.0;
 /// 472, 256 square].
 const ICON_AT: Vec2 = Vec2::new(ITEMS_AT.x + 22.0, ITEMS_AT.y + 472.0);
 const ICON_SIZE: f32 = 256.0;
-/// The sheet behind the menu [documented: `RM_Background` solid black at brightness 128
-/// and the background fill alpha, 1144 by 970 from (-40, -105)]: faint, as the original's,
-/// which shows only the frame's lines over the world [observed: the owner's screenshot,
-/// 2026-10-19; the 0.75 of the other menus drew a dark box far past the frame]. The
-/// original also blurs the world behind the menu (not built). Ours darkens the whole
-/// screen as the character menus do: the owner found the world behind too bright for the
-/// text (playtest list 7 item 2, `crate::interface::top_menu_backing`) [design].
+// The sheet behind the menu [documented: `RM_Background` solid black at brightness 128
+// and the background fill alpha, 1144 by 970 from (-40, -105)]: faint, as the original's,
+// which shows only the frame's lines over the world [observed: the owner's screenshot,
+// 2026-10-19; the 0.75 of the other menus drew a dark box far past the frame]. The
+// original also blurs the world behind the menu (not built). Ours darkens the whole
+// screen as the character menus do: the owner found the world behind too bright for the
+// text (playtest list 7 item 2, `crate::interface::top_menu_backing`) [design]. With the
+// Menu Font row at Sharp only the boxes are dark, each framed box's backing baked with its
+// lines (the Box Background row's darkness), the rest of the screen as it is [design:
+// "crafting menus should not make the whole screen dark - standardize it with
+// the rest of the boxes - dark background behind the box only and normal background
+// elsewhere"].
+
 /// A recipe that cannot be made yet: a little dimmer than one that can [observed: the
 /// owner's screenshots, where no recipe could be made, show the rows a shade under the
 /// titles; the brightness is a guess].
 const NOT_READY: f32 = 190.0;
 
-/// Fonts by the number the menu file gives them [documented: Fallout_default.ini].
+/// Fonts by the number the menu file gives them [documented: Fallout_default.ini]. The
+/// file sets the recipe box's values (where it is made, the skill) in font 3; with the Menu
+/// Font row at Sharp they are in the rows' font as the ingredients under them [design:
+/// "fix the crafting menu text sizes and alignment"].
 const TITLE_FONT: usize = 6;
 const VALUE_FONT: usize = 3;
 const ROW_FONT: usize = 2;
+
+/// The list's title over its box's top line: its top this far over the line, its left
+/// arrow this far in from the box's left [the places the menu had]. Between each title arrow
+/// and the title's ink, and between an arrow and the top line's end, the kit's
+/// (`crate::vector_menu::ARROW_GAP`, `LINE_GAP`), as the trading menu's titles.
+const TITLE_ABOVE: f32 = 28.0;
+const TITLE_ARROW_X: f32 = 30.0;
+/// The room the recipe box's top line leaves each side of its first heading's ink.
+const HEADING_GAP: f32 = 10.0;
+
+/// The recipe box's words: the headings in the titles' font at `HEADING_X`; under each its
+/// entries (where it is made, the skill, the ingredients), all in the rows' font, from
+/// `VALUE_X` (and a ySI picture's room more when an ingredient has one), the first
+/// `UNDER_HEADING` under the heading's top, `ENTRY_GAP` between entries and `SECTION_GAP`
+/// from the last to the next heading [design: "fix the crafting menu
+/// text sizes and alignment"; the 60 and the 8 are the ingredients' places before].
+const HEADING_X: f32 = 50.0;
+const VALUE_X: f32 = 70.0;
+const VALUE_RIGHT: f32 = BOX_WIDTH - 14.0;
+const UNDER_HEADING: f32 = 60.0;
+const ENTRY_GAP: f32 = 8.0;
+const SECTION_GAP: f32 = 24.0;
+/// A ySI ingredient picture's room before the words.
+const YSI_ADVANCE: f32 = 32.0;
+/// The weight and value cards [the places the menu had]: their left, top, width, the short
+/// side at their right, and the room for their words under the line.
+const CARDS_X: f32 = 340.0;
+const CARDS_Y: f32 = 640.0;
+const CARD_W: f32 = 140.0;
+const CARD_STEP: f32 = 150.0;
+const CARD_SIDE: f32 = 30.0;
+const CARD_H: f32 = 50.0;
 
 pub struct CraftingPlugin;
 
@@ -339,6 +386,8 @@ pub(crate) struct View {
     quantity: Option<(i32, i32)>,
     /// The names the hints use (`crate::pad::labels`).
     labels: crate::pad::Labels,
+    /// The WASD-as-arrow-keys tweak: the Accept hint names Space (`crate::pad::accept_keys`).
+    wasd: bool,
 }
 
 impl View {
@@ -365,9 +414,9 @@ fn label(r: &RecipeDef) -> String {
 
 /// The recipes a category lists for the player now: its own or its subcategory's, their
 /// conditions passing, by name.
-fn listed(rt: &mut crate::script::Runtime, category: FormId) -> Vec<&'static RecipeDef> {
+fn listed(rt: &mut crate::script::Runtime, category: FormId) -> Vec<std::borrow::Cow<'static, RecipeDef>> {
     let data: &'static fnv_game::data::GameData = rt.game.data;
-    let mut out: Vec<&RecipeDef> = data.recipes.values().filter(|r| r.listed_under(category)).collect();
+    let mut out: Vec<std::borrow::Cow<'static, RecipeDef>> = data.recipes_in_category(category);
     // The record's conditions and AddRecipeCondition's (`fnv_game::nvse_jip12`).
     out.retain(|r| rt.game.conditions_pass(&r.conditions, Some(FormId::PLAYER_REF), None, "recipe") && rt.game.recipe_conditions_pass(r.form));
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.form.0.cmp(&b.form.0)));
@@ -411,15 +460,15 @@ pub(crate) fn refresh_open(rt: &mut crate::script::Runtime, sim: &mut SimState, 
         let now_recipe = v.rows.get(open.selected).map(|r| r.recipe);
         let max_make = now_recipe
             .filter(|&id| keep.is_none() || Some(id) == keep)
-            .and_then(|id| rt.game.data.recipes.get(&id))
+            .and_then(|id| rt.game.data.recipe(id))
             .map(|r| {
                 if free_crafting(rt) {
                     u32::MAX
                 } else {
                     crate::script::with_world(rt, sim, |rt| {
-                        if lacks(rt, r).is_empty() {
+                        if lacks(rt, &r).is_empty() {
                             let counts: Vec<(FormId, i64)> = r.ingredients.iter().map(|&(i, _)| (i, rt.game.world.item_count(FormId::PLAYER_REF, i).unwrap_or(0) as i64)).collect();
-                            times_possible(r, |i| counts.iter().find(|c| c.0 == i).map_or(0, |c| c.1))
+                            times_possible(&r, |i| counts.iter().find(|c| c.0 == i).map_or(0, |c| c.1))
                         } else {
                             0
                         }
@@ -453,7 +502,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
         let have = |rt: &mut crate::script::Runtime, item: FormId| rt.game.world.item_count(FormId::PLAYER_REF, item).unwrap_or(0) as i64;
         // The recipes that can be made now come first, each part by name (owner's
         // request 2026-10-26).
-        let mut listed: Vec<(&RecipeDef, bool)> = all.into_iter().filter(|r| filter.is_none_or(|f| r.subcategory == Some(f))).map(|r| (r, lacks(rt, r).is_empty())).collect();
+        let mut listed: Vec<(&RecipeDef, bool)> = all.iter().filter(|r| filter.is_none_or(|f| r.subcategory == Some(f))).map(|r| (r.as_ref(), lacks(rt, r).is_empty())).collect();
         listed.sort_by_key(|&(_, ready)| !ready);
         let shown: Vec<&RecipeDef> = listed.iter().map(|l| l.0).collect();
         let ysi_on = rt.game.ysi_active();
@@ -484,17 +533,18 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
             Some(_) => subs[open.filter - 1].0.to_uppercase(),
         };
         let chosen = shown.get(selected).copied();
-        let name = |id: FormId| crate::menu::model::display_name(forms, id);
+        // The world is the game's here (`with_world`): names a script set show (#7305).
+        let name = |rt: &crate::script::Runtime, id: FormId| crate::menu::model::display_name(&rt.game.world, id);
         let made_at = chosen.and_then(|r| r.category).and_then(|c| data.recipe_categories.get(&c)).map_or_else(String::new, |c| c.name.clone());
         let skill = chosen.and_then(|r| r.skill).map(|(av, level)| (skill_name(av).to_string(), fnv_game::functions::actor_value_capped(&mut rt.game, FormId::PLAYER_REF, av).max(0.0).floor() as u32, level));
         let skill_record = chosen.and_then(|r| r.skill).map(|(av, _)| fnv_game::chargen::skill_name(&rt.game, av));
-        let ingredients: Vec<(FormId, String, u32, u32)> = chosen.map(|r| r.ingredients.iter().map(|&(i, n)| (i, name(i), have(rt, i).max(0) as u32, recipe_count(n))).collect()).unwrap_or_default();
+        let ingredients: Vec<(FormId, String, u32, u32)> = chosen.map(|r| r.ingredients.iter().map(|&(i, n)| (i, name(rt, i), have(rt, i).max(0) as u32, recipe_count(n))).collect()).unwrap_or_default();
         let ingredient_ysi = if ysi_on {
             ingredients.iter().map(|(id, _, _, _)| rt.game.ysi_item_display(*id)).collect()
         } else {
             Vec::new()
         };
-        let item = chosen.and_then(|r| r.outputs.first()).and_then(|o| match forms.get(o.0).map(|b| &b.data) {
+        let item = chosen.and_then(|r| r.outputs.first()).and_then(|o| match forms.get(o.0).as_deref().map(|b| &b.data) {
             Some(fnv_sim::forms::BaseData::Item(it)) => Some((it.weight, it.value, it.icon.clone())),
             _ => None,
         });
@@ -502,7 +552,7 @@ pub(crate) fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &O
         let first = if open.pointer_pick {open.first.min(rows.len().saturating_sub(1))}
             else {keep_in_view(open.first, selected, rows.len(), ROWS)};
         let filtered = known - rows.len();
-        View { title, rows, filters: subs.len(), subcategory, filtered, selected, first, made_at, skill, skill_record, ingredients, ingredient_ysi, weight, value, icon, effects: None, quantity: open.quantity, labels: crate::pad::labels() }
+        View { title, rows, filters: subs.len(), subcategory, filtered, selected, first, made_at, skill, skill_record, ingredients, ingredient_ysi, weight, value, icon, effects: None, quantity: open.quantity, labels: crate::pad::labels(), wasd: rt.game.tweaks.wasd_as_arrow_keys }
     })
 }
 
@@ -556,7 +606,7 @@ fn scripts_open(
     info!(
         "recipe menu: open {name} ({} recipes listed of {} known, {} ready; station {}): {}",
         v.rows.len(),
-        rt.game.data.recipes.len(),
+        rt.game.data.total_recipes_len(),
         v.rows.iter().filter(|r| r.ready).count(),
         open.station.map_or("none".to_string(), |s| s.to_string()),
         first.join(", ")
@@ -594,7 +644,7 @@ fn keys(
     mut moved: MessageReader<bevy::window::CursorMoved>,
     mut asked: MessageReader<RecipeInput>,
     mut commands: Commands,
-    (mut normal,preferences):(crate::menu::normal_services::Commits,crate::maintenance_touch::Requests),
+    (mut normal,preferences,mut p2b_hooks):(crate::menu::normal_services::Commits,crate::maintenance_touch::Requests,Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
 ) {
     let keys = keys.snapshot();
     let asked: Vec<RecipeInput> = asked.read().copied().collect();
@@ -685,11 +735,11 @@ fn keys(
         if keys.any_just_pressed(qty_accept.iter().copied()) || make || act("accept") {
             open.quantity = None;
             let chosen = v.rows.get(open.selected.min(v.rows.len().saturating_sub(1))).map(|r| r.recipe);
-            if let Some(recipe) = chosen.and_then(|f| rt.game.data.recipes.get(&f)) {
+            if let Some(recipe) = chosen.and_then(|f| rt.game.data.recipe(f)) {
                 crate::script::with_world(rt, &mut sim, |rt| {
                     dispatch_quantity_ok_click(&mut rt.game, open.category, recipe.form, to, most);
                 });
-                make_recipe(rt, &mut sim, recipe, to as u32, &mut sounds, corner.as_deref_mut());
+                make_recipe(rt, &mut sim, &recipe, to as u32, &mut sounds, corner.as_deref_mut(), p2b_hooks.as_deref_mut());
                 follow_made(rt, &mut sim, open, recipe.form);
                 if normal_confirmed {open.pointer_pick=false;}
             }
@@ -792,14 +842,14 @@ fn keys(
     };
     if keys.any_just_pressed(accept_keys.iter().copied()) || clicked == Some(RecipeButton::Accept) || act("accept") {
         let chosen = v.rows.get(open.selected.min(n.saturating_sub(1))).map(|r| r.recipe);
-        let Some(recipe) = chosen.and_then(|f| rt.game.data.recipes.get(&f)) else { return };
+        let Some(recipe) = chosen.and_then(|f| rt.game.data.recipe(f)) else { return };
         // Any can be made: how many? (module notes)
         let most = crate::script::with_world(rt, &mut sim, |rt| {
-            if !lacks(rt, recipe).is_empty() {
+            if !lacks(rt, &recipe).is_empty() {
                 return 0;
             }
             let counts: Vec<(FormId, i64)> = recipe.ingredients.iter().map(|&(i, _)| (i, rt.game.world.item_count(FormId::PLAYER_REF, i).unwrap_or(0) as i64)).collect();
-            times_possible(recipe, |i| counts.iter().find(|c| c.0 == i).map_or(0, |c| c.1))
+            times_possible(&recipe, |i| counts.iter().find(|c| c.0 == i).map_or(0, |c| c.1))
         });
         if should_prompt_quantity(rt.game.improved_recipe_menu(), most) {
             info!("recipe menu: how many? 1 of {most} ({:?})", recipe.name);
@@ -807,7 +857,7 @@ fn keys(
             sounds.write(UiSound { menu: UiMenu::Recipe, event: UiEvent::Opened });
             return;
         }
-        make_recipe(rt, &mut sim, recipe, 1, &mut sounds, corner.as_deref_mut());
+        make_recipe(rt, &mut sim, &recipe, 1, &mut sounds, corner.as_deref_mut(), p2b_hooks.as_deref_mut());
         follow_made(rt, &mut sim, open, recipe.form);
         // What the player has changed: draw it again.
         open.drawn = None;
@@ -883,8 +933,15 @@ fn choice_after_made(rows: &[(FormId, bool)], selected: usize, recipe: FormId) -
 
 /// Make `recipe` `times` times: the ingredients go, the outputs come, an "added" line
 /// each in the corner (module notes).
-fn make_recipe(rt: &mut crate::script::Runtime, sim: &mut SimState, recipe: &RecipeDef, times: u32, sounds: &mut MessageWriter<UiSound>, corner: Option<&mut crate::corner_messages::CornerMessages>) {
-    let forms = sim.forms;
+fn make_recipe(
+    rt: &mut crate::script::Runtime,
+    sim: &mut SimState,
+    recipe: &RecipeDef,
+    times: u32,
+    sounds: &mut MessageWriter<UiSound>,
+    corner: Option<&mut crate::corner_messages::CornerMessages>,
+    p2b_hooks: Option<&mut crate::codemod_p2b::Phase2bEventQueue>,
+) {
     let made = crate::script::with_world(rt, sim, |rt| {
         let skill = recipe.skill.map_or(0.0, |(av, _)| fnv_game::functions::actor_value_capped(&mut rt.game, FormId::PLAYER_REF, av));
         let counts: Vec<(FormId, i64)> = recipe.ingredients.iter().map(|&(i, _)| (i, rt.game.world.item_count(FormId::PLAYER_REF, i).unwrap_or(0) as i64)).collect();
@@ -941,7 +998,14 @@ fn make_recipe(rt: &mut crate::script::Runtime, sim: &mut SimState, recipe: &Rec
                     rt.game.item_crafted(i, i64::from(k));
                 }
             });
-            let what = added.iter().map(|(i, k)| format!("{k} x {}", crate::menu::model::display_name(forms, *i))).collect::<Vec<_>>().join(", ");
+            if let Some(q) = p2b_hooks.filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Craft)) {
+                q.push(crate::codemod_p2b::Phase2bEvent::Craft {
+                    recipe: recipe.form,
+                    outputs: added.clone(),
+                    times,
+                });
+            }
+            let what = added.iter().map(|(i, k)| format!("{k} x {}", crate::menu::model::display_name(&sim.world, *i))).collect::<Vec<_>>().join(", ");
             if times > 1 {
                 info!("recipe menu: made {times} x {:?} ({what})", recipe.name);
             } else {
@@ -951,7 +1015,7 @@ fn make_recipe(rt: &mut crate::script::Runtime, sim: &mut SimState, recipe: &Rec
             // ToggleCraftingMessages 0 keeps them off (`fnv_game::nvse_jip6`).
             if let Some(c) = corner.filter(|_| rt.game.crafting_messages_shown()) {
                 for (i, k) in added {
-                    let name = crate::menu::model::display_name(forms, i);
+                    let name = crate::menu::model::display_name(&sim.world, i);
                     c.push(if k > 1 { trf("{name} ({count}) added", &[("name", &name), ("count", &k)]) } else { trf("{name} added", &[("name", &name)]) }.into());
                 }
             }
@@ -970,6 +1034,8 @@ struct RecipeLook {
     value: Face,
     row: Face,
     arrows: Option<(Handle<Image>, Handle<Image>)>,
+    /// The letters it was made with (`crate::vector_font::letters`).
+    letters: u32,
 }
 
 fn text(p: &mut ChildSpawnerCommands, f: &Face, s: &str, x: f32, top: f32, c: Color) {
@@ -995,10 +1061,27 @@ fn rule(p: &mut ChildSpawnerCommands, x: f32, y: f32, w: f32, h: f32) {
     p.spawn((at(x, y, w, h), BackgroundColor(amber(200.0))));
 }
 
-/// The two boxes' brackets: a line along the top with short sides going down, and one
-/// along the bottom with short sides going up [documented: recipe_menu.xml headline and
-/// footer lines, 40 high sides].
-fn brackets(p: &mut ChildSpawnerCommands, x: f32, y: f32, w: f32, bottom: f32, title_gap: (f32, f32)) {
+/// The frames' lines' colour.
+fn frame_color() -> Color {
+    amber(200.0)
+}
+
+/// How thick the frames' lines are: the kit's with the sharp letters
+/// (`crate::vector_menu::LINE`), else the menus' own.
+fn thick() -> f32 {
+    if vector_menu::on() { vector_menu::LINE } else { LINE }
+}
+
+/// The two boxes' brackets: a line along the top (open for the title from `title_gap.0` to
+/// `title_gap.1`) with short sides going down, and one along the bottom with short sides
+/// going up [documented: recipe_menu.xml headline and footer lines, 40 high sides]. With
+/// the sharp letters one drawing of the kit's lines, so its corners join
+/// (`crate::vector_menu`) [design: "make sure all corner lines connect"].
+fn brackets(p: &mut ChildSpawnerCommands, x: f32, y: f32, w: f32, bottom: f32, title_gap: (f32, f32), images: &mut Assets<Image>) {
+    if vector_menu::on() {
+        vector_menu::spawn(p, &bracket_drawing(w, bottom - y, title_gap), x, y, frame_color(), images);
+        return;
+    }
     rule(p, x, y, title_gap.0, LINE);
     rule(p, x + title_gap.1, y, w - title_gap.1, LINE);
     rule(p, x, y, LINE, 40.0);
@@ -1008,10 +1091,119 @@ fn brackets(p: &mut ChildSpawnerCommands, x: f32, y: f32, w: f32, bottom: f32, t
     rule(p, x + w - LINE, bottom - 40.0, LINE, 40.0);
 }
 
+/// [`brackets`] in the kit's lines: `w` wide, the bottom line's top edge `h` under the top
+/// line's, the top line open from `open.0` to `open.1`.
+fn bracket_drawing(w: f32, h: f32, open: (f32, f32)) -> Drawing {
+    let foot = h + vector_menu::LINE;
+    let (from, to) = (open.0.clamp(0.0, w), open.1.clamp(0.0, w));
+    let mut d = Drawing::new(w, foot);
+    if from > 0.0 {
+        d = d.hline(0.0, from, 0.0);
+    }
+    if to < w {
+        d = d.hline(to, w, 0.0);
+    }
+    d.vline(0.0, 0.0, vector_menu::STUB).vline_left(w, 0.0, vector_menu::STUB).bracket_up(0.0, w, foot).fill(0.0, 0.0, w, foot)
+}
+
+/// A card's lines (the weight and value under the list) with the sharp letters: the trading
+/// menu's figures card (`crate::menu::look::card_corner`), a line along its top, `w` long,
+/// and a [`vector_menu::STUB`] down at its right, the corner joined; its backing from the top
+/// line to the side's foot, so it ends on the lines' pixels [design:
+/// "Looks like the weight and value box it missing line"; a side 30 long over a
+/// backing 50 high left the backing's lower part without a line]. The game's font keeps
+/// upstream's two lines, `CARD_SIDE` down, and no backing.
+fn card_drawing(w: f32) -> Drawing {
+    crate::menu::look::card_corner(w).fill(0.0, 0.0, w, vector_menu::STUB)
+}
+
+/// The highlight box round a row `w` by `h`, in the kit's lines.
+fn highlight_drawing(w: f32, h: f32) -> Drawing {
+    Drawing::new(w, h).frame(0.0, 0.0, w, h)
+}
+
+/// Where the list's title and its arrows stand, from the box's left and its top line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TitlePlace {
+    /// Where the title is written from.
+    text_x: f32,
+    /// The arrows' left edges.
+    left: f32,
+    right: f32,
+    /// The arrows' top, from the box's top line.
+    arrow_top: f32,
+    /// The title's top for `text`, from the title's node (`TITLE_ABOVE` over the top line).
+    text_top: f32,
+}
+
+/// Where a box's title stands for `text`, from its node `TITLE_ABOVE` over the box's top
+/// line: its capitals' middle on the line's middle, as the message boxes' titles stand in
+/// theirs [design: "fix the crafting at alignment"; the titles stood on the
+/// line, their foot under it].
+fn title_top(face: &Face) -> f32 {
+    let s = face.scale;
+    crate::chargen::draw::cap_base(face, TITLE_ABOVE + thick() / 2.0, s) - face.font.size * 0.8 * s
+}
+
+/// The list's title and its arrows: the left arrow `TITLE_ARROW_X` in, the title's ink
+/// `ARROW_GAP` after it and the right arrow `ARROW_GAP` after the ink, by the letters' ink
+/// in either font (`crate::chargen::draw::ink_span`), not their advances, which left the
+/// right arrow over the S; the arrows' middle on the capitals' (`cap_mid`) [design:
+/// "fix the recipe alignment and the arrows"].
+fn title_place(face: &Face, title: &str) -> TitlePlace {
+    let s = face.scale;
+    let line = face.font.lines(title, None).into_iter().next().unwrap_or_default();
+    let (l, r) = crate::chargen::draw::ink_span(face, &line);
+    let text_x = TITLE_ARROW_X + vector_menu::ARROW.x + ARROW_GAP - l * s;
+    // The capitals' middle on the top line's middle (`title_top`), the arrows' with it.
+    let mid = thick() / 2.0;
+    TitlePlace { text_x, left: TITLE_ARROW_X, right: text_x + r * s + ARROW_GAP, arrow_top: mid - vector_menu::ARROW.y / 2.0, text_top: title_top(face) }
+}
+
+/// The recipe box's sections from its top: each heading's top and its entries' tops, the
+/// entries `lines` lines of `pitch` each, at text size `scale` (module constants).
+fn sections(lines: &[Vec<usize>], pitch: f32, scale: f32) -> Vec<(f32, Vec<f32>)> {
+    let mut heading = 0.0;
+    let mut out = Vec::new();
+    for entries in lines {
+        let mut top = heading + UNDER_HEADING * scale;
+        let mut tops = Vec::new();
+        let mut bottom = top;
+        for &n in entries {
+            tops.push(top);
+            bottom = top + n.max(1) as f32 * pitch;
+            top = bottom + ENTRY_GAP * scale;
+        }
+        out.push((heading, tops));
+        heading = bottom + SECTION_GAP * scale;
+    }
+    out
+}
+
+/// How wide a recipe row's name may run before it wraps.
+const ROW_WRAP: f32 = BOX_WIDTH - 15.0 - ROWS_BAR_W - 52.0;
+
+fn recipe_row_lines(face: &Face, label: &str) -> usize {
+    face.font.lines(label, Some(ROW_WRAP / face.scale)).len().max(1)
+}
+
 fn recipe_row_height(face:&Face,label:&str)->f32 {
-    let wrap=(BOX_WIDTH-15.0-ROWS_BAR_W-52.0)/face.scale;
-    let lines=face.font.lines(label,Some(wrap)).len().max(1);
+    let lines=recipe_row_lines(face,label);
     ((ROW.max(face.font.size*0.9*lines as f32+12.0))*face.scale).max(ROW)
+}
+
+/// Where a recipe row's name starts (the `top` [`wrapped`] takes) so that its ink stands in
+/// the middle of the row's highlight box, `height` high: from the first line's capitals to
+/// the last line's baseline, by the letters' ink, not the game font's glow
+/// (`crate::chargen::draw::cap_base`), so in the game's font and the sharp one alike [design:
+/// "align the hover box correctly"; it started 6 down, which left the words
+/// high in the box]. The row's children stand inside its border ([`LINE`]), so for them the
+/// box's middle is that much higher.
+fn row_text_top(face: &Face, label: &str, height: f32) -> f32 {
+    let pitch = face.font.size * 0.9 * face.scale;
+    let below = (recipe_row_lines(face, label) - 1) as f32 * pitch;
+    let base = crate::chargen::draw::cap_base(face, height / 2.0 - LINE - below / 2.0, face.scale);
+    base - face.font.size * 0.8 * face.scale
 }
 fn recipe_window(look:&RecipeLook,v:&View,follow:bool)->std::ops::Range<usize> {
     let heights:Vec<_>=v.rows.iter().map(|r|recipe_row_height(&look.row,&r.label)).collect();
@@ -1030,25 +1222,51 @@ fn recipe_window(look:&RecipeLook,v:&View,follow:bool)->std::ops::Range<usize> {
 fn spawn(commands: &mut Commands, look: &RecipeLook, presentation:(&View,crate::menu::normal_services::Guard), words: &[String; 2], kit: &mut crate::menu::look::Kit, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool, glyphs: &crate::pad::PadGlyphs) {
     let (v,guard)=presentation;
     let left = Node { position_type: PositionType::Absolute, left: Val::Percent(50.0), margin: UiRect::left(u(-MAIN.x / 2.0)), top: crate::interface::from_top((960.0 - MAIN.y) / 2.0, 0.5), width: u(MAIN.x), height: u(MAIN.y), ..default() };
-    commands.spawn((RecipeRoot, crate::menu::normal_services::Rendered::new(guard,look.row.scale), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(crate::interface::TOP_MENU_Z), crate::interface::top_menu_backing())).with_children(|root| {
+    let sharp = vector_menu::on();
+    let mut screen = commands.spawn((RecipeRoot, crate::menu::normal_services::Rendered::new(guard,look.row.scale), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(crate::interface::TOP_MENU_Z)));
+    // The whole screen darkened (the sheet's note above); Sharp: each box's backing baked
+    // with its lines instead.
+    if !sharp {
+        screen.insert(crate::interface::top_menu_backing());
+    }
+    screen.with_children(|root| {
         root.spawn(left).with_children(|m| {
             let bright = color(Shade::Bright);
             // The list's box: "◀ RECIPES ▶" in the top line.
             let tw = look.title.width(&v.title);
-            brackets(m, ITEMS_AT.x, ITEMS_AT.y, BOX_WIDTH, ITEMS_AT.y + 480.0, (25.0, 50.0 + tw + 40.0));
-            // Spawn the title hit zone first so left/right arrow buttons sit above it in UiStack.
-            m.spawn((Button, RecipeButton::Title, at(ITEMS_AT.x + 50.0, ITEMS_AT.y - 28.0, (tw + 4.0).max(80.0), 56.0))).with_children(|t| text(t, &look.title, &v.title, 0.0, 0.0, bright));
-            if let Some((l, r)) = &look.arrows {
+            if !sharp {
+                brackets(m, ITEMS_AT.x, ITEMS_AT.y, BOX_WIDTH, ITEMS_AT.y + 480.0, (25.0, 50.0 + tw + 40.0), images);
+                // Spawn the title hit zone first so left/right arrow buttons sit above it in UiStack.
+                m.spawn((Button, RecipeButton::Title, at(ITEMS_AT.x + 50.0, ITEMS_AT.y - 28.0, (tw + 4.0).max(80.0), 56.0))).with_children(|t| text(t, &look.title, &v.title, 0.0, 0.0, bright));
+                if let Some((l, r)) = &look.arrows {
+                    let hit_w = 52.0;
+                    let hit_h = 52.0;
+                    let dx = (hit_w - 17.5) * 0.5;
+                    let dy = (hit_h - 35.0) * 0.5;
+                    m.spawn((Button, RecipeButton::Left, at(ITEMS_AT.x + 30.0 - dx, ITEMS_AT.y - 17.0 - dy, hit_w, hit_h))).with_children(|btn| {
+                        btn.spawn((at(dx, dy, 17.5, 35.0), ImageNode { color: amber(255.0), ..ImageNode::new(l.clone()) }));
+                    });
+                    m.spawn((Button, RecipeButton::Right, at(ITEMS_AT.x + 55.0 + tw - dx, ITEMS_AT.y - 17.0 - dy, hit_w, hit_h))).with_children(|btn| {
+                        btn.spawn((at(dx, dy, 17.5, 35.0), ImageNode { color: amber(255.0), ..ImageNode::new(r.clone()) }));
+                    });
+                }
+            } else {
+                // Sharp: the title and its arrows placed by the ink (`title_place`).
+                let place = title_place(&look.title, &v.title);
+                let arrow = vector_menu::ARROW;
+                brackets(m, ITEMS_AT.x, ITEMS_AT.y, BOX_WIDTH, ITEMS_AT.y + 480.0, (place.left - LINE_GAP, place.right + arrow.x + LINE_GAP), images);
+                // Spawn the title hit zone first so left/right arrow buttons sit above it in UiStack.
+                m.spawn((Button, RecipeButton::Title, at(ITEMS_AT.x + place.text_x, ITEMS_AT.y - TITLE_ABOVE, (tw + 4.0).max(80.0), 56.0))).with_children(|t| text(t, &look.title, &v.title, 0.0, place.text_top, bright));
+                // The arrows: the kit's triangles.
                 let hit_w = 52.0;
                 let hit_h = 52.0;
-                let dx = (hit_w - 17.5) * 0.5;
-                let dy = (hit_h - 35.0) * 0.5;
-                m.spawn((Button, RecipeButton::Left, at(ITEMS_AT.x + 30.0 - dx, ITEMS_AT.y - 17.0 - dy, hit_w, hit_h))).with_children(|btn| {
-                    btn.spawn((at(dx, dy, 17.5, 35.0), ImageNode { color: amber(255.0), ..ImageNode::new(l.clone()) }));
-                });
-                m.spawn((Button, RecipeButton::Right, at(ITEMS_AT.x + 55.0 + tw - dx, ITEMS_AT.y - 17.0 - dy, hit_w, hit_h))).with_children(|btn| {
-                    btn.spawn((at(dx, dy, 17.5, 35.0), ImageNode { color: amber(255.0), ..ImageNode::new(r.clone()) }));
-                });
+                let dx = (hit_w - arrow.x) * 0.5;
+                let dy = (hit_h - arrow.y) * 0.5;
+                for (b, x, dir) in [(RecipeButton::Left, place.left, Dir::Left), (RecipeButton::Right, place.right, Dir::Right)] {
+                    m.spawn((Button, b, at(ITEMS_AT.x + x - dx, ITEMS_AT.y + place.arrow_top - dy, hit_w, hit_h))).with_children(|btn| {
+                        vector_menu::spawn(btn, &Drawing::new(arrow.x, arrow.y).arrow(0.0, 0.0, arrow.x, arrow.y, dir), dx, dy, amber(255.0), images);
+                    });
+                }
             }
             // The rows from the first shown.
             let shown=recipe_window(look,v,false);
@@ -1069,19 +1287,43 @@ fn spawn(commands: &mut Commands, look: &RecipeLook, presentation:(&View,crate::
                         let full = format!("textures\\{}", path.trim_start_matches("textures\\").trim_start_matches("Textures\\"));
                         data.and_then(|d| crate::interface::texture(&full, d, images, bc)).map(|x| x.0)
                     });
-                list.spawn((Button, RecipeButton::Row(i), node, BorderColor::all(if chosen { line } else { Color::NONE }), BackgroundColor(if chosen { fill } else { Color::NONE }))).with_children(|row| {
-                    if let Some(img) = row_icon {
-                        row.spawn((at(10.0, 14.0*look.row.scale, 24.0, 24.0), ImageNode { color: tint, ..ImageNode::new(img) }));
+                // With the sharp letters the highlight's lines are the kit's, drawn over the
+                // border's place (the children stand inside it).
+                list.spawn((Button, RecipeButton::Row(i), node, BorderColor::all(if chosen && !sharp { line } else { Color::NONE }), BackgroundColor(if chosen { fill } else { Color::NONE }))).with_children(|row| {
+                    if chosen && sharp {
+                        vector_menu::spawn(row, &highlight_drawing(BOX_WIDTH - 15.0 - ROWS_BAR_W, height), -LINE, -LINE, line, images);
                     }
-                    wrapped(row, &look.row, &r.label, 40.0, 6.0*look.row.scale, BOX_WIDTH-15.0-ROWS_BAR_W-52.0, tint);
+                    if !sharp {
+                        if let Some(img) = row_icon {
+                            row.spawn((at(10.0, 14.0*look.row.scale, 24.0, 24.0), ImageNode { color: tint, ..ImageNode::new(img) }));
+                        }
+                        wrapped(row, &look.row, &r.label, 40.0, 6.0*look.row.scale, BOX_WIDTH-15.0-ROWS_BAR_W-52.0, tint);
+                        return;
+                    }
+                    // Sharp: the words' ink in the middle of the box (`row_text_top`).
+                    let top = row_text_top(&look.row, &r.label, height);
+                    if let Some(img) = row_icon {
+                        // On the first line's capitals, as the text.
+                        let base = top + look.row.font.size * 0.8 * look.row.scale;
+                        row.spawn((at(10.0, crate::chargen::draw::cap_mid(&look.row, base, look.row.scale) - 12.0, 24.0, 24.0), ImageNode { color: tint, ..ImageNode::new(img) }));
+                    }
+                    wrapped(row, &look.row, &r.label, 40.0, top, ROW_WRAP, tint);
                 });
                 y+=height;
             }
             });
             // The scroll bar, right of the rows, when they do not all fit (owner's request
             // 2026-10-26; drawn as the container menu's).
+            // With the sharp letters the kit's bar (`crate::vector_menu::scrollbar`).
             let bar = (ITEMS_AT.x + BOX_WIDTH - 5.0 - ROWS_BAR_W, LIST_TOP, ROWS as f32 * ROW);
-            crate::menu::look::spawn_rows_bar(m, kit, data, images, bc, glyphs, bar, v.rows.len(), v.first, shown.len());
+            if sharp {
+                let (_, arrow_h) = vector_menu::scroll_arrow(ROWS_BAR_W);
+                if let Some(marker) = crate::menu::look::rows_marker(v.rows.len(), v.first, shown.len(), bar.2 - 2.0 * arrow_h) {
+                    vector_menu::spawn(m, &vector_menu::scrollbar(ROWS_BAR_W, bar.2, Some(marker)), bar.0, bar.1, amber(255.0), images);
+                }
+            } else {
+                crate::menu::look::spawn_rows_bar(m, kit, data, images, bc, glyphs, bar, v.rows.len(), v.first, shown.len());
+            }
             if v.rows.is_empty() {
                 m.spawn(at(ITEMS_AT.x + 5.0, LIST_TOP, BOX_WIDTH, ROW)).with_children(|t| text(t, &look.row, "No recipes", 40.0, 6.0, color(Shade::Dim)));
             }
@@ -1106,11 +1348,21 @@ fn spawn(commands: &mut Commands, look: &RecipeLook, presentation:(&View,crate::
             // read them [design, #4495: in place of the abbreviations read from the
             // original's screen].
             let words = ["sInventoryWeightUpper", "sInventoryValue"].map(crate::pipboy::labels::built_in_label);
+            // With the sharp letters the weight's word as the crosshair's prompt and the trading
+            // menu's card write it, "Weight" (`crate::menu::look::sharp_card_title`) [design:
+            // "also WEIGHT should be just Weight"].
+            let sharp_weight = sharp.then(|| crate::menu::look::sharp_card_title(words[0]));
+            let words = match &sharp_weight { Some(w) => [w.as_str(), words[1]], None => words };
             for (k, (name, s)) in [(words[0], wg), (words[1], val)].into_iter().enumerate() {
-                let x = 340.0 + k as f32 * 150.0;
-                rule(m, x, 640.0, 140.0, LINE);
-                rule(m, x + 140.0 - LINE, 640.0, LINE, 30.0);
-                m.spawn(at(x, 645.0, 140.0, 50.0)).with_children(|t| {
+                let x = CARDS_X + k as f32 * CARD_STEP;
+                // With the sharp letters one drawing, its corner joined.
+                if sharp {
+                    vector_menu::spawn(m, &card_drawing(CARD_W), x, CARDS_Y, frame_color(), images);
+                } else {
+                    rule(m, x, CARDS_Y, CARD_W, LINE);
+                    rule(m, x + CARD_W - LINE, CARDS_Y, LINE, CARD_SIDE);
+                }
+                m.spawn(at(x, CARDS_Y + 5.0, CARD_W, CARD_H)).with_children(|t| {
                     text(t, &look.row, name, 6.0, 0.0, bright);
                     let w = look.row.width(&s);
                     text(t, &look.row, &s, 130.0 - w, 0.0, bright);
@@ -1124,40 +1376,86 @@ fn spawn(commands: &mut Commands, look: &RecipeLook, presentation:(&View,crate::
             // from the original's screen].
             let [made_at, skill_needed, ingredients] =
                 ["sMadeAt", "sSkillRequirement", "sIngredients"].map(crate::pipboy::labels::built_in_label);
-            let mw = look.title.width(made_at);
-            brackets(m, rx, RIGHT_AT.y, BOX_WIDTH, RIGHT_AT.y + 515.0, (25.0, 50.0 + mw + 20.0));
-            m.spawn(at(rx, RIGHT_AT.y - 28.0, BOX_WIDTH, 600.0)).with_children(|b| {
-                text(b, &look.title, made_at, 50.0, 0.0, bright);
-                text(b, &look.value, &v.made_at, 60.0, 78.0, bright);
-                if let Some((name, have, need)) = &v.skill {
-                    text(b, &look.title, skill_needed, 50.0, 128.0, bright);
-                    let ok = have >= need;
-                    text(b, &look.value, &format!("{name} ({have}/{need})"), 60.0, 188.0, if ok { bright } else { amber(NOT_READY) });
-                }
-                text(b, &look.title, ingredients, 50.0, 238.0, bright);
-                let mut y = 298.0;
-                for (idx, (_, name, have, need)) in v.ingredients.iter().enumerate() {
-                    let ok = have >= need;
-                    let tint = if ok { bright } else { amber(NOT_READY) };
-                    if let Some(img) = v
-                        .ingredient_ysi
-                        .get(idx)
-                        .and_then(|d| d.as_ref())
-                        .and_then(|d| d.icon.as_deref())
-                        .and_then(|path| {
+            if !sharp {
+                let mw = look.title.width(made_at);
+                brackets(m, rx, RIGHT_AT.y, BOX_WIDTH, RIGHT_AT.y + 515.0, (25.0, 50.0 + mw + 20.0), images);
+                m.spawn(at(rx, RIGHT_AT.y - 28.0, BOX_WIDTH, 600.0)).with_children(|b| {
+                    text(b, &look.title, made_at, 50.0, 0.0, bright);
+                    text(b, &look.value, &v.made_at, 60.0, 78.0, bright);
+                    if let Some((name, have, need)) = &v.skill {
+                        text(b, &look.title, skill_needed, 50.0, 128.0, bright);
+                        let ok = have >= need;
+                        text(b, &look.value, &format!("{name} ({have}/{need})"), 60.0, 188.0, if ok { bright } else { amber(NOT_READY) });
+                    }
+                    text(b, &look.title, ingredients, 50.0, 238.0, bright);
+                    let mut y = 298.0;
+                    for (idx, (_, name, have, need)) in v.ingredients.iter().enumerate() {
+                        let ok = have >= need;
+                        let tint = if ok { bright } else { amber(NOT_READY) };
+                        if let Some(img) = v
+                            .ingredient_ysi
+                            .get(idx)
+                            .and_then(|d| d.as_ref())
+                            .and_then(|d| d.icon.as_deref())
+                            .and_then(|path| {
+                                let full = format!("textures\\{}", path.trim_start_matches("textures\\").trim_start_matches("Textures\\"));
+                                data.and_then(|d| crate::interface::texture(&full, d, images, bc)).map(|x| x.0)
+                            })
+                        {
+                            b.spawn((at(78.0, y + 2.0, 24.0, 24.0), ImageNode { color: tint, ..ImageNode::new(img) }));
+                        }
+                        y += wrapped(b, &look.row, &format!("{name} ({have}/{need})"), 110.0, y, 340.0, tint) + 8.0;
+                    }
+                });
+            } else {
+                // Sharp: the top line open round the first heading by its ink, as much room each side.
+                let first = look.title.font.lines(made_at, None).into_iter().next().unwrap_or_default();
+                let (il, ir) = crate::chargen::draw::ink_span(&look.title, &first);
+                let ts = look.title.scale;
+                brackets(m, rx, RIGHT_AT.y, BOX_WIDTH, RIGHT_AT.y + 515.0, (HEADING_X + il * ts - HEADING_GAP, HEADING_X + ir * ts + HEADING_GAP), images);
+                // The headings and their entries (`sections`): every entry in the rows' font from
+                // the same left edge.
+                let dim = amber(NOT_READY);
+                let tint = |ok: bool| if ok { bright } else { dim };
+                let icons: Vec<Option<Handle<Image>>> = (0..v.ingredients.len())
+                    .map(|idx| {
+                        v.ingredient_ysi.get(idx).and_then(|d| d.as_ref()).and_then(|d| d.icon.as_deref()).and_then(|path| {
                             let full = format!("textures\\{}", path.trim_start_matches("textures\\").trim_start_matches("Textures\\"));
                             data.and_then(|d| crate::interface::texture(&full, d, images, bc)).map(|x| x.0)
                         })
-                    {
-                        b.spawn((at(78.0, y + 2.0, 24.0, 24.0), ImageNode { color: tint, ..ImageNode::new(img) }));
-                    }
-                    y += wrapped(b, &look.row, &format!("{name} ({have}/{need})"), 110.0, y, 340.0, tint) + 8.0;
+                    })
+                    .collect();
+                let value_x = VALUE_X + if icons.iter().any(Option::is_some) { YSI_ADVANCE } else { 0.0 };
+                let wrap = VALUE_RIGHT - value_x;
+                let mut parts: Vec<(&str, Vec<(String, Color)>)> = vec![(made_at, vec![(v.made_at.clone(), bright)])];
+                if let Some((name, have, need)) = &v.skill {
+                    parts.push((skill_needed, vec![(format!("{name} ({have}/{need})"), tint(have >= need))]));
                 }
-            });
+                parts.push((ingredients, v.ingredients.iter().map(|(_, name, have, need)| (format!("{name} ({have}/{need})"), tint(have >= need))).collect()));
+                let scale = look.row.scale;
+                let lines: Vec<Vec<usize>> = parts.iter().map(|(_, entries)| entries.iter().map(|(s, _)| look.row.font.lines(s, Some(wrap / scale)).len().max(1)).collect()).collect();
+                let places = sections(&lines, look.row.font.size * 0.9 * scale, scale);
+                let ingredients_at = parts.len() - 1;
+                m.spawn(at(rx, RIGHT_AT.y - TITLE_ABOVE, BOX_WIDTH, 600.0)).with_children(|b| {
+                    for (k, ((heading, entries), (top, tops))) in parts.iter().zip(&places).enumerate() {
+                        // The first heading in the top line, centred on it (`title_top`).
+                        let top = if k == 0 { title_top(&look.title) } else { *top };
+                        text(b, &look.title, heading, HEADING_X, top, bright);
+                        for (idx, ((s, c), y)) in entries.iter().zip(tops).enumerate() {
+                            if let Some(img) = icons.get(idx).filter(|_| k == ingredients_at).cloned().flatten() {
+                                // On the first line's capitals, as the text.
+                                let base = y + look.row.font.size * 0.8 * scale;
+                                b.spawn((at(VALUE_X, crate::chargen::draw::cap_mid(&look.row, base, scale) - 12.0, 24.0, 24.0), ImageNode { color: *c, ..ImageNode::new(img) }));
+                            }
+                            wrapped(b, &look.row, s, value_x, *y, wrap, *c);
+                        }
+                    }
+                });
+            }
             // Accept and Exit [observed: "Accept  A)", "Exit  X)"].
             let ready = v.rows.get(v.selected).is_some_and(|r| r.ready);
             let hint_at = crate::pad::at_menu(fnv_game::crafting::RECIPE_MENU);
-            let accept = format!("Accept  {}", crate::pad::hint_as(&[KeyCode::KeyA], hint_at, v.labels));
+            let accept = format!("Accept  {}", crate::pad::hint_as(crate::pad::accept_keys(v.wasd), hint_at, v.labels));
             let exit = format!("Exit  {}", crate::pad::hint_as(&[KeyCode::KeyX, KeyCode::Escape], hint_at, v.labels));
             for (k, (label, b, on)) in [(accept.as_str(), RecipeButton::Accept, ready), (exit.as_str(), RecipeButton::Exit, true)].into_iter().enumerate() {
                 let w = crate::pad::hint_width(&look.row, label, glyphs)*look.row.scale;
@@ -1200,14 +1498,14 @@ fn forget_closed(
 #[allow(clippy::too_many_arguments)]
 fn spawn_prompt(root: &mut ChildSpawnerCommands, (amount, most): (i32, i32), words: &[String; 2], kit: &mut crate::menu::look::Kit, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool, glyphs: &crate::pad::PadGlyphs) {
     let screen = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
-    let q = crate::menu::model::Quantity { cmd: crate::menu::model::Command::One, side: crate::menu::model::Side::Player, row: 0, max: most, amount, label: None };
+    let q = crate::menu::model::Quantity { cmd: crate::menu::model::Command::One, side: crate::menu::model::Side::Player, row: 0, item: None, units: None, max: most, amount, label: None };
     root.spawn(screen).with_children(|s| crate::menu::look::spawn_quantity(s, &q, words, kit, data, images, bc, glyphs, None));
 }
 
 /// [`view`] with the selected output's effects (`forms`: where they are read from).
 pub(crate) fn view_with_effects(rt: &mut crate::script::Runtime, sim: &mut SimState, open: &Open, forms: Option<&mut EffectForms>) -> View {
     let mut v = view(rt, sim, open);
-    let output = v.rows.get(v.selected).and_then(|r| rt.game.data.recipes.get(&r.recipe)).and_then(|r| r.outputs.first()).map(|o| o.0);
+    let output = v.rows.get(v.selected).and_then(|r| rt.game.data.recipe(r.recipe)).and_then(|r| r.outputs.first().copied()).map(|o| o.0);
     v.effects = output.zip(forms).and_then(|(o, f)| effects_of(sim, f, o));
     v
 }
@@ -1216,7 +1514,7 @@ pub(crate) fn view_with_effects(rt: &mut crate::script::Runtime, sim: &mut SimSt
 /// (`crate::pad::labels`), once it has been spawned.
 type WasTiled = Option<(Option<(i32, i32)>, crate::pad::Labels)>;
 
-type DrawState<'s>=(Local<'s,Option<EffectForms>>,Local<'s,Option<crate::menu::look::Kit>>,Local<'s,u64>);
+type DrawState<'s>=(Local<'s,Option<EffectForms>>,Local<'s,crate::interface::Kept<crate::menu::look::Kit>>,Local<'s,u64>);
 
 /// What the tiled sheet's prompt shows now: the amount and the hints' names, so a switch
 /// of controller (Auto button style: an Xbox pad, then a PlayStation one) spawns it again
@@ -1242,20 +1540,23 @@ fn draw(
     (mut forms, mut kit,mut painted_revision): DrawState,
     // The tile writer's decision, and the prompt the sheet was last spawned with.
     (tiles, mut was_tiled): (Option<Res<crate::tiles::recipe_menu::RecipeTiles>>, Local<WasTiled>),
-    (readability,mut previous_size):(Option<Res<crate::menu_readability::MenuReadability>>,Local<f32>),
+    (readability,mut previous_size):(Option<Res<crate::menu_readability::MenuReadability>>,Local<(f32,crate::vector_menu::DrawnFor)>),
 ) {
     let Some(open) = menu.0.as_mut() else { return };
-    let Some(mut look) = look else {
+    // Made again when the letters change (`crate::vector_font::screen_face`).
+    let Some(mut look) = look.filter(|l| l.letters == crate::vector_font::letters()) else {
         let bc = bc_supported(formats.as_deref());
-        let font = |n: usize, images: &mut Assets<Image>| face(crate::pipboy::frame::FONTS[n - 1], plain_font(30.0, 14.0), data.as_deref(), images, bc);
+        let font = |n: usize, images: &mut Assets<Image>| crate::interface::screen_face(crate::pipboy::frame::FONTS[n - 1], plain_font(30.0, 14.0), data.as_deref(), images, bc);
         let pic = |p: &str, images: &mut Assets<Image>| data.as_deref().and_then(|d| crate::interface::texture(p, d, images, bc)).map(|x| x.0);
         let arrows = pic("textures\\interface\\main\\main_arrow_left.dds", &mut images).zip(pic("textures\\interface\\main\\main_arrow_right.dds", &mut images));
-        commands.insert_resource(RecipeLook { title: font(TITLE_FONT, &mut images).into(), value: font(VALUE_FONT, &mut images).into(), row: font(ROW_FONT, &mut images).into(), arrows });
+        commands.insert_resource(RecipeLook { title: font(TITLE_FONT, &mut images).into(), value: font(VALUE_FONT, &mut images).into(), row: font(ROW_FONT, &mut images).into(), arrows, letters: crate::vector_font::letters() });
         return;
     };
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
     let text_size=crate::menu::readability::size(readability.as_deref(),crate::menu_readability::MenuKind::Workbench);
-    let resized=*previous_size!=text_size;*previous_size=text_size;
+    // The view and the letters too (`crate::vector_menu::DrawnFor`).
+    let drawn_for=(text_size,crate::vector_menu::drawn_for());
+    let resized=*previous_size!=drawn_for;*previous_size=drawn_for;
     if look.row.scale!=text_size {look.title.scale=text_size;look.value.scale=text_size;look.row.scale=text_size;}
     // GetRecipeMenuCategory and GetRecipeMenuSelection (`fnv_game::nvse_jip12`), before
     // the tiled sheet may return.
@@ -1282,7 +1583,7 @@ fn draw(
             commands.entity(e).despawn();
         }
         let bc = bc_supported(formats.as_deref());
-        let kit = kit.get_or_insert_with(|| crate::menu::look::Kit::load(data.as_deref(), &mut images, bc));
+        let kit = kit.get_or_make(|| crate::menu::look::Kit::load(data.as_deref(), &mut images, bc));
         kit.set_text_size(text_size);
         let words = crate::menu::look::quantity_words(Some(&rt.game));
         let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
@@ -1312,7 +1613,7 @@ fn draw(
         commands.entity(e).despawn();
     }
     let bc = bc_supported(formats.as_deref());
-    let kit = kit.get_or_insert_with(|| crate::menu::look::Kit::load(data.as_deref(), &mut images, bc));
+    let kit = kit.get_or_make(|| crate::menu::look::Kit::load(data.as_deref(), &mut images, bc));
         kit.set_text_size(text_size);
     let words = crate::menu::look::quantity_words(Some(&rt.game));
     spawn(&mut commands, &look, (&v,crate::menu::normal_services::Guard::Workbench {category:open.category,station:open.station,filter:open.filter,view:Box::new(v.clone())}), &words, kit, data.as_deref(), &mut images, bc, &glyphs);
@@ -1401,6 +1702,7 @@ pub fn report_progress_fixture(step: usize) -> RecipeMenu {
         effects: None,
         quantity: o.quantity,
         labels: Default::default(),
+        wasd: false,
     });
     o.pointer_pick = step >= 7;
     RecipeMenu(Some(o))
@@ -1417,6 +1719,145 @@ mod tests {
         assert_eq!(times_possible(&r, have), 3);
         assert_eq!(times_possible(&r, |_| 0), 0);
         assert_eq!(times_possible(&RecipeDef::default(), |_| 0), 1);
+    }
+
+    #[test]
+    fn a_rows_name_stands_in_the_middle_of_its_box() {
+        // A face of font 2's size whose H is a picture `ascent` over the line and `height`
+        // high: the game font's (2 of glow round 22 of ink) and a sharp face's table (22).
+        let face = |ascent: f32, height: f32, scale: f32| {
+            let mut font = plain_font(31.0, 12.0);
+            font.glyphs[usize::from(b'H')] = fnv_font::Glyph { uv: [0.0, 0.0, 1.0, 1.0], width: 14.0, height, before: 0.0, after: 0.0, ascent };
+            let mut f = Face::from(crate::interface::Face { font, image: None, vector: None });
+            f.scale = scale;
+            f
+        };
+        for f in [face(24.0, 26.0, 1.0), face(22.0, 22.0, 1.0), face(22.0, 22.0, 1.5)] {
+            let height = recipe_row_height(&f, ".308 Round");
+            let base = row_text_top(&f, ".308 Round", height) + f.font.size * 0.8 * f.scale;
+            // The capitals' middle on the box's, inside its border.
+            assert!((base - 11.0 * f.scale - (height / 2.0 - LINE)).abs() < 1e-4, "{base} in {height}");
+        }
+        // Two lines: the first's capitals and the second's baseline about the middle.
+        let f = face(22.0, 22.0, 1.0);
+        let long = "Breakdown Breakdown Breakdown Breakdown Breakdown";
+        assert_eq!(recipe_row_lines(&f, long), 2);
+        let height = recipe_row_height(&f, long);
+        let base = row_text_top(&f, long, height) + f.font.size * 0.8;
+        let (top, bottom) = (base - 22.0, base + f.font.size * 0.9);
+        assert!(((top + bottom) / 2.0 - (height / 2.0 - LINE)).abs() < 1e-4);
+    }
+
+    /// How many separate pieces `d`'s lines make at `scale` pixels a unit (pixels lit at least
+    /// half, joined side by side).
+    fn pieces(d: &Drawing, scale: f32) -> usize {
+        let shape = crate::vector_hud::Shape { glow: false, ..crate::vector_hud::Shape::new(d.size, d.parts.clone()) };
+        let mask = crate::vector_hud::ink(&shape, scale);
+        let lit = |x: usize, y: usize| mask.at(x, y) >= 0.5;
+        let mut seen = vec![false; mask.width * mask.height];
+        let mut count = 0;
+        for start in 0..mask.width * mask.height {
+            if seen[start] || !lit(start % mask.width, start / mask.width) {
+                continue;
+            }
+            count += 1;
+            let mut todo = vec![start];
+            seen[start] = true;
+            while let Some(i) = todo.pop() {
+                let (x, y) = (i % mask.width, i / mask.width);
+                let near = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)];
+                for (nx, ny) in near {
+                    if nx < mask.width && ny < mask.height && !seen[ny * mask.width + nx] && lit(nx, ny) {
+                        seen[ny * mask.width + nx] = true;
+                        todo.push(ny * mask.width + nx);
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn the_brackets_cards_and_highlight_corners_join() {
+        // At 50% on a 4K view (1.125 pixels a unit) and at 1080p (1.125 / 2), with a title gap
+        // and a row height that fall between pixels.
+        for scale in [1.125, 0.5625, 2.25] {
+            // Top left, top right (round the title's gap) and the bottom bracket.
+            assert_eq!(pieces(&bracket_drawing(BOX_WIDTH, 480.0, (24.3, 171.7)), scale), 3, "{scale}");
+            assert_eq!(pieces(&bracket_drawing(BOX_WIDTH, 515.0, (25.0, 160.0)), scale), 3, "{scale}");
+            assert_eq!(pieces(&card_drawing(CARD_W), scale), 1, "{scale}");
+            assert_eq!(pieces(&highlight_drawing(BOX_WIDTH - 15.0 - ROWS_BAR_W, 52.7), scale), 1, "{scale}");
+        }
+        // The bottom line's top edge where the menus' own stands.
+        let d = bracket_drawing(100.0, 480.0, (25.0, 60.0));
+        assert_eq!(d.size, Vec2::new(100.0, 480.0 + vector_menu::LINE));
+    }
+
+    /// With Sharp the weight and value cards are the trading menu's, a top
+    /// line and a side STUB down at the right, and their backing ends where the side ends, not
+    /// under it.
+    #[test]
+    fn a_cards_backing_ends_on_its_lines() {
+        use vector_menu::{LINE, STUB};
+        let d = card_drawing(CARD_W);
+        let rects: Vec<Rect> = d.parts.iter().map(|p| match &p.form {
+            crate::vector_hud::Form::Rect(r) => *r,
+            _ => panic!("a line is a rectangle"),
+        }).collect();
+        assert_eq!(rects, vec![Rect::new(0.0, 0.0, CARD_W, LINE), Rect::new(CARD_W - LINE, 0.0, CARD_W, STUB)]);
+        assert_eq!(d.fills, vec![Rect::new(0.0, 0.0, CARD_W, STUB)], "from the top line to the side's foot, as wide as the line");
+        assert_eq!(d.size, Vec2::new(CARD_W, STUB));
+    }
+
+    #[test]
+    fn the_title_arrows_stand_an_equal_gap_from_its_ink_on_its_capitals() {
+        let face = |vector: Option<f32>, scale: f32| {
+            let mut font = plain_font(36.0, 14.0);
+            for &c in b"RECIPSH" {
+                font.glyphs[usize::from(c)] = fnv_font::Glyph { uv: [0.0, 0.0, 1.0, 1.0], width: 16.0, height: 30.0, before: 2.0, after: 2.0, ascent: 28.0 };
+            }
+            let vector = vector.map(|shift| crate::interface::VectorFace { font: Handle::default(), em: 36.0, weight: 400, base: 28.0, caps: false, shift });
+            let mut f = Face::from(crate::interface::Face { font, image: None, vector });
+            f.scale = scale;
+            f
+        };
+        for f in [face(None, 1.0), face(None, 1.5), face(Some(3.0), 1.0), face(Some(3.0), 0.75)] {
+            let p = title_place(&f, "RECIPES");
+            let line = f.font.lines("RECIPES", None).into_iter().next().unwrap();
+            let (l, r) = crate::chargen::draw::ink_span(&f, &line);
+            let (ink_l, ink_r) = (p.text_x + l * f.scale, p.text_x + r * f.scale);
+            let left_gap = ink_l - (p.left + vector_menu::ARROW.x);
+            let right_gap = p.right - ink_r;
+            assert!((left_gap - ARROW_GAP).abs() < 1e-4 && (right_gap - ARROW_GAP).abs() < 1e-4, "{left_gap} {right_gap}");
+            assert_eq!(p.left, TITLE_ARROW_X, "the left arrow stays");
+            // The capitals' middle on the top line's middle, the arrows' with it.
+            let base = p.text_top + f.font.size * 0.8 * f.scale - TITLE_ABOVE;
+            let mid = crate::chargen::draw::cap_mid(&f, base, f.scale);
+            assert!((mid - thick() / 2.0).abs() < 1e-3, "{mid}");
+            assert!((p.arrow_top + vector_menu::ARROW.y / 2.0 - mid).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn the_recipe_boxs_entries_stand_alike_under_their_headings() {
+        // Where it is made (one line), the skill (one), three ingredients (the second wraps).
+        for scale in [1.0, 1.5] {
+            let pitch = 25.0 * scale;
+            let s = sections(&[vec![1], vec![1], vec![1, 2, 1]], pitch, scale);
+            assert_eq!(s.len(), 3);
+            assert_eq!(s[0].0, 0.0, "the first heading on the top line");
+            for (heading, tops) in &s {
+                assert!((tops[0] - heading - UNDER_HEADING * scale).abs() < 1e-4, "every first entry as far under its heading");
+            }
+            let ing = &s[2].1;
+            assert!((ing[1] - ing[0] - (pitch + ENTRY_GAP * scale)).abs() < 1e-4);
+            assert!((ing[2] - ing[1] - (2.0 * pitch + ENTRY_GAP * scale)).abs() < 1e-4, "a wrapped entry's lines");
+            assert!((s[1].0 - (s[0].1[0] + pitch + SECTION_GAP * scale)).abs() < 1e-4);
+            assert!((s[2].0 - (s[1].1[0] + pitch + SECTION_GAP * scale)).abs() < 1e-4);
+        }
+        // No skill, no ingredients: the headings follow on.
+        let s = sections(&[vec![1], vec![]], 25.0, 1.0);
+        assert!(s[1].1.is_empty() && s[1].0 > s[0].1[0]);
     }
 
     #[test]
@@ -1549,7 +1990,7 @@ mod tests {
         let recipe_for_sys = recipe.clone();
         app.add_systems(Update, move |mut script: ResMut<ScriptState>, mut sim: ResMut<SimState>, mut sounds: MessageWriter<UiSound>| {
             let rt = script.rt.as_mut().unwrap();
-            make_recipe(rt, &mut sim, &recipe_for_sys, 2, &mut sounds, None);
+            make_recipe(rt, &mut sim, &recipe_for_sys, 2, &mut sounds, None, None);
         });
         app.update();
 
@@ -2099,5 +2540,89 @@ End
         assert_eq!(reopen_filtered.selected, 0);
         assert_eq!(v_filtered.rows.len(), 1);
         assert_eq!(v_filtered.rows[0].recipe, FormId(RCPE_B));
+    }
+
+    /// #6522: with WASD as arrow keys the controller's X (which presses the key
+    /// `crate::pad::menu_key_at_with` names) and Space accept, while W/S still step the rows
+    /// and A/D the filter; the Accept hint names Space, a controller's X.
+    #[test]
+    fn wasd_as_arrow_keys_accepts_from_x_and_space_and_still_navigates() {
+        fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
+            [&sig[..], &(data.len() as u16).to_le_bytes(), data].concat()
+        }
+        fn rec(sig: &[u8; 4], id: u32, subs: &[Vec<u8>]) -> Vec<u8> {
+            let body = subs.concat();
+            [&sig[..], &(body.len() as u32).to_le_bytes(), &0u32.to_le_bytes(), &id.to_le_bytes(), &[0u8; 8], &body].concat()
+        }
+        fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), sig, &[0u8; 12], body].concat()
+        }
+        const CAT: u32 = 0x900;
+        const SUB_FOOD: u32 = 0x901;
+        const OUT: u32 = 0x902;
+        let data_plain = [(-1i32).to_le_bytes(), 0u32.to_le_bytes(), CAT.to_le_bytes(), 0u32.to_le_bytes()].concat();
+        let data_sub = [(-1i32).to_le_bytes(), 0u32.to_le_bytes(), CAT.to_le_bytes(), SUB_FOOD.to_le_bytes()].concat();
+        let bytes = [
+            rec(b"TES4", 0, &[sub(b"HEDR", &[0, 0, 0x80, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0])]),
+            top(b"NPC_", &rec(b"NPC_", 0x7, &[sub(b"EDID", b"Player\0")])),
+            top(b"MISC", &rec(b"MISC", OUT, &[sub(b"EDID", b"OutItem\0"), sub(b"FULL", b"Out\0"), sub(b"DATA", &[1, 0, 0, 0, 0, 0, 0, 0])])),
+            top(b"RCCT", &[
+                rec(b"RCCT", CAT, &[sub(b"EDID", b"CampfireCat\0"), sub(b"FULL", b"Campfire\0")]),
+                rec(b"RCCT", SUB_FOOD, &[sub(b"EDID", b"FoodSub\0"), sub(b"FULL", b"Food\0")]),
+            ].concat()),
+            top(b"RCPE", &[
+                rec(b"RCPE", 0x910, &[sub(b"EDID", b"AlphaR\0"), sub(b"FULL", b"Alpha Roast\0"), sub(b"DATA", &data_plain), sub(b"RCOD", &OUT.to_le_bytes()), sub(b"RCQY", &1u32.to_le_bytes())]),
+                rec(b"RCPE", 0x911, &[sub(b"EDID", b"BetaR\0"), sub(b"FULL", b"Beta Stew\0"), sub(b"DATA", &data_sub), sub(b"RCOD", &OUT.to_le_bytes()), sub(b"RCQY", &1u32.to_le_bytes())]),
+            ].concat()),
+        ].concat();
+        let recipe_at = crate::pad::at_menu(fnv_game::crafting::RECIPE_MENU);
+        let pad_x = |wasd: bool| crate::pad::menu_key_at_with(GamepadButton::West, recipe_at, wasd).unwrap();
+        assert_eq!(pad_x(true), KeyCode::Space);
+        assert_eq!(pad_x(false), KeyCode::KeyA);
+        // One frame of `keys` with `key` down on a freshly opened menu: (quantity prompt, selected, filter).
+        let run = |wasd: bool, key: KeyCode| {
+            let plugin = fnv_esm::Plugin::parse(&bytes, "WasdTest.esm".into()).unwrap();
+            let mut script = ScriptState::over_plugins(&[plugin]);
+            let rt = script.rt.as_mut().unwrap();
+            rt.game.tweaks.wasd_as_arrow_keys = wasd;
+            let sim = SimState { forms: rt.game.world.forms, refs: rt.game.world.placed, world: fnv_sim::World::new(rt.game.world.forms, rt.game.world.placed, fnv_sim::SimConfig::default()) };
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .add_plugins(bevy::state::app::StatesPlugin)
+                .insert_state(PlayState::Menu)
+                .insert_resource(script)
+                .insert_resource(sim)
+                .init_resource::<ButtonInput<KeyCode>>()
+                .insert_resource(RecipeMenu(Some(Open { category: FormId(CAT), station: None, filter: 0, selected: 0, first: 0, drawn: None, quantity: None, pointer_pick: false, navigated: 0 })))
+                .init_resource::<ImprovedRecipeMemory>()
+                .init_resource::<RecipeAid>()
+                .init_resource::<crate::pause::PlayClock>()
+                .init_resource::<crate::menu::ActiveMenu>()
+                .add_message::<UiSound>()
+                .add_message::<bevy::window::CursorMoved>()
+                .add_message::<RecipeInput>()
+                .add_systems(Update, keys);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            let open = app.world().resource::<RecipeMenu>().0.as_ref().unwrap();
+            (open.quantity.is_some(), open.selected, open.filter)
+        };
+        // On: X (Space) and Space accept (the "How many?" prompt, one can be made); A and D
+        // step the filter, S the rows, and none of them accepts.
+        assert_eq!(run(true, pad_x(true)), (true, 0, 0));
+        assert_eq!(run(true, KeyCode::Space), (true, 0, 0));
+        assert_eq!(run(true, KeyCode::Enter), (true, 0, 0));
+        assert_eq!(run(true, KeyCode::KeyS), (false, 1, 0));
+        assert_eq!(run(true, KeyCode::KeyD), (false, 0, 1));
+        assert!(!run(true, KeyCode::KeyA).0);
+        assert_ne!(run(true, KeyCode::KeyA).2, 0, "A steps the filter left");
+        // Off: X is A, which accepts; Space does not.
+        assert_eq!(run(false, pad_x(false)), (true, 0, 0));
+        assert!(!run(false, KeyCode::Space).0);
+        assert_eq!(run(false, KeyCode::KeyD), (false, 0, 0));
+        // The hint names the key that accepts: Space on the keyboard, X on a controller.
+        assert_eq!(crate::pad::hint_as(crate::pad::accept_keys(true), recipe_at, crate::pad::Labels::Keys), "[Space]");
+        assert_eq!(crate::pad::hint_as(crate::pad::accept_keys(true), recipe_at, crate::pad::Labels::Xbox), crate::pad::hint_as(&[KeyCode::KeyA], recipe_at, crate::pad::Labels::Xbox));
+        assert_eq!(crate::pad::hint_as(crate::pad::accept_keys(false), recipe_at, crate::pad::Labels::Keys), "[A]");
     }
 }

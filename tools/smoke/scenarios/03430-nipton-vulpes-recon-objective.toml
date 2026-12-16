@@ -1,0 +1,21 @@
+[[scenario]]
+name = "nipton-vulpes-recon-objective"
+source = "issue #7010 (player report): Keep Your Eyes on the Prize's objective 10, Recon the Nipton Town Hall, ticks as Vulpes greets the player. The data does so: every Vulpes GREETING line of VNipton (INFO 0x0014F02C and its siblings) completes it, and his greeting is forced only once the player is within 600 units of XMarker 0x0016B095, 326 units in front of the objective's own marker 0x00144B8A by the town hall (VNiptonCodeBox's script 0x0016B08D, package vNiptonVulpesDialogueForce 0x0016B119) [documented: FalloutNV.esm; docs/spec-notes/nipton-vulpes-greeting.md]"
+note = "Nipton at 12:00, base game only, god mode, Ranger Ghost's quest set to stage 10. At 5 s the player is put in the south road's vNiptonShowVulpesTrigger01 (0x0016B0AC, about 2,200 units short of the town hall): Vulpes and the Legion come out and Vulpes walks to VNiptonVulpesMeet01, but nobody greets the player and the objective stays open (checked at 30 s). At 32 s the player is put at 0x0016B095: Vulpes's Dialogue package starts the conversation with GREETING and objective 10 is completed, objective 20 shown"
+areas = ["quests", "dialogue-packages"]
+paths = ["docs/spec-notes/nipton-vulpes-greeting.md", "docs/handoff/observer-checks/7010-nipton-vulpes-greeting-objective.md"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:stage:vMojaveGhost:10,5:walk:0x0016B0AC,32:walk:0x0016B095", NVF_PLAY_TEST_CONSOLE = "30:getobjectivecompleted vMojaveGhost 10;30.5:close" }
+args = ["--play", "--plugins", "FalloutNV.esm", "--world", "WastelandNV", "--pos=-33170,-94400,6950", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 60
+order = [[
+  { re = 'test aid: script Walk\("0x0016B0AC"\)', label = "the player is in the south road's trigger, short of the town hall" },
+  { re = 'console: GetObjectiveCompleted.* >> 0\.00', label = "until then Vulpes has not greeted and objective 10 is open" },
+  { re = 'test aid: script Walk\("0x0016B095"\)', label = "the player is put in front of the town hall" },
+  { re = 'vLegionaryVulpesIncultaREF: starts a conversation with 0x00000014 from', label = "Vulpes's Dialogue package starts the conversation there" },
+  { text = "dialogue: conversation with vLegionaryVulpesIncultaREF started (topic GREETING)", label = "with his greeting" },
+  { text = "script: vMojaveGhost objective 10 completed true", label = "whose result script completes Recon the Nipton Town Hall" },
+]]
+expect = [
+  { text = "dialogue: conversation with vLegionaryVulpesIncultaREF started", count = 1, label = "Vulpes greets once, so not before the player is at the town hall either" },
+  { text = "script: vMojaveGhost objective 10 completed true", count = 1, label = "and the objective is completed once" },
+]

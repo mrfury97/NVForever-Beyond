@@ -71,15 +71,7 @@ const QUESTS: [&str; 18] = [
 ];
 
 fn data_dir() -> Option<PathBuf> {
-    let Some(dir) = std::env::var_os("FNVLAB_DATA_DIR").map(PathBuf::from) else {
-        eprintln!("skipped: FNVLAB_DATA_DIR is not set (no game data)");
-        return None;
-    };
-    if let Some(missing) = MASTERS.iter().find(|m| !dir.join(m).is_file()) {
-        eprintln!("skipped: {missing} is not in {}", dir.display());
-        return None;
-    }
-    Some(dir)
+    nvf_test_data::data_dir_with(&MASTERS)
 }
 
 struct Loaded {

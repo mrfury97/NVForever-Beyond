@@ -41,11 +41,14 @@ height/noise remain generic Linear data. See `texture.rs`, `nif_spawn.rs`,
 
 [hypothesis/engineering policy] Introduce Color, Linear and Normal texture roles
 in every cache, worker, failure, snapshot, gate and release key. Preserve the
-old bool API as Color/Linear. NIF, decal and terrain normal slots select Normal; water stays Linear. For BC5 Normal, decode signed XY (or unsigned
-XY*2-1), derive positive Z with sqrt(max(0, 1-x*x-y*y)), then bias and round XYZ
-to RGBA8_UNORM. This uses the existing three-component normal path, avoiding a
-vendor shader change and its unclamped two-component square root. Existing
-NIF green flipping remains in the material. The synthesized alpha is storage,
+old bool API as Color/Linear. NIF, decal and terrain normal slots select Normal; water stays Linear. For BC5 Normal, decode signed or unsupported/unaligned unsigned XY, derive positive
+Z with sqrt(max(0, 1-x*x-y*y)), then bias and round XYZ to RGBA8_UNORM.
+[design] Unsigned BC5 with an aligned base level can instead retain its blocks
+and all authored mips when the device supports BC. The existing clamped
+two-component shader reconstructs Z after sampling. Folded terrain selects
+this path independently for each normal's cached format. Both paths keep the
+material's existing green flip. Reconstructing Z after filtering can differ
+from filtering the CPU-generated Z. The synthesized alpha is storage,
 not a specular mask: carry original no-alpha metadata with the loaded handle
 through worker/snapshot/main adoption and material construction. Non-BC5 normal
 formats keep their previous bytes, format and alpha classification. This is

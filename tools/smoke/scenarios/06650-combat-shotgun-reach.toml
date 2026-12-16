@@ -1,0 +1,15 @@
+[[scenario]]
+name = "combat-shotgun-reach"
+source = "owner request 2026-10-18: a shotgun wants to be closer than a sniper rifle (docs/design/combat-ai.md §16); owner's playtest list 7 item 40: no minimum firing distance, firearms fire beyond their reach"
+note = "Violet (FiendVioletRef 0x000F570B, placed at -46910,64897) is given and made to equip a hunting shotgun (WeapNVHuntingShotgun: max range 600) and set on the player about 3,000 units away at 4 s, god mode: she closes in to the shotgun's distance (480) and fires on the way, from beyond 600 units. Pair: combat-sniper-reach"
+areas = ["combat"]
+paths = ["engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/combat_tactics.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:FiendVioletRef:AddItem:WeapNVHuntingShotgun:1,3.5:call:FiendVioletRef:EquipItem:WeapNVHuntingShotgun,4:combat:FiendVioletRef:player" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "FiendVioletRef"]
+run_seconds = 60
+expect = [
+  { re = 'npc combat: FiendVioletRef \S+ fights the player with WeapNVHuntingShotgun \(gun\)', label = "Violet fights with the shotgun" },
+  { re = 'FiendVioletRef: (runs|walks) at the player', label = "she closes in" },
+  { re = 'npc combat: FiendVioletRef \S+ opens fire on the player from (?P<n>\d+) units \(reach 600\)', range = [601, 5000], label = "she fires before she is within the shotgun's reach" },
+]
+forbid = [{ re = 'npc combat: FiendVioletRef \S+ holds fire: the player is beyond its weapon.s reach', label = "she holds fire for the distance" }]

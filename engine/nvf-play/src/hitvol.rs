@@ -497,8 +497,12 @@ fn sync_volumes(
     if let Some(c) = compare.as_deref_mut() {
         c.used.clone_from(&bounds);
     }
-    // A corpse with a ragdoll is hit on its ragdoll bodies (`fnv_phys::ragdoll`).
-    bounds.retain(|&id, _| sim.present(id) && !phys.world.has_ragdoll(id));
+    // A corpse with a ragdoll is hit on its ragdoll bodies (`fnv_phys::ragdoll`). A living
+    // actor in a code mod's rig keeps its volume: VATS, aim assist and the AI find actors by
+    // their volumes, and with it dropped no one near the player (where the motion overhaul
+    // builds rigs) could be targeted in VATS [observed in NVForever: the owner's play of
+    // 2026-12-13, "anyone too close would prevent it from working"].
+    bounds.retain(|&id, _| sim.present(id) && (!phys.world.has_ragdoll(id) || phys.world.has_living_ragdoll(id)));
     // [design, #5771] A body drawn in the staged place (the far side of a seamless door) is
     // in another place than this physics world's: no volume and no block here.
     if let Some(staged) = staged.as_deref().filter(|s| !s.0.is_empty()) {
@@ -985,7 +989,7 @@ mod tests {
             open_by_default: false,
             primitive: None,
             activate_parents: Vec::new(),
-            parent_activate_only: false,
+            parent_activate_only: false, ignored_by_sandbox: false,
             prompt: None,
             radiation: None,
             radius: None,

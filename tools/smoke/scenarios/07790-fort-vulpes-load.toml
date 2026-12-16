@@ -1,0 +1,16 @@
+[[scenario]]
+name = "fort-vulpes-load"
+source = "issue #2560: the second half: --load the save fort-vulpes-write made in Caesar's tent; the Legion stays calm with Vulpes and he lives"
+areas = ["save", "ai", "combat"]
+paths = ["crates/fnv-game/src/functions/actor.rs", "crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/provocation.rs"]
+env = { NVFOREVER_HOME = "fort-vulpes-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12:FortCaesarRef.getfactionrelation FortVulpesIncultaRef;13:close" }
+args = ["--play", "--load", "smoke-fort", "--no-voice"]
+run_seconds = 18
+expect = [
+  { re = 'load: restored .*smoke-fort\.nvfsave: \d+ changed references', label = "the save in the tent is loaded" },
+  { text = "script: FortVulpesIncultaRef entered trigger 0x00176F0A", label = "Vulpes is back in the tent after the load" },
+  { re = 'console: GetFactionRelation on \S+ >> [23]\.00', label = "Caesar still counts Vulpes a friend after the load" },
+  { re = 'alert: .*→ Combat: detects \S*FortVulpesInculta', count = 0, label = "after the load nobody goes into combat with Vulpes (Caesar, Lucius, the Praetorians and the mongrels did half a second in)" },
+  { re = 'alert: \S*FortVulpesInculta \S+ \S+ → Combat', count = 0, label = "after the load Vulpes goes into combat with nobody" },
+  { re = 'killed by', count = 0, label = "nobody dies in the tent" },
+]

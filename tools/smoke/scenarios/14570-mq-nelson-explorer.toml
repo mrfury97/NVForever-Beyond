@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-nelson-explorer"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/nelson-explorer.actions.json: Nelson explorer challenge (nvNelsonExplorerBark): the explorer's stop (10) and the Decanus (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/nelson-explorer.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/nelson-explorer.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: nvNelsonExplorerBark 10.running", equals = false, label = "nelson-explorer, milestone: nvNelsonExplorerBark 10: running = false" },
+  { json = "observations.?label=milestone: nvNelsonExplorerBark 10.done.10", equals = true, label = "nelson-explorer, milestone: nvNelsonExplorerBark 10: done.10 = true" },
+  { json = "observations.?label=final: nvNelsonExplorerBark 100.stage", equals = 100, label = "nelson-explorer, final: nvNelsonExplorerBark 100: stage = 100" },
+  { json = "observations.?label=final: nvNelsonExplorerBark 100.done.100", equals = true, label = "nelson-explorer, final: nvNelsonExplorerBark 100: done.100 = true" },
+  { json = "observations.?label=final: nvNelsonExplorerBark 100.completed", equals = true, label = "nelson-explorer, final: nvNelsonExplorerBark 100: completed = true" },
+  { json = "observations.?label=final: nvNelsonExplorerBark 100.var.talkedto", equals = 0.0, label = "nelson-explorer, final: nvNelsonExplorerBark 100: var.talkedto = 0.0" },
+  { json = "steps.*.error", count = 0, label = "nelson-explorer: no step fails" },
+  { json = "given_errors.*", count = 0, label = "nelson-explorer: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

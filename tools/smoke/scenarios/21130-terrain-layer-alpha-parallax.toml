@@ -1,0 +1,22 @@
+[[scenario]]
+name = "terrain-layer-alpha-parallax"
+source = "[observed by jojokengly, #3486; #3789] docs/spec-notes/world.md \"Landscape layers: the diffuse's alpha\", engine/nvforever/src/terrain.wesl: as terrain-layer-alpha with Terrain parallax and Terrain height blending on, whose weights (parallax_w) are the march's and the drawn blend's. Measured: 19.3, and 48.9 with a blend by the alpha"
+areas = ["renderer", "graphics", "terrain", "textures"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_weights.wesl",
+  "engine/nvf-assets/src/pbr_field/ground.rs", "engine/nvf-assets/src/pbr_field/ground/",
+]
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha", NVFOREVER_HOME = "terrain-layer-alpha-parallax-home", NVF_PLAY_TEST_SHOT_DIR = "terrain-layer-alpha-parallax-shots", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TERRAIN_PARALLAX_AB = "9:hold:grazing" }
+args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--no-grass", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,no-eye-adaptation,terrain-parallax,terrain-height-blend"]
+run_seconds = 35
+timeout = 180
+expect = [
+  { re = 'pbr ground pack: and a diffuse for each, one flat colour with a checkerboard alpha', count = 1, label = "the generated diffuses are in (terrain-layer-alpha-parallax)" },
+  { re = 'terrain parallax ab at 9 s \(hold\): .*contrast [12]?\d\.\d/', count = 1, label = "contrast under 30: 19.3 measured, 48.9 with the alpha in the weights" },
+]
+forbid = [
+  { re = 'terrain parallax ab.*FAIL', label = "no spot found, or a shot that could not be measured (terrain-layer-alpha-parallax)" },
+  { text = "pbr ground pack: FAIL", label = "the ground pack was not written (terrain-layer-alpha-parallax)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (terrain-layer-alpha-parallax)" },
+]
+manual = "Open terrain-layer-alpha-parallax-shots/terrain_parallax_ab_9s_a.png: no checkerboard on the ground (the height blend's edges are sharp)."

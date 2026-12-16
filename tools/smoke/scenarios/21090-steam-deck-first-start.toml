@@ -1,0 +1,16 @@
+[[scenario]]
+name = "steam-deck-first-start"
+source = "[design, #3909] docs/spec-notes/quality-presets.md 'The Steam Deck preset': a Steam Deck's first start takes the Steam Deck quality preset (High's rows with sun shadows and smooth terrain off) and Anti-aliasing SMAA as picks on the page would, before the run's smooth terrain is fixed, so this run already draws without it (engine/nvforever/src/quality.rs deck_first_start)"
+note = "The made-up preset files of tools/smoke/fixtures/quality-presets. NVF_PLAY_TEST_STEAM_DECK=first: a Deck whose start counts as a first start though its home keeps an INI from the run before (the runner does not clear homes)."
+areas = ["settings", "renderer"]
+paths = ["engine/nvforever/src/quality.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/smooth_terrain.rs", "crates/fnv-install/src/lib.rs", "tools/smoke/fixtures/quality-presets/"]
+env = { NVFOREVER_HOME = "steam-deck-first-start-home", NVF_PLAY_TEST_QUALITY_PRESETS = "{repo}/tools/smoke/fixtures/quality-presets", NVF_PLAY_TEST_STEAM_DECK = "first", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--cell", "GSDocMitchellHouse", "--no-voice", "--no-messages", "--no-lodgen"]
+run_seconds = 12
+expect = [
+  "test aid NVF_PLAY_TEST_STEAM_DECK: first",
+  "quality presets: Low, Medium, High, Very High, Steam Deck from",
+  { re = 'steam deck: first start \((no .*NVForever\.ini yet|.*NVForever\.ini not started with yet|the test aid.s, .*NVForever\.ini kept)\): the Steam Deck quality preset and anti-aliasing SMAA', count = 1 },
+  "quality presets: the Quality row reads Steam Deck",
+  { re = 'terrain: .* \(smoothing off: ', count = 1, label = "the first run already draws the landscape unsmoothed" },
+]

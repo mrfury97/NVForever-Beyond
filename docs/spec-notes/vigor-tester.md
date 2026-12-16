@@ -215,6 +215,16 @@ to Strength by itself [observed: the captures of 2026-11-06, §5].
   S.P.E.C.I.A.L. …`, `vigor tester: closed`, and at exit `vigor tester summary: …`.
 - Test aid `NVF_PLAY_TEST_VIGOR` (module docs of `vigor.rs`); its seconds count from the
   menu's first frame, so a slow start does not run every step at once.
+- When the machine cannot be drawn (`…_activate.nif` or `…_cabinet.nif` missing from
+  the archives and loose files, or failing to parse) the menu does not stay open with
+  nothing on the screen, which left the opening's script waiting and the player stuck
+  (#6085). The attributes page of the character menu's list (the one AddSPECIALPoints
+  uses, `chargen::lists`) opens in its place for menu 1074, with the same sheet, the same
+  rules and the same Done (`chargen::finish`), so the scripts go on [design]. Log lines:
+  `vigor tester: model not drawn: …` (which file and why), `vigor tester: the machine
+  could not be drawn; the S.P.E.C.I.A.L. list page takes its place (#6085)` and
+  `chargen: the Vigor Tester's machine could not be drawn; its S.P.E.C.I.A.L. page opens
+  as a list in its place`.
 
 ## 7. Check
 

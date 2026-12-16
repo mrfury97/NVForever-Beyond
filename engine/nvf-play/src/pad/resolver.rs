@@ -291,11 +291,10 @@ impl PadResolver {
                     };
                 }
                 st.phase = match st.phase {
+                    Phase::Down(_) if st.modifier_used => Phase::Idle,
                     Phase::Down(t) if !r.double.is_empty() => Phase::WaitSecond(t),
                     Phase::Down(_) => {
-                        if !st.modifier_used {
-                            pulses.extend(r.press.iter().copied());
-                        }
+                        pulses.extend(r.press.iter().copied());
                         Phase::Idle
                     }
                     Phase::WaitSecond(t) => {
@@ -661,6 +660,40 @@ mod tests {
             assert!(!log.iter().any(|(c, _)| *c == Control::Vats), "the combo used the modifier: {log:?}");
             assert_eq!(log.iter().filter(|(c, w)| *c == Control::Hotkey5 && *w == "down").count(), 1);
         }
+    }
+
+    #[test]
+    fn consumed_combo_modifier_with_double_tap_does_not_leak_delayed_press() {
+        let combo = PadBinding::Combo { modifier: LeftTrigger, button: South };
+        let binds = [
+            (Control::Hotkey5, combo),
+            (Control::Hotkey6, PadBinding::Double(LeftTrigger)),
+            (Control::Vats, PadBinding::Press(PadInput::Button(LeftTrigger))),
+        ];
+        let (mut r, mut pad, mut log) = (PadResolver::default(), Pad::new(), Vec::new());
+
+        // Hold LT past combo window, fire LT+A, release both, wait past double-tap expiry:
+        // 1 combo, 0 delayed VATS, 0 double-tap.
+        run(&mut r, &mut pad, &binds, &[LeftTrigger], frames(COMBO_WINDOW) + 5, &mut log);
+        run(&mut r, &mut pad, &binds, &[LeftTrigger, South], 3, &mut log);
+        run(&mut r, &mut pad, &binds, &[], frames(DOUBLE_TAP_WINDOW) + 5, &mut log);
+        assert_eq!(log.iter().filter(|(c, w)| *c == Control::Hotkey5 && *w == "down").count(), 1, "{log:?}");
+        assert!(!log.iter().any(|(c, _)| *c == Control::Vats || *c == Control::Hotkey6), "consumed modifier must not leak press or double-tap: {log:?}");
+
+        // No-combo single tap still emits Vats once after the double-tap window expires.
+        log.clear();
+        run(&mut r, &mut pad, &binds, &[LeftTrigger], 3, &mut log);
+        run(&mut r, &mut pad, &binds, &[], frames(DOUBLE_TAP_WINDOW) + 5, &mut log);
+        assert_eq!(log, vec![(Control::Vats, "down"), (Control::Vats, "up")]);
+
+        // Genuine double-tap still fires Hotkey6 and suppresses Vats.
+        log.clear();
+        run(&mut r, &mut pad, &binds, &[LeftTrigger], 3, &mut log);
+        run(&mut r, &mut pad, &binds, &[], 3, &mut log);
+        run(&mut r, &mut pad, &binds, &[LeftTrigger], 3, &mut log);
+        run(&mut r, &mut pad, &binds, &[], frames(DOUBLE_TAP_WINDOW) + 5, &mut log);
+        assert_eq!(log.iter().filter(|(c, w)| *c == Control::Hotkey6 && *w == "down").count(), 1, "{log:?}");
+        assert!(!log.iter().any(|(c, _)| *c == Control::Vats), "genuine double-tap must not emit Vats: {log:?}");
     }
 
     #[test]

@@ -241,6 +241,35 @@ Water, refraction and every other blended mesh stay reactive. The copy is displa
 share the depth attachment; only the render rectangle is read. The log gives each band's
 draw count (`FSR reactive reference: …`), which smoke `fsr-foliage` checks.
 
+### Particles
+
+Particle systems (`particles.rs`, `effect_particles.rs`) carry `fsr::FsrReactive`.
+`fsr::particle_layer` draws them again after the transparent phase, alone, over black. It uses
+the same pipelines and depth buffer and draws into a display-size layer.
+`fsr_reactive.wgsl` reads each particle's share of the pixel from that layer:
+
+- for a blended particle, the layer's alpha;
+- for an additive particle, which writes no alpha, the layer's colour against the finished
+  frame;
+- at most 0.9.
+
+The share is kept in the presences' green channel. The reactive mask takes the share where
+the particle is now and where the pixel's history comes from. This follows AMD's advice for
+particles [documented: AMD's FSR 3.1 guide, "Reactive mask"].
+
+Without this, the rule for still blended shapes (keep the history of a neon tube) also kept
+the history of fires. Their flames overlap and replace one another, so the presence barely
+changes, and each flame left a trail of copies of itself.
+[observed 2026-12-12: a tire campfire, FSR 3.1 Quality with frame generation on, 144 Hz]
+
+- The flames were drawn as rows of four or more copies.
+- With frame generation off, the rows mostly went away.
+- With FSR off, the flames were single.
+- Frame generation caps the real frames at about 71 fps, so a flame moves twice as far
+  between the frames FSR accumulates.
+
+The log gives the draw count once (`FSR reactive particles: …`).
+
 ## Blended cut-outs
 
 A blended mesh is in neither the depth prepass nor the motion prepass, and it draws after the

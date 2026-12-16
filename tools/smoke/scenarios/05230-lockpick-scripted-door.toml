@@ -1,0 +1,17 @@
+[[scenario]]
+name = "lockpick-scripted-door"
+source = "#6146: a locked door whose OnActivate ends in `Activate` opens the lockpicking menu as pressing E on an unscripted one does (docs/spec-notes/lockpicking.md §4); before, it only said it was locked"
+note = "AerotechOfficeInterior01: door 0x000F81B4 (IndDoorSmAnim01, Easy lock, level 25, no key) has SCPT 0x001777EC, whose only block runs when the player activates the door and does nothing but pass the activation on to the door's default [observed: fnvtool script decompile; the door of player report R-X2QYUFGT]. The player stands by it with 3 bobby pins and Lockpick 30 and activates it at 12 s"
+areas = ["lockpick"]
+paths = ["engine/nvf-play/src/script_events.rs", "engine/nvf-play/src/lockpick.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "000F81B4", NVF_PLAY_TEST_GIVE = "0000000A:3", NVF_PLAY_TEST_ACTIVATE = "12", NVF_PLAY_TEST_LOCKPICK = "1:skill:30" }
+args = ["--cell", "AerotechOfficeInterior01", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  { re = 'its script.s OnActivate ran', label = "the door's script runs its OnActivate" },
+  { re = 'script: lock of 000F81B4: the lockpicking menu is asked for', label = "the script's Activate asks for the lockpicking menu" },
+  { re = 'lockpick: open 0x000F81B4 \S+: Easy lock', label = "the lockpicking menu opens on the door" },
+]]
+expect = [
+  { re = 'on screen: .*is locked \(Easy\)', count = 0, label = "not the bare locked line" },
+]

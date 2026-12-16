@@ -1,0 +1,30 @@
+[[scenario]]
+name = "tutorial-default-drawing"
+source = "docs/spec-notes/tutorial-menu.md §3 and §5: without the switch the tutorial menu is the hand-built drawing: no tile of it is drawn or written, and its keys, wheel, page bounds and close work as before the commands were shared with the tile menu; the shots are the default drawing to compare with tiles-tutorial's"
+note = "the same messages and times as tiles-tutorial, by keys alone, ten steps being past the hand-built scroll's end for 0x0007235B at this size"
+areas = ["ui", "menus", "scripts"]
+paths = ["engine/nvf-play/src/tutorial_menu.rs", "engine/nvf-play/src/tiles/tutorial_menu.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/menus.rs", "crates/fnv-ui/src/input.rs", "engine/nvforever/src/imagespace.rs", "engine/nvforever/src/imagespace.wesl", "engine/nvforever/src/imagespace_blur.wesl"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:ShowTutorialMenu:0x0007235B,28:call:-:ShowTutorialMenu:0x00072358", NVF_PLAY_TEST_KEYS = "22:down,22.25:down,22.5:down,22.75:down,23:down,23.25:down,23.5:down,23.75:down,24:wheel-down,24.25:wheel-down,27:up,27.5:wheel-up,30:a,30.5:a,31.5:s,32:s,34:e", NVF_PLAY_TEST_SHOTS = "21.5:tutorial_default_top.png,26.5:tutorial_default_bottom.png,29:tutorial_default_two_pages.png,31:tutorial_default_page2.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 38
+expect = [
+  { re = 'tiles: TutorialMenu', count = 0, label = "nothing of the tile menu runs without its switch" },
+  { text = "tile menu blur:", count = 0, label = "and no blur is asked for: the hand-built menu's world stays as it was" },
+  { text = 'tutorial menu: page 2/2 "Healing Limbs"', count = 1, label = "A turns once; the A at the last page does nothing" },
+  { text = "tutorial menu: page 1/2", count = 2, label = "the second message's arrival and S; the S at the first page does nothing" },
+  { text = "tutorial menu: closed (key)", count = 1, label = "E closes it" },
+  { re = 'tutorial menu: scroll 30 of [1-9]', count = 1, label = "Down moves one step, once a press, the commands shared with the tile menu" },
+  { re = 'tutorial menu: scroll (\d+) of \1$', label = "the hand-built range's end reached by keys and wheel alone (ten steps are past it)" },
+]
+order = [[
+  "script: test aid calls ShowTutorialMenu",
+  'tutorial menu: page 1/1',
+  'tutorial menu: scroll 30 of',
+  { re = 'tutorial menu: scroll (\d+) of \1$', label = "at its end" },
+  { re = 'tutorial menu: scroll [1-9]\d* of', label = "Up, back from the end" },
+  { re = 'tutorial menu: scroll [1-9]\d* of', label = "the wheel, back again" },
+  "script: test aid calls ShowTutorialMenu",
+  'tutorial menu: page 2/2 "Healing Limbs"',
+  { re = 'tutorial menu: scroll 0 of \d+', label = "A's turn starts the page at its top" },
+  "tutorial menu: closed (key)",
+]]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "benchmark-overlay-off"
+source = "[design, #5086] docs/design/benchmark-mode.md (Overlay): --benchmark-overlay off draws the scenes without the performance overlay, even with --fps, and the summary says so"
+areas = ["benchmark", "rendering"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/perf_overlay/**"]
+args = ["--benchmark", "saloon-interior", "--benchmark-overlay", "off", "--fps", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { text = "benchmark: performance overlay off (--benchmark-overlay off)", count = 1, label = "the scene process leaves the overlay out" },
+  { re = '^\| vanilla \| saloon-interior \| [1-9][0-9]* \|', label = "report contains measured frames" },
+  { re = '^Drawn without the performance overlay \(--benchmark-overlay off\)\.$', label = "the summary says the overlay was off" },
+]
+forbid = [
+  { text = "fps counter: first reading", label = "the overlay read frames (--fps must not bring it back)" },
+  { re = 'fps counter: (usage counters|no performance counters|CPU source)', label = "the usage sampler started" },
+]

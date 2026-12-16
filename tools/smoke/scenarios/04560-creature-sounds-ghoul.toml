@@ -1,0 +1,13 @@
+[[scenario]]
+name = "creature-sounds-ghoul"
+source = "playtest list 7 item 46 (docs/spec-notes/audio.md §14.1): a feral ghoul in a fight sounds its record's sounds; a template-only creature (LvlFeralGhoul) takes them from the creature its model comes from"
+note = "the feral ghoul 0x000CE9E7 (base LvlFeralGhoul, template-only) at its corpse idle marker about 1,000 units north of the player (as in creature-alert-stance-ghoul) is set on the player at 3 s; god mode. Before the fix it listed 0 sounds"
+areas = ["creature-sounds", "audio"]
+paths = ["crates/fnv-actor/src/anim_sounds.rs", "crates/fnv-actor/src/resolve.rs", "engine/nvforever/src/anim_sounds.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:call:0x000CE9E7:StartCombat:player" }
+args = ["--pos=9244,-33900,7500", "--heading", "0", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 25
+expect = [
+  { re = 'anim sounds summary:.*creatures: \d+ sounds \([^)]*\bAuxiliary \d \d+', label = "the ghoul's attack voices and swings (its clips' Auxiliary keys)" },
+  { re = 'anim sounds summary:.*creatures: \d+ sounds \([^)]*\b(Left|Right)( Back)? Foot \d+', label = "the ghoul's footsteps" },
+]

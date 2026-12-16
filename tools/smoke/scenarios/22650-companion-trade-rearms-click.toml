@@ -1,0 +1,14 @@
+[[scenario]]
+name = "companion-trade-rearms-click"
+source = "issue #6940 (player report): Raul's Metal Armor, Reinforced stored back on him by a mouse click stayed off. A click on the selected row (Command::Select) moves the item as the activate key does, but only the key commands marked the menu's items moved, so the close-menu review (#6092) never ran. engine/nvf-play/src/menu.rs command_moves_items"
+note = "as companion-trade-rearms, but the menu test aid stores the row back with a click on it (NVF_PLAY_TEST_MENU_CLICK=1: Select on the selected row) instead of the activate key"
+areas = ["followers", "menus"]
+paths = ["crates/fnv-game/src/functions/items.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/test_aid.rs"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:moveto:CraigBooneREF:player:0:100:0,3:info:0x0015F30D:CraigBooneREF", NVF_PLAY_TEST_CONSOLE = "5:player.removeallitems;5.3:close", NVF_PLAY_TEST_MENU = "00096BCE", NVF_PLAY_TEST_MENU_CLICK = "1", NVF_PLAY_TEST_DELAY = "8" }
+args = ["--cell", "FreesideMickandRalphs", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'menu: open Container\(0x00096BCE\)', min = 2, label = "his inventory opened twice by the aid" },
+  { re = 'menu: Select\(Player, \d+\): Stored 1st Recon Beret', label = "his beret stored back on him with a click" },
+  { re = 'equipment review: .* (0x)?00096BCE equips \S+ 0x000CCEBF \(his inventory changed in the container menu\)', count = 1, label = "he wears it again once the menu closes (HatNCR1stReconBeret, #6940)" },
+]

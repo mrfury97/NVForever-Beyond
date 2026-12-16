@@ -1,0 +1,28 @@
+[[scenario]]
+name = "tiles-pipboy-mod"
+source = "[design] weapon-mods.md section 5.1, issue #1513: the Pip-Boy's weapon mod menu from its file, in the Pip-Boy's image: the weapon first, the carried extended magazines under it with their effect line, the figures before and after (Clip 12 to 16, +4), the pointer choosing the mod and a click attaching it, the menu staying open on the modded weapon, Cancel; the rules, sounds and log lines of pipboy-item-mod unchanged; one ready line for the one opening, so no pass fell back"
+note = "[hypothesis until a first run] The points are the canvas's, from the file's places as the repair page's (tiles-pipboy-repair): the weapon's row at 250:151, the magazines' (two lines) at 250:210, Cancel 855:148 (the Mod button is hidden on a PC, so Cancel stands first). The Pip-Boy aid's click stands a frame on the spot before its press, so the mod is chosen by the hover and the click attaches it. Shots: opening, the mod chosen, after attaching."
+areas = ["ui", "pipboy", "menus", "combat"]
+paths = ["engine/nvf-play/src/tiles/item_mod_menu.rs", "engine/nvf-play/src/tiles/repair_cards.rs", "engine/nvf-play/src/tiles/repair_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/pipboy/item_mod.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs"]
+env = { NVFOREVER_HOME = "tiles-pipboy-mod-home", NVF_PLAY_TEST_TILE_MENUS = "ItemModMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItem:Weap10mmPistol:1,9.3:call:player:EquipItem:Weap10mmPistol,9.6:call:player:AddItem:ModNV10mmPistolExtMags:1", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=items,13.5:tab=0,15:mod=open,17:point=250:151,19:point=250:210,21:click=250:210,25:point=855:148,26:click=855:148,28:close", NVF_PLAY_TEST_SHOTS = "16:tiles_pipboy_mod_open.png,20:tiles_pipboy_mod_chosen.png,23:tiles_pipboy_mod_attached.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 31
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=ItemModMenu .*ItemModMenu drawn from tiles', label = "opt-in switch" },
+  { re = 'tiles: ItemModMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', label = "file with code rows" },
+  { text = "ItemModMenu drawn by hand:", count = 0, label = "complete file" },
+  { text = "tiles: ItemModMenu ready: drawn from tiles", count = 1, label = "ready once for the one opening: no pass fell back" },
+  { re = 'tiles: ItemModMenu no longer drawn from tiles after [1-9]\d* passes: closed', count = 1, label = "until it closed" },
+  { re = "tiles: ItemModMenu set out for the Pip-Boy's image: \\d+ pieces, 2 row names", label = "painted in the Pip-Boy's image" },
+  { re = 'tiles: ItemModMenu drawn from tiles: 2 rows \(1 with an effect line\); weapon "10mm Pistol"; highlight "10mm Pistol"', label = "it opens on the weapon, the mod's effect under its name" },
+  { re = 'tiles: ItemModMenu drawn from tiles: 2 rows .*; highlight "10mm Pistol Extended Mags"; figures: .*Clip 12, .*Clip 16, \+4', label = "the mod shows its figures and gain" },
+  { text = "tiles: ItemModMenu Hover(1) on its tiles", label = "the pointer chooses the mod" },
+  { text = "tiles: ItemModMenu Click(1) on its tiles", count = 1, label = "a click on the chosen mod, once" },
+  { re = 'pipboy mod: 10mm Pistol \+ 10mm Pistol Extended Mags \(slot 1, flags 1\)', label = "the model attaches it" },
+  { re = 'tiles: ItemModMenu drawn from tiles: 2 rows .*weapon "10mm Pistol \+"; highlight "10mm Pistol Extended Mags"', label = "the menu stays open on the modded weapon, the same mod chosen" },
+  { text = "tiles: ItemModMenu Cancel on its tiles", count = 1, label = "Cancel on its tiles, once" },
+  "pipboy mod: cancel",
+  "pipboy: menu code 1061",
+  { text = "tiles: InventoryMenu", count = 0, label = "the mod menu only" },
+]
+order = [["pipboy mod: open", "tiles: ItemModMenu ready: drawn from tiles", "tiles: ItemModMenu Hover(1) on its tiles", "tiles: ItemModMenu Click(1) on its tiles", "pipboy mod: 10mm Pistol + 10mm", "tiles: ItemModMenu Cancel on its tiles", "pipboy mod: cancel", "tiles: ItemModMenu no longer drawn from tiles"]]

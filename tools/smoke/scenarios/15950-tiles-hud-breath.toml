@@ -1,0 +1,25 @@
+[[scenario]]
+name = "tiles-hud-breath"
+source = "[design] T12 leftovers (docs/spec-notes/hud.md §14.12): drowning with [UI] TileMenus=HUDMainMenu: the breath meter drawn from BreathMeter's nif tile (Interface\\HUD\\AirTimer01.NIF, animation Forward [documented: hud_main_menu.xml]) with the hand-built meter's model reader, its ticks going out with the breath used, the hand-built meter hidden"
+note = "as drowning: a new character (Endurance 5) on the Lake Mead bed, 10 s of breath; the shot about half way through it; the run ends about when the player drowns"
+areas = ["ui", "hud", "drowning"]
+paths = ["engine/nvf-play/src/tiles/model.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/hud_breath.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_SHOTS = "6:tiles_hud_breath.png" }
+args = ["--play", "--pos=59500,38500,1820", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 15
+order = [[
+  'tiles: model BreathMeter: 17 of 17 pieces shown',
+  'drowning: out of breath',
+]]
+expect = [
+  { re = 'tiles: HUDMainMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\); hand-built HUD hidden\s*$', label = "no piece is kept hand-built: the breath meter is drawn from its tile" },
+  { re = 'drowning: head under water \([\d.]+ below the surface\), breath 10\.0 of 10\.0 s', label = "the head goes under with a whole breath" },
+  { re = 'tiles: model meshes\\interface\\hud\\airtimer01\.nif read: 17 pieces, sequence Forward 0\.533 s', count = 1, label = "the tile's model read once with the hand-built meter's reader: the word O2 and 16 ticks, Forward 16 frames long" },
+  { re = 'tiles: model BreathMeter: 17 of 17 pieces shown \(0\.00\d of 0\.533 s\)', label = "a whole breath (a frame of it used at most): every tick lit" },
+  { re = 'tiles: model BreathMeter: (?P<n>\d+) of 17 pieces shown', range = [2, 16], label = "the ticks go out one by one as the breath is used" },
+  { re = 'tiles: model BreathMeter: 1 of 17 pieces shown \(0\.533 of 0\.533 s\)', label = "out of breath: only the word O2 left" },
+]
+forbid = [
+  { text = 'tiles: model meshes\interface\hud\airtimer01.nif: ', label = "the model is read" },
+]
+manual = "tiles_hud_breath.png: the O2 meter centred across the view near the top (the model's origin at BreathMeter's x W/2, y 110), about half its 16 ticks lit, drawn once (no hand-built meter beside it); compare with the drowning scenario's meter and, once captured, the original's"

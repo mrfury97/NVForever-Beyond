@@ -1,0 +1,9 @@
+[[scenario]]
+name = "save-weather-write"
+source = "#1609: SetWeather with the override flag holds a weather no list in Goodsprings holds, and the game is saved; save-weather-load reads it back, so run them together"
+areas = ["save", "sky", "weather"]
+paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/main.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "save-weather-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "20:SetWeather NVHooverDamWeather 1;21:close;24:GetIsCurrentWeather NVHooverDamWeather;save smoke-weather;25:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 29
+order = [[{ re = 'weather: NVHooverDamWeather by a script \(fading in, held until released\)', label = "the script holds the weather" }, { re = 'console: GetIsCurrentWeather >> 1\.00', label = "it is the current weather" }, { re = 'save: wrote .*smoke-weather\.nvfsave', label = "the save is written" }]]

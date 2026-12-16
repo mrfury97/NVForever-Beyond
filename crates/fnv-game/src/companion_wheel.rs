@@ -38,7 +38,6 @@ use fnv_sim::FormId;
 use serde::Serialize;
 
 use crate::game::Game;
-use crate::package::{PackageType, TargetKind};
 
 /// The creature type Robot [documented: xEdit wbCreatureTypeEnum, 6].
 pub(crate) const ROBOT: i64 = 6;
@@ -199,6 +198,16 @@ pub enum Outcome {
     Asked,
 }
 
+/// Typed state for a Code Mod 0.2 companion (`ai-patrols.set-companion`) that has no
+/// authored dialogue topics or script variables.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModCompanionState {
+    pub waiting: bool,
+    pub aggressive: bool,
+    pub following_long: bool,
+    pub ranged: bool,
+}
+
 /// The companions' state of this module, not saved: the open wheel, the back-up orders and
 /// who sneaks with the player.
 #[derive(Debug, Clone, Default)]
@@ -212,6 +221,8 @@ pub struct Companions {
     /// The companion whose inventory the wheel's Open Inventory asked for: its line goes
     /// on while the container menu is open ([`Game::line_goes_on_in_menu`]).
     pub trading: Option<FormId>,
+    /// Code Mod 0.2 companions registered via `ai-patrols.set-companion(actor, true)`.
+    pub mod_companions: BTreeMap<FormId, ModCompanionState>,
 }
 
 impl Game<'_> {
@@ -223,6 +234,22 @@ impl Game<'_> {
         Some(self.var(key, index).num())
     }
 
+    /// Register or unregister a Code Mod 0.2 companion (`ai-patrols.set-companion`).
+    ///
+    /// Stored strictly in the non-persistent `companions.mod_companions` map so
+    /// persistent `RefExtra.teammate` (e.g. vanilla Boone) is never overwritten or
+    /// leaked into `.nvfsave` when a mod enables or later disables companion control.
+    pub fn set_mod_companion(&mut self, actor: FormId, enabled: bool) {
+        if actor == FormId::PLAYER_REF {
+            return;
+        }
+        if enabled && !self.is_dead(actor) {
+            self.companions.mod_companions.entry(actor).or_default();
+        } else {
+            self.companions.mod_companions.remove(&actor);
+        }
+    }
+
     /// Whether the player activating `actor` opens the wheel: a teammate, alive
     /// [documented: SetPlayerTeammate enables the Companion Wheel].
     pub fn has_companion_wheel(&self, actor: FormId) -> bool {
@@ -231,7 +258,9 @@ impl Game<'_> {
         // talks to it] (`crate::nvse_jip12`).
         // The host's own wheel is not for a companion a guest leads: its hire and fire run
         // with the host's limit variables and would leave the guest's link behind.
-        ((self.is_teammate(actor) && !self.coop_led(actor)) || self.coop_guest_leads(actor)) && !self.wheel_disabled(actor)
+        ((self.is_teammate(actor) && !self.coop_led(actor))
+            || self.coop_guest_leads(actor))
+            && !self.wheel_disabled(actor)
     }
 
     /// A co-op guest's: the host's world has this guest leading `actor`
@@ -331,18 +360,35 @@ impl Game<'_> {
 
     /// The wheel's buttons for `companion`, in the file's order.
     pub fn wheel_buttons(&mut self, companion: FormId) -> Vec<State> {
+        // Native vanilla teammates retain their authored companion wheel; mod-only
+        // companions without persistent `extra.teammate` use the synthetic mod wheel.
+        let mod_state = if self.extra.get(&companion).is_some_and(|e| e.teammate) {
+            None
+        } else {
+            self.companions.mod_companions.get(&companion).cloned()
+        };
         let mut out = Vec::new();
         // A guest's companion is the host's actor: the guest gives the commands that only set
         // its variables (`crate::coop_companions::GUEST_COMMANDS`), and talks to it; its
         // healing and trading use items the host's game cannot take from the guest.
         let guest_led = self.coop_guest_leads(companion);
         for c in Command::ALL {
-            let alt = match c {
-                Command::AggressivePassive => self.var_on(companion, var::AGGRESSIVE),
-                Command::StayFollow => self.var_on(companion, var::WAITING),
-                Command::NearFar => self.var_on(companion, var::FOLLOWING_LONG),
-                Command::RangedMelee => self.var_on(companion, var::RANGED),
-                _ => false,
+            let alt = if let Some(ref ms) = mod_state {
+                match c {
+                    Command::AggressivePassive => ms.aggressive,
+                    Command::StayFollow => ms.waiting,
+                    Command::NearFar => ms.following_long,
+                    Command::RangedMelee => ms.ranged,
+                    _ => false,
+                }
+            } else {
+                match c {
+                    Command::AggressivePassive => self.var_on(companion, var::AGGRESSIVE),
+                    Command::StayFollow => self.var_on(companion, var::WAITING),
+                    Command::NearFar => self.var_on(companion, var::FOLLOWING_LONG),
+                    Command::RangedMelee => self.var_on(companion, var::RANGED),
+                    _ => false,
+                }
             };
             let mut context = None;
             let enabled = match c {
@@ -351,7 +397,7 @@ impl Game<'_> {
                     if let Ok(e) = self.world.encumbrance(companion) {
                         context = Some(format!("Wg {:.0}/{:.0}", e.weight.floor(), e.capacity));
                     }
-                    c.topic(alt).is_some_and(|t| self.can_say_topic(companion, t))
+                    mod_state.is_some() || c.topic(alt).is_some_and(|t| self.can_say_topic(companion, t))
                 }
                 Command::UseStimpak if self.wheel_scrap(companion).is_some() => {
                     let n = self.wheel_scrap(companion).map_or(0, |(_, n)| n);
@@ -366,7 +412,7 @@ impl Game<'_> {
 Stimpak {}", now.max(0.0).ceil(), full, carried.map_or(0, |(_, n)| n)));
                     carried.is_some() && now < full
                 }
-                _ => c.topic(alt).is_some_and(|t| self.can_say_topic(companion, t)),
+                _ => mod_state.is_some() || c.topic(alt).is_some_and(|t| self.can_say_topic(companion, t)),
             };
             let enabled = if guest_led {
                 // The guest's stimpak is taken from its own items and given on the host.
@@ -517,6 +563,21 @@ Stimpak {}", now.max(0.0).ceil(), full, carried.map_or(0, |(_, n)| n)));
                 Ok(Outcome::Stimpak { item, line })
             }
             _ => {
+                let native = self.extra.get(&c).is_some_and(|e| e.teammate);
+                if let Some(ms) = self.companions.mod_companions.get_mut(&c).filter(|_| !native) {
+                    match command {
+                        Command::StayFollow => ms.waiting = !ms.waiting,
+                        Command::AggressivePassive => ms.aggressive = !ms.aggressive,
+                        Command::NearFar => ms.following_long = !ms.following_long,
+                        Command::RangedMelee => ms.ranged = !ms.ranged,
+                        Command::OpenInventory => {
+                            self.companions.trading = Some(c);
+                            self.teammate_containers.push(c);
+                        }
+                        _ => {}
+                    }
+                    return Ok(Outcome::Said { topic: FormId(0), info: FormId(0) });
+                }
                 let name = command.topic(state.alt).expect("a topic");
                 let topic = self.data.by_edid(name).ok_or_else(|| format!("the load order has no topic {name}"))?;
                 Ok(match self.say(c, player, topic, true) {
@@ -583,9 +644,7 @@ Stimpak {}", now.max(0.0).ceil(), full, carried.map_or(0, |(_, n)| n)));
 
     /// Whether `actor`'s current package (as last chosen) follows the player.
     pub fn package_follows_player(&self, actor: FormId) -> bool {
-        self.extra.get(&actor).and_then(|e| e.current_package).and_then(|p| self.package_def(&p)).is_some_and(|d| {
-            matches!(d.ty, PackageType::Follow | PackageType::Accompany) && matches!(d.target.map(|t| t.kind), Some(TargetKind::Reference(Some(r))) if r == FormId::PLAYER_REF)
-        })
+        self.extra.get(&actor).and_then(|e| e.current_package).and_then(|p| self.package_def(&p)).is_some_and(|d| self.package_def_follows_player(actor, d))
     }
 
     /// The player sneaks, as the engine last told (`functions::senses`).

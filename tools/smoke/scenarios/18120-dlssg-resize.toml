@@ -1,0 +1,35 @@
+[[scenario]]
+name = "dlssg-resize"
+source = "#2317, docs/design/dlss-frame-generation.md \"Window changes\": the window resized during play with DLSS Frame Generation on (test aid NVF_DLSSG_RESIZE): DLSS-G's mode off and presented once before Bevy reconfigures the surface (the vendored HoldSurfaceReconfigure), on again at the new size, and back"
+note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on. NVF_DLSSG_RESIZE's seconds count from the app's start, so 16 s is a few seconds into play."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/vendor/bevy_render/src/view/window/**", "engine/nvforever/src/window_mode.rs"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-resize-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_DLSSG_RESIZE = "16:1600x900,26:1280x720" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--no-voice", "--no-lodgen"]
+run_seconds = 40
+expect = [
+  { re = 'test aid: window resized to 1600x900 \(NVF_DLSSG_RESIZE' },
+  { re = "DLSS-G: window change \\(size 1600x900\\): DLSS-G off first; the surface's reconfigure held", label = "the reconfigure held, DLSS-G off first" },
+  { re = 'DLSS-G: window change: the surface reconfigured after [1-3] held frame\(s\) \(DLSS-G off at the last present\)', min = 2, label = "reconfigured once an off frame was presented (both resizes)" },
+  { re = 'DLSS-G: options: mode On, .*1600x900, depth and motion 1067x600', label = "on again at 1600x900" },
+  { re = 'DLSS: evaluate active: Quality \(MaxQuality\).*, 1067x600 -> 1600x900', label = "DLSS at the new size" },
+  { re = 'DLSS-G: state: status eOk, ', min = 10, label = "status eOk throughout" },
+]
+order = [[
+  { re = 'DLSS-G: options: mode On, .*1280x720' },
+  { re = "DLSS-G: window change \\(size 1600x900\\): DLSS-G off first" },
+  { re = 'DLSS-G: options: mode Off \(resources kept\)' },
+  { re = 'DLSS-G: window change: the surface reconfigured after' },
+  { re = 'DLSS-G: options: mode On, .*1600x900' },
+]]
+forbid = [
+  { re = '\]\[streamline\]\[error\]', label = "an error from Streamline in dlssg-resize (e.g. a tagged image's format it cannot read)" },
+  { text = "Validation Error", label = "a Vulkan validation error" },
+  { text = "slEvaluateFeature: ", label = "a failed evaluate" },
+  { text = "no frame was presented with DLSS-G off", label = "reconfigured with DLSS-G not presented off" },
+  { text = "Couldn't get swap chain texture", label = "an acquire timeout or failure" },
+  { re = 'present and acquire errors since last: [1-9]', label = "a present or acquire error (out of date is counted apart)" },
+  { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk" },
+]

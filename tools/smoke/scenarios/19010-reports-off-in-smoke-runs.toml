@@ -1,0 +1,10 @@
+[[scenario]]
+name = "reports-off-in-smoke-runs"
+source = "#2055, docs/design/player-reports.md section 2.1: never asked and nothing sent in a scripted run (engine/nvforever/src/reports/)"
+areas = ["reports"]
+paths = ["engine/nvforever/src/reports/mod.rs", "crates/fnv-install/src/reports.rs"]
+env = { NVFOREVER_HOME = "reports-off-home" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 12
+expect = ["reports: off (a developer or smoke run (--data))", "run log: the game exited normally"]
+forbid = [{ text = "reports: on", label = "reports turned on in a smoke run" }, { text = "reports: session summary written", label = "a summary written while off" }]

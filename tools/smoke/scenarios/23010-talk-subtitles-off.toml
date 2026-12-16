@@ -1,0 +1,13 @@
+[[scenario]]
+name = "talk-subtitles-off"
+source = "#7519 (player report R-DRXR2LCX): with Talk subtitles off (--no-dialogue-subtitles, the original's bDialogueSubtitles) the conversation's response is heard and logged, and the dialogue menu leaves it out"
+note = "hud-dialogue's conversation with Sunny, without Trudy's lines"
+areas = ["hud", "dialogue"]
+paths = ["engine/nvf-play/src/voice.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/script_hud.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:activate:ProspectorSaloonDoor" }
+args = ["--cell", "Goodsprings", "--play", "--npc-packages", "SunnyRef", "--no-voice", "--no-dialogue-subtitles"]
+run_seconds = 30
+expect = [
+  "dialogue: conversation with SunnyRef started (topic GREETING)",
+  { re = 'subtitle: .*\(not drawn: talk subtitles off\)', label = "the response is logged, held back by the switch" },
+]

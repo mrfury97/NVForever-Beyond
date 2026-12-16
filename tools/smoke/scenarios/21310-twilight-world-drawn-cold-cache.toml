@@ -1,0 +1,22 @@
+[[scenario]]
+name = "twilight-world-drawn-cold-cache"
+source = "[observed + design, #7331] engine/nvforever/src/world.rs (loading_gate, pipeline_progress) and engine/nvf-play/src/loading.rs (PIPELINE_CAP_SECS, pipelines_progressed): with Physical lighting and Volumetric light on a cold driver cache (NVF_PLAY_TEST_SPIRV_SALT=run, a new salt each run: the first launch after an install, a driver update or a new build) a Goodsprings start compiles for about 40 s on a busy machine (here made slow on any machine with 2 compile threads, NVF_PIPELINE_THREADS=2: before the fix the cap came down on 2 of 2 such runs, one of them 93 % one colour at level 136); the start's screen took a 15 s cap from when pipelines alone were left and came down with about 100 of them still compiling, the world's opaque ones among them, so outside Goodsprings at 05:50 the view was the clear colour (the physical horizon colour, pale pink at dawn and dusk) wherever the world was not drawn yet, for up to 20 s. The cap now counts from the pipelines' last progress, on every platform, so the screen stays while they compile: no 'pipelines not ready' warning, and frames 0.5-6 s after the screen are not mostly one bright colour (NVF_PLAY_TEST_SHOT_FLATNESS; the drawn view's commonest colour at this place and hour is dark, level 16-24 of 255, the undrawn view's is the clear colour, level 144-160)"
+areas = ["renderer", "loading", "graphics"]
+paths = ["engine/nvforever/src/world.rs", "engine/nvf-play/src/loading.rs", "engine/nvforever/src/pipeline_gate.rs", "engine/nvforever/src/pipeline_prewarm.rs", "engine/nvforever/src/medium_air*", "engine/vendor/bevy_render/src/render_resource/pipeline_cache.rs", "engine/vendor/wgpu-hal/src/vulkan/mod.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SPIRV_SALT = "run", NVF_PIPELINE_THREADS = "2", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_SHOTS = "0.5:twilight_cold_05.png,2:twilight_cold_2.png,4:twilight_cold_4.png,6:twilight_cold_6.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67758,2867,8900", "--hour", "5.83", "--weather", "NVWastelandClear", "--size", "1280x720", "--graphics-only", "physical-pbr,volumetric-light"]
+run_seconds = 8
+timeout = 400
+expect = [
+  { re = 'sky: 05:\d\d  climate NVDefaultClimate  weather NVWastelandClear ', label = "05:50, the Mojave's climate, clear weather" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light" },
+  { re = 'loading screen down after \d+\.\d+ s \(the start', label = "the start's screen came down" },
+  { re = 'test aid: twilight_cold_05\.png: \d+ % of the view is one colour', label = "the frame half a second after the screen is judged" },
+  { re = 'test aid: twilight_cold_6\.png: \d+ % of the view is one colour', label = "the frame 6 s after the screen is judged" },
+]
+forbid = [
+  { text = "loading screen: pipelines not ready after", label = "the start's screen came down with pipelines still compiling" },
+  { re = 'test aid: twilight_cold_\d+\.png: \d+ % of the view is one colour \(level (1[2-9]\d|2\d\d) of 255\)', label = "a frame whose commonest colour is bright: the clear colour where the world is not drawn" },
+  { text = "Caught rendering error", label = "a rendering (validation) error on the cold start" },
+  { text = "panicked", label = "a panic on the cold start" },
+]

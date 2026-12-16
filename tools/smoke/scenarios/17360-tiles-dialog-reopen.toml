@@ -1,0 +1,19 @@
+[[scenario]]
+name = "tiles-dialog-reopen"
+source = "[design] docs/spec-notes/dialogue-menu.md §6.1: the menu lives as long as the conversation: a second conversation builds it again, whole, with its own rows"
+areas = ["ui", "dialogue"]
+paths = [
+  "engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs",
+  "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs",
+  "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/dialogue_menu.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs",
+]
+env = { NVF_PLAY_TEST_TILE_MENUS = "DialogMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave;36:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "2" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 60
+expect = [
+  { re = 'ui: built DialogMenu', min = 2, label = "built for each conversation" },
+  { re = 'ui: dropped DialogMenu', min = 2, label = "and dropped after each" },
+  { re = 'tiles: DialogMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', min = 2, label = "the renderer takes a new tree each time" },
+  { re = 'tiles: DialogMenu painted: band 1, name 1, line 1', min = 2, label = "pieces both times" },
+  { text = "dialogue menu: [Tab] Goodbye shown at the left of the choices", count = 0, label = "the hand-built menu's hint line is never logged" },
+]

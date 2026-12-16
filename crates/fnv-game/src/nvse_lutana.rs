@@ -165,14 +165,23 @@ fn ai_record(g: &Game, f: FormId) -> Option<FormId> {
     g.data.actors.contains_key(&f).then_some(f)
 }
 
-/// The services as they stand for the actor record `rec`: SetServiceFlag's, else the AI
-/// data it uses (its own, or its template's with "Use AI Data").
-fn services_of(g: &Game, rec: FormId) -> u32 {
-    g.other.lutana.services.get(&rec).copied().unwrap_or_else(|| ai_source(g, rec).and_then(|s| g.data.actors.get(&s)).map_or(0, |d| d.services))
+/// The services as they stand for the actor record `rec` ([`ai_record`] of `f`, the form
+/// the script named): SetServiceFlag's, else the AI data `f` uses (its own, or its
+/// template's with "Use AI Data"). The template is resolved from `f`, not `rec`, so a
+/// placed reference whose template is a leveled list reads the actor the list picked for
+/// it, as `Game::services` does (#7032).
+fn services_of(g: &Game, rec: FormId, f: FormId) -> u32 {
+    g.other.lutana.services.get(&rec).copied().unwrap_or_else(|| ai_source(g, f).and_then(|s| g.data.actors.get(&s)).map_or(0, |d| d.services))
 }
 
-fn aggro_of(g: &Game, rec: FormId) -> u32 {
-    g.other.lutana.aggro_radius.get(&rec).copied().unwrap_or_else(|| ai_source(g, rec).and_then(|s| g.data.actors.get(&s)).map_or(0, |d| d.aggro_radius))
+/// The aggro radius as it stands for the actor record `rec` ([`ai_record`] of `f`):
+/// LNSetAggroRadius's, else the AI data `f` uses, its template resolved from `f` as
+/// `Game::aggro_radius` resolves it [observed: Fallout: New Vegas 1.4.0.525 with xNVSE
+/// 6.4.9 and JIP LN 57.30, `w7_s4_01_aggro_radius_and_ally_call_radius`:
+/// `VERGSCoyote6REF` (`0x00157B38`, base `VSpawnTier1CoyoteMed`, template the LVLC
+/// `VEncTier1CoyoteMed`) reads `aggr=1024`, `CrCoyote`'s radius; #7032].
+fn aggro_of(g: &Game, rec: FormId, f: FormId) -> u32 {
+    g.other.lutana.aggro_radius.get(&rec).copied().unwrap_or_else(|| ai_source(g, f).and_then(|s| g.data.actors.get(&s)).map_or(0, |d| d.aggro_radius))
 }
 
 /// The actor record whose AI data `f` (an actor reference or base) uses, following its
@@ -453,16 +462,16 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         // [observed: 2026-11-25, FNV 1.4.0.525 + JIP LN 57.30,
         // w6d9_38_vendor_service_flags_and_masks: pete(w=0->1->0,m3=0:1:1)].
         "getserviceflag" => {
-            let Some(rec) = form(args, 0).and_then(|f| ai_record(g, f)) else { return Some(Ok(zero)) };
-            let flags = services_of(g, rec);
+            let Some((f, rec)) = form(args, 0).and_then(|f| Some((f, ai_record(g, f)?))) else { return Some(Ok(zero)) };
+            let flags = services_of(g, rec, f);
             let bit = num(args, 1).map_or(0, |b| b as i64 as u32);
             yes(flags & bit != 0)
         }
         // `npc flag on`: changes the NPC record's flags, which the vendor's services read
         // unless "Autocalc Service" takes the class's (`Game::services`).
         "setserviceflag" => {
-            let (Some(rec), Some(bit)) = (form(args, 0).and_then(|f| ai_record(g, f)), num(args, 1).map(|b| b as i64 as u32)) else { return Some(Ok(zero)) };
-            let now = services_of(g, rec);
+            let (Some((f, rec)), Some(bit)) = (form(args, 0).and_then(|f| Some((f, ai_record(g, f)?))), num(args, 1).map(|b| b as i64 as u32)) else { return Some(Ok(zero)) };
+            let now = services_of(g, rec, f);
             let new = if num(args, 2).unwrap_or(0.0) != 0.0 { now | bit } else { now & !bit };
             g.other.lutana.services.insert(rec, new);
             zero
@@ -475,8 +484,8 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         // #3679): `sf(1->1)|aggro(0->555)`; no DLL or source consulted; hypothesis:
         // template isolation matches lutana1 actor.setservice.tender2].
         "lngetaggroradius" => {
-            let Some(rec) = form(args, 0).or(subject).and_then(|f| ai_record(g, f)) else { return Some(Ok(zero)) };
-            XVal::Num(f64::from(aggro_of(g, rec)))
+            let Some((f, rec)) = form(args, 0).or(subject).and_then(|f| Some((f, ai_record(g, f)?))) else { return Some(Ok(zero)) };
+            XVal::Num(f64::from(aggro_of(g, rec, f)))
         }
         // `radius [actorBase]`: read by the aggro checks too (`Game::aggro_radius`),
         // which still need the record's "Aggro Radius Behavior" on.

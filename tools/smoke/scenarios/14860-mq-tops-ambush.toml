@@ -1,0 +1,26 @@
+[[scenario]]
+name = "mq-tops-ambush"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/tops-ambush.actions.json: branch: Ring-a-Ding-Ding's ambush (VMQTops 20 -> 30 -> 40): Benny's suite is a trap, he talks over the intercom and flees, his goons attack"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/tops-ambush.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/tops-ambush.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQTops 5 (House has word of Benny).stage", equals = 10, label = "tops-ambush, milestone: VMQTops 5 (House has word of Benny): stage = 10" },
+  { json = "observations.?label=milestone: VMQTops 5 (House has word of Benny).done.5", equals = true, label = "tops-ambush, milestone: VMQTops 5 (House has word of Benny): done.5 = true" },
+  { json = "observations.?label=milestone: VMQTops 20 (invited, the trap set).stage", equals = 20, label = "tops-ambush, milestone: VMQTops 20 (invited, the trap set): stage = 20" },
+  { json = "observations.?label=milestone: VMQTops 20 (invited, the trap set).done.20", equals = true, label = "tops-ambush, milestone: VMQTops 20 (invited, the trap set): done.20 = true" },
+  { json = "observations.?label=milestone: VMQTops 30 (the ambush).stage", equals = 30, label = "tops-ambush, milestone: VMQTops 30 (the ambush): stage = 30" },
+  { json = "observations.?label=milestone: VMQTops 30 (the ambush).done.30", equals = true, label = "tops-ambush, milestone: VMQTops 30 (the ambush): done.30 = true" },
+  { json = "observations.?label=milestone: VMQTops 30 (the ambush).objective.30.displayed", equals = true, label = "tops-ambush, milestone: VMQTops 30 (the ambush): objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VMQTops 40 (ambush survived).stage", equals = 40, label = "tops-ambush, milestone: VMQTops 40 (ambush survived): stage = 40" },
+  { json = "observations.?label=milestone: VMQTops 40 (ambush survived).done.40", equals = true, label = "tops-ambush, milestone: VMQTops 40 (ambush survived): done.40 = true" },
+  { json = "observations.?label=milestone: VMQTops 40 (ambush survived).objective.30.completed", equals = true, label = "tops-ambush, milestone: VMQTops 40 (ambush survived): objective.30.completed = true" },
+  { json = "observations.?label=final: VMQTops 80 (Benny fled after the ambush).completed", equals = true, label = "tops-ambush, final: VMQTops 80 (Benny fled after the ambush): completed = true" },
+  { json = "observations.?label=final: VMQTops 80 (Benny fled after the ambush).stage", equals = 80, label = "tops-ambush, final: VMQTops 80 (Benny fled after the ambush): stage = 80" },
+  { json = "observations.?label=final: VMQTops 80 (Benny fled after the ambush).done.80", equals = true, label = "tops-ambush, final: VMQTops 80 (Benny fled after the ambush): done.80 = true" },
+  { json = "observations.?label=final: VMQTops 80 (Benny fled after the ambush).objective.40.completed", equals = true, label = "tops-ambush, final: VMQTops 80 (Benny fled after the ambush): objective.40.completed = true" },
+  { json = "steps.*.error", count = 0, label = "tops-ambush: no step fails" },
+  { json = "given_errors.*", count = 0, label = "tops-ambush: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

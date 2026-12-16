@@ -1,0 +1,14 @@
+[[scenario]]
+name = "aim-pixel-velocity-write"
+source = "Pixel Velocity Match (Monitor Distance 0% dead-center pixel velocity scaling while aiming, engine/nvf-play/src/aim_zoom.rs, bindings.rs, pause.rs, player.rs): toggling Pixel Velocity Match on disables Aim Sensitivity for that device and keeps mouse and stick toggles apart; first half of a round trip (aim-pixel-velocity-read starts in the same home)"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/aim_zoom.rs", "engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/settings_view.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVFOREVER_HOME = "aim-pixel-velocity-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:17", NVF_PLAY_TEST_SETTINGS = "10.5:controls,11:device:Keyboard and Mouse,11.5:aim-pixel-velocity:1,12.5:aim-sensitivity:60,13.5:device:Controller,14.5:aim-pixel-velocity:1" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 19
+expect = [
+  { text = "controls: mouse aim pixel velocity match on", label = "Pixel Velocity Match turns on for keyboard and mouse" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: aim-sensitivity is greyed now (Match Hip-Fire Speed is on.): not changed", label = "Aim Sensitivity is greyed out and unchanged while Match Hip-Fire Speed is on" },
+  { text = "controls: stick aim pixel velocity match on", label = "Pixel Velocity Match turns on independently for controller" },
+]
+order = [["controls: mouse aim pixel velocity match on", "test aid NVF_PLAY_TEST_SETTINGS: aim-sensitivity is greyed now (Match Hip-Fire Speed is on.): not changed", "controls: input device Controller", "controls: stick aim pixel velocity match on"]]

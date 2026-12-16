@@ -1,0 +1,10 @@
+[[scenario]]
+name = "securitron-face-bright"
+source = "#1540; docs/spec-notes/nif.md section 6: a Securitron's screen shows its face at the texture's brightness (grey 0.05 x 30, its colour times multiplier held to 1)"
+areas = ["renderer", "actors"]
+paths = ["engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/nif_material*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "20:securitron_face_bright.png" }
+args = ["--cell", "Lucky38CasinoFloor01", "--play", "--pos=1087,-2290,7690", "--heading", "50", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 22
+expect = [{ re = 'actor materials: reference [0-9A-F]+ shape screen01:0 driven by its clips', label = "Victor's screen is drawn and its clips drive it" }]
+manual = "securitron_face_bright.png: Victor's cowboy face plain and bright on his screen, not burnt white and not dim"

@@ -1,0 +1,36 @@
+[[scenario]]
+name = "physical-skin-fog-screen"
+source = "#6854 (engine/nvf-assets/src/nif_material.wesl, the post-lighting step on the skin's mark; engine/nvforever/src/sss.wesl `nvf_skin_split_fogged`; docs/design/graphics-enhanced.md §3.26 \"The fog and the split\"): with --graphics-only physical-pbr,subsurface-scattering,taa (no multisampling, so the skin's light is split, NVF_SKIN_SPLIT) in Goodsprings at noon under the weather DLC01PittWthrBasic01 (thick near fog), Sunny Smiles is held (SetRestrained), moved north of the player, who faces north, to 300, 600 and 1,000 units and turned to face the camera (SetAngle z 180) half a second after each move, a still at each. The fog goes on the recombined skin colour once: her face and hands come out as fogged as her clothes and the ground at her feet, at every distance, not darker or skin-tinted. The split skin compiles and draws with the distance fog without a rendering error; the colours are checked by hand against physical-skin-fog (the same stills without the split)"
+note = "Run 2026-12-10 for #6854 (RTX 5070 Ti, 1280x720): both scenarios pass [observed]. Written first under HVDustStorm with moves to 300, 800 and 1,500 units and no turn, the stills showed no difference between upstream main and this branch: that weather's fog is 1 % at 1,000 units [observed: the engine's sky line], almost no fog at these distances, and Sunny stood with her back to the camera, no face seen [observed]; hence this weather, the nearer distances and the SetAngle turn. The weather is a record FalloutNV.esm carries [observed: `fnvtool esm inventory`] (editor ID DLC01PittWthrBasic01), used here only for its thick near fog: its fog is 23 % at 1,000 units [observed: the engine's sky line] [observed]. With it, at 600 units a build of upstream main showed her face and arms darker than her fogged armour and this branch shows them fogged like the rest (largest difference 23 to 26 of 255 levels on the skin, 263 pixels differ by more than 6) [observed]. 300 and 600 units are inside the distance at which the blur runs at 1280x720, 1,000 units is beyond it (the kernel's 8 mm over half a pixel, sss_screen.wesl `px_per_mm`: up to about 700 units of view depth with the default --fov 75, a vertical angle of 59.84 degrees, focal length 625.5 pixels over 720 lines, 43.74 pixels per millimetre at one unit, so 8 mm reach half a pixel at 700 units) [design: computed from the code (sss/screen.rs `prepare`, free_cam.rs `vertical_fov`), not measured]; at 1,000 units the blur is off and the pixel is the fogged colour, up to the 8-bit post-scatter colour. Outdoors under Physical lighting the fog here is, by the code, the aerial perspective LUT, affine in the colour, so the blurred stills at 300 and 600 units should match too [hypothesis: read from physical_aerial.rs]; the blurred still at 600 units does match the multisampled reference's fog [observed], but which fog path drew it the run does not show [hypothesis]; no scenario covers the linear interior fog"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/sss.wesl", "engine/nvforever/src/sss/hook.rs", "engine/nvforever/src/sss/screen.rs", "engine/nvforever/src/sss_screen.wesl", "engine/nvf-assets/src/nif_material.wesl"]
+env = { NVFOREVER_HOME = "physical-skin-fog-screen-home", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2.5:call:SunnyRef:SetRestrained:1,3:moveto:SunnyRef:player:0:300:0,3.5:call:SunnyRef:SetAngle:z:180,8:moveto:SunnyRef:player:0:600:0,8.5:call:SunnyRef:SetAngle:z:180,13:moveto:SunnyRef:player:0:1000:0,13.5:call:SunnyRef:SetAngle:z:180", NVF_PLAY_TEST_SHOTS = "7:skin_fog_screen_300.png,12:skin_fog_screen_600.png,17:skin_fog_screen_1000.png" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--size", "1280x720", "--hour", "12", "--weather", "DLC01PittWthrBasic01", "--no-voice", "--no-messages", "--graphics-only", "physical-pbr,subsurface-scattering,taa"]
+run_seconds = 22
+manual = "skin_fog_screen_300.png, skin_fog_screen_600.png and skin_fog_screen_1000.png in the run's folder, beside physical-skin-fog's three: Sunny's skin as fogged as her clothes and the ground at her feet in each, the same in both runs; no dark or skin-tinted face or hands standing out of the fog, no bright unfogged highlight"
+expect = [
+  { text = "physical PBR: on", count = 1, label = "Physical lighting on, temporal anti-aliasing, the thick near fog" },
+  { text = "subsurface scattering: on", count = 1, label = "the skin row on, no multisampling, the thick near fog" },
+  { re = 'graphics: .*physical PBR lighting, subsurface scattering', label = "the graphics line names Physical lighting and the skin row, split" },
+  { text = "screen-space skin scattering: active (separable 17-tap diffusion profile blur after the opaque pass)", count = 1, label = "the skin's light is split and blurred after the opaque pass" },
+  { text = "lights: subsurface scattering hook installed", label = "the skin's light loop is in place, split" },
+  { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 300\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 300 units north of the player, split" },
+  { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 600\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 600 units north of the player, split" },
+  { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 1000\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 1,000 units north of the player, split" },
+  { re = 'test aid: script Call\("SunnyRef", "SetAngle", \["z", "180"\]\)(?!:)', count = 3, label = "Sunny is turned to face the camera after each move, split" },
+  { re = 'test aid: screenshot .*skin_fog_screen_300\.png', label = "the still at 300 units is taken, split" },
+  { re = 'test aid: screenshot .*skin_fog_screen_600\.png', label = "the still at 600 units is taken, split" },
+  { re = 'test aid: screenshot .*skin_fog_screen_1000\.png', label = "the still at 1,000 units is taken, split" },
+]
+forbid = [
+  { re = 'test aid: script (Call|MoveTo)\(.*\): \S', label = "no placement step failed (SetRestrained, MoveTo, SetAngle), split" },
+  { re = 'screen-space skin scattering: \S+ pipeline compilation failed', label = "a screen-space pass that does not compile with the fog" },
+  { text = "Caught rendering error", label = "a rendering (validation) error in the fogged skin's draws, split" },
+  { text = "failed and will not be tried again", label = "a fogged skin shader, split, that does not compile" },
+  { text = "not as expected (Bevy changed?)", label = "a physical or skin patch's anchors missing, split" },
+  { text = "anchors not found (Bevy changed?)", label = "a lighting hook's anchors missing (sun visibility, occlusion, skin, reflection gate, light falloff), split" },
+  { text = "the fog stays linear", label = "the atmospheric fog patch missing, split" },
+  { text = "physical aerial perspective LUT disabled", label = "the aerial perspective LUT's hook missing, split" },
+  { text = "the desert haze's fog call not as expected", label = "the aerial edit the aerial perspective LUT's hook builds on missing, split" },
+  { text = "DeviceLost", label = "the GPU device lost with the fogged skin, split" },
+]

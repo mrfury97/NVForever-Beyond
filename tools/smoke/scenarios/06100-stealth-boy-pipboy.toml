@@ -1,0 +1,21 @@
+[[scenario]]
+name = "stealth-boy-pipboy"
+source = "owner 2026-10-23: under a Stealth Boy the Pip-Boy's screen was see-through too, so the menus could not be used; the screen is drawn plain while the menus are on it, the arm stays see-through"
+note = "first person; the Stealth Boy used at 8 s (the drop aid turns ITEMS to its Aid tab to reach it, and the Pip-Boy keeps that tab, #1256); the Pip-Boy up on ITEMS at 18 s, after the add-ons' start-up message boxes (frame at 20 s), down at 21 s, up again at 23 s (the screen had turned see-through again), down at 25 s"
+areas = ["aid", "pipboy"]
+paths = ["engine/nvforever/src/stealth_field.rs", "engine/nvforever/src/pipboy_arm.rs", "engine/nvf-play/src/pipboy/device_screen.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "00043E94:1", NVF_PLAY_TEST_DROP = "8:00043E94:use", NVF_PLAY_TEST_PIPBOY = "18:open,21:close,23:open,25:close", NVF_PLAY_TEST_SHOTS = "20:stealth_pipboy.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 27
+expect = [
+  { text = "pipboy: the menus are on the screen drawn plain under the Stealth Boy", count = 2, label = "each time the Pip-Boy comes up, the menus are drawn plain" },
+  { text = "pipboy: the glare is drawn plain under the Stealth Boy", count = 2, label = "each time the Pip-Boy comes up, the glare is drawn plain" },
+]
+order = [[
+  { re = 'stealth field: on \(Chameleon 75\): [1-9]\d* meshes see-through' },
+  "pipboy: up, page ITEMS tab Aid",
+  "pipboy: the menus are on the screen drawn plain under the Stealth Boy",
+  "pipboy: the menus are on the model's screen",
+  "pipboy: down",
+]]
+manual = "the frame at 20 s shows the ITEMS page clearly on the screen, under the glare, while the arm around it refracts"

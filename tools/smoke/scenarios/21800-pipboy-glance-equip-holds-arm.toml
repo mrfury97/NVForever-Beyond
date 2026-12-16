@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pipboy-glance-equip-holds-arm"
+source = "[observed: a recording]: an outfit put on from ITEMS > Apparel while the glance was up rebuilt the arm (`player_body::ensure_body`), and the new arm's screen, read before it was posed, threw the screen-facing turn out: the arm vanished and jumped for a third of a second. engine/nvforever/src/pipboy_arm.rs `FaceSettle`, nvf-play glance `FACE_STEP`: the turn holds until the new arm is posed"
+note = "First person on the Goodsprings road at noon, wearing nothing, so the outfit the console adds at 5 s is the only row of ITEMS > Apparel and the first use on it puts it on (no row is picked by its place in a list: the list's order is the player's own tweak and differs between homes). G at 6 s, W held 6.5 to 12 s, Apparel at 8.4 s, its row put on at 10 s, G at 13 s; shots at every tenth of a second around the equip"
+areas = ["pipboy", "animation"]
+paths = ["engine/nvforever/src/pipboy_arm.rs", "engine/nvforever/src/player_body.rs", "engine/nvf-play/src/pipboy/glance.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "2.5:PipBoyGlance,3:bind:Pip-Boy Glance=G", NVF_PLAY_TEST_CONSOLE = "5:player.additem OutfitMerc01 1;5.3:close", NVF_PLAY_TEST_KEYS = "6:g,6.5:w:5.5,13:g", NVF_PLAY_TEST_PIPBOY = "8:page=items,8.4:tab=1,10:key=use", NVF_PLAY_TEST_SHOTS = "9.8:equip_before.png,10.1:equip_1.png,10.2:equip_2.png,10.3:equip_3.png,10.5:equip_5.png,11:equip_after.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 15
+expect = [
+  { re = 'menu: One: Equipped', label = "an outfit is put on from the glance" },
+  { text = "player body: rebuilt", label = "the body and the arm are built again" },
+  { text = "pipboy glance: the arm was built again; its turn is kept until the new screen is posed", label = "the screen-facing turn holds through the rebuild" },
+  { re = 'pipboy glance: the screen.s normal is (?P<n>[\d.]+) degrees off', range = [0, 15], all = true, label = "the screen faces the eye every time it is measured" },
+]
+forbid = ["menu: open Inventory", "pipboy glance: down ("]
+manual = "equip_*.png: the arm and its Pip-Boy in the same place in the lower left in every shot, the sleeve changing with the outfit; no frame without the arm, none with it larger or moved"

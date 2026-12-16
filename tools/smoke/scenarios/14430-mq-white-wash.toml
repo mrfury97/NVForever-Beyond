@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-white-wash"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/white-wash.actions.json: The White Wash (VMS11): Corporal White's trail to Tom Anderson, Boyd completes the quest"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/white-wash.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/white-wash.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS11 10.running", equals = true, label = "white-wash, milestone: VMS11 10: running = true" },
+  { json = "observations.?label=milestone: VMS11 10.stage", equals = 10, label = "white-wash, milestone: VMS11 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS11 10.done.10", equals = true, label = "white-wash, milestone: VMS11 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS11 20.stage", equals = 20, label = "white-wash, milestone: VMS11 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS11 20.done.20", equals = true, label = "white-wash, milestone: VMS11 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS11 30.stage", equals = 30, label = "white-wash, milestone: VMS11 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS11 30.done.30", equals = true, label = "white-wash, milestone: VMS11 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS11 40.stage", equals = 40, label = "white-wash, milestone: VMS11 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS11 40.done.40", equals = true, label = "white-wash, milestone: VMS11 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS11 50.stage", equals = 50, label = "white-wash, milestone: VMS11 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS11 50.done.50", equals = true, label = "white-wash, milestone: VMS11 50: done.50 = true" },
+  { json = "observations.?label=final: VMS11 completed.stage", equals = 50, label = "white-wash, final: VMS11 completed: stage = 50" },
+  { json = "observations.?label=final: VMS11 completed.completed", equals = true, label = "white-wash, final: VMS11 completed: completed = true" },
+  { json = "observations.?label=final: VMS11 completed.objective.90.completed", equals = true, label = "white-wash, final: VMS11 completed: objective.90.completed = true" },
+  { json = "observations.?label=final: VMS11 completed.var.bDealBreaker", equals = 1.0, label = "white-wash, final: VMS11 completed: var.bDealBreaker = 1.0" },
+  { json = "steps.*.error", count = 0, label = "white-wash: no step fails" },
+  { json = "given_errors.*", count = 0, label = "white-wash: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

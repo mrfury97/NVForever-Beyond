@@ -272,7 +272,7 @@ mod tests {
     /// Against this PC's own router (run by hand: `--ignored --nocapture`): asks for a
     /// socket's port for up to 10 s, prints what happened, then removes the mapping.
     #[test]
-    #[ignore]
+    #[ignore = "against this PC's own router, run by hand"]
     fn live_router() {
         let sock = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
         sock.set_nonblocking(true).unwrap();

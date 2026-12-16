@@ -1,0 +1,16 @@
+[[scenario]]
+name = "seated-holstered-rifle"
+source = "issue #3612 (player report R-DNBYBM6D): seated with a Caravan Shotgun holstered, the gun stood up through the player's head; the seat clips have no Weapon track and the player's body dropped the holster clip's, so the Weapon node went back to its bind transform (its place under the right hand) under the holster bone"
+note = "the Caravan Shotgun (000CD53A, 2hr: holstered on Bip01 Spine2) equipped and holstered, the player sits on Doc Mitchell's couch (00103E55) as in doc-chair-player-seated, the view then put in third person; the frame seated_rifle.png is for a look by eye"
+areas = ["furniture", "animation"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/furniture.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000CD53A", NVF_PLAY_TEST_FACE = "9:00103E55", NVF_PLAY_TEST_LOOK = "9.5:283:-35", NVF_PLAY_TEST_ACTIVATE = "10", NVF_PLAY_TEST_KEYS = "14:f", NVF_PLAY_TEST_SHOTS = "18:seated_rifle.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 20
+order = [[
+  { text = "furniture: the player is on 00103E55", label = "the player sits on the couch" },
+  { text = "player body: on furniture, the weapon hangs from Bip01 Spine2 at the holster clip's place", label = "the holstered shotgun keeps its place on the back" },
+]]
+forbid = [
+  { re = "player body: on furniture, the weapon hangs from .* at its bind transform", label = "the holstered weapon back at its bind transform (under the right hand)" },
+]

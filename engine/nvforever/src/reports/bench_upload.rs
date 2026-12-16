@@ -643,6 +643,13 @@ mod tests {
         assert_eq!((a.outcome, posts.len()), (Outcome::Keep, 0), "no answer: kept, nothing posted");
         let (a, posts) = attempt(Some(r#"{"kill":true,"benchmark":true}"#), Some((202, "{}")));
         assert_eq!((a.outcome, posts.len()), (Outcome::Stop, 0), "kill");
+        // #7822: this build's channel switched off; the other channel's switch leaves it be.
+        let own = nvf_build::channel().as_str();
+        let other = if own == "nightly" { "stable" } else { "nightly" };
+        let (a, posts) = attempt(Some(&format!(r#"{{"kill_channels":["{own}"],"benchmark":true}}"#)), Some((202, "{}")));
+        assert_eq!((a.outcome, posts.len()), (Outcome::Stop, 0), "kill_channels: own channel");
+        let (a, posts) = attempt(Some(&format!(r#"{{"kill_channels":["{other}"],"benchmark":true}}"#)), Some((202, "{}")));
+        assert_eq!((a.outcome, posts.len()), (Outcome::Sent, 1), "kill_channels: the other channel");
         let (a, posts) = attempt(Some(r#"{"kill":false}"#), Some((202, "{}")));
         assert_eq!((a.outcome, posts.len()), (Outcome::Stop, 0), "a server that does not say it takes results");
         let (a, posts) = attempt(Some(r#"{"benchmark":false}"#), Some((202, "{}")));

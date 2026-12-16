@@ -1,0 +1,14 @@
+[[scenario]]
+name = "scope-3d-lens-night"
+source = "owner 2026-10-26: a 3D scope's night vision in its lens only (docs/design/scope-3d-lens.md §7, imagespace.rs LensGrade)"
+note = "Ratslayer (000E5B17) with --scope-3d drawn at 9 s, Block held 12-16 s at 23:00; screenshot at 15 s: green in the lens, the night around it"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/scope_view.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "000E5B17", NVF_PLAY_TEST_GIVE = "0007EA27:20", NVF_PLAY_TEST_CONTROL = "9:weapon,12:aim,16:aim", NVF_PLAY_TEST_SHOTS = "15:scope_3d_night.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "23", "--scope-3d"]
+run_seconds = 20
+expect = [
+  { re = 'scope: night vision NightScopeISFX on in the lens', label = "night vision comes on in the lens" },
+  { re = 'image space modifiers on the screen: .*NightScopeISFX', count = 0, label = "not on the whole screen" },
+  { re = 'scope: night vision NightScopeISFX off', label = "and goes when the scope goes down" },
+]

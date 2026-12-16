@@ -1,0 +1,35 @@
+[[scenario]]
+name = "rtgi-entry-physical"
+source = "[design, #3009] docs/design/rtgi-volume.md \"Under Physical lighting\": with the entry's switch on and --graphics-only physical-pbr,no-authored-reflections (Physical lighting without the reflection gate), the Prospector Saloon from a start: the physical RTGI hook installed in the cube's diffuse line, the room solved in the physical source mode (docs/design/rtgi-solver.md \"The physical source\", one line a visit) and admitted under the start's screen, nothing failing to compile"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries. Whether the bounce looks right under Physical lighting is checked in pictures by hand (the gain and floor aids NVF_PLAY_DEBUG_RTGI_PHYSICAL_GAIN / _FLOOR, gain 1 by construction now)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume.wesl", "engine/nvforever/src/rtgi_volume/hook.rs", "engine/nvforever/src/rtgi_volume/entry*",
+  "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/nvforever/src/physical_ibl.rs", "engine/nvf-assets/src/nif_material.rs",
+  "engine/nvforever/src/rtgi_collect/assemble.rs", "engine/nvf-rtgi/src/light.rs", "engine/nvf-rtgi/src/gather.rs", "engine/nvf-rtgi/src/fit.rs", "engine/nvf-rtgi-live/src/kernel.wgsl", "engine/nvf-rtgi-live/src/tables.rs", "engine/nvf-rtgi-live/src/live.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--graphics-only", "physical-pbr,no-authored-reflections"]
+run_seconds = 16
+order = [[
+  "lights: physical PBR linear lighting installed",
+  "lights: physical RTGI volume hook installed",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: solved in physical mode', label = "the saloon solved in the physical source mode" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the saloon, drawn under the start's screen" },
+]]
+expect = [
+  { text = "physical PBR: on", count = 1, label = "the run's switch is on" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: solved in physical mode', count = 1, label = "one physical-mode line for the visit" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the visit" },
+]
+forbid = [
+  { text = "rtgi: the hook is not in the lighting", label = "the physical hook not in the light loop, the saloon in the stock light" },
+  { text = "the physical RTGI volume hook's anchors not found", label = "the physical hook refused" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the saloon falls back to the stock light" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads failed for good" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the physical hook does not compile)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "GPU validation error", label = "a validation error" },
+]

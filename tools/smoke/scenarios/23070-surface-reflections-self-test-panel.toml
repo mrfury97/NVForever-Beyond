@@ -1,0 +1,26 @@
+[[scenario]]
+name = "surface-reflections-self-test-panel"
+source = "[design, #6151] docs/design/graphics-enhanced.md §3.28 \"The reader\", the self-test with a surface to trace: NVF_PLAY_DEBUG_SSR_PANEL=1 lays the mount pack's generated smooth metal (metal20, roughness 0.2, the real NIF material path: nvf-assets pbr_field/reflect.rs `mount_pack_panel`) flat in front of the world camera, so the reflection pass traces pixels, marches them, picks a level of the colour pyramid and reads it, on a 4x view; with NVF_PLAY_DEBUG_SSR_SELF_TEST=1 the picture must not change and the count of traced pixels must be above 0. The developer view's count says the share traced at the reach"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids. Written 2026-12-12 for #6151 S3 (the blur and the reach); first run 2026-12-13 on a dev-aids build of this branch (passes). The panel is 160 x 160 units, 150 ahead of the eye and 50 below it, laid 4 s in. Run it with the Vulkan validation layers on as well."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/surface_buffer.rs", "engine/nvforever/src/surface_buffer/", "engine/nvforever/src/surface_reflections.wesl", "engine/nvforever/src/surface_reflections_check.wesl", "engine/nvforever/src/surface_reflections_downsample.wesl", "engine/nvforever/src/surface_buffer_count.wesl", "engine/nvf-assets/src/surface_buffer.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/pbr_field/reflect.rs", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_DEBUG_SSR_SELF_TEST = "1", NVF_PLAY_DEBUG_SSR_PANEL = "1", NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW = "stats", NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "surface-reflections-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SHOTS = "14:surface_reflections_panel.png" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--msaa", "4", "--no-voice", "--no-messages", "--graphics-only", "authored-materials,authored-reflections,screen-space-reflections"]
+run_seconds = 22
+timeout = 180
+manual = "surface_reflections_panel.png in the run's folder: a flat bright metal panel below the view's middle, reflecting what stands beyond it"
+expect = [
+  { re = 'screen-space reflections: test panel \(developer aid NVF_PLAY_DEBUG_SSR_PANEL; the generated metal, roughness 0\.2\) at ', count = 1, label = "the panel is laid (panel)" },
+  { re = 'screen-space reflections: reach 0\.60 \(full strength under 0\.45\)', count = 1, label = "the default reach (panel)" },
+  { re = 'screen-space reflections self-test: 0 of [1-9]\d* pixels changed \([1-9]\d* traced\)', label = "pixels traced, none changed under the self-test (panel)" },
+  { re = 'surface buffer stats: [0-9.]+% of [1-9]\d* pixels with data; .*; traced at reach 0\.60: [0-9.]*[1-9][0-9.]*%', label = "the count names the reach and a share traced above 0 (panel)" },
+]
+forbid = [
+  { re = 'screen-space reflections self-test: [1-9]\d* of', label = "a pixel the self-test changed with the panel traced" },
+  { text = "screen-space reflections: no test panel", label = "the panel could not be made (is the mount pack mounted?)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (panel)" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error', label = "no shader or validation error (panel)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (panel)" },
+  { text = "panicked", label = "no panic (panel)" },
+]

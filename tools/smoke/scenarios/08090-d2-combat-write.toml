@@ -1,0 +1,14 @@
+[[scenario]]
+name = "d2-combat-write"
+source = "#1578: a nightkin (CrSuperMutant1NightkinGunA, CrNightkinGunScript with an OnStartCombat block) is placed by the player, fights, and the game is saved in the fight; d2-combat-load reads the save"
+areas = ["save", "scripts"]
+paths = ["crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/game.rs"]
+env = { NVFOREVER_HOME = "d2-combat-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "14:call:player:PlaceAtMe:CrSuperMutant1NightkinGunA:1:400:0,14.5:combat:0xFF000000:player", NVF_PLAY_TEST_CONSOLE = "26:player.isincombat;save bh-d2;27:close" }
+note = "PlaceAtMe's distance and direction do nothing (functions/objects.rs), so the nightkin lands on the player with the player's heading; whether its first look finds the player in view depended on which way the two were pushed apart, and in 2 of 3 runs it only noticed the player 440 units later, after the save (#5949). The aid's StartCombat at 14.5 s makes the fight certain; OnStartCombat still runs once, when it first reaches Combat."
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 31
+expect = [
+  { text = "script: OnStartCombat of FalloutNV.esm|SCPT 0x000EAAFF ran on Some(0xFF000000)", count = 1, label = "the combat-start block runs once in the first fight" },
+  { re = 'console: IsInCombat on player >> 1\.00', label = "the player is in the fight when saving" },
+  { re = 'save: wrote .*bh-d2\.nvfsave', label = "the mid-fight save is written" },
+]

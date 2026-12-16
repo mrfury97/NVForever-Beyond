@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-items-repair-fallback"
+source = "[design] pipboy.md section 5.2.1: the repair list has its own file, not read here: while it is open the page is not eligible and the hand-built body draws it, with no warning; when it closes the page is drawn from its tiles again"
+note = "pipboy-repair's two worn pistols; the Repair button's click is not tried here: its place is the file's."
+areas = ["ui", "repair", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/pipboy/repair.rs", "engine/nvf-play/src/pipboy/frame.rs"]
+env = { NVFOREVER_HOME = "tiles-items-repair-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItemHealthPercent:Weap10mmPistol:1:0.4,9.5:call:player:AddItemHealthPercent:Weap10mmPistol:1:0.3", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=items,27:tab=0,29:repair=open,31:repair=cancel,33:close", NVF_PLAY_TEST_TILE_MENUS = "InventoryMenu", NVF_PLAY_TEST_SHOTS = "30:tiles_items_repair_list.png,32:tiles_items_after_repair_list.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 36
+expect = [
+  { re = 'pipboy repair: open 10mm Pistol at [34]0% \(Repair \d+\): 10mm Pistol [34]0%', label = "the aid opens the list, the hand-built way" },
+  { text = "InventoryMenu drawn by hand", count = 0, label = "not eligible is no failure" },
+  { re = 'tiles: InventoryMenu page from tiles: ', min = 2, label = "from its tiles before the list and after it" },
+]
+order = [[{ re = 'tiles: InventoryMenu page from tiles: ' }, "pipboy repair: open", { re = 'tiles: InventoryMenu page from tiles: ', label = "written again when the list closes" }]]

@@ -38,6 +38,8 @@ pub struct Message {
     pub icon: String,
     /// How strongly it is drawn, 0 to 1 (`CornerMessages::strength`).
     pub strength: f64,
+    /// The note's record, for the log (`script_events::Note::source`).
+    pub source: Option<String>,
 }
 
 /// A quest line on screen.
@@ -423,7 +425,10 @@ pub type WidthsWritten = std::collections::HashMap<TileId, Written>;
 /// A line for the log when what an area shows changes (smoke reads these).
 pub fn describe(n: &Notices) -> [Option<String>; 4] {
     [
-        n.message.as_ref().map(|m| format!("tiles: Messages text \"{}\"", m.text.trim().replace('\n', " / "))),
+        n.message.as_ref().map(|m| {
+            let tag = m.source.as_deref().map_or(String::new(), |s| format!(" [{s}]"));
+            format!("tiles: Messages text \"{}\"{tag}", m.text.trim().replace('\n', " / "))
+        }),
         n.quest.as_ref().map(|q| match q {
             Quest::Banner { label, name, .. } => format!("tiles: QuestReminder banner {label}: {}", name.trim().to_uppercase()),
             Quest::Objectives { list, .. } => format!("tiles: QuestReminder {} objectives: {}", list.len(), list.iter().map(|o| o.0.as_str()).collect::<Vec<_>>().join(" | ")),
@@ -492,30 +497,30 @@ mod tests {
     }
 
     fn message(text: &str, strength: f64) -> Notices {
-        Notices { message: Some(Message { text: text.into(), icon: "interface\\icons\\message icons\\glow_message_vaultboy_neutral.dds".into(), strength }), ..Default::default() }
+        Notices { message: Some(Message { text: text.into(), icon: "interface\\icons\\message icons\\glow_message_vaultboy_neutral.dds".into(), strength, source: None }), ..Default::default() }
     }
 
     #[test]
     fn the_message_copies_are_made_in_the_observed_order_and_fade_with_the_queue() {
         let mut ui = hud();
-        write(&mut ui, &message("You are now Well Rested!", 0.5), &lines);
+        write(&mut ui, &message("You can now rest easier!", 0.5), &lines);
         // *:0 the bracket, *:1 the text, *:2 the icon, as read in the original (hud.md §14.11).
         assert_eq!(ui.tile(ui.find_tile("HUDMainMenu/Messages/*:0").unwrap()).name, "message_bracket");
         assert_eq!(ui.tile(ui.find_tile("HUDMainMenu/Messages/*:1").unwrap()).name, "justify_left_text");
         assert_eq!(ui.tile(ui.find_tile("HUDMainMenu/Messages/*:2").unwrap()).name, "message_icon");
         assert_eq!((f(&ui, "Messages/*:1/x"), f(&ui, "Messages/*:1/y"), f(&ui, "Messages/*:1/depth")), (130.0, 5.0, 2.0));
         assert_eq!(f(&ui, "Messages/*:1/wrapwidth"), 330.0);
-        assert_eq!(ui.get_string("HUDMainMenu/Messages/*:1/string").as_deref(), Some("You are now Well Rested!"));
+        assert_eq!(ui.get_string("HUDMainMenu/Messages/*:1/string").as_deref(), Some("You can now rest easier!"));
         // Half way in: the text and icon at half alpha, the bracket fainter.
         assert_eq!((f(&ui, "Messages/*:1/alpha"), f(&ui, "Messages/*:2/alpha")), (127.5, 127.5));
         assert!((f(&ui, "Messages/*:0/alpha") - 127.5 * BRACKET_STRENGTH).abs() < 1e-9);
         assert_eq!(ui.get_string("HUDMainMenu/Messages/*:2/filename").as_deref(), Some("interface\\icons\\message icons\\glow_message_vaultboy_neutral.dds"));
         // Written again: no more copies; gone: alpha 0, the text kept (as the original's).
-        write(&mut ui, &message("You are now Well Rested!", 1.0), &lines);
+        write(&mut ui, &message("You can now rest easier!", 1.0), &lines);
         write(&mut ui, &Notices::default(), &lines);
         assert_eq!(ui.tile(ui.find_tile("HUDMainMenu/Messages").unwrap()).children.len(), 3);
         assert_eq!((f(&ui, "Messages/*:0/alpha"), f(&ui, "Messages/*:1/alpha"), f(&ui, "Messages/*:2/alpha")), (0.0, 0.0, 0.0));
-        assert_eq!(ui.get_string("HUDMainMenu/Messages/*:1/string").as_deref(), Some("You are now Well Rested!"));
+        assert_eq!(ui.get_string("HUDMainMenu/Messages/*:1/string").as_deref(), Some("You can now rest easier!"));
         // The copies are the code's, not a mod's.
         let menu = ui.menu(HUD).unwrap();
         assert!(ui.mod_added_tiles(menu).is_empty());
@@ -754,14 +759,14 @@ mod tests {
     #[test]
     fn the_log_names_what_each_area_shows() {
         let n = Notices {
-            message: Some(Message { text: "Two\nlines".into(), icon: String::new(), strength: 1.0 }),
+            message: Some(Message { text: "Two\nlines".into(), icon: String::new(), strength: 1.0, source: Some("message 0000ABCD".into()) }),
             quest: Some(Quest::Banner { label: "You have discovered".into(), name: "Goodsprings".into(), strength: 1.0, discovered: true }),
             subtitles: vec!["Hi.".into()],
         };
         assert_eq!(
             describe(&n),
             [
-                Some("tiles: Messages text \"Two / lines\"".to_string()),
+                Some("tiles: Messages text \"Two / lines\" [message 0000ABCD]".to_string()),
                 Some("tiles: QuestReminder banner You have discovered: GOODSPRINGS".to_string()),
                 Some("tiles: Region_Location banner You have discovered: GOODSPRINGS (not drawn)".to_string()),
                 Some("tiles: Subtitles text \"Hi.\"".to_string()),

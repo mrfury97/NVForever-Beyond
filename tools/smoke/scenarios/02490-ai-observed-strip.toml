@@ -1,0 +1,19 @@
+[[scenario]]
+name = "ai-observed-strip"
+kind = "tool"
+source = "docs/spec-notes/npc-behaviour-compare.md §10: the Strip's crowd against the original's AI observer capture (campaign strip, session strip_evening, 6 game hours from nvfstrip, 2026-10-19)"
+areas = ["ai"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/package.rs", "crates/fnv-ai/", "crates/fnvtool/src/ai_*.rs"]
+requires = ["NVF_OBSERVER_STRIP"]
+note = "NVF_OBSERVER_STRIP: the strip capture (obs_strip_01_strip_evening.*.jsonl, private). The crowd is placed disabled and its packages read the quest variable VStreetFluffNPC 52, which the game's scripts set on the Strip: the run enables the actors the capture saw enabled and sets the variable (--quest-var)"
+commands = [
+  ["ai", "run", "{data}", "{masters}", "--schema", "schemas/fnv", "--actor", "MrHoldoutREF", "--actor", "VStreetBot02REF", "--actor", "VStripNCRMPAREF", "--actor", "VStripNCRMPBREF", "--actor", "VStreetHooker01REF", "--actor", "VStreetHooker02REF", "--actor", "VStreetHooker03REF", "--actor", "VStreetGamblerAREF", "--actor", "VStreetGamblerBREF", "--actor", "VStreetGamblerCREF", "--actor", "VStreetTravelerAREF", "--actor", "VStreetTravelerBREF", "--actor", "VMQTopsSecMessengerREF", "--quest-var", "VStreetFluffNPC:52=1", "--samples", "{env:NVF_OBSERVER_STRIP}"],
+]
+expect = [
+  { json = "files.*.actors.?actor=MrHoldoutREF.same_package", range = [1150, 100000] },
+  { json = "files.*.actors.?actor=VStreetHooker01REF.same_package", range = [1150, 100000] },
+  { json = "files.*.actors.?actor=VStreetGamblerAREF.same_package", range = [1150, 100000] },
+  { json = "files.*.actors.?actor=VStreetTravelerBREF.same_package", range = [1150, 100000] },
+  { json = "files.*.actors.?actor=VStripNCRMPAREF.same_package", range = [1100, 100000] },
+]
+manual = "2026-10-19: 97-100 % of 1,219 samples on the same package for these actors (VStripNCRMPBREF 83 %: the SS2 escort a scene script gives); explain a change against npc-behaviour-compare.md §10"

@@ -1,0 +1,23 @@
+[[scenario]]
+name = "visual-preset-sky-consistency"
+source = "#7524 slice 3 (docs/design/tonemapping-presets.md): under Physical lighting with volumetric clouds and water effects, switching to AgX Neutral and Smoke Stage 2 (AgX curve + sky/sun/ambient/sky_saturation overrides) compiles tone_input.wesl/sky.wesl/volumetric_clouds.wesl cleanly and runs without shader or rendering errors"
+areas = ["graphics", "ui"]
+paths = ["engine/nvf-assets/src/tone_input.wesl", "engine/nvf-assets/src/tone_input.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/sky.wesl", "engine/nvforever/src/volumetric_clouds.rs", "engine/nvforever/src/water.rs", "engine/nvforever/src/underwater_caustics.rs"]
+note = "NVF_PLAY_TEST_TONE_PRESET=2 seeds Smoke Stage 2 (AgX curve + sky/sun/ambient/sky_saturation). Picks Default, AgX Neutral, then Smoke Stage 2 at Goodsprings with Physical lighting, volumetric clouds and water effects active, then toggles A/B bypass off and back."
+env = { NVFOREVER_HOME = "visual-preset-sky-consistency-home", NVF_PLAY_TEST_TONE_PRESET = "2", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:13", NVF_PLAY_TEST_SETTINGS = "9:page,10:tonemap-preset=Default,11:tonemap-preset=AgX Neutral,12:tonemap-preset=Smoke Stage 2,12.5:bind:Toggle Visual Preset=F11", NVF_PLAY_TEST_KEYS = "15:f11,17:f11" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "14.5", "--graphics-only", "physical-pbr,glow,bloom,volumetric-clouds,water-effects", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 20
+order = [[
+  { text = "NVF_PLAY_TEST_TONE_PRESET: wrote", label = "the stage 2 preset is written into the run's home" },
+  { text = "settings: tonemap-preset AgX Neutral", label = "the settings row picks AgX Neutral" },
+  { text = "tonemapping presets: AgX Neutral (curve agx", label = "AgX Neutral applies with AgX sky inverse" },
+  { text = "settings: tonemap-preset Smoke Stage 2", label = "the settings row picks Smoke Stage 2" },
+  { text = "tonemapping presets: Smoke Stage 2 (curve agx", label = "Smoke Stage 2 applies sky/sun/ambient/sky_saturation + AgX" },
+  { text = "tonemapping presets: Smoke Stage 2 bypassed (showing Default)", label = "Toggle Visual Preset bypasses to Default" },
+  { text = "tonemapping presets: Smoke Stage 2 restored", label = "the second press restores Smoke Stage 2" },
+]]
+forbid = [
+  { re = 'tonemapping presets: .* left out: ', label = "preset file refused" },
+  { text = "Shader validation error", label = "sky/tone_input/volumetric_clouds shader failed WGSL validation" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "dialogue-zoom-off"
+source = "docs/design/dialogue-play.md §8.8: the dialogue-zoom setting off (--no-dialogue-zoom)"
+note = "As dialogue-zoom: the turn still happens, the field of view is left alone and nothing is blurred"
+areas = ["dialogue", "camera"]
+paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/dialogue_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "4" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--no-dialogue-zoom"]
+run_seconds = 40
+expect = [
+  { text = "dialogue zoom is off (--no-dialogue-zoom)", label = "the switch is read" },
+  { re = 'dialogue look: the view turns to', label = "the opening turn still happens" },
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation ends" },
+  { re = 'dialogue zoom: (in on|out from)', count = 0, label = "no close-up" },
+  { re = 'depth of field: .*\(dialogue\)', count = 0, label = "no blur" },
+]

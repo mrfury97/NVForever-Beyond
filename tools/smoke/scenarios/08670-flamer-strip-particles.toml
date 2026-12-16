@@ -1,0 +1,14 @@
+[[scenario]]
+name = "flamer-strip-particles"
+source = "the owner (2026-10-20): every particle system of the weapon effect models drawn (docs/spec-notes/particles.md §6.2): the flamer's projectile model emits its strip system (flame ribbons) besides its add-on node's flame"
+areas = ["combat", "particles"]
+paths = ["engine/nvforever/src/particles.rs", "engine/nvf-assets/src/particles.rs", "engine/nvforever/src/shot_fx.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "0000432D", NVF_PLAY_TEST_GIVE = "00029371:200", NVF_PLAY_TEST_LOOK = "2:46:-4", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire,6.3:fire,6.6:fire,6.9:fire,7.2:fire", NVF_PLAY_TEST_SHOTS = "6.4:flamer_strips_1.png,7:flamer_strips_2.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 12
+expect = [
+  { re = 'particles: model meshes.projectiles.flamerflame01.nif: 1 system\(s\) \[FireStrips01 30/s, at most 12, strips of 4 points every 0\.033 s\]' },
+  { re = 'particles: add-on node 36 ' },
+  { re = 'particles: born in meshes.projectiles.flamerflame01.nif: FireStrips01 [1-9]', label = "the flame strips are born" },
+  { re = 'particles: model .*not read', count = 0, label = "every particle block of the models read" },
+]

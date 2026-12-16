@@ -583,6 +583,57 @@ mod tests {
         assert!((g.hdr.v[HDR_TARGET_LUM] - 5.6).abs() < 1e-5);
     }
 
+    /// The two records VCG00 stage 0 applies, with the keys issue #5603 reads from the
+    /// master [observed: `fnvtool esm decode`]: neither is animatable; WhiteISFX's fade
+    /// colour is white at alpha 1 at time 0 and alpha 0 at time 1; MQ08AllBlackedOutISFX's
+    /// Cinematic Brightness multiplier is 0 at time 0 and 1 at time 1.
+    fn opening_records() -> (ImageModifier, ImageModifier) {
+        let white = fade(&[(0.0, [1.0, 1.0, 1.0, 1.0]), (1.0, [1.0, 1.0, 1.0, 0.0])], false, 1.0);
+        let mut blackout = ImageModifier { animatable: false, duration: 1.0, ..Default::default() };
+        blackout.brightness.mult = Track(vec![(0.0, 0.0), (1.0, 1.0)]);
+        (white, blackout)
+    }
+
+    /// One display value of the picture after the grade's brightness and the fade colour,
+    /// as image-modifiers.md §5 lays them (the fade mixed in last, by its alpha).
+    fn shown(scene: f32, e: &ScreenEffect) -> [f32; 3] {
+        let graded = scene * (e.cinematic.brightness.mult) + e.cinematic.brightness.add;
+        std::array::from_fn(|i| graded + (e.fade[i] - graded) * e.fade[3])
+    }
+
+    #[test]
+    fn the_opening_stays_white_until_vcg01_takes_the_white_off() {
+        // Issue #5603: the 3 s of VCG00 stage 90's timer after the intro film. The original
+        // shows white there [observed: layer5-captures.md §10.2, `q5d_trial_open`].
+        let (white, blackout) = opening_records();
+        // Seconds since stage 0 applied them: at once, through the 3 s timer, and as if they
+        // had aged through a whole film first (here the intro plays before the opening's
+        // scripts start, so they cannot; a record that is not animatable stays at its first
+        // keys however long it has been on, so a film played out or skipped is the same).
+        for t in [0.0, 0.5, 1.0, 3.0, 180.0, 183.0] {
+            // Stage 0 applies both; stage 90 applies the blackout again (a stacked
+            // instance, drawn once per form). Their order changes nothing.
+            for effects in [vec![white.at(t), blackout.at(t)], vec![blackout.at(t), white.at(t)], vec![white.at(t), blackout.at(t), blackout.at(t)]] {
+                let e = combine(&effects);
+                assert_eq!(e.fade, [1.0; 4], "at {t} s");
+                assert_eq!(e.cinematic.brightness.mult, 0.0, "at {t} s");
+                // Nothing of the room shows, lit or dark.
+                for scene in [0.0, 0.4, 1.0, 8.0] {
+                    assert_eq!(shown(scene, &e), [1.0; 3], "at {t} s, scene {scene}");
+                }
+            }
+            // Stage 100 takes the blackout off (both instances, one RemoveImageSpaceModifier)
+            // and sets VCG01 stage 0 in the same script: the frame between, WhiteISFX alone,
+            // is still all white.
+            let e = combine(&[white.at(t)]);
+            assert_eq!((e.fade, e.cinematic.brightness.mult), ([1.0; 4], 1.0));
+            assert_eq!(shown(0.4, &e), [1.0; 3]);
+            assert!(!white.finished(t) && !blackout.finished(t));
+        }
+        // VCG01 stage 0 takes WhiteISFX off: with neither left the picture is untouched.
+        assert!(combine(&[]).is_identity());
+    }
+
     #[test]
     fn combining() {
         assert!(combine(&[]).is_identity());

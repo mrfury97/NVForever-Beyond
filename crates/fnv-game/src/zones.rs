@@ -85,6 +85,17 @@ impl<'a> Game<'a> {
         data.template_source_at_with(base, seed, at, from_template, &|id| self.actor_list_override(id))
     }
 
+    /// Like [`Game::template_source`], returning only the resolved FormID so
+    /// runtime-only overlay actors resolve cleanly without requiring a static borrow.
+    pub fn template_source_id(&self, base: FormId, r: FormId, from_template: fn(&ActorDef) -> bool) -> Option<FormId> {
+        self.runtime_template_source_id(base, self.pick_seed(r), self.leveled_at(r), from_template)
+    }
+
+    /// Like [`Game::runtime_template_source`], returning only the resolved FormID.
+    pub fn runtime_template_source_id(&self, base: FormId, seed: FormId, at: LevelAt, from_template: fn(&ActorDef) -> bool) -> Option<FormId> {
+        self.data.template_source_id_at_with(base, seed, at, from_template, &|id| self.actor_list_override(id))
+    }
+
     /// The creature whose own Is Ghost and Invulnerable flags `r` (placed with `base`)
     /// has, its leveled lists read at its level with its pick seed
     /// ([`crate::data::GameData::own_flags_source_at_with`]).
@@ -95,22 +106,32 @@ impl<'a> Game<'a> {
 
     /// The actor base whose name `r` (placed with `base`) is shown by, at its level.
     pub fn display_base(&self, base: FormId, r: FormId) -> FormId {
-        self.template_source(base, r, |d| d.template_base).map_or(base, |(id, _)| id)
+        self.template_source_id(base, r, |d| d.template_base).unwrap_or(base)
     }
 
-    /// Minor actor flags from the same runtime list view as drawing and gameplay.
+    /// Minor actor flags from the same runtime list view as drawing and gameplay, through
+    /// the "Use Model/Animation" template as [`crate::data::GameData::minor_flags`], with
+    /// the session's SetActorBaseFlags overrides.
     pub fn runtime_minor_flags(&self, base: FormId, seed: FormId, at: LevelAt) -> crate::templates::MinorFlags {
         use crate::actor_values::acbs;
-        self.runtime_template_source(base, seed, at, |d| d.template_base).map_or(Default::default(), |(id, d)| {
+        self.data.template_source_resolved_at_with(base, seed, at, |d| d.template_model, &|id| self.actor_list_override(id)).map_or(Default::default(), |(id, d)| {
             let crea = &d.sig == b"CREA";
             crate::templates::MinorFlags {
-                not_pushable: self.acbs_flag(id, d, acbs::NOT_PUSHABLE, |d| d.not_pushable),
-                no_head_track: self.acbs_flag(id, d, acbs::NO_HEAD_TRACK, |d| d.no_head_track),
-                no_head: crea && self.acbs_flag(id, d, acbs::NO_HEAD, |d| d.no_head),
-                no_right_arm: crea && self.acbs_flag(id, d, acbs::NO_RIGHT_ARM, |d| d.no_right_arm),
-                no_left_arm: crea && self.acbs_flag(id, d, acbs::NO_LEFT_ARM, |d| d.no_left_arm),
+                not_pushable: self.acbs_flag(id, &d, acbs::NOT_PUSHABLE, |d| d.not_pushable),
+                no_head_track: self.acbs_flag(id, &d, acbs::NO_HEAD_TRACK, |d| d.no_head_track),
+                no_head: crea && self.acbs_flag(id, &d, acbs::NO_HEAD, |d| d.no_head),
+                no_right_arm: crea && self.acbs_flag(id, &d, acbs::NO_RIGHT_ARM, |d| d.no_right_arm),
+                no_left_arm: crea && self.acbs_flag(id, &d, acbs::NO_LEFT_ARM, |d| d.no_left_arm),
             }
         })
+    }
+
+    /// Whether actor `r` has ACBS Not Pushable (bit 27) as it runs now (its template chain
+    /// at its level, a SetActorBaseFlags change included): nothing pushes it aside, neither
+    /// the player nor other actors [documented: GECK wiki, Animation Tab: "Not Pushable:
+    /// Cannot be pushed by the player, NPCs or other forces"; actor-fields.md §1].
+    pub fn not_pushable(&self, r: FormId) -> bool {
+        crate::functions::base_of(self, r).is_some_and(|base| self.runtime_minor_flags(base, self.pick_seed(r), self.leveled_at(r)).not_pushable)
     }
 
     /// The base form whose voice type `r` (placed with `base`) speaks with: the "Traits"
@@ -131,7 +152,7 @@ impl<'a> Game<'a> {
         // ResurrectActor rolled its picks again, so a resurrected actor speaks with the
         // voice of the entry it now shows.
         let seed = fnv_sim::leveled::roll_seed(r, self.extra.get(&r).map_or(0, |e| e.rolls));
-        self.data.template_source_at_with(base, seed, at, |d| d.template_traits, &|id| self.actor_list_override(id)).map_or(base, |(id, _)| id)
+        self.data.template_source_id_at_with(base, seed, at, |d| d.template_traits, &|id| self.actor_list_override(id)).unwrap_or(base)
     }
 
     /// `cell` comes into the loaded area: its encounter zone gets its level if it has none,
@@ -176,7 +197,7 @@ impl<'a> Game<'a> {
         }
         // Carried items not rolled yet come from the pick at this level.
         if reroll || self.world.peek(r).is_none() {
-            let source = self.template_source(p.base, r, |d| d.template_inventory).map(|(s, _)| s).filter(|&s| s != p.base);
+            let source = self.template_source_id(p.base, r, |d| d.template_inventory).filter(|&s| s != p.base);
             self.world.set_inventory_source(r, source);
         }
         let (base, list) = self.chain_end(p.base, crate::templates::Picks::at(self.pick_seed(r), at));
@@ -193,7 +214,7 @@ impl<'a> Game<'a> {
         let lists = |id| self.actor_list_override(id);
         let mut id = self.data.actor_base_with(base, &mut picks, &lists);
         for _ in 0..16 {
-            let Some(next) = id.and_then(|i| self.data.actors.get(&i)).and_then(|d| d.template).and_then(|t| self.data.actor_base_with(t, &mut picks, &lists)) else { break };
+            let Some(next) = id.and_then(|i| self.data.runtime_actor(i)).and_then(|d| d.template).and_then(|t| self.data.actor_base_with(t, &mut picks, &lists)) else { break };
             if Some(next) == id {
                 break;
             }

@@ -1,13 +1,63 @@
 //! Mod-list rules that do not draw the window: names, priority,
 //! a profile comparison, archive names, and a pack of the three list files.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A folder at the top of the mods folder that is not a mod: an asset or installer folder, a
 /// folder the game writes, a separator's (`fnv_install::plugins::not_a_mod_folder`).
 pub fn is_tool_dir(name: &str) -> bool {
     fnv_install::plugins::not_a_mod_folder(name)
+}
+
+/// Each mod's plugins, `mod<TAB>plugin` a line, in the launcher home: what a mod held when its
+/// folder was last there, so a missing mod's plugins can keep their places.
+pub const MOD_PLUGINS: &str = "mod-plugins.txt";
+
+/// [`MOD_PLUGINS`] by mod name in lower case. A line without a tab is skipped.
+pub fn read_mod_plugins(text: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for line in text.lines() {
+        if let Some((name, plugin)) = line.trim_start_matches('\u{feff}').split_once('\t') {
+            out.entry(name.to_ascii_lowercase()).or_default().insert(plugin.trim_end().to_string());
+        }
+    }
+    out
+}
+
+pub fn mod_plugins_text(map: &BTreeMap<String, BTreeSet<String>>) -> String {
+    map.iter().flat_map(|(name, plugins)| plugins.iter().map(move |plugin| format!("{name}\t{plugin}\r\n"))).collect()
+}
+
+/// The mod folders under `mods`, in name order. `None` when the folder could not be read.
+pub fn mod_folders(mods: &Path) -> Option<Vec<String>> {
+    let mut found: Vec<String> = std::fs::read_dir(mods)
+        .ok()?
+        .flatten()
+        // A directory link is a mod folder. A file is not.
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|name| !is_tool_dir(name))
+        .collect();
+    found.sort_by_key(|name| name.to_ascii_lowercase());
+    Some(found)
+}
+
+/// `mod-order.txt` of `home_root` with every folder of `mods` it does not name added at the
+/// bottom, off, and the names added. `None` when nothing is new, or when there is no list yet
+/// (then everything is on). The game loads a folder the list does not name, so this runs before
+/// a start.
+pub fn list_with_new_folders(home_root: &Path, mods: &Path) -> Option<(Vec<fnv_install::mod_order::ModLine>, Vec<String>)> {
+    let text = std::fs::read_to_string(home_root.join("mod-order.txt")).ok()?;
+    let mut rows = fnv_install::mod_order::read_mod_order(&text);
+    let mut added = Vec::new();
+    for name in mod_folders(mods)? {
+        if !rows.iter().any(|row| !row.separator && row.name.eq_ignore_ascii_case(&name)) {
+            added.push(name.clone());
+            rows.push(fnv_install::mod_order::ModLine::module(name, false));
+        }
+    }
+    (!added.is_empty()).then_some((rows, added))
 }
 
 /// A mod's priority as the Priority column shows it: 0 at the top, one more per mod down the
@@ -414,6 +464,88 @@ pub fn append_log(path: &Path, line: &str) -> Result<(), String> {
     writeln!(file, "{line}").map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// A list and its lock side file with the mod `from` renamed `to`, written back in MO2's form
+/// (`modlist_text`) and the side file's (`locks_text`); `None` when the list does not hold
+/// `from`. `rows` is the list as read (lowest priority first). Order, on/off, locks and the
+/// separators' colours and folds are kept. [design]
+pub fn rename_in_list(mut rows: Vec<fnv_install::mod_order::ModLine>, locks: &str, from: &str, to: &str) -> Option<(String, String)> {
+    fnv_install::mod_order::apply_side_file(&mut rows, locks);
+    if !rows.iter().any(|r| !r.separator && r.name.eq_ignore_ascii_case(from)) {
+        return None;
+    }
+    // A line already naming `to` is stale (a mod of that name removed while this list was
+    // closed): it goes, so the list does not name the renamed mod twice.
+    rows.retain(|r| r.separator || !r.name.eq_ignore_ascii_case(to));
+    let mut hit = false;
+    for row in rows.iter_mut().filter(|r| !r.separator && r.name.eq_ignore_ascii_case(from)) {
+        row.name = to.to_string();
+        hit = true;
+    }
+    hit.then(|| (fnv_install::mod_order::modlist_text(&rows), fnv_install::mod_order::locks_text(&rows)))
+}
+
+/// Moves a mod's launcher-side folder (`mod-meta/<from>`: its note, install source and
+/// installer choices) to `mod-meta/<to>`. One already at `<to>`, left by a mod removed earlier,
+/// goes into `recycle` first. Nothing to move is not an error. [design]
+pub fn move_mod_meta(meta: &Path, recycle: &Path, from: &str, to: &str) -> Result<(), String> {
+    let src = meta.join(from);
+    if !src.is_dir() {
+        return Ok(());
+    }
+    let dest = meta.join(to);
+    if dest.exists() {
+        std::fs::create_dir_all(recycle).map_err(|e| format!("{}: {e}", recycle.display()))?;
+        let mut aside = recycle.join(format!("mod-meta {to}"));
+        if aside.exists() {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            aside = recycle.join(format!("mod-meta {to} {stamp}"));
+        }
+        std::fs::rename(&dest, &aside).map_err(|e| format!("{}: {e}", dest.display()))?;
+    }
+    std::fs::rename(&src, &dest).map_err(|e| format!("{}: {e}", src.display()))
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::{move_mod_meta, rename_in_list};
+    use fnv_install::mod_order::{read_mod_order, read_modlist};
+
+    #[test]
+    fn a_rename_keeps_the_order_the_locks_and_the_separators() {
+        let list = "+Top\r\n-Armour_separator\r\n+Old Name\r\n-Off Mod\r\n";
+        let locks = "Old Name\r\nsep:Armour\t#FF0000\t1\r\n";
+        let (list2, locks2) = rename_in_list(read_modlist(list), locks, "old name", "New Name").unwrap();
+        assert_eq!(list2, "+Top\r\n-Armour_separator\r\n+New Name\r\n-Off Mod\r\n");
+        assert_eq!(locks2, "New Name\r\nsep:Armour\t#FF0000\t1\r\n");
+        // The home's mod-order.txt is read the same way and written in the same form.
+        assert!(rename_in_list(read_mod_order(list), "", "Old Name", "New Name").is_some());
+        // A stale line under the new name goes; the renamed mod keeps its own place and state.
+        let stale = "+New Name\r\n+Old Name\r\n";
+        let (list3, _) = rename_in_list(read_modlist(stale), "", "Old Name", "New Name").unwrap();
+        assert_eq!(list3, "+New Name\r\n");
+        // A list without the mod is left alone.
+        assert!(rename_in_list(read_modlist(list), locks, "Elsewhere", "New Name").is_none());
+    }
+
+    #[test]
+    fn the_mod_meta_folder_follows_and_a_stale_one_goes_to_recycle() {
+        let t = std::env::temp_dir().join(format!("nvf-rename-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (meta, recycle) = (t.join("mod-meta"), t.join("recycle"));
+        std::fs::create_dir_all(meta.join("Old")).unwrap();
+        std::fs::write(meta.join("Old").join("source.txt"), "C:/downloads/old.7z\n\n2026").unwrap();
+        std::fs::create_dir_all(meta.join("New")).unwrap();
+        std::fs::write(meta.join("New").join("note.txt"), "left by a removed mod").unwrap();
+        move_mod_meta(&meta, &recycle, "Old", "New").unwrap();
+        assert!(!meta.join("Old").exists());
+        assert_eq!(std::fs::read_to_string(meta.join("New").join("source.txt")).unwrap(), "C:/downloads/old.7z\n\n2026");
+        assert_eq!(std::fs::read_to_string(recycle.join("mod-meta New").join("note.txt")).unwrap(), "left by a removed mod");
+        // A mod with no launcher-side folder: nothing to do.
+        move_mod_meta(&meta, &recycle, "Never", "Other").unwrap();
+        std::fs::remove_dir_all(&t).ok();
+    }
+}
+
 /// Each plugin's mod index, in list order: its place among the plugins that load (on, and not
 /// `left_out`: missing, unreadable or left out for its masters), counted from 0, which is the first byte of the form IDs it adds.
 /// `None` for a plugin that does not load, and for one past the 255th: 0xFE is the last index a
@@ -532,6 +664,32 @@ mod master_check_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mod_plugins_file_round_trips_by_name_without_case() {
+        let map = read_mod_plugins("\u{feff}Pack\tOne.esp\r\npack\tTwo.esp\r\nno tab\r\n");
+        assert_eq!(map["pack"].iter().collect::<Vec<_>>(), ["One.esp", "Two.esp"]);
+        assert_eq!(read_mod_plugins(&mod_plugins_text(&map)), map);
+    }
+
+    #[test]
+    fn new_folders_are_listed_off_only_once_there_is_a_list() {
+        let home = std::env::temp_dir().join(format!("nvf-new-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let mods = home.join("mods");
+        for name in ["Listed", "Copied In", "meshes"] {
+            std::fs::create_dir_all(mods.join(name)).unwrap();
+        }
+        assert!(list_with_new_folders(&home, &mods).is_none(), "no list yet: every folder stays on");
+        std::fs::write(home.join("mod-order.txt"), "+Gone\r\n+Listed\r\n").unwrap();
+        let (rows, added) = list_with_new_folders(&home, &mods).unwrap();
+        assert_eq!(added, ["Copied In"], "the hand-copied folder is the one added");
+        let seen: Vec<(&str, bool)> = rows.iter().map(|r| (r.name.as_str(), r.on)).collect();
+        assert_eq!(seen, [("Listed", true), ("Gone", true), ("Copied In", false)]);
+        std::fs::write(home.join("mod-order.txt"), fnv_install::mod_order::modlist_text(&rows)).unwrap();
+        assert!(list_with_new_folders(&home, &mods).is_none());
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn tool_folders_are_not_mods() {

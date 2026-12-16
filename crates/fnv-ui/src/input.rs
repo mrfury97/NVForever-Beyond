@@ -678,7 +678,7 @@ impl Pointer {
         }
         let more = if by == By::Pointer { self.click_steps.saturating_sub(1) } else { 0 };
         match self.pulsed.iter_mut().find(|p| p.0 == t) {
-            Some(p) => p.1 = more,
+            Some(p) => p.1 = p.1.max(more),
             None => self.pulsed.push((t, more)),
         }
         Click { tile: t, id: ui.tile(t).get("id").map(Value::num), by, stamp: self.stamp }
@@ -1563,5 +1563,65 @@ mod tests {
         assert!(p.focus_tile(&mut ui, cancel, true));
         let r = p.step(&mut ui, &[menu], &Input { press: true, ..over_ok }, &no_measure);
         assert_eq!(r.clicks, [Click { tile: ok, id: Some(1.0), by: By::Pointer, stamp: 0 }]);
+    }
+
+    #[test]
+    fn pointer_and_pc_key_same_tile_preserves_two_step_pulse() {
+        let clicked = |ui: &Ui, path: &str| ui.get_float(path);
+
+        // Same-tile pointer press + _PCButton shortcut preserves the 2-step pointer hold (1, 1, 0)
+        // while keeping both separate click reports.
+        let (mut ui, menu) = tree();
+        let ok = id(&ui, "TestMenu/Main/OkButton");
+        let cancel = id(&ui, "TestMenu/Main/CancelButton");
+        let mut p = Pointer { click_steps: 2, ..Pointer::default() };
+        p.step(&mut ui, &[menu], &at(120.0, 115.0), &no_measure);
+        let r = p.step(&mut ui, &[menu], &Input { press: true, keys: vec!["s".into()], ..at(120.0, 115.0) }, &no_measure);
+        assert_eq!(
+            r.clicks,
+            [
+                Click { tile: ok, id: Some(1.0), by: By::Pointer, stamp: 0 },
+                Click { tile: ok, id: Some(1.0), by: By::Key("s".into()), stamp: 0 },
+            ]
+        );
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(1.0));
+        assert!(p.step(&mut ui, &[menu], &at(120.0, 115.0), &no_measure).clicks.is_empty());
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(1.0));
+        p.step(&mut ui, &[menu], &at(120.0, 115.0), &no_measure);
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(0.0));
+
+        // Pointer-only still holds 1, 1, 0.
+        p.step(&mut ui, &[menu], &Input { press: true, ..at(120.0, 115.0) }, &no_measure);
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(1.0));
+        p.step(&mut ui, &[menu], &at(120.0, 115.0), &no_measure);
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(1.0));
+        p.step(&mut ui, &[menu], &at(120.0, 115.0), &no_measure);
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(0.0));
+
+        // Key-only stays 1, 0, 0.
+        let r = p.step(&mut ui, &[menu], &Input { keys: vec!["s".into()], ..at(10.0, 10.0) }, &no_measure);
+        assert_eq!(r.clicks, [Click { tile: ok, id: Some(1.0), by: By::Key("s".into()), stamp: 0 }]);
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(1.0));
+        p.step(&mut ui, &[menu], &at(10.0, 10.0), &no_measure);
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(0.0));
+
+        // Different tiles: pointer press on OkButton holds 1, 1, 0; _PCButton_E on CancelButton holds 1, 0, 0.
+        p.step(&mut ui, &[menu], &at(120.0, 115.0), &no_measure);
+        let r = p.step(&mut ui, &[menu], &Input { press: true, keys: vec!["e".into()], ..at(120.0, 115.0) }, &no_measure);
+        assert_eq!(
+            r.clicks,
+            [
+                Click { tile: ok, id: Some(1.0), by: By::Pointer, stamp: 0 },
+                Click { tile: cancel, id: Some(2.0), by: By::Key("e".into()), stamp: 0 },
+            ]
+        );
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(1.0));
+        assert_eq!(clicked(&ui, "TestMenu/Main/CancelButton/clicked"), Some(1.0));
+        p.step(&mut ui, &[menu], &at(120.0, 115.0), &no_measure);
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(1.0));
+        assert_eq!(clicked(&ui, "TestMenu/Main/CancelButton/clicked"), Some(0.0));
+        p.step(&mut ui, &[menu], &at(120.0, 115.0), &no_measure);
+        assert_eq!(clicked(&ui, "TestMenu/Main/OkButton/clicked"), Some(0.0));
+        assert_eq!(clicked(&ui, "TestMenu/Main/CancelButton/clicked"), Some(0.0));
     }
 }

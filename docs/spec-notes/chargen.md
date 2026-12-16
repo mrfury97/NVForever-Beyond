@@ -332,8 +332,12 @@ unscrolled drawing. The scrolling described in §3.1 and §4.1 belongs only to t
 ## 6. What Done writes, and the survey
 
 - Name: `PlayerState::name`. Tag skills: the tagged skills replace the player's tags.
-  Traits: the player has exactly the taken ones among those on offer (perk rank 1); what
-  a trait does is its perk's effects, which nothing runs yet. S.P.E.C.I.A.L.: each
+  Traits: the player has exactly the taken ones among those on offer (perk rank 1),
+  given and taken through the perk path AddPerk and RemovePerk use (#6551): a trait
+  taken gains its rank (its Quest + Stage effects run) and tells JohnnyGuitar's perk
+  handlers, one given back tells them too, and the traits' abilities follow at once; a
+  trait kept is left as it is, its rank brought to 1 [design: "Ranks: 1"]. The menu
+  opens with the traits the player has (rank above 0) taken. S.P.E.C.I.A.L.: each
   attribute's permanent value becomes the sheet's (vigor-tester.md).
 - `fnvtool actor chargen --schema schemas/fnv <Data> <plugins…> [--special 5,3,7,7,5,6,7]
   [--tag Speech --tag Survival --tag Guns]` (`fnv.actor.chargen/1`) lists the name
@@ -390,9 +394,13 @@ unscrolled drawing. The scrolling described in §3.1 and §4.1 belongs only to t
 - **Here** the revision keeps the player's progress [design: the owner's wish, playtest
   list 7 item 1, "retain our currently selected perks and our skill levels … minus our 3
   tag skills that are reapplied"] (`fnv_game::revision`): from that script only,
-  SetLevel, ResetXP and the closing RewardXP on the player do nothing, RemovePerk takes
-  traits only (the trait menu offers them again), and SetActorValue of a skill on the
-  player does nothing. A player's skill is the skill formula over the current
+  SetLevel, ResetXP and the closing RewardXP on the player do nothing, RemovePerk on the
+  player does nothing, traits included, and SetActorValue of a skill on the player does
+  nothing. The trait menu opens with the player's traits taken, as the attributes page
+  and the tag-skill menu open on what the player has, and its Done gives and takes
+  traits (§6) [design: #6551; the script's RemovePerk names only FalloutNV.esm's ten
+  traits, so taking those alone, as before, wiped the base game's traits and left an
+  add-on's or a mod's taken]. A player's skill is the skill formula over the current
   S.P.E.C.I.A.L. + the tag bonus of the current tags + the points spent at level-ups
   (`fnv_game::actor_values`), so the spent points stay and the new S.P.E.C.I.A.L. and
   tags re-derive the rest. SetActorValue of an attribute on the player does nothing
@@ -404,15 +412,15 @@ unscrolled drawing. The scrolling described in §3.1 and §4.1 belongs only to t
   Tester]. The Vigor Tester stays for Doc Mitchell's first visit
   (`ShowLoveTesterMenuParams`). The tag-skill menu starts with the old three tagged (the
   SetTagSkills rule of §1). Each kept call is logged `revision: keeps …`.
-- A trait's RemovePerk by the revision also takes back what its abilities' script
-  effects added with ModActorValue (#6142). Old World Blues' Skilled (its ability
+- A trait given back in the trait menu also takes back what its abilities' script
+  effects added with ModActorValue (#6142; at the revision's RemovePerk before #6551). Old World Blues' Skilled (its ability
   NVDLC03TraitSkilledAE, script 0x01012EBB) adds +5 to each skill in
   ScriptEffectStart and has no ScriptEffectFinish [observed: `fnvtool script
   decompile`]. The original's SetActorValue of each skill clears it [hypothesis]. Here
   those calls keep the skills, so a re-taken Skilled gave +10 and a dropped one left +5.
   The amounts are recorded per ability as its effect script adds them
-  (`ActorExtra::ability_mods`, saved). A re-taken trait therefore adds its bonus once,
-  and a dropped one leaves none. Value Modifier abilities (Good Natured) end with
+  (`ActorExtra::ability_mods`, saved). A kept trait keeps its ability, whose Start does
+  not run again, a re-taken one adds its bonus once, and a dropped one leaves none. Value Modifier abilities (Good Natured) end with
   their effects and need nothing [design].
 - The script is known by its record (SCPT 001164A4) whichever plugin edited it last:
   OldWorldBlues.esm overrides it with the same calls [observed: `fnvtool script

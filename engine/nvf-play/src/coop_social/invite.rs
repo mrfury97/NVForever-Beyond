@@ -14,6 +14,7 @@ pub fn invite_line(name: &str, kind: Kind) -> String {
     match kind {
         Kind::Duel => trf("{name} would like to duel", &[("name", &name)]),
         Kind::Trade => trf("{name} would like to trade", &[("name", &name)]),
+        Kind::Caravan => trf("{name} would like to play Caravan", &[("name", &name)]),
     }
 }
 
@@ -173,6 +174,7 @@ mod tests {
         assert_eq!(invite_line("Courier Six", Kind::Duel), "Courier Six would like to duel");
         assert_eq!(invite_line("Benny", Kind::Trade), "Benny would like to trade");
         assert_eq!(invite_line("Ana", Kind::Trade), "Ana would like to trade");
+        assert_eq!(invite_line("Ana", Kind::Caravan), "Ana would like to play Caravan");
     }
 
     /// Two players' invitations, their messages passed by hand.

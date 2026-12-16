@@ -256,6 +256,31 @@ fn a_mine_the_player_disarms_gives_its_xp() {
     assert_eq!(g.player.xp, 5.0);
 }
 
+#[test]
+fn guest_disarm_waits_for_the_host_before_creating_any_reward() {
+    let f = fixture();
+    for auto in [false, true] {
+        let mut g = game(&f);
+        g.coop_guest = true;
+        g.tweaks.pick_up_disarmed = auto;
+        let mine = FormId(MINE_REF);
+        let before = g.world.created().count();
+        let scripted = g.activate(FormId::PLAYER_REF, mine, ActMode::Default).unwrap();
+        assert!(scripted.to_string().contains("PROJ"), "{scripted}");
+        assert!(g.coop_disarms.is_empty());
+        assert!(g.default_activation_by_hand(mine).unwrap().is_none());
+        g.activate(FormId::PLAYER_REF, mine, ActMode::Hand).unwrap();
+        assert_eq!(g.coop_disarms.iter().copied().collect::<Vec<_>>(), [mine]);
+        assert!(g.present(mine));
+        assert_eq!(g.world.created().count(), before);
+        assert_eq!(g.player.xp, 0.0);
+        assert_eq!(g.misc_stat(fnv_game::misc_stats::MINES_DISARMED), 0.0);
+        g.credit_disarm();
+        assert_eq!(g.misc_stat(fnv_game::misc_stats::MINES_DISARMED), 1.0);
+        assert_eq!(g.player.xp, 5.0);
+    }
+}
+
 /// #1615: by the player's own hand too, once.
 #[test]
 fn a_mine_disarmed_by_the_players_own_hand_gives_its_xp_once() {

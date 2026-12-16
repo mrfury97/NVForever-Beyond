@@ -1,0 +1,13 @@
+[[scenario]]
+name = "movement-inertia-off"
+source = "owner 2026-11-13 (engine/nvf-play/src/inertia.rs): with --no-movement-inertia the player starts and stops at once and the crouch follows the clips, as the original (the eased crouch is Movement Inertia's again since the owner's menu of 2026-11-15)"
+areas = ["player-body"]
+paths = ["engine/nvf-play/src/inertia.rs", "engine/nvf-play/src/player.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_MOVE = "5:1:0,8:0:0", NVF_PLAY_TEST_CONTROL = "10:sneak" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--no-movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 13
+expect = [
+  { re = 'player body summary: weapon sway on', label = "the run reached its end" },
+  { re = 'movement inertia: (up to|glided)', count = 0, label = "no start or glide without Movement Inertia" },
+  { re = 'eased crouch', count = 0, label = "the crouch follows the clips too: the eased crouch is Movement Inertia's" },
+]

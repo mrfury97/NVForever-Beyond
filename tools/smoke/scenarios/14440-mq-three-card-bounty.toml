@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-three-card-bounty"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/three-card-bounty.actions.json: Three-Card Bounty (VMS12): Dhatri's three Fiend bounties (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/three-card-bounty.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/three-card-bounty.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS12 5.running", equals = true, label = "three-card-bounty, milestone: VMS12 5: running = true" },
+  { json = "observations.?label=milestone: VMS12 5.stage", equals = 5, label = "three-card-bounty, milestone: VMS12 5: stage = 5" },
+  { json = "observations.?label=milestone: VMS12 5.done.5", equals = true, label = "three-card-bounty, milestone: VMS12 5: done.5 = true" },
+  { json = "observations.?label=final: VMS12 100.stage", equals = 100, label = "three-card-bounty, final: VMS12 100: stage = 100" },
+  { json = "observations.?label=final: VMS12 100.done.100", equals = true, label = "three-card-bounty, final: VMS12 100: done.100 = true" },
+  { json = "observations.?label=final: VMS12 100.completed", equals = true, label = "three-card-bounty, final: VMS12 100: completed = true" },
+  { json = "observations.?label=final: VMS12 100.var.nKillCount", equals = 3.0, label = "three-card-bounty, final: VMS12 100: var.nKillCount = 3.0" },
+  { json = "steps.*.error", count = 0, label = "three-card-bounty: no step fails" },
+  { json = "given_errors.*", count = 0, label = "three-card-bounty: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "dialogue-zoom-no-look"
+source = "docs/design/dialogue-play.md §8.8: the close-up does not need dialogue-look; with the turning off the renderer still says where the head is (nvforever dialogue_look.rs), and the view still turns onto the speaker's face (#6134)"
+note = "As dialogue-zoom with --no-dialogue-look: the actor does not turn, the view does, onto the face, and narrows there, from the head's distance and not the hit volume's. Until 2026-11-30 the view stayed where it looked and this scenario expected no view turn"
+areas = ["dialogue", "camera"]
+paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/dialogue_look.rs", "engine/nvforever/src/dialogue_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "4" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--no-dialogue-look", "--fov", "75"]
+run_seconds = 40
+order = [[
+  { re = 'dialogue look: the view turns to GSChetRef \(', label = "the view turns onto the speaker with the turning off" },
+  { re = 'dialogue zoom: in on \S+ \(its head as drawn\)', label = "the close-up finds the drawn head with the turning off" },
+  { re = 'dialogue look: the conversation with GSChetRef is over', label = "the view is the player's own again after the conversation" },
+  { re = 'dialogue zoom: out from \d+ units: the view is back at vertical (?P<n>[\d.]+)°', range = [59.8, 59.8], label = "the field of view is given back" },
+]]
+expect = [
+  { re = 'dialogue look: the view turns to', count = 1, label = "the view turns once, at the start" },
+  { re = 'dialogue look: GSChetRef (faces the player|lies down|does not turn|stops facing)', count = 0, label = "the actor does not turn" },
+  { text = "dialogue look: the view was moved", count = 0, label = "the zoom's lock holds the view on the speaker" },
+]

@@ -1,0 +1,12 @@
+id = "hello-script"
+name = "Hello Script"
+version = "0.1.0"
+api = "0.1"
+runtime = "script-host"
+scripts = ["main.lua"]
+authors = ["Code mod author"]
+license = "MIT OR Apache-2.0"
+description = "Logs at game load and exposes an addition function with a saved call count."
+permissions = ["events", "script.functions", "save"]
+script-permissions = ["events", "script.functions", "save"]
+function-prefix = "HelloScript_"

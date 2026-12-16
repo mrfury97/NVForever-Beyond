@@ -1,0 +1,23 @@
+[[scenario]]
+name = "benchmark-overlay"
+source = "[design, #5086] docs/design/benchmark-mode.md (Overlay): every scene process draws the performance overlay's frame rate row and frame-time graph from its first frame, whatever --fps and the settings say, and leaves it out of the screenshot"
+note = "The fixture home's made-up NVForever.ini turns the overlay, its frame rate and graph rows off and its CPU row on; with stored settings the run reads the INI and must still draw the benchmark's two rows, start no usage sampler, and hide the overlay only after measuring, for the screenshot. Its reports and screenshots pile up under the fixture's benchmarks/ (ignored)"
+areas = ["benchmark", "rendering"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/perf_overlay/**", "engine/nvforever/src/settings.rs", "tools/smoke/fixtures/benchmark-overlay-home/**"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-overlay-home" }
+args = ["--benchmark", "saloon-interior", "--benchmark-settings", "stored", "--benchmark-screenshots", "--size", "960x540"]
+run_seconds = 30
+ends = "benchmark complete:"
+expect = [
+  { text = "benchmark: performance overlay on (frame rate, frame-time graph)", count = 1, label = "the scene process forces the overlay on" },
+  { re = 'fps counter: first reading \d+ fps, [\d.]+ ms, slowest [\d.]+ ms, 1% low [\d.]+ ms', label = "the frame rate row reads, though the INI turns it off" },
+  { re = 'fps counter: first graph drawn \(\d+ x \d+ pixels\)', label = "the frame-time graph is drawn, though the INI turns it off" },
+  { text = "fps counter: off", count = 1, label = "hidden once, for the screenshot" },
+  { re = '^\| vanilla \| saloon-interior \| [1-9][0-9]* \|', label = "report contains measured frames" },
+]
+order = [["benchmark saloon-interior: load", "fps counter: off", "benchmark complete:"]]
+forbid = [
+  { re = 'fps counter: (usage counters|no performance counters|CPU source)', label = "the usage sampler started (no benchmark row reads it; the INI's CPU row is not read)" },
+  { re = '^Drawn without the performance overlay', label = "the summary says the overlay was off" },
+  { text = "panicked", label = "a panic" },
+]

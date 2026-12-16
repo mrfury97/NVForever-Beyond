@@ -1,0 +1,17 @@
+[[scenario]]
+name = "dlss-restart-pick"
+source = "#2198, docs/design/dlss-upscaling.md \"Switching\": the restart that remains: a session that started without Streamline (NVF_DLSS_PRELOAD=0, as when the files were put in the folder after the start) keeps DLSS Quality picked in the INI and waits for the next start; FSR keeps drawing and Streamline is not loaded. dlss-restart starts in the same home"
+note = "the first half of a pair with dlss-restart (they share NVFOREVER_HOME, so they run in this order). Gated on NVF_DLSS_DIR with it: the files must be there for a restart to bring DLSS (without them DLSS is held out as files-missing), and without dlss-restart it proves only half. NVF_DLSS_PRELOAD=0 keeps the loader out although the files are there; since #2198's play-test the files alone load it, so the start's line names the aid. The Upscaler row shows DLSS (restart) (settings.rs `upscaler_label`); the log's line is the status's. fsr-upscaling=DLSS Quality is the older key, still taken by the test aid; the INI gets the rows' own keys"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "engine/nvforever/src/main.rs"]
+requires = ["NVF_DLSS_DIR"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlss-restart-home", NVF_DLSS_PRELOAD = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:fsr-upscaling=DLSS Quality" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "fsr", "--upscaler-quality", "quality", "--no-voice", "--no-lodgen"]
+run_seconds = 17
+expect = [
+  "upscaler: FSR 3.1 Quality chosen at start; NVF_DLSS_PRELOAD=0: Streamline not loaded (DLSS takes a restart)",
+  "FSR dispatch active: 3.1.4, 853x480 -> 1280x720",
+  "settings: fsr-upscaling DLSS Quality",
+  { text = "upscaler: DLSS Quality asked for, FSR 3.1 Quality draws until the next start", label = "DLSS waits for the next start; FSR keeps drawing" },
+]
+forbid = [{ text = "settings: fsr-upscaling DLSS Quality not taken", label = "the DLSS choice held out of reach" }, { re = 'DLSS: (folder |inactive:|slInit:|route:)', label = "the DLSS loader run without DLSS chosen at start" }, { re = 'graphics: DLSS \w+ active', label = "DLSS put on the camera in a session without Streamline" }, { text = "FSR dispatch failed", label = "FSR failing" }, { text = "Validation Error", label = "a Vulkan validation error" }]

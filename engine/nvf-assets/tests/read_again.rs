@@ -10,7 +10,7 @@ use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 use nvf_assets::anim_play::Clip;
 use nvf_assets::model::geometry::{geometry, Geometry, MeshSource};
-use nvf_assets::model::{AltTexture, ModelCtx};
+use nvf_assets::model::{AltTexture, ModelCtx, ReadyKey};
 use nvf_assets::texture::levels::{self, Drawn, ImageSource};
 use nvf_assets::{GameData, ModelCache, NifMaterial, PreparedModel, TextureCache};
 use std::collections::{HashMap, HashSet};
@@ -251,6 +251,8 @@ impl Game {
         std::fs::write(dir.join("meshes/gone.nif"), room(14).0).unwrap();
         std::fs::create_dir_all(dir.join("textures")).unwrap();
         std::fs::write(dir.join("textures/wall.dds"), wall()).unwrap();
+        // The same texture under another name, named as a normal map by a texture swap.
+        std::fs::write(dir.join("textures/bump.dds"), wall()).unwrap();
         let schema = fnv_nif::Schema::load_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/nif")).unwrap();
         let mut world = World::new();
         world.insert_resource(GameData::new(Arc::new(fnv_vfs::Vfs::open(&dir, &[]).unwrap()), Arc::new(schema)));
@@ -381,8 +383,9 @@ fn a_shapes_arrays_are_the_loaders() {
     }
 }
 
-/// Every variant of the file, with meshes of its own, is found with the same blocks, and a
-/// mesh that two lists share once.
+/// Every variant of the file is found with the same blocks, and a mesh that two lists (or two
+/// variants) share once. None of these variants changes a drawn mesh's arrays, so they share
+/// every mesh but the rig's skinned copy, which each makes for itself (`model::SharedGeometry`).
 #[test]
 fn every_variant_names_the_same_blocks() {
     let _turn = turn();
@@ -403,9 +406,66 @@ fn every_variant_names_the_same_blocks() {
     let all: Vec<_> = models.iter().map(|m| meshes(m.as_ref().expect("the model loads"))).collect();
     assert!(all.iter().all(|m| m.iter().map(|(_, block, name)| (block, name)).eq(all[0].iter().map(|(_, block, name)| (block, name)))), "the same shapes in the same order");
     let expected: HashMap<_, _> = all.iter().flatten().map(|(id, block, name)| (*id, Some(MeshSource { path: PATH.into(), block: *block, name: name.clone() }))).collect();
-    assert_eq!(expected.len(), 7 * 8, "each variant has meshes of its own: seven shapes, one of them twice");
+    let skinned: HashSet<_> = models.iter().flatten().flat_map(|m| m.rig.iter().flat_map(|r| &r.shapes)).filter(|s| s.skin.is_some()).map(|s| s.mesh.id()).collect();
+    assert_eq!(skinned.len(), 7, "the skinned copy is each variant's own");
+    assert_eq!(expected.len(), 7 + 7, "the seven shapes' meshes are shared by every variant, plus the seven skinned copies");
     assert_eq!(game.sources(&expected.keys().copied().collect()), expected);
     assert!(game.sources(&HashSet::new()).is_empty());
+}
+
+/// A texture swap of a cached model takes the model's meshes and makes its own materials, here
+/// and on a worker; a swap that brings a normal map gives its shape tangents, so that shape (and
+/// only it) gets a mesh of its own. The rig's skinned copy is never shared.
+#[test]
+fn a_texture_swap_shares_the_cached_models_meshes() {
+    let _turn = turn();
+    let set = |textures: [Option<String>; 6], texture_set| AltTexture { shape: "Opaque:0".into(), index: -1, texture_set, textures };
+    // Another diffuse: the same arrays.
+    let same = set([Some("wall.dds".into()), None, None, None, None, None], 1);
+    // A normal map as well: the drawn mesh gains tangents.
+    let bumped = set([Some("wall.dds".into()), Some("bump.dds".into()), None, None, None, None], 2);
+    for way in ["Stores", "Deferred"] {
+        let mut game = Game::new(&format!("share-{way}"));
+        let base = game.stores();
+        let load = |game: &mut Game, swaps: &[AltTexture]| {
+            game.ctx(|c| {
+                if way == "Deferred" {
+                    assert!(!c.models_ready([(PATH, swaps)]) && c.cache.in_flight() == 1, "{way}: asked of a worker");
+                    let start = std::time::Instant::now();
+                    while c.take_fetched(0.0, None) == 0 {
+                        assert!(start.elapsed().as_secs() < 60, "the worker is done");
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+                c.model_swapped(PATH, false, swaps).expect("the variant loads")
+            })
+        };
+        let by_name = |m: &PreparedModel| m.shapes.iter().map(|s| (s.name.clone().unwrap_or_default(), (s.mesh.id(), s.material.id()))).collect::<HashMap<_, _>>();
+        let skinned = |m: &PreparedModel| m.rig.iter().flat_map(|r| &r.shapes).filter(|s| s.skin.is_some()).map(|s| s.mesh.id()).collect::<Vec<_>>();
+        let (plain, plain_skinned) = (by_name(&base), skinned(&base));
+
+        let swapped = load(&mut game, std::slice::from_ref(&same));
+        let got = by_name(&swapped);
+        assert_eq!(got.len(), plain.len(), "{way}: the same shapes");
+        for (name, (mesh, material)) in &got {
+            assert_eq!(*mesh, plain[name].0, "{way} {name}: the base model's mesh");
+            assert_ne!(*material, plain[name].1, "{way} {name}: the variant's own material");
+        }
+        assert!(game.mesh(got["Opaque:0"].0).attribute(Mesh::ATTRIBUTE_TANGENT).is_none(), "{way}: no tangents without a normal map");
+        let swapped_skinned = skinned(&swapped);
+        assert!(swapped_skinned.len() == 1 && swapped_skinned != plain_skinned, "{way}: a skinned copy of its own");
+
+        let bumped_model = load(&mut game, std::slice::from_ref(&bumped));
+        let got = by_name(&bumped_model);
+        assert!(game.mesh(got["Opaque:0"].0).attribute(Mesh::ATTRIBUTE_TANGENT).is_some(), "{way}: the normal map brings tangents");
+        for (name, (mesh, _)) in &got {
+            assert_eq!(*mesh == plain[name].0, name != "Opaque:0", "{way} {name}: shared unless its arrays changed");
+        }
+        // The two swaps' meshes are the cache's to share from now on, and the bumped one
+        // is found for a variant that draws it alike.
+        let again = load(&mut game, std::slice::from_ref(&set(bumped.textures.clone(), 3)));
+        assert_eq!(by_name(&again)["Opaque:0"].0, got["Opaque:0"].0, "{way}: a sibling's tangent mesh is taken too");
+    }
 }
 
 /// What is asked for and is not there is the file's error and names the block; a file that is
@@ -440,6 +500,27 @@ fn what_is_not_there_is_an_error() {
         assert!(geometry(&bytes[..cut], schema, &[opaque]).is_err(), "cut at {cut}");
     }
     assert!(geometry(&[0xA5; 4096], schema, &[opaque]).is_err());
+}
+
+/// Asking with keys made ahead (a waiting cell's, `nvforever::world::cell_ready`) answers
+/// as asking with the paths does and makes the same one request: the path written in
+/// another case and with forward slashes is the same model.
+#[test]
+fn keys_made_ahead_ask_as_paths_do() {
+    let _turn = turn();
+    let mut game = Game::new("keyed");
+    let keys = [ReadyKey::new("Meshes/Room.NIF", Vec::new())];
+    game.ctx(|c| {
+        assert!(!c.models_ready_keyed(&keys) && c.cache.in_flight() == 1, "not prepared: asked of a worker");
+        assert!(!c.models_ready_keyed(&keys) && c.cache.in_flight() == 1, "asked again: no second request");
+        assert!(!c.models_ready([(PATH, &[][..])]) && c.cache.in_flight() == 1, "the path's ask finds the same request");
+        let start = std::time::Instant::now();
+        while c.take_fetched(0.0, None) == 0 {
+            assert!(start.elapsed().as_secs() < 60, "the worker is done");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(c.models_ready_keyed(&keys) && c.models_ready([(PATH, &[][..])]), "prepared: both say so");
+    });
 }
 
 /// The run's counters that loading a model moves.

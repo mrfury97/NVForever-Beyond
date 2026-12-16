@@ -1,0 +1,33 @@
+# ------------------------------------------------------------------ dialogue, Pip-Boy, terminals
+
+[[scenario]]
+name = "speech-look"
+launch = "saloon-jukebox"
+source = "CLAUDE.md: after changes to who turns to whom while a line is said (docs/design/dialogue-play.md §9): Sunny's lines in the saloon"
+areas = ["speech-look", "dialogue"]
+paths = ["crates/fnv-game/src/game.rs", "engine/nvforever/src/speech_look.rs", "crates/fnv-ai/src/social.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "14:say_to:0x00104E85:0x0010588E:GREETING,20:say_to:SunnyRef:player:GREETING,26:say_to:SunnyRef:0x0010588E:GREETING:1" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice"]
+run_seconds = 34
+expect = [
+  "CheyenneREF listens to SunnyRef",
+  { re = 'speech look: line [0-9A-F]+ over: SunnyRef has .* (?P<n>[+-]\d+)° off its front', range = [-5, 5], all = true, label = "each line over: SunnyRef has … off its front within a few degrees of 0" },
+  { re = 'speech look summary: 3 lines' },
+  # Line 1 is said to Cheyenne (she listens), line 2 to the player, line 3 to Cheyenne
+  # with noTargetLookFlag 1, where the target is not made to look and the speaker still
+  # turns (observer check 218, #3989): one "listens" line in all, and Sunny turns for all
+  # three lines.
+  { re = 'listens to', count = 1, label = "no listens line for the last one (one listens line in all)" },
+  { re = 'speech look: SunnyRef says a line to', count = 3, label = "Sunny turns for all three lines, the flagged line 3 too (observer check 218, #3989)" },
+  # All three lines start: the aid logs its call without an error only when the line is
+  # being said (nvf-play script.rs ScriptAid::SayTo), and each start logs "script: … says".
+  { re = 'test aid: script SayTo\("0x00104E85", "0x0010588E", "GREETING", false\)(?!:)', count = 1, label = "line 1 (to Cheyenne) starts" },
+  { re = 'test aid: script SayTo\("SunnyRef", "player", "GREETING", false\)(?!:)', count = 1, label = "line 2 (to the player) starts" },
+  { re = 'test aid: script SayTo\("SunnyRef", "0x0010588E", "GREETING", true\)(?!:)', count = 1, label = "line 3 (to Cheyenne, noTargetLookFlag 1) starts" },
+  { re = 'script: SunnyRef says ', count = 3, label = "Sunny starts three lines" },
+]
+forbid = [
+  { re = 'test aid: script SayTo\(.*\): ', label = "a say_to aid failed (its error follows the call)" },
+  { text = "has no line of", label = "the say_to aid found no line to say" },
+]
+manual = "add --no-npc-packages to see 'the body turns' by speech_look.rs itself"

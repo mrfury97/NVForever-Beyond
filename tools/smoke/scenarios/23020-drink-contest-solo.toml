@@ -1,0 +1,31 @@
+[[scenario]]
+name = "drink-contest-solo"
+source = "[design] docs/spec-notes/drinking-contest.md, docs/design/drink.md: the drinking contest, an Extra co-op game. The host's row turned on (aid) makes the whiskey bottle and the bill on the Prospector Saloon's bar counter; E on the bottle opens the stake page (aid), Enter starts a contest against the two nearest people; the aid steers the player out of the target so it passes out; the NPC wins; the row turned off again disables the prop"
+areas = ["minigames"]
+paths = ["crates/fnv-game/src/drink_contest.rs", "crates/fnv-game/src/drink_table.rs", "engine/nvf-play/src/drink_contest.rs", "engine/nvf-play/src/drink_world.rs", "engine/nvf-play/src/drink_coop.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/phys.rs"]
+env = { NVFOREVER_HOME = "drink-contest-solo-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "1:215:-600:3457", NVF_PLAY_TEST_EXTRA_GAMES = "4:on,76:off", NVF_PLAY_TEST_DRINK_STAKE = "10:0", NVF_PLAY_TEST_DRINK = "9999:1:2:drift" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 90
+order = [[
+  { re = 'drink world: the extra co-op games are on: 2 piece\(s\) made', label = "turned on, the bill and the bottle are made" },
+  { re = 'drink coop: test aid presses E on the bottle', label = "E on the bottle" },
+  { re = 'drink coop: the stake page opens at the bottle FF7FA102: \d+ caps, [12] NPC\(s\) to drink with', label = "the stake page opens, with people to drink with" },
+  { re = 'drink coop: test aid presses Enter at 0 caps', label = "the stake starts at nothing" },
+  { re = 'drink coop: a lone contest at FF7FA102 against [12] NPC\(s\), stake 0 caps', label = "a contest against the NPCs" },
+  # The world placed the player before the contest screen opened in the solo run.
+  { re = 'drink world: goodsprings: this player drinks in slot 0 of [23], at mark \(-125, -620, 345\d\) facing 24 deg', label = "the player steps onto its mark, facing the counter" },
+  { re = 'drink contest: starts at FF7FA102, seed \d+, stake 0, pot 0', label = "the contest's screen opens" },
+  { re = 'drink contest: You passes out', label = "the drifting player passes out" },
+  { re = 'drink world: goodsprings: this player passes out \(\w+\): laid down and held', label = "its body is laid down and held" },
+  { text = "drink contest: closed", label = "the screen closes" },
+  { re = 'drink coop: the contest ends \(lost\): 0 caps staked, 0 paid', label = "the contest ends, nothing staked" },
+  { re = 'drink world: goodsprings: this player stands again', label = "the player is up and the view is back" },
+  { text = "drink world: test aid turns the extra co-op games off", label = "the host's row turned off" },
+  { re = 'drink table: goodsprings: .+ disabled, the extra co-op games are off', label = "the prop is disabled with the row" },
+]]
+forbid = [
+  { re = 'drink table: goodsprings: made Table01', label = "no table of its own: the counter is used" },
+  { text = "a contest is already on", label = "a second contest at once" },
+]
+manual = "the whiskey bottle upright on the flat $100 NCR bill on the bar counter's end by the side wall, a hand's width in from the wall; the stake page over the world with W, S, Enter and Esc rows; the player in third person on its mark facing across the counter, then laid down backwards where it passed out"
+note = "Checks a contest alone: the bottle and bill are made, E opens the stake page, Enter starts a contest against the nearest people and the player passes out."

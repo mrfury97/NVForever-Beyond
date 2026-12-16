@@ -253,7 +253,8 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         }
         // JohnnyGuitar's `sound ref`: returns 0 and leaves the sound playing [observed:
         // sound1, a PlaySound3D on the player still playing 6 frames on; hypothesis: it
-        // stops only sounds the game attached to the reference itself].
+        // stops only sounds the game attached to the reference itself; observed: gaps4,
+        // returns 0]. nvse_gaps also had an arm for it, which never ran (#7895).
         "stopsoundalt" => zero,
         // JIP's `sound flagID [newValue]` (`0..=31`, SNDD/SNDX flags; `0..=13` documented,
         // `14`/`15` observed in `w6d2_08_sound_flag_oob_and_clone`, `16..=31` [design])

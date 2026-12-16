@@ -34,7 +34,8 @@
 //!   loader limited to NVIDIA's driver (`VK_LOADER_DRIVERS_SELECT`, `win::narrowed_probe`);
 //!   when every GPU fails and that one passes, showing the same NVIDIA GPUs and nothing else,
 //!   the filter is kept for the run so the renderer sees only what was checked. A filter or
-//!   `WGPU_ADAPTER_NAME` the player set stands.
+//!   `WGPU_ADAPTER_NAME` the player set stands, and so does another maker's GPU chosen on the
+//!   GPU row (`gpu_choice.rs`, #6636).
 //!   [`loader_state`] says what the loader ended in.
 //!   Clearing the two update flags does not stop Streamline starting NVIDIA's updater, and a
 //!   driver override can still pick downloaded plugins [documented: `src/pluginManager.cpp:
@@ -45,7 +46,7 @@
 //!   Streamline's device proxy refuses for missing extensions [documented: wgpu-hal 30.0.1
 //!   `vulkan/adapter.rs:3044-3050`].
 //! - **Adapter pin** (after the device check, `preflight::pin`): when `WGPU_ADAPTER_NAME` is
-//!   unset and exactly one checked GPU is NVIDIA's and its name picks it alone, the renderer is
+//!   unset, the GPU row is on Auto (`gpu_choice.rs`, #6636) and exactly one checked GPU is NVIDIA's and its name picks it alone, the renderer is
 //!   asked for it by name ([`render_plugin`], Bevy's `WgpuSettings::adapter_name`). That only
 //!   prefers the NVIDIA GPU among the checked ones (Bevy takes its own pick when no adapter of
 //!   that name supports the window's surface); what keeps the renderer off an unchecked GPU is that the device
@@ -948,7 +949,7 @@ fn release_now(main: DlssMainState, dlss_view: bool) -> bool {
 pub(crate) fn configure(views: Query<(&ExtractedView, &PreparedUpscale)>, sizes: Res<OptimalSizes>, main: Res<DlssMainState>) {
     let dlss_view = views.iter().find_map(|(view, prepared)| match prepared.camera.settings {
         UpscaleSettings::Dlss(quality) => Some((view, quality)),
-        UpscaleSettings::Fsr(_) | UpscaleSettings::Sgsr2(_) => None,
+        UpscaleSettings::Fsr(_) | UpscaleSettings::Sgsr2(_) | UpscaleSettings::Bilinear(_) | UpscaleSettings::Scale(_) => None,
     });
     if release_now(*main, dlss_view.is_some()) {
         release();
@@ -1066,15 +1067,18 @@ pub(crate) fn dlss_pass(
 /// `DefaultPlugins`, after [`DlssInitPlugin`] has run.
 ///
 /// Both carry the GPU allocator's block sizes for this machine's GPU budget
-/// (memory_budget.rs, #2754).
+/// (memory_budget.rs, #2754), and the GPU row's pick (`gpu_choice.rs`, #6636: Bevy asks it
+/// when no adapter name is asked for; it picks nothing on Auto). With a GPU chosen the
+/// loader pins none (win.rs), so the row's GPU is asked for.
 pub fn render_plugin(benchmarking: bool) -> bevy::render::RenderPlugin {
     let adapter_name = adapter_pin();
+    let adapter_choice = Some(crate::gpu_choice::adapter_choice());
     let memory_hints = crate::memory_budget::hints_at_start();
     // Benchmark diagnostics need timestamps. Pipeline-statistics queries can be left
     // open by the exterior prepass when its draw list is still being built.
     let disabled_features = benchmarking.then_some(wgpu::Features::PIPELINE_STATISTICS_QUERY);
     bevy::render::RenderPlugin {
-        render_creation: bevy::render::settings::WgpuSettings { adapter_name, memory_hints, disabled_features, ..default() }.into(),
+        render_creation: bevy::render::settings::WgpuSettings { adapter_name, adapter_choice, memory_hints, disabled_features, ..default() }.into(),
         ..default()
     }
 }

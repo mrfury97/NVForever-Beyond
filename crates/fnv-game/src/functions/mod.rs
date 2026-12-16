@@ -42,7 +42,7 @@ pub mod ui;
 
 pub use reputation::{change as reputation_change, crime_infamy, hide as reputation_hide, real as reputation_real, reputations_of, store as reputation_store, tiers as reputation_tiers};
 pub use actor::{actor_value, actor_value_capped, actor_value_parts, temporary as actor_value_temporary, add_damage as add_actor_value_damage, restore as restore_actor_value_damage, av_by_name, av_code, set_current as set_actor_value_current, weapon_anim_code, AV_NAMES};
-pub use actor::{essential, inspect_actor_value, inspect_actor_value_base, faction_rank, faction_relation, factions_of, factions_relation, mine_spares};
+pub use actor::{essential, inspect_actor_value, inspect_actor_value_base, faction_rank, faction_relation, factions_of, factions_relation, mine_spares, sets_off_mine};
 pub use misc::clock_now;
 pub use objects::scale_of;
 pub use player::refuse_power_armor;
@@ -611,6 +611,7 @@ pub fn registry() -> &'static [(u16, &'static str, Kind)] {
             (0x10A1, "GetIsCurrentPackage", Impl(actor::get_is_current_package)),
             (0x10FE, "GetIsPlayableRace", Impl(actor::get_is_playable_race)),
             (0x10FF, "GetOffersServicesNow", Impl(ai_state::get_offers_services_now)),
+            (0x1096, "IsContinuingPackagePCNear", Impl(ai_state::is_continuing_package_pc_near)),
             (0x10A2, "IsCurrentFurnitureRef", Impl(furniture::is_current_furniture_ref)),
             (0x1065, "IsWeaponOut", Impl(actor::is_weapon_out)),
             (0x106C, "GetWeaponAnimType", Impl(actor::get_weapon_anim_type)),
@@ -632,8 +633,8 @@ pub fn registry() -> &'static [(u16, &'static str, Kind)] {
             (0x10DB, "GetAnimAction", Impl(crate::anim_state::get_anim_action)),
             (0x1070, "IsIdlePlaying", Impl(crate::idles::is_idle_playing)),
             (0x1064, "PickIdle", Impl(crate::idles::pick_idle)),
-            (0x111D, "IsLeftUp", Impl(actor::knocked_side_up)),
-            (0x106A, "IsFacingUp", Impl(actor::knocked_side_up)),
+            (0x111D, "IsLeftUp", Impl(actor::is_left_up)),
+            (0x106A, "IsFacingUp", Impl(actor::is_facing_up)),
             (0x1004, "Rotate", Impl(refs::rotate)),
             (0x109F, "GetSitting", Impl(furniture::get_sitting)),
             (0x10A3, "IsCurrentFurnitureObj", Impl(furniture::is_current_furniture_obj)),
@@ -909,8 +910,10 @@ pub fn lookup(opcode: u16) -> Option<&'static Kind> {
 /// Script-extender functions (catalogue `family: "extender"`), by catalogue name. The
 /// game files give them no opcodes: a running extender assigns them (script-functions.md
 /// §2), so they are dispatched by name, like [`console_registry`], once the extender
-/// compiler and table give them numbers (docs/design/extender-compat.md). Empty until the
-/// first one is built. A test checks each name against the catalogue.
+/// compiler and table give them numbers (docs/design/extender-compat.md). Empty: the
+/// extender functions that are built are dispatched by name in `crate::nvse` and listed in
+/// its registry ([`crate::nvse::extender_registry`], checked against the code by the test
+/// `extender_registry`, #7895). A test checks each name here against the catalogue.
 pub fn ext_registry() -> &'static [(&'static str, Kind)] {
     &[]
 }

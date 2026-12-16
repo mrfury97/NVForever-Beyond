@@ -1,0 +1,29 @@
+[[scenario]]
+name = "mesh-terrain-blend-verify-live"
+source = "[design] #2661: the change-driven conversion (graphics-enhanced.md §3.14 \"Per frame\"; engine/nvforever/src/mesh_terrain_blend.rs pass_needed) checked by the verify aid NVF_PLAY_TEST_MESH_BLEND_VERIFY=1 through mesh-terrain-blend-live's switch on and off on the settings page"
+note = "mesh-terrain-blend-live's run with the verify aid: the row starts off, is flipped on at 11 s and off again at 22 s; the stop line is followed by the verify count"
+areas = ["rendering", "terrain", "settings"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/terrain_surface.*", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvf-assets/src/nif_material.*", "engine/nvforever/src/world.rs", "engine/nvforever/src/fade.rs", "engine/nvf-play/src/fade.rs", "engine/nvforever/src/effect_shaders.rs", "engine/nvforever/src/texture_swap.rs", "engine/nvforever/src/nif_mirror.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:12,21:23", NVF_PLAY_TEST_SETTINGS = "11:mesh-terrain-blend,22:mesh-terrain-blend", NVF_PLAY_TEST_MESH_BLEND_VERIFY = "1" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages"]
+run_seconds = 26
+expect = [
+  { re = 'mesh terrain blend: start ', count = 1, label = "started once, by the row, through the live switch" },
+  { re = 'mesh terrain blend: stop ', count = 1, label = "stopped once, by the row, through the live switch" },
+  { re = 'mesh terrain blend: verify skipped-frames=([1-9][0-9]*) diverged=0 passes=', label = "the gate skipped frames, and the full pass run in them anyway changed nothing, through the live switch" },
+  { re = 'mesh terrain blend: verify skipped-frames=[1-9][0-9]* diverged=0 passes=[0-9]+ pass-first=1 pass-config=0 pass-publication=[1-9][0-9]* pass-pending=[1-9][0-9]* pass-shapes=[1-9][0-9]* pass-materials=[0-9]+', label = "the triggers this case must fire did: switched on: the first pass, the first publication, its clones pending, then the converted shapes' ordinary materials removed; the look never changes while it is on, through the live switch" },
+  { re = 'mesh terrain blend: verify skipped-frames=[0-9]+ diverged=[1-9]', max = 0, label = "no skipped frame would have changed a shape, a clone, the census or the settlement, through the live switch" },
+  { re = 'mesh terrain blend: verify diverged', max = 0, label = "no divergence line, through the live switch" },
+  { re = 'mesh terrain blend: rejected', max = 0, label = "the verify aid is accepted, through the live switch" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors on or off, through the live switch" },
+]
+order = [[
+  { text = "settings: mesh-terrain-blend on", label = "the row on, through the live switch" },
+  { re = 'mesh terrain blend: ready eligible-shapes=([1-9][0-9]*) resident-cells=[1-9] generation=[0-9]+ variant=surface shape=height', label = "the cells drawn while it was off are captured and published, through the live switch" },
+  { text = "settings: mesh-terrain-blend off", label = "the row off, through the live switch" },
+  { re = 'mesh terrain blend: verify skipped-frames=([1-9][0-9]*) diverged=0 passes=[0-9]+ pass-first=1 pass-config=0 pass-publication=[1-9][0-9]* pass-pending=[1-9][0-9]* pass-shapes=[1-9][0-9]* ', label = "the count at the stop: frames skipped while it was on, none would have changed anything, and the first pass, a publication, pending clones and shape changes each ran one, through the live switch" },
+  { re = 'mesh terrain blend: stop restored-shapes=([1-9][0-9]*) ', label = "then the converted shapes get their ordinary materials back, through the live switch" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood, through the live switch" },
+]

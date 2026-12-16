@@ -1,0 +1,25 @@
+[[scenario]]
+name = "mq-you-can-depend-on-me"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/you-can-depend-on-me.actions.json: You Can Depend on Me (VMS05): Alice McLafferty's invoice and three jobs (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/you-can-depend-on-me.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/you-can-depend-on-me.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS05 10.running", equals = true, label = "you-can-depend-on-me, milestone: VMS05 10: running = true" },
+  { json = "observations.?label=milestone: VMS05 10.stage", equals = 10, label = "you-can-depend-on-me, milestone: VMS05 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS05 10.done.10", equals = true, label = "you-can-depend-on-me, milestone: VMS05 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS05 15.stage", equals = 15, label = "you-can-depend-on-me, milestone: VMS05 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS05 15.done.15", equals = true, label = "you-can-depend-on-me, milestone: VMS05 15: done.15 = true" },
+  { json = "observations.?label=milestone: VMS05 20.stage", equals = 20, label = "you-can-depend-on-me, milestone: VMS05 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS05 20.done.20", equals = true, label = "you-can-depend-on-me, milestone: VMS05 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS05 30.stage", equals = 30, label = "you-can-depend-on-me, milestone: VMS05 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS05 30.done.30", equals = true, label = "you-can-depend-on-me, milestone: VMS05 30: done.30 = true" },
+  { json = "observations.?label=final: VMS05 100.stage", equals = 100, label = "you-can-depend-on-me, final: VMS05 100: stage = 100" },
+  { json = "observations.?label=final: VMS05 100.done.100", equals = true, label = "you-can-depend-on-me, final: VMS05 100: done.100 = true" },
+  { json = "observations.?label=final: VMS05 100.completed", equals = true, label = "you-can-depend-on-me, final: VMS05 100: completed = true" },
+  { json = "observations.?label=final: VMS05 100.var.nJobsCompleted", equals = 3.0, label = "you-can-depend-on-me, final: VMS05 100: var.nJobsCompleted = 3.0" },
+  { json = "steps.*.error", count = 0, label = "you-can-depend-on-me: no step fails" },
+  { json = "given_errors.*", count = 0, label = "you-can-depend-on-me: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

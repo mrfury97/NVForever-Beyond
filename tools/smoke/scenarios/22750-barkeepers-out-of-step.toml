@@ -1,0 +1,16 @@
+[[scenario]]
+name = "barkeepers-out-of-step"
+source = "issue #7148 (player report: the Atomic Wrangler's two barkeepers loop the same lean in sync, the one leaning down twists his head sideways), docs/spec-notes/furniture.md (Leaving the cell and coming back) and actors.md §12.2: on a fresh --cell load James and Francine Garret (0010D8E6, 0010D8E8) walk onto their BarKeep (00127D21, 00127D1D) from 1 unit away a quarter of a second apart, the getting-on clip being the loop SpecialIdle_barkeeper03 itself; each now plays it from its own place in the loop (loop_start), and head tracking's turn to the side narrows with their lean (leaning_yaw_limit)"
+note = "The report's case, put back on at once when the cell is drawn again (log: 'is back on', '(on at once)'), takes the same offsets through stay_offset; this scenario covers the walked-up path. [observed 2026-12-10, this scenario before the walked-up path was offset: both 'goes to' lines 0.26 s apart, and their leans logged at 30-32°]"
+areas = ["furniture", "head-tracking"]
+paths = ["crates/fnv-actor/src/furniture.rs", "crates/fnv-actor/src/head_look.rs", "engine/nvforever/src/furniture.rs", "engine/nvforever/src/head_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "FreesideAtomicWrangler", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 25
+expect = [
+  { re = 'furniture: 0010D8E6 (goes to|is back on) 00127D21', label = "James takes his BarKeep" },
+  { re = 'furniture: 0010D8E8 (goes to|is back on) 00127D1D', label = "Francine hers" },
+  { re = 'furniture: 0010D8E6 starts its SpecialIdle_barkeeper03 loop (?P<n>\d+)% in', range = [43, 44], label = "James's loop starts at his own place, 44% in (stay_offset of his reference)" },
+  { re = 'furniture: 0010D8E8 starts its SpecialIdle_barkeeper03 loop (?P<n>\d+)% in', range = [10, 12], label = "Francine's at hers, 11% in: a third of the loop from James" },
+  { re = 'head tracking: 0010D8E[68] leans \d+° from upright: its head turns at most \d+° to the side', min = 1, label = "their lean narrows the head's turn to the side" },
+]

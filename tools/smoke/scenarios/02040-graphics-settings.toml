@@ -1,0 +1,34 @@
+[[scenario]]
+name = "graphics-settings"
+source = "docs/design/graphics-enhanced.md §3.6, §3.9, §3.10: the settings page's anti-aliasing choice (multisampling levels, FXAA, SMAA, TAA), shadow filtering, field of view, display sync (vsync off) and frame-rate limit change while the game runs, without a rendering error"
+areas = ["renderer", "graphics", "settings"]
+paths = [
+  "engine/nvforever/src/graphics.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/settings.rs",
+  "engine/nvforever/src/taa*", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs",
+  "engine/nvf-play/src/settings_layout.rs", "engine/vendor/naga/**",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:anti-aliasing=0.667,12:anti-aliasing=0.833,13:anti-aliasing=1,14:anti-aliasing=0.5,15:shadow-filter=0,16:shadow-filter=1,17:shadow-filter=0.5,17.5:field-of-view=0.667,18:frame-cap=0.4,18.5:display-sync=Off,19:frame-cap=0,19.5:field-of-view=0.417" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--sun-shadows"]
+run_seconds = 23
+order = [[
+  "settings: anti-aliasing FXAA",
+  { re = 'graphics: light glow, FXAA$' },
+  "settings: anti-aliasing SMAA",
+  { re = 'graphics: light glow, SMAA$' },
+  "settings: anti-aliasing TAA",
+  { re = 'graphics: light glow, temporal anti-aliasing$' },
+  "settings: anti-aliasing 8x",
+  "graphics: multisampling 8x",
+  "settings: shadow-filter Fast",
+  { re = 'graphics: light glow, hardware 2x2 shadow filtering$' },
+  "settings: shadow-filter Temporal",
+  { re = 'graphics: light glow, temporal shadow filtering$' },
+  "settings: shadow-filter Smooth",
+  "settings: field-of-view 90",
+  "settings: frame-cap 60",
+  "settings: display-sync Off",
+  "frame pace: vsync off",
+  "settings: frame-cap Off",
+  "settings: field-of-view 75",
+]]
+forbid = [{ text = "Caught rendering error", label = "a rendering (validation) error while anti-aliasing or the filters change" }]

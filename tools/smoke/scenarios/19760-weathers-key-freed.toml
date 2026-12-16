@@ -1,0 +1,35 @@
+[[scenario]]
+name = "weathers-key-freed"
+source = "issue #2466 (owner's playtest 2026-11-14): at Cottonwood Cove, given the collar key, Mrs. Weathers' collar went off while her sons got away. With the key given, none of the family's collars may go off. Mrs. Weathers' line for the key (INFO 0x0013A62B, topic VFreeformCottonwoodCoveNVCCMrsWeathersTopic009) completes vCCLeftMyHeart objective 50 in its begin script (the family's NVCCSlaveFreePackage becomes valid) and takes off the three collars (SlaveCollar 0x0002F563) only in its end script; the four NVCCSlaveHeadPopper volumes round the pen (SCPT 0x0013A3B8) kill a family member who enters one while GetItemCount of its collar is 1 (PlaceAtMe FakeMediumExplosion, KillActor)"
+note = "The player starts in the north of the pen (outside the gate's dialogue trigger, so Mrs. Weathers' bark package does not start), with the key the Topic009 line asks for (iBuySlaves stays 0: the line for a key not bought); the gate is unlocked (the line wants it unlocked). vCCEyeforaneye's iDeadCount is set to 12 so that the line's end script does not turn the Legion on the family (SetEnemy NVCCSlaveFaction / VCaesarsLegionFaction, the original's rule for a key not paid for): only the collars are under test. Only the family runs packages. Setup and the collar probes come after the scripts' 6.5 s start threshold and before the talk; the talk starts 4.6 s after the last probe. Each family member is followed by name: collared before the key, the key line, then its own entry into a death volume, then alive, then collarless (that last probe comes after the escape so that it cannot race the entry). First run (2026-11-14, combined build): all three left through the gate and crossed the north volume 0x0013A63F about 12 s after the line ended, and lived"
+areas = ["dialogue", "scripts", "ai"]
+paths = ["engine/nvf-play/src/script_trigger.rs", "crates/fnv-game/src/functions/items.rs", "crates/fnv-game/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "001364C6:1", NVF_PLAY_TEST_SCRIPT = "7:objective:vCCLeftMyHeart:10,7.3:var:vCCEyeforaneye:iDeadCount:12,7.6:call:vCCSlavePenGateREF:Unlock,9:call:vCCMrsWeathersREF:GetItemCount:SlaveCollar,9.2:call:vCCSammyWeathersREF:GetItemCount:SlaveCollar,9.4:call:vCCKennyWeathersREF:GetItemCount:SlaveCollar,70:call:vCCMrsWeathersREF:GetDead,70.2:call:vCCSammyWeathersREF:GetDead,70.4:call:vCCKennyWeathersREF:GetDead,72:call:vCCMrsWeathersREF:GetItemCount:SlaveCollar,72.2:call:vCCSammyWeathersREF:GetItemCount:SlaveCollar,72.4:call:vCCKennyWeathersREF:GetItemCount:SlaveCollar", NVF_PLAY_TEST_TALK = "14:vCCMrsWeathersREF=VFreeformCottonwoodCoveNVCCMrsWeathersTopic009" }
+args = ["--play", "--world", "WastelandNV", "--pos=65600,-87700,-1780", "--hour", "12", "--npc-packages", "00130B99,001364C5,001364C4", "--no-voice", "--no-messages"]
+run_seconds = 80
+order = [[
+  { text = "script: test aid calls GetItemCount on vCCMrsWeathersREF = 1", label = "Mrs. Weathers wears her collar before the key" },
+  { re = 'dialogue: choice \d+ made: .*, vCCMrsWeathersREF answers with 0x0013A62B', label = "Mrs. Weathers' chain: the player gives Mrs. Weathers the key (Topic009)" },
+  { re = 'dialogue: conversation with vCCMrsWeathersREF ended \(goodbye,', label = "Mrs. Weathers' chain: the key line is said to the end (its end script runs)" },
+  { re = 'script: vCCMrsWeathersREF entered trigger 0x0013A(3B6|63F|640|641)', label = "Mrs. Weathers then enters a death volume on the way out" },
+  { text = "script: test aid calls GetDead on vCCMrsWeathersREF = 0", label = "Mrs. Weathers is alive after the escape" },
+  { text = "script: test aid calls GetItemCount on vCCMrsWeathersREF = 0", label = "Mrs. Weathers' collar is off" },
+], [
+  { text = "script: test aid calls GetItemCount on vCCSammyWeathersREF = 1", label = "Sammy wears her collar before the key" },
+  { re = 'dialogue: choice \d+ made: .*, vCCMrsWeathersREF answers with 0x0013A62B', label = "Sammy's chain: the player gives Mrs. Weathers the key (Topic009)" },
+  { re = 'dialogue: conversation with vCCMrsWeathersREF ended \(goodbye,', label = "Sammy's chain: the key line is said to the end (its end script runs)" },
+  { re = 'script: vCCSammyWeathersREF entered trigger 0x0013A(3B6|63F|640|641)', label = "Sammy then enters a death volume on the way out" },
+  { text = "script: test aid calls GetDead on vCCSammyWeathersREF = 0", label = "Sammy is alive after the escape" },
+  { text = "script: test aid calls GetItemCount on vCCSammyWeathersREF = 0", label = "Sammy's collar is off" },
+], [
+  { text = "script: test aid calls GetItemCount on vCCKennyWeathersREF = 1", label = "Kenny wears his collar before the key" },
+  { re = 'dialogue: choice \d+ made: .*, vCCMrsWeathersREF answers with 0x0013A62B', label = "Kenny's chain: the player gives Mrs. Weathers the key (Topic009)" },
+  { re = 'dialogue: conversation with vCCMrsWeathersREF ended \(goodbye,', label = "Kenny's chain: the key line is said to the end (its end script runs)" },
+  { re = 'script: vCCKennyWeathersREF entered trigger 0x0013A(3B6|63F|640|641)', label = "Kenny then enters a death volume on the way out" },
+  { text = "script: test aid calls GetDead on vCCKennyWeathersREF = 0", label = "Kenny is alive after the escape" },
+  { text = "script: test aid calls GetItemCount on vCCKennyWeathersREF = 0", label = "Kenny's collar is off" },
+]]
+forbid = [
+  { re = 'dismember: (Mrs\. Weathers|Sammy Weathers|Kenny Weathers) 0x[0-9A-F]{8}: Head exploded \(KillActor\)', label = "no family member's collar goes off (the death volume's KillActor)" },
+  { text = "combat: explosion FakeMediumExplosion", label = "no death volume's explosion is placed" },
+]

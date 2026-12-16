@@ -1,0 +1,28 @@
+[[scenario]]
+name = "mq-forlorn-hope-patient-harmed"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/forlorn-hope-patient-harmed.actions.json: Restoring Hope (VMS30), the medic who harms his patients: Dr. Richards (stage 100), two troopers worsened (112), the third healed with supplies, Richards's verdict (115)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/forlorn-hope-patient-harmed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/forlorn-hope-patient-harmed.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS30 10.stage", equals = 10, label = "forlorn-hope-patient-harmed, milestone: VMS30 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS30 10.done.10", equals = true, label = "forlorn-hope-patient-harmed, milestone: VMS30 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS30 40.stage", equals = 40, label = "forlorn-hope-patient-harmed, milestone: VMS30 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS30 40.done.40", equals = true, label = "forlorn-hope-patient-harmed, milestone: VMS30 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS30 50.stage", equals = 50, label = "forlorn-hope-patient-harmed, milestone: VMS30 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS30 50.done.50", equals = true, label = "forlorn-hope-patient-harmed, milestone: VMS30 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS30 60.stage", equals = 60, label = "forlorn-hope-patient-harmed, milestone: VMS30 60: stage = 60" },
+  { json = "observations.?label=milestone: VMS30 60.done.60", equals = true, label = "forlorn-hope-patient-harmed, milestone: VMS30 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS30 80.stage", equals = 80, label = "forlorn-hope-patient-harmed, milestone: VMS30 80: stage = 80" },
+  { json = "observations.?label=milestone: VMS30 80.done.80", equals = true, label = "forlorn-hope-patient-harmed, milestone: VMS30 80: done.80 = true" },
+  { json = "observations.?label=milestone: VMS30 100.stage", equals = 100, label = "forlorn-hope-patient-harmed, milestone: VMS30 100: stage = 100" },
+  { json = "observations.?label=milestone: VMS30 100.done.100", equals = true, label = "forlorn-hope-patient-harmed, milestone: VMS30 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMS30 112.stage", equals = 112, label = "forlorn-hope-patient-harmed, milestone: VMS30 112: stage = 112" },
+  { json = "observations.?label=milestone: VMS30 112.done.112", equals = true, label = "forlorn-hope-patient-harmed, milestone: VMS30 112: done.112 = true" },
+  { json = "observations.?label=final: VMS30 115.stage", equals = 115, label = "forlorn-hope-patient-harmed, final: VMS30 115: stage = 115" },
+  { json = "observations.?label=final: VMS30 115.done.115", equals = true, label = "forlorn-hope-patient-harmed, final: VMS30 115: done.115 = true" },
+  { json = "steps.*.error", count = 0, label = "forlorn-hope-patient-harmed: no step fails" },
+  { json = "given_errors.*", count = 0, label = "forlorn-hope-patient-harmed: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

@@ -1,0 +1,31 @@
+[[scenario]]
+name = "benchmark-battle"
+source = "[design, #5421] docs/design/benchmark-mode.md (Battle scenes): the stock battle scene runs alone in a play-mode process, stages 25 a side, holds the AI until measuring starts, and the fight goes on in the measured window"
+note = "battle-goodsprings, the stock suite's last scene (vanilla.toml). Phase 1's three runs on the dev PC (2026-12-02) staged 25 of 25 a side, released the AI with all 50 standing, and saw 3 to 7 kills before measuring ended. Its report piles up under the machine's own home's benchmarks/, as automated-fps-benchmark's does"
+areas = ["benchmark", "combat", "ai"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvf-play/src/stress.rs", "engine/nvf-play/src/free_cam.rs", "engine/nvf-play/src/save.rs"]
+args = ["--benchmark", "battle-goodsprings", "--size", "960x540"]
+run_seconds = 120
+ends = "benchmark complete:"
+expect = [
+  { text = "benchmark: battle scenes run one process each, in the play mode, with actors whatever --benchmark-actors says", count = 1, label = "the driver says the battle runs alone in the play mode" },
+  { re = '^benchmark: vanilla / battle-goodsprings$', count = 1, label = "one process for the battle scene" },
+  { text = "benchmark battle: the player stands at (-68375, 2800, ", count = 1, label = "the player is put on the ground at the battle's spot" },
+  { text = "benchmark battle: side 1 VNCRWastelandMaleTrooper (0x00166CCE): 25 of 25 placed around (-69375, 4800)", count = 1, label = "the NCR side is staged in full" },
+  { text = "benchmark battle: side 2 VLegionaryWastelandRecruit (0x0016573C): 25 of 25 placed around (-67375, 4800)", count = 1, label = "the Legion side is staged in full" },
+  { text = "benchmark battle: 2 sides, 50 fighters, 50 set on the nearest enemy", count = 1, label = "every fighter is set on an enemy" },
+  { text = "benchmark battle: actors' AI released; measuring starts with side 1 25 of 25, side 2 25 of 25 standing", count = 1, label = "measuring starts from the same point of the fight: all 50 standing" },
+  { re = 'benchmark battle: measuring ends with side 1 \d+ of 25, side 2 \d+ of 25 standing, \d+ others in combat', count = 1, label = "the standing at the end is taken" },
+  { re = 'battle: 0x[0-9A-F]+ killed by 0x', min = 1, label = "fighters die: the play mode's AI and combat run while the benchmark holds the clock and the view" },
+  { re = 'npc combat summary: (?P<n>\d+) actors fought', range = [50, 200], label = "all 50 fighters fought" },
+  { re = '^\| vanilla \| battle-goodsprings \| [1-9][0-9]* \| \d+\.\d\d \|', label = "the battle scene has measured frames" },
+  { re = '^\| vanilla \| battle-goodsprings \| 1 \| VNCRWastelandMaleTrooper \| 25 of 25 \| 25 \| \d+ \|$', label = "the summary's Battles table has the NCR side" },
+  { re = '^Engine .* · actors off · stock suite 2$', label = "the summary names stock suite 2" },
+]
+order = [["benchmark battle: 2 sides, 50 fighters", "benchmark battle: actors' AI held until measuring starts", "benchmark battle-goodsprings: load", "benchmark battle: actors' AI released", { re = 'npc combat: 0xFF[0-9A-F]+ 0xFF[0-9A-F]+ fights 0xFF' }, "benchmark battle: measuring ends with", "benchmark complete:"]]
+forbid = [
+  { text = "save: wrote ", label = "a save was written (a benchmark's play mode saves nothing)" },
+  { re = 'save: autosave ', label = "an autosave was asked for in a benchmark" },
+  { text = "no ground under the player's spot", label = "the battle's player spot has no ground" },
+  { text = "panicked", label = "the battle process panicked" },
+]

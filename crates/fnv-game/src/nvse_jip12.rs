@@ -599,6 +599,8 @@ impl Game<'_> {
         for r in gone {
             self.other.jip12.purge.remove(&r);
             let _ = self.world.set_deleted(r, true);
+            // What scripts had it do ends with it, as on MarkForDelete (#7043).
+            crate::functions::refs::drop_orders(self, r);
         }
     }
 

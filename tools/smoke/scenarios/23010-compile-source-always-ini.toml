@@ -1,0 +1,15 @@
+[[scenario]]
+name = "compile-source-always-ini"
+source = "#7903: a player's [Extenders] CompileSource=always in NVForever.ini is read by a smoke run as by the player's game (engine/nvf-play/src/script.rs source_compile_mode, fnv_game::source_compile::Mode); before #7903 no unattended run read an INI"
+note = "Written 2026-12-13 in a session without game data: not run yet. The fixture home's INI is the fresh install's (tools/smoke/fixtures/fresh-install.ini) with the one line added; NVF_COMPILE_SOURCE is not set, so the INI decides."
+areas = ["scripts", "settings"]
+paths = ["engine/nvf-play/src/script.rs", "crates/fnv-game/src/source_compile.rs", "tools/smoke/smoke/player.py", "tools/smoke/fixtures/compile-source-always-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/compile-source-always-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-lodgen"]
+run_seconds = 8
+expect = [
+  { re = '\[Extenders\] CompileSource=always: scripts compiled from source: Always$', count = 1, label = "the INI's value is read and taken" },
+]
+forbid = [
+  { text = "[Extenders] CompileSource=always: expected auto, always or never", label = "the value is understood" },
+]

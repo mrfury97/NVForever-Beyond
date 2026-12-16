@@ -1,0 +1,31 @@
+[[scenario]]
+name = "rt-shadows-doors"
+source = "[design, #3009 RT look S2] docs/design/rt-shadows.md \"S2\", the door check: NVF_PLAY_DEBUG_RT_SHADOWS=hard in the Prospector Saloon with the test aid NVF_PLAY_DEBUG_RT_SHADOWS_OPEN_DOORS=3: every closed door that opens in place opened 3 s after the effects' structure is built; rays through the doors' shapes as captured, under the doors' mask alone, met their own door before and none after the doors came to rest (no shadow of the closed door left in the structure)"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. That the saloon has doors that open in place is [hypothesis] until the first run: with none, the probes line says 0 and the check says FAIL (move the scenario to a cell that has one)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/doors.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_DEBUG_RT_SHADOWS_OPEN_DOORS = "3", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 28
+order = [[
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: the effects. structure built: ', label = "the effects' own structure built (rt-shadows-doors)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: door check: (?P<n>\d+) door shapes probed through their captured leaves', range = [1, 8], label = "door shapes to probe (rt-shadows-doors)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: door check: before: (?P<n>\d+) of \d+ rays met their own door.s instance', range = [1, 8], label = "the probes see the doors as captured (rt-shadows-doors)" },
+  { re = 'rt shadows: test aid NVF_PLAY_DEBUG_RT_SHADOWS_OPEN_DOORS: [0-9A-F]{8} visit \d+: (?P<n>\d+) closed doors opened', range = [1, 1000], label = "the aid opened doors (rt-shadows-doors)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: door check: \d+ door shapes moved .*: PASS', label = "no closed-door shadow left: the moved doors' rays meet their own door before and none after (rt-shadows-doors)" },
+]]
+expect = [
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: door check: (?P<n>\d+) DOOR leaves probed', range = [1, 8], label = "DOOR leaves of DOOR records probed, no container's or terminal's rig (rt-shadows-doors)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: door check: before: (?P<n>\d+) of \d+ rays met their own door.s instance, their own leaf \(the check.s mask 0xf5\)', range = [1, 8], label = "the probes see the leaves as captured with all a shadow ray meets (rt-shadows-doors)" },
+  { re = 'rt shadows: test aid NVF_PLAY_DEBUG_RT_SHADOWS_OPEN_DOORS: [0-9A-F]{8} visit \d+: \d+ closed doors opened .*containers. or terminals. rigs left alone', label = "the aid opens DOOR records alone (rt-shadows-doors)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: door check: (?P<n>\d+) door shapes moved \((?P=n) DOOR leaves left their opening, of (?P=n) probed of the \d+ doors opened, \d+ probed in all\); before, (?P=n) of (?P=n) rays met their own leaf; after they came to rest, the old opening clear for (?P=n) of (?P=n) and the leaf met where it is now for (?P=n) of (?P=n); (?P<c>\d+) of (?P=c) opened doors covered: PASS', range = [1, 8], label = "every opened leaf left its opening and came to rest; its old opening clear and the leaf met where it is now; every opened door covered by a probed leaf (rt-shadows-doors)" },
+]
+forbid = [
+  { re = 'rt shadows: .*door check: .*FAIL', label = "the door check failed (rt-shadows-doors)" },
+  { text = "the effects' structure was not made", label = "the effects' structure refused (rt-shadows-doors)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-doors)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-doors)" },
+]

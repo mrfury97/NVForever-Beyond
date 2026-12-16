@@ -207,13 +207,15 @@ fn a_load_starts_the_start_game_quests_of_plugins_added_since_the_save() {
 }
 
 #[test]
-fn start_menu_frames_stop_at_their_time_limit_and_name_the_slowest_scripts() {
-    // #6102: a limit of zero stops after the first frame, which still runs whole.
+fn start_menu_frames_run_whole_past_their_time_limit_and_name_the_slowest_scripts() {
+    // #6102, #7900: the limit is a watchdog: a limit of zero (a machine slower than any)
+    // still runs every frame, and says it went over.
     let f = fixture(); let mut g = game(&f);
     let progress = std::sync::Arc::new(fnv_game::start_frames::StartFramesProgress::default());
     let report = g.came_through_start_menu_within(5, 0.02, std::time::Duration::ZERO, Some(progress.clone()));
-    assert_eq!((report.ran, report.asked, report.cut_short), (1, 5, true));
-    assert_eq!(value(&g, LEGACY_VISITS), 1.0, "the frame the limit ran out in runs all its blocks");
+    assert_eq!((report.ran, report.asked, report.over_limit), (5, 5, true));
+    assert!(report.unfinished.is_empty(), "{:?}", report.unfinished);
+    assert_eq!(value(&g, LEGACY_VISITS), 5.0, "every frame runs all its blocks");
     assert!(progress.running().is_none(), "no script is left marked running once the frames end");
     let named: Vec<FormId> = report.slowest.iter().map(|s| s.0).collect();
     for script in [0xB00, 0xB01, 0xB02] {
@@ -225,12 +227,116 @@ fn start_menu_frames_stop_at_their_time_limit_and_name_the_slowest_scripts() {
     assert_eq!(g.dispatch_event("PostLoadGame", vec![XVal::Num(1.0)], None), 1);
     clean(&g);
 
-    // Without a limit every frame runs, as `came_through_start_menu` does.
+    // Without a limit, the same frames, and no warning.
     let mut g = game(&f);
     let report = g.came_through_start_menu_within(4, 0.02, std::time::Duration::MAX, None);
-    assert_eq!((report.ran, report.cut_short), (4, false));
+    assert_eq!((report.ran, report.over_limit), (4, false));
     assert_eq!(value(&g, LEGACY_VISITS), 4.0);
     clean(&g);
+}
+
+const LATE_VISITS: u32 = 0xA20;
+const LATE_REGISTERED: u32 = 0xA21;
+const STARTER_QUEST: u32 = 0xC20;
+const LATE_QUEST: u32 = 0xC21;
+
+/// A start-game quest whose MenuMode 1013 block starts a second quest on its `start_at`th
+/// frame; the second quest registers, as an MCM mod adds itself to MCM's list, once its
+/// own MenuMode 1013 timer has counted half a second of menu time (#7900).
+fn late_fixture(start_at: u32) -> Fixture {
+    let globals = [(LATE_VISITS, "LateVisits"), (LATE_REGISTERED, "LateRegistered")]
+        .into_iter()
+        .map(|(id, name)| record(b"GLOB", 0, id, &[sub(b"EDID", z(name)), sub(b"FNAM", vec![b'f']), sub(b"FLTV", 0f32.to_le_bytes().to_vec())]))
+        .collect::<Vec<_>>()
+        .concat();
+    let sources = [
+        source_record(0xB20, "LateStarterScript", 1, &format!(r#"
+int frames
+Begin MenuMode 1013
+  set frames to frames + 1
+  if frames == {start_at}
+    StartQuest LateMcmQuest
+  endif
+End"#)),
+        source_record(0xB21, "LateMcmScript", 1, r#"
+float timer
+Begin MenuMode 1013
+  set LateVisits to LateVisits + 1
+  set timer to timer + GetSecondsPassed
+  if timer >= 0.5
+    set LateRegistered to 1
+  endif
+End"#),
+    ]
+    .concat();
+    let quests = [
+        record(b"QUST", 0, STARTER_QUEST, &[
+            sub(b"EDID", z("LateStarterQuest")), sub(b"SCRI", 0xB20u32.to_le_bytes().to_vec()),
+            sub(b"DATA", [vec![fnv_game::quest::START_GAME_ENABLED, 0, 0, 0], 0.01f32.to_le_bytes().to_vec()].concat()),
+        ]),
+        record(b"QUST", 0, LATE_QUEST, &[
+            sub(b"EDID", z("LateMcmQuest")), sub(b"SCRI", 0xB21u32.to_le_bytes().to_vec()),
+            sub(b"DATA", [vec![0, 0, 0, 0], 0.01f32.to_le_bytes().to_vec()].concat()),
+        ]),
+    ]
+    .concat();
+    let player = record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
+    let bytes = [tes4(), top(b"NPC_", &player), top(b"GLOB", &globals), top(b"SCPT", &sources), top(b"QUST", &quests)].concat();
+    let plugins = [Plugin::parse(&bytes, "LateMcm.esp".into()).unwrap()];
+    let order = LoadOrder::new(&plugins).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let schema = Schema::load_dir(root.join("fnv")).unwrap();
+    let functions = root.join("script/functions.json");
+    let catalogue = serde_json::from_slice(&std::fs::read(&functions).unwrap()).unwrap();
+    let forms = FormStore::build(&order, &schema);
+    let refs = RefTable::build(&order, &schema);
+    let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
+    for source in &data.source_units {
+        assert!(source.error.is_none() && source.unknown_functions.is_empty(), "source setup: {source:?}");
+    }
+    Fixture { data, forms, refs }
+}
+
+#[test]
+fn a_quest_started_during_the_start_menus_frames_gets_its_frames_and_registers() {
+    // #7900: the second quest starts on frame 40 of 60; it used to get 20 frames (a third
+    // of a second), too few for its half-second timer, and never registered.
+    let f = late_fixture(40);
+    let mut g = game(&f);
+    let report = g.came_through_start_menu_within(60, 1.0 / 60.0, std::time::Duration::MAX, None);
+    assert_eq!(value(&g, LATE_VISITS), 60.0, "the late quest ran its 60 frames");
+    assert_eq!(value(&g, LATE_REGISTERED), 1.0, "and its timer ran out: it registered");
+    assert_eq!((report.asked, report.ran), (60, 100), "40 more frames, for it");
+    assert!(report.unfinished.is_empty(), "{:?}", report.unfinished);
+    assert!(g.quests[&FormId(STARTER_QUEST)].running && g.quests[&FormId(LATE_QUEST)].running);
+    clean(&g);
+
+    // The frames are not waited out for a quest that nothing has started by their end.
+    let f = late_fixture(230);
+    let mut g = game(&f);
+    let report = g.came_through_start_menu_within(60, 1.0 / 60.0, std::time::Duration::MAX, None);
+    assert_eq!((report.ran, value(&g, LATE_VISITS)), (60, 0.0));
+    assert!(report.unfinished.is_empty() && g.quests.get(&FormId(LATE_QUEST)).is_none_or(|q| !q.running));
+    clean(&g);
+}
+
+#[test]
+fn start_menu_registration_is_the_same_on_a_slow_machine_and_a_fast_one() {
+    // #7900: the frames end on the game's state, not on the clock. A slow machine (the
+    // watchdog's limit already passed, as when every script runs slowly) and a fast one
+    // (no limit) run the same frames, and the same quest registers.
+    let f = late_fixture(40);
+    let run = |limit: std::time::Duration| {
+        let mut g = game(&f);
+        let report = g.came_through_start_menu_within(60, 1.0 / 60.0, limit, None);
+        clean(&g);
+        (report.ran, report.over_limit, value(&g, LATE_VISITS), value(&g, LATE_REGISTERED))
+    };
+    let slow = run(std::time::Duration::ZERO);
+    let fast = run(std::time::Duration::MAX);
+    assert!(slow.1 && !fast.1, "only the slow run is over the watchdog's limit");
+    assert_eq!((slow.0, slow.2, slow.3), (fast.0, fast.2, fast.3));
+    assert_eq!(fast.3, 1.0);
 }
 
 #[test]

@@ -88,7 +88,20 @@ FalloutNV.esm, read with `fnvtool esm decode`]:
   grabbed and kicked one around) [design]. `nvf_play::dropped::is_static_pile` names the
   piles by Editor ID (`DefaultAshPile*`, `DefaultGooPile*`); `PhysState::add_created`
   gives them no body and logs `collision of dropped 0x… not added: an ash or goo pile
-  stays where it is made`. Before, the pile was a dynamic created reference that dropped
+  stays where it is made`.
+- On the ground (#7150): with no body nothing settles a static pile, and the actor's feet
+  stand on the ground's contact shell, touch a slope or a step at one point, or are in
+  the air after a stagger or a fall, so a pile made there stood off the ground [observed:
+  player report R-9MBF9HGG, piles lying level on the sloping edge of the Goodsprings
+  road]. When physics first sees a pile (`PhysState::pile_on_ground`) it looks straight
+  down from 24 units above its place to 512 below, past actors, ragdolls, loose bodies and
+  the layers a character passes through, and puts the pile's origin on the bare surface
+  found under its middle, tilted so its up axis is that surface's normal (at most 40°),
+  keeping its heading; the simulation takes the new pose, so the drawn pile and saves
+  follow. Nothing found there leaves it where it was made [design]. The pile models stand
+  on their origin [observed: `fnvtool nif scene`, `effects\goopile01.nif` and
+  `ashpile01.nif`, their geometry from about z 0 up]. Whether the original grounds or
+  tilts its piles is not captured. Before, the pile was a dynamic created reference that dropped
   onto the ground, made inside its source's ragdoll and passing through it (#2030).
   A pile with another base (JIP's AttachAshPileEx) is a created reference like any other
   and passes through its source's ragdoll (`fnv_phys` `set_ref_passes_ragdoll`,

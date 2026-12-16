@@ -1,0 +1,16 @@
+# ------------------------------------------------------------------ converted 2026-10-12 (prose added on main by PR #226)
+
+[[scenario]]
+name = "sunny-wells"
+source = "CLAUDE.md (PR #226): after changes to force greets, Follow/Accompany packages or MoveTo of actors (actor-behaviour.md §5.1–§5.2): Sunny's walk to the wells"
+note = "the player goes out the saloon's back door 20 s after stage 10, once Sunny's conversation is over and she and Cheyenne have left (about 15 s after stage 10): the player cannot go through a door mid-conversation, and leaving earlier left Cheyenne in the unloaded saloon to start ~1,900 units behind (#959)"
+areas = ["ai", "dialogue-packages", "follow"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "14:activate:ProspectorSaloonDoor,1@VCG02=10:stage:VCG02:25,20@VCG02=10:activate:0x0010618E", NVF_PLAY_TEST_TALK = "0:*=VFreeformGoodspringsGSSunnySmilesTopic019", NVF_PLAY_TEST_GOTO = "90:-67150:-9100:7650" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "10"]
+run_seconds = 150
+expect = [
+  "CheyenneREF: walks after SunnyRef (CheyenneAccompany)",
+  "SunnyRef: starts a conversation … (VCG02SunnySmilesDialogueSneakStart), line 0x0010A1ED",
+  "conversation with SunnyRef ended (goodbye, 1 lines)",
+]

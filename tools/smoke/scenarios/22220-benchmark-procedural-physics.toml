@@ -1,0 +1,11 @@
+[[scenario]]
+name = "benchmark-procedural-physics"
+source = "[design, #4973] docs/design/benchmark-mode.md"
+areas = ["benchmark", "physics"]
+paths = ["engine/nvforever/src/benchmark/**"]
+args = ["--benchmark", "torture-physics", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { re = '^\| vanilla \| torture-physics \| 0 \| 0 \| 0 \| 0 \| 0 \| 1152 \| [0-9.]', label = "report contains the procedural body population and a solver time" },
+]

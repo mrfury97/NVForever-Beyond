@@ -1,0 +1,20 @@
+[[scenario]]
+name = "coop-pause-only-when-all-in-menus"
+source = "#5225 co-op: one player's pause menu must not stop the shared world; it stops only when every player is in a menu, with a pause symbol top left, and runs again as soon as one leaves"
+note = "Hosts a lobby on UDP port 27996 with a test guest (NVF_COOP_TEST_GUEST) that says it is in a menu from 30 s to 60 s after it is let in (NVF_COOP_TEST_GUEST_MENU). The host opens the pause menu at 18 s (the guest is in play: the world runs, no symbol) and again at 46 s (the guest is in a menu: the world is paused for all, the symbol is up); leaving that menu at 52 s lets the world run again"
+areas = ["coop", "menus"]
+paths = ["engine/nvf-play/src/coop_hold.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/sim.rs", "engine/nvf-play/src/script.rs", "engine/nvforever/src/coop.rs", "engine/nvforever/src/coop/test_service.rs", "engine/nvf-coop/src/net.rs"]
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27996", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_COOP_TEST_GUEST_MENU = "30:60", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Smoke lobby", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit", NVF_PLAY_TEST_PAUSE = "18:24,46:52" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 58
+expect = [
+  { re = 'co-op test guest: SmokeGuest welcomed as player 2', label = "the guest joins" },
+  { re = 'co-op: pause state: 1 other player\(s\) present, 1 in play, this player in a menu: the world runs', label = "one player's pause menu leaves the world running" },
+  { re = 'co-op test guest: SmokeGuest is in a menu', label = "the guest says it is in a menu" },
+  { re = 'co-op: pause state: 1 other player\(s\) present, 0 in play, this player in a menu: the world is paused for all', label = "every player in a menu pauses the world" },
+  { text = "co-op: every player is in a menu: the world is paused, the symbol is up", label = "the pause symbol comes up" },
+  { text = "co-op: the world runs again (the symbol is down)", label = "it runs again when one leaves their menu" },
+]
+forbid = [
+  { text = "panicked", label = "no panic" },
+]

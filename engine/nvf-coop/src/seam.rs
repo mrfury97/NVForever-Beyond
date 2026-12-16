@@ -36,6 +36,11 @@ pub trait Transport: Send {
         let _ = addr;
         false
     }
+    /// Go without a goodbye when dropped: the game starts again (a load) and its new run
+    /// takes the lobby back, so nothing that ends the lobby is said, to the guests or to the
+    /// matchmaking service ([`crate::stack::Stack`]), and the router's port stays open for
+    /// the new run (#7517).
+    fn part_quietly(&mut self) {}
 }
 
 /// Who may join: a guest's Hello carries a proof ([`Admission::hello`]) the host checks
@@ -146,6 +151,13 @@ impl Transport for Together {
 
     fn via_network(&self, addr: SocketAddr) -> bool {
         self.net.is_some() && !self.local_seen.contains(&addr)
+    }
+
+    fn part_quietly(&mut self) {
+        self.local.part_quietly();
+        if let Some(net) = self.net.as_mut() {
+            net.part_quietly();
+        }
     }
 }
 
@@ -435,6 +447,37 @@ mod tests {
         assert_ne!(r.value(), 0);
         assert_ne!(r, SharedSecret::random().unwrap());
         assert_eq!(format!("{s:?}"), "SharedSecret(..)");
+    }
+
+    /// A transport that counts how often it was told to part quietly.
+    struct Parting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Transport for Parting {
+        fn send_to(&self, bytes: &[u8], _to: SocketAddr) -> std::io::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn recv_from(&mut self, _buf: &mut [u8]) -> std::io::Result<Option<(usize, SocketAddr)>> {
+            Ok(None)
+        }
+        fn local_addr(&self) -> std::io::Result<SocketAddr> {
+            Ok(SocketAddr::from(([127, 0, 0, 1], 1)))
+        }
+        fn part_quietly(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Split screen's lobby opened online parts quietly on both sides: the network's
+    /// transport (its matchmaking lobby) as well as the loopback one (#7517).
+    #[test]
+    fn together_parts_quietly_on_both_sides() {
+        let (local, net) = (std::sync::Arc::default(), std::sync::Arc::default());
+        let mut t = Together::new(Box::new(Parting(std::sync::Arc::clone(&local))));
+        t.part_quietly();
+        assert!(t.attach_network(Box::new(Parting(std::sync::Arc::clone(&net)))).is_ok());
+        t.part_quietly();
+        let n = |c: &std::sync::Arc<std::sync::atomic::AtomicUsize>| c.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!((n(&local), n(&net)), (2, 1));
     }
 
     #[test]

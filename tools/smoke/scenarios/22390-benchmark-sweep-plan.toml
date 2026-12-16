@@ -1,0 +1,23 @@
+[[scenario]]
+name = "benchmark-sweep-plan"
+source = "[design, #5229] docs/design/benchmark-mode.md (Settings sweep)"
+note = "The sweep's plan only: one engine process registers the rows, takes the fixture home's made-up NVForever.ini (anti-aliasing=Off) as the baseline, prints the variants and the rows left out and exits; nothing is measured"
+areas = ["benchmark"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs", "tools/smoke/fixtures/benchmark-stored-settings-home/**"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-stored-settings-home" }
+args = ["--benchmark-sweep", "--benchmark-sweep-plan", "--benchmark-sweep-baseline", "stored", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark sweep plan: done; nothing was measured"
+expect = [
+  { re = '^benchmark sweep plan: short run, baseline stored ', label = "the driver says what it plans" },
+  { re = '^variant \d+: bloom = (On|Off) \(Bloom; baseline (On|Off)\), against the baseline$', label = "a Graphics switch is planned, flipped" },
+  { re = '^variant \d+: anti-aliasing = \S+ \(Anti-aliasing; baseline Off\)', label = "the stored anti-aliasing=Off is the baseline" },
+  { text = "skipped: quality: it sets other rows", label = "the Quality row is left out with its reason" },
+  { text = "skipped: authored-materials: needs a restart; measured in the long run", label = "a row read at the start is listed, not measured, in the short run" },
+  { re = '^sweep plan: [1-9]\d* variants \(', label = "the counts line" },
+  { re = '^sweep estimate: [1-9]\d* measurements: ', label = "the estimate line" },
+]
+forbid = [
+  { text = "benchmark complete:", label = "a run was measured" },
+  { text = "panicked", label = "a row panicked" },
+]

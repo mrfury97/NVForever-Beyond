@@ -217,7 +217,7 @@ fn plugin_bytes() -> Vec<u8> {
         // The settler's greeting face to face.
         info(LINE_SETTLER, NPC, "Howdy.", vec![ctda(EQ, 1.0, GET_IS_ID, NPC), ctda(EQ, 0.0, TALKING_THROUGH, 0)]),
         // Chris's Goodbye greeting through an activator (the REPCONN intercom's).
-        info_flagged(LINE_CHRIS_BYE, CHRIS, 0x01, "I'm letting you in.", vec![ctda(EQ, 1.0, TALKING_THROUGH, 0)]),
+        info_flagged(LINE_CHRIS_BYE, CHRIS, 0x01, "Come on through.", vec![ctda(EQ, 1.0, TALKING_THROUGH, 0)]),
         // The Sink appliance's own line.
         info(LINE_SINK, SINK, "Hello, master.", vec![ctda(EQ, 1.0, GET_IS_ID, SINK)]),
     ]
@@ -824,7 +824,7 @@ fn a_conversation_line_through_a_talking_activator_cuts_its_own_line() {
 }
 
 /// A Goodbye greeting through a talking activator opens a conversation, which the line
-/// ends (owner 2026-10-22): the REPCONN intercom's "I'm letting you in", said at the
+/// ends (owner 2026-10-22): the REPCONN intercom's Goodbye greeting (INFO 000CD87E), said at the
 /// player without one, was said out of hearing where its speaker stood.
 #[test]
 fn a_goodbye_greeting_through_an_activator_opens_a_conversation() {

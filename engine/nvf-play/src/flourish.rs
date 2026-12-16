@@ -35,6 +35,8 @@ use std::f32::consts::PI;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Highlight {
     HandWon,
+    ArmWrestle,
+    DrinkContest,
 }
 
 impl Highlight {
@@ -42,6 +44,8 @@ impl Highlight {
     pub fn sounds(self) -> &'static [&'static str] {
         match self {
             Highlight::HandWon => &["AMBCasinoChipsOS"],
+            Highlight::ArmWrestle => &["AMBPittCrowdCheer01", "AMBPittCrowdCheer02", "AMBPittCrowdCheer03"],
+            Highlight::DrinkContest => &["AMBPittCrowdCheer01", "AMBPittCrowdCheer02", "AMBPittCrowdCheer03"],
         }
     }
 
@@ -49,6 +53,10 @@ impl Highlight {
     pub fn pictures(self) -> [&'static str; 2] {
         match self {
             Highlight::HandWon => [r"interface\icons\nvforever\highlight_hand_won.dds", r"interface\icons\pipboyimages\perks\perk_probability_calculator.dds"],
+            // The Strength picture [observed: Fallout - Textures.bsa].
+            Highlight::ArmWrestle => [r"interface\icons\nvforever\highlight_armwrestle.dds", r"interface\icons\pipboyimages\s.p.e.c.i.a.l\special_strength.dds"],
+            // The Endurance picture [observed: Fallout - Textures.bsa].
+            Highlight::DrinkContest => [r"interface\icons\nvforever\highlight_drink.dds", r"interface\icons\pipboyimages\s.p.e.c.i.a.l\special_endurance.dds"],
         }
     }
 
@@ -56,12 +64,16 @@ impl Highlight {
     fn rings(self) -> &'static [f32] {
         match self {
             Highlight::HandWon => &[0.0],
+            Highlight::ArmWrestle => &[IN],
+            Highlight::DrinkContest => &[IN],
         }
     }
 
     fn parse(s: &str) -> Option<Highlight> {
         match s.trim().to_ascii_lowercase().as_str() {
             "handwon" => Some(Highlight::HandWon),
+            "armwrestle" => Some(Highlight::ArmWrestle),
+            "drinkcontest" => Some(Highlight::DrinkContest),
             _ => None,
         }
     }
@@ -69,6 +81,8 @@ impl Highlight {
     fn words(self) -> &'static str {
         match self {
             Highlight::HandWon => tr("YOU WIN THE HAND"),
+            Highlight::ArmWrestle => tr("YOU WIN"),
+            Highlight::DrinkContest => tr("LAST ONE STANDING"),
         }
     }
 }
@@ -84,6 +98,8 @@ const FALLBACK: &str = "UIPopUpExperienceUp";
 /// How long a stamp stays, seconds: it comes in, holds, then rises and fades [design].
 const IN: f32 = 0.35;
 const HOLD: f32 = 1.6;
+/// How long the drinking contest's stamp sways after it is in (`pose`).
+const SWAY: f32 = 1.2;
 const OUT: f32 = 0.5;
 pub const LIFE: f32 = IN + HOLD + OUT;
 /// How long a ring takes to burst out and fade.
@@ -127,8 +143,30 @@ fn ease_out(x: f32) -> f32 {
 pub fn pose(kind: Highlight, age: f32) -> Pose {
     let after = age - IN;
     let mut scale = overshoot(age / IN);
-    let (mut turn, dx, mut dy) = (0.0, 0.0, 0.0);
+    let (mut turn, mut dx, mut dy) = (0.0, 0.0, 0.0);
     match kind {
+        // Slams down as an arm is forced to the table: in from above, a jolt on landing.
+        Highlight::ArmWrestle => {
+            let r = ease_out(age / IN);
+            scale = 1.0;
+            dy = -120.0 * (1.0 - r);
+            turn = -18.0 * (1.0 - r);
+            if (0.0..0.5).contains(&after) {
+                let k = (-after * 8.0).exp() * (after * 36.0).sin();
+                dy += 10.0 * k;
+                turn += 3.0 * k;
+            }
+        }
+        // Sways side to side as a drunk does, wider then steadier, a little dip at each lean.
+        Highlight::DrinkContest => {
+            if (0.0..SWAY).contains(&after) {
+                let fall = 1.0 - after / SWAY;
+                let w = (after / 0.6 * 2.0 * PI).sin();
+                turn = 12.0 * w * fall;
+                dx = 22.0 * w * fall;
+                dy = 8.0 * w.abs() * fall;
+            }
+        }
         Highlight::HandWon => {
             if (0.0..0.7).contains(&after) {
                 let fall = 1.0 - after / 0.7;
@@ -165,6 +203,24 @@ enum Part {
     Words,
     Glyph,
     Rule,
+    /// The rule in vector with Sharp on: its picture tinted and drawn out as [`Part::Rule`]
+    /// is, with no fill.
+    Line,
+}
+
+/// The rule's height (the game's font: a fill this high).
+const RULE_H: f32 = 2.0;
+
+/// The rule with Sharp on, `w` long: the kit's line, square-ended with the dark glow.
+fn sharp_rule(w: f32) -> crate::vector_menu::Drawing {
+    crate::vector_menu::Drawing::new(w, crate::vector_menu::LINE).hline(0.0, w, 0.0)
+}
+
+/// The words' face with Sharp on: the casino faces' entry (font 7) in the sharp letters
+/// (`crate::vector_font::screen_face`) at the title's 1.6 times, as [`CasinoFaces`]' title.
+fn sharp_title(faces: &CasinoFaces, images: &Assets<Image>) -> crate::interface::Face {
+    let entry = crate::vector_font::screen_face(faces.faces.entry.clone(), crate::start_menu::FONT, images);
+    crate::interface::scaled_face(&entry, 1.6)
 }
 
 /// What stamps are drawn with: the pictures read so far and the ring.
@@ -256,7 +312,17 @@ fn show(
             }
         };
         let ring = kit.ring.get_or_insert_with(|| images.add(ring_image(128))).clone();
-        let title = &faces.title;
+        // Sharp: the words in the sharp letters at the title's size (`sharp_title`) and the line
+        // under them in vector (below) [design: "check all box UIs
+        // and make sure they have their Sharp font version"]. The game's font keeps upstream's.
+        let sharp = crate::vector_menu::on();
+        let sharp_face;
+        let title = if sharp {
+            sharp_face = sharp_title(faces, &images);
+            &sharp_face
+        } else {
+            &faces.title
+        };
         let words_w = title.font.width(&f.text);
         let glow = amber(255.0).with_alpha(0.0);
         let x0 = (CARD - ICON) / 2.0;
@@ -281,7 +347,15 @@ fn show(
                         }
                     });
                     let rw = words_w + 60.0;
-                    card.spawn((at((CARD - rw) / 2.0, ICON + 66.0, rw, 2.0), BackgroundColor(glow), UiTransform::default(), Part::Rule));
+                    if sharp {
+                        // The kit's line on the rule's middle, its picture drawn out from the
+                        // middle as the rule is (`Part::Line`).
+                        let (x, y) = ((CARD - rw) / 2.0, ICON + 66.0 + RULE_H / 2.0 - crate::vector_menu::LINE / 2.0);
+                        let line = crate::vector_menu::spawn(card, &sharp_rule(rw), x, y, glow, &mut images);
+                        card.commands_mut().entity(line).insert((UiTransform::default(), Part::Line));
+                    } else {
+                        card.spawn((at((CARD - rw) / 2.0, ICON + 66.0, rw, 2.0), BackgroundColor(glow), UiTransform::default(), Part::Rule));
+                    }
                 });
             });
         let names = f.kind.sounds();
@@ -326,6 +400,7 @@ fn animate(
             Part::Words => (lit(p.alpha), Some(UiTransform { translation: Val2::new(crate::interface::u(0.0), crate::interface::u(p.dy * 0.5)), scale: Vec2::splat(p.words.max(0.0)), ..default() })),
             Part::Glyph => (lit(p.alpha), None),
             Part::Rule => (lit(0.8 * p.alpha), Some(UiTransform { translation: Val2::new(crate::interface::u(0.0), crate::interface::u(p.dy * 0.5)), scale: Vec2::new(p.rule, 1.0), ..default() })),
+            Part::Line => (lit(0.8 * p.alpha), Some(UiTransform { translation: Val2::new(crate::interface::u(0.0), crate::interface::u(p.dy * 0.5)), scale: Vec2::new(p.rule, 1.0), ..default() })),
         };
         if let (Some(mut t), Some(l)) = (transform, look) {
             *t = l;
@@ -387,6 +462,39 @@ mod tests {
         // Its ring bursts as it comes.
         assert!(pose(kind, 0.1).ring.is_some());
         assert!(pose(kind, RING + 0.01).ring.is_none());
+    }
+
+    #[test]
+    fn the_sharp_rule_is_the_kits_line_on_the_rules_middle() {
+        use crate::vector_menu::LINE;
+        let d = sharp_rule(300.0);
+        assert_eq!(d.size, Vec2::new(300.0, LINE));
+        let crate::vector_hud::Form::Rect(r) = &d.parts[0].form else { panic!("a line is a rectangle") };
+        assert_eq!(*r, Rect::new(0.0, 0.0, 300.0, LINE));
+        // Set LINE / 2 over the rule's middle: its middle is the rule's.
+        let top = ICON + 66.0 + RULE_H / 2.0 - LINE / 2.0;
+        assert!((top + LINE / 2.0 - (ICON + 66.0 + 1.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_drinking_contest_stamp_sways_then_steadies() {
+        let kind = Highlight::DrinkContest;
+        assert_eq!(pose(kind, 0.0).alpha, 0.0);
+        let held = pose(kind, IN + SWAY);
+        assert_eq!((held.alpha, held.scale, held.turn, held.dx, held.rule), (1.0, 1.0, 0.0, 0.0, 1.0));
+        assert!(pose(kind, IN + 0.15).dx.abs() > 1.0, "it leans while it sways");
+        assert_eq!(Highlight::parse("DrinkContest"), Some(kind));
+        assert!(pose(kind, LIFE).alpha <= 0.0);
+    }
+
+    #[test]
+    fn the_arm_wrestle_stamp_slams_in_and_settles() {
+        let kind = Highlight::ArmWrestle;
+        assert!(pose(kind, 0.0).dy < -100.0, "it starts above its place");
+        let held = pose(kind, IN + 1.0);
+        assert_eq!((held.dy, held.turn, held.scale), (0.0, 0.0, 1.0));
+        assert_eq!(Highlight::parse("ArmWrestle"), Some(kind));
+        assert!(pose(kind, LIFE).alpha <= 0.0);
     }
 
     #[test]

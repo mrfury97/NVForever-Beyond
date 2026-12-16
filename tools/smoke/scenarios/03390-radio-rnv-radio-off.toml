@@ -1,0 +1,16 @@
+[[scenario]]
+name = "radio-rnv-radio-off"
+source = "#1077 item 2: with Radio at 0, Radio New Vegas's DJ talk and news are silent"
+areas = ["radio", "audio", "pipboy", "settings"]
+paths = ["crates/fnv-world/src/radio.rs", "crates/fnv-game/src/radio.rs", "engine/nvf-play/src/radio.rs", "engine/nvf-play/src/voice.rs", "engine/nvf-play/src/audio_out.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "1:4", NVF_PLAY_TEST_SETTINGS = "2:volume-radio=0", NVF_PLAY_TEST_SCRIPT = "1:enable:RNVTARef", NVF_PLAY_TEST_RADIO = "2:tune=RadioNewVegasTA,48:off" }
+args = ["--cell", "Goodsprings", "--play", "--no-messages"]
+run_seconds = 52
+expect = [
+  "settings: volume-radio 0%",
+  "pipboy radio: on, tuned to RadioNewVegasTA",
+  { re = 'radio: RadioNewVegasTA says RNVNews', label = "Mr. New Vegas reads the news" },
+  { re = 'volumes master 100%, music 60%, footstep 50%, voice 60%, effects 100%, radio 0%$' },
+  { re = 'audio categories: .*radio (?P<n>[\d.]+) s heard', range = [25, 1e9], label = "his speech plays on the Radio mixer" },
+  { re = 'audio categories after volumes: .*radio (?P<n>[\d.]+) s audible', range = [0, 0], label = "and is silent with Radio at 0" },
+]

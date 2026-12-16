@@ -19,7 +19,8 @@
 //! counters; the game's processor time and its working set are separate requests too, so
 //! the RAM row alone reads no processor time and the CPU row alone no memory counters.
 //! [design, #2249] On Linux, `/proc`, NVML, amdgpu sysfs and DRM client stats supply
-//! these parts (`linux`); unavailable readings stay `None` for the UI to explain.
+//! these parts (`linux`). Android uses procfs, a process CPU clock and readable mobile
+//! GPU counters (`android`, #5128). Unavailable readings stay `None` for the UI to explain.
 //!
 //! Each showing has a generation ([`Shared::show`] bumps it). The sampler tags what it
 //! publishes with the generation it collected under, and the game takes only what was
@@ -123,7 +124,7 @@ impl Shared {
         self.want.store(bit(cpu, WANT_CPU) | bit(gpu, WANT_GPU) | bit(process_cpu, WANT_PROCESS_CPU) | bit(ram, WANT_RAM), Ordering::Relaxed);
     }
 
-    #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")), allow(dead_code))]
     fn wants(&self, part: u8) -> bool {
         self.want.load(Ordering::Relaxed) & part != 0
     }
@@ -149,7 +150,7 @@ impl Shared {
 
     /// Store a collection made under `generation`, tagged with it (the sampler thread's,
     /// Windows' or Linux's, and in the tests on any other target).
-    #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")), allow(dead_code))]
     fn publish(&self, generation: u32, u: Usage) {
         let percent = |v: Option<f32>| v.map_or(NONE, |p| (p.clamp(0.0, 100.0) * 10.0).round() as u32);
         self.cpu.store(percent(u.cpu), Ordering::Relaxed);
@@ -161,10 +162,11 @@ impl Shared {
     }
 }
 
-/// Where the sampler's readings come from: Windows' counters (`windows::Counters`) or
-/// Linux's `/proc` and sysfs readers (`linux::Counters`), both on the sampler thread, and
-/// a stand-in in the tests.
-#[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
+/// Where the sampler's readings come from: Windows' counters (`windows::Counters`),
+/// Linux's `/proc` and sysfs readers (`linux::Counters`), macOS's Mach/IOKit readers
+/// (`macos::Counters`), or Android's procfs and GPU counter readers (`android::Counters`),
+/// and a stand-in in the tests.
+#[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")), allow(dead_code))]
 pub trait Source {
     /// Collect the machine's CPU counter and read it: a rate, so none until the second
     /// collection since it was last forgotten.
@@ -187,7 +189,7 @@ pub trait Source {
 
 /// The sampler's own state between collections: the generation it last collected under
 /// and the game's processor time at its last collection (seconds, and when).
-#[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")), allow(dead_code))]
 #[derive(Default)]
 pub struct Baselines {
     generation: Option<u32>,
@@ -198,7 +200,7 @@ pub struct Baselines {
 /// them under the generation they were collected for; a new generation (a new showing,
 /// even one that began and ended between two turns) starts every rate afresh. False: the
 /// overlay is hidden, nothing was collected.
-#[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")), allow(dead_code))]
 pub fn step(shared: &Shared, b: &mut Baselines, src: &mut impl Source) -> bool {
     if !shared.is_on() {
         src.forget(true, true);
@@ -242,6 +244,36 @@ pub fn step(shared: &Shared, b: &mut Baselines, src: &mut impl Source) -> bool {
     true
 }
 
+#[cfg(any(target_os = "android", test))]
+mod android;
+
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+fn cpu_percent((was_busy, was_total): (u64, u64), (busy, total): (u64, u64)) -> Option<f32> {
+    let (dbusy, dtotal) = (busy.saturating_sub(was_busy), total.saturating_sub(was_total));
+    (dtotal > 0).then(|| (100.0 * dbusy as f32 / dtotal as f32).clamp(0.0, 100.0))
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+/// The machine's busy and total ticks from `/proc/stat`'s `cpu` line: idle and iowait
+/// are not busy, everything else is [documented: proc(5)]. The guest figures are
+/// already in user and nice, so the first eight numbers are the whole line
+/// [documented: kernel/sched/cputime.c, `account_guest_time` adds guest time to
+/// `CPUTIME_USER` or `CPUTIME_NICE` as well as to `CPUTIME_GUEST`].
+fn cpu_ticks(stat: &str) -> Option<(u64, u64)> {
+    let line = stat.lines().find(|l| l.starts_with("cpu "))?;
+    let mut fields = line.split_whitespace();
+    if fields.next()? != "cpu" {
+        return None;
+    }
+    let v: Vec<u64> = fields.take(8).map(|f| f.parse().ok()).collect::<Option<_>>()?;
+    if v.len() < 8 {
+        return None;
+    }
+    let total: u64 = v.iter().sum();
+    let idle = v[3] + v[4];
+    Some((total.saturating_sub(idle), total))
+}
+
 /// Starts the sampler thread (none where the parts are not read) and returns what it fills
 /// in.
 pub fn start() -> Arc<Shared> {
@@ -257,6 +289,13 @@ pub fn start() -> Arc<Shared> {
     {
         let s = shared.clone();
         if let Err(e) = std::thread::Builder::new().name("fps-usage".into()).spawn(move || linux::run(&s)) {
+            bevy::log::warn!("fps counter: no CPU/GPU usage thread: {e}");
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let s = shared.clone();
+        if let Err(e) = std::thread::Builder::new().name("fps-usage".into()).spawn(move || android::run(&s)) {
             bevy::log::warn!("fps counter: no CPU/GPU usage thread: {e}");
         }
     }
@@ -709,7 +748,7 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use super::super::{drm_usage::DrmUsage, nvml::Nvml};
-    use super::{step, Baselines, Shared, Source};
+    use super::{cpu_percent, cpu_ticks, step, Baselines, Shared, Source};
 
     /// As on Windows: a collection a second while the overlay shows.
     const PERIOD: Duration = Duration::from_secs(1);
@@ -826,10 +865,7 @@ mod linux {
         fn machine_cpu(&mut self) -> Option<f32> {
             let now = cpu_ticks(&fs::read_to_string("/proc/stat").ok()?)?;
             let last = self.cpu.replace(now);
-            let (busy, total) = now;
-            let (was_busy, was_total) = last?;
-            let (dbusy, dtotal) = (busy.saturating_sub(was_busy), total.saturating_sub(was_total));
-            (dtotal > 0).then(|| (100.0 * dbusy as f32 / dtotal as f32).clamp(0.0, 100.0))
+            cpu_percent(last?, now)
         }
 
         fn gpu(&mut self) -> Option<f32> {
@@ -869,26 +905,6 @@ mod linux {
         fn now(&mut self) -> f64 {
             self.start.elapsed().as_secs_f64()
         }
-    }
-
-    /// The machine's busy and total ticks from `/proc/stat`'s `cpu` line: idle and iowait
-    /// are not busy, everything else is [documented: proc(5)]. The guest figures are
-    /// already in user and nice, so the first eight numbers are the whole line
-    /// [documented: kernel/sched/cputime.c, `account_guest_time` adds guest time to
-    /// `CPUTIME_USER` or `CPUTIME_NICE` as well as to `CPUTIME_GUEST`].
-    fn cpu_ticks(stat: &str) -> Option<(u64, u64)> {
-        let line = stat.lines().find(|l| l.starts_with("cpu "))?;
-        let mut fields = line.split_whitespace();
-        if fields.next()? != "cpu" {
-            return None;
-        }
-        let v: Vec<u64> = fields.take(8).map(|f| f.parse().ok()).collect::<Option<_>>()?;
-        if v.len() < 8 {
-            return None;
-        }
-        let total: u64 = v.iter().sum();
-        let idle = v[3] + v[4];
-        Some((total.saturating_sub(idle), total))
     }
 
     /// The process's processor time in seconds from `/proc/<pid>/stat`: utime and stime

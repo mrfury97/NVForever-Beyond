@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-pipboy-repair-off"
+source = "[design] repair.md section 5.1, issue #1468: with the tile switch empty the hand-built repair list stays the default; the same weapons as tiles-pipboy-repair and comparison shots"
+note = "The Pip-Boy aid's keys only, at 1280x720."
+areas = ["ui", "repair", "pipboy", "menus"]
+paths = ["engine/nvf-play/src/tiles/repair_menu.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/pipboy/repair.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "crates/fnv-game/src/repair.rs"]
+env = { NVFOREVER_HOME = "tiles-pipboy-repair-off-home", NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItemHealthPercent:Weap10mmPistol:1:0.4,9.5:call:player:AddItemHealthPercent:Weap10mmPistol:2:0.3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=items,13.5:tab=0,15:repair=open,19:repair=down,25:repair=use,28:repair=cancel,30:close", NVF_PLAY_TEST_SHOTS = "16:default_pipboy_repair_open.png,20:default_pipboy_repair_part.png,26.5:default_pipboy_repair_repaired.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 33
+expect = [
+  { text = "tiles: RepairMenu", count = 0, label = "no repair page adapter runs" },
+  { re = 'pipboy repair: 10mm Pistol [34]0% with 10mm Pistol \(2\) 30% -> \d+% \(Repair \d+\)', label = "the hand-built list repairs" },
+  "pipboy repair: stays open:",
+  "pipboy repair: cancel",
+]
+order = [["pipboy repair: open", "pipboy repair: 10mm Pistol", "pipboy repair: stays open:", "pipboy repair: cancel"]]

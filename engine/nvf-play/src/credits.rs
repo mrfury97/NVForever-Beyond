@@ -40,7 +40,7 @@
 //! Log: `credits: rolling <n> lines and <m> pictures (<seconds> s)`, `credits: ended
 //! (<how>)`.
 
-use crate::interface::{at, face, plain_font, set_line, texture, Face};
+use crate::interface::{at, plain_font, set_line, texture, Face};
 use bevy::image::CompressedImageFormatSupport;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -280,8 +280,10 @@ pub fn start(credits: &mut Credits, data: Option<&GameData>, images: &mut Assets
     let Some(src) = data.and_then(|d| std::fs::read(d.vfs.data_dir().join("Credits.txt")).ok()) else { return false };
     // 8-bit text in this run's code page (fnv_util::text, #1439).
     let src = fnv_util::text::decode(&src);
+    // Read again each roll: the letters may have changed (`crate::vector_font::screen_face`).
+    credits.faces.clear();
     for n in 1..=9u8 {
-        credits.faces.entry(n).or_insert_with(|| face(crate::interface::FONT_FILES[n as usize - 1], plain_font(24.0, 12.0), data, images, bc));
+        credits.faces.entry(n).or_insert_with(|| crate::interface::screen_face(crate::interface::FONT_FILES[n as usize - 1], plain_font(24.0, 12.0), data, images, bc));
     }
     let faces = &credits.faces;
     let height = |f: u8| faces.get(&f).map_or(24.0, |x| x.font.size);
@@ -402,8 +404,7 @@ fn roll(
             }
             continue;
         }
-        let line = commands.spawn((at(0.0, top, screen.x, 1.0), ChildOf(root))).id();
-        match &c.items[i] {
+        let line = match &c.items[i] {
             Item::Text { x, justify, font, color, text, .. } => {
                 let Some(f) = c.faces.get(font) else { continue };
                 let l = f.font.lines(text, None).into_iter().next().unwrap_or_default();
@@ -413,16 +414,20 @@ fn roll(
                     _ => middle + x,
                 };
                 let colour = Color::srgba_u8(color[0], color[1], color[2], color[3]);
+                let line = commands.spawn((at(0.0, top, screen.x, 1.0), ChildOf(root))).id();
                 commands.entity(line).with_children(|p| set_line(p, f, &l, left, f.font.size, colour));
+                line
             }
             Item::Picture { x, w, h, alpha, path, .. } => {
+                let line = commands.spawn((at(0.0, top, screen.x, 1.0), ChildOf(root))).id();
                 if let Some((img, _)) = data.as_deref().and_then(|d| texture(path, d, &mut images, bc)) {
                     commands.entity(line).with_children(|p| {
                         p.spawn((ImageNode { image: img, color: Color::srgba(1.0, 1.0, 1.0, *alpha as f32 / 255.0), ..default() }, at(middle + x, 0.0, *w, *h)));
                     });
                 }
+                line
             }
-        }
+        };
         c.drawn.insert(i, line);
     }
 }
@@ -456,5 +461,66 @@ mod tests {
         let mut none = Vec::new();
         append_lines(&mut none, 0.0, &extra, |_| 20.0);
         assert!(matches!(&none[0], Item::Text { font: 7, color: [255, 255, 255, 255], .. }), "without a line of text: font 7 in white");
+    }
+
+    #[test]
+    fn missing_font_line_does_not_leak_untracked_child_entities() {
+        let mut app = App::new();
+        app.add_plugins(CreditsPlugin)
+            .init_resource::<Time<Real>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<crate::pause::Paused>()
+            .add_message::<crate::pause::MainMenuRequest>();
+
+        {
+            let mut credits = app.world_mut().resource_mut::<Credits>();
+            for n in 1..=9u8 {
+                credits.faces.insert(n, Face { font: plain_font(24.0, 12.0), image: None, vector: None });
+            }
+            let (items, total) = parse("<F:7>Loaded line\n<F:10>Missing font line\n<Y:1200><F:7>Later line\n", |_| 24.0);
+            credits.items = items;
+            credits.total = total;
+            credits.scroll = 0.0;
+            credits.open = true;
+        }
+
+        let step = |app: &mut App, dt: f32| {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_secs_f32(dt));
+            app.update();
+        };
+
+        let root_children_count = |app: &mut App| -> usize {
+            let root = app.world().resource::<Credits>().root.expect("credits root spawned");
+            app.world_mut()
+                .query::<&ChildOf>()
+                .iter(app.world())
+                .filter(|c| c.parent() == root)
+                .count()
+        };
+
+        // Frame 1: both <F:7> ("Loaded line") and <F:10> ("Missing font line") are visible.
+        // Only the background CreditsPicture and the <F:7> line entity are direct children of root.
+        step(&mut app, 0.5);
+        assert_eq!(app.world().resource::<Credits>().drawn.len(), 1);
+        let initial_children = root_children_count(&mut app);
+        assert_eq!(initial_children, 2);
+
+        // Advance across 10 visible frames while <F:10> stays in view: child count must not grow.
+        for _ in 0..10 {
+            step(&mut app, 0.1);
+            assert_eq!(app.world().resource::<Credits>().drawn.len(), 1);
+            assert_eq!(root_children_count(&mut app), initial_children);
+        }
+
+        // Scroll both lines out of view while "Later line" (at Y:1200) keeps the roll open
+        // off-screen below: <F:7> despawns and only CreditsPicture remains under root.
+        step(&mut app, 18.0);
+        assert!(app.world().resource::<Credits>().is_open());
+        assert!(app.world().resource::<Credits>().drawn.is_empty());
+        assert_eq!(root_children_count(&mut app), 1);
     }
 }

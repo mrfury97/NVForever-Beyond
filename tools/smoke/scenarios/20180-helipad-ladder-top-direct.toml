@@ -1,0 +1,27 @@
+[[scenario]]
+name = "helipad-ladder-top-direct"
+source = "[documented: writer brief #2528 round w2] Hoover Dam helipad ladder endpoints 00164C63/00164C64 and top-to-bottom arrival near (68084,19354,4806); [design: docs/spec-notes/cells-refs.md section 5] isolate crosshair picking from direct hand activation"
+note = "[hypothesis, #2528] Top standing point/pitch need a game run; GOTO settles on the floor and LOOK faces the supplied endpoint. SCRIPT activate directly uses 0x00164C63 through the hand-activation path, independently of the crosshair. [design: activate.rs::find_target] Target/reticle logs show the chosen ref and displayed prompt; PrintC additionally logs the collision-query ref, base and XATO, which may differ from a bounds-picked target. Separate launches keep travel from one path from masking the other."
+areas = ["activation", "hud"]
+paths = ["engine/nvf-play/src/activate.rs", "engine/nvf-play/src/activate/pick.rs", "engine/nvf-play/src/reticle.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_events.rs", "engine/nvf-play/src/activate/outcome.rs", "engine/nvforever/src/world.rs", "engine/nvf-assets/src/model.rs", "crates/fnv-sim/src/refs.rs", "crates/fnv-sim/src/world.rs", "docs/spec-notes/cells-refs.md"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOTO = "1:67900:19440:5101", NVF_PLAY_TEST_LOOK = "4:91:-60", NVF_PLAY_TEST_CONSOLE = "6:PrintC \"helipad crosshair ref %i\", (GetCrosshairRef);PrintC \"helipad crosshair base %i xato [%z]\", ((GetCrosshairRef).GetBaseObject), ((GetCrosshairRef).GetRefActivationPromptOverride);6.5:close", NVF_PLAY_TEST_SCRIPT = "8:activate:0x00164C63" }
+args = ["--play", "--pos=67900,19440,5101", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'console: helipad crosshair ref [0-9A-F]{8}$', label = "top direct: collision-query reference logged before activation, including zero when nothing collides" },
+  { re = 'console: helipad crosshair base [0-9A-F]{8} xato \[.*\]$', label = "top direct: collision-query base and reference prompt logged" },
+  { text = "test aid: script Activate(\"0x00164C63\")", label = "top direct: the explicit reference is activated by hand independently of picking" },
+  { re = '(?:activate 0x00164C63 .*Teleported \{ to_door: 0x00164C64|script: \S+ activated by \S+: .*"result":"teleported".*"to_door":"0x00164C64")', label = "top direct: activation teleports to the reciprocal ladder rather than toggling a door" },
+  { re = '(?:script: travel to None / Some\(\d+\) at \[|travel to worldspace [0-9A-F]{8} .*: feet \()', label = "top direct: exterior travel is requested" },
+  { re = '(?:script: travel to None / Some\(\d+\) at \[|travel to worldspace [0-9A-F]{8} .*: feet \()(?P<n>-?\d+(?:\.\d+)?)', range = [68079, 68089], label = "top direct: arrival x is near the supplied lower landing" },
+  { re = '(?:script: travel to None / Some\(\d+\) at \[|travel to worldspace [0-9A-F]{8} .*: feet \()-?\d+(?:\.\d+)?, (?P<n>-?\d+(?:\.\d+)?)', range = [19349, 19359], label = "top direct: arrival y is near the supplied lower landing" },
+  { re = '(?:script: travel to None / Some\(\d+\) at \[|travel to worldspace [0-9A-F]{8} .*: feet \()-?\d+(?:\.\d+)?, -?\d+(?:\.\d+)?, (?P<n>-?\d+(?:\.\d+)?)', range = [4801, 4811], label = "top direct: arrival z is near the supplied lower landing" },
+]
+order = [[
+  { re = 'console: helipad crosshair base [0-9A-F]{8} xato \[.*\]$', label = "top direct: diagnostics before activation" },
+  { re = '(?:activate 0x00164C63 .*Teleported \{ to_door: 0x00164C64|script: \S+ activated by \S+: .*"result":"teleported".*"to_door":"0x00164C64")', label = "top direct: reciprocal teleport after diagnostics" },
+  { re = '(?:script: travel to None / Some\(\d+\) at \[|travel to worldspace [0-9A-F]{8} .*: feet \()', label = "top direct: exterior travel after teleport" },
+]]
+forbid = [
+  { re = 'activate 0x00164C63 .*DoorToggled', label = "top direct: the ladder must never toggle open or closed" },
+]

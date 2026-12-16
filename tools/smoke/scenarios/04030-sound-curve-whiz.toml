@@ -1,0 +1,13 @@
+[[scenario]]
+name = "sound-curve-whiz"
+source = "ESM audit 2026-10-24 gaps 7 and 17 (docs/spec-notes/audio.md §15.5): Violet's missed shots are supersonic (PROJ Supersonic): FXBulletWhiz plays once at the point of the path nearest the listener, by its own attenuation curve (100, 30, 20, 5, 0)"
+note = "the own-sounds-whiz setup (Violet 0x000F570B, the player put about 1,000 units from her at 38 s)"
+areas = ["audio", "own-sounds", "combat"]
+paths = ["engine/nvforever/src/own_sounds.rs", "engine/nvf-play/src/sfx.rs", "crates/fnv-combat/src/fx.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOTO = "38:-45600:64896:4400" }
+args = ["--cell", "Goodsprings", "--pos=-45000,64896,7000", "--play", "--hour", "12", "--no-voice", "--npc-packages", "FiendVioletRef"]
+run_seconds = 55
+expect = [
+  { re = 'own sounds summary:.* (?P<n>\d+) whizzed by', range = [1, 100], label = "a missed supersonic shot whizzes by" },
+  { re = 'sfx: .*; (?P<n>\d+) placed by a curve of their own', range = [1, 100000], label = "placed sounds follow their record's own attenuation curve" },
+]

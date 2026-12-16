@@ -1,0 +1,14 @@
+[[scenario]]
+name = "sharp-font-dialogue"
+source = "[design] docs/design/sharp-interface.md: with Menu Font Sharp the dialogue's name, spoken line, choices box, highlight and [Tab] Goodbye in the Sharp design (dialogue_menu.rs sharp_layout)"
+note = "dialogue-goodbye-hint's run at 1920x1080 with Menu Font Sharp set on the settings page during a pause at 4-6 s; shots of Chet's spoken line (16 s) and the choices (30 s, 33 s) for a look by eye"
+areas = ["dialogue", "menus"]
+paths = ["engine/nvf-play/src/dialogue_menu.rs", "engine/nvf-play/src/vector_menu.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "4:6", NVF_PLAY_TEST_SETTINGS = "4.5:menu-font=Sharp", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "60", NVF_PLAY_TEST_KEYS = "36:tab", NVF_PLAY_TEST_SHOTS = "16:sharp_dialogue_spoken.png,30:sharp_dialogue_choices.png,33:sharp_dialogue_choices_2.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1920x1080"]
+run_seconds = 48
+order = [[
+  "settings: menu-font Sharp",
+  { re = 'interface: the HUD, menus and minigames in the sharp \(Roboto Condensed\) font', label = "the screens follow the row to Sharp" },
+  { re = 'dialogue: conversation with GSChetRef ended \(goodbye,', label = "the real Tab ends it by its Goodbye line" },
+]]

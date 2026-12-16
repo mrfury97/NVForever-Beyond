@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-stocking-up"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/stocking-up.actions.json: Stocking Up (vFreeformForlornHope02): Quartermaster Mayes's holotag collection (stage 10), fifteen tags handed in and camp morale raised"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/stocking-up.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/stocking-up.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: vFreeformForlornHope02 10.running", equals = true, label = "stocking-up, milestone: vFreeformForlornHope02 10: running = true" },
+  { json = "observations.?label=milestone: vFreeformForlornHope02 10.stage", equals = 10, label = "stocking-up, milestone: vFreeformForlornHope02 10: stage = 10" },
+  { json = "observations.?label=milestone: vFreeformForlornHope02 10.done.10", equals = true, label = "stocking-up, milestone: vFreeformForlornHope02 10: done.10 = true" },
+  { json = "observations.?label=final: vFreeformForlornHope02 10.stage", equals = 10, label = "stocking-up, final: vFreeformForlornHope02 10: stage = 10" },
+  { json = "observations.?label=final: vFreeformForlornHope02 10.done.10", equals = true, label = "stocking-up, final: vFreeformForlornHope02 10: done.10 = true" },
+  { json = "observations.?label=final: vFreeformForlornHope02 10.var.NCRDogtagTotal", equals = 15.0, label = "stocking-up, final: vFreeformForlornHope02 10: var.NCRDogtagTotal = 15.0" },
+  { json = "observations.?label=camp morale.var.iForlornHopeMorale", equals = 3.0, label = "stocking-up, camp morale: var.iForlornHopeMorale = 3.0" },
+  { json = "steps.*.error", count = 0, label = "stocking-up: no step fails" },
+  { json = "given_errors.*", count = 0, label = "stocking-up: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

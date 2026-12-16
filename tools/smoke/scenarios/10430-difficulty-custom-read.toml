@@ -1,0 +1,16 @@
+[[scenario]]
+name = "difficulty-custom-read"
+source = "#3569: the second half of the Custom difficulty's round trip: the next start reads Custom and its three sliders from the home difficulty-custom-write kept them in, and the hits go by them"
+note = "Runs after difficulty-custom-write in its home. In Goodsprings, Easy Pete 300 units north (3 s); the hit aid's 20-point hits: Pete's takes 15 from the player (75%), the player's does 30 (150%)"
+areas = ["settings", "combat"]
+paths = ["engine/nvf-play/src/difficulty.rs", "crates/fnv-game/src/difficulty.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVFOREVER_HOME = "difficulty-custom-home", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:player:0:300:0", NVF_PLAY_TEST_HIT = "10:player:20:by=EasyPeteRef,11:EasyPeteRef:20" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'settings: .* read from .*difficulty Custom', label = "the INI's Custom is read at the start" },
+  { re = 'settings: .* read from .*difficulty-player-damage 150%, difficulty-npc-damage 75%, difficulty-kill-xp 250%', label = "and its three sliders" },
+  { text = "difficulty: Custom: damage by the player x1.50, to the player x0.75, kill XP x2.50", label = "the game takes them" },
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for 15: health', label = "NPC Damage 75%: Pete's 20-point hit takes 15" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for 30: health', label = "Player Damage 150%: the player's does 30" },
+]

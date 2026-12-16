@@ -1,0 +1,17 @@
+[[scenario]]
+name = "patrol-ends-on-a-bench"
+source = "#5912 (report R-U9X24742): Pvt. Christina Morales (PrivateMoralesRef 0x000E8F64) runs a default patrol (DefaultPatrolCasual in the report, DefaultPatrolWeaponDrawn at noon) to her linked reference, the bench 0x000FC46F (VBench01, no patrol idle time), in the Camp McCarran terminal; a patrol that ends at furniture uses it (fnv_ai::carry::Ai::patrol_on) [observed in the original: she sits, capture o36d_morales_5912]"
+note = "Before the fix she walked to the bench (`walks to ... (patrol point 0x000FC46F)`) and stood beside it."
+areas = ["ai", "packages"]
+paths = ["crates/fnv-ai/src/carry.rs"]
+args = ["--cell", "CampMCTermInt01", "--play", "--npc-packages", "PrivateMoralesRef", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+expect = [
+  { text = "PrivateMoralesRef: package DefaultPatrolWeaponDrawn", label = "her patrol package at noon (the report's run had DefaultPatrolCasual; both go to her linked reference)" },
+  { text = "PrivateMoralesRef: is to use furniture 0x000FC46F", label = "the patrol's last point, her bench, is hers to use" },
+  { text = "furniture: 000E8F64 is on 000FC46F", label = "she sits on it" },
+]
+forbid = [
+  { text = "PrivateMoralesRef: leaves its furniture", label = "and stays" },
+  { text = "panicked", label = "no panic" },
+]

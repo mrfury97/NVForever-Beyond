@@ -140,7 +140,8 @@ Paraphrased [all documented: Category:Packages]:
   new package's location when the package changed [observed: ai-observer.md §7].
 - Door flags, door-locking packages and height (Z) checks for destinations and marker
   distances are unreliable.
-- An actor with "No Low Level Processing" travels only while the player is near.
+- An actor with "No Low Level Processing" travels only while the player is near. Unloaded, it
+  chooses no package either (packages.md §3, #7417).
 - Many "Fallout behaviour" switches cost performance with many actors around.
 - Paths through doors depend on how each cell is turned, so cells need north markers.
 
@@ -227,10 +228,13 @@ reading and the Fallout Wiki's 0.8 / 1.2 table are reversed (§2.1).
 
 [observed: captures run15b_t1 and run15b_t2, 2026-11-15] `SetRestrained 1` on a
 combatant ended combat (IsInCombat 0 from the next sample), as `tcai` did.
+NVForever ends it at the next settling (`Game::settle_awareness`, as for a
+combat-disabled actor): its targets, alarms and its own StartCombat orders go; an
+order against a restrained target stays (#7362).
 GetDetectionValue read -100 for a detector in combat without line of sight.
 These captures did not time detection loss or the search after breaking sight.
 
-[design, #2573; tools/smoke/scenarios.toml] `detection-combat-target-sneak` uses the
+[design, #2573; tools/smoke/scenarios/] `detection-combat-target-sneak` uses the
 cleared Searchlight Airport runway at hour 12 with god mode. The player sneaks from
 2 s and stands still. Fighter GoodspringsSettler01Ref (00104F03) and watcher
 GoodspringsSettler03Ref (00104F0A) have Perception 5 and Assistance 0; the watcher
@@ -256,10 +260,24 @@ watcher 91 in all five pairs (FAIL).
   (owner: whoever set them off) and CreateDetectionEvent [documented]. The catalogue adds
   that CreateDetectionEvent takes an owner, a level and an optional type (bullet 0, beam
   1, explosion 2, generic 3) [documented: catalogue notes].
+- A silenced shot is heard as Silent where it passes and where it lands, though its
+  projectile and impact records name Normal or Loud levels [observed: #7418, 2026-12-11:
+  a silenced .22 pistol's shot passing about 40 units beside a facing-away Fiend and
+  landing about 60 units from it raised his detection value by 27, a 9mm pistol's at the
+  same angle by 147; iSoundLevelNormal 50 ÷ iSoundLevelSilent 10 = 5].
 - Actors within fSneakMaxDistance test the event like a target. They ignore it if they
   would not act aggressively toward its owner, or if they are already in Combat; one that
   detects it (above −20) becomes Alert, and an Alert one adds the owner to its target list
   [documented: Category:Detection].
+- An actor whose AI is off (SetActorsAI 0) "will not process packages, detection, Havok
+  or animation" [documented: GECK wiki SetActorsAI]: it hears no event either.
+- The event is measured with its owner's sneak state, an NPC's as the player's
+  [hypothesis: the pages name no exception for NPC owners].
+- Where the search goes [documented: GECK wiki Combat Search]: an event only almost
+  detected (−20..0) is searched for midway between the actor and the event, and every new
+  event re-centres that search; an event detected above 0 is searched for at the event
+  itself, and only a new event also detected above 0 re-centres it (an almost-detected one
+  is ignored meanwhile).
 - Without an event, an Alert actor re-centres its search on an enemy that stays within
   the alert band after each full search, and an actor hit by an unseen enemy searches
   anyway and finishes one full search before leaving combat [documented].
@@ -337,7 +355,8 @@ output:
 NVForever immediately clears detections made by the dead actor. `GetDetectingActors`,
 `GetDetected`, `GetDetectionLevel`, `GetDetectionValue`, `GetDetectedActors`, `IsActorDetected`,
 and sneak-detection queries exclude the dead detector on the same tick. This cleanup preserves living observers' cached detections of
-that actor. Explicit null/non-form receivers on `IsActorDetected` log
+that actor. A knockout hides the knocked-out NPC's detections in place instead, as
+`SetUnconscious 1` does, until it is up (#7361; unconscious.md §3). Explicit null/non-form receivers on `IsActorDetected` log
 `no_reference_call` and return `0` without falling back to `self_ref`, continuing
 script execution. Missing receivers and cold/restored detection caches continue
 to read `0`. Normal cache expiry remains owned by the engine's measurement round

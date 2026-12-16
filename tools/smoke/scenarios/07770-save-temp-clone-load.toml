@@ -1,0 +1,13 @@
+[[scenario]]
+name = "save-temp-clone-load"
+source = "issue #6808: the second half of save-temp-clone-write's round trip: the save made while a TempCloneForm clone's reference stood loads, and the rest of the game state came back"
+areas = ["save"]
+paths = ["crates/fnv-game/src/retired_scene.rs", "crates/fnv-game/src/game.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "save-temp-clone-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12:player.getav luck;12.5:save smoke-temp-clone-again;13:close" }
+args = ["--play", "--load", "smoke-temp-clone", "--no-voice"]
+run_seconds = 16
+expect = [
+  { re = 'load: restored .*smoke-temp-clone\.nvfsave: \d+ changed references', label = "the game state is restored" },
+  { re = 'console: GetActorValue on player >> 8\.00', label = "the player's Luck came back" },
+  { re = 'save: wrote .*smoke-temp-clone-again\.nvfsave \(manual', label = "the loaded game saves again" },
+]

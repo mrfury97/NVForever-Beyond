@@ -1,0 +1,35 @@
+# ---- end walk4 mainfac chains ----
+
+[[scenario]]
+name = "mq-aba-daba-honeymoon"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/aba-daba-honeymoon.actions.json: Aba Daba Honeymoon (VMS46): Anders freed, both drug runs, three recipes taught to Jack (stage 60)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/aba-daba-honeymoon.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/aba-daba-honeymoon.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS46 objective 10.running", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 10: running = true" },
+  { json = "observations.?label=milestone: VMS46 objective 10.objective.10.displayed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 10: objective.10.displayed = true" },
+  { json = "observations.?label=anders thanks.state", equals = "choosing", label = "aba-daba-honeymoon: Anders' thanks opens after his Goodbye line closes (#1107)" },
+  { json = "observations.?label=anders thanks.actor", equals = "0x001413C3", label = "aba-daba-honeymoon: Anders (VRRCAndersREF) force-greets for his thanks (#1107)" },
+  { json = "observations.?label=milestone: VMS46 objective 15.var.andersfreed", equals = 2.0, label = "aba-daba-honeymoon, milestone: VMS46 objective 15: var.andersfreed = 2.0" },
+  { json = "observations.?label=milestone: VMS46 objective 15.objective.10.completed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 15: objective.10.completed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 15.objective.15.displayed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 15: objective.15.displayed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 30.objective.15.completed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 30: objective.15.completed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 30.objective.30.displayed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 30: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 20.objective.20.displayed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 35.objective.30.completed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 35: objective.30.completed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 35.objective.35.displayed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 35: objective.35.displayed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 40.objective.20.completed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 40: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 40.objective.40.displayed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 40: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 60.objective.35.completed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 60: objective.35.completed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 60.objective.40.completed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 60: objective.40.completed = true" },
+  { json = "observations.?label=milestone: VMS46 objective 60.objective.60.displayed", equals = true, label = "aba-daba-honeymoon, milestone: VMS46 objective 60: objective.60.displayed = true" },
+  { json = "observations.?label=final: VMS46 60.stage", equals = 60, label = "aba-daba-honeymoon, final: VMS46 60: stage = 60" },
+  { json = "observations.?label=final: VMS46 60.done.60", equals = true, label = "aba-daba-honeymoon, final: VMS46 60: done.60 = true" },
+  { json = "observations.?label=final: VMS46 60.completed", equals = true, label = "aba-daba-honeymoon, final: VMS46 60: completed = true" },
+  { json = "observations.?label=final: VMS46 60.objective.60.completed", equals = true, label = "aba-daba-honeymoon, final: VMS46 60: objective.60.completed = true" },
+  { json = "steps.*.error", count = 0, label = "aba-daba-honeymoon: no step fails" },
+  { json = "given_errors.*", count = 0, label = "aba-daba-honeymoon: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

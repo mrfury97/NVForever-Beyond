@@ -1,0 +1,14 @@
+[[scenario]]
+name = "barter-card-condition"
+source = "#6099 (player report R-2AMLNHF6, 0.9.1): in the barter menu an item's condition bar was drawn where its label goes"
+note = "Chet's barter opened by script at 9 s; the pointer rests on the player's first row (the 10mm Pistol given) at 14 s; shots at 15 s"
+areas = ["ui", "barter", "menus"]
+paths = ["engine/nvf-play/src/menu/look.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy/items.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "9:call:0x00104C79:ShowBarterMenu", NVF_PLAY_TEST_GIVE = "0000000F:100,0000434F:1,00176AC4:3", NVF_PLAY_TEST_POINTER = "14:600:186,20:off", NVF_PLAY_TEST_SHOTS = "15:barter_card.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { re = 'menu: open Barter', label = "the barter menu opens" },
+  { re = 'menu: meter of 10mm Pistol Condition at \d+ in, \d+ wide: clear of its title', label = "the condition meter stands past its label" },
+  { re = 'menu: meter of .* over its title', count = 0, label = "no meter covers its label" },
+]

@@ -346,3 +346,32 @@ fn console_stub_and_unhandled_command_keep_their_zero_result_and_traces() {
     assert_eq!(unhandled, 1);
     assert!(failures(&game).is_empty());
 }
+
+/// The seen-sets keyed by the unit's shared key (no text copied per call) trace a stub
+/// once per unit and signature and an unimplemented function once per unit, while every
+/// call is still counted; another unit traces again.
+#[test]
+fn stub_and_unhandled_traces_stay_once_per_unit_and_count_every_call() {
+    let fixture = Fixture::new();
+    let mut game = fixture.game();
+    let stubs = |game: &Game<'_>, unit_name: &str| {
+        game.events.iter().filter(|event| matches!(&event.kind,
+            EventKind::Stub { name, unit, .. } if name == "ToggleWireframe" && unit == unit_name)).count()
+    };
+    let unhandled = |game: &Game<'_>, unit_name: &str| {
+        game.events.iter().filter(|event| matches!(&event.kind,
+            EventKind::Unhandled { name, unit, .. } if name == "GetAmountSoldStolen" && unit == unit_name)).count()
+    };
+    let mut stub_opcode = 0;
+    for _ in 0..3 {
+        stub_opcode = call_words(&mut game, None, "ToggleWireframe", &[], "Console").unwrap().opcode;
+        call_words(&mut game, None, "GetAmountSoldStolen", &[], "Console").unwrap();
+    }
+    assert_eq!((stubs(&game, "Console"), unhandled(&game, "Console")), (1, 1));
+    assert_eq!(game.stubbed.get(&stub_opcode).copied(), Some(3), "every stub call counted");
+    assert_eq!(game.unhandled.get(&0x10BE).copied(), Some(3), "every unhandled call counted");
+    call_words(&mut game, None, "ToggleWireframe", &[], "Other").unwrap();
+    call_words(&mut game, None, "GetAmountSoldStolen", &[], "Other").unwrap();
+    assert_eq!((stubs(&game, "Other"), unhandled(&game, "Other")), (1, 1), "another unit traces again");
+    assert!(failures(&game).is_empty());
+}

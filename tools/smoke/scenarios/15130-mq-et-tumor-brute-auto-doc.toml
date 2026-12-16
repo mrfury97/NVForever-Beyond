@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mq-et-tumor-brute-auto-doc"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/et-tumor-brute-auto-doc.actions.json: Et Tumor, Brute? (VMS35) by the Auto-Doc: the Legion chain to Caesar's coma, the Auto-Doc repaired and Caesar healed by it (stage 105)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/et-tumor-brute-auto-doc.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/et-tumor-brute-auto-doc.actions.json"]]
+expect = [
+  { json = "observations.?label=final: VMS35 105.stage", equals = 105, label = "et-tumor-brute-auto-doc, final: VMS35 105: stage = 105" },
+  { json = "observations.?label=final: VMS35 105.done.105", equals = true, label = "et-tumor-brute-auto-doc, final: VMS35 105: done.105 = true" },
+  { json = "observations.?label=final: VMS35 105.done.100", equals = false, label = "et-tumor-brute-auto-doc, final: VMS35 105: done.100 = false" },
+  { json = "observations.?label=final: VMS35 105.completed", equals = true, label = "et-tumor-brute-auto-doc, final: VMS35 105: completed = true" },
+  { json = "steps.*.error", count = 0, label = "et-tumor-brute-auto-doc: no step fails" },
+  { json = "given_errors.*", count = 0, label = "et-tumor-brute-auto-doc: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

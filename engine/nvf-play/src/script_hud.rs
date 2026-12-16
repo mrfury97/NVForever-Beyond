@@ -34,11 +34,14 @@
 //!   braces (`crate::dialogue::shown_text`). A line said where the player does not hear
 //!   it (another cell, or too faint to be heard: `crate::voice::SUBTITLE_MIN_GAIN`) has no
 //!   subtitle.
+//!   With Overheard subtitles off (on by default, #7527) a line outside the conversation is
+//!   logged, not drawn, unless a script forces it; with Talk subtitles off the dialogue
+//!   menu leaves its response out (`crate::voice`, the two switches, #7519).
 //!   While the player is in a conversation no other line is drawn: the actors' lines to
 //!   each other stay in the log only [owner's playtest list 5, item 74:
 //!   Joe Cobb's line to Trudy over the player's conversation with her].
 
-use crate::interface::{amber, bc_supported, face, plain_font, set_line, u, Face};
+use crate::interface::{amber, bc_supported, plain_font, set_line, u, Face};
 use crate::message_menu::{MessagePanel, PanelView};
 use crate::script::{ScriptState, MENU_MESSAGE};
 use crate::script_events::BoxMessage;
@@ -74,8 +77,17 @@ pub struct ScriptHud {
 impl ScriptHud {
     /// A message box was shown: remember its text for when it reaches the front.
     pub fn message_box(&mut self, b: BoxMessage) {
-        // One log line: the text's CR LF line ends (MESG DESC) would split it.
-        info!("message box shown: {} {:?}", b.text.replace("\r\n", "\n").replace(['\r', '\n'], " / "), b.shown().iter().map(|(_, t)| *t).collect::<Vec<_>>());
+        // One log line: the text's CR LF line ends (MESG DESC) would split it. The record and
+        // the buttons drawn (their indices in the record) close it, so that smoke matches
+        // on those rather than on the game's words (#6546).
+        let shown = b.shown();
+        info!(
+            "message box shown: {} {:?} [message {:08X}, buttons {:?}]",
+            b.text.replace("\r\n", "\n").replace(['\r', '\n'], " / "),
+            shown.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            b.message,
+            shown.iter().map(|(i, _)| *i).collect::<Vec<_>>()
+        );
         if b.message == 0 {
             self.formless.push(b);
             let extra = self.formless.len().saturating_sub(FORMLESS_KEPT);
@@ -189,7 +201,9 @@ use crate::tiles::vanilla::SubtitlesArea as SubtitleArea;
 /// The text may be as wide as the HUD's Subtitles rect [documented:
 /// menus\main\hud_main_menu.xml, `Subtitles` width 800].
 pub(crate) const SUBTITLE_WIDTH: f32 = 800.0;
-/// The first line's base under the view's top [observed: the owner's screenshot].
+/// The first line's base under the view's top [observed: a playtest screenshot]. While the
+/// Menu Font row says Sharp the Subtitle Position row places them instead
+/// (`crate::interface::subtitle_top`); the game's font keeps this place.
 const SUBTITLE_BASE: f32 = 633.0;
 /// Lines are the font's size and this much apart [observed: 38 units on the screenshot].
 const SUBTITLE_LEADING: f32 = 2.0;
@@ -208,6 +222,19 @@ pub fn subtitle_layout(texts: &[String], font: &Font) -> Vec<(Line, f32, f32)> {
             (l, x, pitch * i as f32)
         })
         .collect()
+}
+
+/// The first line's base in the area, for `lines` lines in `face`: upstream's
+/// [`SUBTITLE_BASE`] for the game's font; while `sharp` (the Menu Font row says Sharp) the
+/// lines' middle (the first line's capitals to the last line's foot) where the Subtitle
+/// Position row says, in the area's frame kept at the view's middle (`spawn`).
+fn subtitle_first_base(face: &Face, lines: usize, sharp: bool) -> f32 {
+    if !sharp {
+        return SUBTITLE_BASE;
+    }
+    let cap = crate::quick_loot::cap(face);
+    let block = cap + (face.font.size + SUBTITLE_LEADING) * lines.saturating_sub(1) as f32;
+    crate::interface::subtitle_top(block, 0.5, crate::interface::ui_scale()) + cap
 }
 
 /// A clickable button of the message box (0-based).
@@ -250,7 +277,7 @@ pub fn box_buttons(b: &BoxMessage) -> Vec<String> {
 /// default action (Search on a corpse, else Talk) or, on a target without one, Cancel (our
 /// own word) [design: fnv_game::activate_choices].
 pub fn activate_panel(g: &fnv_game::Game, sim: &SimState, m: &fnv_game::activate_choices::ActivateMenu) -> PanelView {
-    let name = sim.ref_name(Some(g), m.target.0).map(str::to_string).unwrap_or_else(|| g.data.name(m.target));
+    let name = sim.ref_name(Some(g), m.target.0).map(std::borrow::Cow::into_owned).unwrap_or_else(|| g.data.name(m.target));
     let last = if m.no_default {
         "Cancel"
     } else if g.is_dead(m.target) {
@@ -297,22 +324,28 @@ fn view(hud: &ScriptHud, script: &ScriptState, sim: &SimState, player: Option<&c
 
 /// The adapter reads the drawing's subtitle selection before scripts [design].
 pub(crate) fn hud_subtitles_shown(hud: &ScriptHud, game: &fnv_game::Game<'_>, sim: &SimState, player: Option<&crate::player::Player>) -> bool {
+    crate::hud_probe::add(crate::hud_probe::K::SubFromTiles, 1);
     !hud_subtitle_texts(hud, game, sim, player).is_empty()
 }
 
 /// The subtitles drawn, one text each, for the tile-drawn HUD (`crate::tiles::notices`)
 /// [design: the drawing's own selection].
 pub(crate) fn hud_subtitle_texts(hud: &ScriptHud, game: &fnv_game::Game<'_>, sim: &SimState, player: Option<&crate::player::Player>) -> Vec<String> {
+    crate::hud_probe::add(crate::hud_probe::K::SubFromTiles, 1);
     subtitles(hud, game, sim, player).on_screen
 }
 
 fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Option<&crate::player::Player>) -> Subtitles {
+    let t0 = crate::hud_probe::start();
+    crate::hud_probe::add(crate::hud_probe::K::SubCalls, 1);
     let mut subs = Vec::new();
     let mut on_screen = Vec::new();
     // In a conversation with the player only the dialogue menu's own line is on screen.
     let talking = g.dialogue.is_some();
     let mut wheel = None;
+    let general = crate::voice::general_subtitles();
     for s in &g.speech {
+        crate::hud_probe::add(crate::hud_probe::K::SubSpeech, 1);
         // A line the player does not hear has no subtitle (`crate::voice::audible`),
         // unless a script asked for the speaker's subtitles always
         // (AlwaysShowActorSubtitles), or for this line's (Say's ForceSubtitles), or said
@@ -322,33 +355,66 @@ fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Op
         // Heard where it is said: through a talking activator, at the activator, with no
         // distance attenuation (`crate::voice::subtitle_in_reach`).
         let heard = crate::voice::audible_line(sim, player, s.place(), s.through.is_some(), (reach > 0.0).then_some(reach));
-        if !heard && !g.always_subtitles(s.speaker) && !s.force_subtitles && !s.two_d {
+        let forced = g.always_subtitles(s.speaker) || s.force_subtitles;
+        if !heard && !forced && !s.two_d {
             continue;
         }
+        crate::hud_probe::add(crate::hud_probe::K::SubHeard, 1);
         let Some(texts) = hud.lines.get(&s.info.0) else { continue };
         let i = crate::voice::speech_response(g, sim, s);
         let Some(text) = texts.get(i).or_else(|| texts.last()) else { continue };
-        let who = sim.ref_name(Some(g), s.speaker.0).map(str::to_string).unwrap_or_else(|| g.data.name(s.speaker));
-        let text = crate::dialogue::shown_text(&g.expand_codes(text));
+        let who = sim.ref_name(Some(g), s.speaker.0).map(std::borrow::Cow::into_owned).unwrap_or_else(|| g.data.name(s.speaker));
+        let expanded = g.expand_codes(text);
+        let text = crate::dialogue::shown_text(&expanded);
+        // The speaker's name, the codes expanded and the text shown: three strings.
+        crate::hud_probe::add(crate::hud_probe::K::SubStrings, 3);
+        crate::hud_probe::add(crate::hud_probe::K::SubBytes, (who.len() + expanded.len() + text.len()) as u64);
         if text.is_empty() {
             continue;
         }
         // The companion wheel's companion: drawn in the wheel (`crate::companion_wheel`).
         if g.wheel_companion() == Some(s.speaker) {
             subs.push(format!("{who}: {text} (in the companion wheel)"));
+            crate::hud_probe::add(crate::hud_probe::K::SubStrings, 1);
+            crate::hud_probe::add(crate::hud_probe::K::SubBytes, subs.last().map_or(0, String::len) as u64);
             wheel = Some(text);
             continue;
         }
-        subs.push(format!("{who}: {text}{}", if talking { " (not drawn: in dialogue)" } else { "" }));
-        if !talking {
+        // Overheard subtitles off: heard, logged, not drawn (#7519, `crate::voice::overheard_drawn`).
+        let drawn = crate::voice::overheard_drawn(general, forced);
+        let held = if talking {
+            " (not drawn: in dialogue)"
+        } else if !drawn {
+            " (not drawn: overheard subtitles off)"
+        } else {
+            ""
+        };
+        subs.push(format!("{who}: {text}{held}"));
+        crate::hud_probe::add(crate::hud_probe::K::SubStrings, 1);
+        crate::hud_probe::add(crate::hud_probe::K::SubBytes, subs.last().map_or(0, String::len) as u64);
+        if !talking && drawn {
+            if g.tweaks.subtitle_names {
+                crate::hud_probe::add(crate::hud_probe::K::SubStrings, 1);
+                crate::hud_probe::add(crate::hud_probe::K::SubBytes, (who.len() + 2 + text.len()) as u64);
+            }
             // The player's tweak names the speaker [design: docs/design/tweaks.md].
             on_screen.push(if g.tweaks.subtitle_names { format!("{who}: {text}") } else { text });
         }
     }
     // The response being said in the conversation with the player: drawn by the dialogue
-    // menu (`crate::dialogue_menu`), logged with the others.
-    subs.extend(crate::dialogue::subtitle(g, sim));
-    Subtitles { logged: subs.join("\n"), on_screen, wheel }
+    // menu (`crate::dialogue_menu`), logged with the others; with Talk subtitles off the
+    // menu leaves it out (`crate::dialogue::view_named`, #7519).
+    let talk = crate::voice::dialogue_subtitles();
+    let before = subs.len();
+    subs.extend(crate::dialogue::subtitle(g, sim).map(|line| if talk { line } else { format!("{line} (not drawn: talk subtitles off)") }));
+    let logged = subs.join("\n");
+    if crate::hud_probe::on() {
+        // The dialogue menu's line and the joined log text.
+        crate::hud_probe::add(crate::hud_probe::K::SubStrings, (subs.len() - before) as u64 + 1);
+        crate::hud_probe::add(crate::hud_probe::K::SubBytes, (subs[before..].iter().map(String::len).sum::<usize>() + logged.len()) as u64);
+    }
+    crate::hud_probe::time(crate::hud_probe::K::SubNs, t0);
+    Subtitles { logged, on_screen, wheel }
 }
 
 /// The subtitles: all of them for the log ("Speaker: text"), those drawn here for the
@@ -381,7 +447,7 @@ fn draw(
     mut commands: Commands,
     areas: Query<Entity, With<SubtitleArea>>,
     player: Option<Res<crate::player::Player>>,
-    (data, mut images, formats, mut font): (Option<Res<GameData>>, ResMut<Assets<Image>>, Option<Res<CompressedImageFormatSupport>>, Local<Option<Face>>),
+    (data, mut images, formats, mut font): (Option<Res<GameData>>, ResMut<Assets<Image>>, Option<Res<CompressedImageFormatSupport>>, Local<crate::interface::Kept<Face>>),
     (creator, creator_menu): (Option<Res<crate::creator::CreatorData>>, Option<Res<crate::creator::CreatorMenu>>),
     (frames, mut rebuild): (Query<Entity, With<SubtitleFrame>>, crate::interface::HudRebuild),
 ) {
@@ -394,6 +460,7 @@ fn draw(
         }
         spawn_frame(&mut commands);
     }
+    crate::hud_probe::add(crate::hud_probe::K::SubFromView, 1);
     let (p, front, mut subs) = view(&hud, &script, &sim, player.as_deref(), creator.is_some());
     // No subtitles over the character creator; they are still logged [owner 2026-10-17].
     if creator_menu.is_some_and(|c| c.is_open()) {
@@ -408,20 +475,33 @@ fn draw(
     if panel.view != p || panel.showing != showing {
         panel.show(p, showing);
     }
-    let revision = crate::cjk_font::revision();
-    let font_changed = std::mem::replace(&mut *font_revision, revision) != revision;
+    // A CJK letter's picture made, the Subtitle Position row moved (its value in the high
+    // bits; it places them only while Sharp), or new letters
+    // (`crate::vector_font::screen_face`).
+    let revision = crate::cjk_font::revision().wrapping_add(((crate::interface::subtitle_place() * 1000.0).round() as u32) << 20);
+    let font_changed = (std::mem::replace(&mut *font_revision, revision) != revision) | font.stale();
     if subs != *shown || font_changed {
+        if subs != *shown {
+            crate::hud_probe::add(crate::hud_probe::K::SubChanged, 1);
+        }
         if let Some(line) = subs.log_change(&shown) {
             info!("{line}");
         }
         if (subs.on_screen != shown.on_screen || font_changed) && !rebuilt {
             let _hud = crate::interface::hud_units();
-            let face = font.get_or_insert_with(|| face(SUBTITLE_FONT, plain_font(36.0, 17.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
+            let face = font.get_or_make(|| crate::interface::screen_face(SUBTITLE_FONT, plain_font(36.0, 17.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
             let lines = subtitle_layout(&subs.on_screen, &face.font);
+            // Centred by their ink (the sharp lines' start shift is for words set from their
+            // start; 0 for the game's font). While Sharp, their middle (the first line's
+            // capitals to the last line's foot) where the Subtitle Position row says, in the
+            // area's frame kept at the view's middle (`spawn`); the game's font keeps
+            // upstream's place, [`SUBTITLE_BASE`].
+            let shift = face.vector.as_ref().map_or(0.0, |v| v.shift);
+            let top = subtitle_first_base(face, lines.len(), crate::vector_font::sharp());
             for area in &areas {
                 commands.entity(area).despawn_related::<Children>().with_children(|a| {
                     for (line, x, base) in &lines {
-                        set_line(a, face, line, *x, SUBTITLE_BASE + *base, amber(255.0));
+                        set_line(a, face, line, *x - shift, top + *base, amber(255.0));
                     }
                 });
             }
@@ -535,6 +615,22 @@ mod tests {
         assert_eq!((l[1].1, l[1].2), (145.0, 38.0));
         // A second speaker's text starts a line of its own.
         assert_eq!((l[2].0.width, l[2].1, l[2].2), (51.0, 374.5, 76.0));
+    }
+
+    #[test]
+    fn the_game_font_keeps_upstreams_subtitle_place() {
+        // Menu Font Original: the first line's base 633 under the area's top for any number
+        // of lines (the Subtitle Position row is not read); only Sharp moves them.
+        let face = Face { font: plain_font(36.0, 17.0), image: None, vector: None };
+        for lines in [1, 3] {
+            assert_eq!(subtitle_first_base(&face, lines, false), SUBTITLE_BASE);
+        }
+        assert_eq!(SUBTITLE_BASE, 633.0);
+        // While Sharp the block's middle is where the row says (`subtitle_top`).
+        let cap = crate::quick_loot::cap(&face);
+        let sharp = subtitle_first_base(&face, 1, true);
+        let top = crate::interface::subtitle_top(cap, 0.5, crate::interface::ui_scale());
+        assert!((sharp - (top + cap)).abs() < 1e-3, "{sharp}");
     }
 
     fn text_box(text: &str) -> BoxMessage {

@@ -1,0 +1,35 @@
+[[scenario]]
+name = "rtgi-frame-gpu"
+source = "[design, #3009] 8L's cost comparison, the control arm: with the entry's switch on and live updates on but no transient lane, Doc Mitchell's house from a start, the real Pip-Boy light switched on 6 s after the visit is shown lit and off at 14 s (test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH, which switches it with the lane off too), and a whole-frame GPU interval of every real frame from 1 s to 31 s after the visit is shown lit (test aid NVF_PLAY_DEBUG_RTGI_FRAME_GPU): every frame of the window has one, and the Pip-Boy light starts no live work"
+note = "needs NVF_SMOKE_DEV_AIDS and a GPU with ray queries and timestamps; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The intervals' numbers are said, not judged; what an interval does not hold is said in its first line. A round the game's scripts start would fail the zero-work expectation: that is the control not idle."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume/entry/live*", "engine/nvforever/src/rtgi_volume/entry/live/**", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/flashlight.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_TORCH = "6:14", NVF_PLAY_DEBUG_RTGI_FRAME_GPU = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 60
+order = [[
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: ready', label = "the live room ready (the control is the lane-on arm without the lane)" },
+  { text = "rtgi frame gpu: each interval opens with a submit of its own", label = "the measure begins after the room is ready" },
+], [
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the house lit at its entry" },
+  { text = "rtgi frame gpu: each interval opens with a submit of its own", label = "what an interval holds, said" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH: [0-9A-F]{8} visit 0: the Pip-Boy light on \d', label = "the Pip-Boy light on" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH: [0-9A-F]{8} visit 0: the Pip-Boy light off \d', label = "the Pip-Boy light off" },
+  { re = 'rtgi frame gpu: window frames \d+\.\.\d+: (\d+) frames expected, \1 with an interval, 0 without a timestamp, ', label = "the window fully covered: every frame Update met in it with an interval" },
+]]
+expect = [
+  { re = 'rtgi frame gpu: window frames ', count = 1, label = "one window's summary" },
+  { re = 'rtgi live: in this run 0 lights accepted, 0 rounds, 0 batches, ', count = 1, label = "the control did no live work in the run" },
+]
+forbid = [
+  { re = 'rtgi live: [0-9A-F]{8} visit \d+: light \d+ accepted', label = "a light accepted in the control" },
+  { text = "rtgi frame gpu: no intervals", label = "no timestamps to be had" },
+  { text = "rtgi frame gpu: INCOMPLETE", label = "the visit changed in the window" },
+  { re = 'rtgi frame gpu: frame \d+: (without a timestamp|no timestamp)', label = "a frame without an interval" },
+  { re = 'rtgi live: .*refused', label = "live updates refused (frame gpu)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the intervals' passes" },
+  { text = "GPU validation error", label = "a validation error with the intervals' passes" },
+]

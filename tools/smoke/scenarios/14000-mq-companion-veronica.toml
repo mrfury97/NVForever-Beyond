@@ -1,0 +1,24 @@
+[[scenario]]
+name = "mq-companion-veronica"
+kind = "tool"
+source = "addon-companions report (2026-10-28): the headless companion walkthrough crates/fnv-game/walkthrough/companion-veronica.actions.json, I Could Make You Care (VMS49), Veronica stays: hired at the 188, the Elder's two refusals, Elijah's notes, the pulse gun, the paladins outside Hidden Valley, CompleteQuest and Bonds of Steel"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/companion-veronica.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/perks.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/companion-veronica.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Veronica hired.var.bVeronicaHired", equals = 1.0, label = "companion-veronica, milestone: Veronica hired: var.bVeronicaHired = 1.0" },
+  { json = "observations.?label=milestone: Veronica hired.var.bHumanoidInParty", equals = 1.0, label = "companion-veronica, milestone: Veronica hired: var.bHumanoidInParty = 1.0" },
+  { json = "observations.?label=milestone: I Could Make You Care started (objective 10).objective.10.displayed", equals = true, label = "companion-veronica, milestone: I Could Make You Care started (objective 10): objective.10.displayed = true" },
+  { json = "observations.?label=milestone: the Elder refuses (objective 10 done).var.nConvoState", equals = 13.0, label = "companion-veronica, milestone: the Elder refuses (objective 10 done): var.nConvoState = 13.0" },
+  { json = "observations.?label=milestone: the Elder refuses (objective 10 done).objective.10.completed", equals = true, label = "companion-veronica, milestone: the Elder refuses (objective 10 done): objective.10.completed = true" },
+  { json = "observations.?label=milestone: Elijah's notes (objective 25).var.nGreetingPending", equals = 3.0, label = "companion-veronica, milestone: Elijah's notes (objective 25): var.nGreetingPending = 3.0" },
+  { json = "observations.?label=milestone: Elijah's notes (objective 25).objective.25.completed", equals = true, label = "companion-veronica, milestone: Elijah's notes (objective 25): objective.25.completed = true" },
+  { json = "observations.?label=milestone: pulse gun recovered (objective 140).objective.130.completed", equals = true, label = "companion-veronica, milestone: pulse gun recovered (objective 140): objective.130.completed = true" },
+  { json = "observations.?label=milestone: pulse gun recovered (objective 140).objective.140.displayed", equals = true, label = "companion-veronica, milestone: pulse gun recovered (objective 140): objective.140.displayed = true" },
+  { json = "observations.?label=milestone: the Elder refuses again (objective 20 done).var.nConvoState", equals = 9.0, label = "companion-veronica, milestone: the Elder refuses again (objective 20 done): var.nConvoState = 9.0" },
+  { json = "observations.?label=milestone: the Elder refuses again (objective 20 done).objective.20.completed", equals = true, label = "companion-veronica, milestone: the Elder refuses again (objective 20 done): objective.20.completed = true" },
+  { json = "observations.?label=milestone: Veronica stays (nFinalState 1).var.nFinalState", equals = 1.0, label = "companion-veronica, milestone: Veronica stays (nFinalState 1): var.nFinalState = 1.0" },
+  { json = "observations.?label=milestone: I Could Make You Care completed.completed", equals = true, label = "companion-veronica, milestone: I Could Make You Care completed: completed = true" },
+  { json = "observations.?label=final: Bonds of Steel given to the player's teammates.value", equals = 1.0, label = "companion-veronica, final: Bonds of Steel given to the player's teammates: value = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the companions report (handoff doc section to be added by the coordinator)"

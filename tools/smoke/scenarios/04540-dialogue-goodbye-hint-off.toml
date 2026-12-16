@@ -1,0 +1,16 @@
+[[scenario]]
+name = "dialogue-goodbye-hint-off"
+note = "As dialogue-goodbye-hint with the Goodbye hint switched off first: the pause menu's settings page flips dialogue-goodbye-hint at 3 s (the aids that act on the world, the talk among them, wait for 11 s of the world clock, which never runs ahead of the real one, so the flip comes first on any machine). The hint is held back, the real Tab at 36 s still says goodbye. Shots hint_off_*.png. Does not cover the flip while a conversation is open (unit test of the cache key) or a refused Tab"
+source = "docs/spec-notes/dialogue-menu.md §4: the Goodbye hint switch (#1517)"
+areas = ["dialogue", "menus"]
+paths = ["engine/nvf-play/src/dialogue_menu.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "1:4", NVF_PLAY_TEST_SETTINGS = "2:page,3:dialogue-goodbye-hint", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "60", NVF_PLAY_TEST_KEYS = "36:tab", NVF_PLAY_TEST_SHOTS = "30:hint_off_30.png,33:hint_off_33.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1024x768"]
+run_seconds = 48
+expect = [
+  { text = "settings: dialogue-goodbye-hint off", label = "the settings page turned the Goodbye hint off" },
+  { text = "dialogue menu: [Tab] Goodbye hidden by the Goodbye hint setting", count = 1, label = "Chet offers Goodbye and the hint is held back" },
+  { text = "dialogue menu: [Tab] Goodbye shown at the left of the choices", max = 0, label = "the hint is not shown" },
+  { re = 'dialogue: conversation with GSChetRef ended \(goodbye,', count = 1, label = "a real Tab still says goodbye with the hint hidden" },
+  { text = "test aid NVF_PLAY_TEST_TALK: no steps left: leaving the conversation", max = 0, label = "the aid did not leave: the real Tab did" },
+]

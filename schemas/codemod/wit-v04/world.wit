@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Code-mod API 0.4 (proposal: docs/design/code-mods-0.4-animation.md). The frozen
+// 0.1, 0.2 and 0.3 packages are the checked copies under deps/ and stay
+// byte-identical to schemas/codemod/wit, wit-v02 and wit-v03.
+package nvforever:api@0.4.0;
+
+// Types shared by the motion tier. Ungated: it holds types and one query.
+// Positions are game units with Z up; rotations are unit quaternions in the
+// game's axes. Bone poses are local to the bone's parent.
+interface motion-types {
+    use nvforever:api/types@0.1.0.{vec3, quat};
+
+    record bone-pose { rot: quat, pos: vec3 }
+
+    record root-transform { pos: vec3, yaw: f32 }
+
+    enum stance { stand, sneak, swim, airborne }
+
+    enum speed-class { idle, walk, run, sprint }
+
+    flags action-flags { jump, fire, reload, equip, unequip, melee, block, activate }
+
+    flags frame-flags { first-person, in-combat, suspended, ragdolled, dead }
+
+    enum foot { left, right }
+
+    // Why the engine took the actor's pose back.
+    enum suspend-reason { dialogue, dead, out-cold, scripted, other }
+
+    record hit-info {
+        point: vec3,
+        direction: vec3,
+        force: f32,
+        body-part: string,
+        weapon-type: string,
+        crippled: bool,
+    }
+
+    // What happened to the actor since its last frame (engine to mod).
+    variant anim-event {
+        // A weapon was drawn or equipped: its type.
+        equip(string),
+        unequip,
+        fire,
+        // A reload began: the engine's reload time in seconds. Fit the clip
+        // to it; the engine keeps its own timing. A round-by-round reload
+        // sends one for its opening and one for each round, each with the
+        // clip it starts.
+        reload-start(f32),
+        melee-start,
+        jump,
+        // Landed: vertical speed at impact, units per second.
+        land(f32),
+        sneak-on,
+        sneak-off,
+        hit-taken(hit-info),
+        limb-crippled(string),
+        death,
+        pose-suspended(suspend-reason),
+        pose-resumed,
+    }
+
+    // A stick's push this frame (the player's, with a controller or touch):
+    // how far it is pushed, 0 to 1, and the ground speeds (units/s) in its
+    // direction of a walk and of a full push (a walk too when the Run key asks
+    // for one). The engine moves the capsule by its own rule (a walk under a
+    // set push, a run beyond); a mod that moves the capsule may shape the pace
+    // from these itself.
+    record analog-push {
+        push: f32,
+        walk-speed: f32,
+        full-speed: f32,
+    }
+
+    // What the actor wants to do this frame. The player's comes from input; an
+    // NPC's from its AI and path following.
+    record intent {
+        desired-velocity: vec3,
+        desired-facing: f32,
+        stance: stance,
+        speed-class: speed-class,
+        aim-target: option<vec3>,
+        look-target: option<vec3>,
+        weapon-type: string,
+        weapon-drawn: bool,
+        actions: action-flags,
+        path-corners: list<vec3>,
+        // The stick's push (none with keys, and for NPCs).
+        analog: option<analog-push>,
+    }
+
+    record ground-sample {
+        grounded: bool,
+        normal: vec3,
+        height: f32,
+    }
+
+    // Sent once after a claim takes effect and again whenever the actor's
+    // skeleton is rebuilt (its `skeleton-id` changes).
+    record skeleton-info {
+        skeleton-id: u32,
+        skeleton-path: string,
+        names: list<string>,
+        parents: list<s32>,
+        rest: list<bone-pose>,
+        accum-root: option<u32>,
+        non-accum-root: option<u32>,
+    }
+
+    record actor-frame-in {
+        actor: u32,
+        lod: u8,
+        state: list<u8>,
+        skeleton-id: u32,
+        skeleton: option<skeleton-info>,
+        root: root-transform,
+        velocity: vec3,
+        ground: ground-sample,
+        intent: intent,
+        speed-mult: f32,
+        %flags: frame-flags,
+        // Since this actor's last frame, oldest first (at most 32).
+        events: list<anim-event>,
+    }
+
+    record motion-out {
+        actor: u32,
+        state: list<u8>,
+        // Root motion wanted this frame, game units. Only used while the mod
+        // holds a movement claim on the actor in `mod-displacement` mode.
+        displacement: vec3,
+        // Body yaw wanted at the end of this frame (radians, game heading).
+        facing: option<f32>,
+        // This frame's displacement moves the capsule as given, height too,
+        // through whatever it meets and without gravity or a jump: a vault,
+        // a hurdle or a climb onto a ledge whose way the mod checked is clear.
+        // The game's movement takes over again on the first
+        // frame without it. Only for the player, under mod-displacement.
+        pass-through: bool,
+        // The first-person view this frame, eased by the mod: lowered by
+        // `drop` game units (at most 60) and rolled by `roll` radians about
+        // the line of sight (at most 0.5, positive to the right): a slide's
+        // dip. Only for the player, under mod-displacement; none for the
+        // view as the game places it.
+        view: option<view-offset>,
+    }
+
+    record view-offset {
+        drop: f32,
+        roll: f32,
+    }
+
+    record actor-post {
+        actor: u32,
+        skeleton-id: u32,
+        // What the capsule really did since on-motion-prepare (collisions, steps).
+        actual-displacement: vec3,
+        root: root-transform,
+        ground: ground-sample,
+        // The engine's own pose this frame, when the claim asked for it.
+        vanilla-pose: option<list<bone-pose>>,
+    }
+
+    record pose-out {
+        actor: u32,
+        // Local poses by bone index. Empty: write nothing this frame.
+        pose: list<bone-pose>,
+        // Bitset over bone indices (bit i of word i/64). Empty: every bone in `pose`.
+        mask: list<u64>,
+    }
+
+    // True inside the motion instance (on-init there, on-motion-prepare,
+    // on-pose-finalize). Claims are made from the gameplay instance, so an
+    // on-init that claims should return early when this is true.
+    in-motion-tier: func() -> bool;
+
+    // How much of the frame's motion budget this mod's calls took the last
+    // frame (its prepare and finalize together over the budget; 0 before a
+    // frame is measured, and outside the motion tier). Read on the motion
+    // tier, a mod sheds work as it nears 1: past the budget a call is
+    // interrupted and the instance stopped.
+    motion-load: func() -> f32;
+}
+
+// Gated by `anim.pose` (api = "0.4"). Gameplay tier.
+interface pose-control {
+    use nvforever:api/types@0.1.0.{error};
+
+    enum claim-bones { all, lower-body, upper-body }
+
+    record claim-spec {
+        bones: claim-bones,
+        // Extra bones by name, added to `bones`.
+        extra: list<string>,
+        // Against other mods' claims on the same actor: higher wins.
+        priority: u8,
+        // Send the engine's own pose in actor-post.vanilla-pose.
+        vanilla-as-input: bool,
+    }
+
+    record pose-claim { token: u64 }
+
+    claim-pose: func(actor: u32, spec: claim-spec) -> result<pose-claim, error>;
+    release-pose: func(claim: pose-claim) -> result<_, error>;
+    // Actors this mod holds a pose claim on.
+    claimed-actors: func() -> list<u32>;
+}
+
+// Gated by `anim.movement` (api = "0.4"). Gameplay tier.
+interface movement-control {
+    use nvforever:api/types@0.1.0.{error};
+
+    enum root-motion-mode {
+        // The capsule tries to move by motion-out.displacement.
+        mod-displacement,
+        // The engine keeps its own speed model; the mod only poses.
+        engine-velocity,
+    }
+
+    record movement-claim { token: u64 }
+
+    claim-movement: func(actor: u32, mode: root-motion-mode) -> result<movement-claim, error>;
+    release-movement: func(claim: movement-claim) -> result<_, error>;
+}
+
+// Gated by `anim.assets` (api = "0.4"). Gameplay and motion tiers.
+interface anim-assets {
+    use nvforever:api/types@0.1.0.{error, vec3, quat};
+
+    // One bone's track of a game clip, sampled at the clip's rate from its
+    // start: local rotations and positions, game axes. A list is empty when
+    // the clip does not move that part.
+    record game-clip-track {
+        bone: string,
+        rotations: list<quat>,
+        positions: list<vec3>,
+    }
+
+    // A vanilla .kf clip from the player's install, decoded by the engine.
+    record game-clip {
+        name: string,
+        // Seconds from the first sample to the last.
+        length: f32,
+        // Samples a second (30).
+        rate: f32,
+        looping: bool,
+        tracks: list<game-clip-track>,
+        // Text keys: seconds from the start, text.
+        text-keys: list<tuple<f32, string>>,
+    }
+
+    // A file inside the mod's own package, at most 64 MiB.
+    read-package-file: func(path: string) -> result<list<u8>, error>;
+    // The mod's own cache files, kept between runs in the engine's cache
+    // (never the game folder): plain names (A-Z a-z 0-9 . _ -, at most 64),
+    // at most 64 MiB a file and 512 MiB a mod. None: not there (yet).
+    read-cache-file: func(name: string) -> result<option<list<u8>>, error>;
+    write-cache-file: func(name: string, bytes: list<u8>) -> result<_, error>;
+    // A .kf clip under meshes\ of the player's install (either slash), at most
+    // 60 seconds and 256 bone tracks, read through the game's files (nothing
+    // of the game ships with the mod). Not found: an error.
+    read-game-clip: func(path: string) -> result<game-clip, error>;
+}
+
+// Gated by `anim.pose` (api = "0.4"). Motion tier only, inside
+// on-motion-prepare or on-pose-finalize. Keys a mod emits in place of vanilla
+// clips' text keys (docs/design/code-mods-0.4-animation.md §6.7). The engine
+// keeps its own timings and uses a key only inside its window around them.
+interface anim-events {
+    use nvforever:api/types@0.1.0.{error};
+    use motion-types.{foot};
+
+    variant anim-key {
+        weapon-attach,
+        weapon-detach,
+        melee-hit-window(bool),
+        throw-release,
+        reload-stage(u8),
+        footstep(foot),
+        land,
+        // A sound by editor id, 1..=128 bytes.
+        sound(string),
+    }
+
+    // For an actor sent in the current call; at most 256 keys a call.
+    emit: func(actor: u32, key: anim-key) -> result<_, error>;
+}
+
+// Gated by `anim.pose` (api = "0.4"). Gameplay and motion tiers. Feature
+// matrices held by the host and an exact weighted nearest-row search
+// (docs/design/code-mods-0.4-animation.md §7, §15). A matrix belongs to the
+// instance that uploaded it.
+interface motion-kernels {
+    use nvforever:api/types@0.1.0.{error};
+
+    record feature-matrix { token: u64 }
+
+    enum index-kind {
+        // Every search scans all rows.
+        none,
+        // Per-block bounding boxes; same results, fewer rows scanned.
+        aabb-tree,
+    }
+
+    // Rows start..end (end excluded).
+    record row-range { start: u32, end: u32 }
+
+    // Row-major values, rows * cols of them, finite. At most 256 columns and
+    // 16 Mi values per matrix, 32 Mi values and 64 matrices per instance.
+    upload-matrix: func(rows: u32, cols: u32, data: list<f32>) -> result<feature-matrix, error>;
+    build-index: func(m: feature-matrix, kind: index-kind) -> result<_, error>;
+    // The k (1..=32) rows nearest to query by weighted squared distance,
+    // nearest first, ties to the lower row. Empty weights: all 1. Rows in
+    // exclude (at most 64 ranges) are skipped.
+    nearest: func(m: feature-matrix, query: list<f32>, weights: list<f32>,
+                  exclude: list<row-range>, k: u8) -> result<list<tuple<u32, f32>>, error>;
+    release-matrix: func(m: feature-matrix) -> result<_, error>;
+}
+
+// Gated by `physics.rig` (api = "0.4"). Physical bodies on living characters
+// (docs/design/code-mods-0.4-animation.md §6.5). The gameplay tier creates a
+// rig on an actor it holds a pose claim on; the motion tier drives it by actor
+// from on-motion-prepare or on-pose-finalize. Motors run in the engine at every
+// physics step; commands apply before the next step.
+interface physical-rig {
+    use nvforever:api/types@0.1.0.{vec3, quat, error};
+
+    record rig { token: u64 }
+
+    enum body-mode {
+        // Follows the animated pose (the start).
+        kinematic,
+        // Dynamic; its joint's motors turn it towards its target.
+        powered,
+        // Dynamic; only its joint's damping.
+        limp,
+    }
+
+    // The body's bone rotation relative to its joint parent's bone, and the
+    // motor's stiffness, damping and torque cap (finite, not negative).
+    record motor-target { body: u16, rot: quat, stiffness: f32, damping: f32, max-torque: f32 }
+
+    // A body's bone after the last physics step, game units.
+    record body-state { body: u16, pos: vec3, rot: quat, lin-vel: vec3, ang-vel: vec3 }
+
+    // The rig's centre of mass (game units), its velocity and its mass, over
+    // every built body.
+    record mass-center { pos: vec3, vel: vec3, mass: f32 }
+
+    // A body touching something: where (game units), the normal from the thing
+    // into the body, the impulse of the last physics step (mass x units/s), and
+    // the actor or reference touched (none: the terrain). One per body and thing,
+    // at its hardest contact; only powered and limp bodies touch the ground.
+    record contact { body: u16, point: vec3, normal: vec3, impulse: f32, other: option<u32> }
+
+    // Each body's bone name, its joint parent body (-1: the root) and its mass
+    // as physics has it (the same units as center-of-mass's).
+    record rig-layout { bodies: list<string>, parents: list<s32>, masses: list<f32> }
+
+    // Gameplay tier. At most 24 rigs per mod, one per actor.
+    create-rig: func(actor: u32) -> result<rig, error>;
+    destroy-rig: func(rig: rig) -> result<_, error>;
+
+    // Motion tier, for an actor sent in the current call; at most 64 bodies a
+    // command and 256 commands a call.
+    set-modes: func(actor: u32, modes: list<tuple<u16, body-mode>>) -> result<_, error>;
+    set-targets: func(actor: u32, targets: list<motor-target>) -> result<_, error>;
+    impulse-at: func(actor: u32, body: u16, point: vec3, impulse: vec3) -> result<_, error>;
+    // Whether the engine plays its own hit reactions (staggers) on the actor
+    // while the rig exists (on at the start): off, the mod reacts.
+    set-hit-reactions: func(actor: u32, engine: bool) -> result<_, error>;
+    // Seconds (0 to 3; 0 at the start) a killing hit leaves the actor's rig
+    // the mod's before the corpse's ragdoll takes it: a death the mod plays
+    // on the rig. Meanwhile the actor is sent flagged dead, not suspended,
+    // its killing hit as a hit-taken. None in VATS, a kill camera, or when
+    // the hit dismembers it.
+    set-death-hold: func(actor: u32, seconds: f32) -> result<_, error>;
+
+    // Motion tier. Not found until the engine has built the rig.
+    layout: func(actor: u32) -> result<rig-layout, error>;
+    body-states: func(actor: u32) -> result<list<body-state>, error>;
+    center-of-mass: func(actor: u32) -> result<mass-center, error>;
+    contacts: func(actor: u32) -> result<list<contact>, error>;
+}
+
+// Gated by `anim.pose` (api = "0.4"). A mod's own debug drawing over the
+// world (docs/design/code-mods-0.4-animation.md §6.7). Motion tier, from
+// on-motion-prepare or on-pose-finalize only. Shapes last the frame they are
+// drawn in: nothing is kept, a mod draws again each frame it wants them seen.
+// Positions are world space, game units. At most 4096 lines and 128 labels a
+// call (more are dropped), a label at most 160 bytes (cut at a character).
+interface motion-debug {
+    use nvforever:api/types@0.1.0.{vec3};
+
+    // Colour components 0 to 1.
+    record rgba { r: f32, g: f32, b: f32, a: f32 }
+
+    // Whether shapes are drawn: the game runs in development mode
+    // (`--codemod-dev`). When not, every call below does nothing, so a mod
+    // may skip building them.
+    shown: func() -> bool;
+    line: func(start: vec3, end: vec3, color: rgba);
+    label: func(at: vec3, text: string, color: rgba);
+}
+
+// Host link surface. Optional exports are resolved separately.
+world code-mod-host-v04 {
+    include nvforever:api/code-mod-host-v03@0.3.0;
+    import motion-types;
+    import pose-control;
+    import movement-control;
+    import anim-assets;
+    import motion-kernels;
+    import anim-events;
+    import physical-rig;
+    import motion-debug;
+}
+
+world code-mod-v04 {
+    include nvforever:api/code-mod-v03@0.3.0;
+    import motion-types;
+    import pose-control;
+    import movement-control;
+    import anim-assets;
+    import motion-kernels;
+    import anim-events;
+    import physical-rig;
+    import motion-debug;
+    use motion-types.{actor-frame-in, motion-out, actor-post, pose-out};
+    // Motion tier (docs/design/code-mods-0.4-animation.md §4-5). Only called on
+    // the motion instance, with every actor the mod holds a pose claim on.
+    export on-motion-prepare: func(dt: f32, frames: list<actor-frame-in>) -> list<motion-out>;
+    export on-pose-finalize: func(dt: f32, posts: list<actor-post>) -> list<pose-out>;
+}

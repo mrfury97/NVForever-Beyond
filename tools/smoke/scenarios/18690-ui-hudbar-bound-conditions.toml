@@ -1,0 +1,25 @@
+[[scenario]]
+name = "ui-hudbar-bound-conditions"
+source = "[documented: HudBarSetValueUDF, HudBarSetBarTrait, HudBarGetVisible, HudBarShowBar] a bar bound to a UDF follows it each fUpdateTimer; trait 23 at 2 shows the bar only in combat, HudBarGetVisible answers -1 while a condition hides it, 0 when HudBarShowBar hides it; traits 41/44 make it vanish gradually; [design: ui_hudbar.rs tick, docs/spec-notes/hud-bars.md]"
+note = "Issue #1834. The authored probe's frame callback makes the bar at 2 s (session time), bound to a UDF giving GetSessionTime / 100 as the raw share of a 300-wide meter, samples its width at 3 s and 4 s, hides it by trait 23 at 4 s (the player is not in combat at the Goodsprings start), shows it again at 4.5 s, starts a 2 s gradual vanishing at 5 s, samples the Meter's alpha at 6 s and the bar's visibility after 8 s. No console opens. The bar's tile is HUDMainMenu/NVFHudBar1 (the first bar of the session)."
+areas = ["ui", "scripts", "hud"]
+paths = ["crates/fnv-game/src/ui_hudbar.rs", "crates/fnv-game/src/nvse_sup7.rs", "crates/fnv-game/tests/ui_more.rs", "crates/fnv-game/tests/sup7.rs", "tools/smoke/fixtures/ui-hudbar-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/ui-hudbar-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 16
+expect = [
+  { text = 'script: print "nvf hudbar probe 1"', count = 1 },
+  { text = 'script: print "nvf hudbar made 1"', count = 1 },
+  { text = 'script: print "nvf hudbar udf 1"', count = 1 },
+  { text = 'script: print "nvf hudbar bound 1"', count = 1, label = "the UDF's value reached the meter" },
+  { text = 'script: print "nvf hudbar follows 1"', count = 1, label = "the meter grew with the UDF on the timer" },
+  { text = 'script: print "nvf hudbar hidden -1"', count = 1, label = "a condition hides the bar: -1" },
+  { text = 'script: print "nvf hudbar drawn hidden 0"', count = 1, label = "the hidden bar's tile is not drawn" },
+  { text = 'script: print "nvf hudbar shown 1"', count = 1 },
+  { text = 'script: print "nvf hudbar drawn shown 1"', count = 1 },
+  { re = 'script: print "nvf hudbar fading (\d+(?:\.\d+)?)"', range = [1, 254], label = "half way through the gradual vanishing: an alpha between" },
+  { text = 'script: print "nvf hudbar fading ', count = 1, label = "one sample of the fade" },
+  { text = 'script: print "nvf hudbar faded 0"', count = 1, label = "vanished all the way" },
+  { text = 'script: print "nvf hudbar manual 0"', count = 1, label = "HudBarShowBar's hiding answers 0" },
+]
+order = [["nvf hudbar made", "nvf hudbar bound", "nvf hudbar follows", "nvf hudbar hidden", "nvf hudbar drawn hidden", "nvf hudbar shown", "nvf hudbar drawn shown", "nvf hudbar fading", "nvf hudbar faded", "nvf hudbar manual"]]

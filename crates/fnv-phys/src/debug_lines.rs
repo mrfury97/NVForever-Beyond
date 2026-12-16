@@ -106,7 +106,7 @@ pub struct Segment {
 /// casings, which are objects [design].
 pub fn volume_layers() -> LayerSet {
     let mut s = LayerSet::default();
-    for l in layers::character_ignores().layers() {
+    for l in layers::object_ignores().layers() {
         if l != layers::DEBRIS_SMALL && l != layers::SHELL_CASING {
             s.insert(l);
         }

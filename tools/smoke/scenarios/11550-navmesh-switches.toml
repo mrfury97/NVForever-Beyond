@@ -1,0 +1,17 @@
+[[scenario]]
+name = "navmesh-switches"
+source = "docs/design/script-stubs.md §3.16: DisableNavmesh takes a navmesh out of the residents' paths and EnableNavMesh puts it back (the Lonesome Road elevator, Red Rock Canyon's bridge)"
+note = "in the Prospector Saloon at noon with its residents run by the AI; at 16 s the console disables the saloon's navmesh (0010A1DA, fnvtool nav near TrudyRef), at 20 s enables it again; the graph follows each switch and anyone walking over it plans again"
+areas = ["navigation", "ai", "scripts"]
+paths = ["crates/fnv-game/src/functions/navigation.rs", "crates/fnv-nav/src/graph.rs", "crates/fnv-nav/src/follow.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "16:disablenavmesh 0010A1DA;16.3:close;20:enablenavmesh 0010A1DA;20.3:close" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 32
+order = [[
+  { re = 'nav: navmeshes switched by scripts: 0 enabled, disabled \[0010A1DA\]; \d+ actors plan their way again', label = "the saloon's navmesh goes" },
+  { re = 'nav: navmeshes switched by scripts: 1 enabled, disabled \[\]; 0 actors plan their way again', label = "and comes back" },
+]]
+expect = [
+  { re = 'DisableNavmesh: not built', count = 0, label = "DisableNavmesh is no stub" },
+  { re = 'EnableNavMesh: not built', count = 0, label = "EnableNavMesh is no stub" },
+]

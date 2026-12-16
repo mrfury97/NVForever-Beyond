@@ -1,0 +1,12 @@
+[[scenario]]
+name = "crucified-stay"
+source = "owner's playtest list 7 item 34: the crucified Powder Gangers of Nipton get on their crosses (a Travel package to the linked cross, goal::package_furniture) and stay (their script restrains them on it)"
+areas = ["ai", "furniture"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/goal.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--play", "--world", "WastelandNV", "--pos=-33100,-92900,6840", "--hour", "12", "--npc-packages", "00139FDD,00139FDC", "--no-voice"]
+run_seconds = 60
+expect = [
+  { re = 'furniture: 00139FDD is on 001375D8', label = "a crucified Powder Ganger is on his cross" },
+  { re = 'furniture: 00139FDD gets off', count = 0, label = "and stays on it" },
+]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "nellis-artillery-load-inside"
+source = "issue #7353: the second half of nellis-artillery-save-inside's round trip. The save keeps the player inside the artillery's field, so the load enters the player into it no second time; stepping out counts the player out, and once Volare! runs no shell falls at the gate. Before the fix the load's second OnTriggerEnter left the player counted once after leaving and the shells followed the player to the gate"
+note = "--load the quicksave nellis-artillery-save-inside wrote (NVFOREVER_HOME nellis-save-home), god mode; the script aid moves the player 900 units south of BoomerFrontGateGuard1REF (where the report's player stood, outside every artillery trigger) at 2 s, and the console sets VMS15 stage 20 (Volare!, Pearl's line) at 4 s; 35 s at the gate. A shell already falling as the player steps out may still land"
+areas = ["scripts", "save"]
+paths = ["engine/nvf-play/src/script_trigger.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "nellis-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:moveto:player:BoomerFrontGateGuard1REF:0:-900:0", NVF_PLAY_TEST_CONSOLE = "4:setstage 000FF5DF 20;4.3:getquestrunning 000FF5DF;4.6:close" }
+args = ["--play", "--load", "quicksave", "--no-voice", "--no-messages"]
+run_seconds = 38
+expect = [
+  { re = 'script: [1-9]\d* actor\(s\) inside triggers put back from the save', label = "who was inside a trigger comes back with the save" },
+  { text = "script: player entered trigger NellisArtilleryActivatorREF", max = 0, label = "the load does not enter the player into the field a second time" },
+  { text = "script: player left trigger NellisArtilleryActivatorREF", min = 1, label = "stepping out counts the player out" },
+  { re = 'console: GetQuestRunning >> 1\.00', label = "Volare! runs" },
+  { re = 'combat: explosion NellisArtilleryExplosion at', max = 3, label = "the barrage stops: no shells follow the player to the gate (before the fix one every 2 s for 30 s, again after 15 s)" },
+]

@@ -696,6 +696,32 @@ pub fn mount_pack_home(value: Option<std::ffi::OsString>) -> Result<PathBuf, Str
     }
 }
 
+/// A panel of the mount pack's smooth authored metal (`metal20`: white, metallic, roughness
+/// 51/255 = 0.2) for a world view, from the real NIF material path: the quad of the field's
+/// panels (2 x 2 units facing +Z) and its material, which is authored only where the mount pack
+/// is mounted ([`MOUNT_PACK_ENV`]). For nvforever's screen-space reflections (its developer aid
+/// `NVF_PLAY_DEBUG_SSR_PANEL`): a surface in the world the reflection pass traces, which nothing
+/// the game draws gives with the generated sets [engineering policy: no game-derived file].
+pub fn mount_pack_panel(world: &mut World) -> Result<(Mesh, NifMaterial), String> {
+    let data = world.get_resource::<GameData>().cloned().ok_or("no game data")?;
+    let formats = world.get_resource::<CompressedImageFormatSupport>().map(|s| s.0).ok_or("missing the device's compressed format support")?;
+    let support = CompressedImageFormatSupport(formats);
+    let mut cache = TextureCache::default();
+    world.resource_scope(|_, mut images: Mut<Assets<Image>>| {
+        let mut mesh = mesh();
+        let mut props = Props::default();
+        props.textures = vec!["textures\\reflect\\metal20.dds".to_string()];
+        let (material, missing) = shape_material(&props, &mut mesh, &mut cache, &data, &mut images, Some(&support));
+        if let Some(missing) = missing {
+            return Err(format!("the panel's texture is missing: {missing}"));
+        }
+        if !crate::authored::is_authored(&material) {
+            return Err("the panel's material is not authored (is the mount pack mounted?)".to_string());
+        }
+        Ok((mesh, material))
+    })
+}
+
 /// Write [`fixture`]'s files into a fresh folder of this run under the explicit home
 /// ([`mount_pack_home`]): `<home>\pbr-mount-pack\run-<stamp>-<process>-<n>`, reserved by
 /// creating it (never an existing folder), every file created new (`create_new`), so no file

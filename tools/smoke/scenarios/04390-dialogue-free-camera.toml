@@ -1,0 +1,20 @@
+[[scenario]]
+name = "dialogue-free-camera"
+source = "#6623, docs/design/dialogue-play.md §8.9: with the option on, the close-up's camera can be pulled back and circled, put back on the close-up by the middle button, and comes back onto it when the conversation ends"
+note = "Written without game data (no run yet; the times follow dialogue-zoom's). Chet in the general store: the talk aid starts the conversation at 11 s and says goodbye after his greeting and 12 s of choices. Page Down held at 15 s pulls the camera back (shot free_camera_out.png), the middle button at 17 s puts it back; the right button held from 19 s with a wheel notch takes it again, and the conversation's end brings it back"
+areas = ["dialogue", "camera"]
+paths = ["engine/nvf-play/src/dialogue_orbit.rs", "engine/nvf-play/src/dialogue_zoom.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "12", NVF_PLAY_TEST_KEYS = "15:pagedown:1,17:mouse-middle,19:mouse-right:1.5,19.5:wheel-down", NVF_PLAY_TEST_SHOTS = "16.2:free_camera_out.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75", "--dialogue-free-camera"]
+run_seconds = 45
+order = [[
+  { text = "dialogue orbit: the camera may be moved in conversations (--dialogue-free-camera)", label = "the option is on" },
+  { re = 'dialogue zoom: in on \S+ \(its head as drawn\)', label = "the close-up comes first" },
+  { re = 'dialogue orbit: the camera leaves the close-up, \d+ units from the face', label = "Page Down pulls the camera off the close-up" },
+  { text = "dialogue orbit: back onto the close-up (asked)", label = "the middle button puts it back" },
+  { text = "dialogue orbit: the camera is back on the close-up", label = "and it eases back" },
+  { re = 'dialogue orbit: the camera leaves the close-up', label = "the right button and the wheel take it again" },
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation ends" },
+  { text = "dialogue orbit: the camera is back on the close-up", label = "the camera comes back onto the close-up" },
+  { re = 'dialogue zoom: out from \d+ units: the view is back at vertical (?P<n>[\d.]+)°', range = [59.8, 59.8], label = "the field of view is given back exactly" },
+]]

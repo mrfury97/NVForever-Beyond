@@ -42,9 +42,10 @@
 //! <path>`, `pause menu: delete cancelled`.
 //!
 //! **The settings page** (#1953; docs/design/settings-page.md) lists the rows of
-//! [`crate::settings`] and the controls of `crate::bindings` in eight tabs, the original's
+//! [`crate::settings`] and the controls of `crate::bindings` in eight standard tabs, the original's
 //! four categories first: Gameplay, Display, Audio, Controls, then Graphics, NVF Features,
-//! Tweaks and Debug (`crate::settings_layout` says each row's tab and category; a row it does
+//! Tweaks and Debug. Code Mods follows Debug when packages are discovered
+//! (`crate::settings_layout` says each row's tab and category; a row it does
 //! not name stays under the group it registered with) [design: #1953, the menu overhaul].
 //! Left of the column, from the rows' top, the rail lists Search, Changed and the tabs; the
 //! chosen tab's rows are in the middle over the darkened band (from near the view's top, as
@@ -216,6 +217,7 @@
 //! `automatic-input:0|1` toggles automatic device selection [design, #2200];
 //! `sensitivity:<percent>` (`sensitivity:150`) the sensitivity slider of the device in use,
 //! `vertical:<percent>` (`vertical:80`) its Vertical Sensitivity,
+//! `aim-pixel-velocity:0|1` its Pixel Velocity Match toggle,
 //! `aim-sensitivity:<percent>` (`aim-sensitivity:50`) its Aim Sensitivity;
 //! `tab:<name>` (`tab:Tweaks`, an empty tab too) shows a tab on its first row,
 //! `select:<key>` chooses a row without changing it (a hidden one: the row that stands for
@@ -257,7 +259,7 @@ use crate::menu_shapes::{Dir, Kind};
 use crate::settings::{add_choice_list, add_setting, Setting, Settings};
 use crate::settings_layout::{ResolvedLayout, CONTROLS_TAB};
 use crate::settings_view::{ControlRow, Folding, Found, RailItem, RowId, SettingsFocus, SettingsLayout, SettingsScope, ViewEntry, Visibility, NO_ROW_SOUND, SEARCH};
-use fnv_util::words::{tr, tr_str};
+use fnv_util::words::{tr, tr_str, trf};
 
 mod fos_import;
 use crate::start_menu::{color, highlight_colors, text as sm_text, Faces, Shade, BASE, COLUMN, ITEM, LINE, RIGHT, SUB_RIGHT, SUB_WIDTH};
@@ -433,6 +435,16 @@ pub const SCRIPTS_START_SECONDS: f32 = 6.5;
 /// then; so do the aids that set the stage ([`AidTime::stage_secs`]). `--run-seconds` is
 /// lengthened by the wait, while it lasts too ([`WorldAidClock::waiting`]).
 ///
+/// `NVF_PLAY_TEST_WAIT_CROSSING=1` (with either switch or alone): the clock also stands
+/// still while a seamless door's crossing moves the player (`crate::seamless::Staged::
+/// crossing`, from E until a held black has cleared), and goes on from where it stood
+/// after it, so a step due during the crossing comes once it is over and every later step
+/// keeps its distance from the E ([`WorldAidClock::crossing`]; `--run-seconds` is
+/// lengthened by the crossings too). A held crossing into a place never drawn waits for its
+/// pipelines, 2.3-4.7 s with the compile pool's 8 threads and 9-12 s with its 2 [observed
+/// 2026-12-10/11, #7325]; E pressed meanwhile is ignored (`activate.rs`), so a scenario's
+/// next E would depend on the machine [design, #7325].
+///
 /// Without either switch the world clock is the aids' clock, as before.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub struct WorldAidClock {
@@ -440,11 +452,19 @@ pub struct WorldAidClock {
     /// `NVF_PLAY_TEST_WAIT_READY`: the clock starts when the game is ready, not when the
     /// scripts first run.
     wait_ready: bool,
+    /// `NVF_PLAY_TEST_WAIT_CROSSING`: the clock stands still while a seamless crossing is
+    /// under way.
+    wait_crossings: bool,
     /// The seconds held back, once the scripts ran (once the game was ready).
     held: Option<f32>,
     /// With `wait_ready`, until the game is ready: the aids' clock at the gate's last look,
     /// the wait so far.
     waited: f32,
+    /// With `wait_crossings`: the seconds the crossings that are over held the clock.
+    crossed: f32,
+    /// With `wait_crossings`, while a crossing is under way: the aids' clock when it began
+    /// and at the last look.
+    crossing: Option<(f32, f32)>,
 }
 
 impl WorldAidClock {
@@ -459,10 +479,14 @@ impl WorldAidClock {
 
     pub fn from_env() -> WorldAidClock {
         let set = |name: &str| std::env::var(name).is_ok_and(|v| !matches!(v.trim(), "" | "0" | "off" | "false"));
-        if set("NVF_PLAY_TEST_WAIT_READY") {
-            return WorldAidClock::waiting_ready();
-        }
-        WorldAidClock::new(set("NVF_PLAY_AIDS_FROM_SCRIPTS"))
+        let clock = if set("NVF_PLAY_TEST_WAIT_READY") { WorldAidClock::waiting_ready() } else { WorldAidClock::new(set("NVF_PLAY_AIDS_FROM_SCRIPTS")) };
+        clock.waiting_crossings(set("NVF_PLAY_TEST_WAIT_CROSSING"))
+    }
+
+    /// The same clock, standing still or not while a seamless crossing is under way
+    /// (`NVF_PLAY_TEST_WAIT_CROSSING`).
+    pub fn waiting_crossings(self, on: bool) -> WorldAidClock {
+        WorldAidClock { wait_crossings: on, ..self }
     }
 
     /// Whether the clock waits for the game to be ready (`NVF_PLAY_TEST_WAIT_READY`).
@@ -470,8 +494,21 @@ impl WorldAidClock {
         self.wait_ready
     }
 
+    /// Whether the clock stands still while a seamless crossing is under way
+    /// (`NVF_PLAY_TEST_WAIT_CROSSING`).
+    pub fn waits_crossings(&self) -> bool {
+        self.wait_crossings
+    }
+
+    /// Whether the clock stands still for a seamless crossing now.
+    pub fn crossing_under_way(&self) -> bool {
+        self.crossing.is_some()
+    }
+
     /// The world aids' clock at `now` on the aids' clock (`None`: not started yet).
     pub fn at(&self, now: f32) -> Option<f32> {
+        // A crossing under way: the clock as it stood when it began.
+        let now = self.crossing.map_or(now, |(from, _)| from.min(now)) - self.crossed;
         if !self.from_scripts && !self.wait_ready {
             return Some(now);
         }
@@ -480,9 +517,40 @@ impl WorldAidClock {
 
     /// The seconds the world aids' clock was held back (0 without the switches or before
     /// the start; while it waits for the game to be ready, the wait so far, so
-    /// `--run-seconds` does not run out under it).
+    /// `--run-seconds` does not run out under it), the crossings it stood still for
+    /// included, the one under way so far too.
     pub fn held_secs(&self) -> f32 {
-        self.held.unwrap_or(self.waited)
+        let crossing = self.crossing.map_or(0.0, |(from, last)| (last - from).max(0.0));
+        self.held.unwrap_or(self.waited) + self.crossed + crossing
+    }
+
+    /// `NVF_PLAY_TEST_WAIT_CROSSING`: whether a seamless crossing is `under_way` at `now`
+    /// (the aids' clock), each frame. While one is, the clock stands still; once it is over
+    /// it goes on from there. Only once the clock has started (a crossing before then is
+    /// the readiness gate's, or the scripts' late start's, to wait for). Returns the
+    /// seconds the clock stood still, the frame a crossing is over.
+    pub fn crossing(&mut self, under_way: bool, now: f32) -> Option<f32> {
+        let started = self.held.is_some() || (!self.from_scripts && !self.wait_ready);
+        if !self.wait_crossings || !started {
+            return None;
+        }
+        match (under_way, self.crossing) {
+            (true, Some((from, _))) => {
+                self.crossing = Some((from, now));
+                None
+            }
+            (true, None) => {
+                self.crossing = Some((now, now));
+                None
+            }
+            (false, Some((from, _))) => {
+                self.crossing = None;
+                let stood = (now - from).max(0.0);
+                self.crossed += stood;
+                Some(stood)
+            }
+            (false, None) => None,
+        }
     }
 
     /// The scripts first ran at `now` (the aids' clock): starts the clock and returns the
@@ -887,6 +955,37 @@ struct PauseStatus {
 #[derive(Component)]
 struct PauseStatusText;
 
+/// The main page's line while Continue/Esc waits for graphics pipelines to be ready
+/// (`crate::graphics_resume`, #6638): its words and the bar's fill in hundredths.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct ResumeLine {
+    text: String,
+    fill: u8,
+}
+
+/// The bar under [`ResumeLine`]'s words: its width and height in page units.
+const RESUME_BAR: (f32, f32) = (300.0, 3.0);
+
+/// The words and fill a resume wait's progress shows [design: #6638; NVForever's own
+/// words, `lang/*.toml`].
+fn resume_line(p: crate::graphics_resume::Progress) -> ResumeLine {
+    use crate::graphics_resume::Stage;
+    let text = match p.stage {
+        Stage::Compiling { done, total } => trf("Preparing graphics: {done} of {total} ready", &[("done", &done), ("total", &total)]),
+        // Already resuming: a press now needs no answer of its own.
+        Stage::Settling => return ResumeLine { text: tr("Graphics ready, resuming").to_string(), fill: 100 },
+        Stage::Waiting { elapsed, cap } => trf("Preparing graphics: {secs} of {cap} s", &[("secs", &(elapsed.floor() as u32)), ("cap", &(cap.round() as u32))]),
+    };
+    let text = if p.nudged { trf("{line}, resuming when done", &[("line", &text)]) } else { text };
+    ResumeLine { text, fill: (p.fill.clamp(0.0, 1.0) * 100.0).round() as u8 }
+}
+
+/// [`resume_line`] of the wait running now, if one is.
+fn resume_line_now(world: &World) -> Option<ResumeLine> {
+    let now = world.get_resource::<Time<Real>>()?.elapsed_secs_f64();
+    world.get_resource::<crate::graphics_resume::GraphicsResume>()?.progress(now).map(resume_line)
+}
+
 /// What the Save button and the load page use.
 #[derive(SystemParam)]
 struct SaveMenu<'w> {
@@ -973,8 +1072,6 @@ enum PauseButton {
     SearchField,
     /// A row of the settings page.
     Row(RowId),
-    CodeModsRow(usize),
-    CodeModsMove(i32),
     CodeModsAnswer(bool),
     /// "Previous heading" (-1) or "Next heading" (1) over the settings page's rows: as Page
     /// Up and Page Down [design: #1953].
@@ -1008,6 +1105,8 @@ enum PauseButton {
     Delete,
     /// An answer of the delete question: yes or no.
     DeleteAnswer(bool),
+    /// An answer of the newer-build question before loading: load (true) or cancel.
+    LoadAnswer(bool),
     /// An answer of the save page's overwrite question: yes or no.
     OverwriteAnswer(bool),
     /// "Report a Bug" under the column ([`ReportEntry`]).
@@ -1213,7 +1312,11 @@ const INVERT_ROW: &str = "Invert Y";
 const SENSITIVITY_ROWS: [&str; 2] = ["Mouse Sensitivity", "Stick Sensitivity"];
 /// The Controls tab's slider under the sensitivity, each device's own (#2201).
 const VERTICAL_ROW: &str = "Vertical Sensitivity";
-/// The Controls tab's slider under the vertical sensitivity, each device's own: the look
+/// The Controls tab's On/Off switch above Aim Sensitivity, each device's own: Monitor
+/// Distance 0% pixel velocity matching while aiming down the sights or through a scope.
+const AIM_PIXEL_VELOCITY_ROW: &str = "Match Hip-Fire Speed";
+const AIM_PIXEL_VELOCITY_GREYED: &str = "Match Hip-Fire Speed is on.";
+/// The Controls tab's slider under Pixel Velocity Match, each device's own: the look
 /// while aiming down the sights or through a scope [design: owner 2026-11-15].
 const AIM_ROW: &str = "Aim Sensitivity";
 
@@ -1239,6 +1342,18 @@ const WHEEL_PIXELS: f32 = 20.0;
 /// centres it in the room) [design: #2377].
 const LEFT_MARGIN: f32 = 60.0;
 const OPTIONS_MAX: f32 = 1300.0;
+/// While the Settings View row has its views (#7674) the page is drawn this much smaller, so
+/// two columns of rows fit a 16:9 view beside the pause column, the rail in a row over them.
+const COLUMNS_SCALE: f32 = 0.8;
+/// A column of rows is at least this wide (room for a label beside a list's box) and at most
+/// as wide as a row of the single list, the columns this far apart (#7674).
+const COLUMN_MIN: f32 = 640.0;
+const COLUMN_MAX: f32 = ROW_BASE;
+const COLUMN_GAP: f32 = 40.0;
+/// The most columns in the Advanced view (#7674).
+const ADVANCED_COLUMNS: usize = 3;
+/// The Settings View row's note (#7674).
+const SETTINGS_VIEW_NOTE: &str = "Simple: one list beside the pause menu. Advanced: the rows in columns, the tabs in a row across the top. The View button or F2 switches.";
 /// The row the in-row places below were laid out in: the list's width before #2377. Each
 /// place is kept as its distance from the row's right end ([`RowX`]), so a row of this width
 /// is drawn as before and a wider row gives its extra room to the label [design: #2377].
@@ -1250,6 +1365,11 @@ const ROW_BASE: f32 = 820.0;
 const LABEL_GAP: f32 = 16.0;
 const LABEL_MIN: f32 = 160.0;
 const CUT_MARK: &str = "...";
+/// A row narrower than [`ROW_BASE`] (a column of the Advanced view) takes the difference, up
+/// to this much, from its list's box and its slider's meter, so its label keeps the room
+/// [design: owner 2026-12-14, "is there anyway we can get the setting name to not be cut
+/// off"]. The meter keeps a little more than [`METER_MIN`] for wide words.
+const VALUE_NARROW_MAX: f32 = METER_WIDTH - METER_MIN - 4.0;
 /// A value's text keeps this far from the row's right end, and a slider's words this far
 /// from its right arrow [design: #2377].
 const VALUE_PAD: f32 = 6.0;
@@ -1257,7 +1377,7 @@ const VALUE_PAD: f32 = 6.0;
 const METER_MIN: f32 = 100.0;
 /// The settings page's rows' top: higher than the column's (360 with the pause menu's
 /// five entries), where nine rows and the note under them ran off the bottom [design:
-/// #1210]. The rail starts there too: Search, Changed and eight tabs are ten lines
+/// #1210]. The rail starts there too: Search, Changed and the eight standard tabs are ten lines
 /// [design: #1953, the menu overhaul].
 const OPTIONS_TOP: f32 = 120.0;
 /// The search's line over the rows [design: #1953; the heading links were there before the
@@ -1445,20 +1565,18 @@ impl PauseLook {
 pub struct MenuFont {
     /// The vector font; false (the default): the game's own.
     pub sharp: bool,
-    /// The font asset, made once.
-    handle: Option<Handle<bevy::text::Font>>,
 }
 
 impl MenuFont {
     /// Whether the menus are drawn in the vector font: the row says Sharp, or the game's
-    /// font cannot write the chosen language ([`language_fits_raster`]).
+    /// font and its fallbacks cannot write the chosen language ([`language_fits_raster`]).
     pub fn drawn_sharp(&self) -> bool {
         self.sharp || !language_fits_raster()
     }
 
-    /// The vector font's asset, made the first time.
+    /// The vector font's asset, the one every screen draws with (`crate::vector_font::FONT_HANDLE`).
     pub fn handle(&mut self, fonts: &mut Assets<bevy::text::Font>) -> Handle<bevy::text::Font> {
-        self.handle.get_or_insert_with(|| fonts.add(bevy::text::Font::from_bytes(crate::vector_font::FONT_BYTES.to_vec()))).clone()
+        crate::vector_font::ensure_font(fonts)
     }
 
     /// `faces` (the game's raster fonts) as the menus draw them: in the vector font where the
@@ -1477,12 +1595,16 @@ impl MenuFont {
     }
 }
 
-/// Whether the game's raster fonts can write the chosen language: its name, written in it,
-/// has a code in this run's code page (`Русский` has none in Windows-1252, the English,
-/// French, German, Italian and Spanish installs' page).
+/// Whether the raster fonts and the active CJK fallback can render the language's name.
 pub fn language_fits_raster() -> bool {
     let id = fnv_util::words::language();
-    fnv_util::words::languages().into_iter().find(|(i, _)| *i == id).is_none_or(|(_, name)| fnv_util::text::encodable(name))
+    fnv_util::words::languages().into_iter().find(|(i, _)| *i == id).is_none_or(|(_, name)| {
+        language_name_fits_raster(name, fnv_util::text::code_page(), crate::cjk_font::enabled())
+    })
+}
+
+fn language_name_fits_raster(name: &str, page: fnv_util::text::CodePage, cjk: bool) -> bool {
+    name.chars().all(|ch| page.code_of(ch).is_some() || (cjk && fnv_font::is_cjk(ch)))
 }
 
 /// The menus' letters may have changed (the Menu Font row, the language): the pause menu's
@@ -1585,13 +1707,15 @@ struct SettingsUnits {
 /// elsewhere), smaller still in a view narrower than [`NARROW_VIEW_W`] (then over the
 /// whole view, [`crate::interface::whole_view`], #3334). At 100% in a wide enough view,
 /// no scope, so desktop and default Android use the untouched `menu_scale()` units.
-fn settings_units(scale: f32) -> SettingsUnits {
+/// `whole`: the page with the views' columns (#7674), over the whole view too, so the room
+/// its smaller scale frees is the columns' (a spread frame would keep part of it).
+fn settings_units(scale: f32, whole: bool) -> SettingsUnits {
     let aspect = f32::from_bits(WINDOW_ASPECT.load(std::sync::atomic::Ordering::Relaxed));
     let fit = narrow_fit(aspect, crate::interface::menu_scale(), scale);
     let scale = scale * fit;
     SettingsUnits {
         _units: (scale != 1.0).then(|| crate::interface::units_at(crate::interface::menu_scale() * scale)),
-        _whole: (fit < 1.0).then(crate::interface::whole_view),
+        _whole: (fit < 1.0 || whole).then(crate::interface::whole_view),
     }
 }
 
@@ -1663,6 +1787,10 @@ pub struct PauseView {
     keep_selected: usize,
     /// The load page asks whether to delete the save at this row.
     delete_ask: Option<usize>,
+    /// The load page asks whether to load the save at this row, which a newer build or save
+    /// format made, and says why (`fnv_save::SaveHeader::load_warning`; a nightly's,
+    /// docs/design/nightly-channel.md §6; a newer release's or format's, #7912).
+    load_ask: Option<(usize, String)>,
     /// The save page asks whether to overwrite the manual save at this index in
     /// `LoadList::saves`, and whether Yes (true) or No (false, default) is focused.
     overwrite_ask: Option<(usize, bool)>,
@@ -1677,22 +1805,70 @@ pub struct PauseView {
     /// Which categories are open and the Tweaks tab's group (kept in `[UI]`,
     /// [`SettingsTabStore`]).
     folding: Folding,
+    /// The Settings View row's choice (#7674): its index in
+    /// `settings_layout::SETTINGS_VIEW_CHOICES` (0, the default: Simple).
+    view_mode: usize,
+    /// The Advanced view is shown (#7674): set by the row's choice as the page first opens
+    /// (and when the row changes), then kept as the player leaves it, as the tab is; the
+    /// View button (top right) and F2 switch it. Not shown: the Simple view, the single list.
+    advanced_view: bool,
+    /// The row's choice has set [`PauseView::advanced_view`] this run.
+    view_seeded: bool,
+    /// The settings list's columns as last laid out (0 until then: one) (#7674).
+    cols: usize,
+    /// The first line shown as last settled on a column's start (#7674).
+    settled: usize,
 }
 
 impl PauseView {
     /// [design, #2403] Read-only logical progress for the reports watchdog. Excludes
     /// hover, dragging and render caches; the caller hashes this without sending text.
     pub fn progress(&self) -> impl std::fmt::Debug + '_ {
-        (self.main_selected, self.confirm, self.scroll, self.scope, self.focus, self.keep_selected, self.delete_ask, self.overwrite_ask, self.dropdown, &self.search.query)
+        (self.main_selected, self.confirm, self.scroll, self.scope, self.focus, self.keep_selected, self.delete_ask, self.load_ask.as_ref().map(|a| a.0), self.overwrite_ask, self.dropdown, &self.search.query)
     }
 
     /// The settings page's window's lines: as set this frame ([`PauseView::set_lines`]), else
-    /// the layout's.
+    /// the layout's; with columns, every column's lines (#7674).
     fn lines(&self) -> usize {
         if self.lines == 0 {
-            window_lines()
+            window_lines_at(row_step(self.advanced())) * self.columns()
         } else {
             self.lines
+        }
+    }
+
+    /// The Advanced view is shown (#7674): the rows in columns, the rail in a row over them.
+    fn advanced(&self) -> bool {
+        self.advanced_view
+    }
+
+    /// The Simple view is shown (#7674): the single list beside the pause column.
+    pub fn simple(&self) -> bool {
+        !self.advanced()
+    }
+
+    /// The settings list's columns now: as last laid out in Advanced, one in Simple.
+    fn columns(&self) -> usize {
+        if self.advanced() {
+            self.cols.max(1)
+        } else {
+            1
+        }
+    }
+
+    /// The settings window's last first line over a list of `len` lines: in columns a
+    /// column's start, so the last column may be part-filled and every line reachable (#7958).
+    fn window_last(&self, len: usize) -> usize {
+        let (lines, cols) = (self.lines(), self.columns());
+        if cols > 1 { column_last(len, lines, lines / cols) } else { len.saturating_sub(lines) }
+    }
+
+    /// The settings page's scale from the menu's (`base`): smaller in Advanced's columns.
+    fn page_scale(&self, base: f32) -> f32 {
+        if self.advanced() {
+            base * COLUMNS_SCALE
+        } else {
+            base
         }
     }
 
@@ -1700,10 +1876,15 @@ impl PauseView {
     /// count is logged, and the first line shown is brought into the new window by
     /// `settings_now` (`settings_view::follow`) [design: #2377].
     fn set_lines(&mut self, settings_scale: f32) {
-        let _units = settings_units(settings_scale);
-        let lines = window_lines();
+        let _units = settings_units(settings_scale, self.advanced());
+        let cols = self.columns();
+        let lines = window_lines_at(row_step(self.advanced())) * cols;
         if lines != self.lines {
-            info!("pause menu: settings window of {lines} lines");
+            if cols > 1 {
+                info!("pause menu: settings window of {} lines in {cols} columns", lines / cols);
+            } else {
+                info!("pause menu: settings window of {lines} lines");
+            }
             self.lines = lines;
             // A drag of the scroll bar's marker was for the window before.
             self.bar_dragging = false;
@@ -1803,6 +1984,8 @@ struct Drawn {
     /// The words a row's note gives now in place of its own (`crate::settings::set_note_now`).
     notes: Vec<Option<String>>,
     status: String,
+    /// The status line and bar while Continue waits for graphics pipelines (#6638).
+    resume: Option<ResumeLine>,
     /// The column's labels and whether each can be taken.
     column: Vec<(std::borrow::Cow<'static, str>, bool)>,
     /// Under the main menu (its entries make the column; no pause screen).
@@ -1814,6 +1997,10 @@ struct Drawn {
     /// (`crate::tiles::mods::pause_overlay_active`): hide the native Pause right
     /// column, report link, and version while the overlay is open [design].
     pause_overlay: bool,
+    /// The settings page's Advanced view (#7674): the rows in [`Drawn::cols`] columns, the
+    /// rail in a row over them, the pause column in its place.
+    advanced: bool,
+    cols: usize,
     /// The load page's thumbnail: the row it is of and whether there is one.
     thumb: Option<(usize, bool)>,
     load_codemod_warnings: Vec<String>,
@@ -1843,6 +2030,8 @@ struct Drawn {
     sensitivity: f32,
     /// The device in use's Vertical Sensitivity, a multiple of its horizontal look.
     vertical: f32,
+    /// Whether Pixel Velocity Match (Monitor Distance 0%) is on for the device in use.
+    aim_pixel_velocity: bool,
     /// The device in use's Aim Sensitivity, a multiple of its unzoomed look.
     aim: f32,
     /// The settings page's (or the load page's) first row shown ([`PauseView::scroll`]).
@@ -1864,6 +2053,8 @@ struct Drawn {
     keep: Option<(&'static str, u32, usize)>,
     /// The load page's delete question: the row it asks about.
     delete_ask: Option<usize>,
+    /// The load page's newer-build question: the row it asks about and the warning.
+    load_ask: Option<(usize, String)>,
     /// The save page's overwrite question: the manual save index and whether Yes is focused.
     overwrite_ask: Option<(usize, bool)>,
     /// The next numbered slot name shown on the save page's "New Save" row.
@@ -1891,12 +2082,17 @@ impl Drawn {
         if self.settings_scale == 0 { 1.0 } else { f32::from_bits(self.settings_scale) }
     }
 
-    /// Why Controls row `c` is greyed (Sprint's binding with its switch off);
-    /// `None`: it is not.
+    /// Why Controls row `c` is greyed (Sprint's binding with its switch off, or Aim Sensitivity
+    /// while Pixel Velocity Match is on); `None`: it is not.
     fn control_greyed(&self, c: ControlRow) -> Option<&'static str> {
-        let ControlRow::Binding(k, _) = c else { return None };
-        let at = crate::bindings::GAME_CONTROLS.iter().position(|(x, _, _)| *x == k)?;
-        self.controls_greyed.get(at).copied().flatten()
+        match c {
+            ControlRow::AimSensitivity(_) if self.aim_pixel_velocity => Some(AIM_PIXEL_VELOCITY_GREYED),
+            ControlRow::Binding(k, _) => {
+                let at = crate::bindings::GAME_CONTROLS.iter().position(|(x, _, _)| *x == k)?;
+                self.controls_greyed.get(at).copied().flatten()
+            }
+            _ => None,
+        }
     }
 
     /// Controller row `c`'s overlap warning; `None`: it has none.
@@ -1975,14 +2171,38 @@ struct Window {
 /// one; 11 with today's layout [design: #2377, the menu overhaul; observed: `pause menu: inspect: window 11 lines` at 1280x720, 2026-11-22, #3375]. Worked out here only and carried as a value
 /// ([`PauseView::lines`], [`Drawn::lines`]) to everything that draws, scrolls or points at
 /// the window, so a later layout can make it depend on the view.
+#[cfg(test)]
 fn window_lines() -> usize {
+    window_lines_at(OPTION_ROW)
+}
+
+/// [`window_lines`] for rows `step` apart: the Advanced view's ([`row_step`]).
+fn window_lines_at(step: f32) -> usize {
     let room = note_bottom() - OPTIONS_TOP - NOTE_GAP - NOTE_LINES as f32 * NOTE_STEP - LINKS_GAP - ITEM;
-    ((room / OPTION_ROW).floor().max(1.0)) as usize
+    // The last row needs only its own height, not the gap after it.
+    (((room + step - OPTION_ROW) / step).floor().max(1.0)) as usize
+}
+
+/// The room between the Advanced view's rows, so its columns read less busy [design: owner
+/// 2026-12-14, "on the advanced can we add more spacing between rows"].
+const ADVANCED_ROW_GAP: f32 = 14.0;
+
+/// How far apart the settings page's lines are: [`OPTION_ROW`], with [`ADVANCED_ROW_GAP`]
+/// in the Advanced view.
+fn row_step(advanced: bool) -> f32 {
+    if advanced { OPTION_ROW + ADVANCED_ROW_GAP } else { OPTION_ROW }
 }
 
 /// The settings page's (and the Controls tab's) window of `lines` rows.
+#[cfg(test)]
 fn settings_window(lines: usize) -> Window {
-    Window { shown: lines.max(1), row: OPTION_ROW }
+    settings_window_in(lines, 1, OPTION_ROW)
+}
+
+/// The window of `lines` lines `step` apart in `cols` columns (#7674): its scroll bar as
+/// tall as a column.
+fn settings_window_in(lines: usize, cols: usize, step: f32) -> Window {
+    Window { shown: lines.max(1), row: step / cols.max(1) as f32 }
 }
 /// The load page's window of saves.
 const LOAD_WINDOW: Window = Window { shown: LOAD_ROWS, row: ITEM };
@@ -2022,6 +2242,26 @@ impl Window {
     }
 }
 
+/// The Settings View row's choice now (#7674).
+fn settings_view_chosen(w: &World) -> String {
+    let k = w.get_resource::<PauseView>().map_or(0, |v| v.view_mode);
+    crate::settings_layout::SETTINGS_VIEW_CHOICES[k.min(crate::settings_layout::SETTINGS_VIEW_CHOICES.len() - 1)].to_string()
+}
+
+/// Take the Settings View row's choice `text` (#7674): the view the page opens in.
+fn take_settings_view(w: &mut World, text: &str) -> bool {
+    let Some(k) = crate::settings_layout::SETTINGS_VIEW_CHOICES.iter().position(|n| n.eq_ignore_ascii_case(text.trim())) else { return false };
+    let mut v = w.get_resource_or_insert_with(PauseView::default);
+    if v.view_mode != k {
+        // A new choice: the next visit opens in the view it says.
+        v.view_seeded = false;
+    }
+    v.view_mode = k;
+    v.lines = 0;
+    v.drawn = None;
+    true
+}
+
 pub struct PausePlugin;
 
 impl Plugin for PausePlugin {
@@ -2051,13 +2291,37 @@ impl Plugin for PausePlugin {
                 key: "menu-font",
                 group: "Interface",
                 label: "Menu font",
-                note: "The menus' letters. Original: the game's own font (Sharp for a language it has no letters for). Sharp: Roboto Condensed, sharp at any resolution, titles bold.",
+                note: "Menus, HUD and minigames, not the Pip-Boy or terminals. Original: the game's font (Sharp for a language it lacks). Sharp: Roboto Condensed, vector lines.",
                 switches: "",
                 get: |_| false,
                 set: |_, _| {},
                 slider: None,
             },
             crate::settings::ChoiceList { names: |_| MENU_FONTS.iter().map(|n| (*n).to_string()).collect(), chosen: menu_font_chosen, pick: take_menu_font, save: menu_font_chosen, load: take_menu_font, ask_keep: false },
+        );
+        // Box Background and Subtitle Position, under Menu Font (`crate::interface::box_rows`).
+        crate::interface::box_rows(app, "Interface");
+        // The settings page's Simple and Advanced views (#7674).
+        add_choice_list(
+            app,
+            Setting {
+                key: crate::settings_layout::SETTINGS_VIEW_KEY,
+                group: "Interface",
+                label: "Settings view",
+                note: SETTINGS_VIEW_NOTE,
+                switches: "",
+                get: |_| false,
+                set: |_, _| {},
+                slider: None,
+            },
+            crate::settings::ChoiceList {
+                names: |_| crate::settings_layout::SETTINGS_VIEW_CHOICES.iter().map(|n| (*n).to_string()).collect(),
+                chosen: settings_view_chosen,
+                pick: take_settings_view,
+                save: settings_view_chosen,
+                load: take_settings_view,
+                ask_keep: false,
+            },
         );
         app.init_resource::<MenuFont>();
         app.init_resource::<SettingsMenuScale>();
@@ -2086,6 +2350,12 @@ impl Plugin for PausePlugin {
         // The vector letters' glow, set from their laid-out size (`crate::interface::GLOW_RINGS`);
         // the highlight boxes drawn under what they box.
         app.add_systems(PostUpdate, crate::interface::glow_offsets.after(bevy::ui::UiSystems::Layout));
+        // The HUD, the other menus and the minigames follow the row too
+        // (`crate::vector_font::screen_face`); a faded vector line's glow fades with it.
+        app.add_systems(PreUpdate, crate::vector_font::follow_menu_font);
+        app.add_systems(PreUpdate, crate::interface::follow_view);
+        app.add_systems(PostUpdate, crate::interface::glow_follows_ink.before(bevy::ui::UiSystems::Layout));
+        app.add_systems(PostUpdate, crate::vector_font::follow_sharp_texts.before(bevy::ui::UiSystems::Prepare));
         app.add_observer(draw_boxed);
         app.init_resource::<Paused>()
             .init_resource::<PageRequest>()
@@ -2316,9 +2586,9 @@ fn spawn_page(commands: &mut Commands, d: &Drawn, look: &PauseLook, settings: &[
         return;
     }
     let f = &look.faces;
-    let _units = matches!(d.page, Page::Settings { .. }).then(|| settings_units(d.scale()));
+    let _units = matches!(d.page, Page::Settings { .. }).then(|| settings_units(d.scale(), d.advanced));
     // The settings list's place, clear of the categories.
-    let lb = ListBox::of(d.view_w as f32, rail_width(f, &d.rail, d.device.1));
+    let (lb, _) = list_box(d, f);
     commands.spawn((PauseRoot, full(), GlobalZIndex(110))).with_children(|root| {
         // The pause screen over the held world.
         if !d.under_main {
@@ -2335,11 +2605,11 @@ fn spawn_page(commands: &mut Commands, d: &Drawn, look: &PauseLook, settings: &[
                     height: Val::Percent(height),
                     ..default()
                 };
-                let img = |flip: bool| ImageNode { color: Color::WHITE.with_alpha(SCREEN_ALPHA), flip_x: flip, image_mode: NodeImageMode::Stretch, ..ImageNode::new(s.clone()) };
+                let img = |flip: bool| ImageNode { color: screen_tint(Color::WHITE).with_alpha(SCREEN_ALPHA), flip_x: flip, image_mode: NodeImageMode::Stretch, ..ImageNode::new(s.clone()) };
                 root.spawn((half(true), img(false)));
                 root.spawn((half(false), img(true)));
             } else {
-                root.spawn((full(), BackgroundColor(Color::srgba(0.30, 0.24, 0.14, SCREEN_ALPHA))));
+                root.spawn((full(), BackgroundColor(screen_tint(Color::srgb(0.30, 0.24, 0.14)).with_alpha(SCREEN_ALPHA))));
             }
         }
         // The page at the UI scale, in the middle of the view (`crate::interface::menu_frame`,
@@ -2401,14 +2671,32 @@ fn spawn_page(commands: &mut Commands, d: &Drawn, look: &PauseLook, settings: &[
                             root.spawn((Button, PauseButton::Confirm(i), boxed(from_middle(at, top + i as f32 * ITEM, width, ITEM), i == sel)))
                             .with_children(|t| sm_text(t, &f.title, tr(c), ENTRY_BOX_PAD, crate::start_menu::entry_base(&f.title), color(Shade::Bright)));
                         }
-                    } else if !d.status.is_empty() {
-                        root.spawn((PauseStatusText, from_right(RIGHT, top + (d.column.len() + 3) as f32 * ITEM + 10.0, 700.0, ITEM))).with_children(|t| {
-                            let w = f.small.font.width(&d.status);
-                            sm_text(t, &f.small, &d.status, 700.0 - w - 10.0, 30.0, color(Shade::Bright));
-                        });
+                    } else {
+                        let mut row = d.column.len() + 3;
+                        if !d.status.is_empty() {
+                            root.spawn((PauseStatusText, from_right(RIGHT, top + row as f32 * ITEM + 10.0, 700.0, ITEM))).with_children(|t| {
+                                let w = f.small.font.width(&d.status);
+                                sm_text(t, &f.small, &d.status, 700.0 - w - 10.0, 30.0, color(Shade::Bright));
+                            });
+                            row += 1;
+                        }
+                        // Under the save's line, if there is one: what Continue waits for.
+                        if let Some(line) = &d.resume {
+                            let line_top = top + row as f32 * ITEM + 10.0;
+                            root.spawn((PauseStatusText, from_right(RIGHT, line_top, 700.0, ITEM))).with_children(|t| {
+                                let w = f.small.font.width(&line.text);
+                                sm_text(t, &f.small, &line.text, 700.0 - w - 10.0, 30.0, color(Shade::Bright));
+                            });
+                            let (bar_w, bar_h) = RESUME_BAR;
+                            root.spawn((from_right(RIGHT + 10.0, line_top + ITEM - 2.0, bar_w, bar_h), BackgroundColor(color(Shade::Dim).with_alpha(0.35)), Pickable::IGNORE)).with_children(|b| {
+                                b.spawn((Node { width: Val::Percent(f32::from(line.fill)), height: Val::Percent(100.0), ..default() }, BackgroundColor(color(Shade::Bright)), Pickable::IGNORE));
+                            });
+                        }
                     }
                 }
-                Page::Settings { selected } => settings_page(root, d, look, settings, selected, lb, glyphs),
+                Page::Settings { selected } => {
+                    settings_page(root, d, look, settings, selected, lb, glyphs);
+                }
                 Page::Save { selected } => save_page(root, d, look, list, selected, glyphs),
                 Page::Load { selected } => load_page(root, d, look, list, selected, glyphs),
                 Page::Mods => {}
@@ -2417,8 +2705,8 @@ fn spawn_page(commands: &mut Commands, d: &Drawn, look: &PauseLook, settings: &[
             if d.page != Page::Main && !d.mod_window {
                 let on = |item| matches!(d.page, Page::Settings { .. }) && d.focus == SettingsFocus::Rail(item);
                 right_entry(root, &f.title, &back_label(), from_right(RIGHT, back_top(), 200.0, ITEM), 200.0, Shade::Bright, on(RailItem::Back), PauseButton::Back, glyphs);
-                if matches!(d.page, Page::Settings { .. }) && d.code_mods.is_none() {
-                    right_entry(root, &f.title, tr("Defaults"), from_right(RIGHT, back_top() - ITEM, 200.0, ITEM), 200.0, Shade::Bright, on(RailItem::Defaults), PauseButton::Defaults, glyphs);
+                if matches!(d.page, Page::Settings { .. }) && d.scope != codemod_settings::SCOPE {
+                    right_entry(root, &f.title, tr("Defaults"), from_right(RIGHT, back_top() - ITEM, DEFAULTS_WIDTH, ITEM), DEFAULTS_WIDTH, Shade::Bright, on(RailItem::Defaults), PauseButton::Defaults, glyphs);
                 }
             }
             // Under the column's last entry, after an empty line: "Report a Bug" (over a
@@ -2437,6 +2725,33 @@ fn spawn_page(commands: &mut Commands, d: &Drawn, look: &PauseLook, settings: &[
             }
         });
     });
+}
+
+/// Colour `c` of the amber pause screen in the HUD's colour (#7674): the screen's picture is
+/// amber, so each channel is scaled, in linear light, by the HUD colour's over amber's (at
+/// most [`SCREEN_TINT_MAX`]); amber, the default, leaves it as it is.
+fn screen_tint(c: Color) -> Color {
+    let hud = crate::interface::hud_rgb();
+    let amber = crate::interface::AMBER_RGB;
+    let (h, a) = (Color::srgb_u8(hud[0], hud[1], hud[2]).to_linear(), Color::srgb_u8(amber[0], amber[1], amber[2]).to_linear());
+    let k = |h: f32, a: f32| if a > 0.0 { (h / a).min(SCREEN_TINT_MAX) } else { 1.0 };
+    let c = c.to_linear();
+    Color::LinearRgba(LinearRgba::new(c.red * k(h.red, a.red), c.green * k(h.green, a.green), c.blue * k(h.blue, a.blue), c.alpha))
+}
+
+/// How far [`screen_tint`] brightens a channel the amber picture holds little of.
+const SCREEN_TINT_MAX: f32 = 8.0;
+
+/// The settings list's place on page `d` and its columns (#7674).
+fn list_box(d: &Drawn, f: &Faces) -> (ListBox, usize) {
+    if d.advanced {
+        // The rail is the row over the rows (#7674): the room at the right is the pause
+        // column's, in its place as in Simple [design: owner 2026-12-13, "move the main pause
+        // menu options back to their original place in advanced mode"].
+        ListBox::columns(d.view_w as f32, PAUSE_COLUMN_W, ADVANCED_COLUMNS)
+    } else {
+        (ListBox::of(d.view_w as f32, rail_width(f, &d.rail, d.device.1)), 1)
+    }
 }
 
 /// The keep question over the page: whether to keep the choice of row `label`, the
@@ -2477,30 +2792,42 @@ struct KeepLine;
 /// links under the note.
 fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &[Setting], selected: Option<RowId>, lb: ListBox, glyphs: &crate::pad::PadGlyphs) {
     let f = &look.faces;
-    rail_column(root, f, d, glyphs);
-    if let Some((panel, rows)) = &d.code_mods {
-        codemod_settings::draw(root, d, look, lb, panel, rows);
-        return;
+    view_button(root, f, d, glyphs);
+    if d.advanced {
+        rail_row(root, f, d, lb, glyphs);
+    } else {
+        rail_column(root, f, d, glyphs);
     }
     let top = OPTIONS_TOP;
     let left = lb.left;
     let entries = &d.entries;
     let lines = d.lines.max(1);
+    // The window's lines in columns, each `per` lines down, filled one after the other (#7674).
+    let cols = d.cols.clamp(1, lines);
+    let per = (lines / cols).max(1);
+    let step = row_step(d.advanced);
     if d.touch {
-        root.spawn((touch::Surface::Rows, from_middle(lb.left, top, lb.width, lines as f32 * OPTION_ROW)));
+        root.spawn((touch::Surface::Rows, from_middle(lb.left, top, lb.width, per as f32 * step)));
     }
     if entries.is_empty() {
         root.spawn(from_middle(left, top, lb.width, OPTION_ROW)).with_children(|t| sm_text(t, &f.entry, tr(empty_words(d.scope)), 10.0, BASE, color(Shade::Dim)));
     }
     // The search's line over the rows, their whole width [design: #1953].
     if let Some((query, typing)) = &d.search {
-        search_line(root, f, query, *typing, left, lb.width - 10.0, SEARCH_TOP);
+        // In Advanced the rail's row has the search's place: the line goes over it.
+        let at = if d.advanced { RAIL_ROW_TOP - ITEM - 8.0 } else { SEARCH_TOP };
+        search_line(root, f, query, *typing, left, lb.width - 10.0, at);
     }
-    let first = d.scroll.min(entries.len().saturating_sub(lines));
+    let first = if cols > 1 { d.scroll.min(entries.len()) } else { d.scroll.min(entries.len().saturating_sub(lines)) };
     let drawn = crate::settings_view::drawn_slots(entries, first, lines);
-    scroll_bar(root, look, entries.len(), first, top, lb, lines);
-    for (n, k) in drawn.clone().enumerate() {
-        let y = top + n as f32 * OPTION_ROW;
+    scroll_bar(root, look, entries.len(), first, top, lb, settings_window_in(lines, cols, step));
+    // Line `k`'s column and its top.
+    let place = |k: usize| {
+        let n = k - first;
+        (lb.column(n / per, cols), top + (n % per) as f32 * step)
+    };
+    for k in drawn.clone() {
+        let (lb, y) = place(k);
         match entries[k] {
             ViewEntry::Heading(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, false),
             ViewEntry::Crumb(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, true),
@@ -2516,8 +2843,9 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
         None => selected.map_or_else(String::new, |id| note_of(list, id, d)),
     };
     root.spawn((SwitchNote, Text::new(note.clone()), Node { display: Display::None, ..default() }));
-    let shown = (entries.len() - first.min(entries.len())).min(lines) as f32;
-    let note_top = top + shown * OPTION_ROW + NOTE_GAP;
+    let shown = (entries.len() - first.min(entries.len())).min(per) as f32;
+    // Under the last row drawn, not the gap after it.
+    let note_top = top + (shown * step - (step - OPTION_ROW)).max(0.0) + NOTE_GAP;
     let selected_key = selected.and_then(|id| match id { RowId::Setting(i) => list.get(i), _ => None }).map(|s| s.key);
     let appearance_row = selected_key.is_some_and(crate::dialogue_touch::appearance::is_row);
     // The crosshair's rows show their preview the same way (`crate::reticle::look`, #6663).
@@ -2551,22 +2879,28 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
     if entries.iter().any(|e| e.titles()) {
         heading_links(root, f, lb, glyphs, note_top + NOTE_LINES as f32 * NOTE_STEP + LINKS_GAP);
     }
+    if let Some((panel, _)) = &d.code_mods {
+        codemod_settings::draw_prompt(root, f, lb, panel);
+    }
     // The open dropdown over the rows under its own (over those above near the bottom).
     let Some((o, names)) = d.dropdown.and_then(|o| Some((o, d.list(o.row)?.0))) else { return };
-    let Some(n) = drawn.clone().position(|k| entries[k] == ViewEntry::Row(list_row_id(o.row))) else { return };
+    let Some(k) = drawn.clone().find(|k| entries[*k] == ViewEntry::Row(list_row_id(o.row))) else { return };
     let shown = names.len().min(DROP_ROWS);
     let h = shown as f32 * DROP_ITEM + 2.0 * LINE;
-    let row_top = top + n as f32 * OPTION_ROW;
+    let (row_lb, row_top) = place(k);
+    let left = row_lb.left;
+    let lb = row_lb;
     let y = if row_top + OPTION_ROW + h > page_h() - 10.0 { (row_top - h).max(10.0) } else { row_top + OPTION_ROW };
     let (line, _) = highlight_colors();
-    root.spawn((touch::Surface::Choices, Node { border: UiRect::all(u(LINE)), ..from_middle(left + lb.row().list_left(), y, LIST_WIDTH, h) }, BorderColor::all(line), BackgroundColor(Color::BLACK), GlobalZIndex(111))).with_children(|b| {
+    let list_w = lb.row().list_width();
+    root.spawn((touch::Surface::Choices, Node { border: UiRect::all(u(LINE)), ..from_middle(left + lb.row().list_left(), y, list_w, h) }, BorderColor::all(line), BackgroundColor(Color::BLACK), GlobalZIndex(111))).with_children(|b| {
         for (k, name) in names.iter().enumerate().skip(o.first).take(shown) {
-            let name = fit_text(|t| f.entry.font.width(t), &on_page(d.choice_words(o.row, k, name)), LIST_WIDTH - 2.0 * LINE - 2.0 * VALUE_PAD);
+            let name = fit_text(|t| f.entry.font.width(t), &on_page(d.choice_words(o.row, k, name)), list_w - 2.0 * LINE - 2.0 * VALUE_PAD);
             let name = name.as_str();
             let shade = if d.choice_reason(o.row, k).is_some() { Shade::Dim } else { Shade::Bright };
             let nw = f.entry.font.width(name);
-            b.spawn((Button, PauseButton::Choice(o.row, k), boxed(at(0.0, (k - o.first) as f32 * DROP_ITEM, LIST_WIDTH - 2.0 * LINE, DROP_ITEM), k == o.at)))
-            .with_children(|r| sm_text(r, &f.entry, name, (LIST_WIDTH - nw) / 2.0 - LINE, crate::start_menu::base_in(&f.entry, DROP_ITEM), color(shade)));
+            b.spawn((Button, PauseButton::Choice(o.row, k), boxed(at(0.0, (k - o.first) as f32 * DROP_ITEM, list_w - 2.0 * LINE, DROP_ITEM), k == o.at)))
+            .with_children(|r| sm_text(r, &f.entry, name, (list_w - nw) / 2.0 - LINE, crate::start_menu::base_in(&f.entry, DROP_ITEM), color(shade)));
         }
     });
 }
@@ -2726,14 +3060,14 @@ fn row_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: 
                 if let Some(slider) = &s.slider {
                     let value = slider.text(v);
                     let parts = parts(ValueKind::Slider(width(tr_str(&value))));
-                    sm_text(r, &f.entry, &fit_text(width, label, parts.label_room()), parts.label.0, BASE + 2.0, label_shade);
+                    row_label(r, f, label, &parts, label_shade);
                     slider_row(r, look, &parts, id, v, &value, value_shade, disabled.is_none(), d.touch);
                     return;
                 }
                 if let Some((_, chosen)) = d.list(i) {
                     let shown = d.chosen_words(i, chosen);
                     let parts = parts(ValueKind::List(width(tr_str(shown.0))));
-                    sm_text(r, &f.entry, &fit_text(width, label, parts.label_room()), parts.label.0, BASE + 2.0, label_shade);
+                    row_label(r, f, label, &parts, label_shade);
                     list_row(r, look, &parts, id, chosen, (shown.0, shown.1 || disabled.is_some()), d.dropdown.is_some_and(|o| o.row == i), disabled.is_none());
                     return;
                 }
@@ -2742,8 +3076,8 @@ fn row_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: 
                     r.spawn((SwitchState(id), Text::new(value), Node { display: Display::None, ..default() }));
                 }
                 let parts = parts(ValueKind::Centred(width(value)));
-                let (label, value) = fit_row(width, &parts, label, value);
-                sm_text(r, &f.entry, &label, parts.label.0, BASE + 2.0, label_shade);
+                let value = fit_text(width, value, parts.text_room());
+                row_label(r, f, label, &parts, label_shade);
                 sm_text(r, &f.entry, &value, parts.text_x(width(&value)), BASE + 2.0, color(value_shade));
             });
         }
@@ -2751,6 +3085,8 @@ fn row_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: 
             let (name, value) = control_line(d, c);
             let name = on_page(name);
             let name = name.as_str();
+            let greyed = d.control_greyed(c);
+            let shade = color(if greyed.is_some() { Shade::Dim } else { Shade::Bright });
             root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
                 if let ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) = c {
                     let m = match c {
@@ -2758,17 +3094,19 @@ fn row_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: 
                         ControlRow::AimSensitivity(_) => d.aim,
                         _ => d.sensitivity,
                     };
+                    let value_shade = if greyed.is_some() { Shade::Dim } else { Shade::Bright };
+                    if let Some(reason) = greyed {
+                        r.spawn((SwitchState(id), Text::new(tr(reason)), Node { display: Display::None, ..default() }));
+                    }
                     let parts = parts(ValueKind::Slider(width(tr_str(&value))));
-                    sm_text(r, &f.entry, &fit_text(width, name, parts.label_room()), parts.label.0, BASE + 2.0, color(Shade::Bright));
-                    slider_row(r, look, &parts, id, crate::bindings::sensitivity_part(m), &value, Shade::Bright, true, d.touch);
+                    row_label(r, f, name, &parts, shade);
+                    slider_row(r, look, &parts, id, crate::bindings::sensitivity_part(m), &value, value_shade, greyed.is_none(), d.touch);
                     return;
                 }
                 let vw = crate::pad::button_width(&f.entry, &value, glyphs);
                 let parts = parts(ValueKind::Binding(vw));
                 // Draw unavailable bindings dim; the state below retains the reason.
-                let greyed = d.control_greyed(c);
-                let shade = color(if greyed.is_some() { Shade::Dim } else { Shade::Bright });
-                sm_text(r, &f.entry, &fit_text(width, name, parts.label_room()), parts.label.0, BASE + 2.0, shade);
+                row_label(r, f, name, &parts, shade);
                 // The full words stay in the state the aids read; what is drawn is cut to the
                 // row (a button's picture is narrow and always fits).
                 let state = greyed.map_or_else(|| value.clone(), |why| tr(why).to_string());
@@ -2785,11 +3123,16 @@ fn row_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: 
         }
         // The Tweaks tab's Category row: the group shown, in a list's box; Enter, Left and
         // Right step to the next or the one before [design: owner 2026-11-15].
+        RowId::Package(i) => {
+            if let Some(row) = d.code_mods.as_ref().and_then(|(_, rows)| rows.get(i)) {
+                codemod_settings::draw_row(root, f, lb, row, i, y, on && d.focus == SettingsFocus::Rows);
+            }
+        }
         RowId::Group => {
             let group = d.group.unwrap_or("");
             root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
                 let parts = parts(ValueKind::List(width(tr(group))));
-                sm_text(r, &f.entry, &fit_text(width, &on_page(GROUP_ROW), parts.label_room()), parts.label.0, BASE + 2.0, color(Shade::Bright));
+                row_label(r, f, &on_page(GROUP_ROW), &parts, color(Shade::Bright));
                 list_row(r, look, &parts, id, group, (group, false), d.dropdown.is_some_and(|o| o.row == GROUP_LIST), true);
             });
         }
@@ -2813,6 +3156,7 @@ fn control_line(d: &Drawn, c: ControlRow) -> (&'static str, String) {
         ControlRow::Invert => (INVERT_ROW, on_off(d.invert_y)),
         ControlRow::Sensitivity(_) => (SENSITIVITY_ROWS[usize::from(controller)], crate::bindings::sensitivity_text(d.sensitivity)),
         ControlRow::Vertical(_) => (VERTICAL_ROW, crate::bindings::sensitivity_text(d.vertical)),
+        ControlRow::AimPixelVelocity(_) => (AIM_PIXEL_VELOCITY_ROW, on_off(d.aim_pixel_velocity)),
         ControlRow::AimSensitivity(_) => (AIM_ROW, crate::bindings::sensitivity_text(d.aim)),
         ControlRow::Rumble => (RUMBLE_ROW, on_off(d.rumble)),
         ControlRow::HoldTime => (HOLD_TIME_ROW, format!("{:.2} s", d.hold_time)),
@@ -2834,6 +3178,7 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
             };
         }
         RowId::Control(c) => c,
+        RowId::Package(i) => return d.code_mods.as_ref().and_then(|(panel, rows)| rows.get(i).map(|r| panel.note(r))).unwrap_or_default(),
         RowId::Heading(_) => return tr(HEADING_NOTE).to_string(),
         RowId::Group => return tr(GROUP_NOTE).to_string(),
     };
@@ -2860,6 +3205,8 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
+        ControlRow::AimPixelVelocity(_) if controller => "A or a click: match dead-center pixel velocity while aiming using Monitor Distance 0% (scales with weapon and scope wheel zoom). Disables Aim Sensitivity.".into(),
+        ControlRow::AimPixelVelocity(_) => "Enter or a click: match dead-center pixel velocity while aiming using Monitor Distance 0% (scales with weapon and scope wheel zoom). Disables Aim Sensitivity.".into(),
         ControlRow::AimSensitivity(_) if controller => format!(
             "Left/Right or a click on the meter: how fast the right stick turns the view while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
@@ -2909,11 +3256,111 @@ fn list_row(r: &mut ChildSpawnerCommands, look: &PauseLook, parts: &RowParts, i:
     crate::menu_shapes::shape(r, look.shapes.as_ref(), Kind::Triangle, Dir::Down, centre, LIST_ARROW, bright);
 }
 
+/// Defaults' (and Back's) line at the bottom right.
+const DEFAULTS_WIDTH: f32 = 200.0;
+
+/// The pause column's width at the view's right, from [`RIGHT`] (its entries' and the version's).
+const PAUSE_COLUMN_W: f32 = COLUMN - 5.0;
+
+/// The rail's row just over the rows and their scroll bar, where Simple's search line is
+/// [design: owner 2026-12-13, "bring the top buttons so they are in line just above the
+/// scroll bar"].
+const RAIL_ROW_TOP: f32 = SEARCH_TOP;
+/// The room between the rail row's lines.
+const RAIL_ROW_GAP: f32 = 16.0;
+
+/// The rail of the Advanced view (#7674): Search, Changed and the tabs in a
+/// row just over the rows, from their left edge to the scroll bar's right, in the title face, or the small one
+/// where the title face's would run past the list; framed buttons ([`row_button`])
+/// [design: owner 2026-12-13, "move the side options ... into a button row across the top"].
+fn rail_row(root: &mut ChildSpawnerCommands, f: &Faces, d: &Drawn, lb: ListBox, glyphs: &crate::pad::PadGlyphs) {
+    let lines: Vec<RailItem> = d.rail.iter().copied().filter(|r| on_rail(*r)).collect();
+    let widths = |face: &Face| -> Vec<f32> { lines.iter().map(|r| crate::pad::hint_width(face, rail_label(*r, d.device.1), glyphs) + 2.0 * ENTRY_BOX_PAD).collect() };
+    // From the list's left edge to the scroll bar's right one [design: owner 2026-12-13, a
+    // box drawn over the screenshot from the rows' left to the bar's right, just over them].
+    let room = lb.width + BAR_GAP + BAR_W;
+    let total = |w: &[f32]| w.iter().sum::<f32>() + RAIL_ROW_GAP * w.len().saturating_sub(1) as f32;
+    let (face, w) = {
+        let title = widths(&f.title);
+        if total(&title) <= room { (&f.title, title) } else { (&f.small, widths(&f.small)) }
+    };
+    // The buttons widened alike to fill that span.
+    let spare = ((room - total(&w)) / w.len().max(1) as f32).max(0.0);
+    let mut x = lb.left;
+    for (item, w) in lines.iter().zip(w.into_iter().map(|w| w + spare)) {
+        let hovered = d.rail_hover == Some(*item);
+        let state = RowButton { shown: RailItem::of(d.scope) == *item, hovered, focused: d.focus == SettingsFocus::Rail(*item) };
+        row_button(root, face, rail_label(*item, d.device.1), from_middle(x, RAIL_ROW_TOP, w, ITEM), w, state, PauseButton::Rail(*item), glyphs);
+        x += w + RAIL_ROW_GAP;
+    }
+}
+
+/// Whether a rail item is drawn on the rail (its column or its row): not Defaults and Back,
+/// at the bottom right, nor the View switch, a button of its own ([`view_button`]).
+fn on_rail(item: RailItem) -> bool {
+    !matches!(item, RailItem::Defaults | RailItem::Back | RailItem::View(_))
+}
+
+/// The View switch's button at the top right, apart from the tabs, in the same place in
+/// both views: its right edge on the pause column's, level with Advanced's tab row, as wide
+/// as the longer of its two words so it does not move when they change [design: owner
+/// 2026-12-14, "move the advanced view simple view button to the top right separate from
+/// the options and do the same on the simple view"]. Still the rail's first item for the
+/// keys (F6, the arrows) and the aids.
+fn view_button(root: &mut ChildSpawnerCommands, f: &Faces, d: &Drawn, glyphs: &crate::pad::PadGlyphs) {
+    let Some(item) = d.rail.iter().copied().find(|r| matches!(r, RailItem::View(_))) else { return };
+    let face = &f.title;
+    let w = [true, false].map(|simple| crate::pad::hint_width(face, rail_label(RailItem::View(simple), d.device.1), glyphs)).into_iter().fold(0.0, f32::max) + 2.0 * ENTRY_BOX_PAD;
+    let state = RowButton { shown: false, hovered: d.rail_hover == Some(item), focused: d.focus == SettingsFocus::Rail(item) };
+    row_button(root, face, rail_label(item, d.device.1), from_right(RIGHT, VIEW_BUTTON_TOP, w, ITEM), w, state, PauseButton::Rail(item), glyphs);
+}
+
+/// The View switch's top: the rail row's, in both views.
+const VIEW_BUTTON_TOP: f32 = RAIL_ROW_TOP;
+
+/// How a button of [`rail_row`] (or [`view_button`]) stands: the tab the page lists, under the pointer, or
+/// holding the keys.
+#[derive(Clone, Copy)]
+struct RowButton {
+    shown: bool,
+    hovered: bool,
+    focused: bool,
+}
+
+/// A button of the top row: every one framed on a dark backing so the row reads apart from
+/// the screen behind it, the frame brighter on the tab the page lists and under the pointer,
+/// filled on the button the keys are on [design: owner 2026-12-13, "top level buttons are
+/// too blended into the background ... maybe even a button border"].
+#[allow(clippy::too_many_arguments)]
+fn row_button(p: &mut ChildSpawnerCommands, face: &Face, label: &str, node: Node, width: f32, state: RowButton, b: PauseButton, glyphs: &crate::pad::PadGlyphs) {
+    let w = crate::pad::hint_width(face, label, glyphs);
+    let (bright_line, focus_fill) = highlight_colors();
+    let lit = state.shown || state.hovered || state.focused;
+    let line = if lit { bright_line } else { bright_line.with_alpha(0.55) };
+    let fill = if state.focused { focus_fill } else { Color::BLACK.with_alpha(0.55) };
+    let text = if lit { color(Shade::Bright) } else { color(Shade::Bright).with_alpha(0.8) };
+    p.spawn((node, Pickable::IGNORE)).with_children(|t| {
+        t.spawn((Button, b, at(0.0, 0.0, width, ITEM))).with_children(|bt| {
+            bt.spawn((Node { position_type: PositionType::Absolute, left: u(0.0), right: u(0.0), top: u(0.0), bottom: u(0.0), ..default() }, BackgroundColor(fill), Pickable::IGNORE));
+            bt.spawn((crate::menu_shapes::filling(), Pickable::IGNORE)).with_children(|c| crate::menu_shapes::framed(c, line, Color::NONE, if state.shown { 2.0 * LINE } else { LINE }));
+            // Centred by the letters' drawn edges, not the room the font keeps round them, which
+            // set the words a few units right of the middle [design: owner 2026-12-13, "the button
+            // bar text is not centered properly in the buttons"]. A pad glyph in the words: by width.
+            let line = face.font.lines(label, None).into_iter().next().unwrap_or_default();
+            let x = match face.font.ink(&line).filter(|_| !crate::pad::hint_has_glyph(label)) {
+                Some((l, r)) => (width - (r - l)) / 2.0 - l,
+                None => (width - w) / 2.0,
+            };
+            crate::pad::set_hint(bt, face, label, x, crate::start_menu::entry_base(face), text, glyphs);
+        });
+    });
+}
+
 /// The rail left of the column, from the rows' top: Search, Changed and the tabs, what the
 /// page lists bright, the others dim, the box round the line the keys are on (F6)
 /// [design: #1953]. Defaults and Back keep their place at the bottom right.
 fn rail_column(root: &mut ChildSpawnerCommands, f: &Faces, d: &Drawn, glyphs: &crate::pad::PadGlyphs) {
-    let lines: Vec<RailItem> = d.rail.iter().copied().filter(|r| !matches!(r, RailItem::Defaults | RailItem::Back)).collect();
+    let lines: Vec<RailItem> = d.rail.iter().copied().filter(|r| on_rail(*r)).collect();
     let count = lines.len().max(1) as f32;
     let avail_bottom = back_top() - ITEM - 10.0;
     let (rail_top, rail_step) = if OPTIONS_TOP + count * ITEM <= avail_bottom {
@@ -2937,7 +3384,8 @@ fn rail_column(root: &mut ChildSpawnerCommands, f: &Faces, d: &Drawn, glyphs: &c
         } else {
             BoxLook::None
         };
-        right_entry_look(root, &f.title, name, from_right(SUB_RIGHT, rail_top + i as f32 * rail_step, w, ITEM), w, shade, look, PauseButton::Rail(*item), glyphs);
+        let right = if d.advanced { RIGHT } else { SUB_RIGHT };
+        right_entry_look(root, &f.title, name, from_right(right, rail_top + i as f32 * rail_step, w, ITEM), w, shade, look, PauseButton::Rail(*item), glyphs);
     }
 }
 
@@ -2984,7 +3432,7 @@ fn note_fit(lines: usize, top: f32) -> usize {
 
 /// The rail's width: its widest line's, translated ([`rail_column`]).
 fn rail_width(f: &Faces, rail: &[RailItem], controller: bool) -> f32 {
-    rail.iter().filter(|r| !matches!(r, RailItem::Defaults | RailItem::Back)).map(|r| SUB_WIDTH.max(f.title.font.width(rail_label(*r, controller)) + 20.0)).fold(SUB_WIDTH, f32::max)
+    rail.iter().filter(|r| on_rail(**r)).map(|r| SUB_WIDTH.max(f.title.font.width(rail_label(*r, controller)) + 20.0)).fold(SUB_WIDTH, f32::max)
 }
 
 /// A rail line's words, translated: Search says "Keyboard search" while a controller works
@@ -2992,6 +3440,9 @@ fn rail_width(f: &Faces, rail: &[RailItem], controller: bool) -> f32 {
 fn rail_label(item: RailItem, controller: bool) -> &'static str {
     match item {
         RailItem::Search if controller => tr(KEYBOARD_SEARCH),
+        // The View button names the view it goes to (#7674).
+        RailItem::View(true) => tr("Advanced View"),
+        RailItem::View(false) => tr("Simple View"),
         _ => tr(item.name()),
     }
 }
@@ -3011,9 +3462,34 @@ impl ListBox {
     /// [`TABS_GAP`] clear of the rail), at most [`OPTIONS_MAX`], then centred in that room.
     /// A narrow view gets a narrow list rather than one that runs under the rail (#1210).
     fn of(view_w: f32, tabs_w: f32) -> ListBox {
-        let room = (view_w - (SUB_RIGHT + tabs_w + TABS_GAP) - (BAR_GAP + BAR_W) - 2.0 * BAND_MARGIN - LEFT_MARGIN).max(0.0);
-        let width = room.min(OPTIONS_MAX);
+        ListBox::beside(view_w, SUB_RIGHT + tabs_w + TABS_GAP, OPTIONS_MAX)
+    }
+
+    /// The list left of what takes `right` units at the view's right, at most `max` wide.
+    fn beside(view_w: f32, right: f32, max: f32) -> ListBox {
+        let room = (view_w - right - (BAR_GAP + BAR_W) - 2.0 * BAND_MARGIN - LEFT_MARGIN).max(0.0);
+        let width = room.min(max);
         ListBox { left: -view_w / 2.0 + LEFT_MARGIN + BAND_MARGIN + (room - width) / 2.0, width }
+    }
+
+    /// The list of the page with the views (#7674): the rail at the view's right edge (the
+    /// pause column beside them), as many columns as fit, up to `most`, each at most
+    /// [`COLUMN_MAX`] wide; with the columns.
+    fn columns(view_w: f32, tabs_w: f32, most: usize) -> (ListBox, usize) {
+        let right = RIGHT + tabs_w + TABS_GAP;
+        let room = ListBox::beside(view_w, right, f32::MAX).width;
+        let cols = (((room + COLUMN_GAP) / (COLUMN_MIN + COLUMN_GAP)).floor() as usize).clamp(1, most.max(1));
+        let max = cols as f32 * COLUMN_MAX + (cols - 1) as f32 * COLUMN_GAP;
+        (ListBox::beside(view_w, right, if cols > 1 { max } else { OPTIONS_MAX }), cols)
+    }
+
+    /// Column `c` of `cols` (#7674).
+    fn column(self, c: usize, cols: usize) -> ListBox {
+        if cols <= 1 {
+            return self;
+        }
+        let width = (self.width - (cols - 1) as f32 * COLUMN_GAP) / cols as f32;
+        ListBox { left: self.left + c as f32 * (width + COLUMN_GAP), width }
     }
 
     /// The places in its rows.
@@ -3038,26 +3514,41 @@ impl RowX {
         self.0 - (ROW_BASE - at)
     }
 
-    /// A switch's state's and a reason's centre.
+    /// How much narrower than in a [`ROW_BASE`] row the list's box and the meter are: the
+    /// row's shortfall, up to [`VALUE_NARROW_MAX`]. Their left edges move right by it, their
+    /// right ends stay.
+    fn narrow(self) -> f32 {
+        (ROW_BASE - self.0).clamp(0.0, VALUE_NARROW_MAX)
+    }
+
+    /// A switch's state's and a reason's centre: the list box's words' (left of its arrow).
     fn value_at(self) -> f32 {
-        self.kept_from_right(VALUE_AT)
+        self.kept_from_right(VALUE_AT) + self.narrow() / 2.0
     }
 
     /// The left edge of the row's value part: a slider's left arrow, a list's box.
     fn value_left(self) -> f32 {
-        self.kept_from_right(LIST_LEFT)
+        self.list_left()
     }
 
     fn meter_left(self) -> f32 {
-        self.kept_from_right(METER_LEFT)
+        self.kept_from_right(METER_LEFT) + self.narrow()
+    }
+
+    fn meter_width(self) -> f32 {
+        METER_WIDTH - self.narrow()
     }
 
     fn arrows(self) -> [f32; 2] {
-        METER_ARROWS.map(|a| self.kept_from_right(a))
+        [self.kept_from_right(METER_ARROWS[0]) + self.narrow(), self.kept_from_right(METER_ARROWS[1])]
     }
 
     fn list_left(self) -> f32 {
-        self.kept_from_right(LIST_LEFT)
+        self.kept_from_right(LIST_LEFT) + self.narrow()
+    }
+
+    fn list_width(self) -> f32 {
+        LIST_WIDTH - self.narrow()
     }
 }
 
@@ -3147,31 +3638,94 @@ fn row_parts(x: RowX, kind: ValueKind) -> RowParts {
     let (value, text, centre, meter_w, right_arrow) = match kind {
         ValueKind::Centred(vw) => {
             let left = fixed.min(right - vw).max(floor);
-            ((left, right), (left, right), x.value_at(), METER_WIDTH, right_arrow)
+            ((left, right), (left, right), x.value_at(), x.meter_width(), right_arrow)
         }
         ValueKind::Slider(vw) => {
             // The meter between its arrows, the number right-aligned after them at the cell's
             // right end; wide words take room from the meter, down to its least, the right
             // arrow moving left with its end.
-            let text_right = x.list_left() + LIST_WIDTH - VALUE_PAD;
-            let extra = (vw - READOUT_W).clamp(0.0, METER_WIDTH - METER_MIN);
+            let text_right = x.list_left() + x.list_width() - VALUE_PAD;
+            let extra = (vw - READOUT_W).clamp(0.0, x.meter_width() - METER_MIN);
             let right_arrow = right_arrow - extra;
             let text = (right_arrow + METER_ARROW.x + READOUT_GAP, text_right);
-            ((left_arrow, text_right + VALUE_PAD), text, text_right - vw / 2.0, METER_WIDTH - extra, right_arrow)
+            ((left_arrow, text_right + VALUE_PAD), text, text_right - vw / 2.0, x.meter_width() - extra, right_arrow)
         }
         ValueKind::List(_) => {
             let left = x.list_left();
-            let text = (left + VALUE_PAD, left + LIST_WIDTH - LIST_ARROW_STRIP - VALUE_PAD);
-            ((left, left + LIST_WIDTH), text, x.value_at(), METER_WIDTH, right_arrow)
+            let text = (left + VALUE_PAD, left + x.list_width() - LIST_ARROW_STRIP - VALUE_PAD);
+            ((left, left + x.list_width()), text, x.value_at(), x.meter_width(), right_arrow)
         }
         ValueKind::Binding(vw) => {
             // Within the row: words wider than from `floor` to its right end are cut.
             let left = (x.value_at() - vw / 2.0).min(w - vw - 14.0).max(floor);
             let text = (left, (left + vw).min(right));
-            ((left.min(fixed), right), text, (text.0 + text.1) / 2.0, METER_WIDTH, right_arrow)
+            ((left.min(fixed), right), text, (text.0 + text.1) / 2.0, x.meter_width(), right_arrow)
         }
     };
     RowParts { label: (label_left, (value.0 - LABEL_GAP).max(label_left)), value, text, centre, meter: (x.meter_left(), meter_w), right_arrow }
+}
+
+/// How a row's label is drawn in its room.
+#[derive(Clone, Debug, PartialEq)]
+enum LabelFit {
+    /// On one line in the entry face: the whole label where it fits.
+    One(String),
+    /// Too long for that: on two lines in the small face, the second cut with [`CUT_MARK`]
+    /// only where even both lines are too short.
+    Two(String, String),
+}
+
+impl LabelFit {
+    /// Whether the label is drawn whole.
+    fn whole(&self, label: &str) -> bool {
+        match self {
+            LabelFit::One(t) => t == label,
+            LabelFit::Two(a, b) => !a.ends_with(CUT_MARK) && !b.ends_with(CUT_MARK),
+        }
+    }
+}
+
+/// `label` laid out in `room`: one line of the entry face where it fits, else two of the
+/// small face, so a name is cut only where even they do not hold it [design: owner
+/// 2026-12-14, "is there anyway we can get the setting name to not be cut off"].
+fn label_fit(f: &Faces, label: &str, room: f32) -> LabelFit {
+    if f.entry.font.width(label) <= room + 0.01 {
+        return LabelFit::One(label.to_string());
+    }
+    let small = &f.small.font;
+    let width = |t: &str| small.width(t);
+    // Wrapped by words (the font's lines keep no spaces in their text).
+    let mut lines: Vec<String> = Vec::new();
+    for word in label.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if width(&format!("{line} {word}")) <= room + 0.01 => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    match lines.as_slice() {
+        [] => LabelFit::One(String::new()),
+        [one] if width(one) <= room + 0.01 => LabelFit::Two(one.clone(), String::new()),
+        [one] => LabelFit::Two(fit_text(width, one, room), String::new()),
+        [first, rest @ ..] => LabelFit::Two(fit_text(width, first, room), fit_text(width, &rest.join(" "), room)),
+    }
+}
+
+/// A row's label in its room ([`label_fit`]): one line level with the value, or two small
+/// lines filling the row's height.
+fn row_label(r: &mut ChildSpawnerCommands, f: &Faces, label: &str, parts: &RowParts, shade: Color) {
+    match label_fit(f, label, parts.label_room()) {
+        LabelFit::One(t) => sm_text(r, &f.entry, &t, parts.label.0, BASE + 2.0, shade),
+        LabelFit::Two(a, b) if b.is_empty() => sm_text(r, &f.small, &a, parts.label.0, crate::start_menu::base_in(&f.small, OPTION_ROW), shade),
+        LabelFit::Two(a, b) => {
+            let half = OPTION_ROW / 2.0;
+            let base = crate::start_menu::base_in(&f.small, half);
+            sm_text(r, &f.small, &a, parts.label.0, base + 2.0, shade);
+            sm_text(r, &f.small, &b, parts.label.0, half + base - 2.0, shade);
+        }
+    }
 }
 
 /// A row's label and value words as drawn in `parts`, each cut to its room where it does
@@ -3181,8 +3735,7 @@ fn fit_row(width_of: impl Fn(&str) -> f32 + Copy, parts: &RowParts, label: &str,
 }
 
 /// The settings page's scroll bar, right of its window of `lines` rows.
-fn scroll_bar(root: &mut ChildSpawnerCommands, look: &PauseLook, rows: usize, first: usize, top: f32, lb: ListBox, lines: usize) {
-    let w = settings_window(lines);
+fn scroll_bar(root: &mut ChildSpawnerCommands, look: &PauseLook, rows: usize, first: usize, top: f32, lb: ListBox, w: Window) {
     let bar = from_middle(lb.left + lb.width + BAR_GAP, top, BAR_W, w.shown as f32 * w.row);
     window_bar(root, look, rows, first, w, bar);
 }
@@ -3215,7 +3768,9 @@ fn window_bar(root: &mut ChildSpawnerCommands, look: &PauseLook, rows: usize, fi
 /// column's entries in the small face [design: owner 2026-11-15; the original shows its own
 /// at the bottom left, observed].
 fn version(root: &mut ChildSpawnerCommands, f: &Faces, top: f32) {
-    let words = concat!("NVForever ", env!("CARGO_PKG_VERSION"));
+    // A nightly says so: "NVForever Nightly 10 Dec 2026 (after 0.9.2)" (docs/design/nightly-channel.md §3).
+    let words = format!("NVForever {}", nvf_build::display());
+    let words = words.as_str();
     let w = COLUMN - 5.0;
     root.spawn(from_right(RIGHT, top, w, ITEM)).with_children(|t| {
         sm_text(t, &f.small, words, w - f.small.font.width(words) - 10.0, 30.0, color(Shade::Bright));
@@ -3287,14 +3842,29 @@ fn slider_row(r: &mut ChildSpawnerCommands, look: &PauseLook, parts: &RowParts, 
 /// of [`LOAD_ROWS`] from [`PauseView::scroll`], moved by the wheel, the scroll bar or the
 /// keys, never by the pointer), left of the column; the scroll bar at the rows' right
 /// when not all of them fit.
+/// The newer-build question's last line, under the warning.
+const LOAD_ASK: &str = "Load it anyway?";
+
 fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &LoadList, selected: usize, glyphs: &crate::pad::PadGlyphs) {
     let f = &look.faces;
     let panel = |top: f32, height: f32| from_right(RIGHT + COLUMN, top, LOAD_WIDTH, height);
-    if fos_import::draw(root, f, &list.import, d.delete_ask.is_some(), glyphs) {
+    if fos_import::draw(root, f, &list.import, d.delete_ask.is_some() || d.load_ask.is_some(), glyphs) {
         return;
     }
     let frame = from_right(RIGHT + COLUMN + LOAD_WIDTH - THUMB_DRAWN.x - 10.0, DETAILS_TOP - THUMB_DRAWN.y - 10.0, THUMB_DRAWN.x, THUMB_DRAWN.y);
-    if !d.load_codemod_warnings.is_empty() {
+    let load_ask = d.load_ask.as_ref().filter(|(r, _)| *r == selected).map(|(_, w)| w.as_str());
+    if let Some(warning) = load_ask {
+        // The newer-build question in the thumbnail's place (docs/design/nightly-channel.md §6).
+        root.spawn((DetailLine, Text::new(format!("{warning} {LOAD_ASK}")), Node { display: Display::None, ..default() }));
+        root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.8)))).with_children(|t| {
+            sm_text(t, &f.small, "Made by a newer build", 10.0, 25.0, color(Shade::Bright));
+            let lines = note_wrapped(&f.small.font, warning, THUMB_DRAWN.x - 20.0);
+            for (i, line) in lines.iter().take(6).enumerate() {
+                crate::interface::set_line(t, &f.small, line, 10.0, 52.0 + i as f32 * 25.0, color(Shade::Bright));
+            }
+            sm_text(t, &f.small, LOAD_ASK, 10.0, 227.0, color(Shade::Bright));
+        });
+    } else if !d.load_codemod_warnings.is_empty() {
         root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.8)))).with_children(|t| {
             sm_text(t, &f.small, "Code mod warnings", 10.0, 25.0, color(Shade::Bright));
             let lines: Vec<_> = d.load_codemod_warnings.iter()
@@ -3343,7 +3913,11 @@ fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
     // Delete, right of the thumbnail; asked, the question and its answers under it.
     let side = |top: f32, height: f32| from_right(RIGHT + COLUMN, top, DELETE_WIDTH, height);
     let top = DETAILS_TOP - THUMB_DRAWN.y - 10.0;
-    match d.delete_ask.filter(|r| *r == selected) {
+    if load_ask.is_some() {
+        let (yes, no) = (crate::pad::hint(&[KeyCode::KeyY, KeyCode::Enter], crate::pad::PAUSE_AT), crate::pad::hint(&[KeyCode::KeyN, KeyCode::Escape], crate::pad::PAUSE_AT));
+        right_entry(root, &f.small, &format!("Load  {yes}"), side(top, ITEM), DELETE_WIDTH, Shade::Bright, true, PauseButton::LoadAnswer(true), glyphs);
+        right_entry(root, &f.small, &format!("Cancel  {no}"), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::LoadAnswer(false), glyphs);
+    } else { match d.delete_ask.filter(|r| *r == selected) {
         None => right_entry(root, &f.small, &format!("Delete  {}", crate::pad::hint(&[KeyCode::Delete], crate::pad::PAUSE_AT)), side(top, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::Delete, glyphs),
         Some(_) => {
             root.spawn((DetailLine, Text::new("Delete this save?"), Node { display: Display::None, ..default() }));
@@ -3355,7 +3929,7 @@ fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
             right_entry(root, &f.small, &format!("Yes  {yes}"), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, true, PauseButton::DeleteAnswer(true), glyphs);
             right_entry(root, &f.small, &format!("No  {no}"), side(top + 2.0 * ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::DeleteAnswer(false), glyphs);
         }
-    }
+    } }
     // With the scroll bar the rows leave room for it at their right.
     let bar = LOAD_WINDOW.marker(n, first).is_some();
     let width = if bar { LOAD_WIDTH - BAR_W - BAR_GAP } else { LOAD_WIDTH };
@@ -3476,6 +4050,13 @@ fn queue_manual_save(menu: &mut SaveMenu, name: String, overwrite: bool) {
 struct DetailLine;
 
 
+type PauseOpenBlocks<'w> = (
+    Option<Res<'w, crate::photo_mode::PhotoMode>>,
+    Option<Res<'w, crate::live_tool::LiveTool>>,
+    Option<Res<'w, crate::codemod_p3f::Phase3fBridge>>,
+    Option<Res<'w, crate::codemod_p3g::Phase3gBridge>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn open(
     keys: crate::pad::ActionButtons<KeyCode>,
@@ -3488,11 +4069,8 @@ fn open(
     mut next: ResMut<NextState<PlayState>>,
     wheel: Option<Res<crate::weapon_wheel::WeaponWheel>>,
     (script, mut seen, mut request): (Option<Res<crate::script::ScriptState>>, Local<u64>, ResMut<PageRequest>),
-    (photo, live_tool, overlay): (
-        Option<Res<crate::photo_mode::PhotoMode>>,
-        Option<Res<crate::live_tool::LiveTool>>,
-        Option<Res<crate::bindings::OverlayCapture>>,
-    ),
+    (photo, live_tool, phase3f, phase3g): PauseOpenBlocks<'_>,
+    overlay: Option<Res<crate::bindings::OverlayCapture>>,
 ) {
     let keys = keys.snapshot();
     // The stage's clock: nothing is due before it starts (`AidTime::stage_secs`).
@@ -3519,12 +4097,15 @@ fn open(
             _ => None,
         };
     }
-    // Esc closes the weapon wheel (`crate::weapon_wheel`), not the game, and photo mode
-    // (`crate::photo_mode`), a live tool (`crate::live_tool`, also in the frame it closed),
-    // or a floating engine overlay (`crate::bindings::OverlayCapture`).
+    // Esc closes the weapon wheel (`crate::weapon_wheel`), photo mode (`crate::photo_mode`),
+    // a live tool (`crate::live_tool`, also in the frame it closed), an open modal
+    // `ui-menus` panel (`crate::codemod_p3f`), or a floating engine overlay
+    // (`crate::bindings::OverlayCapture`), not the game.
     if (wheel.is_some_and(|w| w.holds_input())
         || photo.is_some_and(|p| p.on)
         || live_tool.is_some_and(|t| t.holds())
+        || phase3f.is_some_and(|b| b.has_modal_open())
+        || phase3g.is_some_and(|b| b.is_devtools_open())
         || overlay.is_some_and(|o| o.0))
         && !by_aid
         && by_script.is_none()
@@ -3540,6 +4121,7 @@ fn open(
     view.main_selected = 0;
     view.confirm = None;
     view.delete_ask = None;
+    view.load_ask = None;
     view.overwrite_ask = None;
     view.scroll = 0;
     *status = PauseStatus::default();
@@ -3637,6 +4219,7 @@ struct ControlState {
     invert: bool,
     sensitivity: f32,
     vertical: f32,
+    aim_pixel_velocity: bool,
     aim: f32,
     hold_time: f32,
     double_tap: f32,
@@ -3650,17 +4233,22 @@ fn takes_letters(settings: &Settings, id: RowId) -> bool {
         RowId::Setting(i) => settings.choices(i).is_some() || settings.list().get(i).is_some_and(|s| s.slider.is_some()),
         RowId::Control(c) => matches!(c, ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow),
         RowId::Group => true,
-        RowId::Heading(_) => false,
+        RowId::Heading(_) | RowId::Package(_) => false,
     }
 }
 
 /// Do `action` on row `id` ([`RowAction`]).
 #[allow(clippy::too_many_arguments)]
-fn act_on_row(id: RowId, action: RowAction, settings: &Settings, view: &mut PauseView, fx: &mut RowEffects, controls: ControlState, listening: &mut Listening, commands: &mut Commands, sounds: &mut MessageWriter<crate::ui_sounds::UiSound>) {
+fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<&crate::codemods::Launch>, view: &mut PauseView, fx: &mut RowEffects, controls: ControlState, listening: &mut Listening, commands: &mut Commands, sounds: &mut MessageWriter<crate::ui_sounds::UiSound>) {
     use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
     use RowAction::{Activate, Clear, Step};
     let flipped = UiSound { menu: UiMenu::Settings, event: UiEvent::Flipped };
     match id {
+        RowId::Package(i) => {
+            if let (Some(launch), Activate) = (launch, action) {
+                view.code_mods.activate_row(launch, i, commands);
+            }
+        }
         RowId::Setting(i) if settings.choices(i).is_some() => match action {
             Activate => {
                 open_dropdown(view, i);
@@ -3738,6 +4326,12 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, view: &mut Paus
                 commands.queue(move |world: &mut World| crate::bindings::set_vertical(world, m));
                 sounds.write(flipped);
             }
+            (ControlRow::AimPixelVelocity(_), Activate | Step(_)) => {
+                let on = !controls.aim_pixel_velocity;
+                commands.queue(move |world: &mut World| crate::bindings::set_aim_pixel_velocity(world, on));
+                sounds.write(flipped);
+            }
+            (ControlRow::AimSensitivity(_), Step(_)) if controls.aim_pixel_velocity => {}
             (ControlRow::AimSensitivity(_), Step(s)) => {
                 let m = crate::bindings::step_sensitivity(controls.aim, s);
                 commands.queue(move |world: &mut World| crate::bindings::set_aim_sensitivity(world, m));
@@ -3779,6 +4373,22 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, view: &mut Paus
 /// Show what `scope` lists on its first row (the scope's window from its top when it is
 /// another than the one shown).
 fn show_scope(page: &mut Page, view: &mut PauseView, scope: SettingsScope) {
+    enter_view(page, view);
+    show_scope_in(page, view, scope);
+}
+
+/// Coming to the settings page the first time (whichever way: the column's entry, a search
+/// jump, a test aid): in the view the Settings View row says (#7674); later visits keep the
+/// view it was left in.
+fn enter_view(page: &Page, view: &mut PauseView) {
+    if !matches!(*page, Page::Settings { .. }) && !view.view_seeded {
+        view.advanced_view = view.view_mode == 1;
+        view.view_seeded = true;
+    }
+}
+
+/// [`show_scope`] in the view shown now.
+fn show_scope_in(page: &mut Page, view: &mut PauseView, scope: SettingsScope) {
     if view.scope != scope || !matches!(*page, Page::Settings { .. }) {
         view.scroll = 0;
     }
@@ -3792,7 +4402,8 @@ fn show_scope(page: &mut Page, view: &mut PauseView, scope: SettingsScope) {
 
 /// Show row `id` chosen, on its tab.
 fn show_row(page: &mut Page, view: &mut PauseView, layout: &ResolvedLayout, id: RowId) {
-    show_scope(page, view, SettingsScope::Tab(crate::settings_view::home_tab(layout, id)));
+    enter_view(page, view);
+    show_scope_in(page, view, SettingsScope::Tab(crate::settings_view::home_tab(layout, id)));
     *page = Page::Settings { selected: Some(id) };
 }
 
@@ -3851,14 +4462,14 @@ fn changed_defaults(view: &PauseView, list: &[Setting], commands: &mut Commands)
         .iter()
         .filter_map(|id| match id {
             RowId::Setting(i) => Some(*i),
-            RowId::Control(_) | RowId::Heading(_) | RowId::Group => None,
+            RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
         })
         .collect();
     let controls: Vec<ControlRow> = ids
         .iter()
         .filter_map(|id| match id {
             RowId::Control(c) => Some(*c),
-            RowId::Setting(_) | RowId::Heading(_) | RowId::Group => None,
+            RowId::Setting(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
         })
         .collect();
     commands.queue(move |world: &mut World| {
@@ -4045,7 +4656,7 @@ fn step_choice(now: f32, choices: &[f32], step: i32, wrap: bool) -> f32 {
 /// rows are not registered settings, so this stands in for their label and note].
 fn control_words(c: ControlRow) -> String {
     use crate::bindings::InputDevice;
-    let controller = matches!(c, ControlRow::Binding(_, InputDevice::Controller) | ControlRow::Sensitivity(InputDevice::Controller) | ControlRow::Vertical(InputDevice::Controller) | ControlRow::AimSensitivity(InputDevice::Controller) | ControlRow::Rumble | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow);
+    let controller = matches!(c, ControlRow::Binding(_, InputDevice::Controller) | ControlRow::Sensitivity(InputDevice::Controller) | ControlRow::Vertical(InputDevice::Controller) | ControlRow::AimPixelVelocity(InputDevice::Controller) | ControlRow::AimSensitivity(InputDevice::Controller) | ControlRow::Rumble | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow);
     let d = Drawn { device: ("", controller), ..default() };
     let (label, _) = control_line(&d, c);
     let key = match c {
@@ -4053,6 +4664,8 @@ fn control_words(c: ControlRow) -> String {
         ControlRow::HoldTime => "Hold Time",
         ControlRow::DoubleTap => "Double Tap Window",
         ControlRow::ComboWindow => "Combo Window",
+        ControlRow::AimPixelVelocity(InputDevice::Controller) => "Stick Aim Pixel Velocity Match",
+        ControlRow::AimPixelVelocity(InputDevice::KeyboardMouse) => "Mouse Aim Pixel Velocity Match",
         ControlRow::Device | ControlRow::AutomaticInput | ControlRow::Invert | ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) | ControlRow::Rumble => label,
     };
     let note = row_note(&[], RowId::Control(c), &d);
@@ -4084,14 +4697,14 @@ pub(crate) struct CaptureText;
 /// the keyboard's messages read, the search's keys kept for the pause menu while the
 /// search is open, and the keyboard held for it then ([`crate::bindings::KeyboardCapture`])
 /// [design: #1953].
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn collect_search_keys(
     (mut typed, switching): (MessageReader<KeyboardInput>, Option<Res<crate::pad::SwitchingInput>>),
     keys: crate::pad::ActionButtons<KeyCode>,
     paused: Option<Res<Paused>>,
     page: Option<Res<Page>>,
     view: Option<Res<PauseView>>,
-    (form, live_tool): (Option<Res<FormOver>>, Option<Res<crate::live_tool::LiveTool>>),
+    (form, live_tool, creator): (Option<Res<FormOver>>, Option<Res<crate::live_tool::LiveTool>>, Option<Res<crate::creator::CreatorMenu>>),
     mut out: ResMut<SearchKeys>,
     mut capture: ResMut<crate::bindings::KeyboardCapture>,
 ) {
@@ -4102,8 +4715,9 @@ fn collect_search_keys(
     );
     let modifiers = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
     out.0 = if open { search_keys(&events, modifiers) } else { Vec::new() };
-    // A live tool's text field (nvforever's visual preset editor) holds the keys too.
-    let typing = live_tool.is_some_and(|t| t.typing());
+    // A live tool's text field (nvforever's visual preset editor) or the character creator's
+    // preset name box holds the keys too.
+    let typing = live_tool.is_some_and(|t| t.typing()) || creator.is_some_and(|c| c.is_typing());
     capture.set_if_neq(crate::bindings::KeyboardCapture(open || form.is_some_and(|f| f.0) || typing));
 }
 
@@ -4234,7 +4848,7 @@ fn log_layout(list: &[Setting], layout: &ResolvedLayout) {
 /// `inspect`: what the settings page lists and shows (module notes).
 fn log_inspect(list: &[Setting], view: &PauseView, selected: Option<RowId>, entries: &[ViewEntry], rail: &[RailItem], controller: bool) {
     let lines = view.lines();
-    let first = view.scroll.min(entries.len().saturating_sub(lines));
+    let first = view.scroll.min(view.window_last(entries.len()));
     let drawn = crate::settings_view::drawn_slots(entries, first, lines);
     let focus = match view.focus {
         SettingsFocus::Rows => "rows".to_string(),
@@ -4332,7 +4946,7 @@ fn choose(
     use crate::settings_view as sv;
     use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
     // Held for the intro film, which takes the keys (`crate::intro`).
-    if !paused.0 || intro.is_some_and(|i| i.is_playing()) {
+    if !paused.0 || intro.is_some_and(|i| i.holds_game()) {
         return;
     }
     // The lobby screen over it takes the keys (`crate::lobby`).
@@ -4361,9 +4975,8 @@ fn choose(
         *page = Page::Main;
     }
     // The tab kept in the INI, among the tabs there are now.
-    let code_mods_present = menu.code_mods.is_some();
     let kept_tab = tab_store.as_ref().and_then(|t| t.tab.clone()).and_then(|t| {
-        settings_tabs(layout.refresh(settings.list()), code_mods_present).into_iter().find(|n| *n == t)
+        layout.refresh(settings.list()).tab_names().into_iter().find(|n| *n == t)
     });
     let mut log_open = false;
     if let Some(p) = request.0.take() {
@@ -4371,12 +4984,16 @@ fn choose(
             menu.list.open(menu.cfg.dir.as_deref());
             view.scroll = 0;
             view.delete_ask = None;
+            view.load_ask = None;
         } else if matches!(p, Page::Save { .. }) {
             menu.list.open_save(&menu.cfg);
             view.scroll = 0;
             view.overwrite_ask = None;
         }
         info!("pause menu: {p:?} page for another menu");
+        if matches!(p, Page::Settings { .. }) {
+            enter_view(&page, &mut view);
+        }
         *page = p;
         if let Page::Settings { selected } = p {
             open_settings(&mut page, &mut view, kept_tab);
@@ -4399,6 +5016,7 @@ fn choose(
         view.confirm = None;
         view.dropdown = None;
         view.delete_ask = None;
+        view.load_ask = None;
         view.overwrite_ask = None;
         if !resume.pending() {
             commands.queue(request_resume);
@@ -4407,11 +5025,14 @@ fn choose(
     }
     let list = settings.list();
     let layout = layout.refresh(list);
-    let settings_scale = touch.scale();
+    let settings_scale = view.page_scale(touch.scale());
     view.set_lines(settings_scale);
     let lines = view.lines();
     let device = bindings.as_ref().map_or(InputDevice::KeyboardMouse, |b| b.device);
-    let vis = Visibility::of(device, colours.as_deref()).with_hidden(hidden.as_deref());
+    let mut vis = Visibility::of(device, colours.as_deref()).with_hidden(hidden.as_deref());
+    if matches!(*page, Page::Settings { .. }) {
+        vis.package_rows = crate::settings_view::package_rows(menu.code_mods.as_deref());
+    }
     let mut fx = RowEffects::default();
     let is_slider = |i: usize| list.get(i).is_some_and(|s| s.slider.is_some());
     let is_list = |i: usize| settings.choices(i).is_some();
@@ -4526,14 +5147,29 @@ fn choose(
             }
             continue;
         }
+        if let Some(v) = item.strip_prefix("aim-pixel-velocity:") {
+            match v {
+                "0" | "1" => {
+                    let on = v == "1";
+                    show_row(&mut page, &mut view, layout, control(ControlRow::AimPixelVelocity(device)));
+                    commands.queue(move |world: &mut World| crate::bindings::set_aim_pixel_velocity(world, on));
+                }
+                _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected aim-pixel-velocity:1 or aim-pixel-velocity:0"),
+            }
+            continue;
+        }
         if let Some(v) = item.strip_prefix("aim-sensitivity:") {
             // `aim-sensitivity:<percent>`: the device in use's Aim Sensitivity set to it (onto
             // the sliders' steps).
             match v.trim_end_matches('%').parse::<f32>() {
                 Ok(p) if p.is_finite() => {
-                    let m = crate::bindings::step_sensitivity(p / 100.0, 0);
                     show_row(&mut page, &mut view, layout, control(ControlRow::AimSensitivity(device)));
-                    commands.queue(move |world: &mut World| crate::bindings::set_aim_sensitivity(world, m));
+                    if bindings.as_ref().is_some_and(|b| b.aim_pixel_velocity()) {
+                        info!("test aid NVF_PLAY_TEST_SETTINGS: aim-sensitivity is greyed now ({AIM_PIXEL_VELOCITY_GREYED}): not changed");
+                    } else {
+                        let m = crate::bindings::step_sensitivity(p / 100.0, 0);
+                        commands.queue(move |world: &mut World| crate::bindings::set_aim_sensitivity(world, m));
+                    }
                 }
                 _ => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: expected aim-sensitivity:<percent>"),
             }
@@ -4553,7 +5189,8 @@ fn choose(
             // `tab:<name>`: the tab shown on its first row (none on an empty one).
             match layout.tab_names().into_iter().find(|n| n.eq_ignore_ascii_case(t.trim())) {
                 Some(name) => {
-                    show_scope(&mut page, &mut view, SettingsScope::Tab(name));
+                    enter_view(&page, &mut view);
+                    show_scope_in(&mut page, &mut view, SettingsScope::Tab(name));
                     log_tab = true;
                 }
                 None => warn!("NVF_PLAY_TEST_SETTINGS: {item:?}: no such tab; there are {:?}", layout.tab_names()),
@@ -4693,6 +5330,7 @@ fn choose(
             "tab-down" => Some(KeyCode::Tab),
             "tab-up" => Some(KeyCode::F1),
             "rail" => Some(KeyCode::F6),
+            "view" => Some(KeyCode::F2),
             "left" => Some(KeyCode::ArrowLeft),
             "right" => Some(KeyCode::ArrowRight),
             "inspect" => {
@@ -4813,6 +5451,7 @@ fn choose(
         invert: bindings.as_ref().is_some_and(|b| b.invert_y),
         sensitivity: bindings.as_ref().map_or(1.0, |b| b.sensitivity()),
         vertical: bindings.as_ref().map_or(1.0, |b| b.vertical_sensitivity()),
+        aim_pixel_velocity: bindings.as_ref().is_some_and(|b| b.aim_pixel_velocity()),
         aim: bindings.as_ref().map_or(1.0, |b| b.aim_sensitivity()),
         hold_time: bindings.as_ref().map_or(crate::pad::resolver::HOLD_TIME, |b| b.hold_time),
         double_tap: bindings.as_ref().map_or(crate::pad::resolver::DOUBLE_TAP_WINDOW, |b| b.double_tap),
@@ -4844,12 +5483,12 @@ fn choose(
     // takes a press.
     let load_first = view.scroll.min(menu.list.saves.len().saturating_sub(LOAD_WINDOW.shown));
     let save_first = view.scroll.min((1 + menu.list.saves.len()).saturating_sub(LOAD_WINDOW.shown));
-    let drawn = sv::drawn_slots(&rows, view.scroll.min(rows.len().saturating_sub(lines)), lines);
+    let drawn = sv::drawn_slots(&rows, view.scroll.min(view.window_last(rows.len())), lines);
     let on_settings = matches!(*page, Page::Settings { .. });
     let on_save = matches!(*page, Page::Save { .. });
     let load_selection_before = if let Page::Load { selected } = *page { Some(selected) } else { None };
     let on_load = load_selection_before.is_some();
-    let import_actions = on_load && view.delete_ask.is_none();
+    let import_actions = on_load && view.delete_ask.is_none() && view.load_ask.is_none();
     let in_window = |b: &PauseButton| match b {
         PauseButton::SaveRow(i) => on_save && LOAD_WINDOW.holds(save_first, *i),
         PauseButton::LoadRow(i) => on_load && menu.list.import.originals.is_none() && LOAD_WINDOW.holds(load_first, *i),
@@ -4885,7 +5524,7 @@ fn choose(
                     *focus = *yes;
                 }
             }
-            (PointerState::Hovered, PauseButton::LoadRow(i), Page::Load { selected }) if moved && view.delete_ask.is_none() => *selected = *i,
+            (PointerState::Hovered, PauseButton::LoadRow(i), Page::Load { selected }) if moved && view.delete_ask.is_none() && view.load_ask.is_none() => *selected = *i,
             (PointerState::Hovered, PauseButton::Column(i), Page::Main) if moved && view.confirm.is_none() && !under_main && !pause_overlay => view.main_selected = *i,
             (PointerState::Hovered, PauseButton::Confirm(i), Page::Main) if moved && view.confirm.is_some() => view.confirm = Some(*i),
             _ => {}
@@ -5013,7 +5652,7 @@ fn choose(
     }
     view.dropdown = None;
     if let Page::Load { selected } = &mut *page {
-        let import_took_input = view.delete_ask.is_none() && fos_import::choose(
+        let import_took_input = view.delete_ask.is_none() && view.load_ask.is_none() && fos_import::choose(
             &mut menu, &mut view, selected, clicked, &pressed, &act, &import_context, &mut commands, tab_back,
         );
         if import_took_input {
@@ -5051,6 +5690,7 @@ fn choose(
             *page = Page::Main;
             view.overwrite_ask = None;
             view.delete_ask = None;
+            view.load_ask = None;
             view.scroll = 0;
             view.main_selected = i;
             if closes {
@@ -5226,6 +5866,7 @@ fn choose(
                     menu.list.open(menu.cfg.dir.as_deref());
                     view.scroll = 0;
                     view.delete_ask = None;
+                    view.load_ask = None;
                     *page = Page::Load { selected: 0 };
                 }
                 Some(Entry::Settings) => {
@@ -5295,12 +5936,18 @@ fn choose(
                     }
                     None => warn!("pause menu: photo mode is not in this build"),
                 },
-                // Continue while a resume is already pending does nothing, as no choice does.
-                Some(Entry::Continue) | None => {}
+                // Continue while a resume is already pending: the status line says the game
+                // resumes once the graphics are ready (`request_resume`), with the menu's
+                // refusal sound, rather than nothing happening (#6638).
+                Some(Entry::Continue) => {
+                    sounds.write(UiSound { menu: UiMenu::Pause, event: UiEvent::Refused });
+                    commands.queue(request_resume);
+                }
+                None => {}
             }
         }
         Page::Settings { selected } => {
-            let tabs = settings_tabs(layout, code_mods_present);
+            let tabs = layout.tab_names();
             // The tab `step` from what is listed, round the ends (from a search or the
             // Changed list: the first or the last).
             let tab_from = |scope: SettingsScope, step: i32| -> &'static str {
@@ -5330,20 +5977,9 @@ fn choose(
             // text Down or Enter to its results; every other key in its text is its own.
             let typed = typed_in.as_ref().map_or(&[][..], |k| k.0.as_slice());
             let mut handled = false;
-            if view.scope == codemod_settings::SCOPE {
-                if let Some(launch) = menu.code_mods.as_deref() {
-                    let wheel = menu.scroll.as_ref().map_or(0, |scroll| {
-                        let y = scroll.delta.y;
-                        if y != 0.0 { -y.signum() as i32 } else { 0 }
-                    });
-                    if matches!(clicked, Some(PauseButton::CodeModsRow(_) | PauseButton::CodeModsMove(_))) {
-                        view.focus = SettingsFocus::Rows;
-                    }
-                    let focus = view.focus;
-                    if view.code_mods.input(launch, focus, lines, &pressed, clicked, typed, wheel, &mut commands) {
-                        return;
-                    }
-                }
+            if view.scope == codemod_settings::SCOPE && view.code_mods.modal_open() {
+                view.code_mods.modal_input(&pressed, clicked, typed, &mut commands);
+                return;
             }
             // The frame's typing, in its order: text and Backspace into the text, Enter from
             // the text to the results, Esc closes (what came after it is dropped). An Enter
@@ -5448,6 +6084,8 @@ fn choose(
                 }
                 _ if pressed.just(KeyCode::Tab) && !pressed.shift() => to_scope = Some(SettingsScope::Tab(tab_from(view.scope, 1))),
                 _ if pressed.just(KeyCode::Tab) || pressed.just(KeyCode::F1) => to_scope = Some(SettingsScope::Tab(tab_from(view.scope, -1))),
+                // The Simple and Advanced views (#7674): F2, as the View button.
+                _ if pressed.just(KeyCode::F2) => rail_take = Some(RailItem::View(view.simple())),
                 _ if pressed.just(KeyCode::F6) => {
                     view.focus = match view.focus {
                         SettingsFocus::Rows | SettingsFocus::SearchText => SettingsFocus::Rail(RailItem::of(view.scope)),
@@ -5462,11 +6100,13 @@ fn choose(
                 _ => match view.focus {
                     SettingsFocus::Rail(item) => {
                         // A controller's keys pass over Search: it is typed [design: #1953].
-                        let items: Vec<RailItem> = settings_rail(layout, code_mods_present, view.scope).into_iter().filter(|r| !(controller && *r == RailItem::Search)).collect();
+                        let items: Vec<RailItem> = settings_rail(layout, view.simple(), view.scope).into_iter().filter(|r| !(controller && *r == RailItem::Search)).collect();
                         let at = items.iter().position(|r| *r == item).unwrap_or(0);
-                        let step = if pressed.any(up.iter().copied()) || act("up") {
+                        // Advanced's rail is a row (#7674): Left and Right step along it too.
+                        let across = !view.simple();
+                        let step = if pressed.any(up.iter().copied()) || act("up") || (across && (pressed.just(KeyCode::ArrowLeft) || act("left"))) {
                             -1
-                        } else if pressed.any(down.iter().copied()) || act("down") {
+                        } else if pressed.any(down.iter().copied()) || act("down") || (across && (pressed.just(KeyCode::ArrowRight) || act("right"))) {
                             1
                         } else {
                             0
@@ -5511,6 +6151,15 @@ fn choose(
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Picked });
                 }
                 Some(RailItem::Changed) => to_scope = Some(SettingsScope::Changed),
+                Some(RailItem::View(simple)) => {
+                    view.advanced_view = simple;
+                    if matches!(view.focus, SettingsFocus::Rail(RailItem::View(_))) {
+                        view.focus = SettingsFocus::Rail(RailItem::View(!simple));
+                    }
+                    view.scroll = 0;
+                    info!("pause menu: {} view", if simple { "Advanced" } else { "Simple" });
+                    sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Picked });
+                }
                 Some(RailItem::Defaults) => defaults(&view, layout, list, &mut commands, &mut sounds),
                 // Back with the search open closes it, as Esc; only then does it leave.
                 Some(RailItem::Back) if view.scope == SettingsScope::Search => {
@@ -5534,7 +6183,7 @@ fn choose(
                     rows = sv::project(layout, list, scope, &vis, &view.found, &view.folding);
                     // On the rail the keys stay there, on the tab's line; a tab taken with
                     // rows to choose gives them to the rows (a click, Enter on the rail).
-                    view.focus = if on_rail && (rail_take.is_none() || (rows.is_empty() && scope != codemod_settings::SCOPE)) { SettingsFocus::Rail(RailItem::of(scope)) } else { SettingsFocus::Rows };
+                    view.focus = if on_rail && (rail_take.is_none() || rows.is_empty()) { SettingsFocus::Rail(RailItem::of(scope)) } else { SettingsFocus::Rows };
                     log_tab = true;
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Picked });
                 }
@@ -5551,7 +6200,7 @@ fn choose(
                     }
                 }
                 if let Some((id, a)) = row_act {
-                    act_on_row(id, a, &settings, &mut view, &mut fx, controls, &mut listening, &mut commands, &mut sounds);
+                    act_on_row(id, a, &settings, menu.code_mods.as_deref(), &mut view, &mut fx, controls, &mut listening, &mut commands, &mut sounds);
                 }
             }
             // Mouse and touch both deliver a position on the actual painted meter.
@@ -5586,7 +6235,7 @@ fn choose(
                         commands.queue(move |world: &mut World| crate::bindings::set_vertical(world, m));
                     }
                 }
-                Some((RowId::Control(ControlRow::AimSensitivity(_)), v)) => {
+                Some((RowId::Control(ControlRow::AimSensitivity(_)), v)) if !controls.aim_pixel_velocity => {
                     let m = crate::bindings::sensitivity_at_part(v);
                     if (m - controls.aim).abs() > 1e-4 {
                         commands.queue(move |world: &mut World| crate::bindings::set_aim_sensitivity(world, m));
@@ -5694,6 +6343,24 @@ fn choose(
                 info!("pause menu: delete cancelled");
             }
         }
+        Page::Load { selected } if view.load_ask.is_some() => {
+            // The newer-build question has the keys, as the delete question does.
+            let yes = keys.any_just_pressed([KeyCode::KeyY, KeyCode::Enter, KeyCode::NumpadEnter]) || clicked == Some(PauseButton::LoadAnswer(true)) || act("yes");
+            let no = keys.any_just_pressed([KeyCode::KeyN, KeyCode::Escape, KeyCode::Backspace]) || clicked == Some(PauseButton::LoadAnswer(false)) || act("no") || act("back");
+            if yes {
+                let row = view.load_ask.take().map_or(*selected, |a| a.0);
+                if let Some((path, _)) = menu.list.saves.get(row) {
+                    info!("pause menu: load {} (newer build's save, the player went on)", path.display());
+                    commands.queue(reset_resume);
+                    LOAD_PAGE_BACK.store(false, std::sync::atomic::Ordering::Relaxed);
+                    LOAD_PAGE_PICKED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    menu.loads.write(crate::save::LoadRequest { path: path.clone() });
+                }
+            } else if no {
+                view.load_ask = None;
+                info!("pause menu: load of a newer build's save cancelled");
+            }
+        }
         Page::Load { selected } => {
             let rows = menu.list.saves.len();
             let mut pick = None;
@@ -5723,6 +6390,14 @@ fn choose(
                 ) {
                     return;
                 }
+                // A save a newer build or save format made asks first (a nightly's,
+                // docs/design/nightly-channel.md §6; a newer release's or format's, #7912).
+                if let Some(warning) = header.load_warning(nvf_build::this()) {
+                    info!("pause menu: load {}? {warning}", stem(path));
+                    view.load_ask = Some((i, warning));
+                    menu.list.import.status = None;
+                    return;
+                }
                 info!("pause menu: load {}", path.display());
                 commands.queue(reset_resume);
                 LOAD_PAGE_BACK.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -5746,13 +6421,13 @@ fn choose(
     // window; else the window follows the choice (the keys'; the pointer takes only rows in
     // the window, so it never moves it).
     let window = match *page {
-        Page::Settings { .. } => Some((rows.len(), settings_window(lines))),
+        Page::Settings { .. } => Some((rows.len(), settings_window_in(lines, view.columns(), row_step(view.advanced())))),
         Page::Save { .. } if view.overwrite_ask.is_none() => Some((1 + menu.list.saves.len(), LOAD_WINDOW)),
         Page::Save { selected } => {
             view.scroll = crate::menu::model::keep_in_view(view.scroll, selected, 1 + menu.list.saves.len(), LOAD_ROWS);
             None
         }
-        Page::Load { .. } if view.delete_ask.is_none() => Some((menu.list.saves.len(), LOAD_WINDOW)),
+        Page::Load { .. } if view.delete_ask.is_none() && view.load_ask.is_none() => Some((menu.list.saves.len(), LOAD_WINDOW)),
         Page::Load { selected } => {
             view.scroll = crate::menu::model::keep_in_view(view.scroll, selected, menu.list.saves.len(), LOAD_ROWS);
             None
@@ -5772,7 +6447,13 @@ fn choose(
         if let Some(PauseButton::ScrollStep(s)) = clicked {
             by += i64::from(s);
         }
-        let last = n.saturating_sub(w.shown);
+        // In columns a notch or an arrow moves the window a column (#7674).
+        let cols = if matches!(*page, Page::Settings { .. }) { view.columns() } else { 1 };
+        let per = (w.shown / cols).max(1);
+        if cols > 1 {
+            by *= per as i64;
+        }
+        let last = if cols > 1 { column_last(n, w.shown, per) } else { n.saturating_sub(w.shown) };
         let mut first = view.scroll.min(last);
         let mut scrolled = by != 0;
         if let Some(next) = touch_action.first {
@@ -5804,12 +6485,21 @@ fn choose(
                 view.followed = *selected;
             }
             Page::Settings { selected } => {
-                first = sv::window_first(&rows, first, *selected, view.followed, w.shown);
+                let kept = sv::window_first(&rows, first, *selected, view.followed, w.shown);
+                // In columns the last window may run past the list's end (its last column
+                // part-filled): `window_first` would pull it back to a full window and the
+                // part-filled column out of reach (#7958). Kept while the choice is in it.
+                let past_end = cols > 1 && first > kept && kept == n.saturating_sub(w.shown);
+                let at = selected.and_then(|id| sv::slot_of(&rows, id));
+                first = if past_end && at.is_none_or(|k| sv::drawn_slots(&rows, first, w.shown).contains(&k)) { first } else { kept };
                 view.followed = *selected;
             }
             Page::Save { selected } | Page::Load { selected } if scrolled => *selected = (*selected).clamp(first, (first + w.shown).min(n) - 1),
             Page::Save { selected } | Page::Load { selected } => first = crate::menu::model::keep_in_view(first, *selected, n, w.shown),
             Page::Main | Page::Mods => {}
+        }
+        if cols > 1 && scrolled {
+            first = settle_columns(first, view.scroll, None, per, w.shown, n);
         }
         if first != view.scroll {
             info!("pause menu: rows {}-{} of {} shown", first + 1, (first + w.shown).min(n), n);
@@ -5854,7 +6544,7 @@ fn choose(
             view.search.logged = Some(q);
         }
         if inspect {
-            log_inspect(list, &view, selected, &rows, &sv::rail(layout), device == InputDevice::Controller);
+            log_inspect(list, &view, selected, &rows, &settings_rail(layout, view.simple(), view.scope), device == InputDevice::Controller);
         }
     }
     if let Page::Save { selected } = *page {
@@ -6011,19 +6701,8 @@ fn show_status(mut done: MessageReader<crate::save::SaveDone>, mut status: ResMu
 /// The settings page made whole for the state the frame's changes left (a row hidden or
 /// shown since the keys moved): what it lists, its choice, its window, an open dropdown or
 /// drag on a row no longer listed closed; and the lines it lists and its rail.
-fn settings_tabs(layout: &ResolvedLayout, code_mods_present: bool) -> Vec<&'static str> {
-    let mut tabs = layout.tab_names();
-    if code_mods_present {
-        tabs.push(codemod_settings::TAB);
-    }
-    tabs
-}
-
-fn settings_rail(layout: &ResolvedLayout, code_mods_present: bool, scope: SettingsScope) -> Vec<RailItem> {
-    let mut rail = crate::settings_view::rail(layout);
-    if code_mods_present {
-        rail.insert(rail.len() - 2, RailItem::Tab(codemod_settings::TAB));
-    }
+fn settings_rail(layout: &ResolvedLayout, simple: bool, scope: SettingsScope) -> Vec<RailItem> {
+    let mut rail = crate::settings_view::rail_shown(layout, simple);
     if scope == codemod_settings::SCOPE {
         rail.retain(|item| *item != RailItem::Defaults);
     }
@@ -6038,19 +6717,20 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
     }
     let (scope, sel, entries, rail) = world.resource_scope(|world, mut layout: Mut<SettingsLayout>| {
         let l = layout.refresh(list);
-        let code_mods_present = world.contains_resource::<crate::codemods::Launch>();
         let mut view = world.resource_mut::<PauseView>();
         if view.scope == SettingsScope::Search {
             refresh_search(&mut view, l, list);
         }
+        let simple = view.simple();
         let (scope, sel, entries) = sv::normalize(l, list, view.scope, selected, &vis, &view.found, &view.folding);
         // A Changed row put back leaves the list: the choice goes to the row after it.
         let before = view.drawn.as_ref().filter(|d| d.scope == SettingsScope::Changed && scope == SettingsScope::Changed).map(|d| d.entries.clone()).unwrap_or_default();
         let sel = sv::reselect(&before, &entries, selected).filter(|id| sv::slot_of(&entries, *id).is_some()).or(sel);
-        (scope, sel, entries, settings_rail(l, code_mods_present, scope))
+        (scope, sel, entries, settings_rail(l, simple, scope))
     });
     let settings_scale = world.get_resource::<SettingsMenuScale>().map_or(1.0, |s| s.scale());
     let mut view = world.resource_mut::<PauseView>();
+    let settings_scale = view.page_scale(settings_scale);
     view.scope = scope;
     // The Changed list: logged as its rows change [design: #1953].
     if scope == SettingsScope::Changed {
@@ -6065,8 +6745,15 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
     view.set_lines(settings_scale);
     let lines = view.lines();
     let at = sel.and_then(|id| sv::slot_of(&entries, id));
-    let first = view.scroll.min(entries.len().saturating_sub(lines));
+    // In columns the window may end past the list (its last column part-filled, #7958).
+    let cols = view.columns();
+    let first = view.scroll.min(view.window_last(entries.len()));
     view.scroll = if at.is_some_and(|k| !sv::drawn_slots(&entries, first, lines).contains(&k)) { sv::follow(&entries, first, at, lines) } else { first };
+    // In columns the window moves a column at a time, so a row keeps its column (#7674).
+    if cols > 1 {
+        view.scroll = settle_columns(view.scroll, view.settled, at, lines / cols, lines, entries.len());
+    }
+    view.settled = view.scroll;
     if view.dropdown.is_some_and(|o| sv::slot_of(&entries, list_row_id(o.row)).is_none()) {
         view.dropdown = None;
     }
@@ -6085,14 +6772,45 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
     (sel, entries, rail)
 }
 
+/// The first line of a window of `lines` lines in columns of `per` (#7674): `first` moved to
+/// a column's start (on, past `before`, when it moved down; back, else), then the chosen line
+/// `at` kept in the window, the window never further than the list's last column needs.
+fn settle_columns(first: usize, before: usize, at: Option<usize>, per: usize, lines: usize, len: usize) -> usize {
+    let per = per.max(1);
+    let mut first = if first.is_multiple_of(per) {
+        first
+    } else if first > before {
+        first.div_ceil(per) * per
+    } else {
+        first / per * per
+    };
+    if let Some(k) = at {
+        if k < first {
+            first = k / per * per;
+        } else if k >= first + lines {
+            first = ((k / per + 1) * per).saturating_sub(lines);
+        }
+    }
+    first.min(column_last(len, lines, per))
+}
+
+/// The last first line of a window of `lines` lines in columns of `per` over a list of `len`:
+/// a column's start, so the window's last column may be part-filled and every line reachable
+/// (#7958).
+fn column_last(len: usize, lines: usize, per: usize) -> usize {
+    let per = per.max(1);
+    len.saturating_sub(lines).div_ceil(per) * per
+}
+
 /// What the page shows now.
 fn drawn_now(world: &mut World) -> Drawn {
-    let settings_scale = world.get_resource::<SettingsMenuScale>().map_or(1.0, |s| s.scale());
     let on_settings = matches!(*world.resource::<Page>(), Page::Settings { .. });
+    let settings_scale = world.get_resource::<SettingsMenuScale>().map_or(1.0, |s| s.scale());
+    let settings_scale = if on_settings { world.resource::<PauseView>().page_scale(settings_scale) } else { settings_scale };
     let aspect = world.query_filtered::<&bevy::window::Window, With<bevy::window::PrimaryWindow>>().iter(world).next().filter(|w| w.height() > 0.0).map_or(VIEW_W / 960.0, |w| w.width() / w.height());
     // Kept for the settings page's scope ([`settings_units`]): a narrow view draws it smaller.
     WINDOW_ASPECT.store(aspect.to_bits(), std::sync::atomic::Ordering::Relaxed);
-    let _units = on_settings.then(|| settings_units(settings_scale));
+    let _units = on_settings.then(|| settings_units(settings_scale, world.resource::<PauseView>().advanced()));
     let view_w = 960.0 * aspect * crate::interface::menu_room();
     // In the page's units: wider where a smaller menu scale leaves room (`page_h`).
     let view_w = view_w.round() as u32;
@@ -6221,6 +6939,7 @@ fn drawn_now(world: &mut World) -> Drawn {
         disabled,
         notes,
         status: world.resource::<PauseStatus>().line.clone(),
+        resume: if page == Page::Main && view.confirm.is_none() { resume_line_now(world) } else { None },
         under_main: main.is_some(),
         mod_window: page == Page::Mods && world.get_resource::<crate::tiles::mods::ModsPage>().is_some_and(|m| m.mcm_open),
         pause_overlay: page == Page::Main
@@ -6242,6 +6961,8 @@ fn drawn_now(world: &mut World) -> Drawn {
                 .map(|e| (e.label_with(console_label), true))
                 .collect()
         }),
+        advanced: matches!(page, Page::Settings { .. }) && view.advanced(),
+        cols: if matches!(page, Page::Settings { .. }) { view.columns() } else { 1 },
         thumb,
         load_codemod_warnings,
         controls: world.get_resource::<crate::bindings::Bindings>().map(|b| b.all().map(|(c, _)| b.text_on(c)).collect()).unwrap_or_default(),
@@ -6257,6 +6978,7 @@ fn drawn_now(world: &mut World) -> Drawn {
         invert_y: world.get_resource::<crate::bindings::Bindings>().is_some_and(|b| b.invert_y),
         sensitivity: world.get_resource::<crate::bindings::Bindings>().map_or(1.0, |b| b.sensitivity()),
         vertical: world.get_resource::<crate::bindings::Bindings>().map_or(1.0, |b| b.vertical_sensitivity()),
+        aim_pixel_velocity: world.get_resource::<crate::bindings::Bindings>().is_some_and(|b| b.aim_pixel_velocity()),
         aim: world.get_resource::<crate::bindings::Bindings>().map_or(1.0, |b| b.aim_sensitivity()),
         scroll: view.scroll,
         lines: view.lines(),
@@ -6267,6 +6989,7 @@ fn drawn_now(world: &mut World) -> Drawn {
         dropdown: view.dropdown.filter(|_| matches!(page, Page::Settings { .. })),
         keep,
         delete_ask: view.delete_ask.filter(|_| matches!(page, Page::Load { .. })),
+        load_ask: view.load_ask.clone().filter(|_| matches!(page, Page::Load { .. })),
         overwrite_ask: view.overwrite_ask.filter(|_| matches!(page, Page::Save { .. })),
         new_save_name: matches!(page, Page::Save { .. }).then(|| world.resource::<LoadList>().next_name.clone()),
         view_w,
@@ -6286,15 +7009,16 @@ fn stand_in_name(list: &[Setting], id: RowId) -> String {
     match id {
         RowId::Setting(i) => list.get(i).map_or_else(String::new, |s| tr(s.label).to_string()),
         RowId::Control(c) => {
-            let controller = matches!(c, ControlRow::Binding(_, InputDevice::Controller) | ControlRow::Sensitivity(InputDevice::Controller) | ControlRow::Vertical(InputDevice::Controller) | ControlRow::AimSensitivity(InputDevice::Controller) | ControlRow::Rumble | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow);
+            let controller = matches!(c, ControlRow::Binding(_, InputDevice::Controller) | ControlRow::Sensitivity(InputDevice::Controller) | ControlRow::Vertical(InputDevice::Controller) | ControlRow::AimPixelVelocity(InputDevice::Controller) | ControlRow::AimSensitivity(InputDevice::Controller) | ControlRow::Rumble | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow);
             let d = Drawn { device: ("", controller), ..default() };
             let (label, _) = control_line(&d, c);
             match c {
-                ControlRow::Binding(_, dev) | ControlRow::Vertical(dev) | ControlRow::AimSensitivity(dev) => format!("{label} ({})", tr(dev.name())),
+                ControlRow::Binding(_, dev) | ControlRow::Vertical(dev) | ControlRow::AimPixelVelocity(dev) | ControlRow::AimSensitivity(dev) => format!("{label} ({})", tr(dev.name())),
                 _ => label.to_string(),
             }
         }
         RowId::Heading(p) => tr(p.heading.unwrap_or(p.tab)).to_string(),
+        RowId::Package(_) => tr("Code Mods").to_string(),
         RowId::Group => tr(GROUP_ROW).to_string(),
     }
 }
@@ -6405,8 +7129,8 @@ fn check_page_text(world: &mut World, f: &Faces) {
         let mut what = Vec::new();
         for (kind, value) in row_values(world, settings, i, width) {
             let parts = row_parts(x, kind);
-            let (l, v) = fit_row(width, &parts, label, &value);
-            if l != label && !what.iter().any(|w: &String| w.starts_with("label")) {
+            let (_, v) = fit_row(width, &parts, label, &value);
+            if !label_fit(f, label, parts.label_room()).whole(label) && !what.iter().any(|w: &String| w.starts_with("label")) {
                 what.push(format!("label \"{label}\" ({:.0} of {:.0} units)", width(label), parts.label_room()));
             }
             if v != value {
@@ -6453,7 +7177,7 @@ fn log_list_box(view: &mut PauseView, lb: ListBox, view_w: u32) {
 /// Draw the page again when what it shows changed.
 fn draw(world: &mut World) {
     // A film holds the game as the pause menu does (`crate::intro`) but shows no page.
-    if !world.resource::<Paused>().0 || world.get_resource::<crate::intro::Intro>().is_some_and(|i| i.is_playing()) {
+    if !world.resource::<Paused>().0 || world.get_resource::<crate::intro::Intro>().is_some_and(|i| i.holds_game()) {
         return;
     }
     let now = drawn_now(world);
@@ -6474,8 +7198,15 @@ fn draw(world: &mut World) {
     let settings = world.resource::<Settings>().list().to_vec();
     let glyphs = world.resource::<crate::pad::PadGlyphs>().clone();
     if matches!(now.page, Page::Settings { .. }) {
-        let lb = ListBox::of(now.view_w as f32, rail_width(&world.resource::<PauseLook>().faces, &now.rail, now.device.1));
-        log_list_box(&mut world.resource_mut::<PauseView>(), lb, now.view_w);
+        let (lb, cols) = list_box(&now, &world.resource::<PauseLook>().faces);
+        let mut view = world.resource_mut::<PauseView>();
+        log_list_box(&mut view, lb, now.view_w);
+        // The columns that fit, for the next frame's window (#7674).
+        if now.advanced && cols != view.cols {
+            info!("pause menu: settings list in {cols} column(s)");
+            view.cols = cols;
+            view.lines = 0;
+        }
     }
     world.resource_scope(|world, look: Mut<PauseLook>| {
         world.resource_scope(|world, list: Mut<LoadList>| {
@@ -6501,6 +7232,7 @@ fn close(mut commands: Commands, mut paused: ResMut<Paused>, mut page: ResMut<Pa
     view.drawn = None;
     view.confirm = None;
     view.delete_ask = None;
+    view.load_ask = None;
     view.overwrite_ask = None;
     view.dragging = None;
     view.bar_dragging = false;
@@ -6526,8 +7258,13 @@ pub(crate) fn resume_game(world: &mut World) {
 }
 
 /// Both Continue/Esc and the timed aid request the same release [design: this file].
+/// A request while a wait runs keeps that wait and its cap; the status line acknowledges it.
 fn request_resume(world: &mut World) {
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    if world.resource_mut::<crate::graphics_resume::GraphicsResume>().nudge(now) {
+        info!("pause menu: resume asked again, still waiting for graphics");
+        return;
+    }
     if world.resource_mut::<crate::graphics_resume::GraphicsResume>().request(now) {
         release_resume(world);
     }
@@ -6548,6 +7285,7 @@ pub fn close_pause(world: &mut World) {
     if let Some(mut view) = world.get_resource_mut::<PauseView>() {
         view.confirm = None;
         view.delete_ask = None;
+        view.load_ask = None;
         view.overwrite_ask = None;
     }
     if world.contains_resource::<crate::graphics_resume::GraphicsResume>()
@@ -6606,8 +7344,24 @@ fn finish_resume(world: &mut World) {
     }
 }
 
+/// The Mods page's nine past blank pages, one test each (#7901).
+#[cfg(test)]
+mod mods_page_regressions;
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn raster_language_names_use_cjk_only_when_enabled() {
+        use fnv_util::text::CodePage::{Windows1251, Windows1252};
+        assert!(super::language_name_fits_raster("English", Windows1252, false));
+        assert!(super::language_name_fits_raster("Русский", Windows1251, false));
+        assert!(!super::language_name_fits_raster("Русский", Windows1252, true));
+        for name in ["한국어", "简体中文", "日本語"] {
+            assert!(!super::language_name_fits_raster(name, Windows1252, false));
+            assert!(super::language_name_fits_raster(name, Windows1252, true));
+        }
+    }
+
     #[test]
     fn report_progress_tracks_selection_and_confirmation_without_hover() {
         let mut view = super::PauseView::default();
@@ -6840,6 +7594,71 @@ mod tests {
     }
 
     #[test]
+    fn the_resume_line_says_how_far_the_wait_is() {
+        use crate::graphics_resume::{Progress, Stage};
+        let line = |stage, fill, nudged| resume_line(Progress { stage, fill, nudged });
+        assert_eq!(line(Stage::Compiling { done: 12, total: 48 }, 0.25, false), ResumeLine { text: "Preparing graphics: 12 of 48 ready".into(), fill: 25 });
+        assert_eq!(line(Stage::Compiling { done: 12, total: 48 }, 0.3, true).text, "Preparing graphics: 12 of 48 ready, resuming when done");
+        let cap = crate::loading::PIPELINE_CAP_SECS;
+        assert_eq!(line(Stage::Waiting { elapsed: 3.7, cap }, 0.246, false), ResumeLine { text: format!("Preparing graphics: 3 of {} s", cap as u32), fill: 25 });
+        assert_eq!(line(Stage::Settling, 1.0, true), ResumeLine { text: "Graphics ready, resuming".into(), fill: 100 });
+    }
+
+    #[test]
+    fn the_resume_line_shows_while_continue_waits_and_answers_another_press() {
+        use crate::graphics_resume::GraphicsResume;
+        use crate::ui_sounds::{UiEvent, UiSound};
+        let refused = |app: &mut App| app.world().resource::<Messages<UiSound>>().iter_current_update_messages().filter(|s| matches!(s.event, UiEvent::Refused)).count();
+        // Unchanged: released on the same frame, never a line.
+        let mut app = resume_app();
+        press_only(&mut app, KeyCode::Escape);
+        app.update();
+        assert_eq!(resume_line_now(app.world()), None);
+        assert!(matches!(app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+
+        let mut app = resume_app();
+        app.world_mut().resource_mut::<GraphicsResume>().sample(1, 0, 30);
+        app.world_mut().resource_mut::<GraphicsResume>().changed();
+        app.world_mut().resource_mut::<GraphicsResume>().sample(2, 8, 38);
+        assert_eq!(resume_line_now(app.world()), None, "no line before Continue");
+        press_only(&mut app, KeyCode::Escape);
+        app.update();
+        assert_eq!(resume_line_now(app.world()), Some(ResumeLine { text: "Preparing graphics: 0 of 8 ready".into(), fill: 0 }));
+        assert_eq!(refused(&mut app), 0, "the first press is Continue's own");
+        app.world_mut().resource_mut::<GraphicsResume>().sample(3, 2, 38);
+        press_only(&mut app, KeyCode::Escape);
+        app.update();
+        assert!(app.world().resource::<GraphicsResume>().pending(), "a second Esc keeps the wait");
+        assert_eq!(refused(&mut app), 1, "and is answered");
+        assert_eq!(resume_line_now(app.world()), Some(ResumeLine { text: "Preparing graphics: 6 of 8 ready, resuming when done".into(), fill: 75 }));
+        // The acknowledgement goes after a while; the line stays while the wait runs.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs_f64(crate::graphics_resume::NUDGE_SECS));
+        app.update();
+        assert_eq!(resume_line_now(app.world()).map(|l| l.text), Some("Preparing graphics: 6 of 8 ready".to_string()));
+        // Ready: settling, then released and the line gone.
+        app.world_mut().resource_mut::<GraphicsResume>().sample(4, 0, 38);
+        app.update();
+        assert_eq!(resume_line_now(app.world()), Some(ResumeLine { text: "Graphics ready, resuming".into(), fill: 100 }));
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs_f64(0.3));
+        app.world_mut().resource_mut::<GraphicsResume>().sample(7, 0, 38);
+        app.update();
+        assert!(matches!(app.world().resource::<NextState<PlayState>>(), NextState::Pending(PlayState::Playing)));
+        assert_eq!(resume_line_now(app.world()), None);
+
+        // Another choice cancels the wait: the line goes with it.
+        let mut app = resume_app();
+        app.world_mut().resource_mut::<GraphicsResume>().changed();
+        app.world_mut().resource_mut::<GraphicsResume>().sample(1, 2, 2);
+        press_only(&mut app, KeyCode::Enter);
+        app.update();
+        assert!(resume_line_now(app.world()).is_some());
+        press_only(&mut app, KeyCode::KeyS);
+        app.update();
+        assert_eq!(resume_line_now(app.world()), None);
+    }
+
+    #[test]
     fn a_page_opened_by_another_path_during_the_wait_cancels_it_and_the_aid_resumes_from_a_page() {
         use crate::graphics_resume::GraphicsResume;
         let cap = std::time::Duration::from_secs_f64(crate::loading::PIPELINE_CAP_SECS);
@@ -6885,6 +7704,65 @@ mod tests {
         assert_eq!(narrow_fit(0.0, 1.0, 1.0), 1.0);
     }
 
+    /// #7674: in columns the window moves a column at a time and keeps the chosen line in it.
+    #[test]
+    fn columns_scroll_a_column_at_a_time() {
+        // Two columns of ten lines.
+        assert_eq!(settle_columns(0, 0, Some(5), 10, 20, 50), 0);
+        assert_eq!(settle_columns(1, 0, Some(20), 10, 20, 50), 10, "down: on to the next column's start");
+        assert_eq!(settle_columns(9, 10, Some(9), 10, 20, 50), 0, "up: back to a column's start");
+        assert_eq!(settle_columns(0, 0, Some(35), 10, 20, 50), 20, "the chosen line kept in the window");
+        assert_eq!(settle_columns(40, 40, None, 10, 20, 50), 30, "never past the list's last column");
+        assert_eq!(settle_columns(0, 0, None, 10, 20, 5), 0, "a short list stays at its start");
+    }
+
+    /// #7958: a list that ends part-way down a column: the window scrolls on to show that last
+    /// column (past the list's end), never stops a whole window from the end with its lines
+    /// out of reach, and stays there with the choice in it.
+    #[test]
+    fn columns_reach_a_part_filled_last_column() {
+        // 45 lines in two columns of ten: the last window starts at 30, lines 31-45 shown.
+        assert_eq!(column_last(45, 20, 10), 30);
+        assert_eq!(column_last(50, 20, 10), 30);
+        assert_eq!(column_last(15, 20, 10), 0);
+        assert_eq!(settle_columns(25, 20, None, 10, 20, 45), 30, "down to the end: on to the last column");
+        assert_eq!(settle_columns(30, 30, Some(44), 10, 20, 45), 30, "kept there with the choice in it");
+        assert_eq!(settle_columns(25, 30, Some(44), 10, 20, 45), 30, "a window pulled back to a full one goes on again");
+    }
+
+    /// #7674: drawn at [`COLUMNS_SCALE`] beside the pause column, a 16:9 view holds two
+    /// columns of rows, a 21:9 view three, each wide enough for a label beside a list's box.
+    #[test]
+    fn the_views_columns_fit_the_view() {
+        for (view_w, advanced) in [(VIEW_W, 2), (2293.0, 3)] {
+            for tabs_w in [SUB_WIDTH, PAUSE_COLUMN_W] {
+                let view_w = view_w / COLUMNS_SCALE;
+                let (lb, cols) = ListBox::columns(view_w, tabs_w, ADVANCED_COLUMNS);
+                assert!(lb.column(1, cols).width >= COLUMN_MIN && lb.column(1, cols).width <= COLUMN_MAX, "{lb:?}");
+                assert_eq!(cols, advanced, "{view_w} {tabs_w}");
+                let last = lb.column(cols - 1, cols);
+                assert!((last.left + last.width - (lb.left + lb.width)).abs() < 0.01, "the last column ends at the list's end");
+                assert!(lb.left + view_w / 2.0 >= LEFT_MARGIN && lb.left + lb.width + view_w / 2.0 <= view_w - (RIGHT + tabs_w), "{lb:?}");
+            }
+        }
+        assert_eq!(ListBox::of(VIEW_W, 220.0).column(0, 1), ListBox::of(VIEW_W, 220.0), "one column: the list itself");
+    }
+
+    /// #7674: the amber pause screen is drawn as it is with the amber HUD and in the HUD's
+    /// colour with another.
+    #[test]
+    fn the_pause_screen_takes_the_hud_colour() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        {
+            let _c = crate::interface::colours_at(crate::interface::AMBER_RGB, crate::interface::AMBER_RGB);
+            let c = screen_tint(Color::WHITE).to_linear();
+            assert!(close(c.red, 1.0) && close(c.green, 1.0) && close(c.blue, 1.0), "{c:?}");
+        }
+        let _c = crate::interface::colours_at([26, 255, 128], crate::interface::AMBER_RGB);
+        let c = screen_tint(Color::WHITE).to_linear();
+        assert!(c.red < 0.05 && c.green > 1.0 && c.blue > 1.0 && c.blue <= SCREEN_TINT_MAX, "{c:?}");
+    }
+
     #[test]
     fn the_settings_page_fits_the_view() {
         for view_w in VIEW_WIDTHS {
@@ -6901,7 +7779,7 @@ mod tests {
                 // as wide) inside the row.
                 let x = lb.row();
                 assert!(x.value_left() - 10.0 >= 150.0, "{view_w}/{tabs_w}: a label's room {}", x.value_left() - 10.0);
-                assert!(x.list_left() >= 0.0 && x.list_left() + LIST_WIDTH <= lb.width && x.meter_left() > x.arrows()[0] && x.arrows()[1] + METER_ARROW.x <= lb.width);
+                assert!(x.list_left() >= 0.0 && x.list_left() + x.list_width() <= lb.width && x.meter_left() > x.arrows()[0] && x.arrows()[1] + METER_ARROW.x <= lb.width);
             }
         }
         // 16:9 with a 220-unit rail: the list is about 1036 units wide (820 before #2377),
@@ -6948,7 +7826,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(WorldAidClock::from_env());
         let mut schedule = Schedule::default();
-        schedule.add_systems((crate::script::run_scripts, crate::script::start_world_aids, crate::test_aid::wait_ready, tick_play_clock).chain());
+        schedule.add_systems((crate::script::run_scripts, crate::script::start_world_aids, crate::test_aid::wait_ready, crate::test_aid::wait_crossings, tick_play_clock).chain());
         schedule.initialize(&mut world).expect("the schedule builds");
         assert!(world.resource::<WorldAidClock>().from_scripts);
     }
@@ -7007,6 +7885,47 @@ mod tests {
         assert_eq!(c.ready(30.0), None);
         c.waiting(31.0);
         assert_eq!((c.at(26.5), c.held_secs()), (Some(6.5), 20.0));
+    }
+
+    /// #7325: with `NVF_PLAY_TEST_WAIT_CROSSING` the world aids' clock stands still while a
+    /// seamless crossing is under way and goes on from there after it, so the steps after
+    /// the E keep their distance from it however long a held black lasts; `--run-seconds` is
+    /// lengthened by it, the crossing under way included.
+    #[test]
+    fn the_world_aids_clock_stands_still_through_a_seamless_crossing_when_asked() {
+        // Off: a crossing changes nothing.
+        let mut off = WorldAidClock::waiting_ready();
+        off.ready(2.0);
+        assert_eq!(off.crossing(true, 5.5), None);
+        assert_eq!((off.at(8.0), off.held_secs()), (Some(6.0), 2.0));
+        let mut c = WorldAidClock::waiting_ready().waiting_crossings(true);
+        assert!(c.waits_crossings() && !WorldAidClock::waiting_ready().waits_crossings());
+        // Before the game is ready a crossing is not the clock's to wait for.
+        assert_eq!(c.crossing(true, 1.0), None);
+        assert_eq!(c.crossing(false, 1.5), None);
+        assert_eq!(c.ready(2.0), Some(2.0));
+        assert_eq!(c.held_secs(), 2.0);
+        // E at 3.5 on the world clock (5.5 on the aids'): the crossing begins.
+        assert_eq!(c.crossing(true, 5.5), None);
+        assert_eq!(c.at(5.5), Some(3.5));
+        // 9 s of held black: the clock stands at 3.5 and the run is lengthened as it goes.
+        assert_eq!(c.crossing(true, 14.5), None);
+        assert_eq!(c.at(14.5), Some(3.5));
+        assert_eq!(c.held_secs(), 11.0);
+        // Over at 14.5: the clock goes on from 3.5, so the next E (8 s) comes 4.5 s later.
+        assert_eq!(c.crossing(false, 14.5), Some(9.0));
+        assert_eq!(c.at(19.0), Some(8.0));
+        assert_eq!(c.held_secs(), 11.0);
+        // A cut is a frame or two: the clock stands still for them only.
+        assert_eq!(c.crossing(true, 20.0), None);
+        assert!(c.crossing(false, 20.02).is_some_and(|s| (s - 0.02).abs() < 1e-4));
+        assert!((c.at(22.52).unwrap() - 11.5).abs() < 1e-4);
+        // Without the other switches it holds the aids' clock alone.
+        let mut alone = WorldAidClock::new(false).waiting_crossings(true);
+        alone.crossing(true, 4.0);
+        assert_eq!(alone.at(6.0), Some(4.0));
+        alone.crossing(false, 7.0);
+        assert_eq!((alone.at(8.0), alone.held_secs()), (Some(5.0), 3.0));
     }
 
     #[test]
@@ -7090,7 +8009,7 @@ mod tests {
         for (key, group) in rows {
             add_setting(&mut app, Setting { key, group, label: key, note: "", switches: "", get: |w| w.resource::<Lamp>().0, set: |w, on| w.resource_mut::<Lamp>().0 = on, slider: None });
         }
-        app.init_resource::<PauseView>().init_resource::<LoadList>().init_resource::<PauseStatus>().init_resource::<crate::pad::PadGlyphs>().insert_resource(PauseLook::plain());
+        app.insert_resource(PauseView::default()).init_resource::<LoadList>().init_resource::<PauseStatus>().init_resource::<crate::pad::PadGlyphs>().insert_resource(PauseLook::plain());
         app.world_mut().resource_mut::<Paused>().0 = true;
         app.add_systems(Update, draw);
         app
@@ -7142,12 +8061,78 @@ mod tests {
         assert_eq!(rows_drawn.len(), 5, "{rows_drawn:?}");
         assert_eq!(rows_drawn.iter().filter(|r| matches!(r, RowId::Heading(_))).count(), 2);
         assert!(!rows_drawn.contains(&RowId::Setting(3)));
-        // The rail: Search, Changed, the eight tabs; the heading links.
+        // The rail: the View button (#7674, drawn at the top right), Search, Changed, the tabs; the heading links.
         let rail: Vec<RailItem> = buttons.iter().filter_map(|b| if let PauseButton::Rail(r) = b { Some(*r) } else { None }).collect();
-        assert_eq!(rail.len(), 2 + crate::settings_layout::TAB_ORDER.len());
+        let standard_tabs = crate::settings_layout::TAB_ORDER
+            .into_iter()
+            .filter(|tab| *tab != codemod_settings::TAB)
+            .map(RailItem::Tab);
+        assert_eq!(rail, [RailItem::View(true), RailItem::Search, RailItem::Changed].into_iter().chain(standard_tabs).collect::<Vec<_>>());
         assert!(buttons.contains(&PauseButton::HeadingStep(-1)) && buttons.contains(&PauseButton::HeadingStep(1)));
         // Three rows, two headings and the empty line after the open Game: six lines.
         assert_eq!(world.resource::<PauseView>().drawn.as_ref().unwrap().entries.len(), 6);
+    }
+
+    /// #7674: the Simple view is the single list beside the pause column, its rail's View line
+    /// naming Advanced; the Advanced view folds the column (and Report a Bug, the version)
+    /// away, its View line naming Simple; both list every row and every tab.
+    #[test]
+    fn the_views_fold_the_column_and_switch_on_the_rail() {
+        let rows = [("difficulty", "Gameplay"), ("menu-pause", "Gameplay"), ("god-mode", "Debug")];
+        let mut app = settings_app(&rows, Page::Settings { selected: None });
+        app.insert_resource(ReportEntry { shown: true, asked: false });
+        let drawn = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let buttons: Vec<PauseButton> = world.query::<&PauseButton>().iter(world).copied().collect();
+            let version = world.query::<&Text>().iter(world).any(|t| t.0.starts_with("NVForever"));
+            let rail: Vec<RailItem> = buttons.iter().filter_map(|b| if let PauseButton::Rail(r) = b { Some(*r) } else { None }).collect();
+            let rows: Vec<RowId> = buttons.iter().filter_map(|b| if let PauseButton::Row(RowId::Setting(i)) = b { Some(RowId::Setting(*i)) } else { None }).collect();
+            (buttons.contains(&PauseButton::Report), version, rail, rows)
+        };
+        let (report, version, rail, rows_drawn) = drawn(&mut app);
+        assert!(report && version, "Simple keeps the column, Report a Bug and the version");
+        assert_eq!(rail.first(), Some(&RailItem::View(true)), "{rail:?}");
+        assert!(rail.contains(&RailItem::Tab("Debug")), "{rail:?}");
+        assert_eq!(rows_drawn, [RowId::Setting(0), RowId::Setting(1)], "Simple lists every row");
+        app.world_mut().resource_mut::<PauseView>().advanced_view = true;
+        let (report, version, rail, rows_drawn) = drawn(&mut app);
+        assert!(report && version, "Advanced keeps the column in its place, Report a Bug and the version");
+        assert_eq!(rail.first(), Some(&RailItem::View(false)), "{rail:?}");
+        assert!(rail.contains(&RailItem::Tab("Debug")), "{rail:?}");
+        assert_eq!(rows_drawn, [RowId::Setting(0), RowId::Setting(1)], "Advanced lists every row");
+    }
+
+    /// The View switch is a button of its own at the top right, in the same place and the
+    /// same width in both views, the tabs' row ending before it [design: owner 2026-12-14].
+    #[test]
+    fn the_view_switch_stands_at_the_top_right_in_both_views() {
+        let rows = [("difficulty", "Gameplay"), ("god-mode", "Debug")];
+        let mut app = settings_app(&rows, Page::Settings { selected: None });
+        let vh = |v: Val| if let Val::Vh(x) = v { x } else { panic!("{v:?}") };
+        // The button's right edge, top and width, as lengths of the view.
+        let place = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let parent = world.query::<(&PauseButton, &ChildOf)>().iter(world).find(|(b, _)| matches!(b, PauseButton::Rail(RailItem::View(_)))).map(|(_, c)| c.parent()).expect("the View button is drawn");
+            let node = world.get::<Node>(parent).unwrap();
+            assert_eq!(node.left, Val::Auto, "placed from the right");
+            [vh(node.right), vh(node.top), vh(node.width)]
+        };
+        let simple = place(&mut app);
+        assert_eq!([simple[0], simple[1]], [vh(u(RIGHT)), vh(u(RAIL_ROW_TOP))], "{simple:?}");
+        app.world_mut().resource_mut::<PauseView>().advanced_view = true;
+        let advanced = place(&mut app);
+        // The same units in both: the Advanced page's scale on all three alike.
+        let k = advanced[0] / simple[0];
+        assert!(simple.iter().zip(advanced).all(|(s, a)| (a - s * k).abs() < 1e-4), "{simple:?} {advanced:?}");
+        let w = simple[2] / vh(u(1.0));
+        for view_w in VIEW_WIDTHS {
+            let view_w = view_w / COLUMNS_SCALE;
+            let (lb, _) = ListBox::columns(view_w, PAUSE_COLUMN_W, ADVANCED_COLUMNS);
+            let row_end = view_w / 2.0 + lb.left + lb.width + BAR_GAP + BAR_W;
+            assert!(row_end + RAIL_ROW_GAP <= view_w - RIGHT - w, "{view_w}: the tabs' row ends at {row_end}, the View button starts at {}", view_w - RIGHT - w);
+        }
     }
 
     #[test]
@@ -7289,6 +8274,8 @@ mod tests {
         assert!(pad.contains("controller button"), "{pad}");
         assert!(control_words(ControlRow::Sensitivity(InputDevice::Controller)).contains("stick sensitivity"));
         for device in [InputDevice::KeyboardMouse, InputDevice::Controller] {
+            let pvm = control_words(ControlRow::AimPixelVelocity(device));
+            assert!(pvm.contains("match hip-fire speed") && pvm.contains("monitor distance"), "{pvm}");
             let aim = control_words(ControlRow::AimSensitivity(device));
             assert!(aim.contains("aim sensitivity") && aim.contains("scope") && aim.contains("sights"), "{aim}");
         }
@@ -7743,7 +8730,7 @@ mod tests {
         assert_eq!(crate::settings::note_over_budget(AUTOMATIC_INPUT_NOTE), None);
         for controller in [false, true] {
             for device in [InputDevice::KeyboardMouse, InputDevice::Controller] {
-                let mut rows = vec![ControlRow::Device, ControlRow::AutomaticInput, ControlRow::Invert, ControlRow::Sensitivity(device), ControlRow::Vertical(device), ControlRow::AimSensitivity(device), ControlRow::Rumble];
+                let mut rows = vec![ControlRow::Device, ControlRow::AutomaticInput, ControlRow::Invert, ControlRow::Sensitivity(device), ControlRow::Vertical(device), ControlRow::AimPixelVelocity(device), ControlRow::AimSensitivity(device), ControlRow::Rumble];
                 rows.extend(GAME_CONTROLS.iter().map(|(c, _, _)| ControlRow::Binding(*c, device)));
                 for listening in [None, Some(GAME_CONTROLS[0].0)] {
                     let d = Drawn { device: ("", controller), listening, ..default() };
@@ -7813,15 +8800,55 @@ mod tests {
     /// of value and long words, the label ends LABEL_GAP before the value, the value stays in
     /// its row, words drawn stay in their room, a slider's meter and arrows keep their order;
     /// a row of the width before #2377 draws a usual value where it did.
+    /// #7958: a column of the Advanced view gives its label the room its list box and meter
+    /// give up, and a name too long for one line goes on two small ones before it is cut
+    /// [design: owner 2026-12-14].
+    #[test]
+    fn advanced_columns_keep_the_names_whole() {
+        let (lb, cols) = ListBox::columns(VIEW_W / COLUMNS_SCALE, PAUSE_COLUMN_W, ADVANCED_COLUMNS);
+        let column = lb.column(0, cols);
+        let x = column.row();
+        assert!(column.width < ROW_BASE && x.narrow() > 0.0, "{column:?}");
+        for kind in [ValueKind::Centred(40.0), ValueKind::Slider(40.0), ValueKind::List(80.0)] {
+            let before = column.width - (ROW_BASE - LIST_LEFT) - 10.0 - LABEL_GAP;
+            assert!((row_parts(x, kind).label_room() - (before + x.narrow())).abs() < 0.01, "{kind:?}: the label gains what the value gives up");
+        }
+        assert!(x.meter_width() > METER_MIN && x.list_width() >= LIST_WIDTH - VALUE_NARROW_MAX, "{x:?}");
+        // A row as wide as before #2377 or wider keeps its value part as it was.
+        assert_eq!(RowX(ROW_BASE).narrow(), 0.0);
+        assert_eq!(RowX(1036.0).list_width(), LIST_WIDTH);
+        let f = Faces::plain();
+        let room = row_parts(x, ValueKind::List(80.0)).label_room();
+        assert_eq!(label_fit(&f, "Grass", room), LabelFit::One("Grass".into()));
+        let long = "Pip-Boy Glance Size, First Person";
+        assert!(f.entry.font.width(long) > room, "a name too long for one line");
+        let fit = label_fit(&f, long, room);
+        assert!(matches!(fit, LabelFit::Two(..)) && fit.whole(long), "{fit:?} in {room}");
+        if let LabelFit::Two(a, b) = &fit {
+            assert_eq!(format!("{a} {b}"), long);
+            assert!(f.small.font.width(a) <= room + 0.01 && f.small.font.width(b) <= room + 0.01);
+        }
+        let endless = "An extremely long translated label that cannot fit in any settings row at all, not even on two lines of the small face";
+        let fit = label_fit(&f, endless, room);
+        assert!(!fit.whole(endless), "{fit:?}");
+        if let LabelFit::Two(a, b) = &fit {
+            assert!(b.ends_with(CUT_MARK) && f.small.font.width(a) <= room + 0.01 && f.small.font.width(b) <= room + 0.01, "{fit:?}");
+        }
+    }
+
     #[test]
     fn a_rows_label_and_value_never_overlap() {
         let font = Faces::plain().entry.font;
         let width = |t: &str| font.width(t);
         let long = "An extremely long translated label that cannot fit in any settings row at all";
         let values = ["ON", "Off (upscaling active)", "Controlled by another setting entirely, with more words", "Performance", "Ultra Performance mode at a very long name", "50%", "Right Bracket, Middle Mouse", "Left Shift, Right Bracket, Middle Mouse, Mouse Wheel Down"];
-        for view_w in VIEW_WIDTHS {
-            for tabs_w in [SUB_WIDTH, 220.0] {
-                let lb = ListBox::of(view_w, tabs_w);
+        // The single list's rows and the Advanced view's columns (#7958).
+        let boxes = VIEW_WIDTHS.into_iter().flat_map(|view_w| {
+            let (cols_lb, cols) = ListBox::columns(view_w / COLUMNS_SCALE, PAUSE_COLUMN_W, ADVANCED_COLUMNS);
+            [(view_w, SUB_WIDTH, ListBox::of(view_w, SUB_WIDTH)), (view_w, 220.0, ListBox::of(view_w, 220.0)), (view_w, 0.0, cols_lb.column(0, cols))]
+        });
+        for (view_w, tabs_w, lb) in boxes {
+            {
                 let x = lb.row();
                 for value in values {
                     let vw = width(value);
@@ -8294,11 +9321,95 @@ mod tests {
         assert_eq!(value_of(&mut app, is_aim).as_deref(), Some("100%"), "the stick's own");
         crate::bindings::set_device(app.world_mut(), InputDevice::KeyboardMouse);
         assert_eq!(value_of(&mut app, is_aim).as_deref(), Some("50%"), "the mouse's kept");
+        // Match Hip-Fire Speed switch: toggles on, disables Aim Sensitivity slider, kept per device.
+        let is_pvm = |r: &RowId| matches!(r, RowId::Control(ControlRow::AimPixelVelocity(_)));
+        choose_row(&mut app, ControlRow::AimPixelVelocity(InputDevice::KeyboardMouse));
+        assert_eq!(value_of(&mut app, is_pvm).as_deref(), Some("Off"));
+        crate::bindings::set_aim_pixel_velocity(app.world_mut(), true);
+        assert_eq!(value_of(&mut app, is_pvm).as_deref(), Some("On"));
+        // Aim Sensitivity row is greyed, exposes the reason, and removes clickable slider controls.
+        choose_row(&mut app, ControlRow::AimSensitivity(InputDevice::KeyboardMouse));
+        assert_eq!(value_of(&mut app, is_aim).as_deref(), Some(AIM_PIXEL_VELOCITY_GREYED));
+        let buttons: Vec<PauseButton> = app.world_mut().query::<&PauseButton>().iter(app.world()).copied().collect();
+        assert!(!buttons.iter().any(|b| matches!(b, PauseButton::Meter(r) | PauseButton::SliderStep(r, _) if *r == aim)));
+        let drawn = app.world().resource::<PauseView>().drawn.clone().unwrap();
+        assert!(note_of(&[], aim, &drawn).contains(AIM_PIXEL_VELOCITY_GREYED));
+        let pvm_pos = drawn.entries.iter().position(|e| matches!(e, ViewEntry::Row(r) if is_pvm(r))).unwrap();
+        let aim_pos = drawn.entries.iter().position(|e| matches!(e, ViewEntry::Row(r) if is_aim(r))).unwrap();
+        assert_eq!(pvm_pos + 1, aim_pos, "Pixel Velocity Match sits directly above Aim Sensitivity");
+        // Controller keeps its own Pixel Velocity Match state and slider remains active.
+        crate::bindings::set_device(app.world_mut(), InputDevice::Controller);
+        assert_eq!(value_of(&mut app, is_pvm).as_deref(), Some("Off"));
+        assert_eq!(value_of(&mut app, is_aim).as_deref(), Some("100%"));
+        // Turning Pixel Velocity Match back off restores the Aim Sensitivity slider and its 50% value.
+        crate::bindings::set_device(app.world_mut(), InputDevice::KeyboardMouse);
+        crate::bindings::set_aim_pixel_velocity(app.world_mut(), false);
+        assert_eq!(value_of(&mut app, is_aim).as_deref(), Some("50%"));
+        let buttons: Vec<PauseButton> = app.world_mut().query::<&PauseButton>().iter(app.world()).copied().collect();
+        assert!(buttons.contains(&PauseButton::Meter(aim)) && buttons.contains(&PauseButton::SliderStep(aim, 1)));
         let is_invert = |r: &RowId| *r == RowId::Control(ControlRow::Invert);
         choose_row(&mut app, ControlRow::Invert);
         assert_eq!(value_of(&mut app, is_invert).as_deref(), Some("Off"));
         crate::bindings::set_invert_y(app.world_mut(), true);
         assert_eq!(value_of(&mut app, is_invert).as_deref(), Some("On"));
+    }
+
+    #[test]
+    fn pixel_velocity_match_row_action_toggles_and_blocks_aim_slider_step() {
+        use crate::bindings::{Bindings, InputDevice};
+        let mut app = App::new();
+        app.init_resource::<Bindings>()
+            .init_resource::<Settings>()
+            .init_resource::<PauseView>()
+            .init_resource::<Listening>()
+            .add_message::<crate::ui_sounds::UiSound>();
+        crate::bindings::set_aim_sensitivity(app.world_mut(), 0.5);
+
+        let run_act = |app: &mut App, id: RowId, action: RowAction| {
+            let device = app.world().resource::<Bindings>().device;
+            let state = ControlState {
+                device,
+                automatic_input: true,
+                rumble: true,
+                invert: false,
+                sensitivity: 1.0,
+                vertical: 1.0,
+                aim_pixel_velocity: app.world().resource::<Bindings>().aim_pixel_velocity(),
+                aim: app.world().resource::<Bindings>().aim_sensitivity(),
+                hold_time: crate::pad::resolver::HOLD_TIME,
+                double_tap: crate::pad::resolver::DOUBLE_TAP_WINDOW,
+                combo_window: crate::pad::resolver::COMBO_WINDOW,
+            };
+            app.world_mut()
+                .run_system_cached_with(
+                    |In((id, action, state)): In<(RowId, RowAction, ControlState)>,
+                     settings: Res<Settings>,
+                     mut view: ResMut<PauseView>,
+                     mut listening: ResMut<Listening>,
+                     mut commands: Commands,
+                     mut sounds: MessageWriter<crate::ui_sounds::UiSound>| {
+                        let mut fx = RowEffects::default();
+                        act_on_row(id, action, &settings, None, &mut view, &mut fx, state, &mut listening, &mut commands, &mut sounds);
+                    },
+                    (id, action, state),
+                )
+                .unwrap();
+            app.update();
+        };
+
+        // Activate Match Hip-Fire Speed switch -> turns on.
+        run_act(&mut app, RowId::Control(ControlRow::AimPixelVelocity(InputDevice::KeyboardMouse)), RowAction::Activate);
+        assert!(app.world().resource::<Bindings>().aim_pixel_velocity());
+
+        // Stepping Aim Sensitivity while Pixel Velocity Match is on leaves Aim Sensitivity at 0.5.
+        run_act(&mut app, RowId::Control(ControlRow::AimSensitivity(InputDevice::KeyboardMouse)), RowAction::Step(1));
+        assert!((app.world().resource::<Bindings>().aim_sensitivity() - 0.5).abs() < 1e-6);
+
+        // Activate again -> turns off; stepping Aim Sensitivity now changes it.
+        run_act(&mut app, RowId::Control(ControlRow::AimPixelVelocity(InputDevice::KeyboardMouse)), RowAction::Activate);
+        assert!(!app.world().resource::<Bindings>().aim_pixel_velocity());
+        run_act(&mut app, RowId::Control(ControlRow::AimSensitivity(InputDevice::KeyboardMouse)), RowAction::Step(1));
+        assert!(app.world().resource::<Bindings>().aim_sensitivity() > 0.5);
     }
 
     #[derive(Resource)]
@@ -8587,6 +9698,81 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<PauseView>().delete_ask, Some(0));
         assert!(app.world().resource::<LoadList>().import.status.is_none());
+    }
+
+    /// A stable build asks before loading a save a newer nightly made, says why, and loads
+    /// it only on the player's word; Cancel stays on the page (docs/design/nightly-channel.md
+    /// §6). A stable build's save loads at once.
+    #[test]
+    fn a_stable_build_asks_before_loading_a_newer_nightly_save() {
+        if nvf_build::channel() == nvf_build::Channel::Nightly {
+            return; // a nightly build loads anything without asking
+        }
+        let loads = |app: &App| {
+            let m = app.world().resource::<Messages<crate::save::LoadRequest>>();
+            m.get_cursor().read(m).map(|r| r.path.clone()).collect::<Vec<_>>()
+        };
+        let mut app = resume_app();
+        press_only(&mut app, KeyCode::KeyL);
+        app.update();
+        let mut nightly = SaveHeader::new(SaveKind::Manual);
+        nightly.build = Some(format!("{}+nightly.20261210.1", nvf_build::VERSION));
+        app.world_mut().resource_mut::<LoadList>().saves = vec![
+            (PathBuf::from("From nightly.nvfsave"), nightly),
+            (PathBuf::from("From stable.nvfsave"), SaveHeader::new(SaveKind::Manual)),
+        ];
+        let warning = format!("Made by Nightly 10 Dec 2026 (after {0}); it may not load in {0}.", nvf_build::VERSION);
+
+        press_only(&mut app, KeyCode::Enter);
+        app.update();
+        assert_eq!(app.world().resource::<PauseView>().load_ask, Some((0, warning.clone())));
+        assert!(loads(&app).is_empty());
+
+        // Cancel: no load, the page stays.
+        press_only(&mut app, KeyCode::Escape);
+        app.update();
+        assert_eq!(app.world().resource::<PauseView>().load_ask, None);
+        assert_eq!(*app.world().resource::<Page>(), Page::Load { selected: 0 });
+        assert!(loads(&app).is_empty());
+
+        // Asked again, the player goes on: it loads.
+        press_only(&mut app, KeyCode::Enter);
+        app.update();
+        assert!(app.world().resource::<PauseView>().load_ask.is_some());
+        press_only(&mut app, KeyCode::Enter);
+        app.update();
+        assert_eq!(app.world().resource::<PauseView>().load_ask, None);
+        assert_eq!(loads(&app), [PathBuf::from("From nightly.nvfsave")]);
+
+        // A stable build's save loads without the question.
+        let mut app = resume_app();
+        press_only(&mut app, KeyCode::KeyL);
+        app.update();
+        app.world_mut().resource_mut::<LoadList>().saves = vec![(PathBuf::from("From stable.nvfsave"), SaveHeader::new(SaveKind::Manual))];
+        press_only(&mut app, KeyCode::Enter);
+        app.update();
+        assert_eq!(app.world().resource::<PauseView>().load_ask, None);
+        assert_eq!(loads(&app), [PathBuf::from("From stable.nvfsave")]);
+    }
+
+    /// The newer-build question is drawn in the thumbnail's place, with Load and Cancel where
+    /// Delete was (docs/design/nightly-channel.md §6).
+    #[test]
+    fn the_newer_build_question_shows_the_warning_and_its_answers() {
+        let warning = "Made by Nightly 10 Dec 2026 (after 0.9.2); it may not load in 0.9.2.";
+        let mut app = settings_app(&[], Page::Load { selected: 0 });
+        app.init_resource::<Settings>();
+        app.world_mut().resource_mut::<LoadList>().saves = vec![(PathBuf::from("From nightly.nvfsave"), SaveHeader::new(SaveKind::Manual))];
+        app.world_mut().resource_mut::<PauseView>().load_ask = Some((0, warning.to_string()));
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.resource::<PauseView>().drawn.as_ref().unwrap().load_ask, Some((0, warning.to_string())));
+        let mut texts = world.query::<&Text>();
+        let text = texts.iter(world).map(|t| t.0.as_str()).collect::<Vec<_>>().join(" | ");
+        assert!(text.contains(warning) && text.contains("Load it anyway?") && text.contains("Made by a newer build"), "{text}");
+        let mut buttons = world.query::<&PauseButton>();
+        let buttons: Vec<PauseButton> = buttons.iter(world).copied().collect();
+        assert!(buttons.contains(&PauseButton::LoadAnswer(true)) && buttons.contains(&PauseButton::LoadAnswer(false)) && !buttons.contains(&PauseButton::Delete), "{buttons:?}");
     }
 
     fn temp_save_dir(tag: &str) -> PathBuf {

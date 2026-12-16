@@ -159,6 +159,16 @@ struct Heard {
     looping: bool,
 }
 
+/// [`play`]'s per-frame lists, kept across frames so their memory is reused.
+/// Each is cleared before it is filled; none carries anything between frames.
+#[derive(Default)]
+struct PlayScratch {
+    heard: Vec<Heard>,
+    sent: HashMap<u64, Heard>,
+    sent_sorted: Vec<Heard>,
+    sounding: Vec<u64>,
+}
+
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
@@ -201,7 +211,18 @@ fn file_pending(amb: &mut Ambient, sfx: &mut Sfx, vfs: &Arc<fnv_vfs::Vfs>, sound
 /// Start a SOUN going round, silent; the record's static gain with it. With `pan` it
 /// plays at a place.
 #[allow(clippy::too_many_arguments)]
-fn start_loop(commands: &mut Commands, amb: &mut Ambient, sfx: &mut Sfx, settings: &SfxSettings, vfs: &Arc<fnv_vfs::Vfs>, assets: &mut Streams, sound: u32, pan: Option<Pan>) -> Option<(Playing, f32)> {
+fn start_loop(
+    commands: &mut Commands,
+    amb: &mut Ambient,
+    sfx: &mut Sfx,
+    settings: &SfxSettings,
+    vfs: &Arc<fnv_vfs::Vfs>,
+    assets: &mut Streams,
+    sound: u32,
+    pan: Option<Pan>,
+    at: Option<[f32; 3]>,
+    pipeline: Option<&mut crate::audio_decide::AudioPipeline>,
+) -> Option<(Playing, f32)> {
     // A folder of loops not listed yet (sfx's folder index): tried again next frame.
     if folder_unlisted(sfx, FormId(sound)) {
         return None;
@@ -234,11 +255,56 @@ fn start_loop(commands: &mut Commands, amb: &mut Ambient, sfx: &mut Sfx, setting
     let playback = PlaybackSettings::DESPAWN.with_speed(speed);
     let entity = match &pan {
         Some(pan) => {
-            // A placed loop sounds in the room it is heard in (crate::reverb).
-            let reverb = crate::reverb::for_sound(sfx.room_reverb, settings, &s);
+            // A placed loop sounds in the room it is heard in (unified audio_decide::decide).
+            let sound_id = crate::audio_decide::next_sound_id();
+            let info = crate::audio_decide::sound_info_for_soun(
+                sound_id,
+                FormId(sound),
+                &s,
+                &path,
+                crate::audio_out::SoundCategory::Effects,
+                at,
+                true,
+                1.0,
+            );
+            let skip_reverb = s.has("Environment Ignored") || s.has("Menu Sound") || crate::sfx::is_interface(s.edid.as_deref());
+            let rules = pipeline.as_deref().map(|p| &p.category_rules);
+            let params = crate::audio_decide::decide(
+                &info,
+                &crate::audio_decide::DecideCtx {
+                    room_preset: sfx.room_reverb.clone(),
+                    room_wet_scale: sfx.room_reverb_wet_scale,
+                    reverb_enabled: settings.reverb,
+                    voice_reverb_enabled: false,
+                    occlusion_muffle: 0.0,
+                    is_voice: false,
+                    is_placed: true,
+                    skip_reverb,
+                    initial_decision: None,
+                    category_rules: rules,
+                },
+            );
+            let reverb = params.reverb.clone();
             sfx.reverbed += reverb.is_some() as u32;
-            sfx.reverb_send_sum += reverb.map_or(0.0, |r| r.send);
-            commands.spawn((AudioPlayer::<Panned<LayeredMusic>>(assets.1.add(Panned { inner: music, pan: pan.clone(), reverb, voice_filter: false, intercom_eq: false })), playback, AmbientSound)).id()
+            sfx.reverb_send_sum += reverb.as_ref().map_or(0.0, |r| r.send);
+            let e = commands
+                .spawn((
+                    AudioPlayer::<Panned<LayeredMusic>>(assets.1.add(Panned {
+                        inner: music,
+                        pan: pan.clone(),
+                        reverb,
+                        voice_filter: false,
+                        intercom_eq: false,
+                    })),
+                    playback,
+                    AmbientSound,
+                    crate::audio_decide::SoundEntityId(sound_id),
+                ))
+                .id();
+            if let Some(pipe) = pipeline {
+                pipe.register_started(e, info, pan.clone(), &params, false);
+            }
+            e
         }
         None => commands.spawn((AudioPlayer::<LayeredMusic>(assets.0.add(music)), playback, AmbientSound)).id(),
     };
@@ -265,7 +331,8 @@ fn play(
     mut sources: MessageReader<SoundSource>,
     // Not the loops fading out after a stop: they play their fade out (audio_out).
     sinks: Query<&AudioSink, (With<AmbientSound>, Without<Retiring>)>,
-    (mut cover, mut occlusion): (Option<ResMut<SoundCover>>, Option<ResMut<crate::occlusion::Occlusion>>),
+    (mut cover, mut occlusion, mut pipeline): (Option<ResMut<SoundCover>>, Option<ResMut<crate::occlusion::Occlusion>>, Option<ResMut<crate::audio_decide::AudioPipeline>>),
+    mut scratch: Local<PlayScratch>,
 ) {
     let cover_now = std::time::Instant::now();
     let (Some(places), Some(mut sfx), Some(player), Some(data)) = (places, sfx, player, data) else {
@@ -334,29 +401,40 @@ fn play(
         if let Some(ear) = SecondListener::ear(second.as_deref()) {
             let mut theirs = Vec::new();
             grid.near(ear.eye, |c, r| distance(c, ear.eye) >= r, &mut theirs);
+            let started = crate::audio_probe::on().then(std::time::Instant::now);
+            let n = theirs.len() as u64;
             amb.near.extend(theirs);
             amb.near.sort_unstable();
             amb.near.dedup();
+            if let Some(t) = started {
+                use crate::audio_probe::{add, K};
+                add(K::SplitNs, t.elapsed().as_nanos() as u64);
+                add(K::SplitMerges, 1);
+                add(K::SplitTheirs, n);
+            }
         }
     }
-    let mut heard: Vec<Heard> = amb
-        .near
-        .iter()
-        .map(|&i| &markers[i as usize])
-        .filter(|m| sim.world.is_enabled(FormId(m.ref_id)).unwrap_or(!m.initially_disabled))
-        .map(|m| Heard { key: u64::from(m.ref_id), sound: m.sound, at: m.position, source: false, looping: false })
-        .collect();
-    let mut sent: HashMap<u64, Heard> = HashMap::new();
+    let PlayScratch { heard, sent, sent_sorted, sounding } = &mut *scratch;
+    heard.clear();
+    heard.extend(
+        amb.near
+            .iter()
+            .map(|&i| &markers[i as usize])
+            .filter(|m| sim.world.is_enabled(FormId(m.ref_id)).unwrap_or(!m.initially_disabled))
+            .map(|m| Heard { key: u64::from(m.ref_id), sound: m.sound, at: m.position, source: false, looping: false }),
+    );
+    sent.clear();
     for s in sources.read() {
         sent.insert(s.key, Heard { key: s.key, sound: s.sound.0, at: s.at, source: true, looping: s.looping });
     }
     if settings.play {
-        let mut sent: Vec<Heard> = sent.into_values().collect();
-        sent.sort_by_key(|h| h.key);
-        heard.extend(sent);
+        sent_sorted.clear();
+        sent_sorted.extend(sent.drain().map(|(_, h)| h));
+        sent_sorted.sort_by_key(|h| h.key);
+        heard.append(sent_sorted);
     }
-    let mut sounding: Vec<u64> = Vec::new();
-    for m in heard {
+    sounding.clear();
+    for m in heard.drain(..) {
         let Some(s) = sfx.forms.sounds.get(&FormId(m.sound)) else { continue };
         let dist = distance(m.at, eye);
         let playing = amb.loops.contains_key(&m.key);
@@ -385,7 +463,7 @@ fn play(
                 if let Some(pan) = &p.pan {
                     pan.set(heard_pan(eye, player.heading, second.as_deref(), m.at));
                     if let Some(o) = occlusion.as_deref_mut() {
-                        o.track(pan, m.at);
+                        o.track(p.entity, pan, m.at);
                     }
                 }
             } else if !held {
@@ -394,10 +472,10 @@ fn play(
                 if file_pending(amb, sfx, &data.vfs, m.sound) {
                     continue;
                 }
-                if let (Some(pan), Some(o)) = (&pan, occlusion.as_deref_mut()) {
-                    o.track(pan, m.at);
+                let Some((p, _)) = start_loop(&mut commands, amb, sfx, &settings, &data.vfs, &mut streams, m.sound, pan, Some(m.at), pipeline.as_deref_mut()) else { continue };
+                if let (Some(pan), Some(o)) = (&p.pan, occlusion.as_deref_mut()) {
+                    o.track(p.entity, pan, m.at);
                 }
-                let Some((p, _)) = start_loop(&mut commands, amb, sfx, &settings, &data.vfs, &mut streams, m.sound, pan) else { continue };
                 p.set(gain);
                 amb.loops.insert(m.key, p);
                 if m.source {
@@ -409,7 +487,7 @@ fn play(
         } else if s.has("Play At Random") && roll && amb.busy_until.get(&m.key).is_none_or(|&t| now >= t) {
             let chance = s.random_chance_percent / 100.0;
             if sfx.rng.next_f32() < chance {
-                let mut out = Out { commands: &mut commands, assets: &mut pcm, settings: &settings, player: Some(&*player), second: second.as_deref() };
+                let mut out = Out { commands: &mut commands, assets: &mut pcm, settings: &settings, player: Some(&*player), second: second.as_deref(), pipeline: pipeline.as_deref_mut() };
                 let mut pick = amb.picks.remove(&m.key);
                 let now_heard = one_shot_heard(&mut out, sfx, &data.vfs, FormId(m.sound), Some(m.at), &mut pick);
                 if let Some(p) = pick {
@@ -435,20 +513,35 @@ fn play(
             }
         }
     }
+    let started = crate::audio_probe::on().then(std::time::Instant::now);
+    let (held_before, mut compares) = (amb.loops.len() as u64, 0u64);
     amb.loops.retain(|r, p| {
         let keep = sounding.contains(r);
+        if started.is_some() {
+            compares += sounding.iter().position(|s| s == r).map_or(sounding.len(), |i| i + 1) as u64;
+        }
         if !keep {
             stop_sound(&mut commands, p.entity, StopReason::Ambient);
         }
         keep
     });
+    if let Some(t) = started {
+        use crate::audio_probe::{add, K};
+        // The time includes the counting walk above (a second search per loop).
+        add(K::AmbNs, t.elapsed().as_nanos() as u64);
+        add(K::AmbPasses, 1);
+        add(K::AmbLoops, held_before);
+        add(K::AmbSounding, sounding.len() as u64);
+        add(K::AmbCompares, compares);
+        add(K::AmbStops, held_before - amb.loops.len() as u64);
+    }
 
     // The background loop of the cell.
     let wanted = settings.play.then(|| cell_at(&d, &loc, eye)).flatten().and_then(|c| {
         let space = (*amb.spaces.entry(c).or_insert_with(|| audio::cell_audio(d.lo, d.schema, c).acoustic_space))?;
         places.forms.spaces.get(&space)?.loop_at(hour)
     });
-    switch_bed(&mut commands, amb, sfx, &settings, &data.vfs, &mut streams, wanted, held);
+    switch_bed(&mut commands, amb, sfx, &settings, &data.vfs, &mut streams, wanted, held, pipeline.as_deref_mut());
     let step = time.delta_secs() / BED_FADE;
     if let Some(b) = amb.bed.as_mut() {
         b.level = (b.level + step).min(1.0);
@@ -481,7 +574,7 @@ fn play(
 /// out, unless the loops are `held`. A bed naming a folder waits for sfx's folder index,
 /// tried again each frame (it would be remembered as having no file otherwise).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn switch_bed(commands: &mut Commands, amb: &mut Ambient, sfx: &mut Sfx, settings: &SfxSettings, vfs: &Arc<fnv_vfs::Vfs>, streams: &mut Streams, wanted: Option<u32>, held: bool) {
+pub(crate) fn switch_bed(commands: &mut Commands, amb: &mut Ambient, sfx: &mut Sfx, settings: &SfxSettings, vfs: &Arc<fnv_vfs::Vfs>, streams: &mut Streams, wanted: Option<u32>, held: bool, pipeline: Option<&mut crate::audio_decide::AudioPipeline>) {
     // A bed whose file is still being read waits the same way (#1993).
     let listing = wanted.is_some_and(|s| folder_unlisted(sfx, FormId(s)) || file_pending(amb, sfx, vfs, s));
     if amb.bed.as_ref().map(|b| b.sound) != wanted && !held && !listing {
@@ -489,7 +582,7 @@ pub(crate) fn switch_bed(commands: &mut Commands, amb: &mut Ambient, sfx: &mut S
             amb.beds_leaving.push(old);
         }
         if let Some(sound) = wanted {
-            let started = start_loop(commands, amb, sfx, settings, vfs, streams, sound, None);
+            let started = start_loop(commands, amb, sfx, settings, vfs, streams, sound, None, None, pipeline);
             amb.beds_started += started.is_some() as u32;
             // A sound without a file is remembered too, so it is not asked for again.
             let gain = started.as_ref().map_or(0.0, |s| s.1);

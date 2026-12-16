@@ -505,7 +505,7 @@ pub fn reach(lo: &LoadOrder, schema: &Schema, data: &GameData, refs: &RefTable) 
             let Some(def) = data.package_defs.get(&p).filter(|_| seen.insert(p)) else { continue };
             pairs += 1;
             let ty = def.ty.name().to_string();
-            if def.uses_linked_ref() && placed.linked.is_none() {
+            if def.needs_linked_ref() && placed.linked.is_none() {
                 // Not a failure: the choice never takes such a package (packages.md §4).
                 *verdicts.entry("never chosen: needs a linked reference the actor lacks".into()).or_default() += 1;
                 *by_type.entry(ty).or_default().entry("never chosen (no linked reference)".into()).or_default() += 1;

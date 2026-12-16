@@ -1,0 +1,16 @@
+[[scenario]]
+name = "hardcore-setting"
+source = "owner 2026-10-25: Hardcore mode is a switch of the settings page's Gameplay group; turning it off clears the needs and their effects (engine/nvf-play/src/hardcore.rs, crates/fnv-game/src/needs.rs, docs/spec-notes/aid-items.md §11)"
+note = "The settings page turns Hardcore on at 11 s; Dehydration 650 at 13 s (Critical: H20 red, Strength down); the page turns it off at 17 s: the needs go back to 0 and the word and its effect go"
+areas = ["hud", "hardcore", "settings"]
+paths = ["engine/nvf-play/src/hardcore.rs", "crates/fnv-game/src/needs.rs", "engine/nvf-play/src/hud_needs.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:12,16:18", NVF_PLAY_TEST_SETTINGS = "11:hardcore,17:hardcore", NVF_PLAY_TEST_SCRIPT = "13:set_av:player:Dehydration:650" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 22
+order = [[
+  "hardcore: Hardcore mode on",
+  { re = 'hud needs: H20 red \(stage 3 of 5, \w+\)', label = "Critical dehydration is red" },
+  "hardcore: Hardcore mode off: needs cleared",
+  { re = 'hud needs: H20 hidden', label = "the word goes with Hardcore off" },
+]]
+forbid = [{ text = "the setting follows", label = "the switch's own change is taken as the game's" }]

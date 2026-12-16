@@ -146,7 +146,7 @@ pieces with the character-creation menus (chargen.md).
   skill sheet (spend, take back, 100, reset, Done), the perk sheet
   (`fnv_game::levelup`); the menu model (pages, scrolling), the test aid, the sounds
   (`nvf-play`).
-- Smoke test `levelup-menu` (tools/smoke/scenarios.toml): the test aid
+- Smoke test `levelup-menu` (tools/smoke/scenarios/): the test aid
   `NVF_PLAY_TEST_LEVELUP` levels to 2 and plays both pages (refusals, a faint perk
   refused, a perk taken, given back, Back, Done with Intense Training), then
   `NVF_PLAY_TEST_CHARGEN` plays the attributes page (Done refused, a point given, taken

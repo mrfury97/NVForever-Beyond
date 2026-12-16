@@ -1,0 +1,52 @@
+[[scenario]]
+name = "rtgi-live-torch"
+source = "[design, #3009] 8L small variant: with the entry's switch on and the transient lane on (test aid NVF_PLAY_DEBUG_RTGI_LIVE_TRANSIENT), Doc Mitchell's house from a start, the real Pip-Boy light switched on 6 s after the visit is shown lit and off at 14 s (test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH): each a light accepted at once and one whole round, a batch a real frame; the round with the light read back (test aid NVF_PLAY_DEBUG_RTGI_LIVE_CHECK) written whole with points changed, the round after it the entry's volume again; every active frame's batch within 1.0 ms of GPU with a timestamp each (the gate line); no batch in the fixed 20 s after the closing round"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries and timestamps; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. Each frame's GPU time is said in its own line."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/rtgi_collect/assemble.rs", "engine/nvf-rtgi-live/src/**",
+  "engine/nvforever/src/flashlight.rs", "engine/nvf-play/src/flashlight.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_CHECK = "1", NVF_PLAY_DEBUG_RTGI_LIVE_LINES = "1", NVF_PLAY_DEBUG_RTGI_LIVE_TRANSIENT = "1", NVF_PLAY_DEBUG_RTGI_LIVE_TORCH = "6:14", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 60
+order = [[
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: ready', label = "the points made, the lane admitted" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH: [0-9A-F]{8} visit 0: the Pip-Boy light on \d', label = "the Pip-Boy light on after the points are made" },
+], [
+  "rtgi live: the device: admitted",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the house lit at its entry" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH: [0-9A-F]{8} visit 0: the Pip-Boy light on \d', label = "the Pip-Boy light on" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: light 1 accepted in frame \d+: the Pip-Boy light came, \d+ lamps', label = "light 1, accepted at once" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: round 1 \(light 1, with the Pip-Boy light\) done in frame \d+: \d+ batches over \d+ frames', label = "round 1, whole, with it" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH: [0-9A-F]{8} visit 0: the Pip-Boy light off \d', label = "the Pip-Boy light off" },
+  { re = "rtgi live: [0-9A-F]{8} visit 0: light 2 accepted in frame \\d+: the Pip-Boy light went, \\d+ lamps, the entry's light again", label = "light 2, the entry's light again, at once" },
+  { re = "rtgi live: [0-9A-F]{8} visit 0: round 2: light 2 \\(the entry's\\)", label = "round 2 in it" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: round 2 \(light 2, without the Pip-Boy light\) done in frame \d+', label = "the closing round done" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: in the 20 s after the closing round \([\d.]+ s\): 0 batches', label = "no batch in the fixed 20 s after the closing round" },
+]]
+expect = [
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: ready', count = 1, label = "the points made beside the texture, once" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: light \d+ accepted', count = 2, label = "two lights accepted, no other" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: round \d+: ', count = 2, label = "two rounds, no other" },
+  { re = 'rtgi live: check: ', count = 2, label = "two checks, no other" },
+  { re = 'rtgi live: check: [0-9A-F]{8} visit 0 round 1 \(the Pip-Boy light in it\): PASS: \d+ points, 0 skipped, 0 not written, 0 stray texels, 0 fixed channels wrong, 0 not finite; (?P<n>\d+) changed', range = [1, 65536], label = "round 1 written whole, the Pip-Boy light changed points" },
+  { re = "rtgi live: check: [0-9A-F]{8} visit 0 round 2: PASS: \\d+ points, 0 skipped, 0 not written, 0 stray texels, 0 fixed channels wrong, 0 not finite; .*the entry's light: within 1 % at p95 and 5 % at most: yes", count = 1, label = "round 2 the entry's volume again, within the gates" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient gate: ', count = 1, label = "one gate line" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient gate: PASS: [1-9]\d* active frames, GPU max [\d.]+ ms, p95 [\d.]+ ms, 0 without a timestamp, 0 over 1\.0 ms', count = 1, label = "every active frame within 1.0 ms, each with a timestamp", known_failing = "the lane's per-batch GPU stamps read 0.000 ms here (RTX 5070 Ti, Vulkan): a batch first in its frame overlaps the previous frame's tail, so every active frame counts as without a timestamp; fails alone too, since 2026-11-26. The ring variant (rtgi-live-torch-ring) measures the same budget and passes." },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient gate: PASS: \d+ active frames, GPU max (?P<n>[\d.]+) ms', range = [0.0, 1.0], label = "the most GPU of an active frame", known_failing = "the lane's per-batch GPU stamps read 0.000 ms here (RTX 5070 Ti, Vulkan): a batch first in its frame overlaps the previous frame's tail, so every active frame counts as without a timestamp; fails alone too, since 2026-11-26. The ring variant (rtgi-live-torch-ring) measures the same budget and passes." },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: frame \d+: a batch of \d+ points \(round \d+, light \d+\), GPU [\d.]+ ms', min = 2, label = "each active frame's line" },
+  { re = 'rtgi live: in this run 2 lights accepted, 2 rounds, \d+ batches, 2 readbacks', count = 1, label = "the exit's line: two lights, two rounds, both read back, in the whole run" },
+]
+forbid = [
+  { re = 'rtgi live: check: .*(FAIL|INCOMPLETE)', label = "a round not written whole, or not read back" },
+  { re = 'rtgi live: .*refused', label = "live updates or the transient lane refused" },
+  { text = "transient gate: FAIL", label = "an active frame over 1.0 ms or without a timestamp", known_failing = "the lane's per-batch GPU stamps read 0.000 ms here (RTX 5070 Ti, Vulkan): a batch first in its frame overlaps the previous frame's tail, so every active frame counts as without a timestamp; fails alone too, since 2026-11-26. The ring variant (rtgi-live-torch-ring) measures the same budget and passes." },
+  { text = "GPU no timestamp", label = "an active frame without a timestamp" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the house falls back to the stock light" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (torch)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the lane's work (torch)" },
+  { text = "GPU validation error", label = "a validation error with the lane's work (torch)" },
+]

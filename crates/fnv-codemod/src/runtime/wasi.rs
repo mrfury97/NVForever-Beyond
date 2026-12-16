@@ -35,9 +35,9 @@ impl State {
         id: &str,
         start_time: Duration,
         rng: SharedRng,
+        insecure_seed: u128,
         visual_log: Option<SharedLog>,
     ) -> Self {
-        let insecure_seed = insecure_seed(&mut rng.lock().unwrap());
         let mut builder = WasiCtx::builder();
         let sink = |is_err| LogOutput {
             id: id.to_owned(),

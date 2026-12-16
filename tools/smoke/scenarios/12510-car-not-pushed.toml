@@ -1,0 +1,15 @@
+[[scenario]]
+name = "car-not-pushed"
+source = "owner's playtest list 7 item 37 (docs/spec-notes/physics.md §6.10): cars (MSTT Car01-Car03, Havok mass 600-1000) moved when the player ran into them; a character no longer pushes a body heavier than 250"
+note = "the Car02 0x0015206B south of Primm; the player 250 units west of it runs east into it for 2.5 s and slides round it. The six radscorpions near it (0x00174BD9-0x00174BDE) are disabled at 1 s: since the aids' clock starts when the start's loading screen comes down (b8aa64a4f) they reach the player before the run ends, and a blow's knockback (124 units) carried the feet past the place the check reads (2026-11-07); 2.5 s and not the first 3 s because 3 s is reckoned to end about at that place's eastern edge (the feet at exit less the knockback, not measured apart). The car rises 3.4 and slides 2.5 units (4.1 in all) as it wakes and comes out of the ground it is placed a little into, the same with the character's contacts off (2026-10-23): something else wakes it, likely the raven 0x0017467E perched on it; a push moves it further"
+areas = ["physics"]
+paths = ["crates/fnv-phys/src/character.rs", "crates/fnv-phys/src/world.rs"]
+env = { NVF_PLAY_TEST_MOVE = "8:1:0,10.5:0:0", NVF_PLAY_TEST_SCRIPT = "1:call:0x00174BD9:Disable,1:call:0x00174BDA:Disable,1:call:0x00174BDB:Disable,1:call:0x00174BDC:Disable,1:call:0x00174BDD:Disable,1:call:0x00174BDE:Disable" }
+args = ["--play", "--pos=-70720,-85587,6500", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'physics: the player stepped up \d+ times, feet at \(-70[0-7]\d\d, -85[5-9]\d\d, \d+\)', label = "the player ran into the car and round it" },
+]
+forbid = [
+  { re = 'physics: placed 0015206B moved by physics: ([6-9]|\d\d+)\.\d units', label = "the car is pushed" },
+]

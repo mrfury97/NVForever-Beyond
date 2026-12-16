@@ -1,0 +1,16 @@
+[[scenario]]
+name = "hoover-dam-oliver-frees-controls"
+source = "#2621: a tester reached Oliver's room by coc (the Power Plant elevator was broken, #2617, fixed in #2640) and was held: VHDOliverCombatDialogTrigger (SCPT 0x00140C94) calls DisablePlayerControls every frame until oliverspeechdone, which only Oliver's conversation sets; a coc skips the compound door's script (SCPT 0x00140C92) that brings Oliver to the player"
+note = "The door's statements are run as the door does with vHDBattleController.iBattleState 2: Oliver to VHDOliverFightStartMarker, oliverbattlestate 1, packages evaluated. On main 2026-12-12 Oliver starts his conversation (VHDOliverTalkToPlayerPackage), and when it ends the controls come back"
+areas = ["dialogue", "scripts", "quests"]
+paths = ["crates/fnv-game/src/functions/player.rs"]
+env = { NVFOREVER_HOME = "oliver-controls-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "10:*=0|0|0|0|0|0|0|0", NVF_PLAY_TEST_CONSOLE = "5:set 00133075.ibattlestate to 2;00134DB4.moveto 00140CB8;00134DB4.setghost 1;set 00137AB9.oliverbattlestate to 1;00134DB4.evaluatepackage;00140CB7.enable;00140CB6.enable;5.8:close" }
+args = ["--cell", "HooverDamIntOliverArea", "--pos=500,-20600,11760", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+order = [[
+  { text = "script: player entered trigger VHDOliverCombatDialogTriggerREF", label = "the player stands in Oliver's dialogue trigger" },
+  { text = "player controls: movement, Pip-Boy, fighting, POV disabled by scripts", label = "its script holds the player" },
+  { re = 'VHDGeneralOliverRef: starts a conversation with 0x00000014 .*\(VHDOliverTalkToPlayerPackage\)', label = "Oliver comes to talk (the door's state)" },
+  { text = "dialogue: conversation with VHDGeneralOliverRef ended", label = "his speech ends" },
+  { text = "player controls: all enabled", label = "the trigger gives the controls back" },
+]]

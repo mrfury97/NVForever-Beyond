@@ -1,0 +1,31 @@
+[[scenario]]
+name = "mq-no-not-much"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/no-not-much.actions.json: No, Not Much (VMS36): troopers from three camps and the Khans' caches for Bitter Springs (stage 30)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/no-not-much.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/no-not-much.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS36 10.stage", equals = 10, label = "no-not-much, milestone: VMS36 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS36 10.objective.20.displayed", equals = true, label = "no-not-much, milestone: VMS36 10: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMS36 10.objective.22.displayed", equals = true, label = "no-not-much, milestone: VMS36 10: objective.22.displayed = true" },
+  { json = "observations.?label=milestone: VMS36 10.objective.24.displayed", equals = true, label = "no-not-much, milestone: VMS36 10: objective.24.displayed = true" },
+  { json = "observations.?label=milestone: VMS36 10.objective.70.displayed", equals = true, label = "no-not-much, milestone: VMS36 10: objective.70.displayed = true" },
+  { json = "observations.?label=milestone: VMS36 troopers.var.McCarranHelp", equals = 1.0, label = "no-not-much, milestone: VMS36 troopers: var.McCarranHelp = 1.0" },
+  { json = "observations.?label=milestone: VMS36 troopers.var.GolfHelp", equals = 1.0, label = "no-not-much, milestone: VMS36 troopers: var.GolfHelp = 1.0" },
+  { json = "observations.?label=milestone: VMS36 troopers.var.ForlornHopeHelp", equals = 1.0, label = "no-not-much, milestone: VMS36 troopers: var.ForlornHopeHelp = 1.0" },
+  { json = "observations.?label=milestone: VMS36 troopers.objective.20.completed", equals = true, label = "no-not-much, milestone: VMS36 troopers: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VMS36 troopers.objective.22.completed", equals = true, label = "no-not-much, milestone: VMS36 troopers: objective.22.completed = true" },
+  { json = "observations.?label=milestone: VMS36 troopers.objective.24.completed", equals = true, label = "no-not-much, milestone: VMS36 troopers: objective.24.completed = true" },
+  { json = "observations.?label=milestone: VMS36 supplies found.objective.70.completed", equals = true, label = "no-not-much, milestone: VMS36 supplies found: objective.70.completed = true" },
+  { json = "observations.?label=milestone: VMS36 supplies found.objective.75.displayed", equals = true, label = "no-not-much, milestone: VMS36 supplies found: objective.75.displayed = true" },
+  { json = "observations.?label=milestone: VMS36 20.stage", equals = 20, label = "no-not-much, milestone: VMS36 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS36 20.objective.75.completed", equals = true, label = "no-not-much, milestone: VMS36 20: objective.75.completed = true" },
+  { json = "observations.?label=milestone: VMS36 20.objective.80.displayed", equals = true, label = "no-not-much, milestone: VMS36 20: objective.80.displayed = true" },
+  { json = "observations.?label=final: VMS36 30.stage", equals = 30, label = "no-not-much, final: VMS36 30: stage = 30" },
+  { json = "observations.?label=final: VMS36 30.done.30", equals = true, label = "no-not-much, final: VMS36 30: done.30 = true" },
+  { json = "observations.?label=final: VMS36 30.completed", equals = true, label = "no-not-much, final: VMS36 30: completed = true" },
+  { json = "steps.*.error", count = 0, label = "no-not-much: no step fails" },
+  { json = "given_errors.*", count = 0, label = "no-not-much: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

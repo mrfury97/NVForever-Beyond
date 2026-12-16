@@ -1,0 +1,25 @@
+[[scenario]]
+name = "rtgi-live-off"
+source = "[design, #3009] docs/design/rtgi-live.md: with the entry's switch on and live updates off (NVF_PLAY_DEBUG_RTGI_LIVE=0), Doc Mitchell's house from a start: the entry's light alone, nothing asked of the device for live updates, no kernel of theirs, nothing kept, watched or written"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+order = [[
+  "rtgi live: off (NVF_PLAY_DEBUG_RTGI_LIVE=0)",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the entry's light as before" },
+  "loading screen down after",
+]]
+forbid = [
+  { text = "rtgi live: the device", label = "live updates asked of the device" },
+  { text = "rtgi live: the kernel", label = "the live kernel made" },
+  { re = 'rtgi live: [0-9A-F]{8} visit', label = "a room kept, a light accepted or a round" },
+  { text = "rtgi live: in this run", label = "live updates' systems added" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (live off)" },
+  { text = "GPU validation error", label = "a validation error (live off)" },
+]

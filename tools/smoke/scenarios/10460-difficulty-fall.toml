@@ -1,0 +1,13 @@
+[[scenario]]
+name = "difficulty-fall"
+source = "#3569: fall damage is damage the player takes: the difficulty scales it as a hit by nobody (docs/spec-notes/difficulty.md §3.3)"
+note = "in Goodsprings, Very Hard at 6 s, then the player is put 900 units up at 8 s (not god mode, unlike falls-player); the landing's hit is doubled"
+areas = ["combat"]
+paths = ["crates/fnv-game/src/difficulty.rs", "engine/nvf-play/src/falls.rs"]
+env = { RUST_LOG = "info,fnv_game::difficulty=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "6:setgamedifficulty 4;6.3:close;8:player.setpos z 9600;8.3:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'falls: \S*(player|00000014)\S* lands from \d+ units: [\d.]+ fall damage', label = "the player lands hard" },
+  { re = 'difficulty: a hit of [\d.]+ on \S*00000014 by nobody is [\d.]+ \(x2\.00\)', label = "Very Hard: the fall's damage doubled" },
+]

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "settings-switch-wins"
+source = "#1382: the second half: a test run (--run-seconds) given --fps keeps the counter on although settings-switch-write stored it off, and the log says which stored setting was not applied"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/settings.rs", "engine/nvforever/src/settings.rs"]
+env = { NVFOREVER_HOME = "switch-wins-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68375,4800,8700", "--fps"]
+run_seconds = 12
+expect = [
+  { re = 'settings: fps-counter kept at on as --fps on the command line set it; \[Settings\] fps-counter=0 of .*NVForever\.ini is not applied in a test run', label = "the command line's --fps wins in a test run, and the log says so" },
+  { re = 'settings: \d+ of \d+ switch\(es\) read from .*NVForever\.ini, \d+ changed.*, 1 kept as the command line set them', label = "the summary counts it" },
+  { re = 'fps counter: first reading \d+ fps', label = "the counter is on" },
+]
+forbid = [{ text = "overrides --fps on the command line", label = "the stored state is not applied over --fps" }]

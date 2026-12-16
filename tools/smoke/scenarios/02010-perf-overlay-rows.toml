@@ -1,0 +1,19 @@
+[[scenario]]
+name = "perf-overlay-rows"
+source = "engine/nvforever/src/perf_overlay/ (issue #1868): --fps shows the performance overlay with its default rows, and the settings page turns on the rows that are off by default (the frame graph, the frame split, the loaded counts) and picks the slowest frame for the frame rate row; each row logs its first reading. This run keeps no INI, so the split had no GPU timestamps from the start: its GPU part is matched as optional (and is absent on a device without timestamp queries)"
+areas = ["renderer", "settings"]
+paths = ["engine/nvforever/src/perf_overlay/*", "engine/nvforever/src/stress_sample.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/memory_budget.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "11:fps-counter-graph,11.5:fps-counter-split,12:fps-counter-loaded,12.5:fps-counter-low=Slowest frame" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--fps"]
+run_seconds = 18
+expect = [
+  { re = 'fps counter: first reading \d+ fps, [\d.]+ ms, slowest [\d.]+ ms, 1% low [\d.]+ ms', label = "the frame rate row's first reading" },
+  { text = "settings: fps-counter-graph on", label = "the frame graph row is turned on" },
+  { re = 'fps counter: first graph drawn \(\d+ x \d+ pixels\)', label = "the frame graph is drawn" },
+  { text = "settings: fps-counter-split on", label = "the frame split row is turned on" },
+  { re = 'fps counter: first split reading main [\d.]+ ms( \(extract [\d.]+ ms\))?, render [\d.]+ ms \(wait [\d.]+ ms\)(, GPU [\d.]+ ms)?$', label = "the frame split's first reading (main with its extraction wait, render with its wait for the window's image; GPU where timestamps were taken)" },
+  { text = "settings: fps-counter-loaded on", label = "the loaded row is turned on" },
+  { re = 'fps counter: first loaded reading \d+ cells, [1-9]\d* references drawn, \d+ actors, [1-9]\d* entities', label = "the loaded row's first counts, Goodsprings loaded" },
+  { text = "settings: fps-counter-low Slowest frame", label = "the frame rate row's last figure is the slowest frame" },
+]
+forbid = [{ text = "Caught rendering error", label = "a rendering (validation) error while the graph image is written" }]

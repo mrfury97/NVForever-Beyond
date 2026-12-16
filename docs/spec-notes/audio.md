@@ -338,6 +338,11 @@ were not read.
   route, which has no script playback ID. `GetSoundPlayers` and `StopSoundLooping` ignore
   these animation-key entries, preserving stock script behavior and avoiding a false
   report that an engine one-shot was stopped.
+- `SoundPath:` keys (kNVSE, [ext-knvse.md §8](ext-knvse.md#8-kf-soundpath-text-keys-7948),
+  #7948) play a `.wav`/`.ogg` file or a random file from a folder relative to
+  `Data\Sound\` through `nvf_play::sfx::PlaySoundPath`: 2D at the listener in player first
+  person, 3D at the actor's position in player third person and for NPCs within
+  `ACTOR_RANGE`.
 - `Enum: Left`/`Right`: a ray down from the feet; on the landscape, the texture showing
   most there (the default texture where none shows on more than half) gives the
   material, on a placed object the triangle's code; the family by

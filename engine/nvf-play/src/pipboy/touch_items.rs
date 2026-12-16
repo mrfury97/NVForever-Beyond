@@ -386,7 +386,7 @@ impl TouchItems {
             return false;
         };
         let row = &menu.list(Side::Player).rows[guard.index];
-        if slot == AMMO_SWAP || row.count <= 0 || row.live || row.folder.is_some() {
+        if hotkeys.is_ammo_swap(slot) || row.count <= 0 || row.live || row.folder.is_some() {
             self.message = "This item cannot be assigned to that slot.".into();
             return false;
         }

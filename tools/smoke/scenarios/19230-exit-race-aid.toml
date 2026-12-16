@@ -1,0 +1,20 @@
+[[scenario]]
+name = "exit-race-aid"
+source = "#5282 part 3: a thread still calling the GPU driver while the process exits must not crash it (#1825, #4997); the test aid stands in for any such thread on every launch (engine/nvforever/src/gpu_poll.rs start_exit_race)"
+note = "Linux with NVIDIA's driver only (requires NVF_SMOKE_NVIDIA): there exit() runs the driver's teardown under the aid's thread, which is the known failure; elsewhere a pass would say nothing. The aid does not reproduce the races in the App's own drop (#5282, crashes 1 and 2). Baseline 2026-12-01 (RTX 4060, 615.78.08): 9 of 10 launches crashed (SIGSEGV 0xa0 at libnvidia-glcore+0x98bcfd), so one pass is chance: drop the marks only after 10 passes in a row."
+areas = ["crash"]
+paths = ["engine/nvforever/src/gpu_poll.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/bin/nvforever.rs", "engine/nvforever/src/crash.rs", "engine/nvforever/src/handoff.rs"]
+platforms = ["linux"]
+requires = ["NVF_SMOKE_NVIDIA"]
+env = { NVFOREVER_HOME = "exit-race-aid-home", NVF_PLAY_TEST_EXIT_RACE = "1" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 15
+known_exit = -11
+xpass_note = "one pass is chance: 1 run in 10 passed before the fix; drop the marks only after 10 passes in a row"
+exit_known_failing = { linux = "#5282: exit() runs NVIDIA's teardown under threads still calling the driver (SIGSEGV after the clean-exit line); no fix has merged: #4959, an exit without that teardown, was closed untested on 2026-12-04" }
+expect = [
+  "test aid: a thread polls the GPU device until the process ends (NVF_PLAY_TEST_EXIT_RACE)",
+  { re = 'AdapterInfo \{ name: "NVIDIA ', label = "an NVIDIA adapter: the known failure is NVIDIA's driver, so NVF_SMOKE_NVIDIA set elsewhere fails here instead of reporting a pass" },
+  "run log: the game exited normally",
+]
+forbid = [{ re = 'native crash, signal SIGSEGV ', label = "a SIGSEGV after the run ended", known_failing = { linux = "#5282: the same crash as the exit code's mark" } }]

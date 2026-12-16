@@ -1,0 +1,12 @@
+[[scenario]]
+name = "visibility-arcs-vault22"
+source = "docs/spec-notes/nif.md §6 \"Visibility controllers\": placed models play the NiVisController tracks of their Idle sequence on every playing clip (anim_play::Playing::show), not only where a script runtime drives object groups; Vault 22's common area (Vault22d) has 14 electric arcs (fxelectricarc01/02.nif, refs 000F27A2-000F27AF) whose Idle shows their BrightSpots node about one frame in ten; the exit line counts the switches (no frames: the arcs sit behind a wall from the cell's start point)"
+areas = ["effects", "animation"]
+paths = ["engine/nvf-assets/src/anim_play.rs", "engine/nvf-assets/src/model.rs", "engine/nvforever/src/object_anims.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--cell", "Vault22d", "--pos=4190,420,8090", "--heading", "0", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { re = 'fxelectricarc01\.nif: its Idle sequence shows and hides 1 node', label = "the arc's Idle visibility track is read" },
+  { re = 'animation: .*, (?P<n>\d+) switches of nodes shown and hidden', range = [50, 1000000], label = "the arcs' bright spots switch many times" },
+]

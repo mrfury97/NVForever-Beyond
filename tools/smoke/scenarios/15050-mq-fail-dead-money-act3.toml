@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-dead-money-act3"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/fail-dead-money-act3.actions.json (DeadMoney.esm): the heist chain with Dog killed in the kitchen (NVDLC01MQ03a 60), Curtain Call as the heist chain walks it, and Christine killed in the suites (NVDLC01MQ03c 30)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-dead-money-act3.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "DeadMoney.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-dead-money-act3.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Put the Beast Down 60 (Dog killed).stage", equals = 60, label = "fail-dead-money-act3 milestone: Put the Beast Down 60: stage = 60" },
+  { json = "observations.?label=player alive after Dog's death.dead", equals = false, label = "fail-dead-money-act3 player alive after Dog's death: dead = false" },
+  { json = "observations.?label=milestone: Last Luxuries 30 (Christine killed).stage", equals = 30, label = "fail-dead-money-act3 milestone: Last Luxuries 30: stage = 30" },
+  { json = "steps.*.error", count = 0, label = "fail-dead-money-act3: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-dead-money-act3: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the stage-coverage report of issue #940 (w6-scan)"

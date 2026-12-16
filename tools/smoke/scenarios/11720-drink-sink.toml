@@ -1,0 +1,11 @@
+[[scenario]]
+name = "drink-sink"
+source = "ESM audit group 7 (docs/spec-notes/activators.md §9): Doc Mitchell's sink (DrinkSinkClean03Purified, ACTI WNAM d1PurifiedWater0r30h) is drunk from: the water's effect applies to the player"
+areas = ["activation", "aid"]
+paths = ["crates/fnv-game/src/game.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/activate/outcome.rs"]
+env = { NVF_PLAY_TEST_SCRIPT = "6:activate:0x00103E58", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'test aid: the player drinks from 0x00103E58: water 0x[0-9A-F]{8}', label = "the player drinks from the sink" },
+]

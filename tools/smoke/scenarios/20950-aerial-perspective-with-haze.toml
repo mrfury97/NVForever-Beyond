@@ -1,0 +1,19 @@
+[[scenario]]
+name = "aerial-perspective-with-haze"
+source = "[design, #2993, #2675] engine/nvforever/src/aerial.rs, haze.rs, fog.rs GAME_FOG, docs/design/graphics-enhanced.md §3.18: started with --graphics-only desert-haze,aerial-perspective at Goodsprings at noon under a pinned clear weather (NVWastelandClear, whose fog leaves full room: weight 1), both the desert haze and the aerial perspective turn on from the shown weather and every world pipeline compiles with both in the fog path, without a rendering error. The look is checked in pictures by hand"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/aerial.rs", "engine/nvforever/src/haze.rs", "engine/nvforever/src/fog.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVWastelandClear", "--graphics-only", "desert-haze,aerial-perspective"]
+run_seconds = 14
+expect = [
+  { re = 'graphics: light glow, desert haze, aerial perspective$', label = "both switches on from the start" },
+  { text = "haze: desert haze on: ", label = "the haze on outdoors" },
+  { re = 'aerial: aerial perspective on: .*?: weight (\d+\.\d+), channel weights', range = [0.95, 1.0], label = "a clear weather's fog leaves full room for the aerial terms" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the haze and the aerial perspective together" },
+  { re = '(?i)failed to process shader', label = "a world shader that does not compile with both in the fog path" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "the aerial perspective's shader edit is not in place", label = "the switch on without its shader edit" },
+]

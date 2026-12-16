@@ -172,6 +172,9 @@ fn excel_cells_sheets_and_arrays() {
 #[path = "sup5/excel_array_forms.rs"]
 mod excel_array_forms;
 
+#[path = "sup5/excel_array_bounds.rs"]
+mod excel_array_bounds;
+
 #[test]
 fn json_files() {
     let f = fixture();

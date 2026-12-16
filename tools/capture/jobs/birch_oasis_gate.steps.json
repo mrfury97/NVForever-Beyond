@@ -1,0 +1,272 @@
+{
+  "format": "fnv.capture.steps/1",
+  "name": "birch_oasis_gate",
+  "title": "Birch at the Oasis gate while the player remains in the Capital Wasteland",
+  "start": "TTW 3.4 staged profile. Start by COC, then move only the player to WastelandDoorToOasis. Never enter Oasis during this run.",
+  "steps": [
+    {
+      "console": "CloseAllMenus"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_01",
+      "label": "menu_before_01"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_02",
+      "label": "menu_before_02"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_03",
+      "label": "menu_before_03"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_04",
+      "label": "menu_before_04"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_05",
+      "label": "menu_before_05"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_06",
+      "label": "menu_before_06"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_07",
+      "label": "menu_before_07"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_08",
+      "label": "menu_before_08"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_09",
+      "label": "menu_before_09"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_10",
+      "label": "menu_before_10"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_11",
+      "label": "menu_before_11"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_12",
+      "label": "menu_before_12"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_13",
+      "label": "menu_before_13"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_14",
+      "label": "menu_before_14"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_15",
+      "label": "menu_before_15"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_16",
+      "label": "menu_before_16"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_17",
+      "label": "menu_before_17"
+    },
+    {
+      "frames": 5
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "menu_before_18",
+      "label": "menu_before_18"
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|indoors_pre_gate|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "indoors_pre_gate",
+      "label": "indoors_pre_gate"
+    },
+    {
+      "query": "ref rGate\nBegin Function {}\nlet rGate := GetFormFromMod \"Fallout3.esm\" \"0A2433\"\nif rGate\n  player.MoveTo rGate\nendif\nSetFunctionValue (GetFormIDString rGate)\nEnd",
+      "field": "setup_gate",
+      "label": "setup_gate"
+    },
+    {
+      "frames": 1
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|outside_before|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "outside_before",
+      "label": "outside_before"
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "settle_after_outside_before",
+      "label": "settle_after_outside_before"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "Begin Function {}\nset TimeScale to 600\nSetFunctionValue TimeScale\nEnd",
+      "field": "set_timescale",
+      "label": "set_timescale"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|outside_sample_1|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "outside_sample_1",
+      "label": "outside_sample_1"
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "settle_after_outside_sample_1",
+      "label": "settle_after_outside_sample_1"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|outside_sample_2|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "outside_sample_2",
+      "label": "outside_sample_2"
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "settle_after_outside_sample_2",
+      "label": "settle_after_outside_sample_2"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|outside_sample_3|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "outside_sample_3",
+      "label": "outside_sample_3"
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "settle_after_outside_sample_3",
+      "label": "settle_after_outside_sample_3"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|outside_sample_4|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "outside_sample_4",
+      "label": "outside_sample_4"
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "settle_after_outside_sample_4",
+      "label": "settle_after_outside_sample_4"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|outside_sample_5|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "outside_sample_5",
+      "label": "outside_sample_5"
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "settle_after_outside_sample_5",
+      "label": "settle_after_outside_sample_5"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|outside_sample_6|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "outside_sample_6",
+      "label": "outside_sample_6"
+    },
+    {
+      "query": "int iMenu\nBegin Function {}\nlet iMenu := GetActiveMenuMode\nif iMenu == 1001\n  con_CloseAllMenus\n  ClickMenuButton \"MessageMenu#1\"\nelseif iMenu != 0\n  CloseActiveMenu\nendif\nSetFunctionValue iMenu\nEnd",
+      "field": "settle_after_outside_sample_6",
+      "label": "settle_after_outside_sample_6"
+    },
+    {
+      "console": "set timescale to 30"
+    },
+    {
+      "query": "ref rB\nref rMarker\nref rOasis\nref rP\nref rBC\nref rBW\nref rPC\nref rPW\nref rPkg\nint iProc\nstring_var sOut\nBegin Function {}\nlet rB := GetFormFromMod \"Fallout3.esm\" \"02A2C5\"\nlet rMarker := GetFormFromMod \"Fallout3.esm\" \"056347\"\nlet rOasis := GetFormFromMod \"Fallout3.esm\" \"0A0C2B\"\nlet rP := Player\nlet rBC := rB.GetParentCell\nlet rBW := rB.GetParentWorldspace\nlet rPC := Player.GetParentCell\nlet rPW := Player.GetParentWorldspace\nlet iProc := rB.GetActorProcessingLevel\nif iProc >= 0\n  let rPkg := rB.GetCurrentStablePackage\nendif\nlet sOut := sv_Construct \"BIRCH_OASIS_GATE|outside_after|hour=%.4f|day=%.4f|birch=%z|cell=%z|world=%z|package=%z|process=%g\" GameHour GameDaysPassed (GetFormIDString rB) (GetFormIDString rBC) (GetFormIDString rBW) (GetFormIDString rPkg) iProc\nlet sOut := sOut + (sv_Construct \"|xyz=%.1f,%.1f,%.1f|player_cell=%z|player_world=%z|player_in_oasis=%g|player_marker_distance=%.1f|menu=%g\" (rB.GetPos X) (rB.GetPos Y) (rB.GetPos Z) (GetFormIDString rPC) (GetFormIDString rPW) (rP.GetInWorldspace rOasis) (rP.GetDistance rMarker) (GetActiveMenuMode))\nPrintToConsole \"%z\" sOut\nSetFunctionValue sOut\nsv_Destruct sOut\nEnd",
+      "field": "outside_after",
+      "label": "outside_after"
+    }
+  ]
+}

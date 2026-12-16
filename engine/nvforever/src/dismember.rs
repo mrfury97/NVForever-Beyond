@@ -16,6 +16,10 @@
 //!   redrawn shape a mesh again ([`CutMesh`]): the moving face (`crate::lips`) hands a
 //!   dying actor's head, eyes and hair their own meshes back as it lets the face go,
 //!   which put an exploded head back on the body (the owner's playtest list 7 item 26).
+//!   Each new mesh is watched (`crate::world::LateMeshes::replaced`): Bevy draws a shape
+//!   whose mesh changed only if that mesh reached the GPU before it chose the shape's
+//!   pipeline, and under the play-time upload limit it may wait behind the gore's models;
+//!   unwatched, the corpse vanished until something else changed its meshes (#8177).
 //! - **Ragdolls** ([`cut_ragdolls`]): a severed part's ragdoll bodies are cut from the rest.
 //! - **Gore** ([`throw_gore`], [`move_pieces`]): at an exploded part's gore bone, its
 //!   explosion and blood, and the pieces of its limb replacement model and its debris
@@ -427,6 +431,7 @@ fn apply_skins(
     mut gore: ResMut<Gore>,
     globals: Query<&GlobalTransform>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut late: Option<ResMut<crate::world::LateMeshes>>,
 ) {
     let Some(game) = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game) else { return };
     let mut respawned: HashSet<u32> = added.iter().map(|r| r.0).collect();
@@ -463,6 +468,7 @@ fn apply_skins(
         }
         let torso_gone = exploded.contains(&0);
         let mut redrawn = 0;
+        let mut watched = 0;
         let mut cut = (0, 0, 0);
         for (e, r, shape, mut mesh, _, skin) in &mut shapes {
             if r.0 != rig.reference {
@@ -491,6 +497,7 @@ fn apply_skins(
                 }
                 mesh.0 = meshes.add(sever_mesh(&shape.cpu, &groups, &side, &fallback, &above, &anchors));
                 commands.entity(e).try_insert(CutMesh(mesh.0.id()));
+                watched += u32::from(late.as_deref_mut().is_some_and(|l| l.replaced(e)));
                 redrawn += 1;
                 continue;
             }
@@ -511,7 +518,14 @@ fn apply_skins(
             };
             mesh.0 = meshes.add(new);
             commands.entity(e).try_insert(CutMesh(mesh.0.id()));
+            watched += u32::from(late.as_deref_mut().is_some_and(|l| l.replaced(e)));
             redrawn += 1;
+        }
+        if watched > 0 {
+            // #8177: the new meshes wait for the GPU behind the frame's other uploads (the
+            // gore's models and textures); marked again over the next frames so that the
+            // body is drawn once they are there.
+            info!("dismember: {:08X}: {watched} shapes given new meshes under the GPU upload limit: watched until they are drawn", rig.reference);
         }
         if cut.0 > 0 {
             let undrawn = if cut.2 > 0 { format!(", {} triangles of shapes without partitions of a severed part not drawn", cut.2) } else { String::new() };
@@ -571,6 +585,16 @@ fn rows(m: Mat3) -> [f32; 9] {
     m.transpose().to_cols_array()
 }
 
+/// The parts whose gore is thrown, of those gone this frame. An exploded torso takes the
+/// whole body (`fnv_combat::dismember::parts_gone`, #7231): the head and limbs recorded gone
+/// with it throw nothing of their own, so the picture stays one explosion, the torso's, as
+/// before they were recorded [design]. Co-op guests receive the host's parts in one frame
+/// too (`coop::replication::dismember_in`).
+fn gore_thrown(events: Vec<Dismembered>) -> Vec<Dismembered> {
+    let whole: HashSet<u32> = events.iter().filter(|e| e.exploded && e.location == 0).map(|e| e.form_id).collect();
+    events.into_iter().filter(|e| e.location == 0 || !whole.contains(&e.form_id)).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn throw_gore(
     mut commands: Commands,
@@ -588,7 +612,7 @@ fn throw_gore(
     script: Option<Res<ScriptState>>,
 ) {
     let mut due: Vec<(Dismembered, u8)> = std::mem::take(&mut gore.waiting);
-    due.extend(events.read().map(|e| (*e, 0)));
+    due.extend(gore_thrown(events.read().copied().collect()).into_iter().map(|e| (e, 0)));
     let Ok(world_root) = root.single() else { return };
     for (e, tries) in due {
         let Some(data) = combat.forms.body_parts.get(&e.data) else { continue };
@@ -665,7 +689,7 @@ fn throw_gore(
             if let Some(impact) = s.forms.impact_id(set, material) {
                 for k in 0..decals.min(MAX_BLOOD) {
                     let d = (random_dir(&mut gore.rng) + Vec3::from(e.dir) * 0.5).normalize_or_zero();
-                    impacts.write(ImpactFx { impact, shooter: FormId(e.form_id), point: (at + d * 4.0).to_array(), normal: (-d).to_array(), dir: d.to_array(), actor: None, no_spray: false, no_decal: false, splatter: false });
+                    impacts.write(ImpactFx { impact, shooter: FormId(e.form_id), point: (at + d * 4.0).to_array(), normal: (-d).to_array(), dir: d.to_array(), actor: None, no_spray: false, no_decal: false, splatter: false, shot: None });
                     if k == 0 {
                         if let Some(i) = s.forms.impacts.get(&impact) {
                             for sound in i.sound_1.into_iter().chain(i.sound_2) {
@@ -984,6 +1008,17 @@ mod tests {
         assert_eq!(lost_piece(true, Some(5400.0), 5300.0), None, "100 under: not yet");
         assert_eq!(lost_piece(true, Some(5400.0), 5410.0), None);
         assert_eq!(lost_piece(true, None, -100_000.0), None, "an interior has no terrain to fall through");
+    }
+
+    /// #7231: the head and limbs an exploded torso takes with it throw no gore of their
+    /// own; another actor's parts, and a part gone alone, still do.
+    #[test]
+    fn only_the_torso_throws_gore_when_the_whole_body_goes() {
+        let gone = |form_id: u32, location: i32, exploded: bool| Dismembered { form_id, data: FormId(0x900), part: location as usize, location, exploded, point: [0.0; 3], dir: [0.0; 3] };
+        let thrown = gore_thrown(vec![gone(1, 0, true), gone(1, 1, true), gone(1, 3, true), gone(2, 1, true), gone(3, 7, false)]);
+        assert_eq!(thrown.iter().map(|e| (e.form_id, e.location)).collect::<Vec<_>>(), vec![(1, 0), (2, 1), (3, 7)]);
+        let alone = gore_thrown(vec![gone(1, 1, true), gone(1, 13, false)]);
+        assert_eq!(alone.len(), 2, "a head and its brain, without the torso, throw their gore");
     }
 
     #[test]

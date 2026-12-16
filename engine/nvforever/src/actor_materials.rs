@@ -82,7 +82,10 @@ struct Slot {
 /// Find the drawn shapes named `name` (lower case) below `root`.
 fn find(root: Entity, name: &str, children: &Query<&Children>, names: &Query<&ShapeName>, out: &mut Vec<Entity>) {
     let mut stack = vec![root];
+    let mut visited = 0u64;
+    let before = out.len();
     while let Some(e) = stack.pop() {
+        visited += 1;
         if names.get(e).is_ok_and(|n| n.0 == name) {
             out.push(e);
         }
@@ -90,6 +93,10 @@ fn find(root: Entity, name: &str, children: &Query<&Children>, names: &Query<&Sh
             stack.extend(c.iter());
         }
     }
+    use crate::anim_probe::{add, K};
+    add(K::MatSearches, 1);
+    add(K::MatVisited, visited);
+    add(K::MatMisses, (out.len() == before) as u64);
 }
 
 /// A driven shape: what it wears, what its model stores, and whether it is drawn
@@ -131,6 +138,13 @@ impl Posing<'_, '_> {
     /// that `am` tracks, finding newly named ones (every frame for names not found yet,
     /// now and then for all: a weapon drawn or put on since).
     fn pose(&mut self, actor: Entity, am: &mut ActorMaterials, values: &[(&str, MaterialTarget, [f32; 3], f32)], look_again: bool) {
+        {
+            use crate::anim_probe::{add, K};
+            add(K::MatPoses, 1);
+            add(K::MatLookAgain, look_again as u64);
+            add(K::MatNames, values.len() as u64);
+            add(K::MatNameBytes, values.iter().map(|(s, ..)| s.len() as u64).sum());
+        }
         for (shape, ..) in values {
             let shape = shape.to_ascii_lowercase();
             if !am.searched.contains(&shape) {
@@ -259,6 +273,34 @@ pub(crate) fn append_weapon_material_values<'a>(
     }
 }
 
+/// Play the controllers of their own of worn models (armour, headgear, any part of an
+/// actor) on the shapes they drive (`OwnMaterialTracks`, put on by
+/// `nvf_assets::actor::spawn_parts`): the Valence Radii-Accentuator's ring scrolls round
+/// the head, the Tesla armours' arcs flicker (#6515). They loop on their own cycles from
+/// when the shape is drawn, as a placed model's do from load [hypothesis: as for placed
+/// objects, docs/spec-notes/nif.md §6 "Controllers outside sequences"]. Each shape is
+/// posed as an actor's clips pose theirs (its own copy of its material, fades and
+/// stealth fields kept), with the shape as its own root.
+pub fn pose_own(time: Res<Time>, mut shapes: Query<(Entity, &mut nvf_assets::actor::OwnMaterialTracks, Option<&mut ActorMaterials>)>, mut posing: Posing) {
+    let look_again = posing.tick();
+    let dt = time.delta_secs();
+    for (shape, mut own, am) in &mut shapes {
+        own.clock += dt;
+        let own = own.into_inner();
+        let mut values = Vec::new();
+        own.values(&mut values);
+        match am {
+            Some(mut am) => posing.pose(shape, &mut am, &values, look_again),
+            None if values.is_empty() => {}
+            None => {
+                let mut fresh = ActorMaterials::default();
+                posing.pose(shape, &mut fresh, &values, look_again);
+                posing.commands.entity(shape).insert(fresh);
+            }
+        }
+    }
+}
+
 /// The same for the player's rigs (the body, and the first-person arms with the weapon
 /// in hand), whose clips an `Animator` plays (`player_body.rs`), plus any idle/free
 /// material tracks authored on the held weapon model itself.
@@ -285,6 +327,10 @@ pub fn pose_player(body: Option<Res<crate::player_body::PlayerBody>>, mut posing
 #[cfg(test)]
 #[path = "actor_materials/weapon_idle_tests.rs"]
 mod weapon_idle_tests;
+
+#[cfg(test)]
+#[path = "actor_materials/worn_own_tests.rs"]
+mod worn_own_tests;
 
 #[cfg(test)]
 mod tests {

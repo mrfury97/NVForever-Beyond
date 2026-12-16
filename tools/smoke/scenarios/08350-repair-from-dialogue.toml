@@ -1,0 +1,17 @@
+[[scenario]]
+name = "repair-from-dialogue"
+source = "issue #2308: asking a vendor whose repair line has no Goodbye flag (Mick, VFreeformFreesideVFSMickTopic008, INFO 0x0011BCA6: its end script calls ShowRepairMenu) opens the repair services over the conversation, and closing them returns to his topic list (engine/nvf-play/src/repair.rs scripts_open and after_close, dialogue.rs sync_state); before the fix the conversation was held under a menu that never opened"
+note = "Mick (0x0010D8E3) offers the repair topic in his first topic list from the new-game state (fnvtool dialogue talk); the repair aid's done at 30 s acts once the menu is open (a step past its time runs on the menu's first frame), then the talk aid leaves by Goodbye. The topic list is offered (logged) as the line ends, before the menu opens; the Goodbye chosen after the menu closed shows the conversation went on under it"
+areas = ["repair", "dialogue", "menus"]
+paths = ["engine/nvf-play/src/repair.rs", "engine/nvf-play/src/crafting.rs", "engine/nvf-play/src/dialogue.rs", "crates/fnv-game/src/functions/misc.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "10:0x0010D8E3=VFreeformFreesideVFSMickTopic008|leave", NVF_PLAY_TEST_REPAIR = "30:done" }
+args = ["--cell", "FreesideMickandRalphs", "--play", "--no-voice"]
+run_seconds = 50
+expect = [
+  { re = 'dialogue: choice \d+ made: .*\[VFreeformFreesideVFSMickTopic008\]', label = "the player asks Mick for repairs" },
+  { re = 'repair menu: open, vendor FreesideMickREF', label = "his line's end script opens the repair services over the conversation" },
+  "repair menu: done",
+  "repair menu: closed",
+  { re = 'dialogue: conversation with .* ended \(', label = "the conversation goes on after the menu and ends by Goodbye" },
+]
+order = [["dialogue: choice …VFreeformFreesideVFSMickTopic008", "repair menu: open, vendor FreesideMickREF", "repair menu: done", "repair menu: closed", "dialogue: choice …[GOODBYE]", "dialogue: conversation with … ended ("]]

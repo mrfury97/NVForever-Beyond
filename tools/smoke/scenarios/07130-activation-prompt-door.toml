@@ -1,0 +1,12 @@
+[[scenario]]
+name = "activation-prompt-door"
+source = "ESM gap audit medium group 4 (docs/spec-notes/cells-refs.md §3): a reference's Activation Prompt (XATO) is the crosshair's action line"
+note = "the Goodsprings Cave door outside (0x001531FC, XATO 'Enter Goodsprings Cave'); the player put 170 units south of it, facing it"
+areas = ["activation", "hud"]
+paths = ["engine/nvf-play/src/reticle.rs", "engine/nvf-play/src/activate.rs", "crates/fnv-sim/src/refs.rs", "crates/fnv-sim/src/forms.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "5:001531FC" }
+args = ["--play", "--pos=-58185,-5600,8300", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { re = 'reticle: prompt "Enter Goodsprings Cave"', label = "the door's prompt reads its XATO" },
+]

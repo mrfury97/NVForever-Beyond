@@ -24,7 +24,7 @@ pub fn note_created(g: &mut Game, r: FormId) {
     // An actor whose base stands for another's carried items (a leveled actor list, a
     // template's Inventory source) carries that actor's, as a placed one does
     // (`GameData::inventory_sources`): the pick follows the reference as the engine draws it.
-    if let Some(source) = g.template_source(base, r, |d| d.template_inventory).map(|(s, _)| s).filter(|&s| s != base) {
+    if let Some(source) = g.template_source_id(base, r, |d| d.template_inventory).filter(|&s| s != base) {
         if let Err(e) = g.world.give_items_of(r, source) {
             tracing::warn!("created {r}: the items of {source}: {e}");
         }
@@ -510,10 +510,19 @@ pub fn get_container(_g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, Strin
     })
 }
 
-/// `SetMinimalUse flag` on a door, kept for the engine.
+/// A number no other Minimal Use state of this process had ([`Game::minimal_use_serial`]).
+pub fn next_minimal_use_serial() -> u64 {
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `SetMinimalUse flag` on a door: kept for the engine, and for NPC paths, which leave a
+/// Minimal Use door out while another way leads there (`fnv_nav::NavGraph::minimal_use_doors`,
+/// synced by `fnv_ai::Ai::apply_minimal_use`).
 pub fn set_minimal_use(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
     g.extra.entry(r).or_default().minimal_use = Some(a.num_or(0, 1.0) != 0.0);
+    g.minimal_use_serial = next_minimal_use_serial();
     none()
 }
 

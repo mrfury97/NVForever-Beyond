@@ -929,8 +929,12 @@ impl Gamepad<'_> {
     /// ```
     pub fn mapping_source(&self) -> MappingSource {
         if self.data.mapping.is_default() {
-            // TODO: check if it's Driver or None
-            MappingSource::Driver
+            // NVForever patch (#6303): upstream's "TODO: check if it's Driver or None".
+            if driver_mapped(Uuid::from_bytes(self.uuid())) {
+                MappingSource::Driver
+            } else {
+                MappingSource::None
+            }
         } else {
             MappingSource::SdlMappings
         }
@@ -1060,6 +1064,10 @@ impl GamepadData {
                 warn!("No mapping found for UUID {uuid}\n\tDefault mapping will be used.");
                 Mapping::default(gamepad)
             });
+        // NVForever patch (#6303): a device left on a guessed default mapping is noted.
+        if mapping.is_default() && !driver_mapped(uuid) {
+            note_without_mapping(gamepad.name(), gamepad.vendor_id(), gamepad.product_id());
+        }
 
         if gamepad.is_ff_supported() && gamepad.is_connected() {
             if let Some(device) = gamepad.ff_device() {
@@ -1151,6 +1159,41 @@ impl GamepadData {
     pub fn axis_code(&self, axis: Axis) -> Option<Code> {
         self.mapping.map_rev(&AxisOrBtn::Axis(axis)).map(Code)
     }
+}
+
+/// NVForever patch (#6303): whether a device with no SDL mapping still has a layout its driver
+/// gives. Windows Gaming Input's own `Gamepad` class (and XInput) reports the nil UUID and
+/// its buttons and axes by name; Linux evdev's default mapping reads the kernel's gamepad
+/// codes, which drivers follow [documented: Linux `Documentation/input/gamepad.rst`]. Any
+/// other device (a Windows `RawGameController`, a macOS HID device) with no mapping has its
+/// buttons and axes guessed by index, the layout a keyboard's or mouse's extra HID interface
+/// that calls itself a game controller ends up with.
+fn driver_mapped(uuid: Uuid) -> bool {
+    cfg!(target_os = "linux") || uuid.is_nil()
+}
+
+/// NVForever patch (#6303): the devices this process saw with no mapping (`MappingSource::None`),
+/// by name, vendor and product, the fields bevy_gilrs passes on with a connection.
+static WITHOUT_MAPPING: std::sync::Mutex<Vec<(String, Option<u16>, Option<u16>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn note_without_mapping(name: &str, vendor: Option<u16>, product: Option<u16>) {
+    if let Ok(mut seen) = WITHOUT_MAPPING.lock() {
+        let kind = (name.to_string(), vendor, product);
+        if !seen.contains(&kind) {
+            seen.push(kind);
+        }
+    }
+}
+
+/// NVForever patch (#6303): whether a device of this name, vendor and product connected with
+/// no mapping (its `mapping_source()` is `MappingSource::None`): a controller only by its
+/// own say, which split screen does not give out unasked.
+pub fn connected_without_mapping(name: &str, vendor: Option<u16>, product: Option<u16>) -> bool {
+    WITHOUT_MAPPING.lock().is_ok_and(|seen| {
+        seen.iter()
+            .any(|(n, v, p)| n == name && *v == vendor && *p == product)
+    })
 }
 
 /// Source of gamepad mappings.
@@ -1307,5 +1350,22 @@ mod tests {
 
         assert_eq!(0.0, btn_value(&info, i32::MIN));
         assert_eq!(1.0, btn_value(&info, i32::MAX));
+    }
+
+    /// NVForever patch (#6303): a device with no mapping is noted by name, vendor and
+    /// product; a driver-mapped one (the nil UUID) never counts as one.
+    #[test]
+    fn devices_without_mapping_are_noted() {
+        use super::{connected_without_mapping, driver_mapped, note_without_mapping};
+        use uuid::Uuid;
+        assert!(driver_mapped(Uuid::nil()));
+        let hid = Uuid::parse_str("03000000-3434-0000-30d0-000000000000").unwrap();
+        assert_eq!(driver_mapped(hid), cfg!(target_os = "linux"));
+        assert!(!connected_without_mapping("HID-compliant game controller", Some(0x3434), Some(0xd030)));
+        note_without_mapping("HID-compliant game controller", Some(0x3434), Some(0xd030));
+        note_without_mapping("HID-compliant game controller", Some(0x3434), Some(0xd030));
+        assert!(connected_without_mapping("HID-compliant game controller", Some(0x3434), Some(0xd030)));
+        assert!(!connected_without_mapping("HID-compliant game controller", Some(0x3434), Some(1)));
+        assert!(!connected_without_mapping("Xbox One Game Controller", Some(0x045e), Some(0x02ea)));
     }
 }

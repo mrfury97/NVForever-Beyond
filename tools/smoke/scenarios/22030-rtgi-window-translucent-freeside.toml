@@ -1,0 +1,32 @@
+[[scenario]]
+name = "rtgi-window-translucent-freeside"
+source = "[design, #3009] docs/design/rtgi-volume.md: the Freeside North gate at 22:00 follows the ordinary game clock into its authored nighttime animation. The exterior window admits full-size translucent source samples for the gate and completes a sweep."
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_collect*",
+  "engine/nvforever/src/rtgi_collect/**", "engine/nvf-rtgi-live/src/**", "engine/nvf-rtgi/src/**",
+]
+# Let scripts read the game clock. Fixed sky and accelerated time can leave GameHour at noon.
+env = { RUST_LOG = "info,nvforever::rtgi_collect::assemble::translucent=debug" }
+args = ["--play", "--world", "FreesideNorthWorld", "--pos=6750,9300,1700", "--heading", "164", "--pitch", "10", "--hour", "22", "--weather", "NVWastelandClearNight", "--no-voice", "--no-messages", "--graphics-only", "rt-bounce-light,rt-bounce-light-outdoors"]
+run_seconds = 45
+order = [
+  [
+    { re = 'rtgi window: 0012D94D visit \d+: scene \d+ around', label = "the Freeside North window scene is built" },
+    { re = 'rtgi: exterior 0012D94D, revision \d+: a solved texture of \[66, 26, 264\] bound', label = "the exterior window texture is bound" },
+  ],
+  [
+    { re = 'playgroup: 0x0017480C plays Left \(loop, [0-9.]+ s\), flag 0', label = "the gate script selected its nighttime clip" },
+    { re = 'rtgi translucent: placed source 0017480C, [1-9]\d* samples, area (?P<n>\d+\.\d+), flux', range = [1000, 1000000000], label = "the gate contributed full-size source samples after the nighttime clip" },
+    { re = 'never 0, stale 0, fresh 98304 of 98304; .*0012D94D visit \d+, revision \d+', label = "the window completes a full sweep after source admission" },
+  ],
+]
+expect = [
+  { re = 'rtgi translucent: (?P<n>[1-9]\d*) samples from [1-9]\d* placed sources, \d+ shapes omitted', range = [1, 1000000], label = "the live scene admitted translucent source samples" },
+]
+forbid = [
+  { re = 'rtgi window: .*(refused|a panic|not started)', label = "the exterior window failed" },
+  { text = "GPU validation error", label = "a GPU validation error" },
+  { text = "Shader validation error", label = "a shader validation error" },
+  { text = "Caught rendering error", label = "a rendering error" },
+]

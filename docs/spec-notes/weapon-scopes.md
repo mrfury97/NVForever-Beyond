@@ -142,7 +142,14 @@ without introducing more scope models [hypothesis].
     `over.rgb + (max(world.rgb, 0) * mul + add) * (1 - over.a)` so multiply filters tint
     the zoomed world, additive glare/filters add cleanly, opaque masks cover everything
     outside the window, and the HUD stays on top [design].
-- The materials are the loader's (the NIF's own shaders, alpha and vertex colours).
+- The materials are the loader's (the NIF's own shaders, alpha and vertex colours), but a
+  lit shape (BSShaderPPLightingProperty, as `mildotscope.nif`'s `keepAdditive03:0`) is
+  drawn with no reflectance and no metallic on the scope's cameras, so their own ambient
+  light gives it its diffuse term and no highlight: Bevy's ambient highlight does not scale
+  with the surface colour, and under Physical lighting, where the NIF shader keeps it,
+  it lifted the reticle quad's black, opaque corners to grey over the black mask
+  (#6517) [hypothesis: the game's lit colour is texture × (ambient + emissive), with
+  highlights from lights only, nif.md §6 "Specular"; the scope picture has no lights].
 
 ## 4. Night vision
 

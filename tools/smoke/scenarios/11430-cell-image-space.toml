@@ -1,0 +1,17 @@
+[[scenario]]
+name = "cell-image-space"
+source = "SetCellImageSpace (GECK wiki: a loaded cell shows the new image space only once it loads again): Old World Blues' Think Tank turns to its red image space (NVDLC03ThinkTankImageSpaceRed, as quest stage 50 does) after coc back into it (the save keeps the change: fnv-game unit test)"
+areas = ["imagespace", "scripts"]
+paths = ["engine/nvforever/src/world.rs", "engine/nvforever/src/sky.rs", "crates/fnv-game/src/functions/misc.rs", "crates/fnv-game/src/game.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "14:setcellimagespace NVDLC03ThinkTank NVDLC03ThinkTankImageSpaceRed;14.3:close;17:coc NVDLC03ThinkTank;17.3:close", NVF_PLAY_TEST_SHOTS = "13:think_tank_before.png,16:think_tank_called.png,22:think_tank_red.png" }
+args = ["--cell", "NVDLC03ThinkTank", "--play", "--no-voice", "--no-messages"]
+run_seconds = 25
+order = [[
+  "console: > setcellimagespace NVDLC03ThinkTank NVDLC03ThinkTankImageSpaceRed",
+  "console: > coc NVDLC03ThinkTank",
+  { re = 'cell image space: 0x[0-9a-f]{8} graded with 0x[0-9a-f]{8} \(SetCellImageSpace\)$', label = "the cell loads with the red image space" },
+]]
+expect = [
+  { re = 'cell image space: .* graded with', count = 1, label = "not before the cell loads again" },
+]
+manual = "think_tank_before.png and think_tank_called.png alike (the change waits for the cell to load); think_tank_red.png graded red"

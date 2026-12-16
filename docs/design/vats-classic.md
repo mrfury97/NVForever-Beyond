@@ -81,7 +81,11 @@ thrown grenades (`Combat::live_grenades`), and projectiles allowed by the
   target nearest screen center in aspect-corrected screen space
   (`(ndc.x * aspect).hypot(ndc.y)`); when no camera viewport is present (headless tests),
   falling back to `CLASSIC_FRONT` (55 degrees) of the line the player looked along on
-  entering [design: #6911];
+  entering [design: #6911]. "In front" and that line are the view's: with the detached
+  camera (Gameplay › Camera, #6510) the camera's line through the crosshair, since the
+  body may face away from what the screen shows; otherwise the player's own look. The
+  holstered entry's check for a target uses the same line; the view given back on leaving
+  stays the player's own heading and pitch [design: #7889];
 - in sight from the eye: for an actor, its aim point or the middle of any of its body part
   capsules, the weapon in its hand among them (the world in the way hides a point, another
   actor does not); for a destructible or mine, unobstructed line of sight to its collision

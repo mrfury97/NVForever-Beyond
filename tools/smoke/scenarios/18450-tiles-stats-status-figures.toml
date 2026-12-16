@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-stats-status-figures"
+source = "[design] pipboy.md section 5.1.3: RAD's and EFF's figures by the model: the rads on the root and beside the arrow, a crippled limb's picture and word, an aid item's effect as a row"
+note = "rads 450 by the script aid, a crippled arm by the console, Buffout used for an effect, as aid-items' scenario; the sub-pages by the aid. Screen menu. Logs show the values; the shots whether the file draws them from what code wrote."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "16:set_av:player:RadiationRads:450", NVF_PLAY_TEST_GIVE = "00015163:1", NVF_PLAY_TEST_DROP = "22.8:00015163:use", NVF_PLAY_TEST_CONSOLE = "22:player.DamageAV LeftAttackCondition 100;22.5:close", NVF_PLAY_TEST_PIPBOY = "24:frame=screen,25:open,26:page=stats,27:tab=0,29.5:click=860:146,36:close", NVF_PLAY_TEST_PIPBOY_STATS = "30:sub=1,33:sub=2", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_SHOTS = "29:tiles_status_crippled.png,32:tiles_status_rads.png,35:tiles_status_effects.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 40
+expect = [
+  { re = 'tiles: StatsMenu Status CND from tiles: .*limbs 1 1 0 1 1 1,', min = 1, label = "the crippled arm's meter at 0" },
+  { re = 'tiles: StatsMenu Status RAD from tiles: .*, rads 450, hardcore off', min = 1, label = "the rads for the root and the figure" },
+  { re = 'tiles: StatsMenu Status EFF from tiles: [1-9]\d* rows, ', min = 1, label = "a row a source of changes" },
+  { text = "tiles: StatsMenu Hint(0) on its tiles", count = 0, label = "at full health the Stimpak's hint is dim, and lets the pointer through" },
+  { text = "StatsMenu drawn by hand", count = 0, label = "no sub-page sends it back" },
+]

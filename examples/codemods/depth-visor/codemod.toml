@@ -1,0 +1,11 @@
+id = "depth-visor"
+name = "Depth Visor"
+version = "0.3.1"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "MIT OR Apache-2.0"
+description = "A 16-tap horizontal visor filter with depth and sky tinting."
+permissions = ["render.shader"]
+function-prefix = "DepthVisor_"

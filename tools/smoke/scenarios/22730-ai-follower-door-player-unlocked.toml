@@ -1,0 +1,22 @@
+[[scenario]]
+name = "ai-follower-door-player-unlocked"
+source = "#6806 (docs/spec-notes/packages.md §11.3): Boone following the player in Vault 11's lower level; the player stands in the 282-triangle pocket that only the locked in-place door 0x000E6A7C (VDoor01, level 50, no key) joins to the rest of Vault11c, Boone on the other side of it. While it is locked his follow cannot reach the player, the players' reported line exactly; once it is unlocked (Unlock, as a picked lock or a key does) he opens it, walks through and catches up, without another failure"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-nav/src/path.rs", "crates/fnv-nav/src/graph.rs", "crates/fnv-nav/src/doors.rs", "crates/fnv-sim/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "4:00096BCE.moveto player -400 0 0;00096BCE.addscriptpackage 000B1609;4.5:close;15:000E6A7C.unlock;15.5:close;45:00096BCE.getdistance player;45.5:close" }
+args = ["--cell", "Vault11c", "--play", "--pos=-100,-3584,5390", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all,CraigBooneREF"]
+run_seconds = 60
+expect = [
+  # #7047/#7182: a follower with no way keeps its package and tries again (2, 4, 8 s ...)
+  # instead of having it set aside, so the reported line is the first retry's, naming the
+  # same door; the set-aside line must not come before the unlock.
+  { re = 'CraigBooneREF: finds no way after 0x00000014 \(FollowersBooneFollowPlayerDEFAULT\): the goal cannot be reached \(\d+ triangles searched\); the way is closed by door 0x000E6A7C \(locked, level 50\); stands, tries again in 2s', count = 1, label = "locked, the door closes his way to the player (the reported line), once" },
+  { re = 'CraigBooneREF: cannot reach the place of FollowersBooneFollowPlayerDEFAULT', count = 0, label = "his follow package is kept, not set aside, while the door is locked" },
+  { re = 'GetDistance on CraigBooneREF >> (\d+)', range = [0, 400], label = "30 s after the unlock he is near the player" },
+]
+order = [[
+  { text = "console: Unlock on 0x000E6A7C", label = "the door is unlocked" },
+  { re = 'CraigBooneREF: opens door 000E6A7C', label = "Boone opens it" },
+  { re = 'CraigBooneREF: walks through door 000E6A7C', label = "and walks through" },
+  { re = 'CraigBooneREF: has caught up with 0x00000014', label = "and catches up with the player" },
+]]

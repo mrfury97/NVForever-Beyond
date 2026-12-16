@@ -1,0 +1,21 @@
+[[scenario]]
+name = "character-creator-opening"
+source = "owner 2026-10-17: no mouse pointer in the character creator in a real new game (docs/spec-notes/character-creator.md §6)"
+note = "In the opening menu 1036 opens at the end of Doc Mitchell's line, still in the conversation and with the wake-up idle driving the view; the pointer stayed hidden there. Each script menu stays 3 s before the test aid closes it."
+areas = ["chargen", "menus", "controls"]
+paths = ["engine/nvf-play/src/creator.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "8", NVF_PLAY_TEST_SHOTS = "103:opening_creator_103.png,106:opening_creator_106.png" }
+args = ["--play", "--new-game", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 130
+order = [[
+  "script: menu 1036 open",
+  "creator: open on",
+  "pointer: shown (the character creator)",
+  "creator: closed",
+]]
+expect = [
+  { text = "creator view: lights on", label = "the creator's lights in the real opening" },
+  { text = "creator view: lights off", label = "removed when it closes" },
+]
+manual = "opening_creator_*.png: one or more shows the creator open in Doc Mitchell's house: the player lit, Doc not in front of them, no E) Talk prompt, no subtitle over the panel"

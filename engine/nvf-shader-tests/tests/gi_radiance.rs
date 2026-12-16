@@ -78,19 +78,19 @@ fn world_materials_compile_with_gi_radiance_in_display_and_physical_lighting() {
                 let compiled = compiler.compile(shader, &defs);
                 let first_person = defs.contains(&"FIRST_PERSON_DEPTH");
                 assert_eq!(
-                    binds(&compiled, 0, 58),
+                    binds(&compiled, 0, 62),
                     on && !first_person,
-                    "physical={physical} {shader} {defs:?}: binding 58 iff NVF_GI_RADIANCE && !FIRST_PERSON_DEPTH"
+                    "physical={physical} {shader} {defs:?}: binding 62 iff NVF_GI_RADIANCE && !FIRST_PERSON_DEPTH"
                 );
                 assert_eq!(
-                    binds(&compiled, 0, 59),
+                    binds(&compiled, 0, 63),
                     on && !first_person,
-                    "physical={physical} {shader} {defs:?}: binding 59 iff NVF_GI_RADIANCE && !FIRST_PERSON_DEPTH"
+                    "physical={physical} {shader} {defs:?}: binding 63 iff NVF_GI_RADIANCE && !FIRST_PERSON_DEPTH"
                 );
                 assert_eq!(
-                    binds(&compiled, 0, 60),
+                    binds(&compiled, 0, 64),
                     on && !first_person,
-                    "physical={physical} {shader} {defs:?}: binding 60 iff NVF_GI_RADIANCE && !FIRST_PERSON_DEPTH"
+                    "physical={physical} {shader} {defs:?}: binding 64 iff NVF_GI_RADIANCE && !FIRST_PERSON_DEPTH"
                 );
                 assert!(
                     compiled.module.entry_points.iter().any(|e| e.stage == naga::ShaderStage::Fragment),
@@ -119,9 +119,9 @@ fn split_skin_sss_composes_with_gi_radiance_and_bend_shadows() {
     assert!(binds(&compiled, 0, 51), "skin albedo binding 51");
     assert!(binds(&compiled, 0, 52), "skin spec binding 52");
     assert!(binds(&compiled, 0, 57), "bend shadow binding 57");
-    assert!(binds(&compiled, 0, 58), "gi binding 58");
-    assert!(binds(&compiled, 0, 59), "gi binding 59");
-    assert!(binds(&compiled, 0, 60), "gi binding 60");
+    assert!(binds(&compiled, 0, 62), "gi binding 62");
+    assert!(binds(&compiled, 0, 63), "gi binding 63");
+    assert!(binds(&compiled, 0, 64), "gi binding 64");
     assert!(
         compiled.module.entry_points.iter().any(|e| e.stage == naga::ShaderStage::Fragment),
         "split skin + GI + Bend fragment entry point"

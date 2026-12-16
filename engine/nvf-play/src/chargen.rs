@@ -120,7 +120,10 @@ pub struct ChargenMenus {
     navigated: u32,
     /// [`draw_menus`] last left the menu to its tiles.
     tiles_draw: bool,
-    kit: Option<draw::Kit>,
+    /// How many lines the trait description reached past its box when last drawn: how far
+    /// [`Op::ScrollText`] may go (`lists::spawn`).
+    text_most: usize,
+    kit: crate::interface::Kept<draw::Kit>,
 }
 impl ChargenMenus {
     /// The name (or a script's text input) field is open and not yet answered.
@@ -227,6 +230,8 @@ enum Op {
     Adjust(Option<usize>, bool),
     Pick(String),
     Scroll(i32),
+    /// Scroll the trait description by lines (its arrows, the wheel over it).
+    ScrollText(i32),
     Reset,
     Done,
 }
@@ -284,7 +289,7 @@ impl Plugin for ChargenPlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChargenSet;
 
-fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: Option<ResMut<SimState>>) {
+fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: Option<ResMut<SimState>>, vigor: Option<Res<vigor::VigorMenu>>) {
     let (Some(mut script), Some(mut sim)) = (script, sim) else { return };
     // SetTextInputString on a script's text input menu (`fnv_game::nvse_jip12`).
     if matches!(&st.open, Some(OpenMenu::Name(n)) if n.script.is_some()) {
@@ -303,7 +308,11 @@ fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: 
             }
         }
     }
-    let code = open_code(&script).filter(|&c| has_own_menu(c) && c != menus::LOVE_TESTER);
+    // The Vigor Tester's menu is the machine's (`vigor`), unless its model could not be
+    // drawn: then its attributes page is drawn here in its place, so the opening's script
+    // is answered and goes on (#6085).
+    let vigor_fell_back = vigor.as_deref().is_some_and(vigor::VigorMenu::fell_back);
+    let code = open_code(&script).filter(|&c| has_own_menu(c) && (c != menus::LOVE_TESTER || vigor_fell_back));
     if st.open.as_ref().map(OpenMenu::code) == code {
         return;
     }
@@ -326,6 +335,9 @@ fn sync(mut st: ResMut<ChargenMenus>, script: Option<ResMut<ScriptState>>, sim: 
             OpenMenu::Name(m)
         } else {
             let m = ListMenu::open(code, g);
+            if code == menus::LOVE_TESTER {
+                warn!("chargen: the Vigor Tester's machine could not be drawn; its S.P.E.C.I.A.L. page opens as a list in its place");
+            }
             let what = if m.attributes() {
                 "attributes menu open, points"
             } else if code == menus::TAG_SKILLS {
@@ -351,6 +363,10 @@ fn chargen_wheel_ops(wheel: f32, levelup_wheel: bool, attributes: bool, hover: O
     if wheel.abs() < 1.0 {
         return Vec::new();
     }
+    // Over the trait description (or its arrows) the wheel scrolls the text [design: #6552].
+    if matches!(hover, Some(ListButton::Text | ListButton::TextUp | ListButton::TextDown)) {
+        return vec![Op::ScrollText(-wheel.round() as i32)];
+    }
     if levelup_wheel && attributes {
         let target = match hover {
             Some(ListButton::Plus(r) | ListButton::Minus(r)) => Some(r),
@@ -359,6 +375,34 @@ fn chargen_wheel_ops(wheel: f32, levelup_wheel: bool, attributes: bool, hover: O
         vec![Op::Adjust(target, wheel > 0.0); wheel.abs().round() as usize]
     } else {
         vec![Op::Scroll(-wheel.round() as i32)]
+    }
+}
+
+/// What a click on a list menu's part does (`None`: the description box, which only takes
+/// the wheel).
+fn button_op(b: ListButton) -> Option<Op> {
+    Some(match b {
+        ListButton::Reset => Op::Reset,
+        ListButton::Done => Op::Done,
+        ListButton::ScrollUp => Op::Scroll(-1),
+        ListButton::ScrollDown => Op::Scroll(1),
+        ListButton::Text => return None,
+        ListButton::TextUp => Op::ScrollText(-1),
+        ListButton::TextDown => Op::ScrollText(1),
+        ListButton::Plus(r) => Op::Adjust(Some(r), true),
+        ListButton::Minus(r) => Op::Adjust(Some(r), false),
+    })
+}
+
+/// The ops that only move about a list menu (the choice, the list's scroll, the
+/// description's scroll); `text_most` is how far the description may scroll.
+fn move_in(m: &mut ListMenu, op: &Op, text_most: usize) {
+    match *op {
+        Op::Step(by) => m.step(by),
+        Op::Select(i) => m.select(i),
+        Op::Scroll(by) => m.scroll_by(by),
+        Op::ScrollText(by) => m.scroll_text(by, text_most),
+        _ => {}
     }
 }
 
@@ -504,15 +548,7 @@ fn input(
             }
             for (i, b) in &buttons {
                 hover_button.push((*b, *i != PointerState::None));
-                if *i == PointerState::Pressed {
-                    let op = match b {
-                        ListButton::Reset => Op::Reset,
-                        ListButton::Done => Op::Done,
-                        ListButton::ScrollUp => Op::Scroll(-1),
-                        ListButton::ScrollDown => Op::Scroll(1),
-                        ListButton::Plus(r) => Op::Adjust(Some(*r), true),
-                        ListButton::Minus(r) => Op::Adjust(Some(*r), false),
-                    };
+                if let Some(op) = (*i == PointerState::Pressed).then(|| button_op(*b)).flatten() {
                     ops.push((op, "click"));
                 }
             }
@@ -557,7 +593,7 @@ fn input(
 
 /// The tag-skill or the trait menu, for its sounds.
 fn list_menu(code: u16) -> UiMenu {
-    if code == menus::TAG_SKILLS {
+    if code == menus::TAG_SKILLS || code == menus::LOVE_TESTER {
         UiMenu::TagSkills
     } else {
         UiMenu::Traits
@@ -567,6 +603,7 @@ fn list_menu(code: u16) -> UiMenu {
 /// Apply one change to the open menu; what a list menu's sound is for it (list 5 items
 /// 41, 42): the chosen row moved, a row taken or given back (or refused), Reset, Done.
 fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op: Op, how: &str) -> Option<UiEvent> {
+    let text_most = st.text_most;
     let open = st.open.as_mut()?;
     let code = open.code();
     match open {
@@ -621,9 +658,7 @@ fn apply(st: &mut ChargenMenus, script: &mut ScriptState, sim: &mut SimState, op
                 st.navigated = st.navigated.wrapping_add(1);
             }
             match op {
-                Op::Step(by) => m.step(by),
-                Op::Select(i) => m.select(i),
-                Op::Scroll(by) => m.scroll_by(by),
+                Op::Step(_) | Op::Select(_) | Op::Scroll(_) | Op::ScrollText(_) => move_in(m, &op, text_most),
                 Op::Reset => {
                     m.reset();
                     info!("chargen: reset");
@@ -735,6 +770,11 @@ enum View {
     List(ListView),
 }
 
+/// What a menu drawn over the view is drawn for: the view's logical size, the safe insets,
+/// the units' scale and the view's pixels (`crate::interface::view_px`); the level-up menu's
+/// too.
+pub(crate) type FrameKey = (Vec2, crate::touch_safe_area::SafeInsets, f32, (f32, f32));
+
 #[allow(clippy::too_many_arguments)]
 fn draw_menus(
     mut commands: Commands,
@@ -750,7 +790,7 @@ fn draw_menus(
     tags: Option<Res<crate::tiles::tag_menu::TagTiles>>,
     soft_keyboard: Option<Res<crate::soft_keyboard::SoftKeyboard>>,
     (windows, safe): (Query<&Window, With<PrimaryWindow>>, Option<Res<crate::touch_safe_area::SafeInsets>>),
-    mut last_frame: Local<Option<(Vec2, crate::touch_safe_area::SafeInsets, f32)>>,
+    mut last_frame: Local<Option<FrameKey>>,
 ) {
     // The drawing's own decision, this frame's (`crate::tiles::trait_menu::drawn`): the menu
     // goes the frame its tiles draw, and comes back whole, its sheet as it stands, when they
@@ -764,7 +804,10 @@ fn draw_menus(
     }
     let view_px = windows.single().map_or(Vec2::new(1280.0, 720.0), |w| Vec2::new(w.width(), w.height()));
     let safe_insets = safe.as_deref().copied().unwrap_or_default();
-    let frame_key = (view_px, safe_insets, crate::interface::unit_scale());
+    // The view's pixels too: the whole-pixel lines (`crate::interface::line`) and the Sharp
+    // drawings are made for them, and a new resolution of the same logical size (another
+    // monitor's scaling) keeps the rest.
+    let frame_key = (view_px, safe_insets, crate::interface::unit_scale(), crate::interface::view_px());
     if st.open.is_some() && *last_frame != Some(frame_key) {
         st.dirty = true;
     }
@@ -796,7 +839,7 @@ fn draw_menus(
     };
     let bc = crate::interface::bc_supported(formats.as_deref());
     let st = st.into_inner();
-    let kit = st.kit.get_or_insert_with(|| draw::Kit::load(data.as_deref(), &mut images, bc));
+    let kit = st.kit.get_or_make(|| draw::Kit::load(data.as_deref(), &mut images, bc));
     let mut c = draw::Ctx { kit, data: data.as_deref(), images: &mut images, bc, glyphs: &glyphs };
     let ime = soft_keyboard.is_some_and(|k| k.enabled);
     let fit = match &view {
@@ -819,10 +862,17 @@ fn draw_menus(
         root.padding = pad;
     }
     let _units = fit.map(|(s, _)| crate::interface::units_at(s));
+    let mut most = 0;
     commands.spawn((root, GlobalZIndex(crate::interface::TOP_MENU_Z), crate::interface::top_menu_backing(), ChargenRoot)).with_children(|r| match &view {
         View::Name(m) => name::spawn(r, m, &mut c),
-        View::List(v) => lists::spawn(r, v, &mut c),
+        View::List(v) => most = lists::spawn(r, v, &mut c),
     });
+    if let View::List(v) = &view {
+        if most != st.text_most && most > 0 {
+            info!("chargen: description of row {} runs {most} line(s) past its box; it scrolls (shown from line {})", v.selected, v.text_scroll.min(most));
+        }
+    }
+    st.text_most = most;
 }
 
 /// [design, #2403] Synthetic logical/ineffective states for detector regressions.
@@ -874,7 +924,7 @@ pub fn report_list_progress_fixture(code: u16, step: usize) -> ChargenMenus {
         }
     };
     ChargenMenus {
-        open: Some(OpenMenu::List(ListMenu { code, sheet, selected: usize::from(step >= 1), scroll: usize::from(step >= 2), hover: (step >= 4).then_some(ListButton::Done) })),
+        open: Some(OpenMenu::List(ListMenu { code, sheet, selected: usize::from(step >= 1), scroll: usize::from(step >= 2), text_scroll: 0, hover: (step >= 4).then_some(ListButton::Done) })),
         navigated: step as u32,
         dirty: step >= 4,
         ..Default::default()
@@ -910,7 +960,7 @@ mod tests {
     fn a_tile_act_names_its_row_by_its_trait() {
         use fnv_game::chargen::TraitSheet;
         let sheet = TraitSheet { traits: vec![FormId(7), FormId(9)], chosen: Default::default(), max: 2, free: None };
-        let m = ListMenu { code: menus::TRAITS, sheet: lists::Sheet::Traits { now: sheet.clone(), start: sheet, allowed: vec![true, true] }, selected: 0, scroll: 0, hover: None };
+        let m = ListMenu { code: menus::TRAITS, sheet: lists::Sheet::Traits { now: sheet.clone(), start: sheet, allowed: vec![true, true] }, selected: 0, scroll: 0, text_scroll: 0, hover: None };
         assert_eq!(tile_ops(&m, TileAct::Hover(FormId(9))), vec![(Op::Select(1), "pointer")]);
         assert_eq!(tile_ops(&m, TileAct::Click(FormId(9))), vec![(Op::Select(1), "pointer"), (Op::Click, "click")]);
         assert!(tile_ops(&m, TileAct::Click(FormId(5))).is_empty(), "a trait no longer on the sheet");
@@ -927,7 +977,7 @@ mod tests {
     fn tag_tile_acts_resolve_skill_codes_and_special_stays_hand_built() {
         use fnv_game::chargen::{TagSheet, SpecialSheet};
         let tags = TagSheet { skills: vec![32, 35], tagged: Default::default(), locked: Default::default(), count: 4 };
-        let menu = ListMenu { code: menus::TAG_SKILLS, sheet: lists::Sheet::Tags { now: tags.clone(), start: tags }, selected: 0, scroll: 0, hover: None };
+        let menu = ListMenu { code: menus::TAG_SKILLS, sheet: lists::Sheet::Tags { now: tags.clone(), start: tags }, selected: 0, scroll: 0, text_scroll: 0, hover: None };
         assert_eq!(tile_ops(&menu, TileAct::SkillClick(35)), vec![(Op::Select(1), "pointer"), (Op::Click, "click")]);
         assert_eq!(tile_ops(&menu, TileAct::SkillHover(32)), vec![(Op::Select(0), "pointer")]);
         assert!(tile_ops(&menu, TileAct::Click(FormId(35))).is_empty());
@@ -935,7 +985,7 @@ mod tests {
         let mut st = ChargenMenus { open: Some(OpenMenu::List(menu)), generation: 8, ..Default::default() };
         assert_eq!(st.tags_open().unwrap().generation, 8); assert!(st.traits_open().is_none());
         let special = SpecialSheet::new([5; 7]);
-        st.open = Some(OpenMenu::List(ListMenu { code: menus::TAG_SKILLS, sheet: lists::Sheet::Special { now: special, start: special }, selected: 0, scroll: 0, hover: None }));
+        st.open = Some(OpenMenu::List(ListMenu { code: menus::TAG_SKILLS, sheet: lists::Sheet::Special { now: special, start: special }, selected: 0, scroll: 0, text_scroll: 0, hover: None }));
         assert!(st.tags_open().is_none());
         let Some(OpenMenu::List(menu)) = st.open.as_ref() else { panic!("missing sheet") };
         assert!(tile_ops(menu, TileAct::SkillClick(32)).is_empty());
@@ -951,6 +1001,47 @@ mod tests {
         assert_eq!(chargen_wheel_ops(1.0, true, true, None), vec![Op::Adjust(None, true)]);
         // Tag skills / traits still scroll.
         assert_eq!(chargen_wheel_ops(-1.0, true, false, None), vec![Op::Scroll(1)]);
+    }
+
+    #[test]
+    fn the_trait_description_scrolls_by_its_arrows_and_the_wheel_over_it() {
+        // #6552: the arrows beside the box scroll the text; the box itself takes no click.
+        assert_eq!(button_op(ListButton::TextUp), Some(Op::ScrollText(-1)));
+        assert_eq!(button_op(ListButton::TextDown), Some(Op::ScrollText(1)));
+        assert_eq!(button_op(ListButton::Text), None);
+        assert_eq!(button_op(ListButton::ScrollDown), Some(Op::Scroll(1)));
+        // The wheel over the box (or its arrows) scrolls the text, whatever the tweak says.
+        assert_eq!(chargen_wheel_ops(-1.0, false, false, Some(ListButton::Text)), vec![Op::ScrollText(1)]);
+        assert_eq!(chargen_wheel_ops(2.0, true, false, Some(ListButton::TextUp)), vec![Op::ScrollText(-2)]);
+        assert_eq!(chargen_wheel_ops(0.4, false, false, Some(ListButton::Text)), vec![]);
+        // Anywhere else (the list, a button) it scrolls the list.
+        assert_eq!(chargen_wheel_ops(-1.0, false, false, None), vec![Op::Scroll(1)]);
+        assert_eq!(chargen_wheel_ops(1.0, false, false, Some(ListButton::Done)), vec![Op::Scroll(-1)]);
+    }
+
+    #[test]
+    fn scrolling_the_trait_description_changes_only_the_text() {
+        let traits: Vec<FormId> = (1..=16).map(FormId).collect();
+        let sheet = rules::TraitSheet { traits, chosen: Default::default(), max: 2, free: None };
+        let mut m = ListMenu { code: menus::TRAITS, sheet: lists::Sheet::Traits { now: sheet.clone(), start: sheet, allowed: vec![true; 16] }, selected: 0, scroll: 0, text_scroll: 0, hover: None };
+        // The description reaches three lines past its box.
+        let most = 3;
+        for op in chargen_wheel_ops(-2.0, false, false, Some(ListButton::Text)) {
+            move_in(&mut m, &op, most);
+        }
+        assert_eq!((m.text_scroll, m.scroll), (2, 0), "the wheel over the box scrolls the text, not the list");
+        for _ in 0..2 {
+            move_in(&mut m, &button_op(ListButton::TextDown).unwrap(), most);
+        }
+        assert_eq!((m.text_scroll, m.scroll), (3, 0), "no further than the text reaches");
+        move_in(&mut m, &button_op(ListButton::TextUp).unwrap(), most);
+        assert_eq!((m.text_scroll, m.scroll), (2, 0));
+        for op in chargen_wheel_ops(-2.0, false, false, None) {
+            move_in(&mut m, &op, most);
+        }
+        assert_eq!((m.text_scroll, m.scroll), (2, 2), "the wheel over the list scrolls the list");
+        move_in(&mut m, &Op::Select(5), most);
+        assert_eq!(m.text_scroll, 0, "another trait's text starts at its top");
     }
 
 }

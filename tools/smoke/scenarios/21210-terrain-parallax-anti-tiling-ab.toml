@@ -1,0 +1,32 @@
+[[scenario]]
+name = "terrain-parallax-anti-tiling-ab"
+source = "[design, #7343] engine/nvforever/src/terrain.wesl `parallax_shift_taps`, engine/nvforever/src/terrain.rs \"Parallax\", docs/spec-notes/pbr-materials.md \"Terrain layers: parallax\" (\"With anti-tiling\"): over the generated DXT5 diffuses with a height map in the alpha (NVF_PLAY_TEST_PBR_GROUND_PACK=alpha-height) with Terrain anti-tiling on, the readback of terrain-alpha-height and terrain-parallax-ground-pack (NVF_PLAY_TEST_TERRAIN_PARALLAX_AB, engine/nvforever/src/terrain_parallax_ab.rs) on its own spot: at a grazing view the Terrain parallax switch alone changes the anti-tiled ground at the centre (the march over the anti-tiling taps moves what is drawn), head-on it changes it little. Engineering comparator policy (the aid's thresholds, set on the plain march's runs), not original-game pixels. Head-on (40 s) the check is not `still` but small and not a translation the march adds [observed: the run on 71804152ec, its shots measured by block matching]: A-B 2.40 levels on a contrast of 23.8 (0.10 of it, against 0.15 for the plain march's head-on, terrain-parallax-ground-pack), correlation 0.981, and the best whole-pixel fit (+2, +0) leaves 1.80 of the 2.40, so the measure says `unclear` (its `still` wants no fitted translation at all) and not `moved` (a fit must explain 70 %). Block shifts over the middle 560 x 400 px fit content moving inward towards the nadir by 0.031 px per px from it, the depth of a 0.03 pack (7.7 units) at 125 units over an average height of one half (0.061 x 0.5), plus a common part of (+0.6, -0.9) px, the 1-degree pitch's (about 0.9 px); so B is A with the expected radial relief, which over a 76 x 57 px box whose floors and tops are not laid out evenly (and the player's shadow in it) can fit a 2 px sideways move. The 40 s line is therefore held to: A-B under 7 levels (the still share, 0.3 x the contrast), an A-B correlation of at least 0.9 and `still` or `unclear`; a `moved` or `changed` head-on, or anything the measure could not judge, still fails"
+note = "When written (#7343) the verdicts were taken from the plain march's (terrain-alpha-height: grazing changed; terrain-parallax-ground-pack: head-on still), expected to hold over the anti-tiled taps since anti-tiling is the same in shots A and C. Shots are saved as terrain-parallax-anti-tiling-ab-shots/terrain_parallax_ab_<seconds>s_<a|b|c>.png: look at them first when a verdict is not the expected one."
+areas = ["renderer", "graphics", "terrain", "textures"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_parallax_ab.rs", "engine/nvforever/src/terrain_parallax_ab/",
+  "engine/nvf-assets/src/terrain_sampling.wesl", "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvf-assets/src/pbr_field/ground.rs", "engine/nvf-assets/src/pbr_field/ground/",
+]
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha-height", NVFOREVER_HOME = "terrain-parallax-anti-tiling-ab-home", NVF_PLAY_TEST_SHOT_DIR = "terrain-parallax-anti-tiling-ab-shots", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_TERRAIN_PARALLAX_AB = "9:grazing,40:head-on" }
+args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--no-grass", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,terrain-parallax,terrain-anti-tiling,no-eye-adaptation"]
+run_seconds = 75
+timeout = 240
+expect = [
+  { re = 'pbr ground pack: no sets; a diffuse for each landscape texture with the height map in its alpha', count = 1, label = "the generated alpha-height diffuses are in (the anti-tiled readback)" },
+  { re = 'terrain: first folded material with heights from diffuse alphas: [0-6] of [0-6] layers( and the base)? \(depth 0\.03\)', count = 1, label = "a folded material made under anti-tiling took the alphas" },
+  { re = 'terrain anti-tiling pipeline \d+ ready: path=folded height=off blend=off parallax=on', label = "the folded pipeline with the march over the anti-tiling taps compiled and is ready" },
+  { re = 'test aid NVF_PLAY_TEST_TERRAIN_PARALLAX_AB: 2 sequences of three shots: 9 s \(flip, grazing\), 40 s \(flip, head-on\)', count = 1 },
+  { re = 'terrain parallax ab at 9 s: under the centre: the landscape at .* [1-6] folded layers \([1-6] with height maps, the base too\).* shifted share (0\.[5-9]\d|1\.00)', label = "grazing: the view's centre is on ground the march moves (alpha heights, anti-tiled)" },
+  { re = 'terrain parallax ab at 9 s \(flip\): .*; changed$', count = 1, label = "grazing: the switch changes the anti-tiled ground, and off again is as before" },
+  { re = 'terrain parallax ab at 40 s \(flip\): A-B [0-6]\.\d+, .*correlation 0\.9\d+/\d\.\d+/\d\.\d+; (still|unclear)$', count = 1, label = "head-on: little change and no translation the march adds (the radial relief around the nadir may fit a whole pixel or two: see source)" },
+]
+forbid = [
+  { re = 'terrain parallax ab at (9 s .*; (bare|unclear|unsettled|flat)|40 s .*; (bare|unsettled|flat|moved|changed))$', label = "a readback the measure could not judge, or a head-on change or translation (terrain-parallax-anti-tiling-ab)" },
+  { re = 'terrain parallax ab.*FAIL', label = "no spot found, a sequence skipped, or a shot that could not be measured (terrain-parallax-anti-tiling-ab)" },
+  { text = "pbr ground pack: FAIL", label = "the ground pack was not written (terrain-parallax-anti-tiling-ab)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the march over the anti-tiling taps" },
+  { re = 'terrain anti-tiling pipeline \d+ failed', label = "an anti-tiled pipeline failed (terrain-parallax-anti-tiling-ab)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (terrain-parallax-anti-tiling-ab)" },
+  { text = "still being retried after", label = "a pipeline still retried at the cap (terrain-parallax-anti-tiling-ab)" },
+]
+manual = "Open terrain-parallax-anti-tiling-ab-shots/terrain_parallax_ab_9s_a.png and _b.png: the ridge grid in relief in b only, laid at anti-tiling's offset and turned places (no visible repeat grid in either); the 40 s pair alike at the centre."

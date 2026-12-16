@@ -1,0 +1,12 @@
+[[scenario]]
+name = "physics-rate-default"
+source = "docs/spec-notes/physics.md §5 (the physics rate): without --physics-hz and with no INI (an unattended run) the rate is the setting's default, 60"
+areas = ["physics"]
+paths = ["engine/nvf-play/src/phys_rate.rs", "engine/nvf-play/src/settings_layout.rs"]
+env = { NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = 'phys: physics rate 60 Hz \(the setting\)', count = 1, label = "60 by default" },
+  { re = 'physics rate: 60 Hz at exit, 60 Hz asked for; 0 switches by the guard', count = 1, label = "and no fallback" },
+]

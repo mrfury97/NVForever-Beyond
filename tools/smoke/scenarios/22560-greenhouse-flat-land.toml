@@ -1,0 +1,12 @@
+[[scenario]]
+name = "greenhouse-flat-land"
+source = "#5681: a LAND without heights (no VHGT) is flat at its worldspace's default land height, so the Sharecropper Farms greenhouses (GreenhouseWorld01, default 1000) have ground under the racks (crates/fnv-world/src/land.rs load_land, index.rs)"
+areas = ["world", "physics"]
+paths = ["crates/fnv-world/src/land.rs", "crates/fnv-world/src/index.rs"]
+# Cell (-1, -2)'s LAND 0x0012AED3 has layers but no VHGT; before the fix the player fell through to the water at z 0.
+args = ["--world", "GreenhouseWorld01", "--pos=-1500,-7700,1300", "--play", "--hour", "13", "--no-voice", "--no-messages"]
+run_seconds = 6
+expect = [
+  { re = 'player placed: feet \(-1500, -7700, 100\d\.\d\), ground z 1000\.0 \(Terrain \{ x: -1, y: -2 \}\), terrain z 1000\.0', label = "the player stands on the flat ground at the default height" },
+  { re = 'player starts above water', count = 0, label = "no fall to the water" },
+]

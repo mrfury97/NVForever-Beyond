@@ -1,0 +1,25 @@
+[[scenario]]
+name = "tiles-data-world-pointer"
+source = "[design] pipboy.md section 5.3.1, Astra's review of #1513's World Map: the pointer's own input on the World Map drawn from its tiles: a real left press and release on the map at the player's place asks to travel to the marker the highlight box takes there (the model's picking, one owner); the box is answered by keys; Place Marker's box is answered by the pointer's click on its No while the left button is held down across its closing (nothing under it acts, on the page's tiles or the map); Tab with Place Marker's box up closes the Pip-Boy and the box with it; opened again the World Map is drawn from its tiles with no box; with the Pip-Boy up no frame of either visit drawn by hand"
+note = "the pointer at canvas 477, 350, the map window's middle, where the map is centred on the player; Goodsprings' map marker is taken to lie within the highlight box's reach of the player's start [hypothesis until the first run: if none does, the press asks nothing and the travel lines fail; then point at a marker the run's 'world map highlights' line names]. The real press is NVF_PLAY_TEST_KEYS' mouse-left (the button state the model's picking reads); the box's answer is the Pip-Boy aid's click (the pointer events its answers take) at 477, 400, Place Marker's second answer No [hypothesis until the first run: the box's rows from its middle at 350, a line of font 2 and 20 a row; move the point to the No row the shot tiles_data_world_pointer_box.png shows]. The held mouse-left from 18.5 to 19.5 spans the aid's click at 19 that closes the box."
+areas = ["ui", "menus", "pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/view.rs", "engine/nvf-play/src/pipboy/data/travel.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/input.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=1,14:point=477:350,16.5:key=down,17:key=use,18:placemarker,19:click=477:400,21:placemarker,23.5:open,24.5:point=off,26:tab=2,28:close", NVF_PLAY_TEST_KEYS = "15:mouse-left:0.15,18.5:mouse-left:1.0,22:tab", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_SHOTS = "18.7:tiles_data_world_pointer_box.png,24:tiles_data_world_pointer_reopened.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 31
+expect = [
+  { re = 'test aid: real input Mouse\(Left\) pressed', min = 2, label = "the real left presses" },
+  { re = 'fast travel: (asks ".+" \(0x[0-9A-F]{8}\)|to .+ refused)', count = 1, label = "the press and release on the map at the marker asked to travel, once (the model's picking)" },
+  { re = 'fast travel: answered "(No|OK)"', count = 1, label = "the travel box answered by keys" },
+  { re = 'pipboy data: question box over the tiles \(2 answers\)', min = 2, label = "Place Marker's box over the tiles, twice" },
+  { re = 'test aid: pipboy clicked the screen at \(477, 400\)', count = 1, label = "the pointer's click on the box's answer" },
+  { text = 'pipboy map: answered "No"', count = 1, label = "the click answered No" },
+  { re = 'pipboy map: custom marker placed', count = 0, label = "no marker placed: the click took No, and the second box went with the Pip-Boy" },
+  { re = 'tiles: MapMenu (Button|Tab)\(.\) on its tiles', count = 0, label = "no click reached the page's tiles under the boxes, the left button held across the box's closing" },
+  { text = "pipboy: down", min = 2, label = "Tab with the second box up closed the Pip-Boy (as on the hand-built page), and the close at the end" },
+  { re = 'pipboy map: answered', count = 1, label = "the box closed by Tab took no answer" },
+  { text = "tiles: MapMenu draws world map from tiles", min = 2, label = "the World Map from its tiles, and again after the reopening" },
+  { re = 'tiles: MapMenu world map frames: [1-9]\d* from tiles, 0 by hand after a failed pass, 0 by hand with nothing prepared, \d+ by hand as the Pip-Boy came up or went down', count = 2, label = "each visit to the World Map, before and after the reopening: no frame by hand with the Pip-Boy up (frames as it rises or lowers counted apart)" },
+  { text = "MapMenu drawn by hand", count = 0, label = "no fallback warned of" },
+]
+order = [[{ re = 'fast travel: (asks|to .+ refused)' }, { re = 'fast travel: answered' }, { re = 'test aid: pipboy clicked the screen at \(477, 400\)' }, 'pipboy map: answered "No"', "pipboy: down", "tiles: MapMenu draws world map from tiles"]]

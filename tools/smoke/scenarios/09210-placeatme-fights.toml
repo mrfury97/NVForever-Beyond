@@ -1,0 +1,14 @@
+[[scenario]]
+name = "placeatme-fights"
+source = "owner 2026-10-16: creatures a script places (PlaceAtMe) never fought; they should sense the enemies around them from the moment they are placed (engine/nvforever/src/residents.rs take_created, fnv_game::Game::created_actors)"
+note = "a cazador (NVCrCazador 000E584D) placed at the player at 10 s by the script test aid in Goodsprings; the player's health raised to 5000 by the console, no god mode; the cazador should become a resident, sense the player and attack, its sting poisoning"
+areas = ["ai", "combat"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvf-play/src/dropped.rs", "crates/fnv-game/src/ai.rs", "crates/fnv-game/src/functions/objects.rs", "crates/fnv-sim/src/world.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "8:player.setav health 5000;8.5:close", NVF_PLAY_TEST_SCRIPT = "10:call:player:PlaceAtMe:NVCrCazador:1" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'ai \[[^\]]*\] .*(0x)?FF[0-9A-F]{6}: created by a script \(PlaceAtMe\)', label = "the placed cazador becomes a resident" },
+  { re = 'npc combat: .*(0x)?FF[0-9A-F]{6} fights the player', label = "it fights the player" },
+  { re = 'hit effect: CazadorPoison on the player by ', label = "its sting poisons the player" },
+]

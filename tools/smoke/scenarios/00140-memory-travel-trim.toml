@@ -1,0 +1,23 @@
+[[scenario]]
+name = "memory-travel-trim"
+source = "#5439, PR #7501, #7877: with a GPU budget known the start sets a byte bound on the texture cache's unused images (a quarter of it), and a travel whose load would peak over 85 % of the budget (what is held doubled, before a travel is measured) presses and trims the caches at once behind the loading screen, then watches the load and says its peak, logging the texture cache's bytes before and after (the GPU ledger, nvf_assets::release::GpuLedger); the stress samples carry the ledger's fields before the window's counts (engine/nvf-assets/src/release.rs, engine/nvforever/src/memory_budget.rs, engine/nvforever/src/stress_sample.rs)"
+note = "the test aid caps the GPU budget at 2048 MB, so the bound is 512 MB; Goodsprings on foot holds about 1,100 MB with small blocks (gpu-blocks-small-card's note), doubled over the 85 % of 2,048 MB, so the console's coc into the Prospector Saloon at 15 s (rtgi-entry-travel's way) asks for the trim; the trim's line comes on the frame after the travel"
+areas = ["renderer", "loading"]
+paths = ["engine/nvforever/src/memory_budget.rs", "engine/nvf-assets/src/release.rs", "engine/nvf-assets/src/texture.rs", "engine/nvforever/src/stress_sample.rs"]
+env = { NVF_PLAY_TEST_VRAM_MB = "2048", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SAMPLE = "4", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "15:coc GSProspectorSaloonInterior;15.3:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 30
+expect = [
+  { re = 'memory budget: .*; unused textures at most 512 MB$', count = 1, label = "the byte bound is a quarter of the test aid's 2048 MB" },
+  { re = 'memory budget: a travel: this process holds \d+ of 2048 MB of the GPU budget; the load may add \d+ MB \(taken as what is held\), up to \d+ MB, \d+ % of the budget: over 85 %, so the caches are pressed and trimmed before the place entered loads', count = 1, label = "the travel's plan (#7877): Goodsprings' use doubled passes 85 % of the 2048 MB, so it lets go before the load" },
+  { re = 'assets released at a travel \(this process held \d+ of 2048 MB of the GPU budget and the load may add \d+ MB, \d+ % at the peak, over 85 %\): \d+ models, \d+ actor parts, \d+ part materials, \d+ textures; before: textures [\d.]+ MB in use, [\d.]+ MB idle, in \d+ images .*; after: textures [\d.]+ MB in use, [\d.]+ MB idle, in \d+ images', count = 1, label = "the travel trims the caches once, with the ledger's bytes before and after" },
+  { re = 'stress sample: .*, ledger textures mb [\d.]+, ledger textures idle mb [\d.]+, ledger textures \d+, ledger bound released \d+, ledger bound released mb [\d.]+, startup frames \d+, hidden frames \d+, phase changes \d+, window \d+ ms, at ', min = 2, label = "the samples carry the ledger before the window's counts" },
+]
+order = [[
+  { re = 'memory budget: .*; unused textures at most 512 MB$', label = "the bound, at the start" },
+  "Travelling to",
+  { re = 'memory budget: a travel: ', label = "the plan, at the travel" },
+  { re = 'assets released at a travel \(', label = "the trim, after the travel" },
+  { re = 'memory budget: after a travel this process holds \d+ of 2048 MB; the load.s peak was \d+ MB \(\d+ %\), \d+ MB over the \d+ MB held at the travel; the most a travel.s load added this run: \d+ MB', label = "the watch's end, 10 s or more after the travel (#7877)" },
+]]
+forbid = ["Caught rendering error", "Mismatched pop_error_scope"]

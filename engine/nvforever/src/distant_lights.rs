@@ -106,10 +106,21 @@ pub const MIN_PIXELS: f32 = 2.0;
 /// The smallest half size in render pixels, under an upscaler whose render size is below the
 /// output's: a card under a render pixel would flicker between samples [design].
 pub const MIN_RENDER_PIXELS: f32 = 1.0;
-/// The least light per pixel a card widened to the pixel floor keeps (its own area over the
-/// area drawn, held to this) [design: 0.85 since the glows are added in display values,
-/// review round 2: a floored glow's centre pixel at about 0.5 display before fog].
+/// The least light per pixel a card widened to the pixel floor keeps in display mode
+/// (its own area over the area drawn, held to this) [design: 0.85 since the glows are added
+/// in display values, review round 2: a floored glow's centre pixel at about 0.5 display
+/// before fog].
 pub const FAR_FLOOR: f32 = 0.85;
+/// The least light per pixel a widened card keeps under Physical lighting, allowing distant
+/// minor lamps to dim naturally while bright landmarks still punch into HDR bloom [design].
+pub const PHYSICAL_FAR_FLOOR: f32 = 0.42;
+/// Gentle upward lift (game units) applied to placed `LIGH` glows under Physical lighting so
+/// coarse distant terrain LOD does not bury campfires and ground lanterns; Display-value
+/// lighting draws them at the light [design].
+pub const LOW_LIGHT_LIFT: f32 = 18.0;
+/// Maximum dusk onset shift (degrees of sun elevation) under full overcast in Physical mode
+/// so towns light up earlier beneath storm/overcast skies [design].
+pub const OVERCAST_DUSK_BIAS: f32 = 5.0;
 /// The reach's last cells, over which the glows fade out [design].
 pub const FADE_CELLS: f32 = 2.0;
 /// The brightest a glow's core is, as a share of its colour (display values; the sum with
@@ -174,6 +185,8 @@ pub struct Limits {
     pub cap: usize,
     /// The brightest a glow's core is, as a share of its colour.
     pub peak: f32,
+    /// The least light per pixel a card widened to the pixel floor keeps.
+    pub far_floor: f32,
     /// Cells a listing job reads at most.
     pub cells_per_job: usize,
     /// Models one scan reads at most.
@@ -181,18 +194,17 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// Display-value lighting: [`REACH_CELLS`], [`CAP`], [`PEAK`], [`CELLS_PER_JOB`] and
-    /// [`MODELS_PER_SCAN`].
-    pub const DISPLAY: Limits = Limits { reach_cells: REACH_CELLS, cap: CAP, peak: PEAK, cells_per_job: CELLS_PER_JOB, models_per_scan: MODELS_PER_SCAN };
+    /// Display-value lighting: [`REACH_CELLS`], [`CAP`], [`PEAK`], [`FAR_FLOOR`],
+    /// [`CELLS_PER_JOB`] and [`MODELS_PER_SCAN`].
+    pub const DISPLAY: Limits = Limits { reach_cells: REACH_CELLS, cap: CAP, peak: PEAK, far_floor: FAR_FLOOR, cells_per_job: CELLS_PER_JOB, models_per_scan: MODELS_PER_SCAN };
 
     /// Physical lighting (`nvf_assets::authored::physical_pbr`): twice the reach (24 cells) so
     /// far landmarks such as the Strip still glow across the basin at dusk, a cap of 1400 so
-    /// 4x the area keeps distant towns populated, a linear radiance peak of 3.2 (applied after
-    /// sRGB decode of the normalized hue so fades stay proportional and shafts do not blow up),
-    /// and twice the listing budget (64 cells per job, 2048 models per scan) to list the about
-    /// four times larger area in fewer jobs. All five are look and budget choices of ours,
-    /// fitted by picture, not taken from the original [design].
-    pub const PHYSICAL: Limits = Limits { reach_cells: 24, cap: 1400, peak: 3.2, cells_per_job: 64, models_per_scan: 2048 };
+    /// 4x the area keeps distant towns populated, a linear radiance peak of 4.8 driving tight
+    /// incandescent pinpoint cores into HDR bloom, a lower distance floor ([`PHYSICAL_FAR_FLOOR`])
+    /// so far minor lamps dim naturally, and twice the listing budget (64 cells per job, 2048
+    /// models per scan). All choices are fitted by picture, not taken from the original [design].
+    pub const PHYSICAL: Limits = Limits { reach_cells: 24, cap: 1400, peak: 4.8, far_floor: PHYSICAL_FAR_FLOOR, cells_per_job: 64, models_per_scan: 2048 };
 
     /// The run's set: [`Self::PHYSICAL`] under Physical lighting, else [`Self::DISPLAY`]. The
     /// one place the budget reads the lighting mode (fixed at the start of the run); the
@@ -439,26 +451,29 @@ pub struct CellList {
 }
 
 /// The glow sources of a static placed by `transform` (scale `scale`) whose model glows as
-/// `g`, steady, strength 1: its round glow (unless every glowing part is long) at the round
-/// shapes' centre taken by the reference's transform, its radius scaled by the reference's
-/// scale and [`GLOW_RADIUS_SCALE`], the model's colour; and a shaft per long part, its ends
-/// taken by the transform, its widths by the scale, standing in for a light of radius half
-/// its length × [`GLOW_RADIUS_SCALE`] (for the budget and its round fallback), with a round
-/// core of [`SOURCE_CORE`] at a directed shaft's source end.
-pub fn static_source(s: &PlacedStatic, g: &ModelGlow) -> Vec<SourceLight> {
+/// `g`, steady, of strength 1 or, with `by_model` (Physical lighting, [`resolve`]), carrying
+/// the model's calibrated relative intensity (`g.intensity`): its round
+/// glow (unless every glowing part is long) at the round shapes' centre taken by the
+/// reference's transform, its radius scaled by the reference's scale and
+/// [`GLOW_RADIUS_SCALE`], the model's colour; and a shaft per long part, its ends taken by
+/// the transform, its widths by the scale, standing in for a light of radius half its
+/// length × [`GLOW_RADIUS_SCALE`] (for the budget and its round fallback), with a round
+/// core of [`SOURCE_CORE`] scaled by intensity at a directed shaft's source end.
+pub fn static_source(s: &PlacedStatic, g: &ModelGlow, by_model: bool) -> Vec<SourceLight> {
     let mut out = Vec::new();
+    let intensity = if by_model && g.intensity.is_finite() && g.intensity > 0.0 { g.intensity } else { 1.0 };
     if !g.shafts_only {
         let at = s.transform.transform_point3(Vec3::from_array(g.centre));
-        out.push(SourceLight { form_id: s.form_id, pos: at.to_array(), color: g.colour, radius: (g.radius * s.scale * GLOW_RADIUS_SCALE).max(1.0), strength: 1.0, motion: 0, start_enabled: s.start_enabled, shaft: None, halo: false, in_ring: s.in_ring });
+        out.push(SourceLight { form_id: s.form_id, pos: at.to_array(), color: g.colour, radius: (g.radius * s.scale * GLOW_RADIUS_SCALE).max(1.0), strength: intensity, motion: 0, start_enabled: s.start_enabled, shaft: None, halo: false, in_ring: s.in_ring });
     }
     for sh in g.shafts.iter().flatten() {
         let (a, b) = (s.transform.transform_point3(Vec3::from_array(sh.a)), s.transform.transform_point3(Vec3::from_array(sh.b)));
         let seg = Segment { a: a.to_array(), b: b.to_array(), width_a: sh.width_a * s.scale, width_b: sh.width_b * s.scale, directed: sh.directed };
         let reach = seg.length().max(seg.width_a).max(seg.width_b) * 0.5;
-        out.push(SourceLight { form_id: s.form_id, pos: ((a + b) * 0.5).to_array(), color: sh.colour, radius: (reach * GLOW_RADIUS_SCALE).max(1.0), strength: 1.0, motion: 0, start_enabled: s.start_enabled, shaft: Some(seg), halo: false, in_ring: s.in_ring });
+        out.push(SourceLight { form_id: s.form_id, pos: ((a + b) * 0.5).to_array(), color: sh.colour, radius: (reach * GLOW_RADIUS_SCALE).max(1.0), strength: intensity.min(1.6), motion: 0, start_enabled: s.start_enabled, shaft: Some(seg), halo: false, in_ring: s.in_ring });
         // The lamp at a directed shaft's source: a small round core.
         if seg.directed {
-            out.push(SourceLight { form_id: s.form_id, pos: seg.a, color: sh.colour, radius: (seg.width_a * GLOW_RADIUS_SCALE).max(1.0), strength: SOURCE_CORE, motion: 0, start_enabled: s.start_enabled, shaft: None, halo: false, in_ring: s.in_ring });
+            out.push(SourceLight { form_id: s.form_id, pos: seg.a, color: sh.colour, radius: (seg.width_a * GLOW_RADIUS_SCALE).max(1.0), strength: SOURCE_CORE * intensity.min(1.5), motion: 0, start_enabled: s.start_enabled, shaft: None, halo: false, in_ring: s.in_ring });
         }
     }
     out
@@ -509,10 +524,13 @@ pub fn list_cell(lo: &LoadOrder, schema: &EsmSchema, index: &fnv_world::WorldInd
 }
 
 /// A cell's glow sources: its lights and the statics whose model's glow is known to be
-/// there (`glow`: `Some(Some(_))` glows, `Some(None)` does not, `None` not read yet).
+/// there (`glow`: `Some(Some(_))` glows, `Some(None)` does not, `None` not read yet). The
+/// statics take their model's intensity under Physical lighting only (fixed at the start of
+/// the run, as [`Limits::active`]); under Display-value lighting each has strength 1.
 pub fn resolve(cell: &CellList, glow: impl Fn(&str) -> Option<Option<ModelGlow>>) -> Vec<SourceLight> {
+    let by_model = nvf_assets::authored::physical_pbr();
     let mut out = cell.lights.clone();
-    out.extend(cell.statics.iter().filter_map(|s| glow(&s.model).flatten().map(|g| static_source(s, &g))).flatten());
+    out.extend(cell.statics.iter().filter_map(|s| glow(&s.model).flatten().map(|g| static_source(s, &g, by_model))).flatten());
     out
 }
 
@@ -880,11 +898,204 @@ pub fn night_share(elevation: f32) -> f32 {
     1.0 - fnv_world::sky::smoothstep(NIGHT.0, NIGHT.1, elevation)
 }
 
+/// The share of the glows shown under overcast/storm skies (`overcast` in `0..1`): biases
+/// twilight onset earlier by up to [`OVERCAST_DUSK_BIAS`] degrees so towns light up under
+/// darkened overcast twilight [design].
+pub fn night_share_with_overcast(elevation: f32, overcast: f32) -> f32 {
+    let bias = overcast.clamp(0.0, 1.0) * OVERCAST_DUSK_BIAS;
+    1.0 - fnv_world::sky::smoothstep(NIGHT.0 + bias, NIGHT.1 + bias, elevation)
+}
+
 /// The kinds of glow card, the shader's `shape.w` (distant_lights.wesl).
 pub const CARD_ROUND: f32 = 0.0;
 pub const CARD_SHAFT: f32 = 1.0;
 pub const CARD_SHAFT_DIRECTED: f32 = 2.0;
 pub const CARD_HALO: f32 = 3.0;
+/// Macro town skyglow dome (Physical lighting only).
+pub const CARD_SKYGLOW: f32 = 4.0;
+/// Subtle ground-bounce light pool beneath a cluster (Physical lighting only).
+pub const CARD_POOL: f32 = 5.0;
+
+/// Cluster radii (game units) used to aggregate dense clusters into unified town skyglow
+/// domes (large enough that a settlement never splits across grid boundaries) and localized
+/// ground-bounce pools [design].
+const SKYGLOW_CLUSTER_RADIUS: f32 = 5500.0;
+const POOL_CLUSTER_RADIUS: f32 = 2400.0;
+/// Maximum synthesized skyglow domes and ground-bounce pools drawn per rebuild [design].
+const MAX_SKYGLOWS: usize = 32;
+const MAX_POOLS: usize = 48;
+
+/// A synthesized settlement-scale atmospheric card (Physical lighting): either an upward
+/// skyglow dome ([`CARD_SKYGLOW`]) over a town cluster or a flattened ground-bounce pool
+/// ([`CARD_POOL`]) hugging the terrain beneath a cluster [design].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MacroGlow {
+    pub pos: [f32; 3],
+    /// Normalized display hue (0..1).
+    pub color: [f32; 3],
+    /// World-space half-width (game units).
+    pub half: f32,
+    /// Linear HDR strength (multiplied by night share, not pinpoint peak).
+    pub strength: f32,
+    /// [`CARD_SKYGLOW`] or [`CARD_POOL`].
+    pub kind: f32,
+}
+
+/// Smooth weather overcast/turbidity estimate (`0..1`) derived purely from weather
+/// classification, rain, and fog far distance (no sun-elevation blueness step, so twilight
+/// transitions never jump).
+pub fn sky_overcast(sky: &SkyState) -> f32 {
+    let of = |w: &fnv_world::sky::Weather| -> f32 {
+        if w.rainy || (w.classification & 4) != 0 {
+            0.85
+        } else if (w.classification & 2) != 0 {
+            0.55
+        } else {
+            0.0
+        }
+    };
+    let cur = of(&sky.weather);
+    let class_overcast = match &sky.prev {
+        Some(p) => {
+            let old = of(p);
+            old + (cur - old) * sky.fade.clamp(0.0, 1.0)
+        }
+        None => cur,
+    };
+    let fog_turbidity = sky
+        .fog()
+        .map_or(0.0, |(_, far, _)| 1.0 - fnv_world::sky::smoothstep(6_000.0, 28_000.0, far));
+    class_overcast.max(fog_turbidity * 0.75).clamp(0.0, 1.0)
+}
+
+/// Aggregate dense clusters of `chosen` glows into macro town skyglow domes and subtle
+/// ground-bounce pools (Physical lighting). Uses distance-based clustering so towns never
+/// split across arbitrary grid lines, and stores turbidity-independent base strength so
+/// `distant_lights.wesl` tracks live weather transitions smoothly without mesh rebuilds;
+/// driven purely by spatial flux density, never by cell or town names [design].
+pub fn synthesize_macro_glows(chosen: &[Glow], eye: Vec3) -> Vec<MacroGlow> {
+    if chosen.len() < 2 {
+        return Vec::new();
+    }
+    struct Cluster {
+        count: usize,
+        flux: f32,
+        pos_sum: Vec3,
+        color_sum: Vec3,
+        min_z: f32,
+        max_z: f32,
+        points: Vec<Vec2>,
+    }
+    impl Cluster {
+        fn centroid(&self) -> Vec3 {
+            self.pos_sum / self.flux.max(1e-5)
+        }
+    }
+    let cluster_by = |radius: f32| -> Vec<Cluster> {
+        let mut items: Vec<(f32, Vec3, Vec3)> = chosen
+            .iter()
+            .filter_map(|g| {
+                let max_c = g.color.iter().copied().fold(0.0f32, f32::max);
+                let flux = (g.strength * max_c).max(0.0);
+                (flux > 1e-4).then(|| (flux, Vec3::from_array(g.pos), Vec3::from_array(g.color)))
+            })
+            .collect();
+        items.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.x.total_cmp(&b.1.x)).then(a.1.y.total_cmp(&b.1.y)));
+        let r2 = radius * radius;
+        let mut clusters: Vec<Cluster> = Vec::new();
+        for (flux, p, col) in items {
+            let p2 = Vec2::new(p.x, p.y);
+            let hit = clusters.iter().position(|c| {
+                let cen = c.centroid();
+                Vec2::new(cen.x, cen.y).distance_squared(p2) <= r2
+            });
+            match hit {
+                Some(i) => {
+                    let c = &mut clusters[i];
+                    c.count += 1;
+                    c.flux += flux;
+                    c.pos_sum += p * flux;
+                    c.color_sum += col * flux;
+                    c.min_z = c.min_z.min(p.z);
+                    c.max_z = c.max_z.max(p.z);
+                    c.points.push(p2);
+                }
+                None => clusters.push(Cluster {
+                    count: 1,
+                    flux,
+                    pos_sum: p * flux,
+                    color_sum: col * flux,
+                    min_z: p.z,
+                    max_z: p.z,
+                    points: vec![p2],
+                }),
+            }
+        }
+        clusters
+    };
+    let norm_hue = |c: Vec3| -> [f32; 3] {
+        let top = c.max_element();
+        if top > 1e-5 { (c / top).to_array() } else { [1.0, 0.85, 0.6] }
+    };
+    let mut skyglows: Vec<(f32, MacroGlow)> = Vec::new();
+    for c in cluster_by(SKYGLOW_CLUSTER_RADIUS) {
+        if c.count < 5 || c.flux < 5.0 {
+            continue;
+        }
+        let centroid = c.centroid();
+        let c2 = Vec2::new(centroid.x, centroid.y);
+        let rms = (c.points.iter().map(|pt| pt.distance_squared(c2)).sum::<f32>() / c.points.len().max(1) as f32).sqrt();
+        let base_hue = Vec3::from_array(norm_hue(c.color_sum / c.flux));
+        let dome_density = ((c.flux - 4.5) / 22.0).clamp(0.0, 1.0).sqrt();
+        let dome_color = norm_hue(base_hue.lerp(Vec3::new(1.0, 0.78, 0.52), 0.30));
+        // Anchor dome height near the flux centroid (clamped rise toward max_z) so a single
+        // tall tower spire never pulls the whole town skyglow thousands of units upward.
+        let dome_z = centroid.z + (c.max_z - centroid.z).clamp(0.0, 400.0) + 160.0 + rms * 0.12;
+        let d2 = centroid.distance_squared(eye) + CELL_SIZE * CELL_SIZE;
+        skyglows.push((
+            c.flux / d2,
+            MacroGlow {
+                pos: [centroid.x, centroid.y, dome_z],
+                color: dome_color,
+                half: (rms * 2.1 + 1600.0).clamp(1800.0, 4800.0),
+                strength: 0.025 + 0.085 * dome_density,
+                kind: CARD_SKYGLOW,
+            },
+        ));
+    }
+    let mut pools: Vec<(f32, MacroGlow)> = Vec::new();
+    for c in cluster_by(POOL_CLUSTER_RADIUS) {
+        if c.count < 2 || c.flux < 2.0 {
+            continue;
+        }
+        let centroid = c.centroid();
+        let c2 = Vec2::new(centroid.x, centroid.y);
+        let rms = (c.points.iter().map(|pt| pt.distance_squared(c2)).sum::<f32>() / c.points.len().max(1) as f32).sqrt();
+        let base_hue = Vec3::from_array(norm_hue(c.color_sum / c.flux));
+        let pool_density = ((c.flux - 1.8) / 15.0).clamp(0.0, 1.0).sqrt();
+        let pool_color = norm_hue(base_hue.lerp(Vec3::new(1.0, 0.80, 0.56), 0.18));
+        // Anchor pool near the lower edge of the cluster without letting a deep ravine pull it
+        // underground.
+        let pool_z = centroid.z - (centroid.z - c.min_z).clamp(0.0, 120.0) + 55.0;
+        let d2 = centroid.distance_squared(eye) + CELL_SIZE * CELL_SIZE;
+        pools.push((
+            c.flux / d2,
+            MacroGlow {
+                pos: [centroid.x, centroid.y, pool_z],
+                color: pool_color,
+                half: (rms * 1.10 + 260.0).clamp(320.0, 1150.0),
+                strength: 0.04 + 0.095 * pool_density,
+                kind: CARD_POOL,
+            },
+        ));
+    }
+    let by_score = |a: &(f32, MacroGlow), b: &(f32, MacroGlow)| b.0.total_cmp(&a.0).then(a.1.pos[0].total_cmp(&b.1.pos[0])).then(a.1.pos[1].total_cmp(&b.1.pos[1]));
+    skyglows.sort_by(by_score);
+    skyglows.truncate(MAX_SKYGLOWS);
+    pools.sort_by(by_score);
+    pools.truncate(MAX_POOLS);
+    skyglows.into_iter().chain(pools).map(|(_, m)| m).collect()
+}
 
 /// The integral of a round card's profile ([`card_profile`], `exp(-4 r²) (1 - r²)`) over a
 /// card of half size 1, in closed form: 2π ∫₀¹ r p(r) dr = π ∫₀¹ e^(-4u) (1 - u) du
@@ -981,6 +1192,13 @@ pub fn card_profile(corner: [f32; 2], kind: f32) -> f32 {
     if r2 >= 1.0 {
         return 0.0;
     }
+    if kind > 3.5 && kind < 4.5 {
+        let up_mask = fnv_world::sky::smoothstep(-0.45, 0.22, corner[1]);
+        return (-1.8 * r2).exp() * (1.0 - r2) * (1.0 - r2) * up_mask;
+    }
+    if kind >= 4.5 {
+        return (-3.0 * r2).exp() * (1.0 - r2) * (1.0 - r2);
+    }
     if kind > 2.5 {
         return (1.0 - HALO_SHARE) * (-14.0 * r2).exp() + HALO_SHARE * (-3.0 * r2).exp() * (1.0 - r2);
     }
@@ -1012,18 +1230,24 @@ pub fn axial_corners(a: Vec3, b: Vec3, half_a: f32, half_b: f32, eye: Vec3) -> O
     Some([a - sa * half_a, a + sa * half_a, b + sb * half_b, b - sb * half_b])
 }
 
-/// One mesh of camera-facing cards for `glows` (distant_lights.wesl), positions relative
-/// to `origin` (game space). Per vertex: POSITION the card's centre; UV_0 its corner;
-/// UV_1 its round half size and motion + phase; COLOR its normalized display hue in rgb
-/// and strength in alpha; NORMAL a shaft's half vector from the centre to its bright end `a`
-/// (zero for a round card); TANGENT a shaft's half widths at `a` and `b`, its light per
-/// pixel ([`shaft_factor`]), and the card's kind (`CARD_*`).
-pub fn glow_mesh(glows: &[Glow], origin: Vec3) -> Mesh {
-    let n = glows.len();
+/// One mesh of camera-facing cards for `glows` and optional settlement-scale `macros`
+/// (distant_lights.wesl), positions relative to `origin` (game space). Per vertex: POSITION
+/// the card's centre; UV_0 its corner; UV_1 its round half size and motion + phase; COLOR
+/// its normalized display hue in rgb and strength in alpha; NORMAL a shaft's half vector
+/// from the centre to its bright end `a` (zero for a round card); TANGENT a shaft's half
+/// widths at `a` and `b`, its light per pixel ([`shaft_factor`]), and the card's kind
+/// (`CARD_*`). `physical` (Physical lighting): a placed light's card is raised by
+/// [`LOW_LIGHT_LIFT`].
+pub fn glow_mesh_with_macros(glows: &[Glow], macros: &[MacroGlow], origin: Vec3, physical: bool) -> Mesh {
+    let n = glows.len() + macros.len();
     let (mut pos, mut corner, mut size, mut color, mut idx) = (Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(6 * n));
     let (mut offset, mut shape) = (Vec::with_capacity(4 * n), Vec::with_capacity(4 * n));
     for g in glows {
-        let at = (Vec3::from_array(g.pos) - origin).to_array();
+        let mut world_pos = Vec3::from_array(g.pos);
+        if physical && g.halo && g.shaft.is_none() {
+            world_pos.z += LOW_LIGHT_LIFT;
+        }
+        let at = (world_pos - origin).to_array();
         let first = pos.len() as u32;
         let (half, card) = match &g.shaft {
             Some(seg) => {
@@ -1046,6 +1270,19 @@ pub fn glow_mesh(glows: &[Glow], origin: Vec3) -> Mesh {
         }
         idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
     }
+    for m in macros {
+        let at = (Vec3::from_array(m.pos) - origin).to_array();
+        let first = pos.len() as u32;
+        for c in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+            pos.push(at);
+            corner.push(c);
+            size.push([m.half, 0.0]);
+            color.push([m.color[0], m.color[1], m.color[2], m.strength]);
+            offset.push([0.0; 3]);
+            shape.push([0.0, 0.0, 1.0, m.kind]);
+        }
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, offset);
@@ -1057,13 +1294,23 @@ pub fn glow_mesh(glows: &[Glow], origin: Vec3) -> Mesh {
     mesh
 }
 
+/// One mesh of camera-facing cards for `glows` without macro cards, as Display-value
+/// lighting draws them (see [`glow_mesh_with_macros`]).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn glow_mesh(glows: &[Glow], origin: Vec3) -> Mesh {
+    glow_mesh_with_macros(glows, &[], origin, false)
+}
+
 /// The `GlowParams` uniform of distant_lights.wesl.
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct GlowParams {
-    /// x: night share × [`PEAK`]; y, z: reach fade start and end; w: [`MIN_PIXELS`].
+    /// x: night share × [`Limits::peak`]; y, z: reach fade start and end; w: [`MIN_PIXELS`].
     pub shape: Vec4,
-    /// x: [`FAR_FLOOR`]; y: [`SHIMMER`]; z: [`MIN_RENDER_PIXELS`]; w: [`HALO_SHARE`].
+    /// x: [`Limits::far_floor`]; y: [`SHIMMER`]; z: [`MIN_RENDER_PIXELS`]; w: [`HALO_SHARE`].
     pub extra: Vec4,
+    /// x: raw night share (0..1, for macro skyglow/pool cards); y: weather turbidity (0..1);
+    /// z, w: unused.
+    pub atmo: Vec4,
 }
 
 /// Live overlay tuning multipliers for Distant Lights (`distant_lights.rs`).
@@ -1086,15 +1333,16 @@ impl Default for DistantLightsTuning {
 
 impl GlowParams {
     #[cfg_attr(not(test), allow(dead_code))]
-    fn at(night: f32, limits: &Limits) -> GlowParams {
-        Self::at_tuned(night, limits, DistantLightsTuning::default())
+    fn at(night: f32, turbidity: f32, limits: &Limits) -> GlowParams {
+        Self::at_tuned(night, turbidity, limits, DistantLightsTuning::default())
     }
 
-    fn at_tuned(night: f32, limits: &Limits, t: DistantLightsTuning) -> GlowParams {
+    fn at_tuned(night: f32, turbidity: f32, limits: &Limits, t: DistantLightsTuning) -> GlowParams {
         let reach = limits.reach_units();
         GlowParams {
             shape: Vec4::new(night * limits.peak * t.brightness_scale, reach - FADE_CELLS * CELL_SIZE, reach, MIN_PIXELS),
-            extra: Vec4::new(FAR_FLOOR, SHIMMER * t.shimmer_scale, MIN_RENDER_PIXELS, (HALO_SHARE * t.halo_scale).clamp(0.0, 1.0)),
+            extra: Vec4::new(limits.far_floor, SHIMMER * t.shimmer_scale, MIN_RENDER_PIXELS, (HALO_SHARE * t.halo_scale).clamp(0.0, 1.0)),
+            atmo: Vec4::new(night, turbidity.clamp(0.0, 1.0), 0.0, 0.0),
         }
     }
 }
@@ -1217,6 +1465,7 @@ pub struct DistantLights {
     hidden: bool,
     material: Option<Handle<GlowMaterial>>,
     night: f32,
+    turbidity: f32,
     stats: Stats,
     /// The static models' glows (main thread only).
     models: GlowModels,
@@ -1558,8 +1807,10 @@ fn update(
         st.relist_for_markers(markers);
     }
     // By day nothing is listed, checked or built; the mesh is hidden and a scan stopped.
+    let physical = nvf_assets::authored::physical_pbr();
     let elevation = sky.as_deref().map_or(90.0, |s| s.sun_elevation());
-    let night = night_share(elevation);
+    let overcast = sky.as_deref().map_or(0.0, sky_overcast);
+    let night = if physical { night_share_with_overcast(elevation, overcast) } else { night_share(elevation) };
     let hide = night <= 0.0;
     if let Some(e) = st.entity {
         if hide != st.hidden {
@@ -1661,23 +1912,25 @@ fn update(
     };
     st.poll_merges();
     st.check_present(&shows, CHECKS_PER_FRAME);
-    // The material: made once, its night share kept current.
+    // The material: made once, its night share, weather turbidity, and live tuning kept current.
     let dl_t = tuning.as_deref().copied().unwrap_or_default();
     let material = match &st.material {
         Some(h) => h.clone(),
         None => {
-            let h = materials.add(GlowMaterial { params: GlowParams::at_tuned(night, limits, dl_t) });
+            let h = materials.add(GlowMaterial { params: GlowParams::at_tuned(night, overcast, limits, dl_t) });
             st.night = night;
+            st.turbidity = overcast;
             *last_tuning = Some(dl_t);
             st.material = Some(h.clone());
             h
         }
     };
-    if (night - st.night).abs() > 0.002 || *last_tuning != Some(dl_t) {
+    if (night - st.night).abs() > 0.002 || (overcast - st.turbidity).abs() > 0.01 || *last_tuning != Some(dl_t) {
         st.night = night;
+        st.turbidity = overcast;
         *last_tuning = Some(dl_t);
         if let Some(mut m) = materials.get_mut(&material) {
-            m.params = GlowParams::at_tuned(night, limits, dl_t);
+            m.params = GlowParams::at_tuned(night, overcast, limits, dl_t);
         }
     }
     // The mesh again when the centre, view octant, a cell's share or its present lights changed.
@@ -1688,7 +1941,10 @@ fn update(
         let ring_level = ring.and_then(|r| r.cells.get(&g)).map_or(0.0, |s| s.level);
         (cell_share_settled(g, loaded, grid, radius, settled), ring_cell_share_settled(g, loaded, ring_level, grid, radius, settled))
     };
-    let octant = yaw_octant(forward);
+    let total_candidates: usize = st.want.iter().filter_map(|g| st.glows.get(g).map(|cg| cg.glows.len())).sum();
+    // Only key rebuilds on view heading when total candidates exceed the cap; under cap
+    // every light is drawn regardless of camera yaw.
+    let octant = if total_candidates > limits.cap { yaw_octant(forward) } else { 0 };
     let key = (c, octant, st.digest(share));
     if st.built != Some(key) {
         st.built = Some(key);
@@ -1702,7 +1958,8 @@ fn update(
             }
             st.mesh = None;
         } else {
-            let mut built = Some(glow_mesh(&chosen, origin));
+            let macros = if physical { synthesize_macro_glows(&chosen, eye) } else { Vec::new() };
+            let mut built = Some(glow_mesh_with_macros(&chosen, &macros, origin, physical));
             let reused = if let Some(mut m) = st.mesh.as_ref().and_then(|h| meshes.get_mut(h)) {
                 *m = built.take().expect("set above");
                 true
@@ -1951,9 +2208,9 @@ mod tests {
     /// set doubles the reach; the wanted cells reach as far as each set says and no farther.
     #[test]
     fn limits_sets_and_their_wanted_cells() {
-        assert_eq!(Limits::DISPLAY, Limits { reach_cells: REACH_CELLS, cap: CAP, peak: PEAK, cells_per_job: CELLS_PER_JOB, models_per_scan: MODELS_PER_SCAN });
+        assert_eq!(Limits::DISPLAY, Limits { reach_cells: REACH_CELLS, cap: CAP, peak: PEAK, far_floor: FAR_FLOOR, cells_per_job: CELLS_PER_JOB, models_per_scan: MODELS_PER_SCAN });
         assert_eq!((Limits::DISPLAY.reach_cells, Limits::DISPLAY.cap), (12, 400));
-        assert_eq!(Limits::PHYSICAL, Limits { reach_cells: 24, cap: 1400, peak: 3.2, cells_per_job: 64, models_per_scan: 2048 });
+        assert_eq!(Limits::PHYSICAL, Limits { reach_cells: 24, cap: 1400, peak: 4.8, far_floor: PHYSICAL_FAR_FLOOR, cells_per_job: 64, models_per_scan: 2048 });
         // The tests run without Physical lighting fixed for the run.
         assert_eq!(*Limits::active(), Limits::DISPLAY);
         let mut counts = Vec::new();
@@ -2007,15 +2264,17 @@ mod tests {
     #[test]
     fn glow_params_fade_band_follows_the_reach() {
         for limits in [Limits::DISPLAY, Limits::PHYSICAL] {
-            let p = GlowParams::at(0.5, &limits);
+            let p = GlowParams::at(0.5, 0.25, &limits);
             let reach = limits.reach_units();
             assert_eq!(p.shape.z, reach, "{limits:?}");
             assert!(p.shape.y < p.shape.z);
             assert_eq!(p.shape.z - p.shape.y, FADE_CELLS * CELL_SIZE);
             assert_eq!(p.shape.x, 0.5 * limits.peak);
+            assert_eq!(p.extra.x, limits.far_floor);
+            assert_eq!((p.atmo.x, p.atmo.y), (0.5, 0.25));
         }
-        assert_eq!(GlowParams::at(1.0, &Limits::PHYSICAL).shape.z, 24.0 * CELL_SIZE);
-        assert_eq!(GlowParams::at(1.0, &Limits::DISPLAY).shape.z, 12.0 * CELL_SIZE);
+        assert_eq!(GlowParams::at(1.0, 0.0, &Limits::PHYSICAL).shape.z, 24.0 * CELL_SIZE);
+        assert_eq!(GlowParams::at(1.0, 0.0, &Limits::DISPLAY).shape.z, 12.0 * CELL_SIZE);
     }
 
     /// Review #3013: one light disabled and another enabled between two checks leaves the
@@ -2067,12 +2326,16 @@ mod tests {
         }
         let all = |_: Grid, _: &SourceLight| true;
         let mut frames = 0;
+        let start = std::time::Instant::now();
         while st.glows.len() < 3 {
             st.poll_merges();
             let used = st.check_present(&all, 15);
             assert!(used <= 15, "frame {frames}: {used} over the budget");
             frames += 1;
-            assert!(frames < 10_000, "stuck");
+            // The merge runs on the process-wide async pool, which every test in this binary
+            // shares: on a busy runner it can wait behind other tests' work for longer than
+            // 10,000 yields (#7906), so the bound is the clock's, not a count of frames.
+            assert!(start.elapsed() < MERGE_WAIT, "stuck after {frames} frames");
             if !st.merging.is_empty() {
                 std::thread::yield_now();
             }
@@ -2101,8 +2364,13 @@ mod tests {
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default).spawn(async move { glows })
     }
 
+    /// How long a test waits for merges on the shared async pool before calling them stuck
+    /// (#7906: a count of yields ran out on a busy CI runner).
+    const MERGE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
     fn settle(st: &mut DistantLights) {
-        for _ in 0..100_000 {
+        let start = std::time::Instant::now();
+        while start.elapsed() < MERGE_WAIT {
             st.poll_merges();
             if st.merging.is_empty() {
                 return;
@@ -2183,7 +2451,8 @@ mod tests {
         assert_eq!(night_share(45.0), 0.0);
         let dusk = night_share(1.0);
         assert!(dusk > 0.0 && dusk < 1.0);
-        let p = GlowParams::at(1.0, &Limits::DISPLAY);
+        assert!(night_share_with_overcast(6.0, 1.0) > 0.0 && night_share_with_overcast(6.0, 0.0) == 0.0, "overcast biases dusk onset earlier");
+        let p = GlowParams::at(1.0, 0.0, &Limits::DISPLAY);
         assert_eq!((p.shape.x, p.shape.z, p.extra.x, p.extra.z), (PEAK, reach, FAR_FLOOR, MIN_RENDER_PIXELS));
     }
 
@@ -2194,7 +2463,15 @@ mod tests {
         assert_eq!(m.count_vertices(), 4);
         assert_eq!(m.indices().unwrap().len(), 6);
         let Some(VertexAttributeValues::Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
-        assert!(p.iter().all(|v| *v == [904.0, 0.0, 0.0]));
+        assert!(p.iter().all(|v| *v == [904.0, 0.0, 0.0]), "Display-value lighting: at the light");
+        // Physical lighting raises a placed light's card (a halo, no shaft) and nothing else.
+        let lifted = glow_mesh_with_macros(&glows, &[], Vec3::new(4096.0, 0.0, 0.0), true);
+        let Some(VertexAttributeValues::Float32x3(lp)) = lifted.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        assert!(lp.iter().all(|v| *v == [904.0, 0.0, LOW_LIGHT_LIFT]));
+        let round = [Glow { halo: false, ..glow(5000.0, 0.5) }];
+        let unlifted = glow_mesh_with_macros(&round, &[], Vec3::new(4096.0, 0.0, 0.0), true);
+        let Some(VertexAttributeValues::Float32x3(rp)) = unlifted.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        assert!(rp.iter().all(|v| *v == [904.0, 0.0, 0.0]), "a static's round glow is not raised");
         let Some(VertexAttributeValues::Float32x2(s)) = m.attribute(Mesh::ATTRIBUTE_UV_1) else { panic!() };
         // Half size from the radius (512 × SIZE_PER_RADIUS), motion 2 + phase 0.5.
         assert_eq!(s[0], [half_size(512.0), 2.5]);
@@ -2435,7 +2712,7 @@ mod tests {
         let mut g = ModelGlow { centre: [0.0, 0.0, -20.0], radius: 10.0, colour: [1.0, 0.8, 0.5], shapes: 2, ..ModelGlow::default() };
         g.shafts[0] = Some(Shaft { a: [0.0; 3], b: [0.0, 0.0, 500.0], width_a: 4.0, width_b: 80.0, directed: true, colour: [0.9, 0.9, 1.0] });
         let s = PlacedStatic { form_id: 7, transform: bevy::math::Affine3A::from_scale_rotation_translation(Vec3::splat(2.0), bevy::math::Quat::IDENTITY, Vec3::new(100.0, 0.0, 0.0)), scale: 2.0, start_enabled: true, model: "m".into(), kind: GlowKind::Static, in_ring: true };
-        let out = static_source(&s, &g);
+        let out = static_source(&s, &g, false);
         assert_eq!(out.len(), 3, "the round glow, the shaft and the lamp at its source");
         assert!(out.iter().all(|l| l.in_ring), "each part of a ring static carries in_ring");
         assert!(out[0].shaft.is_none() && !out[0].halo);
@@ -2444,8 +2721,18 @@ mod tests {
         assert_eq!((seg.a, seg.b, seg.width_a, seg.width_b, seg.directed), ([100.0, 0.0, 0.0], [100.0, 0.0, 1000.0], 8.0, 160.0, true));
         assert_eq!((out[1].pos, out[1].color), ([100.0, 0.0, 500.0], [0.9, 0.9, 1.0]));
         assert!(out[2].shaft.is_none() && out[2].pos == [100.0, 0.0, 0.0] && out[2].strength == SOURCE_CORE, "the lamp: a round core at the source");
+        // The model's intensity counts under Physical lighting only (`by_model`): Display-value
+        // lighting keeps strength 1 whatever the model's is (review of #6204).
+        g.intensity = 2.0;
+        let display = static_source(&s, &g, false);
+        assert_eq!((display[0].strength, display[1].strength, display[2].strength), (1.0, 1.0, SOURCE_CORE));
+        let physical = static_source(&s, &g, true);
+        assert_eq!((physical[0].strength, physical[1].strength, physical[2].strength), (2.0, 1.6, SOURCE_CORE * 1.5));
+        g.intensity = 0.45;
+        let dim = static_source(&s, &g, true);
+        assert_eq!((dim[0].strength, dim[1].strength, dim[2].strength), (0.45, 0.45, SOURCE_CORE * 0.45));
         g.shafts_only = true;
-        assert_eq!(static_source(&s, &g).len(), 2, "no round glow when every part is long");
+        assert_eq!(static_source(&s, &g, false).len(), 2, "no round glow when every part is long");
     }
 
     #[test]
@@ -2637,6 +2924,32 @@ mod tests {
         st.take_found(Found::Cells(1, vec![far, near], Stats::default()), &Limits::DISPLAY);
         assert!(!st.cells.contains_key(&(0, 0)), "stale cell beyond reach+keep dropped");
         assert!(st.cells.contains_key(&(102, 100)), "in-range cell kept");
+    }
+
+    /// Dense clusters synthesize both a town skyglow dome and a ground-bounce pool, while a
+    /// lone lantern produces neither; outlier spires/ravines do not pull macro Z far off the
+    /// cluster centroid, and macro cards append cleanly to the mesh.
+    #[test]
+    fn macro_skyglow_and_ground_pools_synthesize_from_dense_clusters() {
+        let lone = [glow(20_000.0, 1.0)];
+        assert!(synthesize_macro_glows(&lone, Vec3::ZERO).is_empty());
+        let mut town: Vec<Glow> = (0..6)
+            .map(|i| Glow { pos: [30_000.0 + i as f32 * 180.0, 400.0, 100.0 + i as f32 * 20.0], color: [1.0, 0.7, 0.3], ..glow(30_000.0, 1.2) })
+            .collect();
+        // Add an extreme spire light and a deep ravine light to verify clamped vertical anchoring.
+        town.push(Glow { pos: [30_200.0, 400.0, 5_000.0], color: [1.0, 0.9, 0.8], ..glow(30_200.0, 0.5) });
+        town.push(Glow { pos: [30_400.0, 400.0, -2_000.0], color: [1.0, 0.7, 0.3], ..glow(30_400.0, 0.2) });
+        let macros = synthesize_macro_glows(&town, Vec3::ZERO);
+        let dome = macros.iter().find(|m| m.kind == CARD_SKYGLOW).expect("skyglow dome");
+        let pool = macros.iter().find(|m| m.kind == CARD_POOL).expect("ground pool");
+        assert!(dome.pos[2] > pool.pos[2], "skyglow rises above the ground pool");
+        assert!(dome.pos[2] < 2_000.0, "a single spire does not yank the whole town skyglow to 5000: {}", dome.pos[2]);
+        assert!(pool.pos[2] > -200.0, "a single ravine light does not bury the ground pool: {}", pool.pos[2]);
+        assert_eq!(macros.iter().filter(|m| m.kind == CARD_SKYGLOW).count(), 1, "one unified skyglow dome for the town");
+        assert!(card_profile([0.0, 0.25], CARD_SKYGLOW) > card_profile([0.0, -0.4], CARD_SKYGLOW));
+        assert!(card_profile([0.0, 0.0], CARD_POOL) > 0.99);
+        let mesh = glow_mesh_with_macros(&town, &macros, Vec3::ZERO, true);
+        assert_eq!(mesh.count_vertices(), 4 * (town.len() + macros.len()));
     }
 
     /// The listing on a synthetic plugin (no game data): a worldspace with a temporary light

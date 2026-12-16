@@ -1,0 +1,172 @@
+# The smoke runner's settings, shared by every scenario (tools/smoke/smoke/scenarios.py): the
+# scenarios themselves are files of their own in tools/smoke/scenarios/ (its README.md).
+
+# `{masters}` in a tool command: the ten masters ("the masters" of the docs), in load order.
+masters = [
+  "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm",
+  "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm",
+]
+
+# Test aids that hold no times (safe to keep as they are when a member is offset).
+untimed = [
+  "NVF_PLAY_TEST_MESH_BLEND", "NVF_PLAY_TEST_MESH_BLEND_DETAIL",
+  "NVF_PLAY_TEST_SCRIPT_MENUS", "NVF_PLAY_TEST_GIVE", "NVF_PLAY_TEST_EQUIP", "NVF_PLAY_TEST_NEAR",
+  "NVF_PLAY_TEST_MENU", "NVF_PLAY_TEST_BARTER", "NVF_PLAY_TEST_BARTER_DELAY", "NVF_PLAY_TEST_BARTER_BUY", "NVF_PLAY_TEST_NO_SPREAD",
+  "NVF_PLAY_TEST_GOD", "NVF_PLAY_TEST_PROJECTILE_LAUNCH", "NVF_PLAY_TEST_TALK_HEAD_ONLY", "NVF_PLAY_TEST_UNSEEN",
+  "NVF_PLAY_AIDS_FROM_SCRIPTS", "NVF_PLAY_TEST_HELD_GRENADE",
+  "NVF_PLAY_TEST_SANDBOX_INTERRUPT",
+  "NVF_PLAY_TEST_MELEE_KNOCKBACK",
+  "NVF_PLAY_TEST_RAGDOLL_FAIL",
+  "NVF_PLAY_TEST_RAGDOLL_PROBE",
+  "NVF_PLAY_TEST_DEATH_RECOVERY",
+]
+# Test aids whose value is a list of timed items (`<seconds>:<what>`), joined with sep.
+[timed.NVF_PLAY_TEST_SCRIPT]
+sep = ","
+[timed.NVF_PLAY_TEST_CONTROL]
+sep = ","
+[timed.NVF_PLAY_TEST_WHEEL]
+sep = ","
+[timed.NVF_PLAY_TEST_HOTKEYS]
+sep = ","
+[timed.NVF_PLAY_TEST_MOVE]
+sep = ","
+[timed.NVF_PLAY_TEST_LOOK]
+sep = ","
+[timed.NVF_PLAY_TEST_GOTO]
+sep = ","
+[timed.NVF_PLAY_TEST_DROP]
+sep = ","
+[timed.NVF_PLAY_TEST_ACTIVATE]
+sep = ","
+[timed.NVF_PLAY_TEST_GRAB]
+sep = ","
+[timed.NVF_PLAY_TEST_WAIT]
+sep = ","
+[timed.NVF_PLAY_TEST_RADIO]
+sep = ","
+[timed.NVF_PLAY_TEST_CHARGEN]
+sep = ","
+[timed.NVF_PLAY_TEST_VIGOR]
+sep = ","
+[timed.NVF_PLAY_TEST_LEVELUP]
+sep = ","
+[timed.NVF_PLAY_TEST_TERMINAL]
+sep = ","
+[timed.NVF_PLAY_TEST_LOCKPICK]
+sep = ","
+[timed.NVF_PLAY_TEST_POKER]
+[timed.NVF_PLAY_TEST_BLACKJACK]
+sep = ","
+[timed.NVF_PLAY_TEST_PIPBOY]
+sep = ","
+[timed.NVF_PLAY_TEST_HIT]
+sep = ","
+[timed.NVF_PLAY_TEST_PIPBOY_STATS]
+sep = ","
+[timed.NVF_PLAY_TEST_SETTINGS]
+sep = ","
+[timed.NVF_PLAY_TEST_SHOTS]
+sep = ","
+[timed.NVF_PLAY_TEST_FACE]
+sep = ","
+[timed.NVF_PLAY_TEST_TALK]
+sep = ";"
+[timed.NVF_PLAY_TEST_KEYS]
+sep = ","
+[timed.NVF_PLAY_TEST_PAUSE]
+sep = ","
+shift = "all"
+[timed.NVF_PLAY_TEST_AUDIO_REOPEN]
+sep = ","
+
+# ------------------------------------------------------------------ checks before every push
+# Engine workspace uses the crates/ workspace, so crate changes call for its clippy too.
+
+[[check]]
+name = "root cargo test"
+paths = ["crates/", "Cargo.toml", "Cargo.lock", "schemas/", "deny.toml"]
+cmd = ["cargo", "test", "--workspace", "--release", "--locked"]
+
+[[check]]
+name = "root clippy"
+paths = ["crates/", "Cargo.toml", "Cargo.lock", "schemas/", "deny.toml"]
+cmd = ["cargo", "clippy", "--workspace", "--all-targets", "--release", "--locked", "--", "-D", "warnings"]
+
+[[check]]
+name = "cargo deny"
+paths = ["Cargo.toml", "Cargo.lock", "deny.toml"]
+cmd = ["cargo", "deny", "check", "licenses", "advisories", "bans", "sources"]
+
+[[check]]
+name = "engine cargo deny"
+paths = ["engine/Cargo.toml", "engine/Cargo.lock", "deny.toml"]
+cmd = ["cargo", "deny", "--manifest-path", "engine/Cargo.toml", "check", "licenses", "advisories", "bans", "sources"]
+
+[[check]]
+name = "engine cargo test"
+paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
+cmd = ["cargo", "test", "--release", "--locked"]
+cwd = "engine"
+
+# nvforever's library unit tests, left out of the plain `cargo test` above (`test = false`,
+# #6725) and run by CI's engine-game-tests job.
+[[check]]
+name = "engine game library tests"
+paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
+cmd = ["cargo", "test", "--release", "--locked", "-p", "nvforever", "--lib"]
+cwd = "engine"
+
+# nvf-play's library unit tests, left out of the plain `cargo test` above too (`test = false`,
+# #6725), with the features the workspace build gives them; CI's engine-play-tests job.
+[[check]]
+name = "engine play library tests"
+paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
+cmd = ["cargo", "test", "--release", "--locked", "-p", "nvf-play", "--lib", "--features", "nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support"]
+cwd = "engine"
+
+[[check]]
+name = "engine clippy"
+paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
+cmd = ["cargo", "clippy", "--release", "--locked", "--all-targets", "--", "-D", "warnings"]
+cwd = "engine"
+
+[[check]]
+name = "code mod wasm verification tests"
+paths = ["tools/codemod_wasm/", ".github/workflows/ci.yml"]
+cmd = ["python", "-m", "unittest", "discover", "-s", "tools/codemod_wasm"]
+
+[[check]]
+name = "parity-lab tests"
+paths = ["parity-lab/"]
+cmd = ["python", "-m", "unittest", "discover", "-s", "parity-lab/tests"]
+
+[[check]]
+name = "capture tests"
+paths = ["tools/capture/"]
+cmd = ["python", "-m", "unittest", "discover", "-s", "tools/capture/tests"]
+
+[[check]]
+name = "smoke runner tests"
+paths = ["tools/smoke/"]
+cmd = ["python", "-m", "unittest", "discover", "-s", "tools/smoke/tests"]
+
+[[check]]
+name = "stress runner tests"
+paths = ["tools/stress/", "tools/smoke/smoke/runner.py", "tools/smoke/smoke/stacks.py", "tools/smoke/smoke/expect.py"]
+cmd = ["python", "-m", "unittest", "discover", "-s", "tools/stress/tests"]
+
+[[check]]
+name = "profile campaign tests"
+paths = ["tools/profile/", "tools/stress/"]
+cmd = ["python", "-m", "unittest", "discover", "-s", "tools/profile/tests"]
+
+[[check]]
+name = "codemod tool tests"
+paths = ["tools/codemods/"]
+cmd = ["python", "-m", "unittest", "discover", "-s", "tools/codemods/tests"]
+
+[[check]]
+name = "workflow permissions and pins"
+paths = [".github/workflows/", "tools/release/"]
+cmd = ["python", "-m", "unittest", "discover", "-s", "tools/release/tests"]

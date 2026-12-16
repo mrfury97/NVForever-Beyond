@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pipboy-first-open-no-warm"
+source = "issue #1803 negative control: the same first raise with NVF_PLAY_TEST_NO_PIPBOY_WARM=1"
+areas = ["pipboy", "loading", "pipelines"]
+paths = ["engine/nvforever/src/pipboy_ready.rs", "engine/vendor/bevy_pbr/src/material.rs", "engine/nvforever/src/pipboy_arm.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/pipeline_gate.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/loading.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_NO_PIPBOY_WARM = "1", NVF_PLAY_TEST_PIPBOY_DRAW = "1", NVF_PLAY_TEST_PIPELINE_DEFS = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.25", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PIPBOY = "5:open,8:page=stats,10:close", NVF_PLAY_TEST_SHOTS = "4.9:first_down.png,5.3:first_a.png,5.8:first_b.png,6.5:first_c.png,8.5:first_d.png,10.8:first_closed.png" }
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 11
+expect = [
+  "test aid NVF_PLAY_TEST_NO_PIPBOY_WARM: hidden warm-up disabled",
+  { re = 'pipboy: up: (\d+) pipelines asked since the raise began', range = [1, 1000], count = 1, label = "the control exposes first-raise specialisation" },
+  { re = 'pipeline \d+ shader-defs: .*PIPBOY_SCREEN', label = "the screen variant can be identified in the cold control" },
+  "loading screen down after",
+  "pipboy: raised",
+]
+forbid = ["pipboy: warm-up start", "pipboy: warm-up asked", "pipboy: first raise held", "menu request ignored"]
+manual = "This control must ask new pipelines at the first raise; otherwise the comparison is inconclusive. Compare its first_a through first_d with the warm run for the old screen fault. Pipeline compile durations and the last screen/glare ready lines determine the faulty interval; do not infer an unmeasured duration from the shot schedule. The shader-defs line for the last screen/glare pipeline to become ready identifies the candidate variant in the blue/brown depth fight; confirm against the corresponding shots."

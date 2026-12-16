@@ -1034,7 +1034,7 @@ fn apply_given(g: &mut Game, gv: &Given) -> Result<(), String> {
         }
         Given::Name { of, name } => {
             let f = resolve(g, of)?;
-            g.name_overrides.insert(f, name.clone());
+            g.set_name_override(f, name.clone());
         }
         Given::ActiveQuest { quest: name } => {
             let q = quest(g, name)?;
@@ -1260,9 +1260,15 @@ fn waited(g: &Game, st: &RunState, obs: &mut Map<String, Json>, found: bool, sto
     Ok(())
 }
 
-/// Run frames until the conversation offers choices or has ended. A menu that is open
-/// (a message box a result script showed) holds the conversation: that is an error here,
-/// the input has to close it. A Goodbye greeting said at the player opens no
+/// Run frames until the conversation offers choices or has ended, or its line is over and
+/// what follows waits for a menu that line's end script opened (`Game::finish_line` holds
+/// the follow-up or the choices until the menu closes, #6331): the line has been heard out
+/// and the next move is the input's, which closes the menu (`dismiss_message_boxes`,
+/// `close_menus`), as before #6331 it did with the choices already offered under the menu
+/// (issue #7324: the Sink Jukebox's samples line shows four message boxes from its end
+/// script). Any other open menu (one opened while a line is said, a box from elsewhere)
+/// holds the conversation: that is an error here, the input has to close it. A Goodbye
+/// greeting said at the player opens no
 /// conversation (`Game::start_dialogue`): the wait goes on until its line has ended and
 /// its end script has run, as the player hears it out (issue #1114). The same for a
 /// chosen Goodbye line under `GameConfig::goodbye_at_once`, which closes its
@@ -1275,11 +1281,22 @@ fn wait_talk(g: &mut Game, max: u64) -> Result<(), String> {
             _ => {}
         }
         if let Some(m) = g.menu {
+            if held_for_line_menu(g) {
+                return Ok(());
+            }
             return Err(format!("menu {m} is open and holds the conversation"));
         }
         frame(g);
     }
     Err(format!("the actor was still speaking after {max} frames"))
+}
+
+/// Whether the player's conversation is between lines, its last line over, and what follows
+/// that line (a follow-up or the choices) waits for a menu the line's end script opened
+/// (`Game::finish_line`, `Game::resume_after_menu`): `wait_talk` stops there, the next move
+/// being the input's, which closes the menu (issue #7324).
+fn held_for_line_menu(g: &Game) -> bool {
+    g.menu.is_some() && g.line_after_menu.is_some_and(|(actor, ..)| g.dialogue.as_ref().is_some_and(|c| c.actor == actor && c.line.is_none() && c.choices.is_empty()))
 }
 
 /// Whether a Goodbye line is being said at the player outside a conversation: a greeting
@@ -2150,6 +2167,9 @@ fn step(g: &mut Game, st: &mut RunState, a: &Action) -> Result<Observed, String>
             wait_talk(g, *max_frames)?;
             obs.insert("state".into(), json!(if g.dialogue.is_some() { "choosing" } else { "ended" }));
             obs.insert("choices".into(), json!(g.dialogue_choices().len()));
+            if held_for_line_menu(g) {
+                obs.insert("held_by_menu".into(), json!(g.menu));
+            }
             lab = l.clone();
         }
         Action::EndTalk {} => {

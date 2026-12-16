@@ -1,0 +1,14 @@
+[[scenario]]
+name = "aim-down-sights-toggle"
+source = "#5952: the settings page's Gameplay › Camera row Aim down sights set to Toggle; with a gun drawn a click of the right mouse button aims and the next stops (engine/nvf-play/src/control.rs aim_step)"
+areas = ["settings", "combat"]
+paths = ["engine/nvf-play/src/control.rs", "crates/nvf-settings-layout/src/lib.rs"]
+note = "The gun is the one the Spotting scenarios equip. First run with the game 2026-12-11: PASS."
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "3:aim-down-sights=Toggle", NVF_PLAY_TEST_CONTROL = "6:weapon", NVF_PLAY_TEST_KEYS = "9:mouse-right:0.3,12:mouse-right:0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+order = [[
+  "settings: aim-down-sights Toggle",
+  "aim: toggled on (a press)",
+  "aim: toggled off (a press)",
+]]

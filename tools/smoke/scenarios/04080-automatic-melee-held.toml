@@ -1,0 +1,16 @@
+[[scenario]]
+name = "automatic-melee-held"
+source = "#5684 (player report R-LVBQLQCH: the Ripper swung once per press, a hold made a heavy attack), #5805: an Automatic melee weapon (WEAP flags; the Ripper, 00004349) held is one swing that keeps the blade out, its clip going round from Fire to Loop, a blow at Fire and then each 1 / Fire Rate (1 s); its hold is no power attack (docs/spec-notes/combat-rules.md, GECK wiki Weapons: Automatic, NiTextKeyExtraData)"
+areas = ["combat", "melee"]
+paths = ["crates/fnv-combat/src/melee.rs", "engine/nvf-play/src/combat.rs", "engine/nvforever/src/player_body.rs", "crates/fnv-nif/src/anim.rs", "engine/nvf-play/src/sfx.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "00004349", NVF_PLAY_TEST_CONTROL = "14:weapon,17:fire,20:fire" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 24
+expect = [
+  { re = 'combat: WeapRipper swing attackspin', count = 1, label = "held 3 s, it is one swing, not a swing after another" },
+  { text = 'combat: WeapRipper held: the blade stays out, a blow each 1.00 s', count = 1, label = "the hold keeps the blade out" },
+  { re = 'combat: swing (misses|reaches)|combat: player hits', min = 3, max = 4, label = "a blow at Fire and then each second while held: 3 in 3 s" },
+  { text = 'combat: WeapRipper let go: the swing plays out', count = 1, label = "let go, the swing plays out" },
+  { re = 'player First rig: weapon at rest in the hand, parts away from their place: ##ripperTooth01', min = 1, label = "the chain runs: the teeth move with the weapon in hand (BSTreadTransfInterpolator)" },
+  { re = 'combat: WeapRipper swing \S*power', count = 0, label = "the hold makes no power attack" },
+]

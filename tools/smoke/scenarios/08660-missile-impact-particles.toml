@@ -1,0 +1,14 @@
+[[scenario]]
+name = "missile-impact-particles"
+source = "the owner (2026-10-20): every particle system of the weapon effect models drawn (docs/spec-notes/particles.md §6.3, §6.4, §6.6): a missile fired at the ground by the Prospector Saloon; its explosion's smoke has its gravity strength keyed by the model's sequence, and the dirt impact's debris is pushed by its bomb modifier and stopped by its planar collider"
+areas = ["combat", "particles"]
+paths = ["engine/nvforever/src/particles.rs", "engine/nvf-assets/src/particles.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "00004340", NVF_PLAY_TEST_GIVE = "00029383:4", NVF_PLAY_TEST_LOOK = "2:46:-8", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire", NVF_PLAY_TEST_SHOTS = "7:missile_particles.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 12
+expect = [
+  { re = 'particles: model meshes.effects.explosiongenericl01.nif: .*keyed GravityStrength' },
+  { re = 'particles: model meshes.effects.impactexplosiondirt.nif: .*pSmallDebrisFlying .*1 bomb\(s\), 1 collider\(s\)' },
+  { re = 'particles: born in meshes.effects.impactexplosiondirt.nif: .*pSmallDebrisFlying [1-9]', label = "the bombed debris is born" },
+  { re = 'particles: model .*not read', count = 0, label = "every particle block of the models read" },
+]

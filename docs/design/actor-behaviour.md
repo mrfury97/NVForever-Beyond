@@ -92,7 +92,10 @@ after being completed" [documented: Category:Packages]), so the next valid packa
 list takes over; any other package may be chosen again at once and starts afresh. A held
 package (Must Complete or Must Reach Location before its goal, Continue If PC Near with
 the player in the cell) does not end by its duration [documented]. With nothing else
-valid the ended package goes on [hypothesis]. Packages with a starting hour end with
+valid the ended package goes on [hypothesis], as one it never left: no end doors, change
+script or OnPackageChange (#7046). Its goal is forgotten and the AI works it again from
+the start (no begin script), so a Travel walks to (or finds itself at) its place and meets
+its goal again, and a Must Complete package does not hold for good [design]. Packages with a starting hour end with
 their window, as before; script packages are left alone [our choice]. The game data is
 built for this [observed]: the Goodsprings geckos' list is VCrGeckoFindFood (Once Per Day,
 2 h), VCrGeckoPatrolRunningLinkedRef (3 h), VCrGeckoFindFood02 (2 h),
@@ -147,7 +150,8 @@ package he then ran, and whether he sat down again, it does not. What NVForever 
 - An actor's package begins again (`Ai::step_actor`: goal, walk, sandbox, errand and
   furniture dropped, then begun) when the package chosen changes, after a restraint is
   lifted or a player-woken sleeper's time up is over, and after ResetAI even when the same
-  package is chosen again.
+  package is chosen again. Only a package whose goal was met before ResetAI also gets its
+  duration, start doors and begin script again (#7046, packages.md §3).
 - ResetAI leaves a request (`RefExtra::ai_reset`, saved with the game) that the actor's
   next update takes, once however many calls came before it; while its AI does not run
   (SetActorsAI 0, dead, unconscious, rooted) the request waits. It also forgets what a
@@ -224,7 +228,16 @@ plan for a second, or slower than 20 units/s), else 64 units inside it; so do th
 a column (below). Before #2122 every follower used that rule, and a run of main
 (bdd4cb8ba) had GoodspringsSettler01Ref on DefaultFollowPlayerFar stop at 404 of 512
 [observed: issue #2122]. A target that is gone or dead
-is not followed. The goal counts as met at once (`package_goal_met`), so the periodic
+is not followed. With no way after the target (it stands on a separate navmesh island,
+more than 512 units off the navmesh, or behind a locked door) the follower stands and
+keeps the package, trying again after 2 seconds, doubled at each failure in a row up to
+16 (`Ai::follow_no_way`, the waits of `alert::NO_WAY_RETRY_SECONDS`); before #7047 one
+failed way set the package aside for a game hour (§5.2) [hypothesis, as §5.2's]. After
+three minutes of failures in a row (`carry::FOLLOW_NO_WAY_GIVE_UP`; a way found starts
+the count again) it gives up and the package is set aside as before, so a target that
+stays out of reach (a rooftop, another island) does not hold the actor for good while
+its next package waits [design: review of #7182]. A
+creature that cannot open doors, the way needing one, still has it set aside. The goal counts as met at once (`package_goal_met`), so the periodic
 choice may replace the package as it may any other. The target being attacked and the
 Wait/StopWaiting functions (used by no script of the masters) are not built. The
 player's companions (teammates) are docs/design/followers.md: brought along on a change
@@ -291,13 +304,20 @@ plays the run clip faster to match (up to its 2.5 rate limit), so the feet do no
   the key, or a location that names nothing): the package is set aside for one game
   hour (`Game::block_package`, `PackageCheck::Unreachable`) and the actor chooses again:
   the next valid package of its list [hypothesis: the game's behaviour is not
-  documented].
+  documented]. Not a Follow or Accompany package's walk after its moving target: that
+  one is tried again within seconds (§5.1, #7047). So is a Dialogue package's walk up
+  to an actor (it waits where it stands meanwhile) and a Find package's walk after one
+  [design: the same rule on the sibling walks]; a target that is not an actor keeps the
+  set-aside. All three give up and set the package aside after three minutes of
+  failures in a row (§5.1, `FOLLOW_NO_WAY_GIVE_UP`).
 - **Arrival** is reported to the game (`package_goal_met`), which lets a Must Complete
   or Must Reach Location package be replaced and runs the end script. It is reported for
   every type that goes somewhere, not only Travel [hypothesis]. A patrol reports it at
   its last point; a patrol that loops, or is repeatable, never does: a looping chain
-  goes round, a repeatable chain that ends starts over at its first point [hypothesis:
-  the documentation says "loop or go back and forth"]. A repeatable patrol starts at the
+  goes round, a repeatable chain that ends is walked back to its first point and out
+  again, point by point [documented: "loop or go back and forth"; hypothesis: that the
+  chain's shape picks which; #7376, before which it went from its last point straight to
+  its first]. A save keeps the direction (`Progress::patrol_back`). A repeatable patrol starts at the
   nearest point, another at the first [documented].
 - **Movement** is `fnv_nav::Walker` (on the navmesh surface, no physics), and the
   actor's cell and position in the game are kept up to date as it walks, so scripts and
@@ -424,8 +444,7 @@ Step 4c, first part (2026-10-10):
   aids (`--actor-pose bind`, `--actor-pose-time`, `--actor-walk-test`,
   `--actor-turn-test`, `--actor-weapon-test`), `--no-actors`, `--npc-travel` and
   `--npc-sit` keep them too. A message box a script opens holds the game, and with it
-  the actors, until the player answers it: at the start that is "Classic Pack items
-  added to inventory." on an install with the pre-order packs (in a 100-second run
+  the actors, until the player answers it: at the start that is the Classic Pack's items-added box on an install with the pre-order packs (in a 100-second run
   that left it open the clock went from 11:53 to 11:55). Smoke test:
   `NVF_PLAY_TEST_SCRIPT_MENUS=1 … --cell Goodsprings --play --hour 11.9 --run-seconds
   100`: 25 residents, 14 packages chosen, Easy Pete's noon walk into the saloon, exit 0;
@@ -456,7 +475,11 @@ actor that has arrived uses furniture when its package gives it some:
   reported GetSitting 3 in 7,395 samples; under EasyPeteHideInSaloonPackage in all 968];
 - a Sleep package: the nearest bed of the cell within the location's radius, anywhere
   in the cell for "in cell" [documented: Sleep Package; not seen in a capture: the
-  sleepers there were in unloaded cells and reported GetSleeping 0];
+  sleepers there were in unloaded cells and reported GetSleeping 0]. With a radius the
+  bed is on the actor's floor (within 200 units up or down); "in cell" takes every floor,
+  the nearest in three dimensions, so a bed on the actor's floor wins over one about as
+  far across a floor up [design, #7367; the same for a sandbox's objects and wander spots
+  of "in cell", `goal::on_reachable_floor`];
 - an Eat package: the nearest seat within 256 units [documented: "sitting down if
   furniture is available"; the distance is our choice].
 It is told to sit once it is drawn (`SitOn`); when its package changes, or ResetAI takes it
@@ -514,7 +537,7 @@ Wander packages in the masters):
 | No Idle Anims | general bit 24 | 7 | the package's idle collection is not played |
 | Package idles | IDLA on the package | 8 | played while the actor stands with nothing else to do, each idle only if its own conditions pass (idles.md §5) |
 | Must Complete | general bit 2 | 0 | "invalid" for a sandbox [documented]; none has it |
-| Always Run / Always Sneak / Weapon Drawn | general bits | 31 / 6 / 36 | sandbox walks are walked; the three are not acted on |
+| Always Run / Always Sneak / Weapon Drawn | general bits | 31 / 6 / 36 | sandbox walks are run with Always Run (#4487) and at the package's walking pace otherwise (`Ai::pace`: Always Sneak's fMoveSneakMult, the drawn walk, #5543); Weapon Drawn is not acted on |
 | Location radius | PLDT | median 512, 71 "in cell" | objects and wander spots come from within it; the whole cell for "in cell"; 512 when it is 0 |
 
 The six behaviour flags are the record's type-specific bits, read only for Sandbox and
@@ -541,9 +564,14 @@ packages.md §2). Wander packages are treated as sandboxes with their own flags
    original's sandbox eats on a seat at all is observer check 113].
 3. Otherwise one of: a seat, an idle marker, a wander. Each kind has a weight that drops
    to zero when the kind was just chosen and grows back by half each time another is;
-   the object just used is not chosen again at once [documented]. Low energy (AIDT
-   energy level) leans towards sitting, high towards idle markers and wandering
-   [documented idea]. Within a kind nearer objects are likelier [ours]. A seat lasts about
+   the object just used is not chosen again at once [documented]. Low energy (the
+   actor's Energy, read as below, plus `fAIEnergyLevelBase`) leans towards sitting, high towards idle
+   markers and wandering [documented idea]; how strongly, by the live
+   `fSandboxEnergyMult*` settings [hypothesis, #5552:
+   docs/spec-notes/sandbox-game-settings.md]. The energy is read when the sandbox starts as GetAV Energy reads
+   it: "Use AI Data" templates followed, spawned actors' bases, SetAV/ModAV included;
+   50 when neither the AI data nor a script gives one (`Game::energy_level`, #7378)
+   [design]. Within a kind nearer objects are likelier [ours]. A seat lasts about
    45 to 165 seconds by energy (give or take a quarter), a marker its idle timer times its idles (15 to 90 s), a
    wander 4 to 12 seconds at the spot [ours].
 4. Nothing open: stand, look again in 10 seconds.
@@ -553,9 +581,21 @@ in a headless run without a player) [observed: the sandboxers of unloaded cells 
 owner's captures stood on one spot for hours]; package changes and the walks they bring
 still happen elsewhere.
 
-Objects are references of the area's cell, present, at about the actor's height, not
-given to another actor (a seat is kept for an actor from the moment it chooses it), and
-not waiting out a failed way to them. Random numbers are the sandbox's own (seeded by
+Objects are references of the area's cells (the cell in an interior; outdoors every
+exterior cell the circle reaches, at most two each way, references created at run time
+included, so an area across a cell border sees both sides [design, #5543]), present, at
+about the actor's height, not given to another actor (a seat is kept for an actor from
+the moment it chooses it), and not waiting out a failed way to them.
+
+**Off the area** [design, #5543; #2027 for a guard's wander]: a sandboxer found off its
+area when a search, flight, push or conversation ends (in another space after fleeing
+through a door or chasing a target into another cell; with a radius, outside the circle
+or more than 512 units (`OFF_AREA_HEIGHT`) above or below its centre) gives the sandbox
+up, with any seat or marker kept for its next choice, and walks back to the area (its
+goal from then on: near the centre within the radius, or into the cell for "in cell");
+there it sandboxes again. While it is in another space the sandbox chooses no object and
+no wander spot, so it never pairs the area's coordinates with another cell. A walk-up or
+a script's weapon use that ends a sandbox gives up its kept seat or marker too. Random numbers are the sandbox's own (seeded by
 actor and package), so runs repeat and the script runtime's are not disturbed.
 
 **An object with no way to it** [design; issue #1504; the numbers are ours, neither the
@@ -703,8 +743,8 @@ wait location, the trigger location, the topic, Say To or conversation) and
 | `Waiting` | stands, or sits when the wait location is furniture (`settle`, as at the end of a Travel package; since 2026-11-03). Seated it never sets off: it talks from its seat once the target is within the activate distance, and only its head turns while it speaks. Standing: without a trigger location it sets off at once (case 3). With one, it sets off when the target is in it (case 1). With one and a wait radius of 0 it talks as soon as the target is within the activate distance (case 2), and also sets off when the target is in the trigger location | [documented: cases 1 to 3; **hypothesis**: setting off in case 2]; the seated wait: [observed: Benny on his bar stool in the Tops' suite, owner's frame 2026-11-03, packages.md §3; **hypothesis** for other seated waiters] |
 | `Approaching` | walks (runs with Always Run) to where the target is, through doors if need be; the way is planned again when the target has moved 64 units, at most twice a second | [documented: "begin moving towards the target"; the numbers are ours] |
 | (start) | within the activate distance it stops: a conversation with the player starts (`Game::force_greet`, the package's topic or GREETING), or the Say To line is said (`Game::say`). A GREETING line with the Goodbye flag opens a conversation too: the force greet holds the player until the line is over (since 2026-10-11; before, it was said without one) | [documented]; the Goodbye greeting: [owner statement 2026-10-11, docs/spec-notes/dialogue.md §5] |
-| `Speaking` | for as long as the conversation lasts, or the greeting said without one: turns to the target at the standing turn rate (120° a second), unless "No Headtracking" | [documented: they are "forced to look at each other"; observed: Sunny turned from 90° to 178° towards the player; the rate is ours; **hypothesis**: a greeting said without a conversation holds the package for the length of the line] |
-| `Done` | the conversation is over, or the greeting is said: the package's goal is met (`package_goal_met`), so a Must Complete package can be replaced and the end script runs. The actor does not start over while it keeps the package | [documented: Must Complete; ours: no starting over] |
+| `Speaking` | for as long as the conversation lasts, the greeting said without one, or the Say To line (since #7416; before, a Say To package was done as its line started): turns to the target at the standing turn rate (120° a second), unless "No Headtracking" | [documented: they are "forced to look at each other"; observed: Sunny turned from 90° to 178° towards the player; the rate is ours; **hypothesis**: a greeting said without a conversation holds the package for the length of the line; observed: a Say To line holds it, issue #7416, spec-notes/packages.md §3] |
+| `Done` | the conversation is over, or the greeting or Say To line is said: the package's goal is met (`package_goal_met`), so a Must Complete package can be replaced and the end script runs. The actor does not start over while it keeps the package | [documented: Must Complete; ours: no starting over] |
 
 - **The trigger location** (`goal::Trigger::holds`): within the radius of the
   reference, the editor location or the actor; in the cell; and **inside the
@@ -989,7 +1029,7 @@ Now (`fnv_ai::process`, the residents' `process_levels`):
 
 Checked by the `far-actors` (camera flying north at 400 units/s: Mid-High updates) and
 `far-actors-low` (1500 units/s for 150 s: actors falling out of the buffer, updates every
-120 s) smoke scenarios (tools/smoke/scenarios.toml); the "process summary" line counts
+120 s) smoke scenarios (tools/smoke/scenarios/); the "process summary" line counts
 who left the loaded area, who fell out of the buffer and the updates at each rate. Tests
 in `crates/fnv-ai/tests/carry.rs` ("process levels") and `cell_buffer.rs`.
 
@@ -1016,8 +1056,51 @@ in `crates/fnv-ai/tests/carry.rs` ("process levels") and `cell_buffer.rs`.
   and the package is set aside (§5.2); Holmes's own package also needs the player in
   WastelandNV.
 
-Not done: actors of cells never loaded are not handed to the AI at all, as before (an
-actor a script moves with MoveTo is: `take_moved`, §5.2).
+- **Persistent actors behind child-worldspace doors (#3052)**
+  [design, #3052]:
+  - Behind a setting, off by default [design, maintainer decision 2026-12-13 on #4286]:
+    the Gameplay › Game row `child-world-door-handoff` ("Actors behind
+    world doors", `docs/settings-reference.md`). Off, nothing below happens: no persistent
+    actor of a child worldspace is handed to the AI because a door leads there, and the
+    buffer ignores such doors, as before #4286. The row stays off until the original is
+    observed to hand such actors to its Low process level at those doors. Everything
+    below, the evidence included, describes the row on.
+  - Load doors from loaded cells into a child worldspace (one with a parent worldspace,
+    such as Oasis behind `WastelandDoorToOasis`, Freeside, or the Strip) hand over that
+    child worldspace's persistent actors to the AI (`Core::take_cells`), and the child
+    worldspace counts as buffered at Mid-Low while a door into it is in a currently
+    loaded cell (exterior or interior, `CellBuffer::note_doors`). The corresponding
+    original-game crossing and generalized handover rule are [hypothesis]. The
+    [Birch observer check](../handoff/observer-checks/3052-birch-oasis-gate.md)
+    [observed] on 2026-11-30 that Birch was on his greeting package in Low process
+    while the player was indoors, with gate-area coordinates and no reported cell.
+    He was in the loaded exterior cell at High process when the player reached the gate.
+    The probe measured player-to-marker distance. Birch's exact marker arrival is open.
+    Root worldspaces (`parent == None`, such as `WastelandNV` or
+    `Wasteland`) are excluded in both places so exit doors from child worldspaces never
+    dump the entire wasteland's persistent cell into AI or pin the whole wasteland
+    buffered against `EXTERIOR_CELLS`.
+  - The [Freeside check](../handoff/observer-checks/3052-freeside-north-schedule.md)
+    records a package and position change at level 3 while the player stayed outside.
+    The same resident moved during a distant run. Door proximity as the trigger and
+    the choice of processing tier in the original remain [hypothesis].
+  - Newly admitted offscreen child residents enter low processing before their first
+    update. The first interval is spread over 18 seconds by reference ID [design].
+    Far actors subsequently use the ordinary 120-second interval. The flag belongs
+    to the agent and clears on update or promotion to High. Arrival placement still
+    precedes the frame's script navmesh switches. The [TTW Strip gate retest](https://github.com/LootJunkieAzza/NVForever/pull/4286#issuecomment-7654763786)
+    on 2026-12-12 compared `06957e2724ce` with `c16df47c0bf` in two release pairs
+    per workload with 255 plugins. With 230 more offscreen residents, stationary
+    p95 of one-second mean frame times rose from 17.98 to 18.28 ms (+1.68%).
+    During a camera pan, per-frame p95 rose from 5.22 to 5.51 ms (+5.48%).
+    The comparison does not isolate the effect of staggering.
+  - A package targeting an already loaded area adds no new admission path here.
+    The existing check for an active package leading into a newly loaded cell
+    (#5452), ordinary source loading and script moves (§5.2) still apply.
+    The [Nellis check](../handoff/observer-checks/3052-nellis-school-schedule.md)
+    recorded no teacher arrival in two runs without a school visit or in the
+    prior-visit control. Only player visits were tracked. Internal loading and
+    the original rule for Shorty's never-loaded interior remain [hypothesis].
 
 ### 5.10 Escort, Find, Use Item At, Ambush, Flee Not Combat (2026-10-17)
 

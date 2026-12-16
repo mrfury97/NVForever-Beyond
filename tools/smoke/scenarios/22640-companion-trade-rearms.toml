@@ -1,0 +1,14 @@
+[[scenario]]
+name = "companion-trade-rearms"
+source = "issue #6092 (owner playtest): Boone's outfit taken in his inventory stayed off, with armour in his pack, until a cell change. A living actor whose inventory changed in the container menu reviews it when the menu closes, as AddItem makes him (fnv_game::functions::items::review_after_trade)"
+note = "Boone is moved to the player at 2 s and hired at 3 s (as follower-door-off-navmesh); the menu test aid opens his inventory at 8 s, takes all (his outfit and beret come off with it), opens it again and stores the player's first row back (the player's own items are taken by RemoveAllItems at 5 s, so that row is his 1st Recon Beret): he wears it again once the menu closes"
+areas = ["followers", "menus"]
+paths = ["crates/fnv-game/src/functions/items.rs", "engine/nvf-play/src/menu.rs"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:moveto:CraigBooneREF:player:0:100:0,3:info:0x0015F30D:CraigBooneREF", NVF_PLAY_TEST_CONSOLE = "5:player.removeallitems;5.3:close", NVF_PLAY_TEST_MENU = "00096BCE", NVF_PLAY_TEST_DELAY = "8" }
+args = ["--cell", "FreesideMickandRalphs", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'menu: open Container\(0x00096BCE\)', min = 2, label = "his inventory opened twice by the aid" },
+  { re = 'test aid \[after storing one back\].*Stored 1st Recon Beret', label = "his beret stored back on him" },
+  { re = 'equipment review: .* (0x)?00096BCE equips \S+ 0x000CCEBF \(his inventory changed in the container menu\)', count = 1, label = "he wears it again once the menu closes (HatNCR1stReconBeret, #6092)" },
+]

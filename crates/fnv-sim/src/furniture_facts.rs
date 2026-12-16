@@ -36,4 +36,13 @@ pub trait FurnitureFacts: Send + Sync {
     /// Whether an actor of this kind on the skeleton `skeleton` (its `MODL`, as written)
     /// fits a furniture base. An empty `skeleton` has not been resolved.
     fn fit(&self, kind: ActorKind, skeleton: &str, furniture_base: FormId) -> Fit;
+
+    /// How many actors may use one piece of a furniture base at once: its enabled
+    /// markers when every marker of its model is a seat of its own (ID 14 or 15: benches,
+    /// a table's stools), one otherwise and when nothing is known. The same rule as the
+    /// engine's seating (docs/spec-notes/furniture.md §5, question 3) [design].
+    fn users_at_once(&self, furniture_base: FormId) -> usize {
+        let _ = furniture_base;
+        1
+    }
 }

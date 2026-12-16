@@ -1,0 +1,14 @@
+[[scenario]]
+name = "factions"
+kind = "tool"
+source = "CLAUDE.md: after changes to actor templates, leveled actor lists or faction functions (docs/spec-notes/factions.md §2–§5)"
+areas = ["factions"]
+paths = ["crates/fnv-game/src/templates.rs", "crates/fnv-game/src/functions/actor.rs", "crates/fnvtool/src/actor_factions.rs"]
+commands = [["actor", "factions", "--schema", "schemas/fnv", "{data}", "FalloutNV.esm", "--survey", "--actor", "player", "--actor", "FiendVioletRef", "--actor", "00157B36"]]
+expect = [
+  { json = "actors.?actor=00157B36.factions_source", equals = "CrCoyote" },
+  { json = "actors.?actor=00157B36.factions.#", equals = 4, label = "the coyote 00157B36: four factions" },
+  { json = "survey.placed.first_list_on_the_way_pick_against_the_actor_drawn.same", equals = 3003 },
+  { json = "survey.placed.first_list_on_the_way_pick_against_the_actor_drawn.differs", equals = 0 },
+]
+manual = "on a failure, explain the change against docs/spec-notes/factions.md §2–§5"

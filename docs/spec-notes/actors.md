@@ -340,14 +340,14 @@ actor.
 
 | Flag | What NVForever takes from the source | Where | Verdict |
 |---|---|---|---|
-| Traits | race, sex, class, karma, disposition base, death item (`INAM`), combat style (`ZNAM`), voice type | `Game::traits_def` (appearance, GetIsSex, GetIsClass, GetIsVoiceType, GetDisposition and the speech challenge's disposition (read through Base Data until #7059), death items, combat style, dialogue), crime alignment, `fnv_actor::resolve` | right in `fnv-game`. Voice files: `fnv_voice::VoiceIndex::voice_of` follows `TPLT` only to an actor and the engine passes the placed base, so a list-templated actor speaks with the record's own `VTCK` (#1051, fixed separately) |
-| Stats | level, attributes, skills, health, speed mult, creature type, combat skill, base scale | `Game::stats_def`, `creature_pace`, `fnv_actor::resolve` | right |
+| Traits | race, sex, class, karma, disposition base, death item (`INAM`), combat style (`ZNAM`), voice type, creature type (CREA DATA `type`: on the Traits tab [documented: GECK wiki Traits Tab - Creatures]; read from the Stats, Base Data and Model/Animation sources and the placed base until #7380) | `Game::traits_def` (appearance, GetIsSex, GetIsClass, GetIsVoiceType, GetDisposition and the speech challenge's disposition (read through Base Data until #7059), death items, combat style, dialogue), crime alignment, `fnv_actor::resolve` | right in `fnv-game`. Voice files: `fnv_voice::VoiceIndex::voice_of` follows `TPLT` only to an actor and the engine passes the placed base, so a list-templated actor speaks with the record's own `VTCK` (#1051, fixed separately) |
+| Stats | level, attributes, skills, health, speed mult, combat skill, base scale | `Game::stats_def`, `creature_pace`, `fnv_actor::resolve` | right |
 | Factions | `SNAM` list | `GameData::base_factions_at` | right; NVSE GetBaseNumFactions / GetBaseNthFaction / GetBaseNthRank / GetBaseFactions follow an NPC template chain whenever the flag is set (`GameData::base_template_source`, #1057) |
 | Actor Effect List | `SPLO` abilities | `abilities.rs`, `combat.rs` | right; NVSE GetBaseSpellListSpells follows an NPC template chain whenever the flag is set (#1057) |
 | AI Data | aggression, confidence, …, services, aggro radius | `def_following(template_ai)` | right; the combat style was read from here until #2138, but the GECK wiki puts it on the Traits tab (Traits Tab - NPC, Traits Tab - Creatures; AI Data Tab has none) [documented] |
 | AI Packages | `PKID` list | `GameData::base_package_list_at` | right; NVSE GetPackageCount / GetNthPackage / GetBasePackages follow an NPC template chain whenever the flag is set (`GameData::base_template_source`, #1057) |
-| Model/Animation | skeleton, head parts, FaceGen, creature models and animations, No Blood flags, movement flags, impact material, creature impact data set, creature sounds | `fnv_actor::resolve`, `GameData::no_blood`, `movement_def`, `GameData::model_base_at` | was wrong: impact material and impact data set read from the placed base (#1053), creature sounds took the picked creature's own list first (#1054); fixed |
-| Base Data | name, Essential, Respawn, No Low Level Processing, Invulnerable, Is Ghost, Not Pushable, head and limb flags, Can't Open Doors, Allow PC Dialogue | `base_data_source`, `display_base`, `minor_flags` | right; No VATS Melee is read from the record's own flags, as documented |
+| Model/Animation | skeleton, head parts, FaceGen, creature models and animations, No Blood flags, movement flags, Not Pushable, No Rotating To Head-track, No Head and No Left/Right Arm (Base Data until #7380, actor-fields.md §1), impact material, creature impact data set, creature sounds | `fnv_actor::resolve`, `GameData::no_blood`, `movement_def`, `GameData::model_base_at` | was wrong: impact material and impact data set read from the placed base (#1053), creature sounds took the picked creature's own list first (#1054); fixed |
+| Base Data | name, Essential, Respawn, No Low Level Processing, Invulnerable, Is Ghost, Can't Open Doors, Allow PC Dialogue | `base_data_source`, `display_base` | right; No VATS Melee is read from the record's own flags, as documented |
 | Inventory | `CNTO` | `inventory_sources_at`, `fnv_actor::resolve` | right (the engine's start-up and restore used level 1, #1055; fixed) |
 | Script | `SCRI` | `Game::ref_script` | right (the `script` an `Activation` of a corpse reports is the placed base's; informational only) |
 
@@ -1328,6 +1328,16 @@ All rules here are engine choices unless tagged otherwise. Layer 6 replaces the 
   N counts 30 fps frames; every text key time in these files is a multiple of 1/30 s;
   `mtidle.kf` has no such key]. A change requested during a fade waits for the fade to
   end, so weights never jump.
+- **A set without an idle** (#2980): when the unarmed stance finds no `mtidle.kf`, or one
+  that does not load, the set takes as its idle the first that loads of the fists'
+  `h2hidle.kf`, the crouched `sneakmtidle.kf`, then the swimming `swimmtidle.kf` and
+  `swimidle.kf`, each looked for where §8.3's lookup looks
+  (`fnv_actor::locomotion::idle_fallbacks`, `locomotion::ClipSet::fill_missing_idle`)
+  [design: a standing pose before a floating one]. Before, such a set was dropped and the
+  creature got no clips at all: its bind pose, a T-pose, until an attack or aim clip covered
+  it. The log line `actor locomotion: <folder> … Idle stood in for by <path>` names it.
+  Whether this is the lakelurk's T-pose is not known [hypothesis; observer check
+  2980-lakelurk-idle-on-the-shore].
 - **Pose blend**: per skeleton node, translation and scale are lerped and rotations
   nlerped along the shorter arc by weight; a node that only one clip drives blends
   towards its bind pose by the missing weight.
@@ -1874,7 +1884,9 @@ stopped and started, as Victor's walk had before #258). Code:
     looked at again every second so that changes of armour count (`person pace:` log
     lines, the count in the `creature pace summary`). The
     two-handed run penalty was built before (`npc_combat::pace`, item 61) for every
-    two-handed weapon drawn in combat; whether rifles count as "big" is not measured
+    two-handed weapon drawn in combat; outside combat a person's package run pays it too
+    (`fnv_ai::carry::drawn_run_share`, #7377) [documented: GECK wiki Movement Settings,
+    "apply to all actors unless otherwise noted"]; whether rifles count as "big" is not measured
     (the paladins walked holstered with Gauss rifles at about the heavy armour's pace).
   - **The walk with a pistol drawn** (issue #2124; `fnv_ai::carry::drawn_walk_share`)
     [design, the fit chosen: docs/owner-review.md]: a person, not a creature, in light
@@ -2521,11 +2533,34 @@ Per prefix (length of equip / unequip in seconds; where the weapon hangs, §9.2)
 - That NPCs show holstered weapons at the pelvis or on the back is [hypothesis, from the
   holster clips]; an in-game screenshot of an NPC with a holstered pistol and one with a
   rifle would settle it.
+- **The held model's own root** (#4721). A shape of the held model hangs at bone ∘
+  `Weapon` (the clip's place) ∘ the model root's own transform ∘ the shape's place below
+  the root, the rule observed for a creature's rigid parts (§ on creature head parts:
+  "bone ∘ root ∘ shape") [hypothesis: held weapons are attached the same way]. NPCs
+  (`weapons::spawn_model`) always did; the player's third-person rig hung the model at
+  the identity under `Weapon` and dropped the root until #4721
+  (`player_body::held_model_root`); its first-person rig (`WNAM` files) still does
+  [design: not checked]. The 9mm pistol's root is the identity (above), so this alone
+  does not move it. The gap a player saw between a holstered pistol or dynamite and the
+  right thigh is the holster clips' own place: `1hpholster.kf` holds `Weapon` at (1.7,
+  −2.2, −15.6) under `Bip01 Pelvis`, `1gtholster.kf` at (2.4, 0.2, −14.6), about 8 units
+  off the right thigh bone's line posed with `mtidle.kf` (pistol 8.8, dynamite 7.5)
+  [observed: #4721, `hand_probe`]. Whether the original shows the same gap: observer
+  check 4721-holstered-weapon-gap.
 
 ### 9.3 Which weapon, which stance
 
 No NPC's own choice takes a weapon flagged Player Only or Not Used In Normal Combat
 (2026-10-21, [weapon-data-fields](weapon-data-fields.md) §1).
+Nor does it take one that can hurt nothing: base damage 0 and no projectile
+(`fnv_sim::forms::weapon_can_hurt`, issue #7803). The binoculars are one
+[observed: fnvtool esm decode, FalloutNV.esm WEAP 0x000E6346 `WeapNVBinoculars`: equip type Melee Weapons,
+base damage 0, no projectile, animation type Pistol - Ballistic (1 Hand)]; Arcade held
+them and struck for 0 [observed: player report R-EVKFDCCR, 0.9.2 run log]. An actor
+carrying only such weapons draws none and fights unarmed [hypothesis: the original never
+has an NPC fight with them]. A weapon of base damage 0 that fires a projectile is kept:
+the projectile (and the explosion it may set off) is the other way the record gives a
+weapon damage [hypothesis].
 
 - **The model held in third person** (owner's playtest list 7 item 28, 2026-10-23,
   `fnv_actor::records::held_world_model`): `MODL`, unless `MOD4` "World Model" differs

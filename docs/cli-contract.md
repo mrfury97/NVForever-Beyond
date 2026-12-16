@@ -10,8 +10,8 @@ reader) must emit these shapes. Exit code 0 = success, 1 = input could not be pr
 `fnvtool <group> <command> --help` describe every option.
 
 Conventions: FormIDs are strings `"0x%08X"` (upper-case hex) and are **file-local**
-(exactly as stored in the plugin, not load-order adjusted). Text is decoded from
-Windows-1252 to UTF-8. Missing optional values are `null`.
+(exactly as stored in the plugin, not load-order adjusted). Text is decoded to UTF-8
+using the selected code page (Windows-1252 by default). Missing optional values are `null`.
 
 ## `fnvtool esm inventory <plugin>` → `fnv.esm.inventory/1`
 
@@ -272,7 +272,8 @@ against engine `main.rs`, `setup.rs` and `world.rs`):
   list and a Mod Organizer 2 profile's list the engine keeps the INI's. This command reads
   no INI: it takes `--archive-list`, else the profile's list, else the shipped one.
 - **Code page**: the engine takes `NVF_CODE_PAGE`, else `[Text] CodePage` of NVForever.ini,
-  before opening plugins; this command only `NVF_CODE_PAGE` (else Windows-1252). Master
+  before opening plugins; this command only `NVF_CODE_PAGE` (else Windows-1252). Use
+  `65001` or `utf-8` for UTF-8. Master
   names are decoded when a plugin is opened, so set `NVF_CODE_PAGE` to the INI's value
   when the load order has non-ASCII plugin names.
 - **Game folder**: the engine takes the install root or its Data folder and refuses an
@@ -475,8 +476,8 @@ Keys:
   `by_result`, `files` (`path`, `in_game`, `result`, `detail`: the alpha's range and the
   level judged, or why it is not read). Results: `height` (a DXT5 whose alpha varies: the
   layer's terrain height while Terrain parallax and Authored materials are on, on a GPU that
-  samples BC formats; with terrain anti-tiling on, these heights are not loaded, #5135, which
-  the survey cannot know, so the text report says so under the count when there are any),
+  samples BC formats, with terrain anti-tiling on or off since #7343; until then #5135 left
+  them unloaded under anti-tiling and the text report said so under the count),
   `authored-set` (an authored set in the pack covers the diffuse, so
   the set decides), `flat` (the alpha varies by less than 16 of 255), `opaque`, `no-alpha` (a
   format without an alpha the rule reads: DXT1, BC4, BC5, the layouts without alpha),

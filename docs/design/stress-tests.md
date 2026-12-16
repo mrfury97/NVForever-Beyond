@@ -404,4 +404,4 @@ python tools/stress compare battle --exe-base '<base.exe>' --exe-candidate '<can
    made-up log lines, and use a fake game (a script behind a `.cmd`) for the launcher.
 
 The runner's own tests are a push check (`stress runner tests` in
-tools/smoke/scenarios.toml): `python -m unittest discover -s tools/stress/tests`.
+tools/smoke/scenarios/): `python -m unittest discover -s tools/stress/tests`.

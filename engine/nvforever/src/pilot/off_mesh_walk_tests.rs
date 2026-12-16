@@ -31,7 +31,7 @@ fn with_walk(top: f32, shell: f32, test: impl FnOnce(&mut Pilot, &mut Walk, &mut
         ..Default::default()
     };
     let mut nav = crate::nav::NavState::without_graph();
-    nav.graph = fnv_nav::NavGraph::assemble(&[(&mesh, Some(CELL.0), Some(SPACE))]);
+    nav.graph = std::sync::Arc::new(fnv_nav::NavGraph::assemble(&[(&mesh, Some(CELL.0), Some(SPACE))]));
     let mut script = nvf_play::script::fixtures::over_plugins(&[]);
     let game = &mut script.rt.as_mut().unwrap().game;
     let start = START;

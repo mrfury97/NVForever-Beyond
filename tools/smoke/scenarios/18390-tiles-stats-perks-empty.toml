@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-stats-perks-empty"
+source = "[design] pipboy.md section 5.1.2: a player with no perks: the Perks tab stays on its tiles with no rows, and its tabs still work"
+note = "a new run's character has no perks [hypothesis until the first run]; the tab's point is canvas units, as tiles-stats-special's."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=3,30:click=500:651,33:close", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_SHOTS = "29:tiles_perks_empty.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 36
+expect = [
+  { re = 'tiles: StatsMenu Perks from tiles: 0 rows,', min = 1, label = "a page with no rows" },
+  { text = "StatsMenu drawn by hand", count = 0, label = "no rows is no fallback" },
+  { text = "pipboy stats: Perks: empty", min = 1, label = "the model says so" },
+  { text = "tiles: StatsMenu Tab(2) on its tiles", count = 1, label = "the tab line works on the empty page, through its tile" },
+]

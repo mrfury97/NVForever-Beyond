@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-lonesome-road"
+kind = "tool"
+source = "headless add-on walkthrough crates/fnv-game/walkthrough/lonesome-road.actions.json: Lonesome Road from Ulysses' call through the silo, the road, the Ashton launch, the Divide and the temple, Ulysses talked down and no missile launched, the end slides to NVDLC04MQ03b 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/lonesome-road.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/voice.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "LonesomeRoad.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/lonesome-road.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: MQ00 done (The Reunion: into the Divide).completed", equals = true, label = "milestone: MQ00 done: completed = true" },
+  { json = "observations.?label=milestone: MQ01a done (The Silo).completed", equals = true, label = "milestone: MQ01a done: completed = true" },
+  { json = "observations.?label=milestone: MQ01 done (The Job).completed", equals = true, label = "milestone: MQ01 done: completed = true" },
+  { json = "observations.?label=milestone: MQ01c done (The Launch).found", equals = true, label = "milestone: MQ01c done: found = true" },
+  { json = "observations.?label=milestone: MQ02a done (The Tunnelers).completed", equals = true, label = "milestone: MQ02a done: completed = true" },
+  { json = "observations.?label=milestone: MQ02 done (The Divide).completed", equals = true, label = "milestone: MQ02 done: completed = true" },
+  { json = "observations.?label=milestone: MQ03a done (The Courier).completed", equals = true, label = "milestone: MQ03a done: completed = true" },
+  { json = "observations.?label=final: MQ03b 100 (Lonesome Road complete, no missile launched).stage", equals = 100, label = "final: MQ03b 100: stage = 100" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the owblr add-on walkthrough report"

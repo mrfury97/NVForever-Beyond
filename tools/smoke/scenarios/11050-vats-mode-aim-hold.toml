@@ -1,0 +1,21 @@
+[[scenario]]
+name = "vats-mode-aim-hold"
+source = "owner 2026-10-23: VATS mode works while aiming down the sights (scopes usable); a held right click aims, a tap still unmarks (docs/design/vats-mode.md §11.5)"
+note = "vats-mode-unmark's setup in first person: V at 10 s, one mark at 10.32; the right button goes down at 10.34 and is held 0.3 s of game time (6 s real at the 0.05 clock, past the 0.25 s tap) so the view zooms to the .357's sight FOV while marking; E at 10.42 with the button still down fires the mark, and the aim stays up through the shot: the zoom goes back only after it. Before 2026-10-23 the mode cleared aiming and no zoom came"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/aim_zoom.rs", "engine/nvf-play/src/control.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.34:mouse-right:0.3,10.42:e", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 18
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver', label = "V enters VATS mode, first person" },
+  { re = 'vats mode: marked .* mark 1;', label = "one mark, then the right button held" },
+  { re = 'aim zoom: WeapNV357Revolver \S+ sight FOV', label = "the held right click aims down the sights while marking" },
+  "vats mode: firing 1 marked shots",
+  { re = 'vats mode: shot 1 of 1 at .*, 26 AP spent', label = "the mark is fired" },
+  { re = 'aim zoom: back to the unzoomed view', label = "the aim stayed up through the shot and goes once the button is let go" },
+]]
+expect = [
+  { re = 'vats mode summary: entered 1 times, 1 marks, 1 shots, 26 AP spent', label = "one mark, one shot" },
+]
+forbid = [{ re = 'vats mode: unmarked', label = "a held right click is no unmark" }]

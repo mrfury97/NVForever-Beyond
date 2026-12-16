@@ -1,0 +1,27 @@
+[[scenario]]
+name = "benchmark-stored-settings-rows"
+source = "[design, #5085 #5229] docs/design/benchmark-mode.md (Stored settings): every kind of row's setter runs in a benchmark process"
+note = "The fixture home's made-up NVForever.ini holds one row of each kind away from its default (switch, list, slider, distance, the upscaler's two rows); the run must apply them at the start, finish and record them as stored. Its reports pile up under the fixture's benchmarks/ (ignored): the scenario syntax has no output placeholder for --benchmark-out"
+areas = ["benchmark", "rendering"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "tools/smoke/fixtures/benchmark-stored-settings-rows-home/**"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-stored-settings-rows-home" }
+args = ["--benchmark", "saloon-interior", "--benchmark-settings", "stored", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { re = 'settings: 9 of \d+ switch\(es\) read from .*NVForever\.ini, \d+ changed', label = "the nine stored rows are read" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\bdistant-lod=0(,|$)', label = "distant-lod off as stored" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\bsun-shadows=Performance(,|$)', label = "sun shadows Performance as stored" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\bshadow-distance=60%(,|$)', label = "shadow distance 60% as stored" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\bobject-distance=0\.70(,|$)', label = "object distance 70% as stored" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\bgrass-distance=0\.50(,|$)', label = "grass distance 50% as stored" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\blight-shadows=Performance(,|$)', label = "lamp shadows Performance as stored" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\bshadow-resolution=4096(,|$)', label = "shadow resolution 4096 as stored" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\bupscaler=SGSR 2(,|$)', label = "upscaler SGSR 2 as stored" },
+  { re = 'benchmark: \d+ stored graphics and display rows: .*\bupscaler-quality=Performance(,|$)', label = "upscaling mode Performance as stored" },
+  { re = '^\| vanilla \| saloon-interior \| [1-9][0-9]* \|', label = "report contains measured frames" },
+]
+forbid = [
+  { re = 'settings: \[Settings\] .* is not 1 or 0', label = "a stored value the row did not take" },
+  { text = "panicked", label = "a row's setter panicked" },
+]

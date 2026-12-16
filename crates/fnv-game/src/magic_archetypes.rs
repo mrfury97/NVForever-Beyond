@@ -5,8 +5,8 @@
 //! - An effect's archetype acts when the effect starts ([`Game::archetype_start`], from
 //!   `Game::effect_archetype_start`): a Paralysis effect knocks its target down paralysed
 //!   (`crate::unconscious::Cause::Paralyzed`) for as long as a Paralysis effect lasts on
-//!   it ([`Game::paralysis_holds`]); the cures and Dispel end the target's effects they
-//!   name (§2).
+//!   it ([`Game::paralysis_holds`]), unless No Knockdowns or Immobile spare it (#7393);
+//!   the cures and Dispel end the target's effects they name (§2).
 //! - Concussion ([`Game::tick_concussions`], each frame): an actor with an active
 //!   Concussion effect whose head becomes crippled is concussed for `fConcussionTimer`
 //!   seconds ([`Game::is_concussed`], GetConcussed); on the player the
@@ -82,7 +82,13 @@ impl Game<'_> {
         let caster = e.caster;
         match archetype {
             ARCHETYPE_PARALYSIS => {
-                // Down for as long as a Paralysis effect lasts (`tick_knockouts`).
+                // Down for as long as a Paralysis effect lasts (`tick_knockouts`); an
+                // actor flagged No Knockdowns or an Immobile creature is not laid down
+                // [observed: #7393's 2026-12-11 capture]. The player's paralysis is
+                // left as it was.
+                if target != FormId::PLAYER_REF && !self.knockout_flags_allow(target) {
+                    return;
+                }
                 self.knock_out(target, Cause::Paralyzed, caster);
                 self.magic_news.push(MagicNews::Paralyzed { actor: target, effect, seconds });
             }

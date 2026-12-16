@@ -1,0 +1,12 @@
+[[scenario]]
+name = "created-fire-light"
+source = "a light a script places (PlaceAtMe of a LIGH) sheds its light with its flicker (nvf-play dropped.rs DroppedLight, nvforever lights.rs dropped_lights); before, created lights drew nothing. Here the vanilla flickering FireBrightOrange is placed at the player at night outside Goodsprings"
+areas = ["lights", "scripts"]
+paths = ["engine/nvf-play/src/dropped.rs", "engine/nvforever/src/lights.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "8:player.PlaceAtMe FireBrightOrange 1;8.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--hour", "23", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'dropped reference 0xFF[0-9A-F]{6} drawn: light 0x[0-9A-F]{8}, no model', label = "the created light has a root to hang from although it has no model" },
+  { re = 'lights: created light 0xFF[0-9A-F]{6} \(base 0x[0-9A-F]{8}\) lit', label = "it sheds the light of its base" },
+]

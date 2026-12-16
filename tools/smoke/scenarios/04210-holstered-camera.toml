@@ -1,0 +1,21 @@
+[[scenario]]
+name = "holstered-camera"
+source = "owner 2026-12-07, #6536 (engine/nvf-play/src/control.rs place_camera, ease_spot; player.rs; Gameplay › Camera): with Holstered camera spot on, the third-person camera sits straight behind the player (sideways 0, height -10) with the weapon away and over the right shoulder (40, -10) with it drawn, moving between the two as the weapon is drawn and put away"
+note = "In a home of its own so the shared one keeps the switch off: on from the start (NVF_PLAY_TEST_START_SETTINGS, so a run cut short before its end leaves nothing to undo), off on the settings page at 17 s. Third person at 6 s; the 9mm pistol drawn at 9 s and put away at 13 s. Shots: holstered_camera_holstered.png at 8 s (behind the player), holstered_camera_drawn.png at 12 s (over the right shoulder), holstered_camera_again.png at 15.5 s"
+areas = ["controls", "settings"]
+paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/player.rs"]
+env = { NVFOREVER_HOME = "holstered-camera-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_START_SETTINGS = "holstered-camera", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_PAUSE = "16:18", NVF_PLAY_TEST_SETTINGS = "17:holstered-camera", NVF_PLAY_TEST_CONTROL = "6:view,9:weapon,13:weapon", NVF_PLAY_TEST_SHOTS = "8:holstered_camera_holstered.png,12:holstered_camera_drawn.png,15.5:holstered_camera_again.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 21
+order = [[
+  { re = 'settings: holstered-camera on|NVF_PLAY_TEST_START_SETTINGS: holstered-camera is on already', label = "the switch is on from the start" },
+  { re = "crosshair: the third-person camera's line \\(shoulder \\[(?P<n>[-\\d.e]+),", range = [-1, 1], label = "third person with the weapon away: the camera's line passes straight behind the pivot" },
+  "camera: shoulder eased to drawn (40, -10)",
+  "camera: shoulder eased to holstered (0, -10)",
+  "settings: holstered-camera off",
+  "camera: shoulder eased to drawn (40, -10)",
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_SETTINGS: ("|no switch|\S+ is a (list|slider):)', label = "every settings step is understood" },
+  { re = 'panicked', label = "nothing panics" },
+]

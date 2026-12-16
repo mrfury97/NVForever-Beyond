@@ -1382,13 +1382,18 @@ mod tests {
         let mut game = tw.game();
         let (mut app, _, lens, orig_mat) = base_app();
 
+        let parent = app.world().get::<ChildOf>(lens).unwrap().parent();
         app.world_mut().entity_mut(lens).insert(Visibility::Inherited);
+        app.world_mut().entity_mut(parent).insert(Visibility::Hidden);
         assert_eq!(run_script(&mut game, "OpticRef.AttachExtraCamera \"Optic\" 1 \"ScopeAnchor\""), 1.0);
         assert_eq!(run_script(&mut game, "OpticRef.ProjectExtraCamera \"Optic\" \"ScopeLens\" 12 256"), 1.0);
         run_sync(&mut app, &game);
 
         let mut cam_q = app.world_mut().query_filtered::<Entity, With<ExtraCameraTag>>();
-        let cam_e = cam_q.single(app.world()).expect("spawned camera");
+        assert_eq!(cam_q.iter(app.world()).count(), 0);
+        *app.world_mut().get_mut::<Visibility>(parent).unwrap() = Visibility::Inherited;
+        run_sync(&mut app, &game);
+        let cam_e = cam_q.single(app.world()).expect("spawned camera on first reveal");
         assert!(app.world().get::<Camera>(cam_e).unwrap().is_active);
         let bound_mat = app.world().get::<MeshMaterial3d<NifMaterial>>(lens).unwrap().0.clone();
         assert_ne!(bound_mat.id(), orig_mat.id());

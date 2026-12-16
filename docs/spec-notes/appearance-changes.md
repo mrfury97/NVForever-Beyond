@@ -86,8 +86,8 @@ So the NPC cases below are built for mods and the console; the quests need the p
   NCR salvaged power armour lacks the flag and carries a dummy enchantment named "No Power
   Armor Training Required" [observed], so it is worn freely. Only the player is held back
   [hypothesis: NPCs in power armour are placed wearing it].
-- **The refusal**: the masters' message `PowerArmorMessage` (MESG 00058FEF, a message box:
-  "You lack the specialized training needed to move in Power Armor.") [observed]; shown
+- **The refusal**: the masters' message `PowerArmorMessage` (MESG 00058FEF, a message box
+  saying the player lacks the training) [observed]; shown
   when the Pip-Boy or a script's EquipItem tries [hypothesis], as a box that waits for the
   Pip-Boy to close (`Game::show_box`); the menu's log line says why too.
 

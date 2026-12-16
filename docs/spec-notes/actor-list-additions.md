@@ -76,7 +76,12 @@ has not been observed.
 leveled-list setter on an actor list), the placed actors' effective inventory
 sources are worked out again by one walk over every placed actor. Inside a script
 run that walk waits: it runs once when the outermost run ends, or earlier, just
-before the run calls any command that is not a leveled-list function. The walk
+before the run calls any command that may read a source. A leveled-list function
+does not, nor does a command that only looks up a form, a plugin or a form list,
+prints, or works on arrays or strings (EditorIDToFormID, GetModIndex, ar_…, sv_…;
+`nvse_leveled::keeps_actor_sources`): mods wrap each list edit in such lookups, and
+a walk before each one cost 11.7 ms, about 2 s for one Script Runner file in a
+244-plugin load order [observed: 2026-12-12, the script profiler]. The walk
 reads only the lists' final state, and only another command or code outside the
 run can read a source, so one walk after many edits gives what a walk after each
 edit gave. Outside a script (the console) an edit is followed at once. A setter

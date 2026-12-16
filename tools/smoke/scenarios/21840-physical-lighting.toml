@@ -1,0 +1,24 @@
+[[scenario]]
+name = "physical-lighting"
+source = "[design, #3827 part 5, #5131] docs/design/graphics-enhanced.md §3.25 (engine/nvforever/src/lights.rs `physical_patched`, physical_ibl.rs, fog.rs, eye_adapt.rs, reflection_sky.rs `run_switch`): with --graphics-only physical-pbr at Goodsprings at noon, the run's switch is on, the physical light loop is installed and the sky's image-based light is made (Reflections on authored materials is on by default, but without an authored set in the mount no reflection cube takes the view's environment map), without a pipeline or rendering error. Whether the look is right is checked in pictures by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/nvforever/src/lights/reflection_gate.rs", "engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/fog.rs", "engine/nvforever/src/eye_adapt.rs"]
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "physical-pbr"]
+env = { NVFOREVER_HOME = "physical-lighting-home" }
+run_seconds = 20
+expect = [
+  { text = "physical PBR: on", count = 1, label = "the run's switch is on" },
+  { text = "lights: physical PBR linear lighting installed", label = "the physical light loop is in place" },
+  { text = "lights: physical PBR, the main view keeps Tony McMapface", count = 1, label = "the main view tonemaps with Tony McMapface, not the clip" },
+  { text = "fog: the game's fog curve installed", label = "the game's fog, not a fog of Physical lighting's own" },
+  { re = 'graphics: .*physical PBR lighting', label = "the graphics line names it" },
+  { text = "authored reflections: on, but no authored set in the mount reads a cube (Physical lighting: the sky's image-based light reaches every surface)", count = 1, label = "vanilla data in its own home, reflections on by default: no cube takes the view's environment map (#5131)" },
+  { text = "physical PBR: the sky's image-based light is attached to a world camera", count = 1, label = "the sky's image-based light reaches the world camera (#5131)" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (a physical patch that does not compile)" },
+  { text = "not as expected (Bevy changed?)", label = "a physical patch's anchors missing" },
+  { text = "DeviceLost", label = "the GPU device was lost" },
+]
+note = "Written 2026-11-25 (the split of #3828); first run 2026-11-26 on vanilla data: PASS."

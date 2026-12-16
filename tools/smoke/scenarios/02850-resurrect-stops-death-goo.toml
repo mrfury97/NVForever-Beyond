@@ -1,0 +1,17 @@
+[[scenario]]
+name = "resurrect-stops-death-goo"
+source = "#6104 (player report R-ZXBXX3C5): a spore carrier its own script got up again after a plasma (goo) death stayed invisible and fought unseen: the death's goo, played by script until stopped (GooificationEffect's script 0x000C7691), came back on the body drawn alive"
+note = "VERT1GSRoachHuntedREF (0x00168D1A) moved 200 units north of the player and killed; the goo shaders GooShader01/02 played on its body by console at 9 s, as the plasma death's script plays them; ResurrectActor at 12 s. The goo must stop with it and not come back on the body drawn alive"
+areas = ["deaths", "effects", "scripts"]
+paths = ["crates/fnv-game/src/resurrect.rs", "crates/fnv-game/src/functions/misc.rs", "engine/nvforever/src/effect_shaders.rs", "engine/nvforever/src/resurrect.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_LOOK = "6:0:-15", NVF_PLAY_TEST_CONSOLE = "7:00168D1A.moveto player 0 200 20;7.3:close;8:00168D1A.killactor;8.3:close;9:00168D1A.playmagicshadervisuals 0009BA49;9.2:00168D1A.playmagicshadervisuals 0009BA4A;9.5:close;12:00168D1A.resurrectactor 0;12.3:close;14:00168D1A.getdead;14.3:close" }
+args = ["--play", "--pos=-58300,-38400,5900", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 17
+expect = [
+  { re = 'effect shader: GooShader01 holes on \d+ meshes of ', count = 1, label = "the goo eats the body once, while it is dead" },
+  { re = 'resurrect: 0x00168D1A: the effect shaders scripts played on its body stop', label = "ResurrectActor stops the goo" },
+  { re = 'effect shader: GooShader01 on .* ends', label = "the goo's play ends" },
+  { re = 'effect shaders by script on .*: none', label = "no shader is left on it" },
+  { re = 'console: GetDead on .*>> 0\.00', label = "the roach is alive again" },
+]
+order = [[{ re = 'GooShader01 holes on' }, { re = 'the effect shaders scripts played on its body stop' }, { re = 'GooShader01 on .* ends' }]]

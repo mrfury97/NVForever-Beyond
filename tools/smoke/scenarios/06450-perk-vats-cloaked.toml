@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-vats-cloaked"
+source = "perk audit 2026-10-23 §3.8, owner 2026-10-24 (the rest of the perks): a cloaked actor cannot be marked in VATS mode without Enhanced Sensors (docs/spec-notes/perk-entry-points.md §13)"
+note = "vats-mode-miss's setup (a .357 among the Goodsprings dogs on their packages, god mode; Violetta killed) with the dog 000F573F given Chameleon 1 (set_av) at 3 s; VATS at 10 s and a mark on it"
+areas = ["combat", "vats", "perks"]
+paths = ["engine/nvf-play/src/vats_mode.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:kill:0x0013E5BB,3:set_av:0x000F573F:Chameleon:1", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 14
+expect = [
+  { re = 'vats mode: 000F573F is cloaked: not marked', label = "the cloaked dog is not marked" },
+]
+forbid = [{ re = 'vats mode: marked Fiend Guard Dog 000F573F', label = "the cloaked dog marked" }]

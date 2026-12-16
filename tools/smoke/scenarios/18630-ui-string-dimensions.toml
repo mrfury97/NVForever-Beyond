@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ui-string-dimensions"
+source = "[documented: GetStringUIDimensions] width, height and line-count output variables; [design: ui_more.rs, tiles/draw.rs] owned localized metrics are installed before the authored restart script; wrapping and explicit newlines share the renderer's layout"
+areas = ["ui", "scripts"]
+paths = ["crates/fnv-game/src/ui_more.rs", "crates/fnv-game/tests/ui_more.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/script.rs", "tools/smoke/fixtures/ui-dimensions-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/ui-dimensions-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'script: print "nvf dimensions single [1-9]\d*(?:\.\d+)? [1-9]\d*(?:\.\d+)? 1"', count = 1, label = "startup script replaces all sentinels with positive one-line metrics" },
+  { re = 'script: print "nvf dimensions newline [1-9]\d*(?:\.\d+)? [1-9]\d*(?:\.\d+)? 2"', count = 1 },
+  { text = 'script: print "nvf dimensions newline checks 1 1 1"', count = 1, label = "newline keeps width, increases height, gives two lines" },
+  { re = 'script: print "nvf dimensions wrap [1-9]\d*(?:\.\d+)? [1-9]\d*(?:\.\d+)? 2"', count = 1 },
+  { text = 'script: print "nvf dimensions wrap checks 1 1 1"', count = 1, label = "wrap at one word gives exactly two equal-width lines" },
+  { re = 'script: print "nvf dimensions alternate [1-9]\d*(?:\.\d+)? [1-9]\d*(?:\.\d+)? 1"', count = 1, label = "font 8 measures before any HUD tile requests it" },
+]

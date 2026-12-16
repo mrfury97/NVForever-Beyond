@@ -430,11 +430,32 @@ pub fn write(ui: &mut Ui, shown: &Shown) {
     // The buttons that can show, in the file's order, one row each above the arrows
     // ([`button_rows`]). Select keeps its row while it is not shown, so the others do not
     // jump as the pointer comes onto a part.
-    let column: Vec<&str> =
-        [Some(SELECT), Some(ACCEPT), Some(RETURN), shown.special.is_some().then_some(SPECIAL), shown.pad.then_some(TARGET), shown.pad.then_some(BODY_PART)].into_iter().flatten().collect();
+    let pad_buttons = shown.pad && !shown.bare;
+    let column: Vec<&str> = [
+        Some(SELECT),
+        Some(ACCEPT),
+        Some(RETURN),
+        shown.special.is_some().then_some(SPECIAL),
+        pad_buttons.then_some(TARGET),
+        pad_buttons.then_some(BODY_PART),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     for (path, top) in column.iter().zip(button_rows(column.len(), arrow_top)) {
         if let Some(t) = ui.find_tile(path) {
-            ui.set_trait(t, "_y", Value::Num(top));
+            if matches!(*path, TARGET | BODY_PART) {
+                save_and_set_pad_trait(ui, t, PAD_Y, Value::Num(top));
+            } else {
+                ui.set_trait(t, "_y", Value::Num(top));
+            }
+        }
+    }
+    if !pad_buttons {
+        for path in [TARGET, BODY_PART] {
+            if let Some(t) = ui.find_tile(path) {
+                restore_pad_trait(ui, t, PAD_Y);
+            }
         }
     }
     if let Some(t) = ui.find_tile(SPECIAL) {
@@ -448,24 +469,98 @@ pub fn write(ui: &mut Ui, shown: &Shown) {
     // their files show them ("[A]", `crate::pad::game_hint`; the file's own button
     // pictures are not drawn), and the three buttons the file keeps for a controller
     // [documented: vats_menu.xml, `_xbox_button` A, B, Y, RT, the left and right sticks].
-    // The menu is built again each time the screen comes up, so the keyboard's hints are
-    // the file's own again then.
-    if shown.pad && !shown.bare {
+    // File-defined traits overwritten for controller mode (or suppressed for Dead Eye) are
+    // saved once and restored when returning to keyboard/mouse classic VATS.
+    if pad_buttons {
         use bevy::prelude::GamepadButton as B;
         let name = |b: B| format!("[{}]", crate::pad::pad_shown(crate::pad::PadInput::Button(b)));
         for (path, hint, visible) in [
-            (ACCEPT, name(B::South), true),
-            (RETURN, name(B::East), true),
-            (SPECIAL, name(B::North), shown.special.is_some()),
-            (SELECT, name(B::RightTrigger2), true),
-            (BODY_PART, "[L Stick]".to_string(), true),
-            (TARGET, "[R Stick]".to_string(), true),
+            (ACCEPT, name(B::South), None),
+            (RETURN, name(B::East), None),
+            (SPECIAL, name(B::North), None),
+            (SELECT, name(B::RightTrigger2), Some(true)),
+            (BODY_PART, "[L Stick]".to_string(), Some(true)),
+            (TARGET, "[R Stick]".to_string(), Some(true)),
         ] {
             if let Some(t) = ui.find_tile(path) {
-                ui.set_trait(t, "_PCButtonText", Value::Str(hint));
-                ui.set_trait(t, "visible", flag(visible));
+                if path == RETURN {
+                    ui.set_trait(t, "_PCButtonText", Value::Str(hint));
+                } else {
+                    save_and_set_pad_trait(ui, t, PAD_HINT, Value::Str(hint));
+                }
+                if let Some(vis) = visible {
+                    save_and_set_pad_trait(ui, t, PAD_VISIBLE, flag(vis));
+                }
             }
         }
+    } else {
+        for path in [ACCEPT, SPECIAL, SELECT, BODY_PART, TARGET] {
+            if let Some(t) = ui.find_tile(path) {
+                restore_pad_trait(ui, t, PAD_HINT);
+            }
+        }
+        for path in [SELECT, BODY_PART, TARGET] {
+            if let Some(t) = ui.find_tile(path) {
+                if shown.bare {
+                    save_and_set_pad_trait(ui, t, PAD_VISIBLE, flag(false));
+                } else {
+                    restore_pad_trait(ui, t, PAD_VISIBLE);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PadTrait {
+    name: &'static str,
+    saved: &'static str,
+    added: &'static str,
+}
+
+const PAD_HINT: PadTrait = PadTrait {
+    name: "_PCButtonText",
+    saved: "_NVF_PadSaved_PCButtonText",
+    added: "_NVF_PadAdded_PCButtonText",
+};
+const PAD_VISIBLE: PadTrait = PadTrait {
+    name: "visible",
+    saved: "_NVF_PadSaved_visible",
+    added: "_NVF_PadAdded_visible",
+};
+const PAD_Y: PadTrait = PadTrait {
+    name: "_y",
+    saved: "_NVF_PadSaved_y",
+    added: "_NVF_PadAdded_y",
+};
+
+/// Capture the tile's pre-pad trait value (or absence) once before overwriting it for
+/// controller mode, so switching back to keyboard/mouse in the same VATS session restores
+/// file-defined defaults verbatim [design].
+fn save_and_set_pad_trait(ui: &mut Ui, tile: TileId, slot: PadTrait, value: Value) {
+    if ui.tile(tile).get(slot.saved).is_none() && ui.tile(tile).get(slot.added).is_none() {
+        if let Some(orig) = ui.tile(tile).get(slot.name).cloned() {
+            ui.set_trait(tile, slot.saved, orig);
+        } else {
+            ui.set_trait(tile, slot.added, Value::Num(1.0));
+        }
+    }
+    ui.set_trait(tile, slot.name, value);
+}
+
+/// Restore a trait previously overwritten for controller mode back to its saved pre-pad
+/// value (re-arming any XML expression) or remove it if the file omitted it [design].
+fn restore_pad_trait(ui: &mut Ui, tile: TileId, slot: PadTrait) {
+    if let Some(orig) = ui.tile(tile).get(slot.saved).cloned() {
+        let expr = ui.tile(tile).trait_index(slot.name).and_then(|k| ui.tile(tile).traits[k].expr.clone());
+        ui.set_trait(tile, slot.name, orig);
+        if let Some(ops) = expr {
+            ui.set_trait_expr(tile, slot.name, ops);
+        }
+        ui.remove_trait(tile, slot.saved);
+    } else if ui.tile(tile).get(slot.added).is_some() {
+        ui.remove_trait(tile, slot.name);
+        ui.remove_trait(tile, slot.added);
     }
 }
 
@@ -1326,6 +1421,221 @@ mod tests {
         }
         assert_eq!(get(BODY_PART, "_PCButtonText").text(), "[L Stick]");
         assert!(!get(SPECIAL, "visible").truthy(), "no special attack with this weapon");
+    }
+
+    #[test]
+    fn controller_to_keyboard_restores_hints_and_stick_buttons_to_match_fresh_keyboard_tree() {
+        let mut fresh_kb = menu_changed(|xml| {
+            xml.replace(
+                r#"<hotrect name="accept_button"><target>&false;</target></hotrect>"#,
+                r#"<hotrect name="accept_button"><_PCButtonText>[Key1]</_PCButtonText><target>&false;</target></hotrect>"#,
+            )
+            .replace(
+                r#"<hotrect name="special_attack_button"><string> </string></hotrect>"#,
+                r#"<hotrect name="special_attack_button"><_PCButtonText>[Key2]</_PCButtonText><string> </string></hotrect>"#,
+            )
+        });
+        let mut v = view();
+        v.special = Some("Strike".into());
+        let kb_shown = shown(&v);
+        write(&mut fresh_kb, &kb_shown);
+
+        let mut switched = menu_changed(|xml| {
+            xml.replace(
+                r#"<hotrect name="accept_button"><target>&false;</target></hotrect>"#,
+                r#"<hotrect name="accept_button"><_PCButtonText>[Key1]</_PCButtonText><target>&false;</target></hotrect>"#,
+            )
+            .replace(
+                r#"<hotrect name="special_attack_button"><string> </string></hotrect>"#,
+                r#"<hotrect name="special_attack_button"><_PCButtonText>[Key2]</_PCButtonText><string> </string></hotrect>"#,
+            )
+        });
+        write(&mut switched, &Shown { pad: true, ..shown(&v) });
+        assert_ne!(switched.tile(switched.find_tile(ACCEPT).unwrap()).get("_PCButtonText").map(Value::text).as_deref(), Some("[Key1]"));
+        assert_ne!(switched.tile(switched.find_tile(SPECIAL).unwrap()).get("_PCButtonText").map(Value::text).as_deref(), Some("[Key2]"));
+        assert!(switched.tile(switched.find_tile(BODY_PART).unwrap()).get("visible").is_some_and(Value::truthy));
+        assert!(switched.tile(switched.find_tile(TARGET).unwrap()).get("visible").is_some_and(Value::truthy));
+
+        write(&mut switched, &kb_shown);
+        for path in [ACCEPT, RETURN, SPECIAL, SELECT, BODY_PART, TARGET] {
+            let expected_tile = fresh_kb.tile(fresh_kb.find_tile(path).unwrap());
+            let actual_tile = switched.tile(switched.find_tile(path).unwrap());
+            for trait_name in ["_PCButtonText", "visible", "_y"] {
+                assert_eq!(
+                    actual_tile.get(trait_name),
+                    expected_tile.get(trait_name),
+                    "{path}/{trait_name} should match a fresh keyboard-only tree"
+                );
+            }
+            for pad_meta in ["_NVF_PadSaved_PCButtonText", "_NVF_PadAdded_PCButtonText", "_NVF_PadSaved_visible", "_NVF_PadAdded_visible", "_NVF_PadSaved_y", "_NVF_PadAdded_y"] {
+                assert!(actual_tile.get(pad_meta).is_none(), "{path}/{pad_meta} should be cleaned up");
+            }
+        }
+
+        // Also verify omitted _PCButtonText (minimal vanilla-shape tree) and Dead Eye (bare) cleanup.
+        let mut minimal_kb = menu_changed(str::to_string);
+        write(&mut minimal_kb, &kb_shown);
+        let mut minimal_switched = menu_changed(str::to_string);
+        write(&mut minimal_switched, &Shown { pad: true, ..shown(&v) });
+        write(&mut minimal_switched, &kb_shown);
+        for path in [ACCEPT, RETURN, SPECIAL, SELECT, BODY_PART, TARGET] {
+            let expected_tile = minimal_kb.tile(minimal_kb.find_tile(path).unwrap());
+            let actual_tile = minimal_switched.tile(minimal_switched.find_tile(path).unwrap());
+            for trait_name in ["_PCButtonText", "visible", "_y"] {
+                assert_eq!(
+                    actual_tile.get(trait_name),
+                    expected_tile.get(trait_name),
+                    "minimal {path}/{trait_name} should match a fresh keyboard-only tree"
+                );
+            }
+        }
+        write(&mut minimal_switched, &Shown { pad: true, ..shown(&v) });
+        write(&mut minimal_switched, &Shown { bare: true, ..shown(&v) });
+        for path in [ACCEPT, RETURN, SPECIAL, SELECT, BODY_PART, TARGET] {
+            assert!(!minimal_switched.tile(minimal_switched.find_tile(path).unwrap()).get("visible").is_some_and(Value::truthy), "bare should keep {path} hidden");
+        }
+    }
+
+    #[test]
+    fn controller_to_keyboard_preserves_custom_modded_defaults_and_expressions_across_round_trips() {
+        let mut ui = menu_changed(|xml| {
+            xml.replace(
+                r#"<menu name="VATSMenu">"#,
+                r#"<menu name="VATSMenu"><_CustomAcceptHint>[ModA]</_CustomAcceptHint><_ShowStick>&true;</_ShowStick>"#,
+            )
+            .replace(
+                r#"<hotrect name="accept_button"><target>&false;</target></hotrect>"#,
+                r#"<hotrect name="accept_button"><_PCButtonText><copy src="VATSMenu" trait="_CustomAcceptHint"/></_PCButtonText><target>&false;</target></hotrect>"#,
+            )
+            .replace(
+                r#"<hotrect name="special_attack_button"><string> </string></hotrect>"#,
+                r#"<hotrect name="special_attack_button"><_PCButtonText>[ModS]</_PCButtonText><string> </string></hotrect>"#,
+            )
+            .replace(
+                r#"<hotrect name="BodyPart_button"><visible>&false;</visible></hotrect>"#,
+                r#"<hotrect name="BodyPart_button"><visible><copy src="VATSMenu" trait="_ShowStick"/></visible><_PCButtonText>[ModL]</_PCButtonText><_y>42</_y></hotrect>"#,
+            )
+            .replace(
+                r#"<hotrect name="Target_button"><visible>&false;</visible></hotrect>"#,
+                r#"<hotrect name="Target_button"><visible>&true;</visible><_y>84</_y></hotrect>"#,
+            )
+        });
+        let mut v = view();
+        v.special = Some("Sweep".into());
+        let kb = shown(&v);
+        let pad = Shown { pad: true, ..shown(&v) };
+
+        let get = |ui: &Ui, path: &str, name: &str| ui.tile(ui.find_tile(path).unwrap()).get(name).cloned();
+
+        // Keyboard -> Controller -> Keyboard -> Controller -> Keyboard round-trip.
+        write(&mut ui, &kb);
+        ui.update();
+        assert_eq!(get(&ui, ACCEPT, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModA]".to_string()));
+        assert_eq!(get(&ui, SPECIAL, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModS]".to_string()));
+        assert!(get(&ui, BODY_PART, "visible").is_some_and(|v| v.truthy()));
+        assert_eq!(get(&ui, BODY_PART, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModL]".to_string()));
+        assert_eq!(get(&ui, BODY_PART, "_y").map(|v| v.num()), Some(42.0));
+        assert!(get(&ui, TARGET, "visible").is_some_and(|v| v.truthy()));
+        assert!(get(&ui, TARGET, "_PCButtonText").is_none());
+        assert_eq!(get(&ui, TARGET, "_y").map(|v| v.num()), Some(84.0));
+
+        for _ in 0..2 {
+            write(&mut ui, &pad);
+            ui.update();
+            assert_eq!(get(&ui, BODY_PART, "_PCButtonText").map(|v| v.text().to_string()), Some("[L Stick]".to_string()));
+            assert_eq!(get(&ui, TARGET, "_PCButtonText").map(|v| v.text().to_string()), Some("[R Stick]".to_string()));
+
+            write(&mut ui, &kb);
+            ui.update();
+            assert_eq!(get(&ui, ACCEPT, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModA]".to_string()));
+            assert_eq!(get(&ui, SPECIAL, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModS]".to_string()));
+            assert!(get(&ui, BODY_PART, "visible").is_some_and(|v| v.truthy()));
+            assert_eq!(get(&ui, BODY_PART, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModL]".to_string()));
+            assert_eq!(get(&ui, BODY_PART, "_y").map(|v| v.num()), Some(42.0));
+            assert!(get(&ui, TARGET, "visible").is_some_and(|v| v.truthy()));
+            assert!(get(&ui, TARGET, "_PCButtonText").is_none());
+            assert_eq!(get(&ui, TARGET, "_y").map(|v| v.num()), Some(84.0));
+        }
+
+        // Restored XML expressions still react to live source changes afterwards.
+        let menu = ui.menu(VATS_MENU).unwrap();
+        ui.set_trait(menu, "_CustomAcceptHint", Value::Str("[ModA2]".into()));
+        ui.set_trait(menu, "_ShowStick", flag(false));
+        ui.update();
+        assert_eq!(get(&ui, ACCEPT, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModA2]".to_string()));
+        assert!(get(&ui, BODY_PART, "visible").is_some_and(|v| !v.truthy()));
+    }
+
+    #[test]
+    fn dead_eye_bare_suppresses_modded_visible_buttons_and_restores_them_afterward() {
+        let mut ui = menu_changed(|xml| {
+            xml.replace(
+                r#"<menu name="VATSMenu">"#,
+                r#"<menu name="VATSMenu"><_ShowModButtons>&true;</_ShowModButtons>"#,
+            )
+            .replace(
+                r#"<hotrect name="Select_button"><visible>&false;</visible></hotrect>"#,
+                r#"<hotrect name="Select_button"><visible>&true;</visible><_PCButtonText>[ModSel]</_PCButtonText></hotrect>"#,
+            )
+            .replace(
+                r#"<hotrect name="BodyPart_button"><visible>&false;</visible></hotrect>"#,
+                r#"<hotrect name="BodyPart_button"><visible><copy src="VATSMenu" trait="_ShowModButtons"/></visible><_PCButtonText>[ModBody]</_PCButtonText><_y>42</_y></hotrect>"#,
+            )
+            .replace(
+                r#"<hotrect name="Target_button"><visible>&false;</visible></hotrect>"#,
+                r#"<hotrect name="Target_button"><visible>&true;</visible><_y>84</_y></hotrect>"#,
+            )
+        });
+        let v = view();
+        let kb = shown(&v);
+        let kb_bare = Shown { bare: true, ..shown(&v) };
+        let pad_bare = Shown { pad: true, bare: true, ..shown(&v) };
+        let pad_classic = Shown { pad: true, ..shown(&v) };
+        let get = |ui: &Ui, path: &str, name: &str| ui.tile(ui.find_tile(path).unwrap()).get(name).cloned();
+
+        // Both pad == false and pad == true during bare must suppress Select, BodyPart, and Target,
+        // and must NOT override BodyPart/Target _y.
+        for bare_view in [&kb_bare, &pad_bare] {
+            write(&mut ui, bare_view);
+            ui.update();
+            for path in [ACCEPT, RETURN, SPECIAL, SELECT, BODY_PART, TARGET] {
+                assert!(!get(&ui, path, "visible").is_some_and(|v| v.truthy()), "{path} must stay hidden in bare (pad={})", bare_view.pad);
+            }
+            assert_eq!(get(&ui, BODY_PART, "_y").map(|v| v.num()), Some(42.0), "bare must not override BodyPart _y");
+            assert_eq!(get(&ui, TARGET, "_y").map(|v| v.num()), Some(84.0), "bare must not override Target _y");
+            assert_eq!(get(&ui, SELECT, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModSel]".to_string()));
+            assert_eq!(get(&ui, BODY_PART, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModBody]".to_string()));
+        }
+
+        // Entering pad classic -> pad bare -> kb classic must restore original modded defaults & expressions.
+        write(&mut ui, &pad_classic);
+        ui.update();
+        assert_ne!(get(&ui, BODY_PART, "_y").map(|v| v.num()), Some(42.0));
+        assert_ne!(get(&ui, TARGET, "_y").map(|v| v.num()), Some(84.0));
+
+        write(&mut ui, &pad_bare);
+        ui.update();
+        for path in [ACCEPT, RETURN, SPECIAL, SELECT, BODY_PART, TARGET] {
+            assert!(!get(&ui, path, "visible").is_some_and(|v| v.truthy()), "{path} must stay hidden after pad_classic -> pad_bare");
+        }
+        assert_eq!(get(&ui, BODY_PART, "_y").map(|v| v.num()), Some(42.0));
+        assert_eq!(get(&ui, TARGET, "_y").map(|v| v.num()), Some(84.0));
+
+        write(&mut ui, &kb);
+        ui.update();
+        assert!(get(&ui, SELECT, "visible").is_some_and(|v| v.truthy()));
+        assert!(get(&ui, BODY_PART, "visible").is_some_and(|v| v.truthy()));
+        assert!(get(&ui, TARGET, "visible").is_some_and(|v| v.truthy()));
+        assert_eq!(get(&ui, SELECT, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModSel]".to_string()));
+        assert_eq!(get(&ui, BODY_PART, "_PCButtonText").map(|v| v.text().to_string()), Some("[ModBody]".to_string()));
+        assert_eq!(get(&ui, BODY_PART, "_y").map(|v| v.num()), Some(42.0));
+        assert_eq!(get(&ui, TARGET, "_y").map(|v| v.num()), Some(84.0));
+
+        // Modded expression on BodyPart/visible remains live after leaving bare.
+        let menu = ui.menu(VATS_MENU).unwrap();
+        ui.set_trait(menu, "_ShowModButtons", flag(false));
+        ui.update();
+        assert!(get(&ui, BODY_PART, "visible").is_some_and(|v| !v.truthy()));
     }
 
     #[test]

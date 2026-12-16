@@ -1,0 +1,17 @@
+[[scenario]]
+name = "third-person-activate"
+source = "playtest list 4 item 11 (2026-10-12): in third person the activate prompt follows the crosshair (the over-the-shoulder camera's line): one of Sunny's bottles (a small object) under the third-person crosshair is the target"
+note = "The player stands about 110 units from the bottle (GOTO) looking at it; once in third person the crosshair is about 40 units right of it (the bottle no longer targeted, as the eye's view would have kept it), and the aim aid then puts it under the crosshair. Sunny's opening line (info) is needed for the bottles' collision bodies, as in shoot-bottles. Chet in the general store was tried first: behind his counter he is targeted only by his render bounds in first person, and not at all along the camera's line, so he does not test the line alone"
+areas = ["activation", "controls"]
+paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/activate/**"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:start:VCG02,4:info:0x0010A1E6:SunnyRef", NVF_PLAY_TEST_GOTO = "1:-68375:4950:8600", NVF_PLAY_TEST_CONTROL = "6:view,11:aimref=0010A202" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 16
+order = [[
+  { re = 'target 0x0010A202 .*\(Take\)', label = "the bottle ahead targeted in first person" },
+  { text = "test aid: control View", label = "third person" },
+  { text = "target none", label = "nothing targeted in third person with the bottle left of the crosshair" },
+  "test aid: aiming at 0010A202",
+  { re = 'target 0x0010A202 .*\(Take\) by Collision', label = "the bottle under the third-person crosshair targeted by the collision ray" },
+]]
+expect = ["crosshair: the third-person camera's line"]

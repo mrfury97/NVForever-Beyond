@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pickpocket-save-write"
+source = "[design] issue #1592 finding 3; docs/spec-notes/pickpocket.md section 5: an active inventory fuse is saved on Game::time; run with pickpocket-save-load"
+note = "the pocket's rolls are seeded by the victim (NVF_PLAY_TEST_PICKPOCKET_SEED, as every opening was before #2751), so the placement goes the same way each run; [design] Uses pickpocket-plant-dynamite's placement, then opens the console half a second after the pocket closes. Queries the live plant and saves; the console stays open until exit. The isolated fixture home supplies only an authored load hook. The fuse runs on through the console, so the save is taken inside it; the live query checks that."
+areas = ["save", "crime", "menus"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/pickpocket.rs", "crates/fnv-game/tests/factions.rs", "crates/fnv-game/tests/synthetic.rs", "engine/nvf-play/src/pickpocket.rs", "engine/nvf-play/src/save.rs", "tools/smoke/fixtures/pickpocket-save-home/"]
+env = { NVF_PLAY_TEST_PICKPOCKET_SEED = "0x5EED", NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/pickpocket-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00104C79", NVF_PLAY_TEST_FACE = "7:00104C79", NVF_PLAY_TEST_CONSOLE = "2:player.setav sneak 100;2.3:close;11.5:GSChetRef.GetPlantedExplosive;11.6:GSChetRef.GetDead;11.7:GSChetRef.GetItemCount WeapNVDynamite;12:save nvf-planted", NVF_PLAY_TEST_SCRIPT = "0.5:call:GSChetRef:SetRestrained:1,6:call:player:RemoveAllItems,6.5:call:player:AddItem:WeapNVDynamite:1", NVF_PLAY_TEST_CONTROL = "4:sneak", NVF_PLAY_TEST_KEYS = "8:e,9.5:left,10:enter,11:e" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 17
+expect = [
+  { re = 'pickpocket: planted Dynamite x1 \(live, explosion', count = 1, label = "one live dynamite planted" },
+  { re = 'console: GetPlantedExplosive on GSChetRef >> 1\.00', count = 1, label = "the saved fuse is past freakout" },
+  { re = 'console: GetDead on GSChetRef >> 0\.00', count = 1, label = "Chet is alive at the save" },
+  { re = 'console: GetItemCount on GSChetRef >> 1\.00', count = 1, label = "one dynamite in his pocket" },
+  { re = 'save: wrote .*nvf-planted\.nvfsave \(manual, ', count = 1, label = "the active fuse is saved" },
+]
+order = [["pickpocket: planted Dynamite", "console: GetPlantedExplosive on GSChetRef >> 1.00", { re = 'save: wrote .*nvf-planted\.nvfsave' }]]

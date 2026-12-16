@@ -1,0 +1,16 @@
+[[scenario]]
+name = "combat-cover"
+launch = "ncr-fiends"
+source = "owner's list 2: NPCs take cover (GECK wiki Combat Style, Cover; docs/design/combat-ai.md §12.6, §12.6.1 cover from the gunman firing at the fighter)"
+note = "the style's Take Cover Chance is rolled every 10 s, so which fighter takes cover and how often varies (1 to 10 times in four runs of 2026-10-12)"
+areas = ["combat", "combat-groups"]
+paths = ["engine/nvforever/src/combat_tactics.rs", "engine/nvforever/src/npc_combat.rs", "crates/fnv-nav/src/graph.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000F36F5:player:-400:600:0,3:moveto:0x000F36F6:player:-200:650:0,3:moveto:0x0015CE0A:player:0:600:0,3:moveto:0x0015CE08:player:200:650:0,3:moveto:0x000FCEB1:player:400:600:0,3:moveto:0x000FD572:player:600:550:0" }
+args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 120
+expect = [
+  { re = 'npc combat: .* takes cover (?P<n>\d+) units away', range = [0, 1100], label = "a fighter takes cover within 1,024 units", known_failing = "#1162: in about 1 run of 3 (h2 of 2026-11-01: 0 cover, battle resolved in 44.5 s, all 73 cover edges near the troopers beyond their reach of the Fiends) the NCR troopers fight the whole battle from 1,800+ units, outside the band they may take cover in, and it ends before they close in; since cover is range-checked before the 16-candidate cap it passed 6 of 9 runs (0 of 3 before)" },
+  { re = 'ai \[.*goes to cover against ', label = "it goes behind the cover", known_failing = "#1162: in about 1 run of 3 (h2 of 2026-11-01: 0 cover, battle resolved in 44.5 s, all 73 cover edges near the troopers beyond their reach of the Fiends) the NCR troopers fight the whole battle from 1,800+ units, outside the band they may take cover in, and it ends before they close in; since cover is range-checked before the 16-candidate cap it passed 6 of 9 runs (0 of 3 before)" },
+  { re = 'battle summary: .*?(?P<n>\d+) cover taken', range = [1, 1000], label = "cover taken in the battle summary", known_failing = "#1162: in about 1 run of 3 (h2 of 2026-11-01: 0 cover, battle resolved in 44.5 s, all 73 cover edges near the troopers beyond their reach of the Fiends) the NCR troopers fight the whole battle from 1,800+ units, outside the band they may take cover in, and it ends before they close in; since cover is range-checked before the 16-candidate cap it passed 6 of 9 runs (0 of 3 before)" },
+  { re = 'fight move summary: .* (?P<n>[\d.]+) s of it on the way to new cover', range = [0.1, 100000], label = "fighters going to new cover face their target and strafe there (owner's playtest list 7 item 43)", known_failing = "#1162: in about 1 run of 3 (h2 of 2026-11-01: 0 cover, battle resolved in 44.5 s, all 73 cover edges near the troopers beyond their reach of the Fiends) the NCR troopers fight the whole battle from 1,800+ units, outside the band they may take cover in, and it ends before they close in; since cover is range-checked before the 16-candidate cap it passed 6 of 9 runs (0 of 3 before)" },
+]

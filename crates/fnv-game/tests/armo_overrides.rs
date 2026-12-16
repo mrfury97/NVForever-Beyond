@@ -479,3 +479,46 @@ fn armor_with_zero_equipment_slots_mask_cannot_be_equipped() {
     assert!(matches!(g.world.equip(p, FormId(ARMOR_A)), Err(fnv_sim::world::SimError::NotEquippable(_))));
     assert!(!g.world.peek(p).unwrap().inventory.as_ref().unwrap().is_equipped(FormId(ARMOR_A)));
 }
+
+#[test]
+fn worn_armour_counts_in_combat_strength() {
+    // #5542: the threat ratios' health counts the actor's armour rating,
+    // health / (1 − rating / 100) [documented: GECK wiki Confidence, Health Calculation].
+    let f = fixture();
+    let mut g = game(&f);
+    let p = FormId::PLAYER_REF;
+    q(&mut g, "player.SetActorValue Health 80");
+    let (health, _) = g.health_now_and_full(p);
+    assert_eq!(health, 80.0);
+    // Unarmoured: its health as it is.
+    assert_eq!(g.armour_rating(p), 0.0);
+    let bare = g.combat_strength(p, 12.0);
+    assert_eq!((bare.health, bare.dps), (health, 12.0));
+    // TestArmorA has DR 500 raw, 5 %: the same health counts as health / 0.95.
+    q(&mut g, "player.AddItemHealthPercent TestArmorA 1 1.0\nplayer.EquipItem TestArmorA");
+    assert!((g.armour_rating(p) - 5.0).abs() < 1e-4);
+    assert_eq!(num(&mut g, "player.GetArmorRating"), 5.0, "GetArmorRating is the same sum");
+    let armoured = g.combat_strength(p, 12.0);
+    assert!((armoured.health - health / 0.95).abs() < 1e-3, "{} against {}", armoured.health, health / 0.95);
+    assert!(armoured.health > bare.health && armoured.dps == bare.dps);
+}
+
+#[test]
+fn get_armor_rating_counts_armour_condition_and_the_damage_resist_actor_value() {
+    // #4331 (reported from the uncommitted probe `w6d6p3_10b_armor_rating_dr1000`): a DR
+    // 10 piece reads 10 at full condition, 25 after `ModAV DamageResist 15`, and 8 at
+    // 25 % condition: 10 × (1 − 0.25 × 0.8) = 8.0 at the original's armour condition
+    // slope (#7272, docs/spec-notes/combat-rules.md), the probe's 8.00 with no rounding.
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "SetArmorArmorRating 1000 TestArmorA\nplayer.AddItemHealthPercent TestArmorA 1 1.0\nplayer.EquipItem TestArmorA");
+    assert_eq!(num(&mut g, "player.GetArmorRating"), 10.0);
+    q(&mut g, "player.ModAV DamageResist 15");
+    assert_eq!(num(&mut g, "player.GetArmorRating"), 25.0);
+    q(&mut g, "player.ModAV DamageResist -15\nplayer.UnequipItem TestArmorA\nplayer.RemoveItem TestArmorA 1");
+    assert_eq!(num(&mut g, "player.GetArmorRating"), 0.0);
+    q(&mut g, "player.AddItemHealthPercent TestArmorA 1 0.25\nplayer.EquipItem TestArmorA");
+    assert_eq!(num(&mut g, "player.GetArmorRating"), 8.0);
+    // The combat AI's armour rating reads the same scaled sum, unrounded.
+    assert!((g.armour_rating(FormId::PLAYER_REF) - 8.0).abs() < 1e-6);
+}

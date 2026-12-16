@@ -1,0 +1,15 @@
+[[scenario]]
+name = "lip-head-turn"
+source = "docs/spec-notes/lipsync.md §5.1: a speaker's .lip head channels (HeadPitch, HeadRoll, HeadYaw) nod its head on top of the animation and head tracking; the Look channels move the eyes"
+note = "Chet's conversation of talk-gestures-menu (4 responses); --no-voice keeps each line's timing, so the face still moves"
+areas = ["lip", "dialogue"]
+paths = ["engine/nvforever/src/lips.rs", "crates/fnv-voice/src/lip.rs", "engine/nvf-play/src/voice.rs", "engine/nvforever/src/head_look.rs", "engine/nvforever/src/dialogue_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "10:GSChetRef=leave", NVF_PLAY_TEST_TALK_DELAY = "4" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 40
+expect = [
+  { re = 'lip: animating \S+ \(\d+ tracks, \d+ applied; .*\) speaker \S+: \d+ shapes, \d+ morphs; head turn up to (?P<n>\d+\.\d)° \(pitch', range = [0.5, 15], min = 3, label = "Chet's responses animate with a head turn of a few degrees" },
+  { re = 'lip summary: (?P<n>\d+) responses animated', range = [3, 60], label = "responses counted" },
+  { re = 'lip summary: .* head turned on (?P<n>\d+) ', range = [3, 60], label = "the head turned on each" },
+  { re = 'lip summary: .* lost on 0 of [1-9]\d* frames\)', label = "nothing posed the head again after the .lip turn (an idle, head tracking)" },
+]

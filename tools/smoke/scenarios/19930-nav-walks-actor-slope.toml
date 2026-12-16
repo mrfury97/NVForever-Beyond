@@ -1,0 +1,16 @@
+[[scenario]]
+name = "nav-walks-actor-slope"
+kind = "tool"
+source = "[design, #2511] docs/design/navmesh.md section 5: all seven headless routes must arrive with the actor slope limit of 56 degrees (physics.md section 6.9.2)"
+areas = ["nav", "physics"]
+paths = ["crates/fnv-nav/", "crates/fnvtool/src/nav_*.rs", "crates/fnv-phys/", "crates/fnv-collide/", "engine/nvf-play/src/phys.rs"]
+commands = [
+  ["nav", "walk", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--from", "EasyPeteRef", "--to", "TrudyRef", "--max-slope", "56"],
+  ["nav", "walk", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--from", "GSChetRef", "--to", "SunnyRef", "--max-slope", "56"],
+  ["nav", "walk", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--from", "DocMitchellREF", "--to", "GSChetRef", "--max-slope", "56"],
+  ["nav", "walk", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--from", "SunnyRef", "--to", "DocMitchellREF", "--max-slope", "56"],
+  ["nav", "walk", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--from", "DocMitchellREF", "--to", "0x0013BB0D", "--keys", "0x00119875", "--speed", "344", "--max-slope", "56"],
+  ["nav", "walk", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--from", "TrudyRef", "--to=-193,600,3456", "--space", "GSProspectorSaloonInterior", "--max-slope", "56"],
+  ["nav", "walk", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--from=1000,3400,-120", "--space", "RocketLabMid", "--to", "0x000CD684", "--max-slope", "56"],
+]
+expect = [{ json = "summary.outcome", schema = "fnv.nav.walk/1", equals = "arrived", count = 7, label = "all seven walks arrived with the actor slope limit" }]

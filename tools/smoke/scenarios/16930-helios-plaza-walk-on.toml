@@ -1,0 +1,16 @@
+[[scenario]]
+name = "helios-plaza-walk-on"
+source = "issue #2795: the second half of its Done-when, walking onto HELIOS One's front plaza from the south. The plaza's collision (HeliosPowerPlant 0x000B0A0E, placed in square 5,-1) ends at y -8801, where the sidewalk statics of square 5,-3 (top 5464) take over; rays at x 21600-22400, y -8300..-8800 hit the plaza at z 5476 [observed: fnvtool phys cell, #2795]"
+note = "[design, #2795] Written without running the game. Start at (22200, -8900), south of the plaza's edge (on the sidewalk or the terrain, below the plaza), facing north; run forward for 1 s (about 270-340 units [hypothesis: the run distance of weather-region-cell-stairs]) onto the plaza's ray-checked part, then stand; the console reads y, then z. The start's height and the distance are provisional until the main session runs this scenario."
+areas = ["physics", "loading"]
+paths = ["crates/fnv-world/src/reach.rs", "engine/nvf-play/src/phys.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "2:0:0", NVF_PLAY_TEST_MOVE = "6:1:0,7:0:0", NVF_PLAY_TEST_CONSOLE = "9:player.getpos y;9.3:player.getpos z;9.6:close" }
+args = ["--play", "--world", "WastelandNV", "--pos=22200,-8900,5600", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'player placed: feet \(22200, -8900, (?P<n>[\d.]+)\)', range = [5400, 5469], label = "the start stands south of the plaza, below its height" },
+]
+order = [[
+  { re = 'console: GetPos on player >> (?P<n>-[\d.]+)', range = [-8800, -8300], label = "the run ends over the plaza's ray-checked part (y -8800..-8300)" },
+  { re = 'console: GetPos on player >> (?P<n>[\d.]+)', range = [5470, 5489], label = "standing on the plaza (z about 5476), not on the terrain under it" },
+]]

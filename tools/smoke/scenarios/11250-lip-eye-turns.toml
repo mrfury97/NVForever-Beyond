@@ -1,0 +1,14 @@
+[[scenario]]
+name = "lip-eye-turns"
+kind = "tool"
+source = "docs/spec-notes/lipsync.md §3.3: an eye .tri's Look morphs are turns of the whole eye, about 22° down and to the sides and 14° up at weight 1 (fnvtool actor tri, best_rotation)"
+areas = ["lip"]
+paths = ["crates/fnv-actor/src/tri.rs", "crates/fnvtool/src/actor_tri.rs"]
+commands = [
+  ["actor", "tri", "{data}", "--nif-schema", "schemas/nif", "--path", 'meshes\characters\head\eyelefthuman.tri'],
+]
+expect = [
+  { json = "files.0.statistical_morphs.?label=LookDown.best_rotation.degrees", range = [21, 23], label = "LookDown turns the male left eye about 22°" },
+  { json = "files.0.statistical_morphs.?label=LookUp.best_rotation.degrees", range = [13, 14.5], label = "LookUp turns it about 14°" },
+  { json = "files.0.statistical_morphs.*.best_rotation.residual", range = [0, 0.1], count = 4, label = "all four Look morphs are turns (little left over after the best turn)" },
+]

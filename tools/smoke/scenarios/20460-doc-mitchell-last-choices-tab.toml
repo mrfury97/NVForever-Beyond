@@ -1,0 +1,21 @@
+[[scenario]]
+name = "doc-mitchell-last-choices-tab"
+source = "issue #7006 (player report, 0.9.2): Tab at Doc Mitchell's last choices (VCG01 stage 115: VCG01DocMitchellTopic083/084/085) broke the conversation off, because every Goodbye offered did something (#6109). All three lead to the farewell INFO 0x001057E7, whose begin script makes the front door usable again (GSDocMitchellHouseIntDoorREF.SetDestroyed 0) and whose end script gives the controls back [observed: fnvtool dialogue lines --quest VCG01, script decompile --form 0x001057E7]; broken off, the door stayed shut for good. Tab is now refused at a line's own choices without a Goodbye that only leaves (engine/nvf-play/src/dialogue.rs resolve)"
+note = "A full new game as softlock-psych-test. After stage 110 the player is put in GSDocMitchellExitTrigger (0x00107236, SCPT 0x0010722F sets stage 115 when entered at 110); Doc comes to say his last lines. At his last choices the aid presses Tab as the player does (step tab), then picks VCG01DocMitchellTopic085. The player uses the front door 3 s after stage 200 (Doc walks over for about 45 s after stage 115 before he speaks)"
+areas = ["dialogue", "quests", "chargen"]
+paths = ["engine/nvf-play/src/dialogue.rs", "crates/fnv-game/src/dialogue.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SOFTLOCK_SECS = "20", NVF_PLAY_TEST_TALK = "0@VCG01=80:*=0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0;0@VCG01=115:*=tab|VCG01DocMitchellTopic085", NVF_PLAY_TEST_SCRIPT = "3@VCG01=55:moveto:player:0x00104C16,12@VCG01=60:activate:0x00104C13,1@VCG01=80:activate:0x00103E55,8@VCG01=110:moveto:player:0x00107236,3@VCG01=200:activate:0x00103E61" }
+args = ["--play", "--new-game", "--no-voice"]
+run_seconds = 360
+order = [[
+  "VCG01 stage 110 set",
+  "VCG01 stage 115 set",
+  { re = "dialogue: Tab refused: a line's own choices", label = "Tab at Doc's last choices is refused, not a break-off" },
+  { re = 'dialogue: choose Some\(\d+\) by test aid', label = "the next step chooses 085" },
+  { text = "VCG01 stage 200 set", label = "the farewell is said and its end script runs (the casual/hardcore box, then stage 200)" },
+  { text = "GSDocMitchellHouseIntDoorREF activated", label = "the front door can be used" },
+]]
+forbid = [
+  { re = 'dialogue: the conversation is broken off \(test aid \(Tab\)\)', label = "Tab broke the conversation off" },
+  { re = 'softlock: controls_held', label = "the player is never left held" },
+]

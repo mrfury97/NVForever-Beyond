@@ -1,0 +1,8 @@
+package nvforever:api@0.1.0;
+
+world rust-sdk {
+    include code-mod-gameplay-visual;
+    use types.{value};
+    use script.{call-ctx};
+    export call-function: func(id: u32, args: list<value>, ctx: call-ctx) -> result<value, string>;
+}

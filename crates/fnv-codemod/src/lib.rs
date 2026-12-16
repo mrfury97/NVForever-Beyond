@@ -1,10 +1,33 @@
 //! Discovery and execution of NVForever code mods without the game engine.
 
 mod cache;
+pub mod capabilities;
 mod config;
 mod files;
 mod hook_payload;
 mod manifest;
+pub mod modifiers;
+pub mod mod_cache;
+pub mod motion_capture;
+pub mod motion_kernels;
+pub mod owned_handles;
+pub mod phase2a;
+pub mod phase2b;
+pub mod phase2b1;
+pub mod phase2c;
+pub mod phase2c1;
+pub mod phase2d;
+pub mod phase3_1_audio;
+pub mod phase3_1_world;
+pub mod phase3a;
+pub mod phase3b;
+pub mod phase3c;
+pub mod phase3d;
+pub mod phase3e;
+pub mod phase3f;
+pub mod phase3g;
+pub mod phase3h;
+pub mod phase4a;
 mod plan;
 mod runtime;
 mod ui_files;

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "sandbox-no-seat-meals-headless"
+kind = "tool"
+source = "issue #2011, docs/design/actor-behaviour.md §5.5 Choosing step 2: the headless AI run (fnvtool ai run) of the same two settlers over 06:00-10:00, which holds every breakfast window's start (06:00-09:00); seatless_meal_choices counts the choices made in a meal window with no free seat"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/sandbox.rs", "crates/fnvtool/src/ai_run.rs"]
+commands = [
+  ["ai", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--hours", "4", "--start-hour", "6", "--actor", "GoodspringsSettler01Ref", "--actor", "GoodspringsSettler03Ref"],
+]
+expect = [
+  { json = "actors.?actor=GoodspringsSettler01Ref.events.?doing=eating.object", schema = "fnv.ai.run/1", null = true, count = 0, label = "settler 01: no meal without a seat" },
+  { json = "actors.?actor=GoodspringsSettler03Ref.events.?doing=eating.object", schema = "fnv.ai.run/1", null = true, count = 0, label = "settler 03: no meal without a seat" },
+  { json = "actors.?actor=GoodspringsSettler01Ref.event_counts.sandbox", schema = "fnv.ai.run/1", range = [10, 100000], label = "settler 01's choices go on" },
+  { json = "actors.?actor=GoodspringsSettler03Ref.event_counts.sandbox", schema = "fnv.ai.run/1", range = [10, 100000], label = "settler 03's choices go on" },
+  { json = "actors.?actor=GoodspringsSettler01Ref.seatless_meal_choices", schema = "fnv.ai.run/1", range = [1, 100000], label = "settler 01 chose on in a meal window without a free seat" },
+  { json = "actors.?actor=GoodspringsSettler03Ref.seatless_meal_choices", schema = "fnv.ai.run/1", range = [1, 100000], label = "settler 03 chose on in a meal window without a free seat" },
+]

@@ -1,0 +1,18 @@
+id = "wasteland-companion"
+name = "Wasteland Companion (Zero-ESP 0.2 Showcase)"
+version = "0.2.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "MIT OR Apache-2.0"
+description = "Zero-ESP Phase 2C showcase: custom companion NPC, energy rifle, layered form patch with .glb swap, 3-NPC patrol squad, voiced skill-check dialogue, and custom [E] camp beacon."
+permissions = [
+  "game.read",
+  "events",
+  "script.functions",
+  "content.define",
+  "ai.control",
+  "dialogue.write",
+]
+function-prefix = "Wc_"

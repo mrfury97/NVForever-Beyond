@@ -1,0 +1,16 @@
+[[scenario]]
+name = "main-menu-coop-at-start"
+source = "tester report #5136: with Co-op on in the settings, a fresh start's main menu shows Join Lobby and Split Screen without flipping the switch (engine/nvf-play/src/main_menu.rs follow_coop before open_at_start, redraw_needed)"
+areas = ["main-menu", "coop"]
+paths = ["engine/nvf-play/src/main_menu.rs", "engine/nvf-play/src/lobby.rs"]
+env = { NVFOREVER_HOME = "coop-menu-home", NVF_PLAY_TEST_COOP = "on", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--menu"]
+run_seconds = 10
+expect = [
+  "test aid NVF_PLAY_TEST_COOP: co-op on",
+  { re = 'main menu: open \(\d+ loading screens, 0 saves\)', label = "the menu opens" },
+  { re = 'main menu: entries .*Settings, Join Lobby, ', count = 1, label = "the column is drawn once, with Join Lobby, at start" },
+]
+forbid = [
+  { text = "main menu: entries Continue, New Game, Load Game, Settings, Quit", label = "the column drawn as if Co-op were off" },
+]

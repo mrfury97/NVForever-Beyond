@@ -5,11 +5,19 @@
 //! One socket per `--listen` address (an IPv4 one and an IPv6 one, say), sharing one table of
 //! sessions, so a guest on IPv6 and a host on IPv4 still meet. A packet goes out on the socket
 //! of the destination's family.
+//!
+//! What it carries is capped by `nvf_nat::hosted`: `--max-sessions` pairs, `--rate` bytes a
+//! second per side, and payloads of at most `MAX_PAYLOAD` bytes; a datagram is read into a
+//! 2048-byte buffer and never more. Sessions are made only after a
+//! return check, so a spoofed address cannot fill them. A panic while handling one datagram
+//! drops that datagram and leaves the socket's thread serving, and the shared table's lock is
+//! taken back from a poisoned state ([`lock`]), so one panic cannot stop the relay (#7910).
 
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +33,12 @@ pub struct Relay {
     stop: Arc<AtomicBool>,
     server: Arc<Mutex<Server>>,
     threads: Vec<thread::JoinHandle<()>>,
+}
+
+/// A mutex's guard whether or not another thread panicked holding it: the session table is
+/// still served rather than every later caller panicking on the poison (#7910).
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A 256-bit secret from the operating system's random source, for return-check cookies (#3908).
@@ -53,23 +67,23 @@ impl Relay {
         let threads = (0..sockets.len())
             .map(|i| {
                 let (sockets, server, stop) = (sockets.clone(), server.clone(), stop.clone());
-                thread::spawn(move || serve(i, &sockets, &server, &stop))
+                thread::Builder::new().name(format!("nvf-relay-{i}")).spawn(move || serve(i, &sockets, &server, &stop))
             })
-            .collect();
+            .collect::<io::Result<Vec<_>>>()?;
         Ok(Relay { addrs, stop, server, threads })
     }
 
     pub fn stats(&self) -> Stats {
-        self.server.lock().expect("relay lock").stats()
+        lock(&self.server).stats()
     }
 
     pub fn sessions(&self) -> usize {
-        self.server.lock().expect("relay lock").sessions()
+        lock(&self.server).sessions()
     }
 
     /// Lets go of silent sides. The binary calls this each second.
     pub fn expire(&self) {
-        self.server.lock().expect("relay lock").expire(Instant::now());
+        lock(&self.server).expire(Instant::now());
     }
 
     pub fn stop(self) {
@@ -88,7 +102,13 @@ fn serve(me: usize, sockets: &[UdpSocket], server: &Mutex<Server>, stop: &Atomic
             // Timeouts, and on Windows the ICMP "port unreachable" a send earlier caused.
             Err(_) => continue,
         };
-        let out = server.lock().expect("relay lock").on_datagram(from, &buf[..n], Instant::now());
+        let out = match panic::catch_unwind(AssertUnwindSafe(|| lock(server).on_datagram(from, &buf[..n], Instant::now()))) {
+            Ok(out) => out,
+            Err(_) => {
+                eprintln!("nvf-relay: handling a datagram panicked; dropped it, serving on");
+                continue;
+            }
+        };
         for (to, bytes) in out {
             let sock = sockets.iter().find(|s| s.local_addr().is_ok_and(|l| l.is_ipv4() == to.is_ipv4())).unwrap_or(&sockets[me]);
             let _ = sock.send_to(&bytes, to);
@@ -145,6 +165,37 @@ mod tests {
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+
+    /// #7910: a thread that panicked holding the session table's lock leaves it poisoned; the
+    /// relay still answers datagrams and its status calls.
+    #[test]
+    fn a_poisoned_lock_leaves_the_relay_serving() {
+        use nvf_nat::hosted::{session_id, Client, Received, Side};
+        let relay = Relay::start(&["127.0.0.1:0".parse().unwrap()], ServerConfig::default()).unwrap();
+        let server = relay.server.clone();
+        let _ = thread::spawn(move || {
+            let _held = server.lock();
+            panic!("a handler panicked on purpose");
+        })
+        .join();
+        assert!(relay.server.is_poisoned());
+        relay.expire();
+        assert_eq!(relay.sessions(), 0);
+        let at = relay.addrs[0];
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut client = Client::new(at, session_id(&[1; 32], &[2; 32]), Side::Host);
+        let now = Instant::now();
+        let mut buf = [0u8; 2048];
+        for _ in 0..2 {
+            sock.send_to(&client.poll(now).unwrap(), at).unwrap();
+            let (n, _) = sock.recv_from(&mut buf).expect("an answer from the relay");
+            assert_eq!(client.on_datagram(&buf[..n]), Received::Control);
+        }
+        assert!(client.bound());
+        assert_eq!(relay.sessions(), 1);
+        relay.stop();
     }
 
     #[test]

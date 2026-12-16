@@ -1,0 +1,12 @@
+[[scenario]]
+name = "wait-cant-wait"
+source = "ESM gap audit medium group 4 (docs/spec-notes/cells-refs.md §1): the Wait menu refuses in a cell flagged Can't Wait (CELL header bit 19)"
+note = "Gomorrah's casino floor (Gomorrah00, one of nine such cells in FalloutNV.esm); T at 10 s"
+areas = ["wait", "world"]
+paths = ["engine/nvf-play/src/wait.rs", "crates/fnv-game/src/crime.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_WAIT = "10:open" }
+args = ["--cell", "Gomorrah00", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'wait menu: refused \(wait\): .* is flagged Can.t Wait', label = "the wait refused in Gomorrah" },
+]

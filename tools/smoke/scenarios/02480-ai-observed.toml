@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ai-observed"
+kind = "tool"
+source = "CLAUDE.md: after AI package changes, with the owner's observer captures: fnvtool ai observed and ai run --samples (actor-behaviour.md §4, §5.3)"
+areas = ["ai"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/package.rs", "crates/fnv-ai/", "crates/fnvtool/src/ai_*.rs"]
+requires = ["NVF_OBSERVER_SAMPLES"]
+note = "NVF_OBSERVER_SAMPLES: a glob of the observer captures (obs_*.jsonl)"
+commands = [
+  ["ai", "observed", "{data}", "{masters}", "--schema", "schemas/fnv", "--samples", "{env:NVF_OBSERVER_SAMPLES}"],
+  ["ai", "run", "{data}", "{masters}", "--schema", "schemas/fnv", "--actor", "GSChetRef", "--actor", "RingoRef",
+   "--actor", "CheyenneREF", "--actor", "GoodspringsSettler01Ref", "--actor", "GoodspringsSettler04Ref",
+   "--actor", "EasyPeteRef", "--actor", "SunnyRef", "--samples", "{env:NVF_OBSERVER_SAMPLES}"],
+]
+manual = "compare with docs/design/actor-behaviour.md §4 (234,335 samples: 186,563 same, 47,721 between, 51 differ) and the §5.3 table; explain any change"

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "pipboy-screen-menu-unworn"
+source = "issue #1228 (docs/design/screen-menu.md §2.1): with no Pip-Boy worn the inventory still opens, as the screen menu, with Use Pip-Boy on"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "8:player.unequipitem 00015038;8.3:close", NVF_PLAY_TEST_PIPBOY = "12:open,15:page=stats,17:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 19
+note = "00015038 is the player's Pip-Boy 3000 (ARMO PipBoy, FalloutNV.esm)"
+order = [[
+  "pipboy: frame Screen",
+  "pipboy: up, page ITEMS tab Weapons",
+  "pipboy: STATS Status",
+  "pipboy: down",
+]]
+forbid = [
+  { text = "pipboy: the menus are on the model's screen", label = "the arm raised with no Pip-Boy worn" },
+  { text = "pipboy: screen treatment on", label = "the screen menu has no background or scanlines" },
+  { text = "pipboy: the glare is over the menus", label = "the screen menu has no glass" },
+]

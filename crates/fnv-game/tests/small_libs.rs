@@ -1496,6 +1496,162 @@ fn knvse_play_animation_path_pre_tick_neg_flt_max_and_frequency_scaled_delta() {
 }
 
 #[test]
+fn project_nevada_pn_nvse_shims_cover_expl_proj_list_and_condition_penalty() {
+    const PN_EXPL: u32 = 0x0900;
+    const PN_EXPL_ALT: u32 = 0x0901;
+    const PN_PROJ: u32 = 0x0902;
+    const PN_LIST: u32 = 0x0903;
+    const PN_CELL: u32 = 0x0904;
+    const PN_EXPL_REF: u32 = 0x0905;
+
+    let expl_data = |force: f32, damage: f32| -> Vec<u8> {
+        let mut b = Vec::with_capacity(52);
+        b.extend(force.to_le_bytes());
+        b.extend(damage.to_le_bytes());
+        b.extend(256.0f32.to_le_bytes()); // radius
+        b.extend(0u32.to_le_bytes()); // light
+        b.extend(0u32.to_le_bytes()); // sound_1
+        b.extend(0u32.to_le_bytes()); // flags
+        b.extend(0.0f32.to_le_bytes()); // is_radius
+        b.extend(0u32.to_le_bytes()); // impact_dataset
+        b.extend(0u32.to_le_bytes()); // sound_2
+        b.extend(0.0f32.to_le_bytes()); // rad_level
+        b.extend(0.0f32.to_le_bytes()); // rad_time
+        b.extend(0.0f32.to_le_bytes()); // rad_radius
+        b.extend(0u32.to_le_bytes()); // sound_level
+        b
+    };
+    let proj_data = vec![0u8; 84];
+
+    let cell = record(b"CELL", 0, PN_CELL, &[sub(b"EDID", z("PnCell")), sub(b"DATA", vec![1])]);
+    let expl_ref = record(b"REFR", 0, PN_EXPL_REF, &[sub(b"EDID", z("PnExplRef")), sub(b"NAME", PN_EXPL.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
+    let children = group(PN_CELL.to_le_bytes(), 6, &group(PN_CELL.to_le_bytes(), 9, &expl_ref));
+
+    let bytes = [
+        tes4(),
+        top(
+            b"EXPL",
+            &[
+                record(b"EXPL", 0, PN_EXPL, &[sub(b"EDID", z("PnExpl")), sub(b"DATA", expl_data(120.0, 85.0))]),
+                record(b"EXPL", 0, PN_EXPL_ALT, &[sub(b"EDID", z("PnExplAlt")), sub(b"DATA", expl_data(50.0, 40.0))]),
+            ]
+            .concat(),
+        ),
+        top(b"PROJ", &record(b"PROJ", 0, PN_PROJ, &[sub(b"EDID", z("PnProj")), sub(b"DATA", proj_data)])),
+        top(
+            b"FLST",
+            &record(
+                b"FLST",
+                0,
+                PN_LIST,
+                &[
+                    sub(b"EDID", z("PnList")),
+                    sub(b"LNAM", PN_EXPL.to_le_bytes().to_vec()),
+                    sub(b"LNAM", PN_EXPL_ALT.to_le_bytes().to_vec()),
+                ],
+            ),
+        ),
+        top(b"NPC_", &record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player"))])),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
+    ]
+    .concat();
+
+    let plugins = vec![Plugin::parse(&bytes, "PnTest.esm".into()).unwrap()];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let table = FunctionTable::load(&p).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, table, &j, &refs);
+    let world = World::new(&forms, &refs, SimConfig::default());
+    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    g.player_entered(Some(FormId(PN_CELL)));
+
+    for (name, opcode) in [
+        ("PN_GetProjectileExplosion", 8485),
+        ("PN_GetExplosionDamage", 8486),
+        ("PN_GetExplosionForce", 8487),
+        ("PN_SetExplosionForce", 8489),
+        ("PN_ListClear", 8490),
+        ("PN_SetConditionDamagePenalty", 8492),
+    ] {
+        assert_eq!(q(&mut g, &format!(r#"SetFunctionValue (GetCommandOpcode "{name}")"#)), n(f64::from(opcode)));
+    }
+
+    // wpn_02: an explicit null JIP argument leaves the second override in place.
+    for (arg, expected) in [("", 0), ("PnExpl", PN_EXPL), ("PnExplAlt", PN_EXPL_ALT), ("0", PN_EXPL_ALT)] {
+        if !arg.is_empty() {
+            q(&mut g, &format!("SetProjectileExplosion PnProj {arg}"));
+        }
+        for cmd in ["PN_GetProjectileExplosion", "GetProjectileExplosion"] {
+            assert_eq!(q(&mut g, &format!("SetFunctionValue ({cmd} PnProj)")), XVal::Ref(expected));
+        }
+    }
+    for arg in ["PnExpl", "0"] {
+        assert_eq!(q(&mut g, &format!("SetFunctionValue (PN_GetProjectileExplosion {arg})")), XVal::Ref(0));
+    }
+
+    // wpn_03: explicit forms, shared EXPL traits, zero setter return and signed force.
+    assert_eq!(q(&mut g, "SetFunctionValue (PN_GetExplosionDamage PnExpl)"), n(85.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetExplosionTraitNumeric PnExpl 1)"), n(85.0));
+    q(&mut g, "SetExplosionTraitNumeric PnExpl 1 123.5");
+    assert_eq!(q(&mut g, "SetFunctionValue (PN_GetExplosionDamage PnExpl)"), n(123.5));
+    assert_eq!(q(&mut g, "SetFunctionValue (PN_GetExplosionForce PnExpl)"), n(120.0));
+    for cmd in ["PN_GetExplosionDamage PnProj", "PN_GetExplosionForce PnProj", "PN_SetExplosionForce 99 PnProj"] {
+        assert_eq!(q(&mut g, &format!("SetFunctionValue ({cmd})")), n(0.0));
+    }
+    assert_eq!(q(&mut g, "SetFunctionValue (GetExplosionTraitNumeric PnExpl 0)"), n(120.0));
+    for force in [175.5, 0.0, -25.0] {
+        assert_eq!(q(&mut g, &format!("SetFunctionValue (PN_SetExplosionForce {force} PnExpl)")), n(0.0));
+        assert_eq!(q(&mut g, "SetFunctionValue (PN_GetExplosionForce PnExpl)"), n(force));
+        assert_eq!(q(&mut g, "SetFunctionValue (GetExplosionTraitNumeric PnExpl 0)"), n(force));
+        assert_eq!(g.explosion_traits(FormId(PN_EXPL)).unwrap().force, force as f32);
+        assert_eq!(q(&mut g, "SetFunctionValue (PN_GetExplosionForce PnExplAlt)"), n(50.0));
+    }
+    // A subject alone must never select the target.
+    q(&mut g, "PnExplRef.PN_SetExplosionForce 210");
+    assert_eq!(q(&mut g, "SetFunctionValue (PnExplRef.PN_GetExplosionForce)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (PN_GetExplosionForce PnExpl)"), n(-25.0));
+
+    // wpn_04: null, authored, empty and repopulated. Non-FLST safety is [design].
+    for arg in ["0", "PnExpl", "PnProj"] {
+        assert_eq!(q(&mut g, &format!("SetFunctionValue (PN_ListClear {arg})")), n(0.0));
+    }
+    for count in [2.0, 0.0, 2.0] {
+        assert_eq!(q(&mut g, "SetFunctionValue (ListGetCount PnList)"), n(count));
+        assert_eq!(q(&mut g, "SetFunctionValue (PN_ListClear PnList)"), n(0.0));
+        assert_eq!(q(&mut g, "SetFunctionValue (ListGetCount PnList)"), n(0.0));
+        if count == 0.0 {
+            q(&mut g, "ListAddForm PnList PnExpl");
+            q(&mut g, "ListAddForm PnList PnExplAlt");
+        }
+    }
+
+    // wpn_05: reject both outliers from 0.20, accept both endpoints and restore.
+    let jip = q(&mut g, "SetFunctionValue (GetConditionDamagePenalty)");
+    assert_eq!(g.condition_damage_penalty(), 0.67);
+    for (input, expected) in [(0.2, 0.2), (-0.5, 0.2), (0.2, 0.2), (2.0, 0.2), (0.0, 0.0), (1.0, 1.0), (0.67, 0.67)] {
+        assert_eq!(q(&mut g, &format!("SetFunctionValue (PN_SetConditionDamagePenalty {input})")), n(0.0));
+        assert_eq!(g.condition_damage_penalty(), expected);
+        assert_eq!(q(&mut g, "SetFunctionValue (GetConditionDamagePenalty)"), jip);
+        assert!((g.weapon_condition_mult(0.25) - (1.0 - 0.5 * expected)).abs() < 1e-6);
+    }
+    q(&mut g, "SetConditionDamagePenalty 0.5");
+    assert_eq!(g.condition_damage_penalty(), 0.5);
+
+    // Session-scoped state resets cleanly on a fresh Game.
+    let world_reloaded = World::new(&forms, &refs, SimConfig::default());
+    let mut g_reloaded = Game::new(&data, world_reloaded, GameConfig { strict: true, ..GameConfig::default() });
+    g_reloaded.player_entered(Some(FormId(PN_CELL)));
+    assert_eq!(q(&mut g_reloaded, "SetFunctionValue (PN_GetProjectileExplosion PnProj)"), XVal::Ref(0));
+    assert_eq!(q(&mut g_reloaded, "SetFunctionValue (PN_GetExplosionForce PnExpl)"), n(120.0));
+    assert_eq!(q(&mut g_reloaded, "SetFunctionValue (ListGetCount PnList)"), n(2.0));
+    assert!((g_reloaded.condition_damage_penalty() - 0.67).abs() < 1e-6);
+}
+
+#[test]
 fn nvr_setting_shims_round_trip_without_claiming_nvr_installed() {
     let f = fixture();
     let mut g = game(&f);

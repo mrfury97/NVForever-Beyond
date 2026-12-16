@@ -138,9 +138,9 @@ impl Line {
     }
 
     /// [`Line::text`] with the spaces between its words put back: the line holds the words'
-    /// characters only, so a gap after a character wider than its advance in `font` is
-    /// the spaces that stood there, as many as the space's advance goes into it (at least
-    /// one). The room before the first character is the text's leading spaces, put back the
+    /// characters only, so gaps wider than the implicit spacing are the spaces that stood
+    /// there, as many as the space's advance goes into them (at least one). The room before
+    /// the first character is the text's leading spaces, put back the
     /// same way (MCM's suffix " seconds" stood against its value). For a stand-in drawing of
     /// the line that sets its own letters (issue #2298: MCM's texts ran together where a
     /// font's picture was not read).
@@ -148,13 +148,17 @@ impl Line {
         let space = font.glyph(b' ').advance();
         let mut out = String::new();
         let mut end = 0.0;
+        let mut previous = None;
         for g in &self.glyphs {
-            if g.x - end > 0.5 {
-                let n = if space > 0.0 { ((g.x - end) / space).round().max(1.0) as usize } else { 1 };
+            let gap = g.x - end;
+            let implicit = font.mixed_script_gap(previous, g.ch);
+            if gap > 0.5 && gap > implicit * 1.5 {
+                let n = if space > 0.0 { (gap / space).round().max(1.0) as usize } else { 1 };
                 out.extend(std::iter::repeat_n(' ', n));
             }
             out.push(g.ch);
             end = g.x + font.glyph_of(g.ch).advance();
+            previous = Some(g.ch);
         }
         out
     }
@@ -199,12 +203,50 @@ pub fn is_cjk(c: char) -> bool {
     )
 }
 
+fn is_hangul(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1100..=0x11ff | 0x3131..=0x318e | 0xa960..=0xa97c
+            | 0xac00..=0xd7a3 | 0xd7b0..=0xd7c6 | 0xd7cb..=0xd7fb | 0xffa0..=0xffdc
+    )
+}
+
 /// Break at a CJK boundary, keeping opening marks with the next character and closing
 /// marks with the previous one (fonts.md §3).
 fn cjk_break(left: char, right: char) -> bool {
     const OPENING: &str = "([{‘“〈《「『【〔〖〘〚（［｛｟｢";
     const CLOSING: &str = ")]},.!?;:’”、。〉》」』】〕〗〙〛）］｝｠｣，．！？；：％…";
-    (is_cjk(left) || is_cjk(right)) && !OPENING.contains(left) && !CLOSING.contains(right)
+    (is_cjk(left) || is_cjk(right))
+        && !OPENING.contains(left)
+        && !CLOSING.contains(right)
+        && !joins_hangul(left, right)
+}
+
+/// Unicode line-break rule LB26 for Hangul syllable blocks.
+fn joins_hangul(left: char, right: char) -> bool {
+    enum Hangul {
+        Leading,
+        Vowel,
+        Trailing,
+        Lv,
+        Lvt,
+        Other,
+    }
+    use Hangul::*;
+    let class = |ch: char| match ch as u32 {
+        0x1100..=0x115f | 0xa960..=0xa97c => Leading,
+        0x1160..=0x11a7 | 0xd7b0..=0xd7c6 => Vowel,
+        0x11a8..=0x11ff | 0xd7cb..=0xd7fb => Trailing,
+        n @ 0xac00..=0xd7a3 if (n - 0xac00).is_multiple_of(28) => Lv,
+        0xac00..=0xd7a3 => Lvt,
+        _ => Other,
+    };
+    matches!(
+        (class(left), class(right)),
+        (Leading, Leading | Vowel | Lv | Lvt)
+            | (Vowel | Lv, Vowel | Trailing)
+            | (Trailing | Lvt, Trailing)
+    )
 }
 
 /// Runs that can move to the next line as a unit. There is no extra scanning for ASCII
@@ -300,11 +342,11 @@ impl Font {
         }
     }
 
-    /// Whether the face needs a fallback for this CJK character.
+    /// Whether the face needs the runtime outline fallback for this character.
     pub fn needs_cjk_fallback(&self, c: char) -> bool {
-        // Chinese text also uses shared typography outside the CJK blocks.
-        // The legacy code pages already carry these marks in their own slots.
-        (is_cjk(c) || matches!(c, '‘' | '’' | '“' | '”' | '…' | '—' | '–' | '·'))
+        // CJK text also uses punctuation and symbols outside the CJK blocks.
+        // Keep any glyph already supplied by the primary face.
+        (is_cjk(c) || matches!(c, '‘' | '’' | '“' | '”' | '…' | '—' | '–' | '·' | '★' | '☆'))
             && self.native_glyph(c).is_none()
     }
 
@@ -330,9 +372,40 @@ impl Font {
             .unwrap_or(*self.glyph(placed.code))
     }
 
+    /// Give adjacent Hangul and a number or bracket some room without inserting a space.
+    fn mixed_script_gap(&self, left: Option<char>, right: char) -> f32 {
+        let Some(left) = left else { return 0.0 };
+        let marker = |c: char| c.is_ascii_digit() || ('０'..='９').contains(&c) || "()[]{}（）［］｛｝〈〉《》「」『』【】〔〕".contains(c);
+        if (is_hangul(left) && marker(right)) || (is_hangul(right) && marker(left)) {
+            (self.size * 0.08).min((self.glyph(b' ').advance() * 0.5).max(0.0))
+        } else {
+            0.0
+        }
+    }
+
+    /// Where `line`'s letters are drawn, from its start: the left edge of its first picture
+    /// and the right edge of its last ([`Line::width`] counts the empty room before the first
+    /// and after the last too); `None` for an empty line. Centring words in a box by these
+    /// puts the letters themselves in its middle.
+    pub fn ink(&self, line: &Line) -> Option<(f32, f32)> {
+        let (first, last) = (line.glyphs.first()?, line.glyphs.last()?);
+        let (g0, g1) = (self.bitmap_glyph(first), self.bitmap_glyph(last));
+        Some((first.x + g0.before, last.x + g1.before + g1.width))
+    }
+
     /// The width of a text set in one line.
     pub fn width(&self, text: &str) -> f32 {
-        text.chars().map(|c| self.glyph_of(c).advance()).sum()
+        if text.is_ascii() {
+            return text.chars().map(|c| self.glyph_of(c).advance()).sum();
+        }
+        let mut previous = None;
+        let mut width = 0.0;
+        for c in text.chars() {
+            width += self.mixed_script_gap(previous, c);
+            width += self.glyph_of(c).advance();
+            previous = Some(c);
+        }
+        width
     }
 
     /// Set a text in lines (§3): a line ends at a line break, or before a word or CJK
@@ -352,18 +425,23 @@ impl Font {
                 if i > 0 {
                     gap += self.glyph(b' ').advance();
                 }
+                let mut previous = None;
                 for run in word_runs(word, cjk_wrap) {
                     if wrap.is_some_and(|max| {
-                        !line.glyphs.is_empty() && line.width + gap + self.width(run) > max
+                        let join = run.chars().next().map_or(0.0, |c| self.mixed_script_gap(previous, c));
+                        !line.glyphs.is_empty() && line.width + gap + join + self.width(run) > max
                     }) {
                         out.push(std::mem::take(&mut line));
                         gap = 0.0;
+                        previous = None;
                     }
                     let mut x = line.width + gap;
                     for c in run.chars() {
+                        x += self.mixed_script_gap(previous, c);
                         let code = code_of(c);
                         line.glyphs.push(Placed { code, ch: c, x });
                         x += self.glyph_of(c).advance();
+                        previous = Some(c);
                     }
                     line.width = x;
                     gap = 0.0;
@@ -448,7 +526,7 @@ mod tests {
     #[test]
     fn cjk_fallback_keeps_the_primary_glyphs() {
         let mut f = Font::parse(&file()).unwrap();
-        for c in ['中', '。', '！'] {
+        for c in ['中', '。', '！', '★', '☆'] {
             assert!(f.needs_cjk_fallback(c));
             assert_eq!(&f.glyph_of(c), f.glyph(b'?'));
         }
@@ -515,6 +593,17 @@ mod tests {
     }
 
     #[test]
+    fn ink_spans_the_pictures_not_their_room() {
+        let f = Font::parse(&file()).unwrap();
+        let line = &f.lines("ab cd", None)[0];
+        let (a, d) = (f.glyph(b'a'), f.glyph(b'd'));
+        let last = line.glyphs[3].x;
+        assert_eq!(f.ink(line), Some((a.before, last + d.before + d.width)));
+        assert!(f.ink(line).unwrap().1 <= line.width);
+        assert_eq!(f.ink(&Line::default()), None);
+    }
+
+    #[test]
     fn cjk_wrap_uses_glyph_advances_and_keeps_punctuation_attached() {
         let mut f = Font::parse(&file()).unwrap();
         let glyph = Glyph {
@@ -537,6 +626,59 @@ mod tests {
             lines[0].glyphs.iter().map(|g| g.x).collect::<Vec<_>>(),
             [0.0, 16.0, 32.0]
         );
+    }
+
+    #[test]
+    fn korean_wrap_keeps_jamo_syllable_blocks_and_punctuation_together() {
+        let mut font = Font::parse(&file()).unwrap();
+        let glyph = Glyph {
+            width: 16.0,
+            ..Glyph::default()
+        };
+        for ch in "한글ㄱ。".chars() {
+            assert!(font.needs_cjk_fallback(ch));
+            font.extra.insert(ch, glyph);
+        }
+        let lines = font.lines_with_cjk_wrap("Map 12 한글。ㄱ", Some(64.0), true);
+        assert_eq!(
+            lines.iter().map(|line| line.text_spaced(&font)).collect::<Vec<_>>(),
+            ["Map 12", "한", "글。", "ㄱ"]
+        );
+        assert_eq!(lines[2].width, 64.0);
+        assert_eq!(lines[2].width, font.width("글。"));
+    }
+
+    #[test]
+    fn hangul_number_and_bracket_gaps_are_measured_and_preserve_explicit_spaces() {
+        let mut font = Font::parse(&file()).unwrap();
+        font.size = 25.0;
+        for ch in "한글".chars() {
+            font.extra.insert(ch, Glyph { width: 16.0, ..Glyph::default() });
+        }
+        let text = "한1글(한)";
+        let line = &font.lines(text, None)[0];
+        assert_eq!(line.glyphs.iter().map(|g| g.x).collect::<Vec<_>>(), [0.0, 18.0, 31.0, 49.0, 62.0, 80.0]);
+        assert_eq!((line.width, font.width(text)), (91.0, 91.0));
+        assert_eq!(line.text_spaced(&font), text);
+        let spaced = &font.lines("한 1", None)[0];
+        assert_eq!(spaced.glyphs[1].x, 21.0);
+        assert_eq!(spaced.text_spaced(&font), "한 1");
+        assert_eq!(font.width("A(12)"), 55.0);
+    }
+
+    #[test]
+    fn a_wrap_counts_the_hangul_gap_but_drops_it_at_the_start_of_the_next_line() {
+        let mut font = Font::parse(&file()).unwrap();
+        font.size = 25.0;
+        for ch in "한글".chars() {
+            font.extra.insert(ch, Glyph { width: 16.0, ..Glyph::default() });
+        }
+        let wrapped = |n| font.lines_with_cjk_wrap("한1글", Some(n), true);
+        let at_limit = wrapped(29.0);
+        assert_eq!(at_limit.iter().map(Line::text).collect::<Vec<_>>(), ["한1", "글"]);
+        let narrower = wrapped(28.0);
+        assert_eq!(narrower.iter().map(Line::text).collect::<Vec<_>>(), ["한", "1", "글"]);
+        assert!(narrower.iter().all(|line| line.glyphs[0].x == 0.0));
     }
 
     #[test]

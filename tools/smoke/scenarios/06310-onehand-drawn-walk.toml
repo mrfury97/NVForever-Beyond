@@ -1,0 +1,15 @@
+[[scenario]]
+name = "onehand-drawn-walk"
+source = "#2124: walking with a 10mm pistol drawn outside combat, in leather or a mercenary outfit, the original's people held 77.5-78.3 against the holstered people's 85 (AI observer, docs/spec-notes/actors.md §8.10, People); ours is the walk / fMoveNoWeaponMult, 85.3 / 1.1 = 77.5 (fnv_ai::carry::drawn_walk_share, docs/owner-review.md)"
+note = "a Goodsprings settler at noon is given a 10mm pistol (holstered) and put 900 units from the player at 3 s, so it walks its package's way; at 35 s SetWeaponOut 1 holds the pistol out and it is put 900 units off again. The walk probe (engine walk_probe.rs) measures its body's horizontal speed over one-second windows of walking, holstered and drawn apart, out of combat; nobody perceives the player (UNSEEN). First run 2026-11-12 (on 459626a15's build): drawn 77.5 over 39 windows, holstered 85.3 over 34, no window left out (0 in combat, 0 running, 0 off a walk) [observed: our run]. Re-read 2026-11-12 after merging #2143 (people's speeds given when first drawn and at Speed Mult or armour changes keep the drawn share, fnv_ai::Ai::set_speeds): expectations unchanged, still not run"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs", "engine/nvforever/src/walk_probe.rs", "engine/nvforever/src/creature_pace.rs"]
+env = { NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_WALK_PROBE = "GoodspringsSettler01Ref", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:call:GoodspringsSettler01Ref:AddItem:Weap10mmPistol:1,2.5:call:GoodspringsSettler01Ref:EquipItem:Weap10mmPistol,3:moveto:GoodspringsSettler01Ref:player:900:0:0,35:call:GoodspringsSettler01Ref:SetWeaponOut:1,36:moveto:GoodspringsSettler01Ref:player:900:0:0" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler01Ref"]
+run_seconds = 75
+expect = [
+  "walk probe: measuring GoodspringsSettler01Ref",
+  { re = 'walk probe: GoodspringsSettler01Ref holstered speed=(?P<n>[\d.]+) \(\d+ windows; Light armour, Speed Mult 100, weapon .* type 3,', range = [84, 87], label = "holstered, in its clothes, it walks the people's 85.3" },
+  { re = 'walk probe: GoodspringsSettler01Ref drawn speed=(?P<n>[\d.]+) \(\d+ windows; Light armour, Speed Mult 100, weapon .* type 3,', range = [77, 78], label = "with the pistol drawn outside combat it walks 77-78 (85.3 / 1.1 = 77.5)" },
+]
+forbid = [{ re = 'walk probe: GoodspringsSettler01Ref windows left out: [1-9]\d* in combat', label = "the settler went into combat: not the measured case" }]

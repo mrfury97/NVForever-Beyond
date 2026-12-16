@@ -35,12 +35,24 @@ const TURBO: u32 = 0x870;
 const LONG_PARALYZE: u32 = 0x868;
 const NPC_BASE: u32 = 0x8B0;
 const NPC_REF: FormId = FormId(0x300);
+const ROCK_BASE: u32 = 0x8B1;
+const TURRET_BASE: u32 = 0x8B2;
+const WEED_BASE: u32 = 0x8B3;
+const BOTH_BASE: u32 = 0x8B4;
+const ROCK_REF: FormId = FormId(0x301);
+const TURRET_REF: FormId = FormId(0x302);
+const WEED_REF: FormId = FormId(0x303);
+const BOTH_REF: FormId = FormId(0x304);
+/// ACBS flags [documented: xEdit]: Immobile (creatures), No Knockdowns.
+const IMMOBILE: u32 = 1 << 23;
+const NO_KNOCKDOWNS: u32 = 1 << 26;
 
 const P: FormId = FormId::PLAYER_REF;
 const STRENGTH: u16 = 5;
 const HEALTH: u16 = 16;
 const PERCEPTION_CONDITION: u16 = 25;
 const PARALYSIS: u16 = 47;
+const FATIGUE: u16 = 22;
 
 fn f32b(v: f32) -> Vec<u8> {
     v.to_le_bytes().to_vec()
@@ -95,17 +107,37 @@ fn plugin_bytes() -> Vec<u8> {
     .concat();
     let settings = record(b"GMST", 0, 0x8A0, &[sub(b"EDID", z("fConcussionTimer")), sub(b"DATA", f32b(5.0))]);
     let player = record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
-    // An NPC to knock out: ACBS flags 0, fatigue 50 [documented: xEdit].
-    let acbs = [0u32.to_le_bytes().to_vec(), 50u16.to_le_bytes().to_vec(), vec![0u8; 18]].concat();
-    let npc = record(b"NPC_", 0, NPC_BASE, &[sub(b"EDID", z("TestNpc")), sub(b"ACBS", acbs), sub(b"DATA", [30i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
-    let at = [100f32, 0.0, 0.0, 0.0, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
-    let achr = record(b"ACHR", 0, NPC_REF.0, &[sub(b"NAME", NPC_BASE.to_le_bytes().to_vec()), sub(b"DATA", at)]);
+    // An NPC to knock out: ACBS flags 0, fatigue 50 [documented: xEdit]; one flagged No
+    // Knockdowns, and creatures flagged Immobile, No Knockdowns and both (#7393).
+    let acbs = |flags: u32| sub(b"ACBS", [flags.to_le_bytes().to_vec(), 50u16.to_le_bytes().to_vec(), vec![0u8; 18]].concat());
+    let npc_data = || sub(b"DATA", [30i32.to_le_bytes().to_vec(), vec![5; 7]].concat());
+    let npc = record(b"NPC_", 0, NPC_BASE, &[sub(b"EDID", z("TestNpc")), acbs(0), npc_data()]);
+    let rock = record(b"NPC_", 0, ROCK_BASE, &[sub(b"EDID", z("TestRock")), acbs(NO_KNOCKDOWNS), npc_data()]);
+    // CREA DATA: type, combat, magic and stealth skill, health, unused, damage, attributes.
+    let crea = |fid: u32, edid: &str, flags: u32| {
+        let data = [vec![0u8, 50, 50, 50], 100i16.to_le_bytes().to_vec(), vec![0; 2], 5i16.to_le_bytes().to_vec(), vec![5; 7]].concat();
+        record(b"CREA", 0, fid, &[sub(b"EDID", z(edid)), acbs(flags), sub(b"DATA", data)])
+    };
+    let creas = [crea(TURRET_BASE, "TestTurret", IMMOBILE), crea(WEED_BASE, "TestWeed", NO_KNOCKDOWNS), crea(BOTH_BASE, "TestBoth", IMMOBILE | NO_KNOCKDOWNS)].concat();
+    let placed = |kind: &[u8; 4], r: FormId, base: u32, x: f32| {
+        let at = [x, 0.0, 0.0, 0.0, 0.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        record(kind, 0, r.0, &[sub(b"NAME", base.to_le_bytes().to_vec()), sub(b"DATA", at)])
+    };
+    let achr = [
+        placed(b"ACHR", NPC_REF, NPC_BASE, 100.0),
+        placed(b"ACHR", ROCK_REF, ROCK_BASE, 300.0),
+        placed(b"ACRE", TURRET_REF, TURRET_BASE, 500.0),
+        placed(b"ACRE", WEED_REF, WEED_BASE, 700.0),
+        placed(b"ACRE", BOTH_REF, BOTH_BASE, 900.0),
+    ]
+    .concat();
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell"))]);
     let cell = [cell, group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &achr))].concat();
     [
         tes4(),
         top(b"GMST", &settings),
-        top(b"NPC_", &[player, npc].concat()),
+        top(b"NPC_", &[player, npc, rock].concat()),
+        top(b"CREA", &creas),
         top(b"MGEF", &mgefs),
         top(b"SPEL", &spels),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell))),
@@ -191,6 +223,40 @@ fn paralysis_holds_an_actor_down_past_a_fatigue_knockout() {
     assert!(g.knockout(NPC_REF).is_some_and(|k| k.lying()), "the fatigue's time is over, the paralysis is not");
     g.frames(60 * 26);
     assert!(g.knockout(NPC_REF).is_none_or(|k| !k.lying()), "getting up once the paralysis is over");
+}
+
+/// An actor flagged No Knockdowns and creatures flagged Immobile, No Knockdowns or both
+/// are knocked out neither by Fatigue below 0 nor by a Paralysis effect; a plain NPC is
+/// [observed: #7393's 2026-12-11 capture: GetKnockedState stayed 0 on CrTurret01,
+/// VHDNCRTurret01 and NVCRTumbleweed through Fatigue -30 and Paralysis 1, went to 1 on
+/// GSSettlerAAM].
+#[test]
+fn no_knockdowns_and_immobile_spare_fatigue_and_paralysis_knockouts() {
+    let f = fixture();
+    let mut g = game(&f);
+    let spared = [ROCK_REF, TURRET_REF, WEED_REF, BOTH_REF];
+    for r in spared {
+        assert!(!g.knockout_flags_allow(r), "{r:?}");
+        g.damage_fatigue(r, 500.0);
+        assert!(actor_value(&mut g, r, FATIGUE).unwrap() < 0.0, "{r:?} out of fatigue");
+        assert!(g.knockout(r).is_none(), "{r:?}: no fatigue knockout");
+    }
+    assert!(g.knockout_flags_allow(NPC_REF));
+    g.damage_fatigue(NPC_REF, 500.0);
+    assert_eq!(g.knockout(NPC_REF).map(|k| k.cause), Some(Cause::Fatigue), "control: fatigue knockout");
+
+    let mut g = game(&f);
+    for r in spared.into_iter().chain([NPC_REF]) {
+        g.apply_magic_item(r, FormId(LONG_PARALYZE), None, false);
+    }
+    let news = g.take_magic_news();
+    for r in spared {
+        assert!(g.knockout(r).is_none(), "{r:?}: no paralysis knockout");
+        assert!(!news.iter().any(|n| matches!(n, MagicNews::Paralyzed { actor, .. } if *actor == r)), "{r:?}");
+    }
+    assert_eq!(g.knockout(NPC_REF).map(|k| k.cause), Some(Cause::Paralyzed), "control: paralysis knockout");
+    g.frames(60);
+    assert!(spared.iter().all(|&r| g.knockout(r).is_none()), "still standing a second later");
 }
 
 /// Cure Paralysis ends the paralysis at once; the target gets up at the next frame.

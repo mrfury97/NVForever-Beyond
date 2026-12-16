@@ -1,0 +1,13 @@
+[[scenario]]
+name = "water-blast-waves"
+source = "Enhanced Water effects: the 40mm crossing and the near-surface detonation have distinct surface responses."
+areas = ["combat", "particles", "graphics"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvforever/src/shot_fx.rs", "engine/nvforever/src/water.rs", "engine/nvforever/src/water.wesl"]
+env = { RUST_LOG = "info,nvforever::water=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "0007EA25", NVF_PLAY_TEST_GIVE = "0007EA26:4", NVF_PLAY_TEST_LOOK = "4:90:-12", NVF_PLAY_TEST_CONTROL = "3:weapon,7:fire" }
+args = ["--play", "--pos=56992,37536,2745", "--heading", "90", "--hour", "12", "--graphics-only", "water-effects", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { text = "water: heavy entry ring at (", count = 1, label = "one entry wave" },
+  { text = "water: blast wave at (", count = 1, label = "one detonation wave" },
+  { text = "1 water surfaces thrown up", label = "the authored water column draws" },
+]

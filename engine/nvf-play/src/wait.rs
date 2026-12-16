@@ -572,7 +572,8 @@ fn open(
             info!("wait menu: refused ({}): {detail}; on screen: {line:?}", if sleep { "sleep" } else { "wait" });
             // A top-left corner message (owner, list 5 item 44).
             if let Some(c) = corner.as_deref_mut() {
-                c.push(line.into());
+                let source = RefusalWords::setting(why, sleep).and_then(crate::script_events::Note::setting_source);
+                c.push(crate::script_events::Note { text: line.into(), source, ..Default::default() });
             }
             stats.turned_down[why as usize] += 1;
             return;
@@ -933,6 +934,19 @@ struct WaitButton(Command);
 /// by the screenshot's own brightness [observed: the HP bar of the owner's screenshots is
 /// (255, 182, 66)].
 const AMBER: Color = Color::srgb(crate::interface::AMBER[0], crate::interface::AMBER[1], crate::interface::AMBER[2]);
+
+/// The menu's colour: with the Menu Font row at Sharp the one the settings give the HUD
+/// (`crate::interface::amber`), as the other menus draw in [observed: a playtest shot of
+/// 2026-11-27, the HUD white and this menu amber]; the game's font keeps upstream's
+/// [`AMBER`].
+fn colour(sharp: bool) -> Color {
+    if sharp { hud() } else { AMBER }
+}
+
+/// The HUD's colour as the settings give it (Sharp, [`colour`]).
+fn hud() -> Color {
+    crate::interface::amber(255.0)
+}
 /// The fonts by the number the menu file gives them [documented: Fallout_default.ini].
 const TITLE_FONT: usize = 1;
 const HOURS_FONT: usize = 6;
@@ -965,6 +979,17 @@ const MARKER_GAP: f32 = 17.0;
 
 /// A button's width: room for its label, which ends at its right [design].
 const BUTTON_WIDTH: f32 = 200.0;
+/// How far in from the box's right edge the buttons' labels end with Sharp: the 10 of the
+/// interface's 960 units the other menus' buttons keep from their frame (the recipe menu's
+/// Accept and Exit, `crate::crafting`), in this menu's 720 [design: "button
+/// prompts are not aligned correctly"; they stood 5 outside the box]. The game's font keeps
+/// upstream's 5 outside ([`button_right`]).
+const BUTTON_RIGHT: f32 = 10.0 * 720.0 / 960.0;
+
+/// The buttons' right ends from the box's right edge, in the screenshot's pixels.
+fn button_right(sharp: bool) -> f32 {
+    if sharp { BUTTON_RIGHT } else { -5.0 }
+}
 
 /// A length of the screenshot (720 pixels high) as a part of the view's height, at the UI
 /// scale (`crate::interface::unit_scale`, #1631; at 100% `px / 7.2` exactly).
@@ -973,12 +998,12 @@ fn u(px: f32) -> Val {
 }
 
 fn shade(part: f32) -> Color {
-    AMBER.with_alpha(part)
+    colour(crate::vector_menu::on()).with_alpha(part)
 }
 
 /// The menu's fonts, read when it is first drawn.
 #[derive(Resource)]
-struct WaitFaces(Vec<(usize, crate::interface::Face)>);
+struct WaitFaces(Vec<(usize, crate::interface::Face)>, u32);
 
 impl WaitFaces {
     fn get(&self, n: usize) -> Option<&crate::interface::Face> {
@@ -1012,7 +1037,41 @@ fn line(y: f32) -> Node {
     Node { justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..at(0.0, y - 15.0, BOX.x, 30.0) }
 }
 
-fn spawn_menu(commands: &mut Commands) {
+/// The screenshot's pixels (720 to the view's height) in interface units (960), the kit's
+/// (`crate::vector_menu`).
+const IU: f32 = 960.0 / 720.0;
+
+/// The box's frame with Sharp on, in interface units: the top and bottom lines across the
+/// box and the corners' short sides (the fading ones, 30 pixels, the kit's
+/// [`crate::vector_menu::STUB`]) ending square, joined in the corners [design:
+/// "make sure all corner lines connect", "make the lines end sharply"].
+fn sharp_frame() -> crate::vector_menu::Drawing {
+    let (w, h) = (BOX.x * IU, BOX.y * IU);
+    crate::vector_menu::Drawing::new(w, h).bracket_down(0.0, w, 0.0).bracket_up(0.0, w, h)
+}
+
+/// The slider with Sharp on, in interface units over the box: its line (the kit's
+/// [`crate::vector_menu::LINE`] thick, its top where the drawn one's is), the hour marks
+/// and the two end marks, standing on the line as the drawn ones do.
+fn sharp_slider() -> crate::vector_menu::Drawing {
+    let k = |v: f32| v * IU;
+    let mut d = crate::vector_menu::Drawing::new(k(BOX.x), k(BOX.y)).hline(k(65.0), k(65.0 + 516.0), k(LINE_Y));
+    for i in 1..=MAX_HOURS {
+        let x = MARK_X0 + MARK_STEP * i as f32 - 1.0;
+        d = d.block(k(x), k(LINE_Y - 6.0), k(x + 2.0), k(LINE_Y));
+    }
+    let last = MARK_X0 + MARK_STEP * (MAX_HOURS + 1) as f32;
+    for (x, foot) in [(MARK_X0, -7.0), (last, 2.5)] {
+        d = d.block(k(x - 1.25), k(LINE_Y - 12.0), k(x + 1.25), k(LINE_Y));
+        d = d.block(k(x + foot - 1.25), k(LINE_Y - 4.0), k(x + foot + 5.75), k(LINE_Y));
+    }
+    d
+}
+
+fn spawn_menu(commands: &mut Commands, images: &mut Assets<Image>) {
+    // Sharp: the lines and marks in vector with the letters' dark glow over the boxes'
+    // backing (`crate::vector_menu`); Original: the plain fills below.
+    let sharp = crate::vector_menu::on();
     let screen = Node {
         position_type: PositionType::Absolute,
         width: Val::Percent(100.0),
@@ -1022,47 +1081,63 @@ fn spawn_menu(commands: &mut Commands) {
         ..default()
     };
     commands.spawn((WaitRoot, screen, GlobalZIndex(105))).with_children(|root| {
-        root.spawn((Node { width: u(BOX.x), height: u(BOX.y), ..default() }, BackgroundColor(SHADE))).with_children(|b| {
-            // The outline: a line along the top and the bottom, and at each corner a
-            // short side that fades out.
-            for y in [0.0, BOX.y - 1.5] {
-                b.spawn((at(0.0, y, BOX.x, 1.5), BackgroundColor(AMBER)));
-            }
-            for x in [0.0, BOX.x - 1.5] {
-                for (i, part) in [0.85, 0.55, 0.25].into_iter().enumerate() {
-                    let step = 10.0 * i as f32;
-                    b.spawn((at(x, step, 1.5, 10.0), BackgroundColor(shade(part))));
-                    b.spawn((at(x, BOX.y - 10.0 - step, 1.5, 10.0), BackgroundColor(shade(part))));
+        let fill = if sharp { Color::NONE } else { SHADE };
+        root.spawn((Node { width: u(BOX.x), height: u(BOX.y), ..default() }, BackgroundColor(fill))).with_children(|b| {
+            if sharp {
+                crate::vector_menu::spawn(b, &sharp_frame().fill(0.0, 0.0, BOX.x * IU, BOX.y * IU), 0.0, 0.0, hud(), images);
+                crate::vector_menu::spawn(b, &sharp_slider(), 0.0, 0.0, hud(), images);
+            } else {
+                // The outline: a line along the top and the bottom, and at each corner a
+                // short side that fades out.
+                for y in [0.0, BOX.y - 1.5] {
+                    b.spawn((at(0.0, y, BOX.x, 1.5), BackgroundColor(AMBER)));
+                }
+                for x in [0.0, BOX.x - 1.5] {
+                    for (i, part) in [0.85, 0.55, 0.25].into_iter().enumerate() {
+                        let step = 10.0 * i as f32;
+                        b.spawn((at(x, step, 1.5, 10.0), BackgroundColor(shade(part))));
+                        b.spawn((at(x, BOX.y - 10.0 - step, 1.5, 10.0), BackgroundColor(shade(part))));
+                    }
+                }
+                // The slider: the line, the hour marks on it and the two end marks.
+                b.spawn((at(65.0, LINE_Y, 516.0, 3.0), BackgroundColor(AMBER)));
+                for k in 1..=MAX_HOURS {
+                    b.spawn((at(MARK_X0 + MARK_STEP * k as f32 - 1.0, LINE_Y - 6.0, 2.0, 6.0), BackgroundColor(AMBER)));
+                }
+                let last = MARK_X0 + MARK_STEP * (MAX_HOURS + 1) as f32;
+                for (x, foot) in [(MARK_X0, -7.0), (last, 2.5)] {
+                    b.spawn((at(x - 1.25, LINE_Y - 12.0, 2.5, 12.0), BackgroundColor(AMBER)));
+                    b.spawn((at(x + foot - 1.25, LINE_Y - 4.0, 7.0, 4.0), BackgroundColor(AMBER)));
                 }
             }
             b.spawn((TitleText, Glyphs::new(TITLE_FONT, false), line(61.0)));
-            // The slider: the line, the hour marks on it and the two end marks.
-            b.spawn((at(65.0, LINE_Y, 516.0, 3.0), BackgroundColor(AMBER)));
-            for k in 1..=MAX_HOURS {
-                b.spawn((at(MARK_X0 + MARK_STEP * k as f32 - 1.0, LINE_Y - 6.0, 2.0, 6.0), BackgroundColor(AMBER)));
+            // The marker: the lower half of a square standing on its corner (Sharp: the
+            // same triangle in vector, its glow not clipped).
+            let marker = at(0.0, LINE_Y - MARKER_GAP - MARKER.y, MARKER.x, MARKER.y);
+            if sharp {
+                let d = crate::vector_menu::Drawing::new(MARKER.x * IU, MARKER.y * IU).arrow(0.0, 0.0, MARKER.x * IU, MARKER.y * IU, crate::vector_menu::Dir::Down);
+                b.spawn((Marker, marker)).with_children(|m| {
+                    crate::vector_menu::spawn(m, &d, 0.0, 0.0, hud(), images);
+                });
+            } else {
+                let side = MARKER.x / std::f32::consts::SQRT_2;
+                b.spawn((Marker, Node { overflow: Overflow::clip(), ..marker })).with_children(|m| {
+                    m.spawn((
+                        at((MARKER.x - side) / 2.0, -side / 2.0, side, side),
+                        BackgroundColor(AMBER),
+                        UiTransform::from_rotation(Rot2::degrees(45.0)),
+                    ));
+                });
             }
-            let last = MARK_X0 + MARK_STEP * (MAX_HOURS + 1) as f32;
-            for (x, foot) in [(MARK_X0, -7.0), (last, 2.5)] {
-                b.spawn((at(x - 1.25, LINE_Y - 12.0, 2.5, 12.0), BackgroundColor(AMBER)));
-                b.spawn((at(x + foot - 1.25, LINE_Y - 4.0, 7.0, 4.0), BackgroundColor(AMBER)));
-            }
-            // The marker: the lower half of a square standing on its corner.
-            let side = MARKER.x / std::f32::consts::SQRT_2;
-            b.spawn((Marker, Node { overflow: Overflow::clip(), ..at(0.0, LINE_Y - MARKER_GAP - MARKER.y, MARKER.x, MARKER.y) })).with_children(|m| {
-                m.spawn((
-                    at((MARKER.x - side) / 2.0, -side / 2.0, side, side),
-                    BackgroundColor(AMBER),
-                    UiTransform::from_rotation(Rot2::degrees(45.0)),
-                ));
-            });
             // What takes the mouse: the slider's length, from above the marker to under
             // the line.
             b.spawn((SliderTrack, Button, RelativeCursorPosition::default(), at(MARK_X0, LINE_Y - 34.0, MARK_STEP * (MAX_HOURS + 1) as f32, 46.0)));
             b.spawn((HoursText, Glyphs::new(HOURS_FONT, false), line(168.0)));
             b.spawn((DateText, Glyphs::new(TIME_FONT, false), line(243.0)));
-            // The two buttons, their right ends a little outside the box's.
+            // The two buttons, their right ends a little outside the box's (Sharp: inside it
+            // as the other menus' are, [`button_right`]).
             for (y, cmd) in [(205.0, Command::Accept), (243.0, Command::Cancel)] {
-                let node = Node { position_type: PositionType::Absolute, right: u(-5.0), top: u(y - 15.0), width: u(BUTTON_WIDTH), height: u(30.0), ..default() };
+                let node = Node { position_type: PositionType::Absolute, right: u(button_right(sharp)), top: u(y - 15.0), width: u(BUTTON_WIDTH), height: u(30.0), ..default() };
                 b.spawn((Button, WaitButton(cmd), node, Glyphs { color: shade(NORMAL), ..Glyphs::new(BUTTON_FONT, true) }));
             }
         });
@@ -1086,6 +1161,7 @@ fn draw(
     )>,
     mut marker: Query<&mut Node, With<Marker>>,
     (tiles, script): (Option<Res<crate::tiles::vanilla::TileMenus>>, Option<Res<ScriptState>>),
+    (mut images, mut drawn_for): (ResMut<Assets<Image>>, Local<Option<crate::vector_menu::DrawnFor>>),
 ) {
     let Some(m) = menu.0.as_ref() else { return };
     // T15b: with `[UI] TileMenus=SleepWaitMenu` the menu is drawn from its file
@@ -1097,8 +1173,19 @@ fn draw(
         }
         return;
     }
+    // Drawn again at another view size or Menu Font (`crate::vector_menu::DrawnFor`): the
+    // box is drawn in the font's look.
+    let key = crate::vector_menu::drawn_for();
+    if !roots.is_empty() && *drawn_for != Some(key) {
+        for e in &roots {
+            commands.entity(e).despawn();
+        }
+        *drawn_for = None;
+        return;
+    }
     if roots.is_empty() {
-        spawn_menu(&mut commands);
+        spawn_menu(&mut commands, &mut images);
+        *drawn_for = Some(key);
         // Filled in from the next frame on, when the texts exist.
         return;
     }
@@ -1155,7 +1242,14 @@ fn set_glyphs(
     if texts.is_empty() {
         return;
     }
-    let Some(faces) = faces else {
+    // Made again when the letters change (`crate::vector_font::screen_face`), the texts with them.
+    let stale = faces.as_ref().is_some_and(|f| f.1 != crate::vector_font::letters());
+    if stale {
+        for (_, mut g, _) in &mut texts {
+            g.drawn = None;
+        }
+    }
+    let Some(faces) = faces.filter(|_| !stale) else {
         let bc = crate::interface::bc_supported(formats.as_deref());
         let mut loaded: Vec<(usize, crate::interface::Face)> = Vec::new();
         for n in [TITLE_FONT, HOURS_FONT, TIME_FONT, BUTTON_FONT] {
@@ -1163,9 +1257,9 @@ fn set_glyphs(
                 continue;
             }
             let path = crate::pipboy::frame::FONTS[n - 1];
-            loaded.push((n, crate::interface::face(path, crate::interface::plain_font(32.0, 15.0), data.as_deref(), &mut images, bc)));
+            loaded.push((n, crate::interface::screen_face(path, crate::interface::plain_font(32.0, 15.0), data.as_deref(), &mut images, bc)));
         }
-        commands.insert_resource(WaitFaces(loaded));
+        commands.insert_resource(WaitFaces(loaded, crate::vector_font::letters()));
         return;
     };
     for (e, mut g, node) in &mut texts {
@@ -1184,9 +1278,18 @@ fn set_glyphs(
         let mut entity = commands.entity(e);
         entity.despawn_related::<Children>();
         let width = crate::pad::hint_width(face, &g.text, &glyphs);
-        let x = if g.right { w - width } else { (w - width) / 2.0 };
-        // The glyphs stand on a line a little below the middle [design].
-        let base = h / 2.0 + face.font.size * 0.3;
+        let (x, base) = if crate::vector_menu::on() {
+            // Sharp: a centred line by its letters' ink, not its advances
+            // (`crate::chargen::draw::ink_centre_x`), and the capitals' ink in the line's
+            // middle (`crate::chargen::draw::cap_base`), not the game font's glow nor its
+            // size [design]; the date and Cancel, in one font on one line, share a baseline.
+            let x = if g.right { w - width } else { crate::chargen::draw::ink_centre_x(face, &crate::chargen::draw::first_line(&face.font, &g.text), w / 2.0, 1.0) };
+            (x, crate::chargen::draw::cap_base(face, h / 2.0, 1.0))
+        } else {
+            let x = if g.right { w - width } else { (w - width) / 2.0 };
+            // The glyphs stand on a line a little below the middle [design].
+            (x, h / 2.0 + face.font.size * 0.3)
+        };
         entity.with_children(|p| { crate::pad::set_hint(p, face, &g.text, x, base, now.1, &glyphs); });
         g.drawn = Some(now);
     }
@@ -1329,10 +1432,57 @@ mod tests {
     }
 
     #[test]
+    fn the_sharp_menu_takes_the_hud_colour_and_its_buttons_stay_in_the_box() {
+        let _colours = crate::interface::colours_at([255, 255, 255], [26, 255, 128]);
+        assert_eq!(colour(true), Color::srgb(1.0, 1.0, 1.0));
+        // The game's font keeps upstream's amber and buttons whatever the HUD's colour.
+        assert_eq!(colour(false), AMBER);
+        assert_eq!(button_right(false), -5.0);
+        // The labels end inside the box's right edge, as far in as the other menus'.
+        assert_eq!(button_right(true), BUTTON_RIGHT);
+        assert!((BUTTON_RIGHT * 960.0 / 720.0 - 10.0).abs() < 1e-4);
+        const { assert!(BUTTON_RIGHT > 0.0 && BUTTON_WIDTH + BUTTON_RIGHT < BOX.x) };
+    }
+
+    #[test]
     fn the_marks_fit_the_line() {
         // The end marks stand inside the line's ends.
         let last = MARK_X0 + MARK_STEP * (MAX_HOURS + 1) as f32;
         assert!(MARK_X0 > 65.0 && last < 65.0 + 516.0);
+    }
+
+    /// A drawing's parts as rectangles.
+    fn rects(d: &crate::vector_menu::Drawing) -> Vec<Rect> {
+        d.parts.iter().map(|p| match &p.form {
+            crate::vector_hud::Form::Rect(r) => *r,
+            _ => panic!("a line is a rectangle"),
+        }).collect()
+    }
+
+    #[test]
+    fn the_sharp_frames_corners_join_and_its_marks_stand_on_the_line() {
+        use crate::vector_menu::{LINE, STUB};
+        let (w, h) = (BOX.x * IU, BOX.y * IU);
+        let f = rects(&sharp_frame());
+        assert_eq!(f.len(), 6);
+        // Top: the line across and a side down from each end, from the box's corners.
+        assert_eq!(f[0], Rect::new(0.0, 0.0, w, LINE));
+        assert_eq!(f[1], Rect::new(0.0, 0.0, LINE, STUB));
+        assert_eq!(f[2], Rect::new(w - LINE, 0.0, w, STUB));
+        // Bottom: the same, up from the box's foot.
+        assert_eq!(f[3], Rect::new(0.0, h - LINE, w, h));
+        assert_eq!(f[4], Rect::new(0.0, h - STUB, LINE, h));
+        assert_eq!(f[5], Rect::new(w - LINE, h - STUB, w, h));
+        // The fading sides were 30 of the screenshot's pixels, the kit's stub.
+        assert!((30.0 * IU - STUB).abs() < 1e-4);
+        // The slider: every mark's foot on the line's top, inside its ends.
+        let s = rects(&sharp_slider());
+        let line = s[0];
+        assert!((line.height() - LINE).abs() < 1e-4);
+        for m in &s[1..] {
+            assert!((m.max.y - line.min.y).abs() < 1e-4 && m.min.x >= line.min.x && m.max.x <= line.max.x, "{m:?}");
+        }
+        assert_eq!(s.len(), 1 + MAX_HOURS as usize + 4);
     }
 
     #[test]

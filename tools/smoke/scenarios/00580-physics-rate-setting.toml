@@ -1,0 +1,14 @@
+[[scenario]]
+name = "physics-rate-setting"
+source = "docs/spec-notes/physics.md §5.4 (the physics rate): the settings page's Physics rate changes the rate in play, at once, keeping the share of a step the clock is into"
+areas = ["physics", "settings"]
+paths = ["engine/nvf-play/src/phys_rate.rs", "engine/nvf-play/src/settings_layout.rs", "lang/*.toml"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_PAUSE = "8:11", NVF_PLAY_TEST_SETTINGS = "9:physics-rate=144 Hz", NVF_PLAY_TEST_MOVE = "12:1:0,15:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "14"]
+run_seconds = 18
+expect = [
+  { re = 'phys: physics rate 60 Hz \(the setting\)', count = 1, label = "60 at the start" },
+  { re = 'settings: physics-rate 144 Hz', count = 1, label = "the page takes the choice" },
+  { re = 'phys: physics rate 60 Hz -> 144 Hz \(the setting\)', count = 1, label = "and the rate follows it" },
+  { re = 'physics rate: 144 Hz at exit, 144 Hz asked for', count = 1, label = "still 144 at the end" },
+]

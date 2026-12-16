@@ -1,0 +1,26 @@
+[[scenario]]
+name = "free-turn-weapon-out"
+source = "owner 2026-12-07, #6536 (engine/nvf-play/src/control.rs detach_camera, free_mode; Gameplay › Camera): with Detached third-person camera on and 360 with the weapon out off (the default), drawing the 9mm pistol while running back towards the camera turns the body to face where the camera looks (Turn speed, weapon out or aiming: a fifth of the turn left each 60th of a second, a half turn in about half a second) and the camera goes behind it; with the pistol out the body keeps facing the aim and runs back with the pistol's backward run; put away, the body turns to the way it runs again"
+note = "In a home of its own (the start's switch is kept in the INI). Detached third-person camera on from the start; third person at 3 s; running back towards the camera from 5 s (the body turns to face it), the pistol drawn at 7 s, put away at 11 s, stopped at 13 s. Shots: free_turn_weapon_away.png at 6.5 s (running back, facing the camera), free_turn_weapon_out.png at 9.5 s (running back with the pistol, its back to the camera), free_turn_weapon_away_again.png at 12.5 s (facing the camera again)"
+areas = ["controls", "player-body"]
+paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/player.rs"]
+env = { NVFOREVER_HOME = "free-turn-weapon-out-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_START_SETTINGS = "detached-camera", NVF_PLAY_TEST_CONTROL = "3:view,7:weapon,11:weapon", NVF_PLAY_TEST_MOVE = "5:-1:0,13:0:0", NVF_PLAY_TEST_SHOTS = "6.5:free_turn_weapon_away.png,9.5:free_turn_weapon_out.png,12.5:free_turn_weapon_away_again.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 15
+order = [[
+  "third-person camera: detached, the player turns to the way they move",
+  { text = "detached camera: the body turns to face where the camera looks (standing, weapon out)", label = "drawn, the body turns to the camera's way" },
+  { re = "detached camera: the body faces the camera's way after (?P<n>[\\d.]+) s \\(a turn of (17\\d|18\\d) degrees\\)", range = [0.25, 0.9], label = "a half turn at a fifth each 60th of a second (about 0.5 s)" },
+  "third-person camera: behind the player again",
+  { text = "detached camera: 360-degree movement, the body turns to the way it moves (standing, weapon away)", label = "put away, the body turns to the way it runs again" },
+]]
+expect = [
+  { re = 'player Third rig: Move\(Stand, \w+, \w+, Backward, Some\("1hp"\), false, false\) plays', label = "with the pistol out the backward run plays: the body faces the aim" },
+  { re = 'detached camera summary: travel turns \d+ frames \(sneaking \d+, weapon out (?P<n>\d+)\)', range = [0, 0], label = "never turned to the way it ran with the pistol out" },
+  { re = 'detached camera summary: .*camera behind \d+ frames \(weapon out (?P<n>\d+)\)', range = [60, 1e9], label = "with the pistol out the camera was behind the player" },
+  { re = "detached camera summary: .*while moving \\d+ degrees \\(sneaking \\d+, weapon out (?P<n>\\d+)\\)", range = [0, 1], label = "running with the pistol out the body faced where the camera looks" },
+  { re = "detached camera summary: .*while moving (?P<n>\\d+) degrees", range = [170, 181], label = "running back with the weapon away the body faced the camera" },
+]
+forbid = [
+  { re = 'panicked', label = "nothing panics" },
+]

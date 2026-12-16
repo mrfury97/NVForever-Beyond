@@ -54,6 +54,17 @@ For one projectile (or one swing) that hits [documented unless marked]:
    - Unarmed: weapon damage × multiplier × condition + UnarmedDamage
      (`fAVDUnarmedDamageBase` + `fAVDUnarmedDamageMult` × Unarmed) + the crippled-arm
      term.
+   - A creature's own blow (no weapon drawn, CREA DATA Damage in the Fists' place):
+     its DATA Damage alone, without UnarmedDamage, neither the Unarmed-skill base nor
+     the actor value's modifiers; and its critical adds its DATA Damage again, 2 × DATA
+     Damage before armour [observed: issue #7420, 2026-12-11, Fallout: New Vegas
+     1.4.0.525, a spawned `CrCoyote` (DATA Damage 15) on an unarmoured settler: 15 a
+     blow with UnarmedDamage 0 and after `ModAV UnarmedDamage 50` alike, 30 a blow on
+     11 of 11 hits with CritChance 100] (`Attacker::creature`; `nvf_play::combat` sets
+     the critical damage to DATA Damage over the Fists' 0). Its blow takes no weapon
+     condition: the Fists' condition is not read, the blow is whole [design: a creature
+     carries no Fists]. The crippled-arm term on a creature's blow was not measured
+     and stays as for a person's [hypothesis].
    - The crippled-arm term is weapon damage × (`fDamageArmConditionBase` − 1 +
      `fDamageArmConditionMult` × arm condition) / 2.
    - The condition multiplier is the original's hard-coded one: full damage at and above
@@ -713,6 +724,19 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   - The last hit (location, critical, attacker, weapon) is kept for `GetHitLocation`,
     which is now implemented.
   - OnHit runs with the attacker, then OnHitWith with the weapon.
+  - Order within the hit: JIP's hit handlers, then the xNVSE `OnHit` and `OnHitWith`
+    events (SetEventHandler), then the damage, then the target's OnHit and OnHitWith
+    blocks [documented: SetEventHandler's event table, the events run "before damage,
+    unlike the OnHit block" (ext-events.md §2); SetOnHitEventHandler, before the damage;
+    observed: npc-behaviour-compare.md §16.3, the event reported Health 1.76 on the
+    killing shot; hypothesis: JIP's handlers before xNVSE's] (#7373). Until 2026-12-12
+    the events ran with the blocks, after the damage.
+  - A hit on a corpse (enabled and not deleted) deals nothing, credits no one and does
+    not kill again, but becomes its last hit (`GetHitLocation`; the killing hit stays)
+    and runs the xNVSE events and the blocks [documented: GECK wiki OnHit, "Still runs
+    on dead actors. If a filter is needed, check GetDead or GetLifeState."] (#7374).
+    JIP's hit handlers and the weapon's own OnHit block do not run on it [hypothesis:
+    the wiki does not say]. Until 2026-12-12 a corpse ran nothing.
   - Child races and Invulnerable creatures take nothing.
   - Essential actors (base flag or `SetActorRefEssential`) fall unconscious at 1 health
     instead of dying [design]; they get up again (docs/spec-notes/unconscious.md).
@@ -755,7 +779,8 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
 - **Checked** [observed 2026-10-09, `nvforever --cell Goodsprings --play`, exit 0, "run
   finished"; screenshots kept privately]:
   - **Raven** (creature, 6 health): killed by one 9mm hit, its OnHit script ran, +1 XP
-    (very easy creature). Later hits on the corpse did nothing.
+    (very easy creature). Later hits on the corpse did nothing (it ran no OnHit then;
+    since #7374 a corpse's OnHit runs, nothing else changes).
   - **Goodsprings Settler** (55 health, Field Hand Outfit, DT 2): 7 hits (7.2 each, a
     23.2 critical) killed it, +10 XP.
   - **The body:** it lay in the death pose, the crosshair showed "Search", and
@@ -1063,8 +1088,9 @@ module notes).
   Attack is added to the attack chance now too [documented]. The fields are CSTD's
   `power_attack_chance` (u8), `recoil_stagger_bonus_to_power`,
   `unconscious_bonus_to_power_attack` (f32) [documented: schemas/fnv/ai.json, xEdit
-  layout]. Recoiling is the existing test (its blow was blocked); staggering is not told
-  to the decision yet. Every actor gets a style (its own, else `DefaultCombatstyle`); with
+  layout]. Recoiling is its blow blocked; staggering is a hit reaction still playing on
+  it, an NPC's or creature's (`Flinch`, its clip not over) or the player's
+  (`Combat::player_flinching`) (#7379). Every actor gets a style (its own, else `DefaultCombatstyle`); with
   no style record at all the chance is the creatures' fallback 25 % [design: owner
   2026-10-16, random power attacks where the rule is not found].
 - **Which.** With the flag "Choose Attack using % Chance" (CSTD flags bit 0) a roll of
@@ -1260,6 +1286,10 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
   player's own mines never go off for the player. They spare the player's teammates too,
   which is a hypothesis: they are the player's side. `iProjectileMineShooterCanTrigger` is
   1 in the data, which the owner's rule overrides; what the setting does is open.
+  A creature flagged "Flies" never sets one off [documented: GECK wiki Animation Tab,
+  "floor projectiles like mines do not get triggered"]: cazadors, bloatflies, eyebots and
+  Mister Gutsies, ED-E among them, the flag read through a leveled list's pick or a "Use
+  Model/Animation" template (`Game::flies`; `functions::sets_off_mine`, #7360).
 - **Fuse** [owner 2026-10-19: the player's Explosives skill sets how long you have, about
   3 s nominal]: the PROJ timer × (0.35 + 0.65 × the Explosives of whoever set it off ÷
   100), never below `fMinesDelayMin` [design, #1659]. For the frag mine (timer 3) that is
@@ -1320,6 +1350,17 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
   marker, mines owned by an actor base (XOWN naming an NPC_), `DisableAllMines`. Also the
   Light Step perk (mines do not go off for the player), and the Explosives chance of
   setting one off while disarming, which the owner's rule leaves out.
+
+### 11a.1 Co-op [design]
+
+The host's world holds every mine; a guest's game draws them.
+
+- A thrown mine is a `repl::Trap` the host checks (space, kind, room: at most 32 mines thrown by one guest lying about) and makes; a refused one goes back to the guest's inventory. The guest tells the host its Explosives (the fuse) and Light Step (whether its stand-in sets a mine off).
+- A guest sends a disarm request without creating an item or taking XP. The host checks that the mine is still live and in reach, performs the disarm once and confirms it to the guest for XP and the disarm statistic. With Pick Up Disarmed, only the successful guest gets the item, directly. Otherwise a disarmed mine's item lies where the mine was, owned as the mine was, and is one copy every player sees and takes like a dropped item.
+- Stand-ins and NPCs trigger mines. A player's mine spares its placer and teammates; other players only with the lobby's Friendly Fire off, and then a player's blast or hit does not hurt another player either. With it on, the original rules apply.
+- The blast is dealt once, by the host, and shown on each guest without damage.
+- Scripted traps are not part of this; they wait on the guest scripted-activation relay.
+- Known gap: with a guest's Disarm Requires Skill tweak on, a failed disarm that should set the mine off does nothing (the guest's `Mines::set_off` is ignored and not relayed to the host).
 
 ## 11b. Thrown weapons land (2026-10-24)
 
@@ -1779,6 +1820,24 @@ animation.md §9.9.
 - A model is not shown until it has flown the length it reaches behind its origin
   [design]: the minigun round's streak (220 units behind the bullet) ran back through
   the gun and the shooter in its first frame [observed].
+- **Co-op: another player's game's shots** [design, issue #7764]. A projectile exists only
+  in the game that simulates it, so a guest drew an NPC's flame breath, beam or bolt as a
+  muzzle flash alone. The host sends each shot that leaves its game whose flight is worth
+  the bytes (a flame, a beam, a missile that is not found at once; not a hitscan bullet, a
+  lobbed grenade or a mine) to the guests in its place and within 9000 units: the PROJ,
+  the weapon, the shooter, where it left and which way (`nvf_coop::repl::Shot`, item
+  0x16, required feature 7764 revision 1), no more than 10 a second for one shooter and projectile. The
+  guest steps a copy of the flight through its own world by the same projectile rules
+  (`nvf_play::remote_shot`), draws it as its own shots are, and shows the weapon's impact
+  and its sound where it lands. The copy has no explosion and writes no hit, push or
+  damage: the blast, the damage and the burning are the host's world's. [hypothesis: ten
+  a second reads as the whole stream of a flamer; not compared with the original.]
+  [design] The host measures time from launch to collection, capped at 250 ms.
+  The reliable stream does not refresh this age on resend, so a lost packet
+  can still make a flight appear late. Audience selection uses the host
+  player's place. Guests in another interior receive no flights there.
+  Remote visuals do not contribute local detection sounds. A beam without
+  a fade is visible for its arrival frame only.
 - **Open:** whether the game draws a hitscan bullet at all outside its tracer chance,
   and at what speed; whether a billboard shows +z or −z (the flash glows and the beam
   show with +z); the flame's model has no shape of its own (add-on nodes only): its
@@ -1912,7 +1971,7 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
   | Setting | Value | Used |
   |---|---|---|
   | `fDamageToWeaponValue` | 0.2 | health a weapon loses per attack |
-  | `fDamageToArmorPercentage` | 0.35 | share of a hit's damage the armour loses |
+  | `fDamageToArmorPercentage` | 0.35 | share of a hit's damage through armour (up to the total DT) the armour loses |
   | `fDamageToWeaponGunMult`, `…EnergyMult`, `…LauncherMult`, `…MeleeMult` | 0.03, 0.04, 0.06, 0.05 | no |
   | `fVATSDamageToWeaponMult` | 1.0 | no |
   | `fDamageGunWeapCondBase`, `fDamageGunWeapCondMult` | 0.66, 0.34 | no |
@@ -1952,9 +2011,74 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     spent, not worn. The Fists are not an item and do not wear.
   - The per-class multipliers (gun, energy, launcher, melee) and the weapon's damage
     play no part [hypothesis: with them the 10mm Pistol would not come out near 395].
-- **Armour wear.** A hit takes `fDamageToArmorPercentage` of its damage before armour
-  from the armour it lands on, as health points (`condition::armor_wear`)
-  [hypothesis: the setting's role, from its name].
+- **Armour wear.** A hit takes `fDamageToArmorPercentage` × min(D, DT) from the armour
+  it lands on, as health points (`condition::armor_wear`, since #6157): D is the hit's
+  damage after DT and DR and before the body part's multiplier
+  (`damage::Damage::through_armour`; a blast's damage dealt), DT the player's total DT
+  over every worn piece, at their condition (`nvf_play::combat::target_armor`). Until
+  then ours took 0.35 of the damage before armour, and players saw a full-condition
+  armour worn to nothing within one fight (#6157).
+  - **The original** loses `fDamageToArmorPercentage` (0.35) × min(D, DT) per hit,
+    where D is the hit's damage after DT and DR and before the body part multiplier,
+    and DT is the player's total DT (every worn piece); only the piece hit loses it
+    [observed: batch o41, #7739, campaign o41_armor_wear; observer check
+    6157-armour-wear-rate, answered on #7731]. A 10mm hit (16.06
+    before armour) took 1.75 off a settler's outfit (total DT 5) and 1.12 off combat
+    armour (total DT 18, D 3.21); larger hits on combat armour, a critical and a C4
+    blast, took 6.30 (0.35 × 18). Head hits took what body hits took, although their
+    Health damage was doubled. So ours wears about 3 times (settler's outfit) to 5
+    times (combat armour) faster. Built 2026-12-13 (#6157): ours now takes the same
+    1.75, 1.12 and 6.30 (`tests/condition.rs`,
+    `armour_wears_by_the_damage_through_it_up_to_the_total_dt`).
+  - [hypothesis, not observed] Which DT: the player's DT as `GetAV DamageThreshold`
+    reads it (the worn armour at its condition plus the DamageThreshold actor value),
+    not the DT the hit met, so ammunition that lowers DT (armour piercing) and the
+    attacker's perks do not change the wear. The run used plain 10mm rounds, where both
+    are the same. With JIP's localized DT and DR on, the total is still every piece's.
+  - **What is built** is the gunshot rule for armour without DR, as o41 measured it.
+    Two cases wear otherwise in the original (batch o44 below) and are **open, not
+    built**: ours still takes 0.35 × min(D, DT) for them.
+  - **Open: armour with DR** [observed: batch o44, 2026-12-13, #7739, observer check
+    6157-armour-wear-rate rerun, posted on #7947]. Settler outfit and combat helmet
+    (total DT 5) with `player.ModAV DamageResist 40`, the same NCR trooper's 10mm
+    Pistol, 38 hits: body hits took 6.64 Health (= (16.06 − 5) × 0.6) and **1.50** body
+    condition in 29 of 29 plain hits; head hits took 13.27 Health and 1.50 off the
+    helmet; a larger hit (19.84 Health) took 2.116. So DR lowers the wear, and with DR
+    the larger hit was not held to a ceiling of 0.35 × DT as in o41. The rule is not
+    found. Ruled out against these figures: 0.35 × min(D, DT) (1.75), 0.35 × D (2.32),
+    0.35 × min(D before DR, DT) (1.75), 0.35 × min(D, DT) × (1 − DR) (1.05); and any
+    rule capped at 0.35 × DT, which the 2.116 exceeds. Ours takes 1.75.
+  - **Open: blasts** [observed: batch o44, same run; `player.PlaceAtMe` of an explosion
+    on the player, Health raised by 3000 and healed between]. Body condition lost; the
+    helmet lost nothing in any blast (ours shares a blast's wear between head and body,
+    `Zone::All`):
+
+    | explosion | settler outfit (DT 5): Health / body | combat armour (DT 18): Health / body |
+    |---|---|---|
+    | MineFragExplosion | 57.0 / 3.85 | 59.92 / 2.83 |
+    | MineFragExplosion | 57.0 / 3.85 | 49.2 / 6.58 |
+    | GrenadeFragExplosion | 74.99 / 3.51 | 74.93 / 3.53 |
+    | GrenadeFragExplosion | 72.0 / 4.55 | 74.85 / 3.55 |
+    | 25mmGrenadeExplosion | 29.96 / 1.41 | 19.2 / 5.18 |
+    | C4Explosion | (session ended first) | 139.2 / 10.78 |
+
+    Blasts wear more than the gunshot ceiling of 0.35 × DT: 3.85 off the settler
+    outfit against 1.75, 10.78 off combat armour against 6.30. In o41 a C4 blast took
+    6.30 and a frag mine 0.37 (0.35 × 1.06). Ruled out against these figures: 0.35 ×
+    min(Health lost, DT) (every settler-outfit blast is over 1.75, and three
+    combat-armour ones over 6.30); a fixed share of the Health lost (about 4.7 % in
+    five blasts, 3.51/74.99 to 3.55/74.85 and 1.41/29.96, 2.83/59.92, but 6.8 % for
+    3.85/57.0, 6.3 % for 4.55/72.0, 13.4 % for 6.58/49.2, 27 % for 5.18/19.2 and 7.7 %
+    for 10.78/139.2). [hypothesis] The blast's damage reaches several body parts and
+    only the upper body's piece was read; the run does not settle it. Both open cases
+    need a new observer check (#6157).
+  - **The JIP cap** [documented: GECK wiki SetDamageToArmorMaxPercent, "the maximum
+    condition damage a single attack hit can inflict to any worn armor item, as a
+    percentage of the armor base health"]. Each piece struck loses at most that share of
+    its base health to one hit (`condition::armor_wear_capped`, `Rules::damage_to_armor_max`,
+    synced from `Game`'s `damage_to_armor_max` each frame). It is 1 until a script sets
+    it [observed: jip-records-7.md §5], so unmodded it caps nothing; a mod's call to
+    SetDamageToArmorMaxPercent now changes the wear (#6157).
   - Where it lands [design: the owner's rule]: a hit on a head part (Head 1, Head 2,
     Brain) wears what is worn on the head, any other hit what is worn on the upper
     body, an explosion both (`condition::Zone`, `CombatForms::armor_struck`).
@@ -1962,7 +2086,8 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     Mask; "on the upper body" is the Upper Body slot [documented: xEdit's slot names;
     observed: a power armour helmet sets exactly those six, body armour sets Upper
     Body].
-  - Pieces struck together share the loss evenly. A head hit on a bare head, or a body
+  - Pieces struck together share the loss evenly [design; the original's runs read
+    only the piece a shot hit, and its blasts wore only the body, batch o44 above]. A head hit on a bare head, or a body
     hit on an actor with no body armour, wears nothing.
   - A target that takes no damage (dead, a child, invulnerable) does not wear.
   - **Only the player's armour wears.** In the original an NPC's armour kept its
@@ -2001,8 +2126,29 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     npc-behaviour-compare.md]. Every actor's shots and blows use its weapon's real
     condition;
   - a piece of armour gives all its DT and DR at and above half condition; below,
-    `1 − (0.5 − condition)` of them (`condition::armor_mult`): half at zero. Armour at
-    zero stays worn.
+    `1 − (0.5 − condition) × penalty × 0.8` of them (`condition::armor_mult`), the
+    penalty 1.0 by default: 60 % at zero. Armour at zero stays worn. The documented
+    formula has no 0.8 and gives half at zero, but the original's worn Leather Armor,
+    Reinforced (DT 10, health 250) showed DT 10 at 125 health, 8 at 62 and 6 at 1, on
+    its Pip-Boy card and in the heading after a re-equip, with `SetArmorConditionPenalty`
+    reading 1.0 [observed: #7272, capture `o299_hover`]; 0.8 fits both points
+    (`ARMOR_CONDITION_SLOPE`) [hypothesis: that it multiplies the penalty, so a
+    script's or the Custom Armor Condition Penalty tweak's value scales it too]. The
+    original's heading and `GetAV DamageThreshold` kept the figure of the last equip
+    until the armour was equipped again; ours counts the current condition [observed:
+    #7272]. The Pip-Boy item card shows the same condition-scaled DT (#7256).
+  - the Pip-Boy weapon card's DAM is the damage a shot does: the base damage times the
+    condition's share above and the skill bonus (`fDamageSkillBase` +
+    `fDamageSkillMult` × skill / 100), rounded; DPS is that damage a second. The
+    original's 9mm Pistol (base 16, health 150) read DAM 9, 9, 8 and 5 at 100, 75, 50 and
+    10 % condition, DPS 34, 34, 29 and 22 [observed: #7273, capture `o299_hover`]. The
+    DAM column fits a Guns skill from 13 to 18 [hypothesis: the save's Guns; the skill
+    was not read]. The DPS column falls less than DAM (22 of 34 where the condition's
+    share is 0.56): the card's DPS is `(DAM + Critical Chance % × critical damage ×
+    critical multiplier) × shots a second`, as JohnnyGuitar's `GetCalculatedWeaponDPS`
+    reads (`fnv_game::nvse_gaps`), whose critical part does not fall with condition; a
+    rate of 2.94 a second and 2.19 a shot from criticals fit all four rows [hypothesis:
+    fitted, the record's rate and the player's Critical Chance were not read].
   - An NPC's weapons and armour start at the condition its leveled lists give them:
     the COED after an LVLO (the CondNV… lists, e.g. CondNVServiceRiflelLoot: a Service
     Rifle at 30 to 60 %) [documented: GECK wiki Container, "Health %"; observed: the
@@ -2039,7 +2185,8 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     The settler's health did not change. Seen in the log only: the settler was too far
     off in the screenshot to see the empty hand.
   - Torso hits on a settler: its Field Hand Outfit lost 4.4 points per hit (0.35 of
-    12.5), 100 → 95.6 → 91.3 → 86.9 → 82.6 %.
+    12.5), 100 → 95.6 → 91.3 → 86.9 → 82.6 % (the rule of 2026-10-11, before #6157;
+    NPCs' armour no longer wears).
 - **Not built:** repair (the owner: later); NPCs' own shots wearing their weapons and
   hits on the player's armour and weapon (NPCs do not attack yet; the code paths take
   any actor); jamming, slower fire and wider spread of a worn weapon; a worn item's

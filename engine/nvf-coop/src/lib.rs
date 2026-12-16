@@ -20,7 +20,9 @@
 
 pub mod action;
 pub mod code;
+pub mod codemod_net;
 pub mod guard;
+pub mod item_use;
 pub mod net;
 pub mod noise;
 pub mod online;
@@ -35,6 +37,7 @@ pub mod signal_io;
 pub mod sockets;
 pub mod stack;
 pub mod story;
+pub mod voice;
 pub mod world;
 
 // Arbitrary and mutated bytes against every decoder a peer or the network reaches (#4948).
@@ -44,10 +47,8 @@ mod fuzz;
 /// whose CI built it (release.yml sets `NVF_BUILD_ORIGIN` to `github.repository`, so a fork's
 /// CI names the fork), or `source` for a local build. Self-reported, so a label for telling
 /// builds apart and for the service to block a misbehaving one, never proof a build is genuine.
-pub const BUILD_ORIGIN: &str = match option_env!("NVF_BUILD_ORIGIN") {
-    Some(o) => o,
-    None => "source",
-};
+/// The one reading of `NVF_BUILD_ORIGIN`, shared with the overlays' build tag (`nvf_build::ORIGIN`, #5092).
+pub const BUILD_ORIGIN: &str = nvf_build::ORIGIN;
 
 /// Whether a build of this origin (as the service cleaned it) is from somewhere other than the
 /// main repository. A build from before the field (`unknown`) says nothing, so it is not.
@@ -64,5 +65,7 @@ mod origin_tests {
         assert!(super::unofficial("source"));
         assert!(super::unofficial("someone/nvforever"));
         assert_eq!(nvf_signal::wire::clean_origin(Some("LootJunkieAzza/NVForever")), nvf_signal::wire::OFFICIAL_ORIGIN);
+        // The build tag's idea of the project's repository is the service's (#5092).
+        assert_eq!(nvf_build::MAIN_ORIGIN, nvf_signal::wire::OFFICIAL_ORIGIN);
     }
 }

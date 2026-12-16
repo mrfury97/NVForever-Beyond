@@ -1,0 +1,16 @@
+[[scenario]]
+name = "talk-gestures-npcs"
+source = "docs/spec-notes/idles.md §12: two NPCs in a conversation between actors (Joe Cobb and Trudy, started by the test aid) play the tree's NPC-to-NPC gestures"
+note = "Trudy, Joe Cobb and the quest are enabled and started by the aid (in a game they come from INFO 0015F8B6 and the saloon trigger, dialogue.md §5.1)"
+areas = ["idles", "dialogue"]
+paths = ["crates/fnv-game/src/idles.rs", "engine/nvforever/src/idles.rs", "crates/fnv-game/src/functions/ai_state.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "2:start:VFreeformGoodsprings,3:enable:GSJoeCobbRef,3.1:enable:TrudyRef,6:call:GSJoeCobbRef:StartConversation:TrudyRef:GSJoeCobbIntro" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice"]
+run_seconds = 40
+expect = [
+  "dialogue: conversation between GSJoeCobbRef and TrudyRef started (topic GSJoeCobbIntro)",
+  { re = 'talk gesture: GSJoeCobbRef talks \(TrudyRef, line 0x00105219 .* by DialogueIdles > NPCtoNPC > NPCTalking > AngerTalk > ', label = "Joe Cobb's angry line: an anger talk clip of the NPC-to-NPC branch" },
+  { re = 'talk gesture: GSJoeCobbRef listens \(TrudyRef, line 0x00105218 .* by DialogueIdles > NPCtoNPC > NPCListening > ', label = "Joe Cobb listens to Trudy's answer" },
+  { re = 'idle: TrudyRef plays LooseStandingArmsFolded .*\(Listener\)', label = "Trudy's line idles (LNAM, SNAM) play instead of gestures" },
+  { re = 'talk gesture: TrudyRef (talks|listens) ', count = 0, label = "no gesture for Trudy while her own line idles play" },
+]

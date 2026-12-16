@@ -1,0 +1,24 @@
+[[scenario]]
+name = "pipboy-glance-live"
+source = "[design, #5023: the whole Pip-Boy usable while walking] engine/nvf-play/src/pipboy/glance.rs: the glance is the whole Pip-Boy, live. STATS and its tabs open, DATA's Quests tab opens and a quest is selected, the map is dragged by the pointer, an item is equipped, W held moves the player while it is up, the game is never paused, and Tab makes it the full, paused Pip-Boy"
+note = "First person on the Goodsprings road at noon, looking east (heading 90) so W walks +X. The settings aid binds the glance to G (pause 2 to 4 s); G at 6 s, W held 6.5 to 11 s. The Pip-Boy aid then shows STATS (F1) and its Skills tab, DATA's Quests tab (a click on its name at the foot, then Down and Use: the active quest; the quest is given first, an objective of VCG02 at 5.8 s, so the tab has a row in any home), the World Map (tab 1) dragged by (-150, 60), ITEMS' Apparel tab with a use of the first row (an equip: no aid item is used, so the glance stays up), then Tab at 12.5 s makes it the full Pip-Boy (the state goes to Menu: its `menu: close` follows Esc at 14.5 s). X before and after the walk are printed on the console"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy/glance.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/pad/device.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/stats/mod.rs", "engine/nvf-play/src/pipboy/items.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000EE692", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "2.5:PipBoyGlance,3:bind:Pip-Boy Glance=G", NVF_PLAY_TEST_LOOK = "5:90:0", NVF_PLAY_TEST_CONSOLE = "5.5:PrintC \"nvf glance x0 %g\", player.GetPos X;5.7:close;11.5:PrintC \"nvf glance x1 %g\", player.GetPos X;11.7:close", NVF_PLAY_TEST_SCRIPT = "5.8:objective:VCG02:3", NVF_PLAY_TEST_KEYS = "6:g,6.5:w:4.5,7:f1,12.5:tab,14.5:esc", NVF_PLAY_TEST_PIPBOY = "7.3:tab=2,7.6:page=data,7.9:tab=2,8.2:key=down,8.5:key=use,8.8:tab=1,9.1:drag=-150:60,9.6:page=items,9.9:tab=1,10.2:key=use", NVF_PLAY_TEST_SHOTS = "7.2:live_stats.png,8.3:live_quests.png,9.4:live_map_dragged.png,10.8:live_apparel.png,13:live_full.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = 'pipboy glance: up', label = "the glance comes up" },
+  { re = '(?i)pipboy: stats ', label = "F1 shows STATS" },
+  { re = '(?i)pipboy: stats skills', label = "STATS' Skills tab is reachable" },
+  { re = '(?i)pipboy: data quests', label = "DATA's Quests tab is reachable" },
+  { re = 'pipboy data: active quest', label = "a quest is selected and made the active one" },
+  { re = '(?i)pipboy: data world map', label = "the World Map is shown" },
+  { re = 'pipboy data: map dragged by \(-150, 60\)', label = "the map is panned" },
+  { re = '(?i)pipboy: items apparel', label = "ITEMS' Apparel tab, and an item used on it while walking" },
+  { re = 'nvf glance x0 (?P<n>-?[\d.]+)', range = [-67950, -67850], label = "the walk starts at the start" },
+  { re = 'nvf glance x1 (?P<n>-?[\d.]+)', above = 'nvf glance x0 (?P<n>-?[\d.]+)', label = "W held while the Pip-Boy is up moved the player east" },
+  { re = 'pipboy glance: the full Pip-Boy', label = "Tab makes it the full Pip-Boy" },
+]
+forbid = ["menu: open Inventory", "Caught rendering error"]
+manual = "live_stats.png / live_quests.png / live_map_dragged.png / live_apparel.png: each page on the raised Pip-Boy, lower in the view than the full one, the world visible and moving over it; live_full.png: the full Pip-Boy, the arm up to the full hold"

@@ -6,7 +6,10 @@
 //!   every actor and for the player, whose observer is the camera [documented: GECK wiki
 //!   GetLineOfSight notes, "The field of view for LOS is +/- 95 degrees … (non-player
 //!   actor, player, or camera)"; "When called on the player … it returns true if the
-//!   *camera* can see the object"].
+//!   *camera* can see the object"]. The half angle is half of the game setting
+//!   fDetectionViewCone where the load order or a run-time change has it, else 95°
+//!   ([`crate::detection::Settings::view_cone_half`]) [hypothesis: the setting's name and
+//!   the 190° it would take to give the documented ±95°; issue #7365].
 //! - **Pairs**: every two actors of the loaded area within detection reach of each other
 //!   are measured, whether the player is near or not ([`pairs_within`]) [observed: a
 //!   Frenzied Chet 6,682 units from the player fought Ringo within 1 s and GetDetected
@@ -19,7 +22,8 @@
 //!   buildings, rocks and other objects out there do not hide anyone [engineering choice:
 //!   the cheapest blocker that still keeps hills between two camps].
 
-/// Half the field of view, degrees [documented: GECK wiki GetLineOfSight].
+/// Half the field of view, degrees, where fDetectionViewCone is not set
+/// [documented: GECK wiki GetLineOfSight].
 pub const HALF_FIELD_OF_VIEW: f32 = 95.0;
 
 /// Spacing of the landscape samples along a line of sight, game units: about two of the
@@ -27,15 +31,16 @@ pub const HALF_FIELD_OF_VIEW: f32 = 95.0;
 pub const LAND_STEP: f32 = 96.0;
 
 /// Whether `to` is within the field of view of an observer at `from` looking along
-/// `forward` (a horizontal unit vector, game space).
-pub fn in_view(from: [f32; 3], forward: [f32; 2], to: [f32; 3]) -> bool {
+/// `forward` (a horizontal unit vector, game space), `half_field` degrees either side
+/// ([`crate::detection::Settings::view_cone_half`], [`HALF_FIELD_OF_VIEW`] by default).
+pub fn in_view(from: [f32; 3], forward: [f32; 2], to: [f32; 3], half_field: f32) -> bool {
     let d = [to[0] - from[0], to[1] - from[1]];
     let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
     if len < 1.0 {
         return true;
     }
     let cos = (d[0] * forward[0] + d[1] * forward[1]) / len;
-    cos >= HALF_FIELD_OF_VIEW.to_radians().cos()
+    cos >= half_field.to_radians().cos()
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -85,13 +90,26 @@ mod tests {
     fn the_field_of_view_is_95_degrees_either_side() {
         let at = [0.0, 0.0, 0.0];
         let north = [0.0, 1.0];
-        assert!(in_view(at, north, [0.0, 100.0, 0.0]));
-        assert!(in_view(at, north, [100.0, 0.0, 0.0]));
+        let h = HALF_FIELD_OF_VIEW;
+        assert!(in_view(at, north, [0.0, 100.0, 0.0], h));
+        assert!(in_view(at, north, [100.0, 0.0, 0.0], h));
         // 94° and 96° off straight ahead.
         let off = |deg: f32| [100.0 * deg.to_radians().sin(), 100.0 * deg.to_radians().cos(), 0.0];
-        assert!(in_view(at, north, off(94.0)));
-        assert!(!in_view(at, north, off(96.0)));
-        assert!(!in_view(at, north, [0.0, -100.0, 0.0]));
+        assert!(in_view(at, north, off(94.0), h));
+        assert!(!in_view(at, north, off(96.0), h));
+        assert!(!in_view(at, north, [0.0, -100.0, 0.0], h));
+    }
+
+    #[test]
+    fn the_field_of_view_follows_the_half_angle_given() {
+        let at = [0.0, 0.0, 0.0];
+        let north = [0.0, 1.0];
+        let off = |deg: f32| [100.0 * deg.to_radians().sin(), 100.0 * deg.to_radians().cos(), 0.0];
+        // fDetectionViewCone 90: ±45°.
+        assert!(in_view(at, north, off(44.0), 45.0));
+        assert!(!in_view(at, north, off(46.0), 45.0));
+        // 360: all round.
+        assert!(in_view(at, north, [0.0, -100.0, 0.0], 180.0));
     }
 
     #[test]

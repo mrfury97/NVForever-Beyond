@@ -1,0 +1,16 @@
+[[scenario]]
+name = "combat-held-grenade-lifecycle"
+source = "docs/design/combat-ai.md §20: held grenades use their throw deadline, low lob and finite carried inventory"
+note = "stationary live combat fixture (--no-npc-packages), not a navigation or vanilla timing test; ordinary script calls replace Violet's inventory with two dynamite grenades; the player moves 900 units from stationary Violet; the probe requires actual held/drawn/ready and legal range, observes both projectile requests and accepted flight, then 30 seconds after depletion"
+areas = ["combat"]
+paths = ["engine/nvforever/src/npc_grenades.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/combat/held_grenade_probe.rs"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_HELD_GRENADE = "000F570B:000BA0F3:held", NVF_PLAY_TEST_SCRIPT = "12:moveto:player:FiendVioletRef:900:0:0,16:call:FiendVioletRef:RemoveAllItems,16:call:FiendVioletRef:AddItem:WeapNVDynamite:2,16:call:FiendVioletRef:EquipItem:WeapNVDynamite,16:combat:FiendVioletRef:player" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 125
+expect = [
+  { re = 'held grenade probe: armed mode=held', label = "actual drawn grenade is ready in its legal throw band" },
+  { re = 'held grenade probe: accepted request=', count = 2, label = "two actual accepted grenade projectiles" },
+  { re = 'held grenade probe: depleted .*accepted=2 count=0', label = "two throws consume two items" },
+  { re = 'held grenade probe: PASS mode=held requests=2 accepted=2 gun_projectiles=0 count=0', label = "receiver confirms full lifecycle and 30 seconds of no extra emission" },
+]
+forbid = [{ re = 'held grenade probe: FAIL', label = "setup, timing, inventory, combat and projectile validation" }]

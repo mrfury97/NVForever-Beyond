@@ -1,0 +1,13 @@
+[[scenario]]
+name = "scripts-from-source"
+source = "extender task A6 (fnv_game::source_compile): NVF_COMPILE_SOURCE=always runs every shipped unit from its source text, compiled by NVForever; the game starts and runs its scripts as from the bytes"
+areas = ["scripts"]
+paths = ["crates/fnv-game/src/source_compile.rs", "crates/fnv-script/src/compile/"]
+env = { NVF_COMPILE_SOURCE = "always" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 20
+expect = [
+  { re = 'scripts: 1[0-9]{4} units run from their source text, \d+ kept their bytes', label = "the shipped units run from their source" },
+  { re = 'scripts ready in', label = "the scripts start" },
+  { re = 'panicked', count = 0, label = "no panic" },
+]

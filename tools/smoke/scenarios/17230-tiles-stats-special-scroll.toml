@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-stats-special-scroll"
+source = "[design] pipboy.md section 5.1.1: a description longer than its window scrolls: the test aid, the wheel over the file's own description area, back again, and a new row starting at its top, the value the model's. Logs only: the shot shows the text itself"
+note = "longdesc forces a long description in the aid's own words, as vanilla's seem to fit; the point is on the description, in canvas units, [hypothesis until the first run]."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvforever/src/pipboy_arm.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_PIPBOY = "22:frame=screen,25:open,26:page=stats,27:tab=1,30:point=600:500,38:close", NVF_PLAY_TEST_PIPBOY_STATS = "28:longdesc,29:desc=down", NVF_PLAY_TEST_KEYS = "31:wheel-down,33:wheel-up,35:s", NVF_PLAY_TEST_SHOTS = "32:tiles_stats_scrolled.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 42
+expect = [
+  { re = 'tiles: StatsMenu description scroll drawn at 0 of [1-9]', min = 1, label = "the forced text overflows the tile's own window" },
+  { re = 'tiles: StatsMenu description scroll drawn at 1 of [1-9]\d*, text y -\d', min = 1, label = "a step moves the text, by the file, from the model's value" },
+  { re = 'tiles: StatsMenu description scroll drawn at 2 of [1-9]\d*, text y -\d', count = 1, label = "the wheel over the description, once" },
+]
+order = [[{ re = 'scroll drawn at 0 of [1-9]' }, { re = 'scroll drawn at 1 of [1-9]' }, { re = 'scroll drawn at 2 of [1-9]', label = "wheel down" }, { re = 'scroll drawn at 1 of [1-9]', label = "wheel up" }, { re = 'S\.P\.E\.C\.I\.A\.L\.: Perception \d+\S* ?\S* ?selected' }, { re = 'scroll drawn at 0 of [1-9]', label = "a new row starts at its top" }]]

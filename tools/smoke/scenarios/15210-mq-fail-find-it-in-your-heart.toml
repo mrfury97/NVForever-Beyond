@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-find-it-in-your-heart"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-find-it-in-your-heart.actions.json: Find It in Your Heart (vMojave), the fail: vMojave 25 as in find-it-in-your-heart, then Ranger Jackson killed (vMojave 66)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-find-it-in-your-heart.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-find-it-in-your-heart.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: vMojave 25.stage", equals = 25, label = "fail-find-it-in-your-heart, milestone: vMojave 25: stage = 25" },
+  { json = "observations.?label=final: vMojave 66.stage", equals = 66, label = "fail-find-it-in-your-heart, final: vMojave 66: stage = 66" },
+  { json = "observations.?label=final: vMojave 66.done.66", equals = true, label = "fail-find-it-in-your-heart, final: vMojave 66: done.66 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-find-it-in-your-heart: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-find-it-in-your-heart: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

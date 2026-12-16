@@ -444,6 +444,11 @@ impl Game<'_> {
         if self.loading || self.time_held() {
             return;
         }
+        // A SayTo line goes on to its end, and the actor's OnDeath waits for it
+        // (`Game::keeps_saying`, #7372); no Death line over it [hypothesis].
+        if self.keeps_saying(actor) {
+            return;
+        }
         self.cut_line(actor);
         // A death by drowning (`Game::hit_without_lines`) is silent [design: owner
         // 2026-10-25, "remove the death sound effect from drowning to death"].

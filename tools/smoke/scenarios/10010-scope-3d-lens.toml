@@ -1,0 +1,18 @@
+[[scenario]]
+name = "scope-3d-lens"
+source = "owner 2026-10-26: a test version of 3D scopes, the zoomed world in the first-person scope's lens (docs/design/scope-3d-lens.md, engine/nvforever/src/scope_lens.rs, scope_view.rs)"
+note = "the sniper rifle (00004353) with --scope-3d drawn at 9 s, Block held 12-16 s at noon; screenshot at 14 s through the lens"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/scope_lens.rs", "engine/nvforever/src/scope_view.rs", "engine/nvf-play/src/aim_zoom.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "00004353", NVF_PLAY_TEST_GIVE = "0006B53C:20", NVF_PLAY_TEST_CONTROL = "9:weapon,12:aim,16:aim", NVF_PLAY_TEST_SHOTS = "14" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--scope-3d"]
+run_seconds = 20
+expect = [
+  { re = 'scope lens: \S*sniperrifle\.nif eyepiece at', label = "the sniper rifle's eyepiece is known" },
+  { re = 'scope: shown in the weapon.s lens \(3D scope\)', label = "aimed, the scope comes up in the lens" },
+  { re = 'scope view: meshes.interface.HUD.mildotscope\.NIF in the lens \(3D scope\)', label = "the reticle and the zoomed world are drawn on the lens" },
+  { re = 'scope lens camera: FOV (?P<n>[\d.]+)°', range = [0.5, 20], label = "the lens camera's angle keeps the zoom's magnification" },
+  { re = 'scope view: \S+ drawn \(', count = 0, label = "no full-screen picture" },
+  { re = 'scope: down', label = "letting go of Block takes the scope down" },
+  { re = 'failed to process shader', count = 0, label = "the lens camera's materials compile" },
+]

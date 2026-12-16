@@ -1,0 +1,16 @@
+[[scenario]]
+name = "force-greet-first-person-weapon"
+source = "#4975: hide the first-person arms and weapon for a conversation, then restore the rig with the weapon still drawn (engine/nvforever/src/player_body.rs)"
+note = "[documented: docs/spec-notes/packages.md section 2 and the force-greet scenario] Sunny opens dialogue with her Dialogue package. Draw the equipped 10mm pistol before entering the Prospector Saloon and let the unattended dialogue aid leave the conversation."
+areas = ["dialogue", "dialogue-packages", "player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-play/src/dialogue.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_CONTROL = "8:weapon", NVF_PLAY_TEST_SCRIPT = "14:activate:ProspectorSaloonDoor" }
+args = ["--cell", "Goodsprings", "--play", "--npc-packages", "SunnyRef", "--no-voice"]
+run_seconds = 45
+order = [[
+  { re = 'player body: .* weapon Drawn .* in hand true .* view first', label = "the pistol is drawn in first person before the greeting" },
+  { re = 'SunnyRef: starts a conversation with 0x00000014 from', label = "Sunny's Dialogue package starts the conversation" },
+  { text = "player body: dialogue hides first-person rig (weapon Drawn)", label = "the conversation hides the arms and weapon" },
+  { text = "dialogue: conversation with SunnyRef ended", label = "the conversation ends" },
+  { text = "player body: dialogue releases first-person rig (weapon Drawn)", label = "the rig returns with the pistol still drawn" },
+]]

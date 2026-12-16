@@ -1,0 +1,15 @@
+[[scenario]]
+name = "nav-obstacles-warhead-blown"
+source = "issue #5341 (docs/spec-notes/navmesh.md §4c): Lonesome Road's exit-barrier wrecks cut the navmesh while their enable parent, the warhead, stands, and free it when it is disabled (as its script does when blown up)"
+note = "Needs the add-ons (Lonesome Road at index 04, as the co-op pilot's load order). The warhead NVDLC04Road01ExitBarrierWarhead01REF 0x04008916 is disabled by the console at 9 s, as NVDLC04WarheadSCRIPT disables it on its 30th hit; the switch is applied to the whole graph, loaded cells or not. Its children placed enabled (0x04008914 CarStack04 and others) go off, those set opposite come on."
+areas = ["ai", "nav"]
+paths = ["crates/fnv-nav/src/obstacles.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/nav.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "9:04008916.disable;9.3:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 14
+expect = [
+  { re = 'nav: \d+ obstacles that can be enabled or disabled stand on the navmesh, \d+ enabled as placed, ([1-9]\d*) triangles cut', range = [1, 100000], label = "obstacles placed enabled over unbroken navmesh cut at the start" },
+]
+order = [[
+  { re = 'nav: obstacles switched \[[^\]]*04008914 off[^\]]*\]; \d+ triangles cut now', label = "the warhead disabled takes its wrecks off the navmesh" },
+]]

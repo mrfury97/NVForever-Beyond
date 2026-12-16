@@ -27,8 +27,9 @@
 //!   Detached camera's `detached-camera-lean` row, on by default: owner 2026-12-08, #6536):
 //!   while the Detached camera turns the body toward travel with the weapon away, the body
 //!   leans forward into a start at a run and back against a stop (by how fast the run's
-//!   speed changes, at most 50° and 35°), and into a turn at any gait (by the forward speed
-//!   times the turn, at most 25°), about the feet.
+//!   speed changes, at most 25° and 17.5°), and into a turn at any gait (by the forward speed
+//!   times the turn, at most 12.5°), about the feet. With Third-person body motion on too, the
+//!   two leans add within one most lean in all (`MAX_TOTAL_LEAN`, 24°; #7657).
 //!
 //! Everything runs only in third person with the main switch on; otherwise it all fades
 //! out through one gain that ends at exactly nothing ([`GAIN_FLOOR`], as `view_sway.rs`
@@ -117,13 +118,19 @@ const MAX_CHEST_LEAD: f32 = 10.0;
 /// units/s²) that leans fully (a standing start to a full run peaks at 67), the most lean
 /// ahead and back (degrees); the pull of a turn (forward speed in motion units times the
 /// turn in radians/s) that leans fully and the most lean to the side (degrees); each lean's
-/// smoothing (seconds). The smoothing holds the peaks to about 29° ahead and 21° back.
+/// smoothing (seconds). The smoothing holds the peaks to about 12° ahead and 8° back.
+/// Halved from 50°, 35° and 25° and smoothed over 0.12 s instead of 0.05 s: the owner
+/// found the lean over-exaggerated with Third-person body motion on too (#7657).
 const ACCEL_FULL: f32 = 100.0;
-const ACCEL_MAX_AHEAD: f32 = 50.0;
-const ACCEL_MAX_BACK: f32 = 35.0;
+const ACCEL_MAX_AHEAD: f32 = 25.0;
+const ACCEL_MAX_BACK: f32 = 17.5;
 const TURN_PULL_FULL: f32 = 150.0;
-const ACCEL_MAX_SIDE: f32 = 25.0;
-const ACCEL_SECONDS: f32 = 0.05;
+const ACCEL_MAX_SIDE: f32 = 12.5;
+const ACCEL_SECONDS: f32 = 0.12;
+/// The most the body leans in all, Third-person body motion's lean and the lean into
+/// starts, stops and turns together (degrees, a soft clamp whose knee is half of it): the
+/// two add, and both at once leaned the body past 35° (#7657).
+const MAX_TOTAL_LEAN: f32 = 24.0;
 
 /// When the head follows the view's pitch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -262,6 +269,9 @@ pub struct ThirdMotionPeaks {
     pub accel_ahead_deg: f32,
     pub accel_back_deg: f32,
     pub accel_side_deg: f32,
+    /// The most the body leaned in all, both leans together after [`MAX_TOTAL_LEAN`], degrees
+    /// (#7657).
+    pub total_lean_deg: f32,
 }
 
 /// The last update's effects, signed, after strength and gain (all 0 while nothing
@@ -450,8 +460,10 @@ impl ThirdMotion {
             // starts, stops and turns with it; the hips' yaw (the diagonal turn to the right,
             // the sway back against a turn) under it.
             let yaw = (sway - self.diagonal).to_radians() * g;
-            let ahead = lean_forward * g + self.accel_forward * ga;
-            let aside = lean_side * g + self.accel_side * ga;
+            // The two leans add, within one most lean in all (#7657).
+            let ahead = soft_clamp(lean_forward * g + self.accel_forward * ga, MAX_TOTAL_LEAN);
+            let aside = soft_clamp(lean_side * g + self.accel_side * ga, MAX_TOTAL_LEAN);
+            self.peaks.total_lean_deg = self.peaks.total_lean_deg.max(ahead.abs().max(aside.abs()));
             let root_rotation = Quat::from_rotation_x(-ahead.to_radians()) * Quat::from_rotation_y(aside.to_radians()) * Quat::from_rotation_z(yaw);
             ThirdMotionPose {
                 root_rotation,
@@ -927,8 +939,9 @@ mod tests {
             // A share of the most, the smoothings taking the edge off; upright again once
             // the run's speed settles (the two smoothings before the change leave about 4°
             // half a second in).
-            assert!((0.5..=0.7).contains(&(ahead / ACCEL_MAX_AHEAD)), "{fps} fps: {ahead}° ahead");
-            assert!((0.5..=0.7).contains(&(-back / ACCEL_MAX_BACK)), "{fps} fps: {back}° back");
+            // About 12° ahead and 8° back since #7657 (29° and 21° before).
+            assert!((0.4..=0.55).contains(&(ahead / ACCEL_MAX_AHEAD)), "{fps} fps: {ahead}° ahead");
+            assert!((0.4..=0.55).contains(&(-back / ACCEL_MAX_BACK)), "{fps} fps: {back}° back");
             for (phase, what) in [(start, "running"), (stop, "standing")] {
                 assert!(phase.iter().filter(|&&(t, _)| t >= 0.8).all(|&(_, a)| a.abs() < 1.0), "{fps} fps: still leaning {what}");
             }
@@ -946,7 +959,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_leans_the_body_into_it_at_any_gait_within_25_degrees() {
+    fn a_turn_leans_the_body_into_it_at_any_gait_within_its_most() {
         let s = ThirdMotionSettings::default();
         for (running, speed) in [(true, RUN), (false, 150.0)] {
             for turn in [6.0f32, -6.0, 20.0, -20.0] {
@@ -959,9 +972,49 @@ mod tests {
                 assert!((tilt(pose.root_rotation).1 - side).abs() < 0.05, "into the turn about the feet: {pose:?}");
                 if running {
                     // At a run a quick turn leans near the most, a slower one less.
-                    let want = if turn.abs() > 10.0 { 24.0..=25.0 } else { 18.0..=21.0 };
+                    let want = if turn.abs() > 10.0 { 0.95 * ACCEL_MAX_SIDE..=ACCEL_MAX_SIDE } else { 0.7 * ACCEL_MAX_SIDE..=0.85 * ACCEL_MAX_SIDE };
                     assert!(want.contains(&side.abs()), "{turn}: {side}°");
                 }
+            }
+        }
+    }
+
+    /// The body's whole lean (ahead, to the right; degrees) through a stand, a start at a
+    /// run, a quick turn and a stop, the input velocity smoothed as in [`free_run`]: the
+    /// most each way.
+    fn whole_lean(s: &ThirdMotionSettings, fps: f32) -> (f32, f32, f32) {
+        let (mut m, mut i) = (ThirdMotion::default(), free(true));
+        i.dt = 1.0 / fps;
+        let (mut speed, mut most) = (0.0, (0.0f32, 0.0f32, 0.0f32));
+        for (seconds, to, turn) in [(1.0, 0.0, 0.0), (1.5, RUN, 0.0), (0.5, RUN, 20.0), (1.0, RUN, 0.0), (1.5, 0.0, 0.0)] {
+            for _ in 0..(seconds * fps).round() as usize {
+                speed += (to - speed) * (1.0 - (-i.dt / 0.1).exp());
+                i.velocity = Vec2::new(0.0, speed);
+                i.heading += turn * i.dt;
+                let (ahead, side) = tilt(m.update(s, &i).root_rotation);
+                // A forward lean tips the head toward +y.
+                most = (most.0.max(ahead), most.1.min(ahead), most.2.max(side.abs()));
+            }
+        }
+        most
+    }
+
+    #[test]
+    fn with_both_switches_on_the_leans_stay_within_one_most_lean() {
+        // #7657: Third-person body motion's lean and the Detached camera's lean into starts,
+        // stops and turns add; together they lean the body no more than MAX_TOTAL_LEAN, and
+        // a start, a stop and a quick turn at a run each lean it well under that.
+        let lean_only = ThirdMotionSettings::default();
+        let both = on();
+        for fps in [30.0, 60.0, 144.0] {
+            let (ahead, back, side) = whole_lean(&both, fps);
+            // Measured: about 15.7° ahead, 6.3° back and 12.4° to the side (a start alone
+            // passed 35° before); never more than the Detached camera's lean alone plus
+            // Third-person body motion's 6° at a run.
+            let alone = whole_lean(&lean_only, fps);
+            assert!(ahead <= alone.0 + 6.0 && side <= alone.2 + 0.1, "{fps} fps: {ahead}° ahead, {side}° aside against {alone:?}");
+            for (what, deg) in [("ahead", ahead), ("back", -back), ("to the side", side)] {
+                assert!(deg < MAX_TOTAL_LEAN, "{fps} fps: {deg}° {what}");
             }
         }
     }

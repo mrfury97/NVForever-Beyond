@@ -1,0 +1,15 @@
+[[scenario]]
+name = "silo-light-cone"
+source = "#3443 (player report R-F8KPPE34); docs/spec-notes/nif.md section 6 \"Unlit shapes faded by vertex alpha alone\": the cone of light at the end of Lonesome Road's silo lift (nvdlc04_silo-elevator-shaft06.nif, Object03:0: unlit, Vertex_Alpha, no texture, no NiAlphaProperty) is blended by its vertex alpha"
+note = "The state at the end of the ride (NVDLC04Silo1ElevatorSCRIPT, 75 s) without the ride: the end's collision and lights on, and the six shaft models play Right, which brings the end hall to the lift. Needs LonesomeRoad.esm; everything is named by Editor ID, so its place in the load order does not matter."
+areas = ["renderer", "effects", "lonesome-road"]
+paths = ["engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/nif_material*"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "8:NVDLC04SiloElevatorShaftCollisionREF.disable;NVDLC04SiloElevatorEndCollisionREF.enable;NVDLC04SiloElevatorLightsEndREF.enable 0;9:NVDLC04SiloElevatorShaft01Ref.playgroup right 1;NVDLC04SiloElevatorShaft02Ref.playgroup right 1;NVDLC04SiloElevatorShaft03Ref.playgroup right 1;10:NVDLC04SiloElevatorShaft04Ref.playgroup right 1;NVDLC04SiloElevatorShaft05Ref.playgroup right 1;NVDLC04SiloElevatorShaft06Ref.playgroup right 1;11:close", NVF_PLAY_TEST_LOOK = "12:167:10", NVF_PLAY_TEST_SHOTS = "18:silo_light_cone.png" }
+args = ["--cell", "NVDLC04Silo2Elevator", "--play", "--pos=-87,3502,2069", "--heading", "167", "--pitch", "10", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 21
+manual = "silo_light_cone.png: a see-through cone of light from the ceiling to the floor, the hall's walls and doors seen through it; not a flat white cone"
+expect = [
+  { text = "playgroup: NVDLC04SiloElevatorShaft06Ref plays Right", label = "the end hall is brought to the lift" },
+  { re = 'unlit shapes blended by their vertex alpha alone: (?P<n>\d+) material', range = [1, 10000], label = "the cone's material is blended" },
+  { re = 'test aid: screenshot .*silo_light_cone\.png', label = "the frame is saved" },
+]

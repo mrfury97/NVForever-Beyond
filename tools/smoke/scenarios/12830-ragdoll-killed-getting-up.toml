@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ragdoll-killed-getting-up"
+source = "#2218 (owner's playtest): actors killed by grenade rifle rounds stood upright, dead; a blast knocks the actor down, it gets up, and the next blast kills it while its get-up clip plays: its ragdoll had left the world and the clip held the bones, so the corpse stood (engine/nvforever/src/knockouts.rs)"
+note = "Chet in the general store is put back on his own spot at 5.5 s (where the data places him: his sweeping walks him onto the desk behind the counter, where he got up on the desk, #7658), pushed down at 6 s (PushActorAway), starts getting up about 2.4 s later (a 2 s clip) and is killed by a test-aid hit at 9.2 s, part way up; the base game alone"
+areas = ["ragdoll", "combat"]
+paths = ["engine/nvforever/src/knockouts.rs", "engine/nvforever/src/ragdoll.rs", "engine/nvforever/src/deaths.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "5.5:moveto:GSChetRef:player:-581:-61:0", NVF_PLAY_TEST_CONSOLE = "6:player.pushactoraway 00104C79 20;7:close", NVF_PLAY_TEST_HIT = "9.2:0x00104C79:1000" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 18
+order = [[
+  { re = 'knockout: 00104C79 gets up', label = "Chet starts getting up" },
+  { re = 'combat: Chet 0x00104C79 killed', label = "he is killed before he is up" },
+  { re = 'ragdoll: actor 00104C79 at rest at .*, trunk (?P<h>-?\d+) units over its lowest bone', range = [-1000, 35], label = "he falls again and comes to rest lying down, not standing" },
+]]
+forbid = [{ re = 'knockout: 00104C79 is up', label = "a dead actor never finishes getting up" }]

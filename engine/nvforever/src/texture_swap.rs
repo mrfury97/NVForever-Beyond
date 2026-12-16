@@ -66,13 +66,12 @@ impl Swapped {
 /// Every [`SWEEP_SECS`](nvf_assets::release::SWEEP_SECS), drop the swapped copies no mesh
 /// wears (its reference unloaded or was swapped again), with their originals' entries, so
 /// the textures go with their models (issue #904). A reference drawn again is swapped
-/// again from the script's list.
-fn release_swapped(time: Res<Time<Real>>, mut swapped: ResMut<Swapped>, mut since: Local<f32>) {
-    *since += time.delta_secs();
-    if *since < nvf_assets::release::SWEEP_SECS {
+/// again from the script's list. On a travel trim's frames at once, whatever the timer
+/// (`TravelTrim::sweep_due`, #5439).
+fn release_swapped(time: Res<Time<Real>>, mut swapped: ResMut<Swapped>, trim: Option<Res<nvf_assets::release::TravelTrim>>, mut since: Local<f32>) {
+    if !nvf_assets::release::TravelTrim::sweep_due(&mut since, time.delta_secs(), trim.as_deref()) {
         return;
     }
-    *since = 0.0;
     let s = &mut *swapped;
     if nvf_assets::release::retain_held(&mut s.made, 1) > 0 {
         let kept: std::collections::HashSet<AssetId<NifMaterial>> = s.made.values().map(Handle::id).collect();

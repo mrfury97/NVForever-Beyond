@@ -1,0 +1,22 @@
+[[scenario]]
+name = "seamless-door-same-world"
+source = "#5771 (docs/design/seamless-doors.md §3, §5; owner 2026-12-05: teleports within a worldspace included): with the Seamless doors row on, the Strip's north gate, a teleport within the Strip's worldspace whose script activates the door, travels behind plain black, with no loading screen"
+note = "VStripDoorNorth 0x0016A14E (forcefieldrightimpact01.nif; base VStripGate, whose script VStripGateScript moves the street's people and calls Activate for the player) and its partner VStripDoorMiddle1 0x0016A14D, both in TheStripWorldNew (0x0013B308): a SameWorld link, never loaded ahead. The player starts at the gate's arrival marker (where its partner sends travellers), facing the gate, with the row on from the start; the aids count from when the game is fully loaded. Its door has the Freeside gate's collision, so seamless-gate-freeside's steps: the face aid at 0.2 s, the crosshair on it (aimref) at 0.7 s, a walk towards it from 0.9 s to 1.6 s, aimref again at 1.8 s. Frames: the gate at 2 s, E at 2.2 s, beyond it at 12 s"
+areas = ["activation", "loading", "doors"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/loading.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_events.rs", "crates/fnv-sim/src/refs.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_FACE = "0.2:0016A14E", NVF_PLAY_TEST_CONTROL = "0.7:aimref=0016A14E,1.8:aimref=0016A14E", NVF_PLAY_TEST_MOVE = "0.9:1:0:walk,1.6:0:0", NVF_PLAY_TEST_ACTIVATE = "2.2", NVF_PLAY_TEST_SHOTS = "2:seamless_same_world_gate.png,12:seamless_same_world_beyond.png" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=-233,4418,1030", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 14
+manual = "seamless_same_world_beyond.png: the Strip beyond the north gate, drawn whole, no loading screen and no black left; seamless_same_world_gate.png: the gate"
+expect = [
+  { re = 'test aid: ready after [\d.]+ s', label = "the aids start once the game is fully loaded (same world)" },
+  { re = 'target 0x0016A14E ', label = "the crosshair finds the gate's load door (same world)" },
+  { text = "seamless: door 0x0016A14E, activated by a script, travels behind black", label = "the gate's script activates the door, and its travel goes behind black (same world)" },
+  { text = "seamless: behind black for worldspace 0013B308", label = "within the Strip's worldspace, behind black (same world)" },
+  { re = 'seamless: behind black for [\d.]+ s', label = "the black clears once the far end is in (same world)" },
+  "Screenshot saved to seamless_same_world_gate.png",
+  "Screenshot saved to seamless_same_world_beyond.png",
+]
+forbid = [
+  { re = 'loading screen up: .* for worldspace 0013B308', label = "a loading screen within the Strip (same world)" },
+]

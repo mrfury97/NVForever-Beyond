@@ -14,6 +14,12 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/nvf-launcher.ico");
+    // main.rs `NvOptimusEnablement`: the NVIDIA driver looks for it among the program's exports.
+    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    if windows && msvc && std::env::var_os("CARGO_FEATURE_DESKTOP").is_some() {
+        println!("cargo:rustc-link-arg-bin=nvforever-launcher=/EXPORT:NvOptimusEnablement");
+    }
     #[cfg(all(windows, feature = "desktop"))]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();

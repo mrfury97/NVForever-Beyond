@@ -79,6 +79,22 @@ shipped in `FalloutNV.esm` (such as `fKnockbackForceMax`) are not seeded here.
 | `sTargetTypeActivate` | `Str` | `"Activate"` | `[observed: on-screen text in running FalloutNV.exe 1.4.0.525, 2026-12-08, GSDocMitchellHouse, pure-vanilla FalloutNV.esm + BSAs, 1280x720 windowed, isolated staging copy, zero GetStringSetting/memory reads]` (crosshair prompt action word on world object); EditorID mapping `[hypothesis]` | None yet (script/console store parity) |
 | `sSneakHidden` | `Str` | `"[HIDDEN]"` | `[observed: on-screen text in running FalloutNV.exe 1.4.0.525, 2026-12-08, GSDocMitchellHouse, pure-vanilla FalloutNV.esm + BSAs, 1280x720 windowed, isolated staging copy, zero GetStringSetting/memory reads]` (crouch HUD indicator); EditorID mapping `[hypothesis]` | None yet (script/console store parity) |
 | `sSneakDetected` | `Str` | `"[DETECTED]"` | `[observed: on-screen text in running FalloutNV.exe 1.4.0.525, 2026-12-08, GSDocMitchellHouse, pure-vanilla FalloutNV.esm + BSAs, 1280x720 windowed, isolated staging copy, zero GetStringSetting/memory reads]` (crouch HUD indicator when seen); EditorID mapping `[hypothesis]` | None yet (script/console store parity) |
+| `fSneakDistanceAttenuationExponent` | `Float` | `2.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`attenuation_exponent`) |
+| `fDetectionNightEyeBonus` | `Float` | `3.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`night_eye_bonus`) |
+| `fSneakPerceptionSkillMin` | `Float` | `10.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`perception_skill_min`) |
+| `fSneakPerceptionSkillMax` | `Float` | `90.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`perception_skill_max`) |
+| `fSneakCombatMod` | `Float` | `-0.4` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`combat_mod`) |
+| `iSneakLevelBonus` | `Int` | `5` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`level_bonus`) |
+| `iSneakStartBonus` | `Int` | `50` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`start_bonus`) |
+| `iSneakStartBonusLevelPenatly` | `Int` | `10` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`start_bonus_level_penalty`) |
+| `iMediumArmorStealthPenalty` | `Int` | `10` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`medium_armor_penalty`) |
+| `iHeavyArmorStealthPenalty` | `Int` | `20` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`heavy_armor_penalty`) |
+| `fSneakNoticedMin` | `Float` | `-20.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `detection.rs` (`noticed_min`) |
+| `fCombatDetectionLostTime` | `Float` | `15.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `awareness.rs` (`lost`) |
+| `fCombatTargetLostRemoveTime` | `Float` | `30.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `awareness.rs` (`forget_target`) |
+| `fCombatSearchTargetHiddenRemoveTime` | `Float` | `10.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `awareness.rs` (`search_hidden_remove`) |
+| `fCombatSearchTargetHiddenMaxTime` | `Float` | `20.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | `awareness.rs` (`search_hidden_max`) |
+| `fDetectionEventExpireTime` | `Float` | `10.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | None yet (script/console store parity; awareness.rs notes it is not read) |
 
 Presence in `FalloutNV.esm` was checked via `docs/spec-notes/combat-rules.md` §17
 (`[observed, fnvtool esm decode]` for `fWeaponConditionJam1`–`4`) and
@@ -101,6 +117,13 @@ Absence from `FalloutNV.esm` was verified via
 seeded hacking word-count defaults above were not live-probed in the running original game
 (`[hypothesis]` that the runtime matches the GECK wiki table).
 
+Absence of the 16 stealth, detection and combat-search defaults of #7030 from
+`FalloutNV.esm` is `[hypothesis: reported in #7030]`; I could not run
+`fnvtool esm inventory FalloutNV.esm` here to confirm it (no game data on this build
+host). The 16 values were read from the running original via the issue's probe
+(`GetNumericGameSetting` at GSDocMitchellHouse), not from `FalloutNV.exe` or a memory
+dump.
+
 ## 3. Vanilla impact
 
 - `fPlayerPipBoyLightTimer` (`1.0`) is read by `engine/nvf-play/src/flashlight.rs`
@@ -113,6 +136,14 @@ seeded hacking word-count defaults above were not live-probed in the running ori
   `fSneakLightMoveMult`, `fSneakLightRunMult`, `fSneakSleepBonus`, `fSneakSoundsMult`,
   `iSoundLevelLoud`, `iSoundLevelNormal`) match `crates/fnv-game/src/detection.rs::Settings::default()`,
   and `iActivatePickLength = 150` matches existing `fnv-ai`/`coop` defaults.
+- The 16 stealth, detection and combat-search defaults of #7030 (`fSneakDistanceAttenuationExponent`,
+  `fDetectionNightEyeBonus`, `fSneakPerceptionSkillMin`/`Max`, `fSneakCombatMod`, `iSneakLevelBonus`,
+  `iSneakStartBonus`, `iSneakStartBonusLevelPenatly`, `iMediumArmorStealthPenalty`,
+  `iHeavyArmorStealthPenalty`, `fSneakNoticedMin`, `fCombatDetectionLostTime`,
+  `fCombatTargetLostRemoveTime`, `fCombatSearchTargetHiddenRemoveTime`/`MaxTime`,
+  `fDetectionEventExpireTime`) match the same numbers `crates/fnv-game/src/detection.rs` and
+  `awareness.rs` already fall back to, so the engine's detection behaviour is unchanged and only
+  the setting store now agrees with it.
 - `sTargetTypeTalk` (`"Talk"`) matches NVForever's existing `Action::Talk` prompt label in
   `engine/nvf-play/src/reticle.rs`, so unmodded vanilla Talk prompts are unchanged while
   plugin `GMST` records and runtime `SetStringSetting` overrides continue to win. The other

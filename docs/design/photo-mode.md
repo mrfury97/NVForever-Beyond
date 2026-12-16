@@ -65,7 +65,8 @@ description. This page is the summary.
   Focus distances show in metres at 1.428 cm a unit [hypothesis: the Creation Kit wiki's
   figure for Bethesda's games of this engine family].
 - **The photo**: the panel and every piece of the interface are hidden for one frame, and
-  the window is captured at full size. The PNG goes to `<NVForever home>\Photos`,
+  the window is captured at full size. The PNG goes to the photo folder (below; by
+  default `<NVForever home>\Photos`),
   for example `NVForever 2026-11-10 01-23-45 Goodsprings.png`: the local date and time,
   then the place as the Pip-Boy names it (an interior's name, or outdoors the region's
   map name). Two photos in one second get " (2)". The file is written on its own thread.
@@ -75,6 +76,45 @@ description. This page is the summary.
   the name stays whole (#6642). The notice is hidden for the frame a picture is taken, so
   a second photo taken while it shows never has it in the picture. The corner messages (items added, quests) wait, hidden and with
   their clocks stopped, until photo mode closes, as behind a menu.
+
+## The photo folder [design, #6639]
+
+The panel's last tab, **SAVE** (`nvf_play::photo_folder`), shows where photos go and
+changes it. Its rows:
+
+- **Folder**: the folder in use, "Default" or "Chosen", its full path on the line below
+  (cut from the front with "..." when it is too long, so the folder's own name stays).
+- **Choose Folder**: on Windows and macOS the system's folder picker (rfd, the crate the
+  save import's Browse uses), over the game's window, starting in the folder in use. On
+  Linux NVForever builds no picker (rfd's Linux backends bring D-Bus crates the project
+  does not build: docs/design/dependencies.md), so the path is typed in the panel instead:
+  it starts as the folder in use, Enter uses it, Esc (B) cancels. While the picker is open
+  or a path is typed, the camera holds and photo mode's other keys wait.
+- **Default Folder**: back to `<NVForever home>\Photos`.
+- **Open Folder**: opens the folder in the system's file manager (Explorer, Finder,
+  `xdg-open`); the default folder is made first when it is not there yet.
+
+The choice is kept in NVForever's own settings, `NVForever.ini` `[Photo] Folder` (empty or
+missing: the default), read again each time photo mode opens. Picking the default folder
+stores no choice, so a moved home takes its photos with it. Camera paths stay in
+`<NVForever home>\Photos\Paths` whatever the photo folder.
+
+**Never the game's folders.** A folder inside the game install or the original game's user
+folders (`Documents\My Games\FalloutNV`, its load-order folder `%LOCALAPPDATA%\FalloutNV`;
+`fnv_install::protected_folders`, docs/design/install-layout.md) is refused with a notice
+naming the folder it is inside, and the choice stays as it was; so is a path that is not a
+full path. A folder that only holds one of them (a drive's root, `Documents`) is allowed:
+photos are written into the folder itself. A refused value written into the INI by hand is
+ignored. Every photo still passes `fnv_install::guard_write`.
+
+**A folder that cannot be used.** When a photo is taken, a chosen folder that is missing,
+is not a folder, or does not take a new file (a small check file is made and removed) is not
+made or forced: that photo goes to the default folder, and the "Photo saved" notice adds a
+line saying so. The choice is kept, so a drive plugged in again is used at the next photo
+[our choice].
+
+Test aid: `folder=<row>` presses a row (`choose`, `default`, `open`), `folder=set=<path>`
+chooses a folder as the picker would.
 
 ## The game pauses
 

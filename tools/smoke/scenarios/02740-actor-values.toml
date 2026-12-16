@@ -1,0 +1,75 @@
+[[scenario]]
+name = "actor-values"
+kind = "tool"
+source = "CLAUDE.md: after actor value changes, fnvtool actor values (docs/spec-notes/actor-values.md §3.1, §7)"
+areas = ["actor-values"]
+paths = ["crates/fnv-game/src/actor_values.rs", "crates/fnv-game/src/functions/actor.rs", "crates/fnvtool/src/actor_values.rs", "crates/fnv-game/src/combat.rs"]
+commands = [["actor", "values", "--schema", "schemas/fnv", "{data}", "FalloutNV.esm", "--survey", "--actor", "player", "--actor", "SunnyRef", "--actor", "FiendCookCookRef"]]
+# §7: Sunny Smiles Guns 35, Health 90 (the original's, AI observer goodsprings captures; 100
+# before the NPC Health form of combat-rules.md §9 was corrected, 2026-10-19); Cook-Cook
+# Health 215 (the original's GetBaseAV Health, npc-behaviour-compare.md §9); the player
+# every skill 15, Action Points 80.
+# §3.1: the fit table (NPCs, the attribute that fits, the share it fits; "100 %" read as ≥ 99.95 %).
+expect = [
+  { json = "actors.?actor=SunnyRef.values.Guns", equals = 35.0 },
+  { json = "actors.?actor=SunnyRef.values.Health", equals = 90.0 },
+  { json = "actors.?actor=FiendCookCookRef.values.Health", equals = 215.0 },
+  { json = "actors.?actor=player.values.Barter", equals = 15.0 },
+  { json = "actors.?actor=player.values.Big Guns", equals = 15.0 },
+  { json = "actors.?actor=player.values.Energy Weapons", equals = 15.0 },
+  { json = "actors.?actor=player.values.Explosives", equals = 15.0 },
+  { json = "actors.?actor=player.values.Lockpick", equals = 15.0 },
+  { json = "actors.?actor=player.values.Medicine", equals = 15.0 },
+  { json = "actors.?actor=player.values.Melee Weapons", equals = 15.0 },
+  { json = "actors.?actor=player.values.Repair", equals = 15.0 },
+  { json = "actors.?actor=player.values.Science", equals = 15.0 },
+  { json = "actors.?actor=player.values.Guns", equals = 15.0 },
+  { json = "actors.?actor=player.values.Sneak", equals = 15.0 },
+  { json = "actors.?actor=player.values.Speech", equals = 15.0 },
+  { json = "actors.?actor=player.values.Survival", equals = 15.0 },
+  { json = "actors.?actor=player.values.Unarmed", equals = 15.0 },
+  { json = "actors.?actor=player.values.Action Points", equals = 80.0 },
+  { json = "survey.skill_formula_fit.Barter.auto_calc_npcs_whose_class_does_not_tag_it", equals = 1923 },
+  { json = "survey.skill_formula_fit.Barter.best_fit", equals = "Charisma" },
+  { json = "survey.skill_formula_fit.Barter.share_the_formula_fits_by_attribute.Charisma", range = [0.9995, 1.0], label = "Barter: Charisma fits 100 %" },
+  { json = "survey.skill_formula_fit.Energy Weapons.auto_calc_npcs_whose_class_does_not_tag_it", equals = 1945 },
+  { json = "survey.skill_formula_fit.Energy Weapons.best_fit", equals = "Perception" },
+  { json = "survey.skill_formula_fit.Energy Weapons.share_the_formula_fits_by_attribute.Perception", range = [0.9865, 0.9875], label = "Energy Weapons: Perception fits 98.7 %" },
+  { json = "survey.skill_formula_fit.Explosives.auto_calc_npcs_whose_class_does_not_tag_it", equals = 1582 },
+  { json = "survey.skill_formula_fit.Explosives.best_fit", equals = "Perception" },
+  { json = "survey.skill_formula_fit.Explosives.share_the_formula_fits_by_attribute.Perception", range = [0.9905, 0.9915], label = "Explosives: Perception fits 99.1 %" },
+  { json = "survey.skill_formula_fit.Lockpick.auto_calc_npcs_whose_class_does_not_tag_it", equals = 2234 },
+  { json = "survey.skill_formula_fit.Lockpick.best_fit", equals = "Perception" },
+  { json = "survey.skill_formula_fit.Lockpick.share_the_formula_fits_by_attribute.Perception", range = [0.9995, 1.0], label = "Lockpick: Perception fits 100 %" },
+  { json = "survey.skill_formula_fit.Medicine.auto_calc_npcs_whose_class_does_not_tag_it", equals = 2190 },
+  { json = "survey.skill_formula_fit.Medicine.best_fit", equals = "Intelligence" },
+  { json = "survey.skill_formula_fit.Medicine.share_the_formula_fits_by_attribute.Intelligence", range = [0.9995, 1.0], label = "Medicine: Intelligence fits 100 %" },
+  { json = "survey.skill_formula_fit.Melee Weapons.auto_calc_npcs_whose_class_does_not_tag_it", equals = 854 },
+  { json = "survey.skill_formula_fit.Melee Weapons.best_fit", equals = "Strength" },
+  { json = "survey.skill_formula_fit.Melee Weapons.share_the_formula_fits_by_attribute.Strength", range = [0.9995, 1.0], label = "Melee Weapons: Strength fits 100 %" },
+  { json = "survey.skill_formula_fit.Repair.auto_calc_npcs_whose_class_does_not_tag_it", equals = 2133 },
+  { json = "survey.skill_formula_fit.Repair.best_fit", equals = "Intelligence" },
+  { json = "survey.skill_formula_fit.Repair.share_the_formula_fits_by_attribute.Intelligence", range = [0.9995, 1.0], label = "Repair: Intelligence fits 100 %" },
+  { json = "survey.skill_formula_fit.Science.auto_calc_npcs_whose_class_does_not_tag_it", equals = 2063 },
+  { json = "survey.skill_formula_fit.Science.best_fit", equals = "Intelligence" },
+  { json = "survey.skill_formula_fit.Science.share_the_formula_fits_by_attribute.Intelligence", range = [0.9995, 1.0], label = "Science: Intelligence fits 100 %" },
+  { json = "survey.skill_formula_fit.Guns.auto_calc_npcs_whose_class_does_not_tag_it", equals = 367 },
+  { json = "survey.skill_formula_fit.Guns.best_fit", equals = "Agility" },
+  { json = "survey.skill_formula_fit.Guns.share_the_formula_fits_by_attribute.Agility", range = [0.9995, 1.0], label = "Guns: Agility fits 100 %" },
+  { json = "survey.skill_formula_fit.Sneak.auto_calc_npcs_whose_class_does_not_tag_it", equals = 1946 },
+  { json = "survey.skill_formula_fit.Sneak.best_fit", equals = "Agility" },
+  { json = "survey.skill_formula_fit.Sneak.share_the_formula_fits_by_attribute.Agility", range = [0.9995, 1.0], label = "Sneak: Agility fits 100 %" },
+  { json = "survey.skill_formula_fit.Speech.auto_calc_npcs_whose_class_does_not_tag_it", equals = 2070 },
+  { json = "survey.skill_formula_fit.Speech.best_fit", equals = "Charisma" },
+  { json = "survey.skill_formula_fit.Speech.share_the_formula_fits_by_attribute.Charisma", range = [0.9995, 1.0], label = "Speech: Charisma fits 100 %" },
+  { json = "survey.skill_formula_fit.Unarmed.auto_calc_npcs_whose_class_does_not_tag_it", equals = 1439 },
+  { json = "survey.skill_formula_fit.Unarmed.best_fit", equals = "Endurance" },
+  { json = "survey.skill_formula_fit.Unarmed.share_the_formula_fits_by_attribute.Endurance", range = [0.9725, 0.9735], label = "Unarmed: Endurance fits 97.3 %" },
+  { json = "survey.skill_formula_fit.Big Guns.auto_calc_npcs_whose_class_does_not_tag_it", equals = 2240 },
+  { json = "survey.skill_formula_fit.Big Guns.best_fit", equals = "Endurance" },
+  { json = "survey.skill_formula_fit.Big Guns.share_the_formula_fits_by_attribute.Endurance", range = [0.4075, 0.4085], label = "Big Guns: Endurance fits 40.8 %" },
+  { json = "survey.skill_formula_fit.Survival.auto_calc_npcs_whose_class_does_not_tag_it", equals = 2239 },
+  { json = "survey.skill_formula_fit.Survival.best_fit", equals = "Intelligence" },
+  { json = "survey.skill_formula_fit.Survival.share_the_formula_fits_by_attribute.Intelligence", range = [0.8555, 0.8565], label = "Survival: Intelligence fits 85.6 %" },
+]
+manual = "on a failure, explain the change against docs/spec-notes/actor-values.md §3.1 and §7"

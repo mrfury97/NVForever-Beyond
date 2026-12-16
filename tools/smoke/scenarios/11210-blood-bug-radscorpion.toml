@@ -1,0 +1,12 @@
+[[scenario]]
+name = "blood-bug-radscorpion"
+source = "#6976 (player report R-AJLWGHB8): a radscorpion's blood on the ground came out near white beside its pale green spray; bug blood on the grey blood texture is now no lighter than the human blood (docs/spec-notes/impact-decals.md §2)"
+note = "a small radscorpion (VCrTier1RadscorpionSmallNR) placed at the player (GOD) at 3 s on the Goodsprings slope at noon; the player shoots it with a 10mm pistol. The log shows the bug blood marking the ground; its colour is pinned by the decals unit test blood_on_a_grey_texture_shows_the_records_colour"
+areas = ["combat", "rendering"]
+paths = ["engine/nvforever/src/decals.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:VCrTier1RadscorpionSmallNR:1:300:0", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "4:weapon,9:aimactor,9.1:fire,9.6:aimactor,9.7:fire,10.2:aimactor,10.3:fire,10.8:aimactor,10.9:fire,11.4:aimactor,11.5:fire,12:aimactor,12.1:fire" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = 'decals: BloodSpoutBugData (splatters blood|leaves DecalBloodSplatter01)', label = "the radscorpion's blood (BloodSpoutBugData) marks the ground or rock" },
+]

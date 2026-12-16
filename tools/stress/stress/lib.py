@@ -44,8 +44,8 @@ BASE_ARGS = ["--play", "--no-messages"]
 
 
 def masters(repo: Path = REPO) -> list[str]:
-    """The ten masters in load order, from tools/smoke/scenarios.toml (one list for both)."""
-    with open(repo / "tools" / "smoke" / "scenarios.toml", "rb") as f:
+    """The ten masters in load order, from tools/smoke/suite.toml (one list for both)."""
+    with open(repo / "tools" / "smoke" / "suite.toml", "rb") as f:
         return list(tomllib.load(f)["masters"])
 
 

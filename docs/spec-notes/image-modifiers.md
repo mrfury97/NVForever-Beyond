@@ -212,6 +212,27 @@ after it began; the pack boxes held it meanwhile) and the strain at 18.67 s; the
 Until the scripts have started the new game's screen is white [design: the script data
 loads while the room is already drawn].
 
+**After the intro film** (issue #5603, a player report: a skipped film, then "a white room
+with Doc Mitchell popping in"). Stage 90's 3 s timer runs with WhiteISFX and two stacked
+MQ08AllBlackedOutISFX on the screen: the brightness at nothing and the white fade over it,
+so the screen is white, not black, and nothing of the room shows. The original shows the
+same white [observed: layer5-captures.md §10.2, the screen white behind the pack box at
+VCG00 stage 90]. Neither record is animatable, so how long they have been on does not
+matter. Here the intro plays from the main menu before the opening's scripts start, and the
+opening's own PlayBink is passed over (`nvf-play` `intro.rs`), so a film played out and one
+skipped leave the opening in the same state. In the original the film is that PlayBink at
+stage 0, with the game held under it [documented: GECK wiki PlayBink]. That an
+interruptible film ended with Esc leaves the same state as one played out is
+[hypothesis]. The order the two records were applied in changes nothing (`combine`), and
+stage 100's one RemoveImageSpaceModifier takes off both blackout instances, leaving the
+white alone until VCG01 stage 0 replaces it with VCG01FadeInFromBlackISFX in the same
+script run (tests: `fnv_world::image_modifier`
+`the_opening_stays_white_until_vcg01_takes_the_white_off`, fnv-game integration
+`the_opening_keeps_white_and_blackout_until_their_stages_remove_them`). Open: whether Doc
+or the opening's props, enabled with a 2 s fade-in about 1 s before the white starts to
+lift, are seen arriving in the original too (observer check
+5603-opening-props-under-the-white).
+
 A black screen names what holds it (issue #7220): "screen black: held by …" when the
 graded picture goes black (the fade covers it in black, or the brightness is at nothing,
 as MQ08AllBlackedOutISFX's Cinematic Brightness Mult 0 makes it), listing the modifiers on

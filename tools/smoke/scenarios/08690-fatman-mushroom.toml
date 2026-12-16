@@ -1,0 +1,13 @@
+[[scenario]]
+name = "fatman-mushroom"
+source = "owner 2026-10-20: the Fat Man left a white mushroom-cloud shape behind (docs/spec-notes/explosion-effects.md §9): its EXPL model explosionlarge01.nif has an unlit mushroom card SmokeGeo:0 with no NiAlphaProperty, stored alpha 0, faded in from 1.3 s and out by 4.9 s by its alpha track; it blends now, and its heat-haze shell GeoSphere03:0 refracts (§7)"
+note = "Fat Man (0000432C) with two mini nukes (00020799) fired at the ground beyond the Prospector Saloon, god mode; frames before, during and after the mushroom card's time for the eye: it fades in and out, never stands as a solid white shape"
+areas = ["combat", "particles"]
+paths = ["engine/nvf-assets/src/nif_spawn.rs", "engine/nvforever/src/shot_fx.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "0000432C", NVF_PLAY_TEST_GIVE = "00020799:2", NVF_PLAY_TEST_LOOK = "9:46:-2", NVF_PLAY_TEST_CONTROL = "9:weapon,12:fire,12.2:fire", NVF_PLAY_TEST_SHOTS = "13.5:fatman_0.png,14.5:fatman_1.png,15.5:fatman_2.png,17:fatman_3.png,19:fatman_4.png,21:fatman_5.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 24
+expect = [
+  { re = 'combat: explosion FatManNukeExplosion at', label = "the mini nuke goes off" },
+  { re = 'shot fx: explosion meshes.effects.explosionlarge01.nif: .*, 1 refracting; plays SpecialIdle_AreaEffect', label = "its model: one refracting shell, its sequence played" },
+]

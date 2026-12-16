@@ -1,0 +1,15 @@
+[[scenario]]
+name = "movement-inertia-trace-combat"
+source = "owner 2026-11-14 (engine/nvforever/src/player_body.rs MotionTrace; eighth playtest): a frame-by-frame trace of the first-person gun looking down and up (pitch offset), firing (eased view kick, fire clip restarts), reloading, and a hard landing from a drop, for finding steps and choppy moves (tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/view_sway.rs", "engine/nvforever/src/head_bob.rs", "engine/nvf-assets/src/anim_blend.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/inertia.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-combat.csv", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "4:weapon,13:fire,13.1:fire,13.3:fire,13.4:fire,13.6:fire,13.7:fire,13.9:fire,14:fire,18:reload", NVF_PLAY_TEST_LOOK = "6:0:0,6.5:0:-35,7:0:-70,8:0:-70,8.5:0:-35,9:0:0,9.5:0:35,10:0:70,11:0:70,11.5:0:35,12:0:0", NVF_PLAY_TEST_SCRIPT = "24:call:player:SetPos:Z:9150" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 30
+expect = [
+  { re = 'motion trace: writing', label = "the trace is written" },
+  { re = 'combat: kick: shot', label = "the gun fired" },
+  { re = 'reload at x', label = "the gun reloaded" },
+  { re = 'player view: landed at (\d{4}|[89]\d\d) units/s', label = "a hard landing from the drop" },
+  { re = 'player body summary: weapon sway on', label = "the run reached its end" },
+]

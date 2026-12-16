@@ -1,0 +1,26 @@
+[[scenario]]
+name = "mq-talent-pool"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/talent-pool.actions.json, Talent Pool (VMSTopsTalentPool): Tommy's cards (10), the Drifter, Bruce Isaac, Billy Knight (on the Strip after the Freeside gate) and Hadrian (Garrett's contract) recruited, Tommy's greeting (60)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/talent-pool.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/talent-pool.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMSTopsTalentPool 10.stage", equals = 10, label = "talent-pool milestone: VMSTopsTalentPool 10: stage = 10" },
+  { json = "observations.?label=milestone: VMSTopsTalentPool 10.done.10", equals = true, label = "talent-pool milestone: VMSTopsTalentPool 10: done.10 = true" },
+  { json = "observations.?label=milestone: drifter recruited.var.TalentPool", equals = 1.0, label = "talent-pool milestone: drifter recruited: var.TalentPool = 1.0" },
+  { json = "observations.?label=milestone: drifter recruited.var.DrifterRecruited", equals = 1.0, label = "talent-pool milestone: drifter recruited: var.DrifterRecruited = 1.0" },
+  { json = "observations.?label=milestone: bruce recruited.var.TalentPool", equals = 2.0, label = "talent-pool milestone: bruce recruited: var.TalentPool = 2.0" },
+  { json = "observations.?label=milestone: bruce recruited.var.BruceRecruited", equals = 1.0, label = "talent-pool milestone: bruce recruited: var.BruceRecruited = 1.0" },
+  { json = "observations.?label=milestone: billy recruited.var.TalentPool", equals = 3.0, label = "talent-pool milestone: billy recruited: var.TalentPool = 3.0" },
+  { json = "observations.?label=milestone: billy recruited.var.BillyRecruited", equals = 1.0, label = "talent-pool milestone: billy recruited: var.BillyRecruited = 1.0" },
+  { json = "observations.?label=milestone: hadrian freed.var.HadrianFreed", equals = 1.0, label = "talent-pool milestone: hadrian freed: var.HadrianFreed = 1.0" },
+  { json = "observations.?label=milestone: four recruited.var.TalentPool", equals = 4.0, label = "talent-pool milestone: four recruited: var.TalentPool = 4.0" },
+  { json = "observations.?label=milestone: four recruited.var.HadrianRecruited", equals = 1.0, label = "talent-pool milestone: four recruited: var.HadrianRecruited = 1.0" },
+  { json = "observations.?label=final: VMSTopsTalentPool 60.stage", equals = 60, label = "talent-pool final: VMSTopsTalentPool 60: stage = 60" },
+  { json = "observations.?label=final: VMSTopsTalentPool 60.done.60", equals = true, label = "talent-pool final: VMSTopsTalentPool 60: done.60 = true" },
+  { json = "observations.?label=final: VMSTopsTalentPool 60.completed", equals = true, label = "talent-pool final: VMSTopsTalentPool 60: completed = true" },
+  { json = "steps.*.error", count = 0, label = "talent-pool: no step fails" },
+  { json = "given_errors.*", count = 0, label = "talent-pool: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and data notes are in the walk4 main-quest/faction group's report (issue #918)"

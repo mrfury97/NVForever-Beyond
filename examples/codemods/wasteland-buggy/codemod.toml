@@ -1,0 +1,21 @@
+id = "wasteland-buggy"
+name = "Wasteland Buggy"
+version = "0.2.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "MIT OR Apache-2.0"
+description = "Zero-ESP drivable 4-wheel Mojave Desert Buggy with articulated PBR .glb wheels, suspension, headlights, RPM audio, tire dust, vehicle trunk, and 2D HUD speedometer."
+permissions = [
+    "vehicles.control",
+    "events",
+    "input.bind",
+    "vfx.draw",
+    "audio.play",
+    "ui.overlay",
+    "ui",
+    "game.read",
+    "script.functions",
+]
+function-prefix = "Buggy_"

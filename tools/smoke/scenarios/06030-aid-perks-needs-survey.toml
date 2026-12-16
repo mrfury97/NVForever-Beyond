@@ -1,0 +1,30 @@
+[[scenario]]
+name = "aid-perks-needs-survey"
+kind = "tool"
+source = "aid leftovers (docs/spec-notes/aid-items.md §6, §10-§12): the masters' perk entry points and need stages; three Buffouts with Chemist and Chem Resistant then a five-hour wait; Hardcore needs over three hours slept"
+areas = ["aid", "perks", "hardcore"]
+paths = ["crates/fnv-game/src/perks.rs", "crates/fnv-game/src/needs.rs", "crates/fnv-game/src/aid.rs", "crates/fnv-game/src/data.rs", "crates/fnvtool/src/actor_aid.rs"]
+commands = [
+  ["actor", "aid", "--schema", "schemas/fnv", "{data}", "FalloutNV.esm", "--item", "Buffout", "--perks", "--use", "Buffout", "--use", "Buffout", "--use", "Buffout", "--perk", "Chemist", "--perk", "ChemResistant", "--seconds", "1", "--wait", "5"],
+  ["actor", "aid", "--schema", "schemas/fnv", "{data}", "FalloutNV.esm", "--item", "WaterPurified", "--hardcore", "--set", "Dehydration:195", "--set", "SleepDeprivation:250", "--use", "WaterPurified", "--use", "NukaCola", "--seconds", "1", "--wait", "3", "--sleep"],
+]
+# §10: 109 perks with entry point effects; one Chem Resistant (23), Chemist and the chem
+# challenge perk (25), Lead Belly (44). §11: five stages per need. Chemist doubles 240 s
+# to 480 s; usage 90 gives 0.2, Chem Resistant halves it; Buffout's +20 capacity outlasts
+# 5 hours (600 s) of a 1,440 s effect. Hardcore: 3 hours slept take Sleep Deprivation 235
+# by 58 an hour, 60 off then the hour's 2 back (#1177: the owner's table 2026-10-23 and
+# 3 hours slept from 0 ending at 2 in the original), to 61; Hunger rises by 3 x 4, whole
+# points (it was 55 and 3 x 4.8 before #1177).
+expect = [
+  { json = "perks.count", equals = 109 },
+  { json = "perks.entries_by_entry_point.23", equals = 1 },
+  { json = "perks.entries_by_entry_point.25", equals = 2 },
+  { json = "perks.entries_by_entry_point.44", equals = 1 },
+  { json = "need_stages.Dehydration.#", equals = 5 },
+  { json = "use.uses.*.changes.*.duration", equals = 480.0, count = 3, label = "the first Buffout's three effects last 480 s" },
+  { json = "use.uses.?item=Buffout.addiction.chance", range = [0.0999, 0.1001], label = "the third Buffout's addiction chance 0.1" },
+  { json = "use.wait.values_after.carry_capacity", equals = 220.0 },
+  { json = "use.stage_changes.*.spell", equals = "SleepDeprivation200" },
+  { json = "use.wait.values_after.Sleep Deprivation", range = [60.9, 61.1] },
+  { json = "use.wait.values_after.Hunger", range = [12.03, 12.05] },
+]

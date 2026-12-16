@@ -1,0 +1,17 @@
+[[scenario]]
+name = "resurrect-actor"
+source = "docs/design/script-function-coverage.md section 5 item 4, docs/spec-notes/resurrect.md: Ringo in the gas station is given three Stimpaks, killed (his ragdoll drops), one taken from his corpse, then raised with ResurrectActor 0; his corpse goes, a fresh body stands where his body lay and his packages take him up; he keeps what is left of his items (capture rs1, 2026-10-17)"
+areas = ["combat", "ragdoll", "scripting"]
+paths = ["engine/nvforever/src/resurrect.rs", "crates/fnv-game/src/resurrect.rs", "engine/nvforever/src/ragdoll.rs", "engine/nvforever/src/deaths.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONSOLE = "10:00104C7D.removeallitems;10.3:00104C7D.additem 00015169 3;10.6:00104C7D.getitemcount 00015169;11:00104C7D.killactor;16.7:00104C7D.getdead;17:00104C7D.removeitem 00015169 1;17.3:00104C7D.resurrectactor 0;17.6:00104C7D.getdead;18:00104C7D.getitemcount 00015169;18.5:close" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--no-messages"]
+run_seconds = 26
+expect = [
+  { re = 'console: GetItemCount on .*>> 3\.00', label = "Ringo carries the three Stimpaks given" },
+  { re = 'console: GetDead on .*>> 1\.00', label = "Ringo is dead" },
+  { re = 'resurrect: 0x00104C7D \(GSRingo\) alive again \(animate 0\): its (ragdoll|death pose) taken away', label = "his corpse is taken away" },
+  { re = 'console: GetDead on .*>> 0\.00', label = "Ringo is alive" },
+  { re = 'console: GetItemCount on .*>> 2\.00', label = "one Stimpak taken from the corpse, two still carried alive (capture rs1)", known_failing = "#7395: o43 (2026-12-13, #7739) saw ResurrectActor 0 take back what a placed reference was given (Easy Pete's 123 caps), and ours follows it since; rs1 saw Ringo keep given Stimpaks under the same flag. The two captures disagree; observer check 7395-resurrect-actor-items-and-picks step 4 repeats rs1" },
+  { re = 'resurrect: 0x00104C7D drawn standing again [\d.]+ s after, package \S', label = "drawn standing, running a package" },
+]
+order = [[{ re = 'GetDead on .*>> 1\.00' }, { re = 'resurrect: 0x00104C7D \(GSRingo\) alive again' }, { re = 'resurrect: 0x00104C7D drawn standing again' }]]

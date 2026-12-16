@@ -1,0 +1,12 @@
+[[scenario]]
+name = "lucky38-door-repair-write"
+source = "#6059: a save made before v0.7.0 by a player who went into the Lucky 38 past Victor, so the outer door was never opened, with House since neutralized: nothing in the data opens the door again. The first half writes such a save (the globals set by console); lucky38-door-repair-load loads it, so run them together"
+areas = ["save", "doors"]
+paths = ["crates/fnv-game/src/save_repairs.rs"]
+env = { NVFOREVER_HOME = "lucky38-repair-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "6:set VStoryEventVisitsLucky38 to 1;set VStoryEventMrHouseNeutralized to 1;8:Lucky38EntranceDoorActor.getopenstate;10:save smoke-lucky38-6059;11:close" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=3453,5400,1100", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'console: GetOpenState on \S+ >> 1\.00', count = 0, label = "the outer door is still shut when the save is made" },
+  { re = 'save: wrote .*smoke-lucky38-6059\.nvfsave \(manual', label = "the stuck save is written" },
+]

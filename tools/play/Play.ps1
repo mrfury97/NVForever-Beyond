@@ -67,7 +67,7 @@ param(
 . (Join-Path $PSScriptRoot 'NVForever.ps1')
 
 # Args: nvforever arguments. Env: test aids. Cam: a free-camera view (no --play).
-# Positions are game units (x,y,z), from the smoke scenarios (tools/smoke/scenarios.toml)
+# Positions are game units (x,y,z), from the smoke scenarios (tools/smoke/scenarios/)
 # and the playtest notes; named exterior cells start above the cell's centre.
 $places = [ordered]@{
     NewGame           = @{ Note = 'New game: the opening in Doc Mitchell''s house'; Args = @('--new-game') }

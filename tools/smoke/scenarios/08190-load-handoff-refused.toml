@@ -1,0 +1,24 @@
+[[scenario]]
+name = "load-handoff-refused"
+source = "owner 2026-11-01 (#1357): a save that cannot be loaded opens the main menu with a message box saying why (the old run of a load no longer stays to fall back on) (engine/nvforever/src/handoff.rs, engine/nvforever/src/main.rs)"
+areas = ["save"]
+paths = ["engine/nvforever/src/handoff.rs", "engine/nvf-play/src/save.rs", "engine/nvf-play/src/main_menu.rs"]
+# The console's `load` only hands over for a file that is there (`p.exists()`), so it gets one
+# the run itself writes in its home: not a save, and the same path on Windows and Linux (#3488).
+env = { NVFOREVER_HOME = "handoff-refused-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = '20:load handoff-refused-home/settings-menu.json', NVF_PLAY_TEST_HANDOFF_EXIT = "1" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 90
+ends = "test aid NVF_PLAY_TEST_HANDOFF_EXIT: the new run took over and its main menu is in"
+expect = [
+  { re = 'load: handing over to a new run with --load .*settings-menu\.json', count = 1, label = "a new run starts for the load" },
+  { re = 'load: --load .*settings-menu\.json.*; opening the main menu', count = 1, label = "the new run cannot load the file and opens the main menu" },
+  { re = 'handoff: window shown after [\d.]+ s$', label = "the new window is shown (not past the time limit)" },
+  { re = 'load: the new run is about to open its GPU device after [\d.]+ s; ending this one', count = 1, label = "the old run ends before the new run opens its GPU device" },
+  { text = "the new run took over and its main menu is in; ending it", label = "the main menu is open" },
+  { re = 'load: message box not shown \(unattended run\): the save could not be loaded: --load .*settings-menu\.json', count = 1, label = "the player is told why (the box itself is skipped in unattended runs)" },
+]
+order = [[
+  { re = 'handoff: window shown after [\d.]+ s$', label = "the new window shows" },
+  { re = 'load: message box .*the save could not be loaded', label = "the box comes once the new window is up" },
+]]

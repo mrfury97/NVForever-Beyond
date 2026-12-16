@@ -1,0 +1,32 @@
+[[scenario]]
+name = "rtgi-entry-give-up"
+source = "[design, #3009] docs/design/rtgi-entry.md \"Late admission\": with the entry's switch on, its hold forced to a millisecond and its give-up limit to two (test aids NVF_PLAY_DEBUG_RTGI_ENTRY_LIMIT, NVF_PLAY_DEBUG_RTGI_ENTRY_GIVE_UP), Doc Mitchell's house is given up: the stock light for the whole visit, nothing solved bound, the worker stopped; the refusal rtgi-entry-timeout checked before late admission"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The screen may or may not have been let go first (the worker's stop and the frame's look race within a frame): the reason is the give-up limit's either way."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**",
+  "engine/nvf-rtgi-live/src/**", "engine/nvf-play/src/loading.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_ENTRY_LIMIT = "0.001", NVF_PLAY_DEBUG_RTGI_ENTRY_GIVE_UP = "0.002", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+order = [[
+  "rtgi entry: on, each interior lit under its loading screen within 0.001 s of its arming, else once solved within 0.002 s",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: refused, the give-up limit of 0\.002 s passed while the room was being solved.*; stock light for the visit', label = "the give-up limit runs out" },
+]]
+expect = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the visit, given up" },
+  "loading screen down after",
+]
+forbid = [
+  { re = 'rtgi: cell [0-9A-F]{8}, revision 2', label = "a volume bound after the give-up limit" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: admitted', label = "the visit is lit (given up)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: faded in after', label = "a fade after the give-up limit" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (the give-up limit forced)" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads failed for good (the give-up limit forced)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the entry's work on the queue (the give-up limit forced)" },
+  { text = "GPU validation error", label = "a validation error with the entry's work on the queue (the give-up limit forced)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the give-up limit forced)" },
+]

@@ -1,0 +1,5 @@
+scn NVFTimingGameScript
+Begin ScriptEffectStart
+  set NVFTimingGameSaw to NVFTimingMarker
+  set NVFTimingGameCount to NVFTimingGameCount + 1
+End

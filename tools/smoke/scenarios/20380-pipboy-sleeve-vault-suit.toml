@@ -1,0 +1,16 @@
+[[scenario]]
+name = "pipboy-sleeve-vault-suit"
+source = "#2457 (docs/spec-notes/actors.md §1.2): an outfit with `Arms…` shapes still goes by its shapes' names under the raised Pip-Boy, with no arm partitions added"
+note = "the player wears the Vault 21 Jumpsuit (VaultSuit21 0x00104184) with the Pip-Boy 3000 in Goodsprings; the Pip-Boy comes up at 4 s, a frame at 7 s: the blue sleeve to the device as before"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "00104184", NVF_PLAY_TEST_PIPBOY = "4:open", NVF_PLAY_TEST_SHOTS = "7:pipboy_sleeve_vault_suit.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 9
+expect = [
+  { re = 'player First rig part armor \S+ \S*vaultsuit\S*: shapes \[[^\]]*"Arms[^\]]*"PipBoyOn[^\]]*\]', label = "the suit's Arms shapes and PipBoyOn sleeve are drawn" },
+  { re = 'test aid: pipboy Open at', label = "the Pip-Boy comes up" },
+]
+forbid = [
+  { re = 'no Arms shape, the arm partitions of', label = "an outfit with Arms shapes is drawn by partitions" },
+]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "perk-computer-whiz"
+source = "perk audit 2026-10-23 §3.4, owner 2026-10-24: Computer Whiz gives one more try at a locked-out terminal (docs/spec-notes/perk-entry-points.md §7)"
+note = "the hacking scenario's Easy terminal (BisonSteve01, 000D74D5) at Science 25 with the perk ComputerWhiz: four wrong words lock it out; opened again it can be hacked once more; four more wrong words lock it out for good"
+areas = ["hacking", "terminal", "perks"]
+paths = ["crates/fnv-game/src/terminal.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:perk:ComputerWhiz", NVF_PLAY_TEST_TERMINAL = "30:science:25,31:open:000D74D5,33:wrong,34:wrong,35:wrong,36:wrong,38:power,40:open:000D74D5,42:wrong,43:wrong,44:wrong,45:wrong,47:power,49:open:000D74D5" }
+args = ["--cell", "BisonSteve01", "--play", "--no-voice"]
+run_seconds = 54
+order = [[
+  "terminal: open 0x000D74D5",
+  "wrong word, no attempts left: the terminal is locked for good",
+  "terminal: 0x000D74D5 is locked out; Ignore Locked Terminal (Computer Whiz) gives one more try",
+  { re = 'terminal: open 0x000D74D5 .*: hacking, Easy', label = "the terminal can be hacked again" },
+  "wrong word, no attempts left: the terminal is locked for good",
+  { re = 'terminal: open 0x000D74D5 .*: locked out for good', label = "the second lock-out is for good" },
+]]

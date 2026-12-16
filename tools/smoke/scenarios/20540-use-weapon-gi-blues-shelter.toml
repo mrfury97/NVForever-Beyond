@@ -1,0 +1,13 @@
+[[scenario]]
+name = "use-weapon-gi-blues-shelter"
+source = "[design, #2652, #2715 shooter half] The King's INFO 0x0012931B effect starts the staged NCR fight; VFSNCRBarker01REF's Repeat Fire package targets VFSPacerBusShelterREF (STAT 0x0011BD4E), as supplied in #2652's last comment."
+note = "[design, #2652 w4] MoveTo uses Pacer's cower marker 0x001293EC in FreesideNorthWorld, retaining player coordinates (-3961,4646,1133). The barker at grid (-2,1) is within the default two-cell loaded radius of player grid (-1,1). The King's effect starts the package; expectations are unchanged. Pacer's cover pose belongs to separate work."
+areas = ["combat", "use-weapon", "quests"]
+paths = ["engine/nvforever/src/use_weapon.rs", "engine/nvforever/src/use_weapon/**", "engine/nvforever/src/npc_combat.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:moveto:player:0x001293EC:-98:-588:84,5:start:VMS19,8:info:0x0012931B:VFSTheKingREF" }
+args = ["--world", "FreesideNorthWorld", "--play", "--hour", "12", "--no-voice", "--npc-packages", "all"]
+run_seconds = 70
+expect = [
+  { re = 'use weapon: VFSNCRBarker01REF .* uses .* on VFSPacerBusShelterREF.*on and on', label = "the barker repeats fire at the shelter", known_failing = "main 2026-11-16 (1790ab94a) and this branch: after the King's line 0x0012931B moves them, the barkers and the off-duty troopers choose no package at all in this aid-staged start (ai summary: 0 packages chosen), so the Use Weapon package never runs; the shooter change is covered by the engine tests" },
+  { re = 'use weapon summary: .*? (?P<n>\d+) shots \(', range = [1, 100000], label = "the staged fight fires shots", known_failing = "main 2026-11-16 (1790ab94a) and this branch: after the King's line 0x0012931B moves them, the barkers and the off-duty troopers choose no package at all in this aid-staged start (ai summary: 0 packages chosen), so the Use Weapon package never runs; the shooter change is covered by the engine tests" },
+]

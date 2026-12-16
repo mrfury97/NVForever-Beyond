@@ -1,0 +1,13 @@
+[[scenario]]
+name = "creature-sounds-aware"
+source = "issue #989 (docs/spec-notes/audio.md §16.1): a creature that becomes aware plays no Aware sound unless a clip key names it; the original's radscorpions and lakelurk kings played none (observer batch o28). Until then (playtest list 7 item 46) it was played on becoming aware"
+note = "three radscorpions (CrRadscorpion1Small 0x0001CF9D; its AudioTemplateRadScorpion lists Aware at a 75 % chance (CSDC 75), no clip has an Aware key) placed at the player in Goodsprings at 3, 6 and 9 s; god mode; they notice the player and fight without an Aware sound"
+areas = ["creature-sounds", "audio"]
+paths = ["engine/nvforever/src/anim_sounds.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:CrRadscorpion1Small:1,6:call:player:PlaceAtMe:CrRadscorpion1Small:1,9:call:player:PlaceAtMe:CrRadscorpion1Small:1" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 20
+expect = [
+  { re = 'anim sounds summary:.*creatures: [1-9]\d* sounds', label = "the radscorpions sound their keys" },
+  { re = 'anim sounds summary:.*creatures: \d+ sounds \([^)]*\bAware [1-9]', count = 0, label = "no Aware sound on noticing the player" },
+]

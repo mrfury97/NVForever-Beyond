@@ -1,0 +1,18 @@
+[[scenario]]
+name = "ambient-occlusion-interior-underpass"
+source = "[design] docs/design/graphics-enhanced.md §3.1.2, [design, #3075] ('run smoke tests for all the features ... DLSS off and on, Novac and some random interior'): the enhanced look's ambient occlusion in the lighting with the multi-bounce fit, walking in UnderpassRanchInterior01, a random interior, without a rendering or pipeline error. Pictures are checked by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/ssao.rs", "engine/nvforever/src/ssao_lighting.rs", "engine/nvforever/src/ssao_lighting.wesl", "engine/nvforever/src/ssao_lighting/hook.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MOVE = "8:1:0:walk,14:0:1:walk,20:0:0" }
+args = ["--cell", "UnderpassRanchInterior01", "--play", "--hour", "12", "--no-voice", "--no-messages", "--graphics", "enhanced"]
+run_seconds = 28
+expect = [
+  { text = "in the lighting: on the ambient light and on lamps without a shadow by 1, exponent 1, multi-bounce by surface colour", label = "the occlusion in the lighting with the multi-bounce fit (UnderpassRanchInterior01, a random interior)" },
+  { text = "ambient occlusion: on the ambient light in the lighting (main camera)", label = "the bindings on the main camera (UnderpassRanchInterior01, a random interior)" },
+]
+forbid = [
+  { text = "ambient occlusion: off the lighting", label = "the occlusion fell off the lighting (UnderpassRanchInterior01, a random interior)" },
+  { text = "DeviceLost", label = "the GPU device was lost, ambient occlusion (UnderpassRanchInterior01, a random interior)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error, ambient occlusion (UnderpassRanchInterior01, a random interior)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good, the hooked lighting (UnderpassRanchInterior01, a random interior)" },
+]

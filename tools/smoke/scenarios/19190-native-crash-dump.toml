@@ -1,0 +1,21 @@
+[[scenario]]
+name = "native-crash-dump"
+source = "#2055, docs/design/player-reports.md section 3.2 (#1425, #1825): a native crash leaves a minidump beside the run log (engine/nvforever/src/native_crash.rs)"
+areas = ["crash"]
+paths = ["engine/nvforever/src/native_crash.rs", "engine/nvforever/src/crash.rs", "engine/nvforever/src/foreign_modules.rs"]
+# Windows only: the minidump is that side's evidence; native-crash-signal covers Linux.
+requires = ["WINDIR"]
+# A thread of its own writes to an unmapped address 5 s after the first frame: the process ends with 0xC0000005.
+env = { NVFOREVER_HOME = "native-crash-home", NVF_PLAY_TEST_NATIVE_CRASH = "5" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 30
+exit = 3221225477
+# The run ends at the crash: its last line is the crash's, not "run finished".
+ends = "test aid NVF_PLAY_TEST_NATIVE_CRASH: an access violation now"
+expect = [
+  { re = 'native crash, exception 0xC0000005; dump written to .*crash-\d{8}-\d{6}-\d+\.dmp', label = "the dump beside the run log" },
+  { re = '\.dmp; at 0x[0-9A-F]+ nvforever\.exe\+0x[0-9A-F]+', label = "where the code was: the game's own module and the offset (#4958)" },
+  { re = 'native crash inside an overlay', max = 0, label = "no overlay named for a crash in the game's own code" },
+  { re = 'native crash on a thread that ran no NVForever code', max = 0, label = "the crashing thread's unwound frames include the game's own (#6058)" },
+  { re = 'foreign modules: ', max = 0, label = "nothing foreign loaded from the program folder (#6058)" },
+]

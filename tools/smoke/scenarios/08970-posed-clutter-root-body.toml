@@ -1,0 +1,14 @@
+[[scenario]]
+name = "posed-clutter-root-body"
+source = "issue #6068 (docs/spec-notes/dead-on-spawn.md §5.4): on the Sunset Sarsaparilla factory floor a globe whose stand's body hangs on the model's root (its ball turned by its XRGD) and the hanging office lights (ceiling plate on the root) pose, the root keeping the reference's place; the unlit lights, a lamp and binoculars, whose one body hangs on the root, keep the file's pose without a refusal"
+areas = ["world", "ragdoll", "physics"]
+paths = ["engine/nvf-play/src/clutter_pose.rs", "engine/nvforever/src/world.rs", "engine/nvf-play/src/phys/prepare.rs", "crates/fnv-world/src/xrgd.rs", "crates/fnv-collide/src/nif.rs"]
+args = ["--cell", "SSHQ01", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'clutter pose: 0x00103B28 \S*globe01\.nif drawn in its stored pose \(2 bodies\)', label = "the globe with a body on its root poses" },
+  { re = 'phys: 0x00103B28 \S*globe01\.nif: collision posed from XRGD \(2 bodies\)', label = "its collision lies with the drawing" },
+  { re = 'clutter pose: 0x00107F0D \S*offrmlighthanging01\.nif drawn in its stored pose \(3 bodies\)', label = "a hanging office light poses" },
+  { re = 'phys: 0x00107F0D \S*offrmlighthanging01\.nif: collision posed from XRGD \(3 bodies\)' },
+  { re = 'its XRGD does not fit', count = 0, label = "no model refused: a lone body on the root takes the first entry" },
+]

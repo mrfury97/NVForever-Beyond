@@ -1,0 +1,15 @@
+[[scenario]]
+name = "wild-wasteland-fridge-skeleton"
+source = "issue #2339 (docs/spec-notes/dead-on-spawn.md §5.3): the Wild Wasteland refrigerator skeleton 0x000ED565 (MSTT Skeleton50sCasualMale, XRGD) hangs on WildWastelandEnabler 0x000ED563, which starts disabled, so render streaming leaves it to script_draw; enabled the way the trait's script does (0x000ED563.enable 1), it is drawn in its stored pose like a skeleton enabled from the start, its collision posed with it; a frame in target/smoke (wild_wasteland_fridge_skeleton.png)"
+note = "the player stands about 220 units east of the skeleton and the open fridge 0x000ED566, looking west and down; the enabler is enabled from the console at 8 s, the frame taken at 12 s"
+areas = ["world", "scripts", "ragdoll", "physics"]
+paths = ["engine/nvf-play/src/script_draw.rs", "engine/nvf-play/src/clutter_pose.rs", "crates/fnv-world/src/xrgd.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "8:000ED563.enable 1;8.3:close", NVF_PLAY_TEST_SHOTS = "12:wild_wasteland_fridge_skeleton.png" }
+args = ["--play", "--world", "WastelandNV", "--pos=-62000,-10520,7150", "--heading", "270", "--pitch", "-20", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = 'reference 0x000ED565 drawn \(enabled at run time\): \S*skeletonmale50scasual\.nif', label = "the enabler's child is drawn by script_draw" },
+  { re = 'clutter pose: 0x000ED565 \S*skeletonmale50scasual\.nif drawn in its stored pose, enabled at run time \(16 bodies\)', count = 1, label = "drawn in its stored pose, logged once" },
+  { re = 'phys: 0x000ED565 \S*skeletonmale50scasual\.nif: collision posed from XRGD \(16 bodies\)', label = "its collision lies with the drawing" },
+  { re = 'clutter pose: \S*skeletonmale50scasual\.nif: its XRGD does not fit', count = 0, label = "its XRGD fits its model" },
+]

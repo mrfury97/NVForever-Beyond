@@ -472,6 +472,36 @@ pub enum XExpr {
     },
 }
 
+impl XExpr {
+    /// The tree's depth (a leaf is 1), measured without recursion so a tree of any depth
+    /// can be measured; a lambda's statements are its own and not counted, its `value`
+    /// is. Stops counting at `cap`: the answer is then at least `cap`.
+    pub fn depth_capped(&self, cap: usize) -> usize {
+        let mut deepest = 0;
+        let mut todo: Vec<(&XExpr, usize)> = vec![(self, 1)];
+        while let Some((e, d)) = todo.pop() {
+            deepest = deepest.max(d);
+            if deepest >= cap {
+                return deepest;
+            }
+            let d = d + 1;
+            match e {
+                XExpr::Call { call } => {
+                    todo.extend(call.on.iter().map(|o| (&**o, d)));
+                    todo.extend(call.args.iter().map(|a| (a, d)));
+                }
+                XExpr::Unary { e, .. } => todo.push((e, d)),
+                XExpr::Binary { l, r, .. } => todo.extend([(&**l, d), (&**r, d)]),
+                XExpr::Member { l, .. } => todo.push((l, d)),
+                XExpr::Assign { target, value, .. } => todo.extend([(&**target, d), (&**value, d)]),
+                XExpr::Lambda { value, .. } => todo.extend(value.iter().map(|v| (&**v, d))),
+                XExpr::Num { .. } | XExpr::Str { .. } | XExpr::Var { .. } | XExpr::Ref { .. } | XExpr::Enum { .. } | XExpr::Axis { .. } => {}
+            }
+        }
+        deepest
+    }
+}
+
 /// The event code NVForever gives a `Begin Function {…}` block (a user-defined function,
 /// [documented: User Defined Function]); the vanilla codes end far below it (the
 /// catalogue's `begin_blocks`). Its parameter block lists the parameter variables.

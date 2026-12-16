@@ -395,7 +395,11 @@ pub fn load(game: &mut Game<'_>, files: Box<dyn Source + Send + Sync>, paths: im
         match ui.load_menu(files.as_ref(), path) {
             Ok(root) => {
                 if *name == "HUDMainMenu" {
-                    crate::ui_hud::build(&mut ui);
+                    // The HUD's words from the load order's settings, else ours (#5956).
+                    crate::ui_hud::build_named(&mut ui, &|setting, ours| match game.world.setting_value(setting) {
+                        Some(Setting::Str(v)) if !v.trim().is_empty() => v.trim().to_string(),
+                        _ => fnv_util::words::tr(ours).to_string(),
+                    });
                 }
                 if ysi_present {
                     let code = class_code(&ui, root);

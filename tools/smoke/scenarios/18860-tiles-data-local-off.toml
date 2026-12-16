@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-data-local-off"
+source = "[design] pipboy.md section 5.3.1: without the switch the Local Map is the hand-built page: nothing of the tile page runs, no runtime picture is given, and its outline, Place Marker and drag work as before"
+note = "the same steps and times as tiles-data-local. Shots to compare with it."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/view.rs", "engine/nvf-play/src/pipboy/data/outline.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=0,16:point=527:350,17:placemarker,18:key=use,20:drag=-1500:0,24:tab=2,26:close", NVF_PLAY_TEST_SHOTS = "19:tiles_data_local_off.png,23:tiles_data_local_dragged_off.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 29
+expect = [
+  { re = 'tiles: MapMenu|MapMenu drawn by hand|question box over the tiles', count = 0, label = "switch off: nothing of the tile page runs" },
+  { re = 'pipboy data: local map outline \d+x\d+ samples 96 apart, [1-9]\d* landed \(exterior\)', min = 2, label = "switch off: the outline made, and again after the drag, as before" },
+  { re = 'pipboy map: custom marker placed at \(-?\d+, -?\d+\)', count = 1, label = "switch off: Place Marker on the Local Map, as before" },
+  { text = "pipboy data: map dragged by (-1500, 0)", count = 1, label = "switch off: the drag, as before" },
+]
+order = [["pipboy map: custom marker placed at", "pipboy data: map dragged by (-1500, 0)"]]

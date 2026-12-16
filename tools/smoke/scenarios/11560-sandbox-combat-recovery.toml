@@ -1,0 +1,22 @@
+[[scenario]]
+name = "sandbox-combat-recovery"
+source = "docs/design/alert.md §5: sandbox interruption cancels the abandoned activity and reservations; #1497"
+note = "The phase-gated resident aid waits for rendered Chet to have a real ToObject follower, calls StartCombat, observes production combat movement, calls StopCombat, and requires a fresh completed sandbox activity under the same package. A timeout or package replacement fails setup/recovery. No AI state is repaired by the aid."
+areas = ["ai", "combat"]
+paths = ["crates/fnv-ai/src/alert.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/sandbox.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/residents/sandbox_interrupt.rs"]
+args = ["--cell", "GSGeneralStore", "--play", "--npc-packages", "GSChetRef", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SANDBOX_INTERRUPT = "GSChetRef:pending:player:stop" }
+run_seconds = 220
+expect = [
+  { re = 'sandbox interruption: precondition .*phase=Some\(ToObject\).*activity=Some\(Travelling\) follower=true', count = 1, label = "a real pending object walk before combat" },
+  { re = 'sandbox interruption: PASS .*mode=Stop', count = 1, label = "a new activity completed after StopCombat" },
+  { re = 'sandbox interruption: (FAIL|invalid)', count = 0, label = "setup and recovery remained valid" },
+]
+order = [[
+  'sandbox interruption: precondition',
+  'sandbox interruption: StartCombat',
+  'sandbox interruption: combat takeover',
+  'sandbox interruption: StopCombat',
+  'sandbox interruption: recovered',
+  'sandbox interruption: PASS',
+]]

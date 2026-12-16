@@ -357,7 +357,7 @@ impl Ragdolls {
         for (b, &n) in bones.iter().enumerate() {
             body_of[n] = Some(b);
         }
-        Some(Corpse { data: rag, bones, body_of, live: false, velocity: [0.0; 3], settled: false, lifts: 0, laid_out: false, ragdolled: false, calm: 0.0, since: Vec::new(), window: 0.0, awake: 0.0, woken: Woken::Fresh, settle: None, hits: 0, settle_contacts: None, fell_here: false, capped: 0.0 })
+        Some(Corpse { data: rag, bones, body_of, live: false, velocity: [0.0; 3], settled: false, lifts: 0, laid_out: false, ragdolled: false, calm: 0.0, since: Vec::new(), window: 0.0, awake: 0.0, woken: Woken::Fresh, settle: None, hits: 0, settle_contacts: None, fell_here: false, capped: 0.0, place: None })
     }
 }
 
@@ -393,7 +393,7 @@ pub struct Corpse {
     /// Per ragdoll body, its bone's index in the skeleton.
     bones: Vec<usize>,
     /// Per skeleton node, the ragdoll body on it.
-    body_of: Vec<Option<usize>>,
+    pub(crate) body_of: Vec<Option<usize>>,
     /// The ragdoll is in the physics world.
     pub live: bool,
     /// It died in sight here and its ragdoll took the pose as it was (`deaths.rs`): a co-op
@@ -431,6 +431,23 @@ pub struct Corpse {
     /// ragdoll, then its fastest-turning body: `RagdollContacts::summary`).
     hits: u32,
     settle_contacts: Option<(fnv_phys::RagdollContacts, String)>,
+    /// Where the player was when its ragdoll was put in the world: the physics space and
+    /// worldspace (`PhysState::space`, `PhysState::worldspace`). Its bodies stay in the
+    /// world for a moment after the player travels, and are measured against the new
+    /// place's ground at the same x and y until it is set aside; it is not built again
+    /// until the player is back there ([`same_place`], #2753).
+    place: Option<(nvf_play::phys::cells::Space, u32)>,
+}
+
+/// Whether a ragdoll put in the world at `built` (space, worldspace) is in the place the
+/// player is in now (`here`). One built in another place (an interior's corpse while the
+/// player has just stepped outside) is set aside, its resting pose kept for its return,
+/// and is not checked against this place's terrain: the Silver Rush's corpses, 290 units
+/// below Freeside's land at their x and y, were read as fallen through and lifted 318
+/// units, and lay at the ceiling when the player came back in [observed: player report
+/// ed1c6222, build 0.9.2, #2753]. One with no place recorded counts as here.
+pub(crate) fn same_place(built: Option<(nvf_play::phys::cells::Space, u32)>, here: (nvf_play::phys::cells::Space, u32)) -> bool {
+    built.is_none_or(|b| b == here)
 }
 
 /// What set a ragdoll moving, for its time limit.
@@ -581,7 +598,7 @@ fn iso_of(b: &BodyState) -> Iso {
 
 /// The body part each ragdoll body reports when hit: the part whose bone chain holds the
 /// body's bone or the nearest bone above it, else the torso's, else none.
-fn body_parts(rig: &ActorRig, corpse: &Corpse, limbs: Option<&LimbRig>) -> Vec<u8> {
+pub(crate) fn body_parts(rig: &ActorRig, corpse: &Corpse, limbs: Option<&LimbRig>) -> Vec<u8> {
     let Some(limbs) = limbs else { return Vec::new() };
     let part_of = |node: usize| limbs.chains.iter().find(|(_, _, chain, _)| chain.contains(&rig.nodes[node])).map(|c| c.0);
     let torso = limbs.chains.iter().find(|c| c.1 == Limb::Torso).map(|c| c.0);
@@ -629,6 +646,11 @@ fn start(
         let actor = any.0.is_some();
         let rig = rig_of(any);
         if c.live || !vis.get() {
+            continue;
+        }
+        // Set aside in another place (`pose`): built again only once the player is back
+        // there, not against this place's ground at the same x and y (#2753).
+        if !same_place(c.place, (phys.space, phys.worldspace)) {
             continue;
         }
         if c.lifts > MAX_LIFTS {
@@ -722,6 +744,7 @@ fn start(
             continue;
         }
         c.live = true;
+        c.place = Some((phys.space, phys.worldspace));
         // Its sinking is logged again for this start (`note_sinking`).
         ragdolls.sank.remove(&rig.reference);
         c.ragdolled = true;
@@ -876,7 +899,7 @@ pub(crate) fn pose(
     mut ragdolls: ResMut<Ragdolls>,
     mut corpses: Query<(AnyRig, &mut Corpse, &InheritedVisibility)>,
     globals: Query<&GlobalTransform>,
-    mut transforms: Query<&mut Transform>,
+    (mut transforms, living): (Query<&mut Transform>, Option<Res<crate::codemod_rig::PoweredRigs>>),
 ) {
     // The physics time stepped since the last frame: none while a menu or a message box
     // holds the world. Counting the frame's time instead, a body killed just before a
@@ -922,7 +945,11 @@ pub(crate) fn pose(
         };
         let Some(first) = nodes.iter().flatten().next().map(|b| b.translation) else { continue };
         let rest = || nodes.iter().map(|b| b.as_ref().map(iso_of)).collect::<Vec<_>>();
-        if !phys.ready_at(first) {
+        let moved_away = !same_place(c.place, (phys.space, phys.worldspace));
+        if moved_away || !phys.ready_at(first) {
+            if moved_away {
+                info!("ragdoll: actor {id:08X} set aside: the player left the place it lies in (its pose kept)");
+            }
             // The ground under it is gone: keep the pose for when it is back.
             ragdolls.rest.insert(id, rest());
             if !phys.world.ragdoll_asleep(id) {
@@ -1162,8 +1189,10 @@ pub(crate) fn pose(
         }
         c.settled = asleep;
     }
-    // Ragdolls whose actor is no longer drawn: remember where they lie.
-    let gone: Vec<u32> = phys.world.ragdolls().filter(|&id| !seen.contains(&id) && !phys.world.is_object_ragdoll(id)).collect();
+    // Ragdolls whose actor is no longer drawn: remember where they lie. A living actor's
+    // rig (a code mod's, `codemod_rig`) is no corpse's and is left to its own system.
+    let living = |id: u32| living.as_deref().is_some_and(|r| r.holds(id));
+    let gone: Vec<u32> = phys.world.ragdolls().filter(|&id| !seen.contains(&id) && !phys.world.is_object_ragdoll(id) && !living(id)).collect();
     for id in gone {
         if let Some(nodes) = phys.world.ragdoll_nodes(id) {
             ragdolls.rest.insert(id, nodes.iter().map(|b| b.as_ref().map(iso_of)).collect());
@@ -1244,7 +1273,7 @@ fn probe(phys: &PhysState, ragdolls: &mut Ragdolls, c: &Corpse, id: u32, how: &'
 /// Set the local transforms of the bones that have a body so that they stand where their
 /// bodies are. Nodes are in parent-first order; a node without a body keeps its local
 /// transform under its parent.
-fn write_bones(rig: &ActorRig, c: &Corpse, bodies: &[Option<BodyState>], globals: &Query<&GlobalTransform>, transforms: &mut Query<&mut Transform>) {
+pub(crate) fn write_bones(rig: &ActorRig, c: &Corpse, bodies: &[Option<BodyState>], globals: &Query<&GlobalTransform>, transforms: &mut Query<&mut Transform>) {
     let Ok(root) = globals.get(rig.nodes[0]).map(|g| g.affine()) else { return };
     let scale = root.matrix3.x_axis.length();
     let n = rig.nodes.len().min(rig.skel.parents.len());
@@ -1326,6 +1355,21 @@ fn report(mut exit: MessageReader<AppExit>, ragdolls: Res<Ragdolls>, phys: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ragdoll_built_in_another_place_is_not_here() {
+        use nvf_play::phys::cells::Space;
+        const FREESIDE: u32 = 0x0010_BEEA;
+        let silver_rush = Some((Space::Interior(0x0010_E029), FREESIDE));
+        // The player stepped out of the Silver Rush into Freeside: its corpses are not here.
+        assert!(!super::same_place(silver_rush, (Space::Exterior, FREESIDE)));
+        // Back inside, they are.
+        assert!(super::same_place(silver_rush, (Space::Interior(0x0010_E029), FREESIDE)));
+        // From one worldspace to another, both outdoors.
+        assert!(!super::same_place(Some((Space::Exterior, FREESIDE)), (Space::Exterior, 0x000D_A726)));
+        // No place recorded: counts as here.
+        assert!(super::same_place(None, (Space::Exterior, FREESIDE)));
+    }
 
     /// #2083: a ragdoll held at its time limit counts as still moving only when its last
     /// calm window was not calm; one calm by then (or whose settle its calm began) is held

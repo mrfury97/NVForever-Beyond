@@ -1,0 +1,40 @@
+[[scenario]]
+name = "rtgi-window-sun"
+source = "[design, #3009 exterior, the sun] docs/design/rtgi-volume.md \"The exterior window: the sun\": with NVF_PLAY_DEBUG_RTGI_WINDOW=1 at Goodsprings at hour 9 (a low sun), standing in the street before the Prospector Saloon's porch: the window's scene takes the frame's light and says once that the sun is bounced (its direction and display value), points are solved with it, and the line of the light solved in comes with the solving's line"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid). The porch's floor and the saloon's wall should take the street's sunlit bounce; NVF_PLAY_DEBUG_RTGI_SKY_VIEW=1 shows the bounce alone, NVF_PLAY_DEBUG_RTGI_SUN_GAIN=2 doubles it."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume.wesl", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rtgi_volume/plan.rs",
+  "engine/nvforever/src/rtgi_collect/**", "engine/nvf-rtgi-live/src/**", "engine/nvf-rtgi/src/**",
+]
+# As rtgi-window-goodsprings: no pipeline or composed shader of another run, no scripts.
+env = { NVF_PLAY_SCRIPTS = "0", NVF_PLAY_DEBUG_RTGI_WINDOW = "1", NVF_PIPELINE_CACHE = "0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67200,3000,8600", "--heading", "300", "--hour", "9"]
+run_seconds = 45
+order = [[
+  "rtgi window: on (NVF_PLAY_DEBUG_RTGI_WINDOW=1)",
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: scene 1 around .*; take [0-9.]+ ms on the main thread, build', label = "the window's scene is taken and built" },
+  { re = '''rtgi window: [0-9A-F]{8} visit \d+: scene 1's light: the sun bounced with shadow rays, towards \(-?[0-9.]+, -?[0-9.]+, -?[0-9.]+\) display \([0-9.]+, [0-9.]+, [0-9.]+\); ambient \([0-9.]+, [0-9.]+, [0-9.]+\); \d+ lamps of the window's cells; sun gain 1\.00''', label = "the scene's light: the sun is bounced, once" },
+  { re = 'rtgi: exterior [0-9A-F]{8}, revision 4: a solved texture of \[66, 26, 264\] bound', label = "the sunlit window's texture is bound in the empty one's place" },
+  { re = 'rtgi window: (?P<n>\d+) points solved in', range = [1, 1000000000], label = "points are solved with the sun in the light" },
+]]
+expect = [
+  { re = '''rtgi window: [0-9A-F]{8} visit \d+: scene \d+'s light: the sun bounced''', count = 1, label = "one scene, one line of its light: the player stands" },
+  { re = 'rtgi window: the light solved in: sun towards \(-?[0-9.]+, (?P<n>-?[0-9.]+), -?[0-9.]+\) display', range = [0.05, 1.0], label = "the light solved in has the sun above the horizon (its direction's up part)" },
+  { re = 'rtgi window: \d+ points solved in [0-9.]+ s, sweep \d+ % \(pass \d+\), (?P<n>\d+) valid', range = [1, 1000000000], label = "the kernel says points are valid in the low sun" },
+  { re = 'rtgi: pipelines that read the volume: (?P<n>\d+) there, 0 to come, 0 failed', range = [1, 100000], label = "a pipeline that reads the sunlit window is there, none failed" },
+]
+forbid = [
+  { text = "rtgi window: recentred", label = "the window stays while the player stands at the porch" },
+  { re = 'rtgi window: .*(refused|not taken|not started|a panic)', label = "the sunlit window's scene, points or texture refused" },
+  { text = "the exterior's light not", label = "the exterior's light read and put into the kernel" },
+  { text = "nothing of a sun bounced", label = "a directional at hour 9" },
+  { re = 'rtgi window: .*ended', label = "the sunlit window stays for the visit" },
+  { text = "rtgi: unbound", label = "the sunlit window stays bound while the player stands" },
+  { re = 'rtgi: .*; the stock light', label = "the hook or the device refused the sunlit window" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the sun bounced" },
+  { text = "GPU validation error", label = "a validation error with the sun bounced" },
+  { text = "Shader validation error", label = "a shader that reads the window does not compile" },
+  { text = "failed and will not be tried again", label = "any pipeline that failed for good with the window driven" },
+]

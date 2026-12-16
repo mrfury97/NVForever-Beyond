@@ -1,0 +1,23 @@
+[[scenario]]
+name = "surface-buffer-on-single-sample"
+source = "[design, #6151] docs/design/graphics-enhanced.md §3.28: with NVF_PLAY_DEBUG_SURFACE_BUFFER=1 and one sample, the world camera's opaque pass writes the buffer's targets (engine/nvforever/src/surface_buffer.rs, vendored bevy_core_pipeline main_opaque_pass_3d_node.rs, bevy_pbr mesh.rs and material.rs): every opaque and alpha-tested material compiles with NVF_SURFACE_BUFFER and draws without a validation error, the landscape, grass and trees of Goodsprings at noon among them; the picture is checked against a run without the aid by hand"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid). Written 2026-12-12 for #6151 S1; S2's second target and NIF writer; first run on S2's branch 2026-12-13 on a dev-aids build (passes). Run it with the Vulkan validation layers on as well (plan of #6151, risk 2)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/surface_buffer.rs", "engine/nvforever/src/surface_buffer/", "engine/nvforever/src/surface_buffer_resolve.wesl", "engine/nvforever/src/surface_buffer_view.wesl", "engine/nvforever/src/surface_buffer_count.wesl", "engine/nvf-assets/src/surface_buffer.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/vendor/bevy_core_pipeline/src/core_3d/main_opaque_pass_3d_node.rs", "engine/vendor/bevy_pbr/src/material.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/vendor/bevy_pbr/src/render/forward_io.wesl", "engine/vendor/bevy_pbr/src/wireframe.rs"]
+env = { NVF_PLAY_DEBUG_SURFACE_BUFFER = "1", NVF_PLAY_TEST_SHOTS = "10:surface_buffer_on.png" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--msaa", "1", "--no-voice", "--no-messages"]
+run_seconds = 15
+manual = "surface_buffer_on.png in the run's folder: the same picture as a run without NVF_PLAY_DEBUG_SURFACE_BUFFER (nothing but the developer view reads the buffer)"
+expect = [
+  { re = 'surface buffer: on \(single-sample; targets Rgb10a2Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "said on once, with its two targets and its size" },
+]
+forbid = [
+  { text = "surface buffer: a view's opaque pass drew nothing", label = "the buffer's textures fit the main texture every frame" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the buffer's targets" },
+  { text = "GPU validation error", label = "a validation error with the buffer's targets" },
+  { text = "Shader validation error", label = "a material shader with NVF_SURFACE_BUFFER does not compile" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "DeviceLost", label = "the GPU device was lost with the buffer's targets" },
+  { text = "panicked", label = "no panic" },
+]

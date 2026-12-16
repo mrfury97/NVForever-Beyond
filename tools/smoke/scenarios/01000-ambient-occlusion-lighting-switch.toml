@@ -1,0 +1,33 @@
+[[scenario]]
+name = "ambient-occlusion-lighting-switch"
+source = "#2897 stage b, docs/design/graphics-enhanced.md §3.1.2: the row Off and on again in play (since 2026-11-19 a list: back at Performance, Off/Performance/Quality, [design, #3075]): the bindings go and come back (each said once), the estimate is said again at its new level, and the pause menu waits for the material pipelines the change rebuilds"
+areas = ["renderer", "graphics", "settings"]
+paths = [
+  "engine/nvforever/src/ssao*", "engine/nvforever/src/ssao_lighting/**", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/vendor/bevy_pbr/src/render/mesh*.rs",
+  "engine/nvforever/src/water.rs", "engine/nvforever/src/grass.rs", "engine/nvforever/src/tree.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-shader-tests/**",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "11:ambient-occlusion=Off,12.5:ambient-occlusion=Performance" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "ambient-occlusion"]
+run_seconds = 24
+order = [[
+  "ambient occlusion: on the ambient light in the lighting (main camera)",
+  "pause menu: open",
+  "settings: ambient-occlusion Off",
+  { text = "ambient occlusion: off the lighting", label = "the bindings go with the row" },
+  "settings: ambient-occlusion Performance",
+  { text = "ambient occlusion: on the ambient light in the lighting (main camera)", label = "and come back with it" },
+  { re = 'pause menu: resume after graphics change: pipelines waited [\d.]+ s, pending 0, capped false$' },
+]]
+expect = [
+  { text = "ambient occlusion: on the ambient light in the lighting (main camera)", count = 2, label = "on at the start and again after the row" },
+  { text = "ambient occlusion: off the lighting", count = 1, label = "off once" },
+  { re = 'ambient occlusion: ground-truth estimate \(GTAO\), 2 slices x 4 steps .*, level Quality$', count = 1, label = "the start at Quality" },
+  { re = 'ambient occlusion: ground-truth estimate \(GTAO\), 1 slice x 4 steps .*, level Performance$', count = 1, label = "back on at Performance: one slice" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the bindings come and go" },
+  { text = "Shader validation error", label = "a material shader with NVF_AMBIENT_OCCLUSION does not compile" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "capped true", label = "the pipelines the switch rebuilds within the resume wait" },
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

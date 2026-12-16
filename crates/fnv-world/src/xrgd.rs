@@ -46,8 +46,14 @@ pub fn posable(sig: &[u8; 4]) -> bool {
 /// skeleton's `XRGD` — takes the first `bodies` entries, when the model has at least two
 /// bodies [observed: `skeletontorsonaked.nif`'s five bodies, Torso, Head, RightUpArm,
 /// RightForeArm, RightHand, are the first five of the whole clothed skeleton's fifteen,
-/// so its fifteen-entry `XRGD` poses them by its first five entries].
-pub fn matching(entries: usize, bodies: usize) -> Result<usize, &'static str> {
+/// so its fifteen-entry `XRGD` poses them by its first five entries], or when its one
+/// body hangs on the mesh root (`lone_on_root`, issue #6068) [observed: the extra entries
+/// of every such reference in FalloutNV.esm repeat another model's below-root nodes —
+/// the hanging office light's two, the globe's ball — so they name nodes this model does
+/// not have; the first entry is the root body's, which keeps the reference's place
+/// (dead-on-spawn.md §5.4)]. A lone body below the root with extra entries stays refused
+/// (none in the masters; which entry would be meant is not known).
+pub fn matching(entries: usize, bodies: usize, lone_on_root: bool) -> Result<usize, &'static str> {
     if bodies == 0 {
         return Err("the model has no bodies");
     }
@@ -57,7 +63,7 @@ pub fn matching(entries: usize, bodies: usize) -> Result<usize, &'static str> {
     if entries == bodies {
         return Ok(entries);
     }
-    if entries > bodies && bodies >= 2 {
+    if entries > bodies && (bodies >= 2 || lone_on_root) {
         return Ok(bodies);
     }
     if entries > bodies {
@@ -103,13 +109,19 @@ mod tests {
 
     #[test]
     fn matching_counts() {
-        assert_eq!(matching(17, 17), Ok(17));
+        assert_eq!(matching(17, 17, false), Ok(17));
         // A skeleton part copied with the whole skeleton's XRGD: the first entries pose it.
-        assert_eq!(matching(15, 5), Ok(5));
-        assert_eq!(matching(0, 5), Err("no XRGD entries"));
-        assert_eq!(matching(5, 0), Err("the model has no bodies"));
-        // One body cannot stand for several entries, and fewer entries cannot pose more bodies.
-        assert_eq!(matching(3, 1), Err("one body, but more XRGD entries than it can hold"));
-        assert_eq!(matching(3, 5), Err("fewer XRGD entries than bodies"));
+        assert_eq!(matching(15, 5, false), Ok(5));
+        assert_eq!(matching(0, 5, false), Err("no XRGD entries"));
+        assert_eq!(matching(5, 0, false), Err("the model has no bodies"));
+        // One body below the root cannot stand for several entries, and fewer entries
+        // cannot pose more bodies.
+        assert_eq!(matching(3, 1, false), Err("one body, but more XRGD entries than it can hold"));
+        assert_eq!(matching(3, 5, false), Err("fewer XRGD entries than bodies"));
+        // One body on the mesh root (the unlit office light carrying the hanging light's
+        // three entries, issue #6068): the first entry is the root's, the rest are ignored.
+        assert_eq!(matching(3, 1, true), Ok(1));
+        assert_eq!(matching(1, 1, true), Ok(1));
+        assert_eq!(matching(0, 1, true), Err("no XRGD entries"));
     }
 }

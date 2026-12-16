@@ -1,0 +1,14 @@
+[[scenario]]
+name = "third-person-shots-close"
+source = "owner 2026-12-07, #6536 (the third-person aim check; engine/nvf-play/src/control.rs Crosshair::ray, aim_from; combat.rs fire; crates/fnv-combat/src/shot.rs leaving): in third person with the camera over the right shoulder the player's shots land under the crosshair at close range too: Sunny's bottles shot from about 110 units (third-person-shots shoots them from about 260)"
+note = "At 110 units the eye's line to a bottle is 20 degrees off the camera's line, so a shot along the eye's own view would pass each bottle about 40 units to its left. The debug line gives each shot's aim distance: what the line from the eye to the point under the crosshair meets first, the bottle itself when nothing stands between. Tracers stay 3 s; the shot at 11 s shows the first one, from the muzzle to the crosshair"
+areas = ["combat", "controls"]
+paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/shot.rs"]
+env = { RUST_LOG = "info,nvf_play::combat=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_TRACERS = "3", NVF_PLAY_TEST_GOTO = "1:-68375:4946:8600", NVF_PLAY_TEST_SCRIPT = "3:start:VCG02,4:info:0x0010A1E6:SunnyRef", NVF_PLAY_TEST_CONTROL = "6:view,7:weapon,10:aimref=0010A202,10.5:fire,10.7:fire,13:aimref=0010A203,13.5:fire,13.7:fire,16:aimref=0010A204,16.5:fire,16.7:fire", NVF_PLAY_TEST_SHOTS = "11:third_person_shots_close.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4946,8700", "--no-messages"]
+run_seconds = 24
+expect = [
+  { re = "crosshair: the third-person camera's line \\(shoulder \\[(?P<n>[-\\d.e]+),", range = [39, 41], label = "the crosshair is the camera's line, 40 units right of the pivot" },
+  { re = 'combat: shot aimed from the eye \([^)]*\) at \([^)]*\) \((?P<n>\d+) units\)', range = [80, 160], all = true, label = "each shot aims at the point under the crosshair 110-140 units off, nothing between the eye and the bottle" },
+  { re = 'world sounds summary:.*impacts by material: glass 3 \(0 on collision without a material\)', label = "the three bottles hit (glass 3)" },
+]

@@ -1,0 +1,22 @@
+id = "grapple-swing"
+name = "Grapple Swing & Parkour"
+version = "0.2.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Contributors"]
+license = "MIT OR Apache-2.0"
+description = "Zero-ESP mechanical grapple-swinging, ledge-mantle parkour, and time-dilation demo for Code Mods 0.2."
+permissions = [
+    "events",
+    "hooks",
+    "config",
+    "game.read",
+    "game.write",
+    "script.functions",
+    "physics.write",
+    "input.bind",
+    "vfx.draw",
+    "audio.play",
+]
+function-prefix = "GrappleSwing_"

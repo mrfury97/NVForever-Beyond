@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-dead-money-gala"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/fail-dead-money-gala.actions.json (DeadMoney.esm): part 1 to the three Act 2 jobs, then Dog killed (Fires in the Sky, NVDLC01MQ02a 255) and Dean killed (Trigger the Gala Event, NVDLC01MQ02 255)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-dead-money-gala.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "DeadMoney.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-dead-money-gala.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Fires in the Sky failed (Dog dead, 255).stage", equals = 255, label = "fail-dead-money-gala milestone: Fires in the Sky failed: stage = 255" },
+  { json = "observations.?label=milestone: Trigger the Gala Event failed (Dean dead, 255).stage", equals = 255, label = "fail-dead-money-gala milestone: Trigger the Gala Event failed: stage = 255" },
+  { json = "observations.?label=final: player after the deaths.dead", equals = false, label = "fail-dead-money-gala final: player after the deaths: dead = false" },
+  { json = "steps.*.error", count = 0, label = "fail-dead-money-gala: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-dead-money-gala: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the stage-coverage report of issue #940 (w6-scan)"

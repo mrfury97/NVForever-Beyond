@@ -384,7 +384,8 @@ fn perk_level_and_flag_overrides_reach_consumers_and_session() {
     q(&mut g, "SetPerkFlag TestPerk 2 0");
     assert_eq!(n(&mut g, "let aR := PlayerREF.GetAllPerks 0 0\nSetFunctionValue (Ar_Size aR)"), 1.0);
 
-    // 5. Trait flag (SetPerkFlag 0) reaches IsTrait, TraitSheet, PerkSheet, and revision::keeps_perk.
+    // 5. Trait flag (SetPerkFlag 0) reaches IsTrait, TraitSheet, PerkSheet, and revision::keeps_perk (which keeps traits
+    // too, #6551).
     let rev_ctx = fnv_game::functions::Ctx {
         unit: fnv_game::revision::REVISION_UNIT.into(),
         opcode: 0x11C5,
@@ -398,7 +399,7 @@ fn perk_level_and_flag_overrides_reach_consumers_and_session() {
     assert!(fnv_game::revision::keeps_perk(&g, &rev_ctx, FormId::PLAYER_REF, FormId(PERK)), "non-trait perk is kept by revision");
     q(&mut g, "SetPerkFlag TestPerk 0 1");
     assert_eq!(n(&mut g, "IsTrait TestPerk"), 1.0);
-    assert!(!fnv_game::revision::keeps_perk(&g, &rev_ctx, FormId::PLAYER_REF, FormId(PERK)), "trait perk is not kept by revision");
+    assert!(fnv_game::revision::keeps_perk(&g, &rev_ctx, FormId::PLAYER_REF, FormId(PERK)), "trait perk is kept by revision too (#6551)");
     assert!(fnv_game::chargen::TraitSheet::of_player(&g).traits.contains(&FormId(PERK)));
     g.player.perks.remove(&FormId(PERK));
     assert!(!fnv_game::levelup::PerkSheet::of_player(&mut g, 6).perks.contains(&FormId(PERK)));

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "tiles-stats-general-missing-switch"
+source = "[design] pipboy.md section 5.1.2: a file short of General's switch keeps that tab hand-built and says why once; the page tab before it stays on its tiles"
+note = "NVF_PLAY_TEST_STATS_TILE_CUT takes the switch as missing, so no changed game file is needed."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=1,29:tab=4,33:close", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_STATS_TILE_CUT = "stats_genrep_button" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 36
+expect = [
+  { text = "StatsMenu drawn by hand: stats_genrep_button missing", count = 1, label = "the reason, once" },
+  { re = 'tiles: StatsMenu page from tiles: 7 rows', min = 1, label = "S.P.E.C.I.A.L. does not need it" },
+  { re = 'tiles: StatsMenu General ', count = 0, label = "not drawn from tiles" },
+]

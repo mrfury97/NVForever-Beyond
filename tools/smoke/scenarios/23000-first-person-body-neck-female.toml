@@ -1,0 +1,15 @@
+[[scenario]]
+name = "first-person-body-neck-female"
+source = "issue #5328: with --first-person-body a female player in Raider Blastmaster Armor looking straight down saw into the body's open neck (the head is not drawn); #5354 moved the body back near straight down for the default view, and a wider view still showed the neck, both sexes, in most armours"
+note = "the player made female by SexChange, in Raider Blastmaster Armor (ArmorRaider04 0x0003307E), field of view 100 (vertical 83.6 degrees); the view goes 89 degrees down at 4 s, 70 at 6.5 s and level at 9 s. Shots: neck_female_89.png and neck_female_70.png show her chest, the armour's cups and her arms, and no ring of skin with the ground seen through it at the bottom of the picture"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "1:call:player:SexChange:1,1:call:player:AddItem:ArmorRaider04:1,2:call:player:EquipItem:ArmorRaider04", NVF_PLAY_TEST_LOOK = "4:0:-89,6.5:0:-70,9:0:0", NVF_PLAY_TEST_SHOTS = "5.5:neck_female_89.png,8:neck_female_70.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "--first-person-body", "--size", "1280x720", "--fov", "100"]
+run_seconds = 11
+expect = [
+  { re = 'appearance: the player is now \S+ female; the body is rebuilt', label = "the player is female" },
+  { re = 'player body: armour drawn \["PipBoy", "ArmorRaider04"', label = "she wears the Raider Blastmaster Armor" },
+  { re = "player body: first person, \\d+ units behind the camera for the wide view's open neck", label = "straight down the wide view keeps her open neck out of the picture" },
+  { re = 'player body: first person, 4 units behind the camera$', after = "open neck", label = "level, she stands as before" },
+]

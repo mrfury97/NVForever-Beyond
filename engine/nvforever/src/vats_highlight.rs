@@ -43,6 +43,10 @@
 //!   `hitvol::WEAPON_PART`): its shapes are in the mask as the body's are, in black, and in
 //!   white when the weapon is the part selected; a shape on its back (`OnBack`, the
 //!   flamer's tank) is no part of that, as it is none of the weapon's hit volume.
+//! - **Skins**: a copy is drawn skinned exactly when its mesh is, with its shape's own
+//!   skin; a skinned mesh whose skin cannot be used loses its joint attributes
+//!   ([`copy_draw`]). The held weapon's copy without its shape's skin stopped the game on
+//!   a GPU validation error (#7627).
 //! - **It pulses** as the enemy bar's ticks for the damage in sight do, with them
 //!   (`nvf_play::hud::sight_alpha`, real time) [design: the fork owner 2026-11-10, "make
 //!   the highlighted bodypart pulse the same way the predicted damage on healthbar does"]:
@@ -173,6 +177,9 @@ struct Glow {
     /// The same for a shape drawn through its texture, by the texture and its cut.
     cut: std::collections::HashMap<(AssetId<Image>, u8), [Handle<StandardMaterial>; 2]>,
     overlays: Vec<Entity>,
+    /// The meshes whose copy could not use their shape's skin, each told of once
+    /// ([`copy_draw`]).
+    warned: std::collections::HashSet<AssetId<Mesh>>,
     shown: u32,
     view: Option<View>,
 }
@@ -256,6 +263,99 @@ pub fn touched_triangles(indices: &[u32], share: &[f32]) -> Vec<u32> {
     indices.as_chunks::<3>().0.iter().filter(|t| t.iter().map(|&v| share.get(v as usize).copied().unwrap_or(0.0)).sum::<f32>() / 3.0 >= PART_TRIANGLE_SHARE).flatten().copied().collect()
 }
 
+/// How a shape's copy in the mask is drawn (#7627).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyDraw {
+    /// With a copy of the shape's skin.
+    Skinned,
+    /// As it is, with no skin.
+    Rigid,
+    /// With its joint attributes taken off and no skin: a skin it cannot use.
+    Unskinned,
+    /// Not at all: a skin it cannot use on a mesh it cannot see into.
+    Skip,
+}
+
+/// The most joints a copy's skin may have: Bevy's per-skin limit (`bevy_pbr`
+/// `skin::MAX_JOINTS`, the size of a skin's uniform binding where skins are uniforms).
+pub const COPY_MAX_JOINTS: usize = 256;
+
+/// How a copy of a shape is drawn, from whether its mesh carries both joint attributes
+/// (`None`: the mesh is not in the main world to look at) and how many joints the shape's
+/// own skin has (`None`: no skin).
+///
+/// Bevy picks a draw's pipeline by its mesh (skinned when it carries `JOINT_INDEX` and
+/// `JOINT_WEIGHT`) and its mesh bind group by its entity (skinned when the entity's skin
+/// was given room in the joints' buffer) [observed: engine/vendor/bevy_pbr
+/// `render/mesh.rs` `is_skinned` and `SetMeshBindGroup`, `render/skin.rs` `add_skin`]. A
+/// draw with one and not the other is a GPU validation error that stops the game: the
+/// held weapon's copy, a skinned shape (`nvf_assets::actor::skin_in_place`) copied
+/// without its skin, did on raiders (#7627). So a copy takes the skin only with a mesh
+/// that is skinned, and a skinned mesh whose skin cannot be used (none, no joints, more
+/// than [`COPY_MAX_JOINTS`]) loses its joint attributes. A mesh not to be seen into is
+/// drawn as its shape is, which draws [design].
+pub fn copy_draw(mesh_skinned: Option<bool>, skin_joints: Option<usize>) -> CopyDraw {
+    let usable = skin_joints.map(|n| (1..=COPY_MAX_JOINTS).contains(&n));
+    match (mesh_skinned, usable) {
+        (Some(true), Some(true)) | (None, Some(true)) => CopyDraw::Skinned,
+        (Some(false), _) | (None, None) => CopyDraw::Rigid,
+        (Some(true), _) => CopyDraw::Unskinned,
+        (None, Some(false)) => CopyDraw::Skip,
+    }
+}
+
+/// A mesh extracted to the render world has no attributes left to read: unskinned here,
+/// never a panic (#7847).
+fn mesh_is_skinned(m: &Mesh) -> bool {
+    let has = |a| matches!(m.try_attribute_option(a), Ok(Some(_)));
+    has(Mesh::ATTRIBUTE_JOINT_INDEX) && has(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+}
+
+/// A copy of one of the target's shapes for the mask.
+struct Overlay<'a> {
+    /// The shape it hangs on.
+    parent: Entity,
+    mesh: Handle<Mesh>,
+    /// What to read the mesh's attributes from when the main world no longer holds it.
+    layout: Option<&'a Mesh>,
+    skin: Option<&'a SkinnedMesh>,
+    material: Handle<StandardMaterial>,
+    layer: &'a RenderLayers,
+}
+
+/// Spawn a copy (the module's notes) drawn as [`copy_draw`] says; `None` when it is not.
+/// A copy that cannot use its shape's skin is told of once per mesh.
+fn put_copy(commands: &mut Commands, meshes: &mut Assets<Mesh>, warned: &mut std::collections::HashSet<AssetId<Mesh>>, o: Overlay) -> Option<Entity> {
+    // A mesh extracted to the render world is still in `Assets<Mesh>` with its
+    // attributes gone (reading them panics, #7847): only one the main world keeps is read.
+    let seen = meshes.get(&o.mesh).filter(|m| m.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)).or(o.layout);
+    let how = copy_draw(seen.map(mesh_is_skinned), o.skin.map(|s| s.joints.len()));
+    if matches!(how, CopyDraw::Unskinned | CopyDraw::Skip) && warned.insert(o.mesh.id()) {
+        warn!(
+            "vats highlight: a shape's skin of {} joints cannot be used for its copy: {}",
+            o.skin.map_or(0, |s| s.joints.len()),
+            if how == CopyDraw::Skip { "left out" } else { "drawn unskinned" }
+        );
+    }
+    let mesh = match how {
+        CopyDraw::Skip => return None,
+        CopyDraw::Unskinned => {
+            let mut bare = seen?.clone();
+            bare.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+            bare.remove_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
+            meshes.add(bare)
+        }
+        CopyDraw::Skinned | CopyDraw::Rigid => o.mesh,
+    };
+    let mut c = commands.spawn((Mesh3d(mesh), MeshMaterial3d(o.material), Transform::IDENTITY, PartGlow, o.layer.clone(), NoFrustumCulling, bevy::light::NotShadowCaster));
+    if let (CopyDraw::Skinned, Some(skin)) = (how, o.skin) {
+        c.insert(skin.clone());
+    }
+    let x = c.id();
+    commands.entity(o.parent).add_child(x);
+    Some(x)
+}
+
 fn mesh_indices(m: &Mesh) -> Vec<u32> {
     match m.indices() {
         Some(Indices::U32(i)) => i.clone(),
@@ -318,7 +418,7 @@ fn glow(
     mut st: ResMut<Glow>,
     rigs: Query<(&ActorRig, Option<&LimbRig>)>,
     shapes: Query<(Entity, &RefVisual, &LimbShape, Option<&SkinnedMesh>, Option<&MeshMaterial3d<NifMaterial>>, Option<&Mesh3d>)>,
-    held: Query<(Entity, &HeldWeapon, Option<&MeshMaterial3d<NifMaterial>>, &Mesh3d, Has<OnBack>)>,
+    held: Query<(Entity, &HeldWeapon, Option<&MeshMaterial3d<NifMaterial>>, &Mesh3d, Has<OnBack>, Option<&SkinnedMesh>)>,
     glows: Query<(), With<PartGlow>>,
     mut meshes: ResMut<Assets<Mesh>>,
     own_materials: Res<Assets<NifMaterial>>,
@@ -357,6 +457,7 @@ fn glow(
         own.get(n).copied().flatten()
     };
     let layer = RenderLayers::layer(MASK_LAYER);
+    let mut warned = std::mem::take(&mut st.warned);
     let (mut triangles, mut covered) = (0, 0);
     for (e, r, shape, skin, own_material, drawn) in &shapes {
         if r.0 != actor || shape.cap {
@@ -365,19 +466,12 @@ fn glow(
         let cover = own_material.and_then(|m| own_materials.get(&m.0)).map_or(Cover::Plain, cover_of);
         debug!("vats highlight: shape {e} on {:?}: {cover:?}", shape.bones.first());
         let Some([black, white]) = st.coats_for(&mut materials, cover) else { continue };
-        let put = |commands: &mut Commands, mesh: Handle<Mesh>, material: Handle<StandardMaterial>| {
-            let mut c = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, PartGlow, layer.clone(), NoFrustumCulling, bevy::light::NotShadowCaster));
-            if let Some(skin) = skin {
-                c.insert(skin.clone());
-            }
-            let x = c.id();
-            commands.entity(e).add_child(x);
-            x
+        let put = |commands: &mut Commands, meshes: &mut Assets<Mesh>, warned: &mut std::collections::HashSet<AssetId<Mesh>>, mesh: Handle<Mesh>, material: Handle<StandardMaterial>| {
+            put_copy(commands, meshes, warned, Overlay { parent: e, mesh, layout: Some(&*shape.cpu), skin, material, layer: &layer })
         };
         // The shape as it is drawn, in black: the target hides its own parts.
         if let Some(d) = drawn {
-            let x = put(&mut commands, d.0.clone(), black);
-            st.overlays.push(x);
+            st.overlays.extend(put(&mut commands, &mut meshes, &mut warned, d.0.clone(), black));
         }
         // A shape all of whose bones are the part's (a head, its hair, eyes and hat; any
         // shape of a target without parts) is the part's whole: the mesh it is drawn with
@@ -387,8 +481,7 @@ fn glow(
         // mouth, hair left dark) [observed: the owner's screenshots and the engine's].
         let lit: Vec<bool> = shape.bones.iter().map(|b| part.is_none_or(|p| part_of(b) == Some(p))).collect();
         if let (Some(d), true) = (drawn, !lit.is_empty() && lit.iter().all(|l| *l)) {
-            let x = put(&mut commands, d.0.clone(), white);
-            st.overlays.push(x);
+            st.overlays.extend(put(&mut commands, &mut meshes, &mut warned, d.0.clone(), white));
             triangles += mesh_indices(&shape.cpu).len() / 3;
             covered += 1;
             continue;
@@ -422,13 +515,15 @@ fn glow(
         // [design, #2659] Ownership selects geometry above; it must not attenuate mask
         // opacity on mixed meshes. Whole-part meshes already use full alpha.
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0_f32; 4]; vertices]);
-        let x = put(&mut commands, meshes.add(mesh), white);
-        st.overlays.push(x);
+        let mesh = meshes.add(mesh);
+        st.overlays.extend(put(&mut commands, &mut meshes, &mut warned, mesh, white));
     }
     // The weapon in its hand (the module's notes): rigid shapes under the skeleton's
     // weapon node, drawn once more where they are.
     let weapon_lit = part.is_none_or(|p| p == WEAPON_PART);
-    for (e, h, own_material, drawn, on_back) in &held {
+    // Copied with the shape's own skin: a weapon shape with a skin is drawn through one
+    // (`nvf_assets::actor::skin_in_place`), and its copy without it was the stop of #7627.
+    for (e, h, own_material, drawn, on_back, skin) in &held {
         if h.reference != actor {
             continue;
         }
@@ -437,11 +532,11 @@ fn glow(
         let layers = if weapon_lit && !on_back { vec![black, white] } else { vec![black] };
         covered += usize::from(layers.len() == 2);
         for material in layers {
-            let x = commands.spawn((Mesh3d(drawn.0.clone()), MeshMaterial3d(material), Transform::IDENTITY, PartGlow, layer.clone(), NoFrustumCulling, bevy::light::NotShadowCaster)).id();
-            commands.entity(e).add_child(x);
-            st.overlays.push(x);
+            let x = put_copy(&mut commands, &mut meshes, &mut warned, Overlay { parent: e, mesh: drawn.0.clone(), layout: None, skin, material, layer: &layer });
+            st.overlays.extend(x);
         }
     }
+    st.warned = warned;
     st.shown += 1;
     info!("vats highlight: {actor:08X} part {}: {triangles} triangles on {covered} shapes", part.map_or_else(|| "whole".to_string(), |p| p.to_string()));
 }
@@ -619,6 +714,134 @@ fn report(mut exit: MessageReader<AppExit>, st: Res<Glow>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_never_pairs_a_skinned_mesh_with_no_skin_or_the_reverse() {
+        // #7627: a skinned weapon shape (skin_in_place) copied without its skin.
+        assert_eq!(copy_draw(Some(true), Some(3)), CopyDraw::Skinned);
+        assert_eq!(copy_draw(Some(true), None), CopyDraw::Unskinned, "joint attributes without a skin");
+        assert_eq!(copy_draw(Some(false), Some(3)), CopyDraw::Rigid, "a skin on a rigid mesh is not copied");
+        assert_eq!(copy_draw(Some(false), None), CopyDraw::Rigid);
+        // A skin Bevy cannot hold.
+        assert_eq!(copy_draw(Some(true), Some(COPY_MAX_JOINTS)), CopyDraw::Skinned);
+        assert_eq!(copy_draw(Some(true), Some(COPY_MAX_JOINTS + 1)), CopyDraw::Unskinned, "too many joints");
+        assert_eq!(copy_draw(Some(true), Some(0)), CopyDraw::Unskinned, "no joints");
+        // A mesh the main world no longer holds: as its shape is drawn, or not at all.
+        assert_eq!(copy_draw(None, Some(3)), CopyDraw::Skinned);
+        assert_eq!(copy_draw(None, None), CopyDraw::Rigid);
+        assert_eq!(copy_draw(None, Some(COPY_MAX_JOINTS + 1)), CopyDraw::Skip);
+    }
+
+    /// The copies put in the mask: a skinned mesh has its skin, an unskinned one none
+    /// (#7627).
+    #[test]
+    fn every_copy_has_a_skin_exactly_when_its_mesh_is_skinned() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+        use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
+        let tri = |skinned: bool| {
+            let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+            m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0_f32; 3]; 3]);
+            if skinned {
+                m.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(vec![[0; 4]; 3]));
+                m.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[1.0_f32, 0.0, 0.0, 0.0]; 3]);
+            }
+            m
+        };
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Assets<SkinnedMeshInverseBindposes>>();
+        let w = app.world_mut();
+        let binds = w.resource_mut::<Assets<SkinnedMeshInverseBindposes>>().add(SkinnedMeshInverseBindposes::from(vec![Mat4::IDENTITY]));
+        let (skinned, rigid) = {
+            let mut m = w.resource_mut::<Assets<Mesh>>();
+            (m.add(tri(true)), m.add(tri(false)))
+        };
+        // Gone from the main world (RENDER_WORLD only): only the shape's first mesh to read.
+        let gone = {
+            let mut m = w.resource_mut::<Assets<Mesh>>();
+            let h = m.add(tri(true));
+            m.remove(&h);
+            h
+        };
+        let joint = w.spawn_empty().id();
+        let parent = w.spawn_empty().id();
+        let skin = |n: usize| Some(SkinnedMesh { inverse_bindposes: binds.clone(), joints: vec![joint; n] });
+        let cpu: &'static Mesh = Box::leak(Box::new(tri(true)));
+        let cases: Vec<(Handle<Mesh>, Option<&Mesh>, Option<SkinnedMesh>)> = vec![
+            (skinned.clone(), None, skin(1)),                  // a skinned shape
+            (skinned.clone(), None, None),                     // the held weapon's copy before #7627
+            (skinned.clone(), None, skin(COPY_MAX_JOINTS + 1)), // a skin Bevy cannot hold
+            (rigid.clone(), None, skin(1)),                    // a skin on a rigid mesh
+            (rigid.clone(), None, None),
+            (gone.clone(), Some(cpu), None),                  // read from the shape's first mesh
+            (gone.clone(), None, skin(COPY_MAX_JOINTS + 1)),   // nothing to read: left out
+        ];
+        let spawned = w
+            .run_system_once(move |mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>| {
+                let mut warned = std::collections::HashSet::new();
+                let layer = RenderLayers::layer(MASK_LAYER);
+                cases
+                    .iter()
+                    .map(|(mesh, layout, skin)| put_copy(&mut commands, &mut meshes, &mut warned, Overlay { parent, mesh: mesh.clone(), layout: *layout, skin: skin.as_ref(), material: Handle::default(), layer: &layer }))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(spawned.iter().filter(|x| x.is_none()).count(), 1, "only the copy with nothing to read is left out");
+        let copies: Vec<(bool, bool)> = spawned
+            .iter()
+            .flatten()
+            .map(|&x| {
+                let e = w.entity(x);
+                let mesh = w.resource::<Assets<Mesh>>().get(&e.get::<Mesh3d>().unwrap().0).is_some_and(mesh_is_skinned);
+                (mesh, e.contains::<SkinnedMesh>())
+            })
+            .collect();
+        // The copy of a mesh gone from the main world is unknown here; it has no skin.
+        assert_eq!(copies, [(true, true), (false, false), (false, false), (false, false), (false, false), (false, false)]);
+        assert_eq!(w.entity(spawned[0].unwrap()).get::<Mesh3d>().unwrap().0, skinned, "a usable skin keeps the drawn mesh");
+    }
+
+    /// #7847: a mesh extracted to the render world is still in `Assets<Mesh>` but its
+    /// attributes are gone; the copy reads the shape's first mesh and never panics.
+    #[test]
+    fn a_copy_of_a_mesh_extracted_to_the_render_world_reads_its_layout() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+        use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
+        let tri = |skinned: bool, usage: RenderAssetUsages| {
+            let mut m = Mesh::new(PrimitiveTopology::TriangleList, usage);
+            m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0_f32; 3]; 3]);
+            if skinned {
+                m.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(vec![[0; 4]; 3]));
+                m.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[1.0_f32, 0.0, 0.0, 0.0]; 3]);
+            }
+            m
+        };
+        // As extraction leaves a RENDER_WORLD-only mesh: its data taken.
+        let mut drained = tri(true, RenderAssetUsages::RENDER_WORLD);
+        drained.take_gpu_data().unwrap();
+        assert!(drained.try_attribute_option(Mesh::ATTRIBUTE_POSITION).is_err(), "the test mesh is drained");
+        assert!(!mesh_is_skinned(&drained), "a drained mesh reads as unskinned, not a panic");
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<Assets<SkinnedMeshInverseBindposes>>();
+        let w = app.world_mut();
+        let binds = w.resource_mut::<Assets<SkinnedMeshInverseBindposes>>().add(SkinnedMeshInverseBindposes::from(vec![Mat4::IDENTITY]));
+        let gone = w.resource_mut::<Assets<Mesh>>().add(drained);
+        let joint = w.spawn_empty().id();
+        let parent = w.spawn_empty().id();
+        let skin = SkinnedMesh { inverse_bindposes: binds, joints: vec![joint] };
+        let skinned: &'static Mesh = Box::leak(Box::new(tri(true, RenderAssetUsages::default())));
+        let rigid: &'static Mesh = Box::leak(Box::new(tri(false, RenderAssetUsages::default())));
+        let spawned = w
+            .run_system_once(move |mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>| {
+                let mut warned = std::collections::HashSet::new();
+                let layer = RenderLayers::layer(MASK_LAYER);
+                [skinned, rigid].map(|layout| put_copy(&mut commands, &mut meshes, &mut warned, Overlay { parent, mesh: gone.clone(), layout: Some(layout), skin: Some(&skin), material: Handle::default(), layer: &layer }))
+            })
+            .unwrap();
+        let has_skin = spawned.map(|x| w.entity(x.expect("a copy is drawn")).contains::<SkinnedMesh>());
+        assert_eq!(has_skin, [true, false], "the skin follows the layout's joint attributes");
+    }
 
     #[test]
     fn a_bone_outside_every_chain_goes_with_the_chain_above_it() {

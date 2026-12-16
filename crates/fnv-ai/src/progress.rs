@@ -32,6 +32,10 @@ pub struct Progress {
     /// The patrol point being walked to (an index into the package's route).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patrol_point: Option<usize>,
+    /// Walking a repeatable patrol's chain back towards its first point
+    /// (`Agent::route_back`, #7376).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub patrol_back: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<Schedule>,
 }
@@ -44,8 +48,9 @@ impl Ai {
             .filter_map(|(&actor, a)| {
                 let package = a.package?;
                 let patrol_point = matches!(a.goal, Some(Goal::Route(_))).then_some(a.route_at);
+                let patrol_back = patrol_point.is_some() && a.route_back;
                 let sandbox = a.sandbox.as_ref().map(|s| s.schedule());
-                (patrol_point.is_some() || sandbox.is_some()).then_some(Progress { actor, package, patrol_point, sandbox })
+                (patrol_point.is_some() || sandbox.is_some()).then_some(Progress { actor, package, patrol_point, patrol_back, sandbox })
             })
             .collect()
     }
@@ -56,14 +61,15 @@ impl Ai {
     }
 
     /// The patrol point a save had `actor` walk to on `package`'s route of `points`
-    /// points, taken once. An actor on another package forgets what was kept for it.
-    pub(crate) fn restored_patrol(&mut self, actor: FormId, package: FormId, points: usize) -> Option<usize> {
+    /// points, and whether it walked the chain back, taken once. An actor on another
+    /// package forgets what was kept for it.
+    pub(crate) fn restored_patrol(&mut self, actor: FormId, package: FormId, points: usize) -> Option<(usize, bool)> {
         let p = self.restored.get_mut(&actor)?;
         if p.package != package {
             self.restored.remove(&actor);
             return None;
         }
-        let at = p.patrol_point.take().filter(|&i| i < points);
+        let at = p.patrol_point.take().filter(|&i| i < points).map(|i| (i, p.patrol_back));
         self.forget_if_done(actor);
         at
     }

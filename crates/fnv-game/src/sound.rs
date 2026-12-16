@@ -78,6 +78,13 @@ impl Game<'_> {
 pub fn play_sound(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let sound = a.form(0)?;
     let system = a.num_or(1, 0.0) != 0.0;
+    // Run on another player's behalf (a trigger it walked into): the player's own sound
+    // is heard by that player alone (`crate::coop`, the trigger notes).
+    if let Some(p) = g.coop_acting.filter(|p| g.is_coop_actor(*p)) {
+        g.emit(EventKind::SoundAsked { sound, at: None, system });
+        g.coop_notices.push(crate::coop::CoopNotice::Heard { to: p, sound, system });
+        return none();
+    }
     g.ask_sound(SoundRequest { sound, at: None, system, id: 0, point: None });
     none()
 }

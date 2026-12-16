@@ -49,12 +49,34 @@ fn source_files(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
     }
 }
 
-/// The texts a source gives to `tr(` or `trf(` as a string literal, unescaped. A call
-/// with anything else as its first argument (a name, a table's entry) is not listed:
-/// those texts are checked from the files' side only.
+/// A string literal at the start of `s` (after blanks), unescaped, and the rest of `s`
+/// after its closing quote.
+fn literal(s: &str) -> Option<(String, &str)> {
+    let body = s.trim_start().strip_prefix('"')?;
+    let mut key = String::new();
+    let mut chars = body.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Some((key, &body[i + 1..])),
+            '\\' => match chars.next() {
+                Some((_, 'n')) => key.push('\n'),
+                Some((_, c)) => key.push(c),
+                None => return None,
+            },
+            c => key.push(c),
+        }
+    }
+    None
+}
+
+/// The texts a source gives to `tr(` or `trf(` as a string literal, unescaped, and the
+/// texts it gives `word(` / `verb(` (`pipboy::labels`, #5956) as their second literal:
+/// a game setting's name, then NVForever's own word for it. A call with anything else
+/// (a name, a table's entry) is not listed: those texts are checked from the files' side
+/// only.
 fn tr_keys(src: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for call in ["tr(", "trf("] {
+    for (call, skip) in [("tr(", false), ("trf(", false), ("word(", true), ("verb(", true)] {
         let mut from = 0;
         while let Some(i) = src[from..].find(call) {
             let at = from + i;
@@ -63,25 +85,13 @@ fn tr_keys(src: &str) -> Vec<String> {
             if src[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
                 continue;
             }
-            let Some(body) = src[from..].trim_start().strip_prefix('"') else { continue };
-            let mut key = String::new();
-            let mut chars = body.chars();
-            let mut closed = false;
-            while let Some(c) = chars.next() {
-                match c {
-                    '"' => {
-                        closed = true;
-                        break;
-                    }
-                    '\\' => match chars.next() {
-                        Some('n') => key.push('\n'),
-                        Some(c) => key.push(c),
-                        None => break,
-                    },
-                    c => key.push(c),
-                }
+            let mut rest = &src[from..];
+            if skip {
+                let Some((_, after)) = literal(rest) else { continue };
+                let Some(after) = after.trim_start().strip_prefix(',') else { continue };
+                rest = after;
             }
-            if closed {
+            if let Some((key, _)) = literal(rest) {
                 out.push(key);
             }
         }
@@ -150,7 +160,7 @@ fn every_translated_text_has_a_line_in_each_shipped_file() {
     }
     let mut keys: Vec<(String, PathBuf)> = Vec::new();
     for (path, text) in &files {
-        if !text.contains("words::") || path.file_name().is_some_and(|n| n == "lang_files.rs") {
+        if !(text.contains("words::") || text.contains("labels::")) || path.file_name().is_some_and(|n| n == "lang_files.rs") {
             continue;
         }
         keys.extend(tr_keys(text).into_iter().map(|k| (k, path.clone())));
@@ -184,6 +194,36 @@ fn every_translated_text_has_a_line_in_each_shipped_file() {
 fn translated_texts_are_read_from_a_source() {
     let src = "let a = tr(\"Lock picked\"); x.attr(\"no\"); str(\"no\"); words::trf(\n    \"{n} of \\\"{len}\\\"\", &[]); tr(name); tr(\"open";
     assert_eq!(tr_keys(src), ["Lock picked", "{n} of \"{len}\""]);
+    let src = "word(\"sTakeAll\", \"Take All\"); verb(\"sSteal\",\n \"Steal\"); fn word(name: &str); keyword(\"a\", \"b\"); word(\"sX\", ours)";
+    assert_eq!(tr_keys(src), ["Take All", "Steal"]);
+}
+
+/// #5956: the shipped files cover the same texts, so a line added to one language is not
+/// forgotten in the others (a file with a line the others lack fails, naming them).
+#[test]
+fn every_shipped_file_has_the_lines_the_others_have() {
+    let dir = repo().join("lang");
+    let mut langs: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect();
+    langs.sort();
+    let mut tables = Vec::new();
+    for path in &langs {
+        let id = path.file_stem().unwrap().to_string_lossy().to_string();
+        let Ok(table) = Table::parse(&id, &std::fs::read_to_string(path).unwrap()) else { continue };
+        let have: BTreeSet<String> = table.pairs().filter(|(_, tr)| !tr.is_empty()).map(|(en, _)| en.to_string()).collect();
+        tables.push((id, have));
+    }
+    assert!(tables.len() > 1);
+    let mut problems = Vec::new();
+    for (id, have) in &tables {
+        for (other, theirs) in &tables {
+            for en in theirs.difference(have) {
+                problems.push(format!("{id}: no line for {en:?} ({other} has one)"));
+            }
+        }
+    }
+    problems.sort();
+    problems.dedup_by(|a, b| a.split(" (").next() == b.split(" (").next());
+    assert!(problems.is_empty(), "{} lines missing:\n{}", problems.len(), problems.join("\n"));
 }
 
 #[test]

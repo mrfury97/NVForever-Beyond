@@ -1,0 +1,15 @@
+[[scenario]]
+name = "lucky38-kicker-wall-lit"
+source = "issue #6060 (player report: the Lucky 38 casino's two identical wall lights RCLightRounded01 0011D8E0 and 0011D8E2 by the elevator looked different, one in a lit disc, the wall near black, with ALC shadows on), engine/nvforever/src/light_shadows.rs `edge_on_slab`, docs/design/graphics-enhanced.md §3.17: the kicker BasementLightKickerWarm 0011DA0E that lights that wall hangs 28 units off the rim of the ceiling ring NVLucky38CenterpieceRing 0011F2AB at the ring's height; the ring, a slab 55 units thick it hangs edge-on beside, is out of the kicker's shadow maps"
+note = "the report's spot and view (player at 908,-2384,7662 facing the elevator). [observed 2026-12-10, this scenario on main: the wall black but for a red patch beside the right light, the left one in a pale halo of its glow card alone; a ray test from the kicker to the wall found the ring in the way of all 128 rays of a 16 x 8 grid]"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/light_shadows.rs"]
+env = { NVF_LIGHT_SHADOW_FIXTURES = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "3:20:14,9:350:14,13:45:14", NVF_PLAY_TEST_SHOTS = "8:lucky38_kicker_wall.png,12:lucky38_kicker_wall_left.png,16:lucky38_kicker_wall_right.png" }
+args = ["--play", "--cell", "Lucky38CasinoFloor01", "--pos=908,-2384,7662", "--no-voice", "--no-messages", "--light-shadows=quality"]
+run_seconds = 18
+manual = "lucky38_kicker_wall.png (and _left, _right): the elevator wall lit a dim warm red across both round red wall lights alike, neither in a pool of light the other lacks; before the fix the wall was black but for a red patch beside the right light"
+expect = [
+  { re = 'light shadows: light \S+ at 1023 -2496 7959 skips [^;]*0011F2AB \d+x\d+x5[5-6] gap large slab edge-on', label = "the kicker skips the ceiling ring it hangs edge-on beside" },
+  { re = 'light shadows: light \S+ at 1023 -2496 7959 skips [^;]*0011D8E2 fixture', label = "and the wall lights' own shapes, as fixtures" },
+  { re = 'test aid: screenshot .*lucky38_kicker_wall_right\.png', label = "the frames are saved" },
+]

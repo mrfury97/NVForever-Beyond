@@ -1,0 +1,23 @@
+[[scenario]]
+name = "vats-classic-camera-model"
+source = "issue #6909 (VATS tier 2 parity): a classic attack's camera plays the base game's CAMS shot through its NIF model (CameraModel::sample, its child NiCamera and its fov_x, Start At Time Zero), the engine's own angles only when the path has no Shoot shot or the model does not load (docs/design/vats-classic.md, docs/spec-notes/camera.md §5)"
+note = "vats-classic-queue's setup and keys (two attacks on a Goodsprings dog with the .357, classic style). Which path and shot the camera path tree picks varies (GetRandomPercent), so any one of the two attacks standing at the model (angle camera model) is enough; a run of vats-classic-queue on this branch (2026-12-09) played VATSCameras\\DefaultShootRight04.NIF and VATSCameras\\FrontShootRight01.NIF for its two attacks [observed]. The model's NiCamera field of view is written over the view while the shot plays, logged once as it is applied; the two masters' models read so far are 75 degrees across [observed: docs/spec-notes/camera.md §5]; the view is held to 15-120 [design], and the log gives the model's own angle before it"
+areas = ["combat", "vats", "camera"]
+paths = ["engine/nvf-play/src/kill_cam.rs", "engine/nvf-assets/src/camera_shot.rs", "engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/vats_classic.rs", "crates/fnv-game/src/camera_paths.rs", "engine/nvf-play/src/free_cam.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:s,11.5:mouse-left,12:mouse-left,12.5:e", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  "vats mode: firing 2 marked shots",
+  { re = 'vats camera: attack \d on .*, Shoot: angle camera model; path \S+ \(0x[0-9A-F]{8}\), shots \S', label = "an attack's camera stands at the shot's model, not at one of NVForever's angles" },
+  { re = 'vats camera: shot 1 of \d+ \S+: [^,]+(?i:\.nif), held by the ', label = "the shot plays through its NIF model (loaded, not 'not loaded, the view stays')" },
+  { text = "camera shot: the model's field of view, ", label = "the model's NiCamera field of view is put on the view" },
+]]
+expect = [
+  { re = "camera shot: the model's field of view, (?P<n>\\d+) degrees across \\(held to", range = [15, 120], all = true, label = "every model's own field of view (read from its NiCamera frustum, before the 15-120 hold) is a plausible angle" },
+  { text = "vats camera summary: 2 attack cameras shown", label = "an attack camera for each queued attack" },
+]
+forbid = [
+  { text = "not loaded, the view stays", label = "a shot's camera model did not load" },
+  { re = 'vats mode: classic: no camera answered', label = "the attacks played without cameras" },
+]

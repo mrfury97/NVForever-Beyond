@@ -1,0 +1,27 @@
+[[scenario]]
+name = "tiles-barter"
+source = "[design] barter-menu.md section 9, issue #1468: the barter view from its file, rows, prices, purses, offered squares, caps direction, Accept and Exit use the existing model and its sounds"
+note = "[hypothesis] Pointer coordinates borrow the container's measured geometry at 1280x720: first rows at y 186, left bar x 362, Accept at 1320:690 and Exit at 1340:738. Confirm against the barter capture. [design] At 14, 16 and 18 seconds the pointer crosses from the player's list to the merchant's and back before clicking, exercising the focus rects over disabled rows. The dialogue opens Chet's shop; the automatic barter aid is delayed beyond the run so tile input makes the trade. All aids use the start clock. Shots show empty Accept, an offered pistol, the returned pistol, the sale, the accepted trade, category, and scroll."
+areas = ["ui", "barter", "menus"]
+paths = ["engine/nvf-play/src/tiles/barter_menu.rs", "engine/nvf-play/src/tiles/item_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/item_card.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/**", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "BarterMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "9:call:0x00104C79:ShowBarterMenu", NVF_PLAY_TEST_GIVE = "0000000F:100,0000434F:1,00176AC4:3", NVF_PLAY_TEST_POINTER = "14:600:186,14.5:600:186:click,16:1150:186,16.5:1150:186:click,18:600:186,18.5:600:186:click,20:1320:690,20.5:1320:690:click,22:400:108:click,24:450:100:click,26:362:517:click,27:362:480:click,28:off,36:1340:738,36.5:1340:738:click,37:off", NVF_PLAY_TEST_KEYS = "29:down,30:pagedown,31:wheel-down,32:right", NVF_PLAY_TEST_SHOTS = "13:tiles_barter_open.png,15:tiles_barter_offered.png,17:tiles_barter_returned.png,19:tiles_barter_sale.png,21:tiles_barter_accepted.png,23:tiles_barter_category.png,30.5:tiles_barter_scrolled.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 42
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=BarterMenu .*BarterMenu drawn from tiles; its QuantityMenu prompt follows', label = "opt-in switch" },
+  { re = 'tiles: BarterMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', label = "file with code rows" },
+  { text = "BarterMenu drawn by hand:", count = 0, label = "complete file" },
+  { re = 'tiles: BarterMenu drawn from tiles: .*balance [1-9]\d*; offered true; affordable true', label = "selling pays the player" },
+  { re = 'tiles: BarterMenu drawn from tiles: .*balance 0; offered false', label = "nothing offered" },
+  { text = "tiles: BarterMenu Accept on its tiles", count = 1, label = "Accept once" },
+  { text = "tiles: BarterMenu Close on its tiles", count = 1, label = "Exit once" },
+  { re = 'tiles: BarterMenu player list scrolled to [1-9]', label = "bar or keys scroll" },
+  "tile menu blur: BarterMenu radius 3",
+  "tile menu blur: off",
+  "ui sounds: barter trade made:",
+  { re = 'selected "10mm Pistol" price "[1-9]\d*"; figures: .*', label = "priced row and card" },
+  { text = "tiles: BarterMenu Hover(Container, 0) on its tiles", label = "pointer crosses to merchant rows through the focus rect" },
+  { text = "tiles: BarterMenu Hover(Player, 0) on its tiles", label = "pointer crosses back to player rows through the focus rect" },
+  { text = "tiles: ContainerMenu", count = 0, label = "barter only" },
+]
+order = [["menu: a script opens the barter menu with 0x00104C79", "stock in 0x00104C7A", "tiles: BarterMenu Select(Player, 0) on its tiles", "Selling 10mm Pistol x1", "Took back 10mm Pistol x1", "tiles: BarterMenu Accept on its tiles", "menu: Accept: Traded", "tiles: BarterMenu Category(Player, -1) on its tiles", "tiles: BarterMenu Close on its tiles", "menu: close"]]

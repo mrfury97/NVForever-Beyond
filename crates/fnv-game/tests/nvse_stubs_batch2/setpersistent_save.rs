@@ -49,6 +49,8 @@ fn check_controls(g: &mut Game, enable_parent: u32, combat_disabled: f64) {
     assert_eq!(num(g, "TestActorRef.GetCombatDisabled"), combat_disabled);
 }
 
+// Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
+// contested-rule: set-persistent [observed: w4d_06_player_setpersistent_0] [hypothesis: the save keeps the change; the return value 0]
 #[test]
 fn explicit_set_and_clear_follow_the_save_across_loads() {
     let f = fixture();

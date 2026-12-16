@@ -29,6 +29,28 @@ companion's dialogue quest.
   `StartCombat player`), the NCR and Legion hit squads (four references raised in a row,
   then counted as spawns). One OnHit block calls `ResurrectActor` on its own actor when
   its Health is below 0, then `ResetHealth`, so it is called on actors that are not dead.
+- [hypothesis: reported in #7395 from capture t4b_07_resurrect_semantics, which no
+  probe committed to `tools/capture` holds yet; as reported: 2026-12-11, Fallout: New
+  Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30] two spawned `GSSettlerAAM`
+  (`0x00104F02`, no TPLT, no CNTO) given `SetAV Variable05` (1 and 2), `ModAV Strength 3`
+  (5 to 8), `AddItem Caps 123`, `AddSpell JasonBrightGlowSpell` (an ability that is not
+  dispelled at death) and a timed burn (`CastImmediateOnSelf FlamerBurnEffectSpell`),
+  killed, raised after the burn ran out. `ResurrectActor 0`: Variable05 1 to 0,
+  Strength 8 to 5, Caps 123 to 0, IsSpellTarget JasonBrightGlowSpell 1 to 0.
+  `ResurrectActor 1`: Variable05 2, Strength 8, Caps 131, IsSpellTarget 1, all kept.
+  The earlier w6d7_38 (end of this note, committed) agrees and is what backs these
+  parts as [observed]: 0 cleared ModAV and the added items, 1 kept them, both kept
+  faction ranks. The SetAV and spell parts rest on t4b_07 alone.
+- [observed: o43, 2026-12-13, #7739, console reads through nvf_capture] `ResurrectActor 0` on a placed reference,
+  Easy Pete (EasyPeteRef 0x00104C80): 3 caps and Variable05 0 at the start; 126 and 1
+  after `AddItem Caps 123` and `SetAV Variable05 1`; the same while dead; after the
+  raise **4 caps and Variable05 0**: the gift and the SetAV gone, his own list rolled
+  again. The same on a `PlaceAtMe GSSettlerAAM`: 3 and 0, then 126 and 1, then **0 caps
+  and Variable05 0** (its own 3 caps not given back this time: a new roll of 0, or the
+  list not made up [hypothesis]). `AddSpell JasonBrightGlowSpell` read `IsSpellTarget` 0
+  on Pete before and after, so the spell part is not settled by it. A leveled actor
+  under both flags was tried and not read (the probe for its base form did not
+  compile).
 - [observed: capture rs1, 2026-10-17; request `resurrect-1.toml`, results in the probe
   session's notes `results/resurrect-1/`; save nvftest, GSGasStation] Ringo standing
   at (685, -5602, 7553), his start (529, -5650); given three Stimpaks (none of his own),
@@ -48,6 +70,19 @@ companion's dialogue quest.
 
 ## 2. The rules (`fnv_game::resurrect`)
 
+The two flags (#7395) [observed: w6d7_38, for ModAV, items and faction ranks; o43,
+for SetAV and items on a placed and a created reference; hypothesis: reported in #7395
+from t4b_07, for spells]: `ResurrectActor 0`
+(`Game::resurrect_actor`) is a full reset, points 1 and 2 and point 2a; `ResurrectActor
+1` stands the actor up as it was, point 1 only: no roll (`RefExtra::rolls` unchanged)
+[hypothesis: both captures raised spawned actors with no TPLT, so neither shows what
+flag 1 does to a leveled pick, and the owner's 2026-10-17 "rerolls any level list"
+names no flag; observer check 7395-resurrect-actor-items-and-picks], no items made up or taken, no abilities swapped, actor values, items and spells as
+scripts left them. The engine's own revivals (`Game::resurrect`: SetUnconscious on a
+corpse, ResurrectActorEx, ResurrectAll, a co-op revive, the player's death recovery)
+keep the rules as they were before #7395, points 1 and 2 without 2a [hypothesis: the
+captures tried ResurrectActor only].
+
 1. Not dead, not unconscious; killer and cause of death forgotten; every actor value's
    damage gone (the limbs' too) [observed: fp5 for health, cause and dead; hypothesis for
    the limbs, from the owner's "generated again"].
@@ -62,13 +97,17 @@ companion's dialogue quest.
      their effects end, and the new pick's join it (#7044) [hypothesis: abilities are not in what the owner saw; as the roll itself, observed: owner 2026-10-17,
      "generated again"]. A spell list does not keep where an entry came from: an ability
      a script added stays unless the old pick listed it too, as with a race change;
-   - when its carried items come through such a pick (a leveled list on the way of its
+   - when its carried items come through such a pick (and with `ResurrectActor 0`
+     always, point 2a) (a leveled list on the way of its
      Inventory template chain), the template they come from follows the new pick and the
      items are rolled again with their leveled lists and worn and drawn again
      (`fnv_sim::World::reset_inventory`); a source with no items leaves it with none.
-     An actor with its own item list keeps what it carries: items taken from the corpse
-     stay taken, items given stay [observed: rs1, one Stimpak of three left after two
-     were looted]. The items of its own list are made up again
+     Otherwise, in the engine's own revivals (`Game::resurrect`), an actor with its own
+     item list keeps what it carries: items taken from the corpse stay taken, items
+     given stay [observed: rs1, one Stimpak of three left after two were looted; rs1
+     used `ResurrectActor 0`, which o43 shows taking back given items (point 2a), so
+     rs1's kept Stimpak is unexplained and the rule here is kept for the engine's
+     revivals only, design]. The items of its own list are made up again
      (`fnv_sim::World::restock_inventory`, issue #2683): the list is rolled anew, its
      leveled lists with it, and of each item the roll gives as many are added as the
      actor has fewer; what it still carries is not doubled [hypothesis: the owner's
@@ -82,13 +121,34 @@ companion's dialogue quest.
      came back with fists [observed: owner playtest 2026-11-15]. A roll that gives other
      items than the last one adds them to what was left, so an unlooted body can come
      back with a little more than one roll's worth [design: accepted];
-   - it leaves combat (`Game::stop_combat`) [hypothesis: a new actor starts calm; rs1
-     read IsInCombat 0 after, but Ringo was never fighting].
-   - What scripts set stays: factions, packages, actor values set or modified,
-     essential, AI off, dispositions, spells added [hypothesis: the quests that raise
-     companions and Yes Man go on with them as they were]. Teammate state was cleared at
-     the death already (SetPlayerTeammate's wiki note, `Game::kill`).
-3. A **living** actor is only healed (point 1): nothing is rolled again [hypothesis:
+   - it leaves combat (`Game::stop_combat`), with either flag [hypothesis: a new actor
+     starts calm; rs1 read IsInCombat 0 after, but Ringo was never fighting].
+   - What scripts set otherwise stays: factions [observed: w6d7_38, ranks kept with
+     both flags], packages, essential, AI off, dispositions [hypothesis: not in the
+     captures]. Teammate state was cleared at the death already (SetPlayerTeammate's wiki
+     note, `Game::kill`).
+2a. **`ResurrectActor 0` only, not on the player**: what scripts gave it goes
+   [observed: w6d7_38, ModAV and items;  o43, 2026-12-13, #7739, console reads through nvf_capture, SetAV and items;
+   hypothesis: reported in #7395 from t4b_07, spells]:
+   - actor values set (SetAV) or modified (ModAV), S.P.E.C.I.A.L. included
+     (`RefExtra::actor_values`, `av_permanent`, `ability_mods` and the world's
+     attribute values): back to the record's;
+   - spells added (AddSpell, `RefExtra::spells` less what the record, the race and the
+     engine give), their effects ended; a spell AddSpell put on the base
+     (`FormChanges::base_spells`) is marked removed for this reference so it does not
+     come back (`Game::drop_added_spells`) [hypothesis: the same for addictions and other
+     spell types; the capture tried an ability];
+   - items: placed or created at run time alike, it carries its record's items again,
+     rolled anew, and what it was given is gone (`fnv_sim::World::reset_inventory`)
+     [observed: o43, 2026-12-13, #7739, console reads through nvf_capture]: placed Easy Pete lost 123 given caps and came
+     back with 4 of his own, a PlaceAtMe settler lost its gift too. rs1's Ringo, raised
+     with 0, kept a given Stimpak: unexplained (observer check
+     7395-resurrect-actor-items-and-picks, step 4, repeats rs1). The faction squads (`Resurrect`, 0) come
+     back with their own lists rolled again, so they are armed again;
+   - not settled, kept [hypothesis]: the temporary modifiers of effects still on it
+     (`av_temporary`, they follow those effects), ResurrectActor on the player (resets
+     nothing).
+3. A **living** actor is only healed (point 1), with either flag: nothing is rolled again or reset [hypothesis:
    regenerating a living companion would strip its gear; the OnHit call above].
 4. **Where**: where its body lies [observed: rs1, the reference follows the ragdoll and
    the actor stands up there], which is where it died or where a script moved the corpse

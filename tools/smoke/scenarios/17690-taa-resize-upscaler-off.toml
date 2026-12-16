@@ -1,0 +1,10 @@
+[[scenario]]
+name = "taa-resize-upscaler-off"
+source = "#5440: the TAA history is sized from the view target the pass writes beside it (taa.rs history_size): TAA on, FSR 3.1 Ultra Performance, the resolution changed down and kept, then the upscaler turned Off; the player's run stopped on 'Attachments have differing sizes' in taa_pass"
+areas = ["graphics"]
+paths = ["engine/nvforever/src/taa.rs", "engine/nvforever/src/taa.wesl", "engine/nvforever/src/upscaler*", "engine/nvforever/src/window_mode.rs"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "taa-resize-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:22", NVF_PLAY_TEST_SETTINGS = "11:anti-aliasing=TAA,12:upscaler=FSR 3.1,13:upscaler-quality=Ultra Performance,14:resolution=1280x720,18:upscaler=Off", NVF_PLAY_TEST_PAUSE_MENU = "16:keep" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1600x900", "--upscaler", "off", "--msaa", "4", "--no-voice", "--no-lodgen"]
+run_seconds = 24
+expect = ["FSR dispatch active: 3.1.4, 533x300 -> 1600x900", "upscaler: Off asked for, Off draws", { re = "taa: on for a view: its history starts over", min = 2, label = "TAA drew before FSR and again after the upscaler went Off" }]
+forbid = ["Attachments have differing sizes", "Shader validation error", "Validation Error", "Caught rendering error"]

@@ -1,0 +1,15 @@
+id = "dynamic-acoustics-helmet"
+name = "Dynamic Raycast Acoustics & Helmet Muffling"
+version = "0.3.1"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "MIT OR Apache-2.0"
+description = "Code Mods 0.3.1 Audio showcase: 16-ray acoustic room probing via spatial.raycast_batch('sound'), custom 12-field I3DL2 listener reverb override, declarative category rules, and batched on_sounds_start / on_audio_tick helmet muffling."
+permissions = [
+    "audio.control",
+    "world.sim",
+    "game.read",
+]
+function-prefix = "DynAcoust_"

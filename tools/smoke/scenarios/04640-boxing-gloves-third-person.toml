@@ -1,0 +1,18 @@
+[[scenario]]
+name = "boxing-gloves-third-person"
+source = "issue #6595 (fnv_actor::first_person::is_own_addon_model, engine/nvforever/src/player_body.rs, engine/nvforever/src/actors.rs arm_weapon; docs/spec-notes/actors.md §9.2): in third person the boxing gloves' MODL boxingglovelt.NIF (the model of their own Left Hand addon ARMABoxingGloves) was drawn a second time under the Weapon node, a third glove about a metre from the hands; the body already wears both gloves. Neither the player's third-person rig nor an NPC draws it now"
+note = "in the Goodsprings general store (GSGeneralStore) at noon with every NPC's weapon out (--actor-weapons drawn): the player is given and equips the boxing gloves at 2-3 s, goes to third person at 3.5 s, draws at 4 s and punches at 7 and 8 s; Chet (GSChetRef) is given and equips them at 5-5.5 s. Shot third_boxing_gloves.png shows the player with a glove on each hand and none elsewhere"
+areas = ["actors", "weapons"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/actors.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:WeapNVBoxingGloves:1,3:call:player:EquipItem:WeapNVBoxingGloves,5:call:GSChetRef:AddItem:WeapNVBoxingGloves:1,5.5:call:GSChetRef:EquipItem:WeapNVBoxingGloves", NVF_PLAY_TEST_CONTROL = "3.5:view,4:weapon,7:fire,8:fire", NVF_PLAY_TEST_SHOTS = "6:third_boxing_gloves.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages", "--actor-weapons", "drawn"]
+run_seconds = 14
+expect = [
+  { re = 'player body: armour drawn \[[^\]]*"ARMABoxingGlovesRT"[^\]]*"ARMABoxingGloves"', label = "the third-person body wears both gloves" },
+  { text = "player weapon model (Third person): not drawn, its model is one of its own addons the body wears", label = "the third-person rig does not hang the left glove's model from the forearm" },
+  { re = '(?i)player weapon model \(Third person\): \S*boxingglovelt\.nif', count = 0, label = "no third glove on the third-person rig" },
+  { re = 'combat: WeapNVBoxingGloves swing ', label = "the gloves punch while worn" },
+  { re = 'outfit: actor 00104C79: armour .*2 part\(s\) put on \(armor, armor\)', label = "Chet's body puts on the two gloves" },
+  { re = '(?i)actor weapons: 00104C79 \S*boxingglovelt\.nif: not drawn, its model is one of its own addons the body wears', label = "Chet (GSChet 0x00104C79) holds the gloves without a third glove in his hand" },
+  { re = '(?i)actor weapons: [0-9A-F]{8} \S*boxingglovelt\.nif: (worn with|\d+ shape)', count = 0, label = "no NPC draws the glove's model under its Weapon node" },
+]

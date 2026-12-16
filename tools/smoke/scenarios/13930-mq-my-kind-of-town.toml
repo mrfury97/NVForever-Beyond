@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mq-my-kind-of-town"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/my-kind-of-town.actions.json: My Kind of Town (nVPrimmDeputyConv), Nash, Beagle freed, Hayes and Major Knight: the NCR's sheriff (stage 110)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/my-kind-of-town.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/my-kind-of-town.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 20.stage", equals = 20, label = "my-kind-of-town, milestone: nVPrimmDeputyConv 20: stage = 20" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 25.stage", equals = 25, label = "my-kind-of-town, milestone: nVPrimmDeputyConv 25: stage = 25" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 26.stage", equals = 26, label = "my-kind-of-town, milestone: nVPrimmDeputyConv 26: stage = 26" },
+  { json = "observations.?label=milestone: Knight promises troops (objective 37).objective.37.displayed", equals = true, label = "my-kind-of-town, milestone: Knight promises troops: objective.37.displayed = true" },
+  { json = "observations.?label=final: nVPrimmDeputyConv 110.done.110", equals = true, label = "my-kind-of-town, final: nVPrimmDeputyConv 110: done.110 = true" },
+  { json = "observations.?label=final: nVPrimmDeputyConv 110.completed", equals = true, label = "my-kind-of-town, final: nVPrimmDeputyConv 110: completed = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the early side-quest walkthrough report"

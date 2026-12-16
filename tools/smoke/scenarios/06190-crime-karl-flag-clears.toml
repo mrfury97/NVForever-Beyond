@@ -1,0 +1,26 @@
+[[scenario]]
+name = "crime-karl-flag-clears"
+source = "issue #2467 (owner's playtest 2026-11-14): Karl, the Legion's envoy at Red Rock, attacked on sight. He is in ArmorVCaesarsLegionFaction (Track Crime) and not in VCaesarsLegionFaction [observed: fnvtool esm decode VRRCKarl 0x00140E60]. In the original a seen murder at Cottonwood Cove flags both VCaesarsLegionFaction and the armour faction, and both flags clear by themselves about 0.18 game hours later; Karl, entering his longhouse after that, stays seated [observed: docs/handoff/observer-checks.md check 203]. Owner's ruling on #2498 (docs/owner-review.md item 65): a short-lived flag (crime::FACTION_FLAG_DAYS, docs/spec-notes/crime-karma.md §3.4, §3.7)"
+note = "at Cottonwood Cove (--day 30, hour 12) the face aid puts the player at NVCCLegionary5REF's post (0x001364BC, which its OnLoad script SCPT 0x00174CE8 disables) at 14 s, in sight of NVCCAurelius (0x0012D6E2), who detects the player; the script aid kills NVCCLegionary4REF (0x001364C0, in no Evil faction, karma 0) as the player at 18 s (Game::kill): a murder the witness saw. At 20 s `set GameDaysPassed to 30.53` moves the clock on about half a game hour (the run itself lasts 0.37 game hours, at TimeScale 30): the flags are older than 0.18 game hours and clear at the next detection round, the witness keeps its grudge (3 days). coc to Karl's longhouse at 22 s; the face aid puts the player in front of Karl (0x00140E71) at 30 s, where he detects the player. Before #2498 this scenario was crime-expiry-karl-hostile and expected Karl to fight by the armour faction's flag (kept 3 days); crime-expiry-legion-calm moves the clock on four days instead"
+areas = ["crime"]
+paths = ["crates/fnv-game/src/crime.rs", "crates/fnv-game/src/detection.rs", "crates/fnv-game/src/rest.rs", "crates/fnv-game/src/functions/actor.rs", "engine/nvf-play/src/crime.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "14:001364BC,30:00140E71", NVF_PLAY_TEST_SCRIPT = "18:kill:0x001364C0", NVF_PLAY_TEST_CONSOLE = "20:set GameDaysPassed to 30.53;20.3:close;22:coc 4BRRCPapasCabin;22.3:close" }
+args = ["--world", "WastelandNV", "--pos=63363,-89150,-1500", "--play", "--hour", "12", "--day", "30", "--no-voice"]
+run_seconds = 44
+order = [[
+  { re = 'detection: NVCCAurelius 0012D6E2 → the player: \w+ → detected', label = "a witness (Aurelius, who sees the murder) detects the player before the kill" },
+  { re = 'crime: the player is now an enemy of ArmorVCaesarsLegionFaction$', label = "right after the murder the armour faction is flagged, as in the original (faction lines name the Editor ID)" },
+  { re = 'crime: the player is no longer an enemy of ArmorVCaesarsLegionFaction: the last crime against it is \d+\.\d\d game hours old', label = "minutes later the armour faction's flag is cleared" },
+  { re = 'detection: VRRCKarl 00140E71 → the player: \w+ → detected', label = "Karl at Red Rock detects the player" },
+]]
+expect = [
+  { re = 'test aid: the player killed 0x001364C0', label = "the player kills NVCCLegionary4REF (Game::kill)" },
+  { re = 'crime: murder against NVCCLegionary4REF 0x001364C0; seen by \[', label = "a murder the witness saw" },
+  { re = 'crime: the player is now an enemy of VCaesarsLegionFaction$', label = "the Legion's own faction is flagged too" },
+  { re = 'crime: the player is no longer an enemy of VCaesarsLegionFaction: the last crime against it is \d+\.\d\d game hours old', label = "and cleared with it" },
+]
+forbid = [
+  { re = 'alert: VRRCKarl 00140E71 \w+ → (Alert|Combat)', label = "Karl does not fight or search for the player at Red Rock: the flag has cleared" },
+  { re = "crime: .* no longer counts the player's crimes", label = "the witness's own grudge lasts 3 days, past the run" },
+  { re = 'provocation: the player attacked .*\(Evil\)', label = "the victim is in no Evil faction" },
+]

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "movement-inertia-trace"
+source = "owner 2026-11-14 (engine/nvforever/src/player_body.rs MotionTrace): a frame-by-frame trace of the first-person motion through a weapon draw, idling, aiming in and out, aiming in the middle of a turn, mouse flicks, a run and stop, a crouched jump, a jump and a holster, for finding hitches and two-step moves (tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/view_sway.rs", "engine/nvforever/src/head_bob.rs", "engine/nvf-assets/src/anim_blend.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace.csv", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "6:weapon,12:aim,14:aim,16:aim,18:aim,29:sneak,31:jump,33:sneak,35:jump,37:weapon", NVF_PLAY_TEST_LOOK = "15.8:0:0,15.9:5:0,15.95:15:0,16.0:30:0,16.05:50:0,16.1:65:0,16.15:70:0,16.5:65:0,16.55:50:0,16.6:30:0,16.65:10:0,16.7:0:0,19.9:0:0,20.0:5:0,20.05:15:0,20.1:30:0,20.15:50:0,20.2:70:0,20.25:85:0,20.3:90:0,22.0:80:0,22.05:60:0,22.1:35:0,22.15:15:0,22.2:3:0,22.25:0:0", NVF_PLAY_TEST_MOVE = "24:1:0,27:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 41
+expect = [
+  { re = 'motion trace: writing', label = "the trace is written" },
+  { re = 'player body summary: weapon sway on', label = "the run reached its end" },
+]

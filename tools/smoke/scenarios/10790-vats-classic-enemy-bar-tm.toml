@@ -1,0 +1,20 @@
+[[scenario]]
+name = "vats-classic-enemy-bar-tm"
+source = "[design, #2659] free_cam::hide_menus includes the independent hand-built EnemyPiece; undoing tm restores normal HUD eligibility (docs/design/vats-classic.md section 13)"
+note = "[design: vats_mode.rs::update] Opening the console ends classic VATS. In the vats-classic-menu-file dog scene with the hand-built HUD selected explicitly, show the full-health enemy bar, enter tm and close the console, then re-enter targeting while tm is on. Undo tm, close the console and re-enter targeting again to check restoration."
+areas = ["combat", "vats", "ui", "console"]
+paths = ["engine/nvf-play/src/free_cam.rs", "engine/nvf-play/src/hud.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats,11.5:aimvats,13.5:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11.7:v,13.7:v", NVF_PLAY_TEST_VATS_STYLE = "classic", NVF_PLAY_TEST_CONSOLE = "11:tm;11.3:close;13:tm;13.3:close", NVF_PLAY_TEST_SHOTS = "10.8:enemy_bar_tm_before.png,12.5:enemy_bar_tm_hidden.png,14.5:enemy_bar_tm_restored.png" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 16
+order = [[
+  "hud: classic VATS enemy bar bottom centre (target screen)",
+  "ToggleMenus: the HUD is hidden",
+  "console: close",
+  "hud: classic VATS enemy bar bottom centre (target screen)",
+  "ToggleMenus: the HUD is shown",
+  "console: close",
+  "hud: classic VATS enemy bar bottom centre (target screen)",
+]]
+expect = [{ re = 'hud: enemy health .* 0x[0-9A-F]{8} 100 %', label = "the selected target has a visible bar before tm" }]
+manual = "[design, #2659] enemy_bar_tm_before.png: enemy name/bar at bottom centre; enemy_bar_tm_hidden.png: no enemy name/bar after closing the console; enemy_bar_tm_restored.png: enemy name/bar restored."

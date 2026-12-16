@@ -1,0 +1,15 @@
+[[scenario]]
+name = "pipboy-glance-pitch"
+source = "[design, #5023: the glance holds the Pip-Boy in front of the view] engine/nvforever/src/player_body.rs `place_lens`: the glance keeps its place in the view and its screen faces the eye at any view pitch, standing and walking"
+note = "First person in NCR trooper armour on the Goodsprings road at noon, looking east. The settings aid binds the glance to G (pause 2 to 4 s); G at 6 s. Level at 7.5 s, 60 degrees up at 9.5 s, 60 degrees down at 11.5 s (standing); then W held from 12.5 s, looking up at 14 s and down at 16 s"
+areas = ["pipboy"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/pipboy_arm.rs", "engine/nvf-play/src/pipboy/glance.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000EE692", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "2.5:PipBoyGlance,3:bind:Pip-Boy Glance=G", NVF_PLAY_TEST_LOOK = "5:90:0,8:90:60,10:90:-60,12:90:60,15:90:-60", NVF_PLAY_TEST_KEYS = "6:g,12.5:w:4,19:g", NVF_PLAY_TEST_SHOTS = "7.5:pitch_level.png,9.5:pitch_up60.png,11.5:pitch_down60.png,14:walk_up60.png,16.5:walk_down60.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 20
+expect = [
+  { re = 'pipboy glance: up', label = "the glance comes up" },
+  { re = 'pipboy glance: down(?! \()', label = "its key puts it down" },
+]
+forbid = ["Caught rendering error"]
+manual = "pitch_level.png, pitch_up60.png, pitch_down60.png, walk_up60.png, walk_down60.png: the raised Pip-Boy is in the same place in the view each time (lower left, small), its screen toward the eye, no floating arm or black blob"

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "persistent-actor-handover-off"
+source = "issue #3052, maintainer decision 2026-12-13 on #4286, docs/design/actor-behaviour.md §5.9: the child-world-door-handoff row off (its default)"
+note = "The same spot as persistent-actor-handover with the Actors behind world doors row left off, so no persistent Strip resident joins while the player is outside the gate."
+areas = ["ai", "residents", "process-levels"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvforever/src/cell_buffer.rs", "engine/nvf-play/src/door_handoff.rs"]
+env = { NVFOREVER_HOME = "persistent-actor-handover-off-home", RUST_LOG = "info,nvforever::residents=debug", NVF_PLAY_TEST_GOD = "1" }
+args = ["--play", "--world", "FreesideWorld", "--pos=-6850,-10120,1040", "--heading", "220", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all", "--size", "1280x720"]
+run_seconds = 32
+forbid = [
+  { re = 'persistent behind a door into TheStripWorldNew' },
+]

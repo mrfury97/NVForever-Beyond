@@ -1,0 +1,16 @@
+[[scenario]]
+name = "npc-seated-save-load"
+source = "issue #2797: the second half: --load the save npc-seated-save-write made with no NPC packages (nothing seats him again): Easy Pete's GetSitting reads 0 and no seated idle (FurnitureFidget, ChairDialogueIdles) plays on him while he stands; before the fix the saved furniture use came back and both read the seat"
+areas = ["save", "furniture"]
+paths = ["engine/nvf-play/src/script.rs", "engine/nvforever/src/furniture.rs", "crates/fnv-game/src/functions/furniture.rs"]
+env = { NVFOREVER_HOME = "npc-seated-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:call:EasyPeteRef:GetSitting,14:call:EasyPeteRef:GetSitting" }
+args = ["--play", "--load", "npcseated", "--no-npc-packages", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { re = 'load: restored .*npcseated\.nvfsave', label = "the save is restored" },
+  { text = "script: test aid calls GetSitting on EasyPeteRef = 0", count = 2, label = "standing after the load, at both probes" },
+]
+forbid = [
+  { text = "script: test aid calls GetSitting on EasyPeteRef = 3", label = "the saved seat read back after the load" },
+  { re = 'idle: EasyPeteRef plays Sit', label = "a seated idle on the standing body" },
+]

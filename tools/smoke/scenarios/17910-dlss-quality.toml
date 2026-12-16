@@ -1,0 +1,25 @@
+[[scenario]]
+name = "dlss-quality"
+source = "#2198, docs/design/dlss-upscaling.md: DLSS Quality at 1280x720 outdoors: Streamline loaded and its device check passed, the instance made through the interposer, DLSS drawing the camera in its own pass at the size DLSS reports, every evaluate ok, and Streamline shut down in order"
+note = "needs NVF_DLSS_DIR (NVIDIA's files). 853x480 is the render size DLSS reported for Quality at 1280x720 in the spike's runs (2026-11-12)."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/ssao.rs"]
+requires = ["NVF_DLSS_DIR"]
+env = { WGPU_BACKEND = "vulkan" }
+args = ["--cell", "Goodsprings", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--graphics", "enhanced", "--no-voice", "--no-lodgen"]
+run_seconds = 18
+expect = [{ re = 'DLSS: output observed: .*, generation 1, mean RGB', label = "DLSS's output seen after the black pre-clear, so NGX wrote it (dlss/evaluate.rs output proof)" }, 
+  "upscaler: DLSS Quality chosen at start: Streamline loaded before the renderer",
+  { re = 'DLSS: device check: passed for .+ \(every GPU Vulkan exposes\)', label = "the device check passed" },
+  "DLSS: route: interposer (the Vulkan instance was made through sl.interposer.dll)",
+  { re = 'DLSS: adapter check: the renderer made its device on .+, (the pinned GPU|a GPU the device check passed)', label = "the device is on a GPU the check saw" },
+  { re = 'DLSS: supported=true sl=\S+ dlss=\S+', label = "DLSS supported here" },
+  "DLSS: active: slDLSSGetOptimalSettings and slDLSSSetOptions fetched",
+  "upscaler: DLSS Quality asked for, DLSS Quality draws",
+  "graphics: DLSS Quality active; native anti-aliasing off",
+  { re = 'DLSS: evaluate active: Quality \(MaxQuality\), 1280x720 output, HDR on, 853x480 -> 1280x720, optimal 853x480, min \d+x\d+ max \d+x\d+', label = "DLSS draws Quality at the size it reports" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok, none failed" },
+  "DLSS: shutdown: slFreeResources(DLSS, viewport 0) eOk",
+  "DLSS: shutdown done: Streamline down before the Vulkan device and instance were released",
+]
+forbid = [{ re = 'DLSS: output not (observed|valid)' }, "DLSS: NGX reported an evaluate error", "dlss_output_proof", { text = "FSR dispatch active", label = "FSR drawing in DLSS's place" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "frames running without DLSS's output", label = "DLSS given up on" }, { text = "DLSS: evaluate off", label = "DLSS's functions missing" }, { text = "Shader validation error", label = "a shader validation error" }, { text = "Validation Error", label = "a Vulkan validation error" }]

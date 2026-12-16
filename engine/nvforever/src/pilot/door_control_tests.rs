@@ -227,7 +227,7 @@ fn with_control(mut script: ScriptState, feet: [f32; 3], mesh: Option<fnv_nav::r
         ..Default::default()
     });
     let mut nav = crate::nav::NavState::without_graph();
-    nav.graph = fnv_nav::NavGraph::assemble(&[(&mesh, Some(ADJACENT), Some(space))]);
+    nav.graph = std::sync::Arc::new(fnv_nav::NavGraph::assemble(&[(&mesh, Some(ADJACENT), Some(space))]));
 
     let mut app = App::new();
     app.add_message::<nvf_play::wait::OpenWait>()

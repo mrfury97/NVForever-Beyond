@@ -176,6 +176,8 @@ impl Game<'_> {
     /// 2026-11-24, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, probes
     /// `w4c_a02_set_in_chargen_menus`, `w4c_a02_chargen_all_menus`, `w4c_a02b_set_in_chargen_xp`
     /// (`wave4c_extenders.json`), and `w4d_01_tagskills_chargen` (`wave4d_extenders.json`)].
+    /// Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
+    /// contested-rule: is-in-chargen [observed: w4c_a02_set_in_chargen_menus, w4c_a02_chargen_all_menus, w4c_a02b_set_in_chargen_xp, w4d_01_tagskills_chargen] [hypothesis: the new game's own character creation]
     pub fn is_in_chargen(&self) -> bool {
         use crate::game::menus;
         self.menu_open(menus::TAG_SKILLS)
@@ -628,7 +630,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // `name [form]`: the base's name [observed: on the base and on its references].
         "lnsetname" => {
             let Some(f) = form(args, 1).or(subject).map(|f| base(g, f)) else { return Some(Ok(zero)) };
-            g.name_overrides.insert(f, text(args, 0));
+            g.set_name_override(f, text(args, 0));
             zero
         }
         "getkiller" => XVal::Ref(subject.and_then(|a| g.extra.get(&a)).and_then(|e| e.killer).map_or(0, |k| k.0)),

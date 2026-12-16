@@ -1,5 +1,5 @@
 """The push checks are listed in five places that must agree (#2001): CI's steps
-(.github/workflows/ci.yml), the `[[check]]` entries of tools/smoke/scenarios.toml (what
+(.github/workflows/ci.yml), the `[[check]]` entries of tools/smoke/suite.toml (what
 `python tools/smoke run --checks` runs), and the command blocks of CLAUDE.md,
 CONTRIBUTING.md and docs/development.md. This test reads each as a list of commands
 (cargo test, clippy and deny, and the Python suites), written the same way —
@@ -7,9 +7,11 @@ CONTRIBUTING.md and docs/development.md. This test reads each as a list of comma
 that the docs and CI give the same commands in the same order, and the `[[check]]` entries
 the same set.
 
-CI's Windows job (`windows-clippy`, #3143) runs two of the same commands again on a
-Windows runner. They are no further checks to list: the job is read apart, and must run
-only commands the list already has."""
+CI's Windows jobs run commands of the list again on a Windows runner: `windows-clippy`
+(#3143) both clippy commands, `windows-play-tests` (#7904) nvf-play's library tests with
+test names after `--`, so only the tests that reach Windows-only code run. They are no
+further checks to list: the jobs are read apart, and must run only commands the list
+already has (a command narrowed to some of its tests counts as that command)."""
 
 import re
 import sys
@@ -47,6 +49,13 @@ def from_doc(text: str) -> list[str]:
         if CHECK.match(cmd):
             out.append(norm(cmd, cwd))
     return out
+
+
+def unfiltered(cmd: str) -> str:
+    """A `cargo test` command without the test names after its `--`: the check it
+    narrows. Other commands (clippy's `-- -D warnings`) are returned as they are."""
+    m = re.match(r"^(\(cd \S+ && )?(cargo test\b.*?) -- [^-].*?(\)?)$", cmd)
+    return f"{m.group(1) or ''}{m.group(2)}{m.group(3)}" if m else cmd
 
 
 def from_ci(text: str, windows: bool = False) -> list[str]:
@@ -93,14 +102,19 @@ class CheckLists(unittest.TestCase):
         self.assertIn("cargo deny --manifest-path engine/Cargo.toml check licenses advisories bans sources", self.ci)
         self.assertEqual(len(self.ci), len(set(self.ci)), self.ci)
 
-    def test_the_windows_job_lints_both_workspaces_with_the_lists_commands(self):
+    def test_the_windows_jobs_run_the_lists_commands(self):
         windows = from_ci((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"), windows=True)
-        self.assertEqual(windows, [
+        self.assertEqual([unfiltered(c) for c in windows], [
             "cargo clippy --workspace --all-targets --release --locked -- -D warnings",
             "(cd engine && cargo clippy --release --locked --all-targets -- -D warnings)",
+            "(cd engine && cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support)",
         ])
+        self.assertNotEqual(windows[2], unfiltered(windows[2]), "the Windows tests run only the Windows-only paths")
         for cmd in windows:
-            self.assertIn(cmd, self.ci)
+            self.assertIn(unfiltered(cmd), self.ci)
+            # A plain YAML value with ": " in it (a test path ending in `::`) is read as
+            # a mapping, and GitHub refuses the whole workflow.
+            self.assertNotIn(": ", cmd)
 
     def test_the_docs_list_what_ci_runs_in_its_order(self):
         for doc in DOCS:
@@ -108,7 +122,7 @@ class CheckLists(unittest.TestCase):
                 self.assertEqual(from_doc((ROOT / doc).read_text(encoding="utf-8")), self.ci)
 
     def test_the_push_checks_run_what_ci_runs(self):
-        suite = scenarios.load(ROOT / "tools" / "smoke" / "scenarios.toml")
+        suite = scenarios.load(ROOT / "tools" / "smoke" / "scenarios")
         checks = sorted(norm(" ".join(c.cmd), None if c.cwd in ("", ".", None) else c.cwd) for c in suite.checks)
         self.assertEqual(checks, sorted(self.ci))
 
@@ -163,6 +177,9 @@ class CheckLists(unittest.TestCase):
             "      - name: Lint\n        run: cargo clippy --release --locked\n        working-directory: engine\n"
         )
         self.assertEqual(from_ci(ci, windows=True), ["(cd engine && cargo clippy --release --locked)"])
+        self.assertEqual(unfiltered("(cd engine && cargo test --release -p x --lib -- a:: b)"), "(cd engine && cargo test --release -p x --lib)")
+        self.assertEqual(unfiltered("cargo test --release -- a"), "cargo test --release")
+        self.assertEqual(unfiltered("cargo clippy --release -- -D warnings"), "cargo clippy --release -- -D warnings")
         self.assertEqual(from_ci(ci), [
             "cargo deny --manifest-path engine/Cargo.toml check licenses",
             "python -m unittest discover -s parity-lab/tests",

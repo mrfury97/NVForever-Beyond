@@ -848,6 +848,8 @@ fn reset_quest_keeps_the_set_quest_delay() {
 /// External ResetQuest leaves Start Game Enabled quests running, a stopped one too, and
 /// stops the manual-start control (observed, scripts.md §5, #3916). Self-reset keeping an
 /// already running quest alive, and a self-reset of a stopped one, remain hypotheses.
+/// Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
+/// contested-rule: reset-quest-external [observed: o41, w6d9_02_quest_reset_stages_objs_delay_and_vars, w6d_reset_quest_sge_external, o36e_reset_stopped_3916] [hypothesis: a self-reset; a mod's Start Game Enabled quest (MCM)]
 #[test]
 fn reset_quest_runs_start_enabled_quests_and_keeps_a_self_reset_running() {
     const RESET_QUEST: u16 = 0x11DB;
@@ -2566,6 +2568,80 @@ fn combat_hits_damage_health_kill_and_reward() {
     assert!(r.died && r.xp == 0.0);
 }
 
+/// xNVSE's OnHit and OnHitWith events run before the hit's damage, the target's OnHit and
+/// OnHitWith blocks after it (#7373) [documented: SetEventHandler's event table,
+/// ext-events.md §2; observed: npc-behaviour-compare.md §16.3].
+#[test]
+fn extender_hit_events_see_health_before_the_damage() {
+    use fnv_game::combat::HitInfo;
+    let f = fixture();
+    let mut g = game(&f);
+    g.new_game();
+    let npc = FormId(NPC_REF);
+    // The NPC counts its hits in the activator's script: OnHit player +10, OnHitWith +1.
+    g.other.scripts.insert(FormId(NPC), Some(FormId(ACT_SCRIPT)));
+    g.run_query(
+        "Begin Function { }
+         SetEventHandler \"OnHit\" (Begin Function {ref rT, ref rBy}
+           let TestGlobal := TestGlobal + rT.GetAV Health
+         End)
+         SetEventHandler \"OnHitWith\" (Begin Function {ref rT, ref rWith}
+           let TestGlobal := TestGlobal + 1000 * rT.GetAV Health
+         End)
+         End",
+        Default::default(),
+    )
+    .unwrap();
+    g.world.set_global(FormId(GLOBAL), 0.0).unwrap();
+    let r = g.hit(npc, 30.0, HitInfo { attacker: Some(FormId::PLAYER_REF), weapon: Some(FormId(MESSAGE)), location: 1, ..HitInfo::default() });
+    assert_eq!((r.dealt, r.health), (30.0, 25.0));
+    // Both handlers read the 55 Health before the hit, not the 25 after it.
+    assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 55.0 + 55_000.0);
+    // The blocks still ran, once each.
+    assert_eq!(g.var(InstKey::Ref { reference: npc }, 2).num(), 11.0);
+}
+
+/// A hit on a corpse runs its OnHit and OnHitWith blocks and events and is its last hit,
+/// with no damage, no second death and the killing hit kept (#7374) [documented: GECK
+/// wiki OnHit, "Still runs on dead actors"].
+#[test]
+fn a_hit_on_a_corpse_runs_its_hit_blocks() {
+    use fnv_game::combat::HitInfo;
+    const HIT_LOCATION: u16 = 0x1187;
+    const KILLING_BLOW_LIMB: u16 = 0x11F0;
+    let f = fixture();
+    let mut g = game(&f);
+    g.new_game();
+    let npc = FormId(NPC_REF);
+    g.other.scripts.insert(FormId(NPC), Some(FormId(ACT_SCRIPT)));
+    let hits = |g: &Game| g.var(InstKey::Ref { reference: npc }, 2).num();
+    let call = |g: &mut Game, op: u16| {
+        let ctx = Ctx { unit: "test".into(), opcode: op, on: Some(npc), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+        g.call_function(&ctx, &[]).num()
+    };
+    let by_player = HitInfo { attacker: Some(FormId::PLAYER_REF), weapon: Some(FormId(MESSAGE)), location: 1, ..HitInfo::default() };
+    let r = g.hit(npc, 500.0, by_player);
+    assert!(r.died && g.is_dead(npc));
+    assert_eq!(hits(&g), 11.0, "the killing hit ran OnHit and OnHitWith");
+    let xp = g.player.xp;
+    g.run_query("Begin Function { }\nSetEventHandler \"OnHit\" (Begin Function {ref rT, ref rBy}\nlet TestGlobal := TestGlobal + 1\nEnd)\nEnd", Default::default()).unwrap();
+    g.world.set_global(FormId(GLOBAL), 0.0).unwrap();
+    let r = g.hit(npc, 10.0, HitInfo { location: 7, ..by_player });
+    // Nothing dealt, still a corpse, as before (nvf-play skips its live hit effects on it).
+    assert!(r.corpse && r.immune && !r.died && r.dealt == 0.0 && r.overkill == 10.0, "{r:?}");
+    assert_eq!(hits(&g), 22.0, "the corpse ran OnHit and OnHitWith again");
+    assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 1.0, "the OnHit event handler ran");
+    assert_eq!(call(&mut g, HIT_LOCATION), 7.0, "the corpse's last hit");
+    assert_eq!(call(&mut g, KILLING_BLOW_LIMB), 1.0, "the killing hit is kept");
+    assert_eq!(g.extra[&npc].killer, Some(FormId::PLAYER_REF), "no second death");
+    assert_eq!(g.player.xp, xp, "no second kill credit");
+    // A disabled corpse runs nothing.
+    g.run_source("TestNpcREF.Disable", Default::default()).unwrap();
+    let r = g.hit(npc, 10.0, by_player);
+    assert!(r.corpse);
+    assert_eq!(hits(&g), 22.0);
+}
+
 /// A hired companion's kill earns the player the same XP as the player's own (owner,
 /// 2026-10-27); anyone else's earns none.
 #[test]
@@ -2657,7 +2733,8 @@ fn only_the_hit_that_killed_is_the_killing_blow() {
     let mut o = Game::restore(&f.data, world, g.cfg, &old).unwrap();
     assert!(o.is_dead(npc));
     assert_eq!((call(&mut o, KILLING_BLOW_LIMB, &[]), call(&mut o, CAUSE, &[])), (-1.0, -1.0));
-    assert_eq!(call(&mut o, HIT_LOCATION, &[]), 1.0);
+    // The last hit is the one on the corpse (#7374: a corpse's hit is remembered).
+    assert_eq!(call(&mut o, HIT_LOCATION, &[]), 7.0);
 
     // Back from the dead the record is gone: a later death without a hit reads none.
     g.resurrect(npc, false);
@@ -3153,6 +3230,82 @@ fn a_level_is_earned_by_experience_and_waits_for_no_one_hunting_the_player() {
     assert_eq!(experience::level_up(&mut g), 2);
     assert!(g.menu_open(fnv_game::game::menus::LEVEL_UP));
     assert!(!experience::level_up_due(&g));
+}
+
+/// #3139: who counts as searching for the player (the sneak word's [CAUTION], the level-up
+/// gate) and as fighting it ([DANGER]): not a disabled actor, nor one with its AI off, nor
+/// one searching for a player it would not attack; a fight is still a fight.
+#[test]
+fn only_a_hostile_present_actor_with_its_ai_on_searches_for_the_player() {
+    use fnv_game::awareness::{Awareness, Cause, State, Target, Timers};
+    use fnv_game::detection::Band;
+    use fnv_game::experience;
+    let f = fixture();
+    let mut g = game(&f);
+    g.new_game();
+    let (npc, player) = (FormId(NPC_REF), FormId::PLAYER_REF);
+    let target = Target { band: Band::Noticed, value: -10.0, at: [0.0; 3], detected: Some(0.0), hidden_since: None };
+    let mut searching = Awareness { state: State::Alert, ..Default::default() };
+    searching.targets.insert(player, target);
+    g.awareness.actors.insert(npc, searching.clone());
+    assert!(g.searches_for_player(npc) && g.hunts_player(npc));
+    assert_eq!(experience::hunters(&g), 1);
+
+    // Disabled: out of the game, it searches for nobody.
+    g.world.set_enabled(npc, false).unwrap();
+    assert!(!g.searches_for_player(npc) && !g.hunts_player(npc));
+    assert_eq!(experience::hunters(&g), 0);
+    g.world.set_enabled(npc, true).unwrap();
+    assert!(g.searches_for_player(npc));
+
+    // Its AI off (SetActorsAI 0), or every actor's (`tai`).
+    g.extra.entry(npc).or_default().ai_off = true;
+    assert!(!g.searches_for_player(npc));
+    assert_eq!(experience::hunters(&g), 0);
+    g.extra.entry(npc).or_default().ai_off = false;
+    g.toggles.actors_ai_off = true;
+    assert!(!g.searches_for_player(npc));
+    g.toggles.actors_ai_off = false;
+    assert!(g.searches_for_player(npc));
+
+    // One that would not attack the player at its last settle: no [CAUTION], no gate.
+    g.awareness.calm_to_player.insert(npc);
+    assert!(!g.searches_for_player(npc) && !g.hunts_player(npc));
+    assert_eq!(experience::hunters(&g), 0);
+    // In Combat with the player it still fights it ([DANGER]) and holds the gate.
+    let mut fighting = Awareness { state: State::Combat, ..searching.clone() };
+    fighting.targets.insert(player, Target { band: Band::Detected, value: 10.0, ..target });
+    g.awareness.actors.insert(npc, fighting);
+    assert!(g.fights_player(npc) && g.hunts_player(npc));
+    assert!(!g.searches_for_player(npc));
+    g.world.set_enabled(npc, false).unwrap();
+    assert!(!g.fights_player(npc) && !g.hunts_player(npc), "a disabled actor fights nobody");
+    g.world.set_enabled(npc, true).unwrap();
+    g.awareness.calm_to_player.clear();
+
+    // The settle works the set out: calm exactly when it would not attack the player; a
+    // StartCombat order is hostility.
+    // (An alarm about the player keeps it Alert through the settle.)
+    let mut alarmed = searching.clone();
+    alarmed.alarm(player, [0.0; 3], 10.0, Cause::LostTarget, g.time, &Timers::default());
+    g.awareness.actors.insert(npc, alarmed.clone());
+    assert!(!g.would_attack(npc, player), "the fixture's NPC is no enemy of the player");
+    g.settle_awareness();
+    assert_eq!(g.awareness.get(npc).map(|a| a.state), Some(State::Alert));
+    assert!(g.awareness.calm_to_player.contains(&npc));
+    assert!(!g.searches_for_player(npc) && !g.hunts_player(npc));
+    assert_eq!(experience::hunters(&g), 0);
+    g.awareness.forced.insert((npc, player));
+    assert!(g.would_attack(npc, player), "an order to fight the player is hostility");
+    g.settle_awareness();
+    assert!(!g.awareness.calm_to_player.contains(&npc));
+    assert_eq!(g.searches_for_player(npc), g.awareness.get(npc).is_some_and(|a| a.state.searching()));
+    // Gone from the table: gone from the set.
+    g.awareness.actors.clear();
+    g.awareness.forced.clear();
+    g.awareness.calm_to_player.insert(npc);
+    g.settle_awareness();
+    assert!(g.awareness.calm_to_player.is_empty());
 }
 
 /// `Begin MenuMode 1` runs for any of the Pip-Boy's menus; `Begin MenuMode 1007` under a
@@ -5368,6 +5521,8 @@ fn generic_form_lists_and_animation_lists_change_for_the_session() {
     assert_eq!(nth(&mut g, 0), XVal::Str(String::new()));
 }
 
+// Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
+// contested-rule: generic-add-form-index [observed: core_13_generic_add_form_split, w4d_04_generic_form_neg_idx, w6t2p3_25_generic_form_real_flst] [hypothesis: which entry a negative GenericDeleteForm takes out]
 #[test]
 fn generic_form_lists_validate_target_type_and_past_end_index() {
     // [observed: 2026-11-23, GSDocMitchellHouse (0x00103DF9), Fallout: New Vegas
@@ -5610,7 +5765,7 @@ SetFunctionValue (Ar_DeepEquals aC aA)")), Ok(XVal::Num(0.0)));
 /// lists; the statements (`let`, `while`, …) are syntax and skipped. A name the compiler
 /// does not know at all is listed apart, with what the compiler said.
 #[test]
-#[ignore]
+#[ignore = "census report, run by hand: writes target/tmp/extender-census.txt"]
 fn extender_census() {
     const STATEMENTS: [&str; 8] = ["let", "while", "loop", "foreach", "break", "continue", "eval", "search"];
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -5766,6 +5921,27 @@ fn jip_batch_four_reads_and_sets_record_traits() {
     assert_eq!(n(&mut g, "GetTextureSetTexture TestTextures 1"), XVal::Str(String::new()), "no TX01");
     q(&mut g, "SetTextureSetTexture TestTextures 1 \"n.dds\"");
     assert_eq!(n(&mut g, "GetTextureSetTexture TestTextures 1"), XVal::Str("n.dds".into()));
+}
+
+/// A global's name in quotes given to GetGlobalValue is the global, as the bare name is
+/// [hypothesis: PSRO's ToD onADS.gek `if GetGlobalValue "GameHour" >= 6` and Lumen's
+/// LumenPoll.gek `fHour = GetGlobalValue "GameHour"` rely on it]; a comparison after it
+/// applies to the value. A string that names no global stays a string (refused).
+#[test]
+fn get_global_value_takes_a_global_name_in_quotes() {
+    use fnv_script::vm::XVal;
+    let f = jip4_fixture();
+    let mut g = game(&f);
+    let ctx = fnv_game::game::RunCtx::default;
+    let q = |g: &mut fnv_game::Game, body: &str| g.run_query(&format!("Begin Function {{ }}\n{body}\nEnd\n"), ctx());
+    q(&mut g, "let TestRefGlobal := 7").unwrap();
+    assert_eq!(q(&mut g, "SetFunctionValue (GetGlobalValue TestRefGlobal)").unwrap(), XVal::Num(7.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetGlobalValue \"TestRefGlobal\")").unwrap(), XVal::Num(7.0));
+    assert_eq!(q(&mut g, "float f\nlet f := GetGlobalValue \"testrefglobal\"\nSetFunctionValue f").unwrap(), XVal::Num(7.0), "any case");
+    assert_eq!(q(&mut g, "if GetGlobalValue \"TestRefGlobal\" >= 6\nSetFunctionValue 1\nelse\nSetFunctionValue 2\nendif").unwrap(), XVal::Num(1.0));
+    // Not a global: still refused (an error in a strict run, else the `let` skipped).
+    let other = q(&mut g, "float f\nlet f := -1\nlet f := GetGlobalValue \"TestClass\"\nSetFunctionValue f");
+    assert!(other.as_ref().ok().is_none_or(|v| *v == XVal::Num(-1.0)), "{other:?}");
 }
 
 #[test]
@@ -6396,3 +6572,42 @@ set TestGlobal to TestNpcREF.GetItemCount r * 10 + TestNpcREF.GetItemCount TestW
 
 #[path = "common/jip_callback_clock.rs"]
 mod jip_callback_clock_tests;
+
+/// The Energy level a sandbox reads (`Game::energy_level`, #7378): GetAV Energy's value,
+/// from the AI data of the definition supplying it ("Use AI Data" templates followed), a
+/// spawned actor's base too, with SetAV's base and ModAV's modifier; `None` when neither
+/// the records nor a script gives one.
+#[test]
+fn energy_level_follows_ai_data_templates_spawns_and_scripts() {
+    use fnv_game::actor_values::ENERGY;
+    let me = FormId(NPC_REF);
+    let with = |own: Option<u8>, template: Option<u8>, ai: bool| {
+        let mut f = fixture();
+        f.data.actors.get_mut(&FormId(NPC_AUTO)).unwrap().energy = template;
+        let npc = f.data.actors.get_mut(&FormId(NPC)).unwrap();
+        npc.energy = own;
+        npc.template = Some(FormId(NPC_AUTO));
+        npc.template_ai = ai;
+        f
+    };
+    let f = with(None, None, false);
+    assert_eq!(game(&f).energy_level(me), None, "nothing gives one");
+    let f = with(Some(30), Some(80), false);
+    assert_eq!(game(&f).energy_level(me), Some(30.0), "its own AI data");
+    let f = with(Some(30), Some(80), true);
+    let mut g = game(&f);
+    assert_eq!(g.energy_level(me), Some(80.0), "Use AI Data: the template's");
+    // A spawned actor (PlaceAtMe) has no placed reference: its base answers.
+    let spawned = g.world.place(FormId(NPC), None, [0.0; 3], [0.0; 3], 1).unwrap();
+    assert_eq!(g.energy_level(spawned), Some(80.0), "a spawned actor's");
+    // SetAV's base, then ModAV's modifier on top.
+    g.extra.entry(me).or_default().actor_values.insert(ENERGY, 10.0);
+    assert_eq!(g.energy_level(me), Some(10.0), "SetAV Energy");
+    g.extra.entry(me).or_default().av_permanent.insert(ENERGY, 5.0);
+    assert_eq!(g.energy_level(me), Some(15.0), "ModAV Energy");
+    // A script alone gives one where the records do not.
+    let f = with(None, None, false);
+    let mut g = game(&f);
+    g.extra.entry(me).or_default().actor_values.insert(ENERGY, 70.0);
+    assert_eq!(g.energy_level(me), Some(70.0));
+}

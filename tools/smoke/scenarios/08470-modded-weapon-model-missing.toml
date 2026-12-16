@@ -1,0 +1,14 @@
+[[scenario]]
+name = "modded-weapon-model-missing"
+source = "#6087 (player report R-KPCJHM45): the Classic Pack's Weathered 10mm Pistol (WeapPreord10mmPistol) names MWD1-MWD7 meshes no archive holds; with the 10mm Pistol Laser Sight attached it drew nothing. A combination whose model is missing draws the plain model: one warning per missing path at the start; with the sight's flag on (NVSE SetEquippedWeaponModFlags 2) the pistol in hand is the plain Weathered 10mm model, loaded"
+areas = ["combat"]
+paths = ["crates/fnv-actor/src/records.rs", "engine/nvforever/src/main.rs", "engine/nvf-play/src/dropped.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:call:player:AddItem:WeapPreord10mmPistol:1,6.3:call:player:EquipItem:WeapPreord10mmPistol,8:call:player:SetEquippedWeaponModFlags:2" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 14
+expect = [
+  { re = 'weapon \S+: its mods. model weapons\W+1handpistol\W+10mmPistolPOLaserSight\.nif is in no archive or folder; that combination draws the plain model', count = 1, label = "the missing laser-sight model is named once, at the start" },
+  { re = 'player weapon: mods 2 on, models Some\("NVDLCPre1\W+Weapons\W+1HandPistol\W+10mmPistolPreOrder\.nif"\)', label = "with the sight on, the pistol's plain model is the one drawn" },
+  { re = 'player weapon .*: model not loaded', count = 0, label = "no weapon model fails to load (before #6087: the laser-sight model)" },
+]
+order = [["its mods' model", "player weapon: mods 2 on"]]

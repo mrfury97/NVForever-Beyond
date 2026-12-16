@@ -1,0 +1,17 @@
+[[scenario]]
+name = "dlss-download-real-restart"
+source = "#2250, #2409, docs/dlss.md \"Download DLSS…\": after dlss-download-real, a restart with DLSS chosen loads Streamline from the downloaded files, sets up DLSS-G and Reflex, and DLSS draws"
+note = "runs after dlss-download-real in the same NVFOREVER_HOME and NVF_DLSS_DIR; needs NVF_DLSS_DOWNLOAD_REAL (and that run's files). The DLSS-G line needs an RTX 40 series or newer and Windows' GPU scheduling on, as dlssg-on does"
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss_download/**", "crates/nvf-dlss-files/**"]
+requires = ["NVF_DLSS_DOWNLOAD_REAL"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlss-download-real-home", NVF_DLSS_DIR = "{repo}/target/smoke-dlss-real" }
+args = ["--cell", "Goodsprings", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--no-voice", "--no-lodgen"]
+run_seconds = 18
+expect = [
+  "DLSS: route: interposer (the Vulkan instance was made through sl.interposer.dll)",
+  { text = "DLSS-G: ready: DLSS-G and Reflex set up (", label = "DLSS-G and Reflex ready from the downloaded files" },
+  { re = 'DLSS: output observed: .*, generation 1, mean RGB', label = "DLSS's output seen, so NGX drew from the downloaded files" },
+  "upscaler: DLSS Quality asked for, DLSS Quality draws",
+]
+forbid = [{ re = 'DLSS: output not (observed|valid)' }, { text = "DLSS: inactive:", label = "the loader refusing the downloaded folder" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "Validation Error", label = "a Vulkan validation error" }]

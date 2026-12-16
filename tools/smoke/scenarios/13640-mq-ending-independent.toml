@@ -1,0 +1,14 @@
+[[scenario]]
+name = "mq-ending-independent"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md: the headless walkthrough crates/fnv-game/walkthrough/ending-independent.actions.json, the end slides from VHDIndependentBattle 100 (the independent ending without the Securitron vault, story state 64): VEnding starts, the narrator's SayTo chain runs every slide to VEndingConclusion, FadeToCreditsTimer fades out and calls ExitGame"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/ending-independent.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/ending-independent.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: ending global (64 = independent, Securitron vault not opened).value", equals = 64.0, label = "milestone: ending global (64 = independent, Securitron vault not opened): value = 64.0" },
+  { json = "observations.?label=milestone: VEnding started.var.bstartslideshow", equals = 1.0, label = "independent ending, milestone: VEnding started: var.bstartslideshow = 1.0" },
+  { json = "observations.?label=milestone: VEndingConclusion said, credits timer started.found", equals = true, label = "independent ending, milestone: VEndingConclusion said, credits timer started: found = true" },
+  { json = "observations.?label=final: FadeToCreditsTimer faded out (ExitGame called).var.bfadeoutdone", equals = 1.0, label = "independent ending, final: FadeToCreditsTimer faded out (ExitGame called): var.bfadeoutdone = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ringo-gas-station-calm"
+source = "issue #6692 (player report, 0.9.2): Ringo warned 'Not another step!' in his own gas station; the base game never owns GSGasStation (no CELL XOWN, no script, no owner in the original's saves: docs/spec-notes/crime-karma.md §3.3, observer check 297)"
+note = "the player meets Ringo as the game sends him: VMS16 started at 3 s, put about 300 units from Ringo at 8 s, standing there to the end; IsTrespassing is read at 20 s and 34 s. No trespass, no GuardTrespass warning"
+areas = ["crime"]
+paths = ["crates/fnv-game/src/crime.rs", "engine/nvf-play/src/crime.rs", "crates/fnv-game/src/data.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOTO = "8:512:-5950:7560", NVF_PLAY_TEST_SCRIPT = "3:start:VMS16", NVF_PLAY_TEST_CONSOLE = "20:player.IsTrespassing;20.4:close;34:player.IsTrespassing;34.4:close" }
+args = ["--cell", "GSGasStation", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'console: IsTrespassing on player >> 0\.00', count = 2, label = "the player is not trespassing, before and after 30 s" },
+  { re = 'crime summary: .* 0 trespasses, .* 0 trespass warnings', label = "crime summary: no trespass, no warning" },
+]
+forbid = [
+  { re = 'crime: the player trespasses in GSGasStation', label = "the gas station counts as trespass" },
+  { re = 'RingoRef .*warns the trespassing player', label = "Ringo warns the player off" },
+]

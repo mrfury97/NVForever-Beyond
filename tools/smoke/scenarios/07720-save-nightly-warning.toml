@@ -1,0 +1,17 @@
+[[scenario]]
+name = "save-nightly-warning"
+source = "#7817 (docs/design/nightly-channel.md §6): a stable build asks before loading a save a newer nightly made, says which build made it, and Cancel (No) leaves it on the load page without loading; the test aid NVF_PLAY_TEST_SAVE_NIGHTLY stamps the save as a nightly of this release would"
+areas = ["save"]
+paths = ["engine/nvf-play/src/pause.rs", "crates/fnv-save/src/lib.rs", "crates/nvf-build/src/lib.rs"]
+# The console waits past the add-on packs' message boxes (each held 0.3 s), as save-delete-console does.
+env = { NVFOREVER_HOME = "save-nightly-home", NVF_PLAY_TEST_SAVE_NIGHTLY = "from-nightly", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "20:save from-nightly;22:close", NVF_PLAY_TEST_PAUSE = "24:30", NVF_PLAY_TEST_PAUSE_MENU = "25:load,26:pick,26.5:shot,27:no,28:back" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 32
+expect = [
+  { re = 'save: wrote .*from-nightly\.nvfsave', label = "the save is written" },
+  { re = 'pause menu: load from-nightly\? Made by Nightly 10 Dec 2026 \(after \d+\.\d+\.\d+\); it may not load in \d+\.\d+\.\d+\.', label = "picking it asks first and names the nightly" },
+  { text = "pause menu: load of a newer build's save cancelled", label = "No cancels" },
+  { text = "pause menu: load page left, back to the column", label = "the page stayed until Back" },
+]
+forbid = [{ re = 'pause menu: load .*from-nightly\.nvfsave', label = "nothing loads" }]
+order = [["save: wrote", "pause menu: load from-nightly?", "pause menu: load of a newer build's save cancelled", "pause menu: load page left, back to the column"]]

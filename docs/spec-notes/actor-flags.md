@@ -122,8 +122,10 @@ actors keep #2536's rule.
 
 ## 5. NPC_ NAM6 Height
 
-0 on 2,601 NPCs and 1.0 on 1,124; the rest lie between 0.85 and 1.1. The drawn scale of an
-NPC is the reference's scale × the race's height for its sex (actors.md §3) × its own
+0 on 2,601 NPCs and 1.0 on 1,124; the rest lie between 0.85 and 1.1. Height is on the
+Traits tab, so a templated NPC with "Use Traits" takes its template's [documented: GECK
+wiki Traits Tab - NPC, Category:NPC; `fnv_actor::resolve`, #7380]. The drawn scale of an
+NPC is the reference's scale × the race's height for its sex (actors.md §3) × its
 height, where 0 counts as 1 [hypothesis: the NVSE functions GetNPCHeight / SetNPCHeight
 read and write it; the wiki does not say how it is applied]. Hit volumes and the
 character capsule are not scaled by it.

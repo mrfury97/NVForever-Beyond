@@ -1,0 +1,20 @@
+[[scenario]]
+name = "sprint-run"
+source = "#3000 (engine/nvf-play/src/sprint.rs; docs/design/player-body.md §1.4a.4): with Sprint on and bound to G on the Controls tab (it has no key by default), G held while walking ahead sprints for AP until the AP runs out, which ends it and leaves the player fully out of breath; it starts again only after G is let go, and letting go ends it"
+note = "NVF_SPRINT_AP_PER_SECOND=40 drains a level-1 character's AP within a few seconds (the shipped rate is 10). The second press is half a second (20 AP): about 48 AP have come back by then (the run of 2026-11-18), so a longer one ran out of AP before the key was let go"
+areas = ["player-body"]
+paths = ["engine/nvf-play/src/sprint.rs", "engine/nvf-play/src/stance.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/heartbeat.rs", "engine/nvforever/src/sprint_view.rs"]
+env = { NVF_SPRINT_AP_PER_SECOND = "40", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "3:bind:Sprint=G", NVF_PLAY_TEST_MOVE = "5:1:0,22:0:0", NVF_PLAY_TEST_KEYS = "6:g:6,18:g:0.5" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--sprint", "--head-bob"]
+run_seconds = 24
+expect = [
+  { text = "sprint: test aid: 1.45 x the run, 40.0 AP a second", label = "the test aid's AP rate" },
+  { text = "controls: Sprint bound to G (was None)", label = "the run binds Sprint (no key by default, #3000: the maintainer's decision on #3002) on the Controls tab" },
+  { re = 'sprint: started, \d+ of \d+ AP', label = "G, Sprint's key, held while walking ahead sprints" },
+  { re = 'sprint: ended \(out of AP\) after [\d.]+ s, [\d.]+ AP spent, 0 of \d+ AP left', label = "the AP runs out, to 0 and not under" },
+  { text = "sprint: out of breath, strength 1.00", label = "out of AP: fully out of breath" },
+  { text = "sprint: heartbeat slow", label = "under 40 % AP the slower heartbeat" },
+  { text = "sprint: heartbeat fast", label = "under 20 % AP the faster heartbeat" },
+  { re = 'sprint: ended \(the control let go\)', label = "the second, short sprint ends when G is let go" },
+  { re = 'sprint: started', count = 2, label = "two presses, two sprints: running out does not start one again while G stays held" },
+]

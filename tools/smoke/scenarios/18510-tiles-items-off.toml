@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-items-off"
+source = "[design] pipboy.md section 5.2.1: without the switch the page is the hand-built one on the device: nothing of the tile page runs, and its pointer, tabs, click and right click work as before"
+note = "the same steps and times as tiles-items, at the hand-built places. Shots to compare with it."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/pipboy/items.rs", "engine/nvf-play/src/pipboy/hotkey_panel.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/menu.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "22.5:player.equipitem 00015038;22.8:close", NVF_PLAY_TEST_GIVE = "0008F216:1,000E3778:1,0008ED02:24", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=items,27:tab=0,30:point=250:203,32:click=250:151,34:click=797:650,36:tab=0,38:rclick=250:203,40:close", NVF_PLAY_TEST_SHOTS = "28:tiles_items_off_device.png,31:tiles_items_off_device_row.png,35:tiles_items_off_device_ammo.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 44
+expect = [
+  { re = 'tiles: InventoryMenu|InventoryMenu drawn by hand', count = 0, label = "switch off, on the device: nothing of the tile page runs without its switch" },
+  { re = 'pipboy items: heading HP \S+, DT \S+; rows \d+\.\. of \d+ drawn', min = 1, label = "switch off, on the device: the hand-built body draws" },
+  { re = 'menu: Select\(Player, 0\): Equipped \.357 Magnum Revolver', count = 1, label = "switch off, on the device: a click on the selected row equips it" },
+  { text = "pipboy: ITEMS Ammo", min = 1, label = "switch off, on the device: a click on the tab line" },
+  { re = 'menu: Drop: Dropped \S', count = 1, label = "switch off, on the device: the right click drops one" },
+]

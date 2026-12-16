@@ -1,0 +1,11 @@
+[[scenario]]
+name = "trailer-plank-walk-out"
+source = "issue #6053 (docs/spec-notes/physics.md §6.9.4): at Ranger Station Charlie the plank in the mobile home's doorway (MobileHomeASNV 0x000BB9A2, plank 0x000CD1B0, under the door header) stopped the player; the original walks out through the middle of the doorway every time, rising onto the plank to z 6864-6870 (observer batch o37)"
+areas = ["physics", "controls"]
+paths = ["crates/fnv-phys/src/character.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/player.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_MOVE = "10:1:0:walk,16:0:0" }
+args = ["--play", "--pos=4176,-49106,6850", "--heading", "135", "--hour", "12", "--no-actors", "--no-voice", "--no-messages"]
+run_seconds = 19
+expect = [
+  { re = 'physics: the player stepped up [1-9]\d* times, feet at \(4[3-9]\d\d, -49[2-9]\d\d, 6[78]\d\d\)', label = "over the plank and out of the mobile home (the plank ends about 150 out, at x 4282, y -49212)" },
+]

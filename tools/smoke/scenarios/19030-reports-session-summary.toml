@@ -1,0 +1,15 @@
+[[scenario]]
+name = "reports-session-summary"
+source = "#2055, docs/design/player-reports.md section 3.1 and 8: a session file is written; a test run without NVF_REPORTS_ENDPOINT never sends to the project's server"
+areas = ["reports"]
+paths = ["engine/nvforever/src/reports/mod.rs", "engine/nvforever/src/reports/summary.rs", "engine/nvforever/src/reports/upload.rs", "engine/nvforever/src/reports/warnings.rs", "crates/fnv-install/src/reports.rs"]
+env = { NVFOREVER_HOME = "reports-on-home", NVF_REPORTS = "1" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 15
+expect = [
+  "reports: on, sending to https://reports-api.nv-forever.com (not in this test run: no NVF_REPORTS_ENDPOINT)",
+  "reports: sending skipped in this test run (no NVF_REPORTS_ENDPOINT)",
+  { re = 'reports: session summary written to .*session-\d{8}-\d{6}-\d+\.json$', label = "the summary written at exit to <home>/reports/pending" },
+  "run log: the game exited normally",
+]
+forbid = [{ text = "reports: sent", label = "a test run sent a report" }]

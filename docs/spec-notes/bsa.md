@@ -68,6 +68,11 @@ A u32 uncompressed size, then a zlib stream [observed]. Two tolerated irregulari
   no `zlib_bytes_after_trailer` [observed 2026-10-31, #998]. The reader accepts such
   bytes (`fnv_inflate::Trailer::Extra`) and the verify command reports them.
 
+A part of a file can be read on its own only from an uncompressed block (at its offset,
+after any embedded path); a compressed block is one zlib stream, so a part of it is had
+only by inflating the stream from its start, and the reader (`fnv_bsa::Archive::read_range`)
+inflates the whole block for it [design].
+
 ## Name hash
 
 64-bit value from a lower-cased, backslash-normalised name [documented: UESP BSA page
@@ -80,6 +85,26 @@ describes the algorithm; verified on every file and folder name in the corpus, o
 - High 32 bits: rolling value `h = h * 0x1003F + c` (mod 2^32) over the stem's characters
   from index 1 up to (length − 2) exclusive, plus the same rolling value computed over the
   extension (including the dot), summed mod 2^32.
+
+### Finding a file whose names cannot give its path (#6139)
+
+Every shipped archive stores folder and file names that hash to the hashes stored beside
+them [observed: see above]. An archive rewritten by another tool need not: flags 0x1 or 0x2
+can be clear, so no name is stored [documented: the flag table above], or a name can
+disagree with its hash. The records' hashes alone still say which file is which, and the
+original game [hypothesis] finds a file by the hashes of the path asked for, not by the
+stored names, so such an archive works there.
+
+NVForever indexes each file by its stored path as before; a file whose archive has no names,
+or whose folder or file name does not hash to its stored hash, is also indexed by the pair
+(folder hash, file hash), and a path the name index lacks, or has only from a lower source,
+is looked for by that pair (`fnv_bsa::Archive::hash_only`, `fnv_bsa::path_hashes`). Such files
+rank by their archive like any other; they have no path to list. Mounting one logs a warning
+naming the archive and how many of its files are found by hash only.
+
+Whether the archives on the TTW install of report R-QYJ37M67 are of this kind is not known
+[hypothesis]: the run's log now says so when they are, and names the base archive that holds a
+folder the game asked for but not the file (a damaged or cut-down archive).
 
 ## Version 103 (Oblivion's archives)
 
@@ -216,7 +241,8 @@ All three favour A. Rule used by `crates/fnv-vfs` (lowest precedence first):
    ships space-suffixed archives such as `NS A Content T 00.bsa` beside plugin `NS.esp`, and
    mounting them restored missing meshes and textures. [hypothesis] that the original game or
    MO2 profile mounts these via space-delimited prefix ownership (which original-game profile
-   or load-order file supplies their owner and exact order remains open on #3756); files
+   or load-order file supplies their owner and exact order remains open on #3756, observer
+   check 3756-nuclear-sunset-space-suffixed-bsas); files
    sharing the short prefix without a space boundary (`NSExtra.bsa`, `NS_Other.bsa`,
    `NS-Other.bsa`) stay unclaimed, the longest-stem rule still assigns `NS A Content T 00.bsa`
    to `NS A Content.esp` when both are loaded, and an archive already listed explicitly in

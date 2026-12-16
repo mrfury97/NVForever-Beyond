@@ -1,0 +1,14 @@
+[[scenario]]
+name = "settings-scroll"
+source = "owner 2026-10-16: the settings page's long categories scroll with the mouse wheel and show a scroll bar; the Controls tab's rows scrolled down three notches and back up one"
+areas = ["main-menu"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:controls", NVF_PLAY_TEST_PAUSE_MENU = "12:wheel-down,12.3:wheel-down,12.6:wheel-down,13.5:wheel-up,14:shot" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68375,4800,8700"]
+run_seconds = 17
+order = [[
+  { re = 'pause menu: rows 2-13 of \d+ shown', label = "a notch of the wheel shows the next row (a window of 12 lines, #2377)", known_failing = "#3375: the menu overhaul (2026-11-15/16) made the window 11 lines, so the log reads rows 2-12, 3-13, 4-14 and 3-13; this scenario still names the 12-line window of #2377 (settings-scroll-headings has the 11-line one)" },
+  { re = 'pause menu: rows 3-14 of \d+ shown', known_failing = "#3375: the menu overhaul (2026-11-15/16) made the window 11 lines, so the log reads rows 2-12, 3-13, 4-14 and 3-13; this scenario still names the 12-line window of #2377 (settings-scroll-headings has the 11-line one)" },
+  { re = 'pause menu: rows 4-15 of \d+ shown', known_failing = "#3375: the menu overhaul (2026-11-15/16) made the window 11 lines, so the log reads rows 2-12, 3-13, 4-14 and 3-13; this scenario still names the 12-line window of #2377 (settings-scroll-headings has the 11-line one)" },
+  { re = 'pause menu: rows 3-14 of \d+ shown', label = "a notch up shows the row before again", known_failing = "#3375: the menu overhaul (2026-11-15/16) made the window 11 lines, so the log reads rows 2-12, 3-13, 4-14 and 3-13; this scenario still names the 12-line window of #2377 (settings-scroll-headings has the 11-line one)" },
+]]

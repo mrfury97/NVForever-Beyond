@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-my-kind-of-town-primm-slim"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/my-kind-of-town-primm-slim.actions.json: My Kind of Town (nVPrimmDeputyConv): Primm Slim, the casino's robot, made the sheriff (130)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/my-kind-of-town-primm-slim.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/my-kind-of-town-primm-slim.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 20.stage", equals = 20, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 20: stage = 20" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 20.objective.10.displayed", equals = true, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 20: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 20.var.DeputyHostage", equals = 1, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 20: var.DeputyHostage = 1" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 25.stage", equals = 25, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 25: stage = 25" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 25.done.25", equals = true, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 25: done.25 = true" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 25.var.BeagleCaptured", equals = 1, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 25: var.BeagleCaptured = 1" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 25.objective.15.displayed", equals = true, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 25: objective.15.displayed = true" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 26.stage", equals = 26, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 26: stage = 26" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 26.done.26", equals = true, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 26: done.26 = true" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 26.var.BeagleCaptured", equals = 3, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 26: var.BeagleCaptured = 3" },
+  { json = "observations.?label=milestone: nVPrimmDeputyConv 26.objective.20.displayed", equals = true, label = "my-kind-of-town-primm-slim, milestone: nVPrimmDeputyConv 26: objective.20.displayed = true" },
+  { json = "observations.?label=final: nVPrimmDeputyConv 130.stage", equals = 130, label = "my-kind-of-town-primm-slim, final: nVPrimmDeputyConv 130: stage = 130" },
+  { json = "observations.?label=final: nVPrimmDeputyConv 130.done.130", equals = true, label = "my-kind-of-town-primm-slim, final: nVPrimmDeputyConv 130: done.130 = true" },
+  { json = "observations.?label=final: nVPrimmDeputyConv 130.completed", equals = true, label = "my-kind-of-town-primm-slim, final: nVPrimmDeputyConv 130: completed = true" },
+  { json = "observations.?label=final: nVPrimmDeputyConv 130.var.PrimmSlimSheriffState", equals = 1, label = "my-kind-of-town-primm-slim, final: nVPrimmDeputyConv 130: var.PrimmSlimSheriffState = 1" },
+  { json = "steps.*.error", count = 0, label = "my-kind-of-town-primm-slim: no step fails" },
+  { json = "given_errors.*", count = 0, label = "my-kind-of-town-primm-slim: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

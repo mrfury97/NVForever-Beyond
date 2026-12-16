@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-i-dont-hurt-anymore-squad"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/i-dont-hurt-anymore-squad.actions.json: I Don't Hurt Anymore (VMS56), the squad asked first: Gorobets's request (10), Betsy brushes it off (20), her squad's stories (30), Betsy treatable (40), Usanagi (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/i-dont-hurt-anymore-squad.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/i-dont-hurt-anymore-squad.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS56 10.stage", equals = 10, label = "i-dont-hurt-anymore-squad, milestone: VMS56 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS56 20.stage", equals = 20, label = "i-dont-hurt-anymore-squad, milestone: VMS56 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS56 30.stage", equals = 30, label = "i-dont-hurt-anymore-squad, milestone: VMS56 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS56 30.done.30", equals = true, label = "i-dont-hurt-anymore-squad, milestone: VMS56 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS56 40.stage", equals = 40, label = "i-dont-hurt-anymore-squad, milestone: VMS56 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS56 50.stage", equals = 50, label = "i-dont-hurt-anymore-squad, milestone: VMS56 50: stage = 50" },
+  { json = "observations.?label=final: VMS56 100.stage", equals = 100, label = "i-dont-hurt-anymore-squad, final: VMS56 100: stage = 100" },
+  { json = "observations.?label=final: VMS56 100.done.100", equals = true, label = "i-dont-hurt-anymore-squad, final: VMS56 100: done.100 = true" },
+  { json = "observations.?label=final: VMS56 100.completed", equals = true, label = "i-dont-hurt-anymore-squad, final: VMS56 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "i-dont-hurt-anymore-squad: no step fails" },
+  { json = "given_errors.*", count = 0, label = "i-dont-hurt-anymore-squad: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

@@ -1,0 +1,39 @@
+[[scenario]]
+name = "mq-yesman"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md: the headless main-quest walkthrough crates/fnv-game/walkthrough/yesman.actions.json, Yes Man after Benny: Wild Card I, You and What Army?, Side Bets and Finishing Touches to stage 100 (House removed at the control-room terminal)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/yesman.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/yesman.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQYesMan01 started.stage", equals = 0, label = "milestone: VMQYesMan01 started: stage = 0" },
+  { json = "observations.?label=milestone: VMQYesMan01 started.objective.50.displayed", equals = true, label = "milestone: VMQYesMan01 started: objective.50.displayed = true" },
+  { json = "observations.?label=milestone: VMQYesMan02 started.objective.20.displayed", equals = true, label = "milestone: VMQYesMan02 started: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMQYesMan02 started.objective.100.displayed", equals = false, label = "milestone: VMQYesMan02 started: objective.100.displayed = false" },
+  { json = "observations.?label=milestone: House neutralized.value", equals = 1.0, label = "milestone: House neutralized: value = 1.0" },
+  { json = "observations.?label=milestone: VMQYesMan01 objective 60.var.YesManL38", equals = 1.0, label = "milestone: VMQYesMan01 objective 60: var.YesManL38 = 1.0" },
+  { json = "observations.?label=milestone: VMQYesMan01 objective 60.objective.60.displayed", equals = true, label = "milestone: VMQYesMan01 objective 60: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 70.done.70", equals = true, label = "milestone: VMQYesMan01 70: done.70 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 70.stage", equals = 70, label = "milestone: VMQYesMan01 70: stage = 70" },
+  { json = "observations.?label=milestone: VMQYesMan01 75.done.75", equals = true, label = "milestone: VMQYesMan01 75: done.75 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 75.stage", equals = 75, label = "milestone: VMQYesMan01 75: stage = 75" },
+  { json = "observations.?label=milestone: VMQYesMan01 100.done.80", equals = true, label = "milestone: VMQYesMan01 100: done.80 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 100.done.100", equals = true, label = "milestone: VMQYesMan01 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01a started.objective.40.displayed", equals = true, label = "milestone: VMQYesMan01a started: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VMQYesMan01a 100.done.100", equals = true, label = "milestone: VMQYesMan01a 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01a 100.completed", equals = true, label = "milestone: VMQYesMan01a 100: completed = true" },
+  { json = "observations.?label=milestone: VMQYesMan02 100.done.100", equals = true, label = "milestone: VMQYesMan02 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMQYesMan02 100.completed", equals = true, label = "milestone: VMQYesMan02 100: completed = true" },
+  { json = "observations.?label=milestone: VMQYesMan03 started.objective.80.displayed", equals = true, label = "milestone: VMQYesMan03 started: objective.80.displayed = true" },
+  { json = "observations.?label=milestone: VMQYesMan03 objective 90.objective.80.completed", equals = true, label = "milestone: VMQYesMan03 objective 90: objective.80.completed = true" },
+  { json = "observations.?label=milestone: VMQYesMan03 objective 90.objective.90.displayed", equals = true, label = "milestone: VMQYesMan03 objective 90: objective.90.displayed = true" },
+  { json = "observations.?label=final: VMQYesMan03 100.done.100", equals = true, label = "final: VMQYesMan03 100: done.100 = true" },
+  { json = "observations.?label=final: VMQYesMan03 100.completed", equals = true, label = "final: VMQYesMan03 100: completed = true" },
+  { json = "observations.?label=final: VMQYesMan01 100.done.100", equals = true, label = "final: VMQYesMan01 100: done.100 = true" },
+  { json = "observations.?label=final: VMQYesMan01 100.completed", equals = true, label = "final: VMQYesMan01 100: completed = true" },
+  { json = "observations.?label=final: VMQYesMan02 100.done.100", equals = true, label = "final: VMQYesMan02 100: done.100 = true" },
+  { json = "observations.?label=final: VMQYesMan02 100.completed", equals = true, label = "final: VMQYesMan02 100: completed = true" },
+  { json = "observations.?label=final: VMQYesMan01a 100.done.100", equals = true, label = "final: VMQYesMan01a 100: done.100 = true" },
+  { json = "observations.?label=final: VMQYesMan01a 100.completed", equals = true, label = "final: VMQYesMan01a 100: completed = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

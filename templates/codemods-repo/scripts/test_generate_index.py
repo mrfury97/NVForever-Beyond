@@ -1,10 +1,14 @@
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
+import generate_index
 from generate_index import MAX_COMPONENT, generate, validate_catalog, version_requirement
 
 REPO = "Community/CodeMods"
@@ -114,6 +118,11 @@ class GeneratorTests(unittest.TestCase):
             self.generate("bad")
         folder = self.mod()
         manifest = folder / "codemod.toml"
+        original = manifest.read_text(encoding="utf-8")
+        manifest.write_text(original.replace('api = "0.1"', 'api = "0.99"'), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "API must be one of"):
+            self.generate("bad")
+        manifest.write_text(original, encoding="utf-8")
         manifest.write_text(manifest.read_text(encoding="utf-8").replace("wasm/mod.wasm", "../mod.wasm"), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "component path"):
             self.generate("bad")
@@ -125,6 +134,28 @@ class GeneratorTests(unittest.TestCase):
             validate_catalog(index, REPO)
         with self.assertRaisesRegex(ValueError, "GitHub owner/repo"):
             generate(self.root, self.root / "bad", "Other/../Repo", "v1", STAMP)
+
+    def test_publishes_newer_apis_and_permissions(self):
+        folder = self.mod(permissions='"render.shader", "audio.play"')
+        manifest = folder / "codemod.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace('api = "0.1"', 'api = "0.3.1"'), encoding="utf-8")
+        entry = self.index(self.generate("newer"))["mods"][0]
+        self.assertEqual(entry["api"], "0.3.1")
+        self.assertEqual(entry["permissions"], ["audio.play", "render.shader"])
+
+    def test_publishes_dependencies_and_motion_workers(self):
+        folder = self.mod()
+        manifest = folder / "codemod.toml"
+        original = manifest.read_text(encoding="utf-8").replace('component = ', 'runtime = "wasm"\ncomponent = ')
+        extra = '[limits]\nmotion-workers = 4\n[dependencies]\nhard-dep = "^1.0"\nsoft-dep = {version = "1", optional = true}\n'
+        manifest.write_text(original.replace("[load]", extra + "[load]"), encoding="utf-8")
+        entry = self.index(self.generate("deps"))["mods"][0]
+        self.assertEqual([r["id"] for r in entry["requires"]], ["other-mod", "hard-dep"])
+        self.assertEqual(entry["limits"], {"memory-mb": 32, "motion-workers": 4})
+        self.assertNotIn("dependencies", entry)
+        manifest.write_text(original.replace('runtime = "wasm"', 'runtime = "luau"'), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Script code mods"):
+            self.generate("script")
 
     def test_component_path_is_canonical_in_zip_and_runtime_size_is_bounded(self):
         folder = self.mod()
@@ -156,6 +187,51 @@ class GeneratorTests(unittest.TestCase):
         invalid = [">=01.0", "1.0 || 2.0", "1.*.3", "1.2-alpha", "*, >1.0", "1.2.0-01", "1.2.0-"]
         self.assertTrue(all(map(version_requirement, valid)))
         self.assertTrue(all(not version_requirement(req) for req in invalid))
+
+    def test_assets_are_packaged_and_working_files_skipped(self):
+        folder = self.mod()
+        audio = folder / "assets" / "audio"
+        audio.mkdir(parents=True)
+        (folder / "assets" / "model.glb").write_bytes(b"model")
+        (audio / "hum.wav").write_bytes(b"audio")
+        for name in (".DS_Store", ".hidden", "Thumbs.db", "desktop.ini",
+                     "work.blend", "scene.blend1", "paint.psd", "model.bak", "MODEL.BAK"):
+            (folder / "assets" / name).write_bytes(b"left out")
+        hidden = folder / "assets" / ".cache"
+        hidden.mkdir()
+        (hidden / "inner.glb").write_bytes(b"hidden directory")
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed):
+            result = self.generate("with-assets")
+        entry = self.index(result)["mods"][0]
+        asset = entry["download_url"].rsplit("/", 1)[-1]
+        with zipfile.ZipFile(result / asset) as archive:
+            names = archive.namelist()
+            self.assertIn("assets/model.glb", names)
+            self.assertIn("assets/audio/hum.wav", names)
+            self.assertEqual(archive.read("assets/model.glb"), b"model")
+            for name in ("assets/.DS_Store", "assets/.hidden", "assets/Thumbs.db",
+                         "assets/desktop.ini", "assets/work.blend", "assets/scene.blend1",
+                         "assets/paint.psd", "assets/model.bak", "assets/MODEL.BAK",
+                         "assets/.cache", "assets/.cache/inner.glb"):
+                self.assertNotIn(name, names)
+            for name in ("assets/.DS_Store", "assets/.hidden", "assets/Thumbs.db",
+                         "assets/desktop.ini", "assets/work.blend", "assets/scene.blend1",
+                         "assets/paint.psd", "assets/model.bak", "assets/MODEL.BAK",
+                         "assets/.cache"):
+                self.assertIn(name, printed.getvalue())
+
+    def test_over_expanded_limit_lists_largest_files(self):
+        folder = self.mod()
+        (folder / "assets").mkdir()
+        with (folder / "assets" / "big.glb").open("wb") as stream:
+            stream.truncate(1024)
+        with mock.patch.object(generate_index, "MAX_EXPANDED", 512):
+            with self.assertRaises(ValueError) as caught:
+                self.generate("over")
+        self.assertIn("largest files", str(caught.exception))
+        self.assertIn("assets/big.glb", str(caught.exception))
+        self.assertFalse((self.root / "over").exists())
 
 
 if __name__ == "__main__":

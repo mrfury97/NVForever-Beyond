@@ -1,0 +1,27 @@
+[[scenario]]
+name = "rt-shadows-hard-cycle"
+source = "[design, #3009 RT look S1b] docs/design/rt-shadows.md: the hard arm's play-test key F6 (test aid NVF_PLAY_TEST_KEYS) cycles hard, the slots' debug view, off and hard again at once: the pass stops at off and resumes and dispatches again at hard with the very same RT main-pass pipelines (no pipeline made anew), no pipeline failure or validation error across the switches"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/light_shadows.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvforever/src/rtgi_volume/entry.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_KEYS = "4:f6,6:f6,8:f6" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 12
+order = [[
+  "rt shadows: the visibility pass runs:",
+  "rt shadows: F6: slots' debug view",
+  "rt shadows: F6: off",
+  { re = "rt shadows: F6 off: the visibility pass stops \\(RT main-pass pipelines: [1-9]\\d* ready, set [0-9A-F]{16}; [1-9]\\d* dispatches so far\\)", label = "the pass stops with F6 off, its RT pipelines ready, having dispatched (rt-shadows-hard-cycle)" },
+  "rt shadows: F6: hard",
+  { re = "rt shadows: F6 hard: the visibility pass resumes \\(RT main-pass pipelines: [1-9]\\d* ready, set [0-9A-F]{16}; the same set as when it stopped: yes; dispatches while off: 0\\)", label = "it resumes with the very same RT pipelines, the node having dispatched nothing while off (rt-shadows-hard-cycle)" },
+  "rt shadows: the visibility pass dispatched again after F6 resumed it",
+]]
+forbid = [
+  { text = "the visibility pass's pipeline was not made", label = "the pass's pipeline refused (rt-shadows-hard-cycle)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (rt-shadows-hard-cycle)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-hard-cycle)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-hard-cycle)" },
+]

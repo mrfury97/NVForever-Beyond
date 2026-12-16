@@ -1,0 +1,47 @@
+[[scenario]]
+name = "mq-bleed-me-dry"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/bleed-me-dry.actions.json: Bleed Me Dry (VMS38): Red Lucy's six egg hunts (130)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/bleed-me-dry.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/bleed-me-dry.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS38 10.stage", equals = 10, label = "bleed-me-dry, milestone: VMS38 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS38 10.objective.10.displayed", equals = true, label = "bleed-me-dry, milestone: VMS38 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS38 20.stage", equals = 20, label = "bleed-me-dry, milestone: VMS38 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS38 20.done.20", equals = true, label = "bleed-me-dry, milestone: VMS38 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS38 25.done.25", equals = true, label = "bleed-me-dry, milestone: VMS38 25: done.25 = true" },
+  { json = "observations.?label=milestone: VMS38 30.stage", equals = 30, label = "bleed-me-dry, milestone: VMS38 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS38 30.done.30", equals = true, label = "bleed-me-dry, milestone: VMS38 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS38 40.stage", equals = 40, label = "bleed-me-dry, milestone: VMS38 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS38 40.done.40", equals = true, label = "bleed-me-dry, milestone: VMS38 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS38 45.done.45", equals = true, label = "bleed-me-dry, milestone: VMS38 45: done.45 = true" },
+  { json = "observations.?label=milestone: VMS38 50.stage", equals = 50, label = "bleed-me-dry, milestone: VMS38 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS38 50.done.50", equals = true, label = "bleed-me-dry, milestone: VMS38 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS38 60.stage", equals = 60, label = "bleed-me-dry, milestone: VMS38 60: stage = 60" },
+  { json = "observations.?label=milestone: VMS38 60.done.60", equals = true, label = "bleed-me-dry, milestone: VMS38 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS38 65.done.65", equals = true, label = "bleed-me-dry, milestone: VMS38 65: done.65 = true" },
+  { json = "observations.?label=milestone: VMS38 70.stage", equals = 70, label = "bleed-me-dry, milestone: VMS38 70: stage = 70" },
+  { json = "observations.?label=milestone: VMS38 70.done.70", equals = true, label = "bleed-me-dry, milestone: VMS38 70: done.70 = true" },
+  { json = "observations.?label=milestone: VMS38 80.stage", equals = 80, label = "bleed-me-dry, milestone: VMS38 80: stage = 80" },
+  { json = "observations.?label=milestone: VMS38 80.done.80", equals = true, label = "bleed-me-dry, milestone: VMS38 80: done.80 = true" },
+  { json = "observations.?label=milestone: VMS38 85.done.85", equals = true, label = "bleed-me-dry, milestone: VMS38 85: done.85 = true" },
+  { json = "observations.?label=milestone: VMS38 90.stage", equals = 90, label = "bleed-me-dry, milestone: VMS38 90: stage = 90" },
+  { json = "observations.?label=milestone: VMS38 90.done.90", equals = true, label = "bleed-me-dry, milestone: VMS38 90: done.90 = true" },
+  { json = "observations.?label=milestone: VMS38 100.stage", equals = 100, label = "bleed-me-dry, milestone: VMS38 100: stage = 100" },
+  { json = "observations.?label=milestone: VMS38 100.done.100", equals = true, label = "bleed-me-dry, milestone: VMS38 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMS38 105.done.105", equals = true, label = "bleed-me-dry, milestone: VMS38 105: done.105 = true" },
+  { json = "observations.?label=milestone: VMS38 110.stage", equals = 110, label = "bleed-me-dry, milestone: VMS38 110: stage = 110" },
+  { json = "observations.?label=milestone: VMS38 110.done.110", equals = true, label = "bleed-me-dry, milestone: VMS38 110: done.110 = true" },
+  { json = "observations.?label=milestone: VMS38 120.stage", equals = 120, label = "bleed-me-dry, milestone: VMS38 120: stage = 120" },
+  { json = "observations.?label=milestone: VMS38 120.done.120", equals = true, label = "bleed-me-dry, milestone: VMS38 120: done.120 = true" },
+  { json = "observations.?label=milestone: VMS38 125.stage", equals = 130, label = "bleed-me-dry, milestone: VMS38 125: stage = 130" },
+  { json = "observations.?label=milestone: VMS38 125.done.125", equals = true, label = "bleed-me-dry, milestone: VMS38 125: done.125 = true" },
+  { json = "observations.?label=final: VMS38 130.stage", equals = 130, label = "bleed-me-dry, final: VMS38 130: stage = 130" },
+  { json = "observations.?label=final: VMS38 130.done.125", equals = true, label = "bleed-me-dry, final: VMS38 130: done.125 = true" },
+  { json = "observations.?label=final: VMS38 130.done.130", equals = true, label = "bleed-me-dry, final: VMS38 130: done.130 = true" },
+  { json = "observations.?label=final: VMS38 130.completed", equals = true, label = "bleed-me-dry, final: VMS38 130: completed = true" },
+  { json = "steps.*.error", count = 0, label = "bleed-me-dry: no step fails" },
+  { json = "given_errors.*", count = 0, label = "bleed-me-dry: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

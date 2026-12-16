@@ -156,7 +156,8 @@ impl Plugin for UnderwaterCausticsPlugin {
                     .after(crate::ssao::ao_before_fsr)
                     .before(crate::fsr::fsr_pass)
                     .before(crate::dlss::dlss_pass)
-                    .before(crate::upscaler::sgsr2::sgsr2_pass),
+                    .before(crate::upscaler::sgsr2::sgsr2_pass)
+                    .before(crate::upscaler::scale::scale_pass),
             );
     }
 }
@@ -168,9 +169,12 @@ fn follow_camera(
     world: Option<Res<crate::world::WorldData>>,
     streamer: Option<Res<crate::world::Streamer>>,
     sky: Option<Res<crate::sky::SkyState>>,
+    presets: Option<Res<crate::tone_presets::TonePresets>>,
+    creator: Option<Res<nvf_play::creator::CreatorMenu>>,
     time: Res<Time>,
     cameras: Query<(Entity, &GlobalTransform, &Projection, &Camera, Option<&DistanceFog>, Has<UnderwaterCaustics>), crate::fly::WorldCamera>,
 ) {
+    let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
     for (entity, transform, projection, camera_view, camera_fog, active) in &cameras {
         // Err: why the pass is off, said when it goes off (a camera bobbing at the
         // surface, a cell streaming in or out shows as lines in a row).
@@ -184,7 +188,8 @@ fn follow_camera(
             if streamer.interior.is_some() {
                 return Err("interior");
             }
-            let sun = crate::water::caustic_sun(sky);
+            let sun_scale = presets.as_deref().map_or(1.0, |t| t.effective_lighting(in_studio, false, sky.sun_elevation()).sun);
+            let sun = crate::water::caustic_sun_scaled(sky, sun_scale);
             if sun.w <= 0.0 {
                 return Err("no sun");
             }

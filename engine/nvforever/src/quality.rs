@@ -10,10 +10,17 @@
 //!   row reads, not a choice to take; the list offers it only while the rows match no
 //!   preset (as the colour lists' Custom, `nvf_play::ui_colour`, it is then the one chosen)
 //!   [design].
+//! - **The Look by Quality table** ([`TABLE`], #6473): every other Graphics row is in it or
+//!   in [`LEFT_OUT`] with its reason (a test holds it). Beside the files' rows it gives each
+//!   row the most a tier allows, in each look (Vanilla, Enhanced): taking a tier lowers a row
+//!   above it and never turns one up, and the row reads a tier only while each is at or
+//!   under it. In the Vanilla look every effect's most is Off, so the vanilla picture does
+//!   not change. **Slice 1 lowers no row** (owner decision 2026-12-13): every most is `Free`
+//!   until slice 2 sets the caps written beside each line.
 //! - The **Enhanced effects** row that set every effect switch at once (#1966) is gone [design:
 //!   owner 2026-11-15, the menu overhaul: "no need to have it twice"]; the effects keep
-//!   their own rows. The quality rows and the effects never overlap (a quality row is the
-//!   same in both looks, `enhanced_keys`), so a preset never touches an effect.
+//!   their own rows. The files' rows and the effects never overlap (a files' row is the
+//!   same in both looks, `enhanced_keys`), so a preset turns no effect on.
 //!
 //! **Read at run time, never written.** The values come from the player's install each run
 //! (`fnv_install::GameInstall::open(--data)`'s root folder, matched without case); nothing
@@ -46,6 +53,8 @@ use std::path::{Path, PathBuf};
 pub const QUALITY_KEY: &str = "quality";
 /// What the row reads when the rows match no preset.
 pub const CUSTOM: &str = "Custom";
+/// The Quality row's note.
+const QUALITY_NOTE: &str = "Uses the game folder's low.ini to VeryHigh.ini, plus Smooth terrain (Off at Low, Medium, Deck). Steam Deck: High, no sun shadows. Custom: none match.";
 
 /// Test aid: the folder the preset files are read from instead of the game folder (smoke
 /// scenarios use made-up files; a folder without them shows the row missing).
@@ -170,6 +179,299 @@ pub const STEAM_DECK_ROWS: [(&str, f32); 1] = [("sun-shadows", 0.0)];
 pub fn steam_deck_from(high: &QualityPreset) -> QualityPreset {
     let rows = high.rows.iter().map(|&(k, v)| (k, STEAM_DECK_ROWS.iter().find(|(r, _)| *r == k).map_or(v, |(_, d)| *d))).collect();
     QualityPreset { label: STEAM_DECK, rows, choices: own_choices(STEAM_DECK) }
+}
+
+/// The tiers of the Look by Quality table ([`TABLE`]), in the order of its columns: the four
+/// files' presets ([`PRESETS`]) and the Steam Deck's ([`STEAM_DECK`]).
+pub const TIERS: [&str; 5] = ["Low", "Medium", "High", "Very High", STEAM_DECK];
+
+/// The most a tier allows one row ([`TABLE`]) [design: #6473].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cap {
+    /// No limit: taking the tier leaves the row as it is, as every pick did before the table.
+    Free,
+    /// At most this choice, in the row's order (a list's choices, a switch's `Off` then `On`):
+    /// a row above it is lowered to it, one at or under it is left as it is. A tier never
+    /// turns a row up.
+    At(&'static str),
+}
+
+/// What a tier does with one Graphics row ([`TABLE`]) [design: #6473].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// Set to its value, the same in both looks: a preset file's ([`MAPPED`], read at run
+    /// time, so no value of the files is here) or NVForever's own choice ([`OWN`]).
+    Files,
+    /// The most each tier allows ([`TIERS`]' order), the same in both looks: a row the
+    /// original's picture has too, or a cost both looks share.
+    AtMost([Cap; 5]),
+    /// An addition of NVForever's (an effect: off in the Vanilla look): the most each tier
+    /// allows in each look. Vanilla's is `Off` at every tier (a test holds it), so taking a
+    /// tier in the Vanilla look turns no effect on and leaves the vanilla picture as it is.
+    Effect { vanilla: [Cap; 5], enhanced: [Cap; 5] },
+}
+
+use Cap::{At, Free};
+
+const OFF: Cap = At("Off");
+/// No limit at any tier.
+const FREE: [Cap; 5] = [Free; 5];
+/// The Vanilla look of every effect: off at every tier.
+const VANILLA: [Cap; 5] = [OFF; 5];
+
+/// An effect off in the Vanilla look whose Enhanced look each tier caps at `enhanced`.
+const fn effect(enhanced: [Cap; 5]) -> Entry {
+    Entry::Effect { vanilla: VANILLA, enhanced }
+}
+
+/// The Look by Quality table [design: #6473, step 2 of #5197]: for each Graphics row, what
+/// each tier ([`TIERS`]) does with it in each look (`graphics::Preset`). Every Graphics row
+/// is here or in [`LEFT_OUT`] with its reason, and a test fails while one is in neither, so a
+/// new row has to say what the tiers do with it. The page's order.
+///
+/// **Slice 1 lowers no row** (owner decision 2026-12-13 on #7813): every tier's most is
+/// `Free` in the Enhanced look, so taking a tier sets the files' rows and NVForever's own
+/// rows ([`Entry::Files`]) as before the table and leaves every other row as it is. The
+/// table, the every-row test and the lowering ([`apply_preset`]) are in place so that slice 2
+/// changes only values; the caps slice 2 is to weigh are beside each line ("Slice 2: …"),
+/// chosen thus [design]:
+/// - **High and Very High limit nothing**: they do what they did before the table.
+/// - **Low, Medium and Steam Deck** cap a row at the value a fresh install has in that look
+///   (today's default) where its cost is not measured; rows off in both looks (the
+///   experimental additions) are therefore off at those tiers.
+/// - **Below the default** only where the cost is measured on more than one machine class:
+///   the GTX 1050 at 1920x1080 (docs/design/frame-rate-audit.md §14, #4949) and the Radeon
+///   780M at 1280x800 (#5229's sweep, posted on #5197 2026-12-10, whose RTX 4080 runs
+///   separate few rows) [observed: both]. Two rows: the full-detail ring and ambient
+///   occlusion at Low and Steam Deck.
+/// - **Steam Deck** takes Low's caps: its GPU is of the 780M's class, and its rows are
+///   High's file values ([`steam_deck_from`]).
+///
+/// **The Vanilla look** caps every effect at Off, in slice 1 too: a look is Vanilla only
+/// while every effect row is Off ([`current_look`]), so that lowers nothing either.
+///
+/// A row whose cost was measured cites it beside its line; the others say "unmeasured". The
+/// costs are each row against a fresh install's value, the rest of the picture unchanged.
+pub const TABLE: [(&str, Entry); 55] = [
+    // Shadows.
+    ("sun-shadows", Entry::Files),
+    ("shadow-filter", Entry::Files),
+    // 4096: +4.3 ms frame (GTX 1050), +3.9 ms GPU (780M) [observed]; 2048 is the default.
+    // Slice 2: 2048 at most at Low, Medium and Steam Deck.
+    ("shadow-resolution", Entry::AtMost(FREE)),
+    ("shadow-distance", Entry::Files),
+    // On in Enhanced, unmeasured: kept.
+    ("fine-shadows", effect(FREE)),
+    // Off in both looks; with terrain shadows +1.8 ms (GTX 1050) [observed].
+    // Slice 2, each: Off at Low, Medium and Steam Deck.
+    ("cloud-shadows", effect(FREE)),
+    ("terrain-shadows", effect(FREE)),
+    // Off in both looks; Quality +1.7 ms (GTX 1050) [observed].
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("light-shadows", effect(FREE)),
+    // Lighting and Effects.
+    // Quality in Enhanced; Quality +5.1 ms and Performance +4.0 ms (GTX 1050), Performance
+    // +2.4 ms GPU (780M) [observed].
+    // Slice 2: Performance at most at Low and Steam Deck in Enhanced.
+    ("ambient-occlusion", effect(FREE)),
+    // Off in both looks; High +21.6 ms, Performance +7.3 ms (GTX 1050), High +2.8 ms GPU
+    // (780M) [observed].
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("volumetric-clouds", effect(FREE)),
+    // On in Enhanced, unmeasured: kept.
+    ("light-shafts", effect(FREE)),
+    // Off in both looks; heat haze, desert haze and aerial perspective together +3.5 ms
+    // (GTX 1050) [observed].
+    // Slice 2, each: Off at Low, Medium and Steam Deck.
+    ("heat-haze", effect(FREE)),
+    ("desert-haze", effect(FREE)),
+    // Off in both looks; +4.9 ms (GTX 1050), +2.3 ms GPU (780M) [observed].
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("volumetric-light", effect(FREE)),
+    // A strength of Volumetric light (greyed while it is off): its cost is that row's.
+    ("volumetric-light-strength", Entry::AtMost(FREE)),
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("aerial-perspective", effect(FREE)),
+    // Off in both looks, unmeasured.
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("night-sky-detail", effect(FREE)),
+    // A lighting model more than a cost: Max with it ran 9.7, 11.1 and 8.4 fps against
+    // Max's 10, 13 and 9 (GTX 1050) [observed], within two launches' spread; no tier
+    // changes it. Off in both looks, so off in the Vanilla look as every effect.
+    ("physical-pbr", effect(FREE)),
+    // Off in both looks, unmeasured.
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("subsurface-scattering", effect(FREE)),
+    // Off in both looks; +3.4 ms GPU (780M) [observed].
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("ssgi", effect(FREE)),
+    // Off in both looks, need ray tracing, unmeasured.
+    // Slice 2, each: Off at Low, Medium and Steam Deck.
+    ("rt-bounce-light", effect(FREE)),
+    ("rt-bounce-light-outdoors", effect(FREE)),
+    ("rt-lamp-shadows", effect(FREE)),
+    // On in Enhanced, unmeasured: kept.
+    ("bloom", effect(FREE)),
+    ("glow", Entry::Files),
+    // On in both looks (the original's picture), unmeasured: kept.
+    ("eye-adaptation", Entry::AtMost(FREE)),
+    ("neon-glow", Entry::AtMost(FREE)),
+    // Water. On in Enhanced, unmeasured: kept.
+    ("water-reflections", effect(FREE)),
+    ("water-mirror", Entry::Files),
+    ("water-effects", effect(FREE)),
+    // Detail and Distance.
+    // On in both looks (the original's picture): Off saved 2.0 ms GPU (780M) [observed], but
+    // the world then ends at the loaded cells; no tier turns it off.
+    ("distant-lod", Entry::AtMost(FREE)),
+    // 7 x 7 in Enhanced; 9 x 9 +9.1 ms (GTX 1050), +5.4 ms GPU (780M), +0.26 ms GPU (RTX 4080);
+    // 7 x 7 +2.0 ms GPU (780M) [observed].
+    // Slice 2: Off at Low and Steam Deck, 7 x 7 at most at Medium, in Enhanced.
+    ("full-detail", effect(FREE)),
+    // Off in both looks; 12 cells +2.1 ms (GTX 1050), +0.5 ms frame (RTX 4080) [observed].
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("distant-objects", effect(FREE)),
+    // On in both looks (the original's picture), unmeasured: kept.
+    ("grass", Entry::AtMost(FREE)),
+    // Full by default; video memory rather than frame time, and it applies at the next start,
+    // unmeasured: kept. Its choices run largest first (Full, Half, Quarter), so a most here
+    // would hold it smaller, not larger.
+    ("texture-size", Entry::AtMost(FREE)),
+    // On in Enhanced, not measured by the short sweep: kept.
+    ("anisotropic", effect(FREE)),
+    // Sky and room in both looks; Scene draws the scene again, unmeasured.
+    // Slice 2: Sky and room at most at Low, Medium and Steam Deck.
+    ("authored-reflections", Entry::AtMost(FREE)),
+    // Off in both looks; an addition, so an effect. Its cost is unmeasured on the machine
+    // classes the caps are weighed on.
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("screen-space-reflections", effect(FREE)),
+    // A strength of Screen-space reflections (no cost while it is off): unmeasured, kept.
+    ("screen-space-reflections-reach", Entry::AtMost(FREE)),
+    // Off in both looks; parallax +0.7 ms (GTX 1050, within noise) [observed], the others
+    // unmeasured.
+    // Slice 2, each: Off at Low, Medium and Steam Deck.
+    ("terrain-height-blend", effect(FREE)),
+    ("terrain-anti-tiling", effect(FREE)),
+    ("terrain-parallax", effect(FREE)),
+    // Strengths of Terrain parallax (no cost while it is off): unmeasured, kept.
+    ("terrain-parallax-depth", Entry::AtMost(FREE)),
+    ("terrain-parallax-contrast", Entry::AtMost(FREE)),
+    // Off in both looks; +8.6 ms (GTX 1050), +2.2 ms GPU (780M) [observed].
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("mesh-terrain-blend", effect(FREE)),
+    // Saves GPU time where the GPU holds the frame and costs the processor some: no tier
+    // changes it.
+    ("occlusion-culling", Entry::AtMost(FREE)),
+    ("smooth-terrain", Entry::Files),
+    // 100 by default; higher limits cost GPU time, unmeasured.
+    // Slice 2: 100 at most at Low, Medium and Steam Deck.
+    ("decal-limit", Entry::AtMost(FREE)),
+    ("object-distance", Entry::Files),
+    ("actor-distance", Entry::Files),
+    ("item-distance", Entry::Files),
+    ("grass-distance", Entry::Files),
+    // A slider, unmeasured: kept (the table names choices, not parts).
+    ("tree-distance", Entry::AtMost(FREE)),
+    // Off in both looks, unmeasured.
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("distant-lights", effect(FREE)),
+    // World and Animation.
+    // Off by default (owner decision 2026-12-08, #6536); the legs of NPCs, not a cost of the
+    // picture: kept.
+    ("npc-diagonal-movement", Entry::AtMost(FREE)),
+];
+
+/// The table the tiers read: [`TABLE`]. A unit test may lay its own on its thread
+/// (the unit tests): slice 1's table lowers nothing, and the lowering is still tested.
+fn table() -> &'static [(&'static str, Entry)] {
+    #[cfg(test)]
+    if let Some(t) = TEST_TABLE.with(std::cell::Cell::get) {
+        return t;
+    }
+    &TABLE
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_TABLE: std::cell::Cell<Option<&'static [(&'static str, Entry)]>> = const { std::cell::Cell::new(None) };
+}
+
+/// The Graphics rows no tier sets, each with its reason [design: #6473]. The Quality row
+/// itself is not a row it sets.
+pub const LEFT_OUT: [(&str, &str); 8] = [
+    ("rt-bounce-look", "a look of the bounce light, not a cost"),
+    ("tonemap-preset", "a look (tonemapping and grading), not a cost"),
+    ("grade", "a look (the image space's grade, Off for comparisons), not a cost"),
+    ("authored-materials", "content: whether a material pack's maps are used"),
+    ("head-tracking", "how actors move, not a cost of the picture"),
+    ("foot-ik", "how actors move, not a cost of the picture"),
+    ("sky-clock", "whether the sky follows the clock, not a cost"),
+    ("texture-streaming", "opt-in, read once at the start: it moves video memory to what is on screen, not a cost"),
+];
+
+/// Row `key`'s place now and the place of choice `name` in the row's order (a list's
+/// choices, a switch's `Off` then `On`); `None`: the row is not registered this run, is a
+/// slider, or has no choice of that name.
+fn places(world: &World, settings: &Settings, key: &str, name: &str) -> Option<(usize, usize)> {
+    let i = settings.index(key)?;
+    if let Some(c) = settings.choices(i) {
+        let names = (c.names)(world);
+        let now = (c.chosen)(world);
+        return Some((names.iter().position(|n| *n == now)?, names.iter().position(|n| n == name)?));
+    }
+    let s = settings.list()[i];
+    if s.slider.is_some() {
+        return None;
+    }
+    Some((usize::from((s.get)(world)), ["Off", "On"].iter().position(|n| *n == name)?))
+}
+
+/// The look the rows are in now [design: #6473]: Enhanced while any effect row of the table
+/// ([`Entry::Effect`]) is above Off, else Vanilla. No row holds the look since the Look row
+/// went (#5814); `--graphics` and each effect's row set it.
+pub fn current_look(world: &World) -> graphics::Preset {
+    let Some(settings) = world.get_resource::<Settings>() else { return graphics::Preset::Vanilla };
+    let on = table().iter().any(|(key, e)| matches!(e, Entry::Effect { .. }) && places(world, settings, key, "Off").is_some_and(|(now, off)| now > off));
+    if on {
+        graphics::Preset::Enhanced
+    } else {
+        graphics::Preset::Vanilla
+    }
+}
+
+/// The most tier `label` allows each row in `look` ([`TABLE`]): (row, choice), the rows it
+/// does not limit left out; none for a name not in [`TIERS`].
+pub fn caps(label: &str, look: graphics::Preset) -> Vec<(&'static str, &'static str)> {
+    let Some(t) = TIERS.iter().position(|n| n.eq_ignore_ascii_case(label.trim())) else { return Vec::new() };
+    table()
+        .iter()
+        .filter_map(|(key, e)| {
+            let cap = match e {
+                Entry::Files => return None,
+                Entry::AtMost(c) => c[t],
+                Entry::Effect { vanilla, enhanced } => match look {
+                    graphics::Preset::Vanilla => vanilla[t],
+                    graphics::Preset::Enhanced => enhanced[t],
+                },
+            };
+            match cap {
+                At(name) => Some((*key, name)),
+                Free => None,
+            }
+        })
+        .collect()
+}
+
+/// Whether row `key` is at or under `name` now; `None`: not asked (not registered, a slider,
+/// a choice it lacks, or greyed: what a greyed row holds draws nothing, and it takes no
+/// edit).
+fn within(world: &World, settings: &Settings, key: &str, name: &str) -> Option<bool> {
+    let i = settings.index(key)?;
+    if settings.disabled_status(world, i).is_some() {
+        return None;
+    }
+    places(world, settings, key, name).map(|(now, cap)| now <= cap)
 }
 
 /// A preset as rows: its name, each mapped row's value, as `Setting::value` gives it
@@ -366,8 +668,10 @@ fn greyed_by(world: &World, settings: &Settings, preset: &QualityPreset, key: &s
 }
 
 /// What the Quality row reads: the first preset whose rows (those registered) all hold its
-/// values, its own rows' choices ([`OWN`]) included, else [`CUSTOM`]. A preset none of
-/// whose rows is registered matches nothing.
+/// values, its own rows' choices ([`OWN`]) included, and whose rows of the Look by Quality
+/// table are each at or under the tier's most in the look the rows are in ([`caps`],
+/// [`current_look`]), else [`CUSTOM`]. A preset none of whose rows is registered matches
+/// nothing.
 ///
 /// A row the preset itself leaves greyed is not asked ([`greyed_by`]) [design, #3357]: with
 /// Sun Shadows already off, taking a preset that keeps them off cannot set Shadow Filtering
@@ -378,11 +682,13 @@ fn greyed_by(world: &World, settings: &Settings, preset: &QualityPreset, key: &s
 /// the next preset that turns its parent on sets it ([`pick_quality`]'s second pass).
 pub fn quality_reading(world: &World) -> &'static str {
     let (Some(settings), Some(p)) = (world.get_resource::<Settings>(), world.get_resource::<QualityPresets>()) else { return CUSTOM };
+    let look = current_look(world);
     p.presets
         .iter()
         .find(|preset| {
             let mut held: Vec<bool> = preset.rows.iter().filter(|(k, _)| !greyed_by(world, settings, preset, k)).filter_map(|(k, v)| holds(world, settings, k, *v)).collect();
             held.extend(preset.choices.iter().filter_map(|(k, name)| holds_choice(world, settings, k, name)));
+            held.extend(caps(preset.label, look).iter().filter_map(|(k, name)| within(world, settings, k, name)));
             !held.is_empty() && held.iter().all(|h| *h)
         })
         .map_or(CUSTOM, |preset| preset.label)
@@ -410,13 +716,17 @@ pub fn pick_quality(world: &mut World, name: &str) -> bool {
 /// [`pick_quality`]'s work, with the rows `keep` names left as they are (a benchmark's
 /// command-line switches, `--benchmark-quality` [design: #5085]): each other row of preset
 /// `name` set as a change on the page would, the preset's rows that need another
-/// (`NEEDS`) first and twice over, then NVForever's own rows ([`OWN`]). `this_run`: the
+/// (`NEEDS`) first and twice over, then NVForever's own rows ([`OWN`]), then each row of the
+/// Look by Quality table above the tier's most in the look the rows were in lowered to it
+/// ([`caps`], [`current_look`]; rows that need another first, so each still takes the
+/// edit). `this_run`: the
 /// run's smooth terrain is fixed after this (a benchmark's start), so the log does not say
 /// the next start takes it. The rows kept, by key; `None`: not a preset offered.
 pub fn apply_preset(world: &mut World, name: &str, keep: impl Fn(&World, &str) -> bool, this_run: bool) -> Option<Vec<&'static str>> {
     let p = world.get_resource::<QualityPresets>()?;
     let preset = p.presets.iter().find(|p| p.label.eq_ignore_ascii_case(name.trim())).cloned()?;
     let dir = p.dir.clone();
+    let look = current_look(world);
     let mut set = 0;
     let mut kept = Vec::new();
     // A row that needs another (`nvf_play::settings_layout::NEEDS`: Shadow Filtering needs
@@ -465,7 +775,30 @@ pub fn apply_preset(world: &mut World, name: &str, keep: impl Fn(&World, &str) -
             }
         }
     }
-    info!("quality presets: {} from {}: {set} row(s) set", preset.label, dir.display());
+    // The Look by Quality table's caps ([`TABLE`]): a row above the tier's most comes down
+    // to it, as a pick on the page would; none is turned up.
+    let mut capped = caps(preset.label, look);
+    capped.sort_by_key(|(k, _)| nvf_play::settings_layout::needs(k).is_empty());
+    let mut lowered = Vec::new();
+    for (key, name) in capped {
+        let Some(i) = world.resource::<Settings>().index(key) else { continue };
+        if keep(world, key) {
+            kept.push(key);
+            continue;
+        }
+        let settings = world.resource::<Settings>();
+        if !places(world, settings, key, name).is_some_and(|(now, cap)| now > cap) {
+            continue;
+        }
+        let done = if settings.choices(i).is_some() { settings::pick(world, i, name) } else { settings::flip(world, i).is_some() };
+        if done {
+            lowered.push(format!("{key} {name}"));
+        }
+    }
+    if !lowered.is_empty() {
+        info!("quality presets: {} ({look:?} look): lowered {}", preset.label, lowered.join(", "));
+    }
+    info!("quality presets: {} from {}: {set} row(s) set, {} lowered", preset.label, dir.display(), lowered.len());
     Some(kept)
 }
 
@@ -562,7 +895,8 @@ fn mark_started(path: &Path) {
 /// whose switch the command line gives keeps the command line's value, and a command line
 /// that names any row the preset sets leaves the preset untaken. So does an INI that already
 /// holds such a row or the Quality row, and one holding Anti-aliasing keeps it (the
-/// launcher marks the INI it makes, and a player may set rows there before the first start). On every machine the INI's
+/// launcher marks the INI it makes, and a player may set rows there before the first start);
+/// a row the Look by Quality table caps that either sets keeps its value. On every machine the INI's
 /// first-start mark is cleared afterwards.
 pub fn deck_first_start(world: &mut World) {
     let Some(path) = world.get_resource::<settings::SettingsFile>().and_then(|f| f.0.clone()) else { return };
@@ -587,7 +921,10 @@ fn take_deck_settings(world: &mut World, path: &Path, first: bool, marked: bool)
     let aa_given = given_for(world, settings, "anti-aliasing") || held("anti-aliasing");
     let aa_row = settings.index("anti-aliasing");
     let mut took = Vec::new();
-    if preset.is_some() && named.is_empty() && kept.is_empty() && pick_quality(world, STEAM_DECK) {
+    // A row the table caps ([`caps`]) that the command line or the INI already sets keeps
+    // its value; the others the preset lowers as a pick would.
+    let keep = |w: &World, k: &str| fnv_install::ini_get(&ini, "Settings", k).is_some() || given(w, k);
+    if preset.is_some() && named.is_empty() && kept.is_empty() && apply_preset(world, STEAM_DECK, keep, false).is_some() {
         took.push(format!("the {STEAM_DECK} quality preset"));
     } else if !named.is_empty() {
         info!("steam deck: first start; the {STEAM_DECK} preset not taken: the command line sets {}", named.join(", "));
@@ -679,6 +1016,7 @@ pub fn register(app: &mut App, group: &'static str) {
     }
     let offered: Vec<&str> = presets.iter().map(|p| p.label).collect();
     info!("quality presets: {} from {}; {} key(s) set rows, {} not used", offered.join(", "), dir.display(), MAPPED.len(), UNUSED.len());
+    info!("quality presets: the Look by Quality table gives {} Graphics row(s) a value or a most per tier; {} left out", TABLE.len(), LEFT_OUT.len());
     app.insert_resource(QualityPresets { dir, presets });
     add_choice_list(
         app,
@@ -686,7 +1024,7 @@ pub fn register(app: &mut App, group: &'static str) {
             key: QUALITY_KEY,
             group,
             label: "Quality preset",
-            note: "Uses the game folder's low.ini to VeryHigh.ini, plus Smooth terrain (Off at Low, Medium, Deck). Steam Deck: High, no sun shadows. Custom: none match.",
+            note: QUALITY_NOTE,
             switches: "",
             get: |_| false,
             set: |_, _| {},
@@ -1159,5 +1497,262 @@ mod tests {
         assert!(!load_quality(w, "Ultra"));
         assert_eq!(w.resource::<Rows>().parts, [1.0; 5], "a stored name sets no row: they are kept on their own");
         assert_eq!(quality_chosen(w), "Very High");
+    }
+
+    /// The Graphics tab's rows (the page's table), the Quality row left out: what the Look by
+    /// Quality table answers for.
+    fn graphics_rows() -> Vec<&'static str> {
+        nvf_play::settings_layout::SECTIONS.iter().filter(|s| s.placement.tab == "Graphics").flat_map(|s| s.keys.iter().copied()).filter(|k| *k != QUALITY_KEY).collect()
+    }
+
+    #[test]
+    fn every_graphics_row_is_in_the_table_or_left_out_with_its_reason() {
+        let rows = graphics_rows();
+        for key in &rows {
+            let tabled = TABLE.iter().filter(|(k, _)| k == key).count();
+            let left = LEFT_OUT.iter().filter(|(k, _)| k == key).count();
+            assert_eq!(
+                tabled + left,
+                1,
+                "{key}: a Graphics row has to be in quality::TABLE (what each tier does with it) or in quality::LEFT_OUT with its reason, once"
+            );
+        }
+        for (key, _) in &TABLE {
+            assert!(rows.contains(key), "{key} is in the table but not a Graphics row");
+        }
+        for (key, why) in &LEFT_OUT {
+            assert!(rows.contains(key), "{key} is left out but not a Graphics row");
+            assert!(!why.trim().is_empty(), "{key} is left out without a reason");
+        }
+    }
+
+    #[test]
+    fn the_table_sets_the_files_rows_and_keeps_effects_off_in_vanilla() {
+        // The files' rows are the mapped keys' rows and NVForever's own rows, nothing else.
+        let mut files: Vec<&str> = TABLE.iter().filter(|(_, e)| *e == Entry::Files).map(|(k, _)| *k).collect();
+        let mut want: Vec<&str> = MAPPED.iter().map(|m| m.row).chain(OWN.iter().map(|(_, k, _)| *k)).collect();
+        files.sort_unstable();
+        want.sort_unstable();
+        want.dedup();
+        assert_eq!(files, want);
+        // Every enhanced effect on the Graphics tab is an effect of the table.
+        let rows = graphics_rows();
+        for key in enhanced_keys().into_iter().filter(|k| rows.contains(k)) {
+            assert!(TABLE.iter().any(|(k, e)| *k == key && matches!(e, Entry::Effect { .. })), "{key} differs between the looks: an effect");
+        }
+        let high = TIERS.iter().position(|t| *t == "High").unwrap();
+        let very_high = TIERS.iter().position(|t| *t == "Very High").unwrap();
+        for (key, e) in &TABLE {
+            let tiers = match e {
+                Entry::Files => continue,
+                Entry::AtMost(c) => vec![c],
+                Entry::Effect { vanilla, enhanced } => {
+                    assert_eq!(*vanilla, VANILLA, "{key}: every effect is off in the Vanilla look at every tier");
+                    vec![vanilla, enhanced]
+                }
+            };
+            if matches!(e, Entry::Effect { .. }) {
+                assert_ne!(Graphics::preset(Look::Vanilla).switch(key).map(|b| *b), Some(true), "{key}: an effect is off in the Vanilla look");
+            }
+            // High and Very High limit nothing in the Enhanced look (they do what they did).
+            assert_eq!((tiers.last().unwrap()[high], tiers.last().unwrap()[very_high]), (Free, Free), "{key}");
+            // Slice 1 lowers no row (owner decision 2026-12-13, #7813): no tier sets a most
+            // in the Enhanced look.
+            assert_eq!(*tiers.last().unwrap(), &FREE, "{key}: slice 1 sets no most in the Enhanced look");
+        }
+        for tier in TIERS {
+            assert_eq!(caps(tier, Look::Enhanced), [], "{tier}: slice 1 turns nothing down");
+        }
+        assert_eq!(caps("Ultra", Look::Enhanced), [], "not a tier");
+    }
+
+    /// The game's own Graphics rows (`settings::register_graphics`, the decal limit's) over
+    /// `look`'s fresh install.
+    fn real_rows(look: Look) -> App {
+        let mut app = App::new();
+        app.insert_resource(Graphics::preset(look)).insert_resource(graphics::MsaaSetting(Msaa::Off));
+        crate::settings::register_graphics(&mut app);
+        crate::decals::add_row(&mut app, "Graphics");
+        app
+    }
+
+    #[test]
+    fn each_cap_is_a_choice_of_its_row_and_a_fresh_install_is_within_them() {
+        let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+        let app = real_rows(Look::Enhanced);
+        let w = app.world();
+        let settings = w.resource::<Settings>();
+        let mut asked = 0;
+        for (key, e) in &TABLE {
+            let Some(i) = settings.index(key) else { continue };
+            let caps: Vec<Cap> = match e {
+                Entry::Files => continue,
+                Entry::AtMost(c) => c.to_vec(),
+                Entry::Effect { vanilla, enhanced } => vanilla.iter().chain(enhanced).copied().collect(),
+            };
+            let s = settings.list()[i];
+            for cap in caps {
+                let At(name) = cap else { continue };
+                assert!(s.slider.is_none(), "{key}: a slider takes no cap (the table names choices)");
+                assert!(places(w, settings, key, name).is_some(), "{key}: {name} is not one of its choices");
+                asked += 1;
+            }
+            if let (Entry::Effect { .. }, Some(c)) = (e, settings.choices(i)) {
+                assert_eq!((c.names)(w).first().map(String::as_str), Some("Off"), "{key}: an effect list starts at Off");
+            }
+        }
+        assert!(asked > 20, "the game's rows were registered ({asked} caps asked)");
+        // A fresh install is within every tier's caps: slice 1 lowers no row.
+        for look in [Look::Vanilla, Look::Enhanced] {
+            let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+            let app = real_rows(look);
+            let w = app.world();
+            let settings = w.resource::<Settings>();
+            assert_eq!(current_look(w), look, "a fresh install's look is read back");
+            for tier in TIERS {
+                let over: Vec<&str> = caps(tier, look).into_iter().filter(|(k, n)| places(w, settings, k, n).is_some_and(|(now, cap)| now > cap)).map(|(k, _)| k).collect();
+                assert_eq!(over, Vec::<&str>::new(), "{look:?} {tier}");
+            }
+        }
+    }
+
+    #[derive(Resource)]
+    struct Extra {
+        ring: &'static str,
+        maps: &'static str,
+        bloom: bool,
+    }
+
+    const RING: [&str; 3] = ["Off", "7 x 7", "9 x 9"];
+    const MAPS: [&str; 2] = ["2048", "4096"];
+
+    fn pick_ring(w: &mut World, name: &str) -> bool {
+        let Some(n) = RING.iter().find(|n| **n == name) else { return false };
+        w.resource_mut::<Extra>().ring = n;
+        true
+    }
+
+    fn pick_maps(w: &mut World, name: &str) -> bool {
+        let Some(n) = MAPS.iter().find(|n| **n == name) else { return false };
+        w.resource_mut::<Extra>().maps = n;
+        true
+    }
+
+    /// [`app`] with three rows of the Look by Quality table: the full-detail ring (an
+    /// effect), shadow resolution (a cost of both looks) and bloom (an effect no tier limits).
+    fn app_with_table_rows(files: &[(&'static str, &str)]) -> App {
+        let mut app = app(files);
+        app.insert_resource(Extra { ring: "Off", maps: "2048", bloom: false });
+        let list = |key: &'static str| Setting { key, group: "Graphics", label: key, note: "", switches: "", get: |_| false, set: |_, _| {}, slider: None };
+        add_choice_list(
+            &mut app,
+            list("full-detail"),
+            ChoiceList { names: |_| RING.iter().map(|n| n.to_string()).collect(), chosen: |w| w.resource::<Extra>().ring.to_string(), pick: pick_ring, save: |w| w.resource::<Extra>().ring.to_string(), load: pick_ring, ask_keep: false },
+        );
+        add_choice_list(
+            &mut app,
+            list("shadow-resolution"),
+            ChoiceList { names: |_| MAPS.iter().map(|n| n.to_string()).collect(), chosen: |w| w.resource::<Extra>().maps.to_string(), pick: pick_maps, save: |w| w.resource::<Extra>().maps.to_string(), load: pick_maps, ask_keep: false },
+        );
+        add_setting(&mut app, switch("bloom", |w| w.resource::<Extra>().bloom, |w, on| w.resource_mut::<Extra>().bloom = on));
+        app
+    }
+
+    /// Slice 2's caps for [`app_with_table_rows`]' three rows ([`TABLE`]'s "Slice 2" lines):
+    /// slice 1's table lowers nothing, so the lowering is tested on this one.
+    const SLICE_2_ROWS: [(&str, Entry); 3] = [
+        ("full-detail", Entry::Effect { vanilla: VANILLA, enhanced: [OFF, At("7 x 7"), Free, Free, OFF] }),
+        ("shadow-resolution", Entry::AtMost([At("2048"), At("2048"), Free, Free, At("2048")])),
+        ("bloom", Entry::Effect { vanilla: VANILLA, enhanced: FREE }),
+    ];
+
+    /// Lays `rows` as the table the tiers read on this thread ([`table`]) until dropped.
+    struct LaidTable;
+
+    impl LaidTable {
+        fn new(rows: &'static [(&'static str, Entry)]) -> Self {
+            TEST_TABLE.with(|t| t.set(Some(rows)));
+            LaidTable
+        }
+    }
+
+    impl Drop for LaidTable {
+        fn drop(&mut self) {
+            TEST_TABLE.with(|t| t.set(None));
+        }
+    }
+
+    #[test]
+    fn slice_one_lowers_no_row_at_any_tier() {
+        let mut app = app_with_table_rows(&[("Low", LOW), ("Medium", HIGH), ("Very High", HIGH)]);
+        let w = app.world_mut();
+        let row = w.resource::<Settings>().index(QUALITY_KEY).unwrap();
+        let maps = w.resource::<Settings>().index("shadow-resolution").unwrap();
+        let ring = w.resource::<Settings>().index("full-detail").unwrap();
+        let bloom = w.resource::<Settings>().index("bloom").unwrap();
+        let state = |w: &World| {
+            let e = w.resource::<Extra>();
+            (e.ring, e.maps, e.bloom, w.resource::<Smooth>().0)
+        };
+        // Everything turned up, in the Enhanced look: Low sets its files' rows only.
+        assert!(settings::pick(w, maps, "4096"));
+        assert!(settings::pick(w, ring, "9 x 9"));
+        assert!(settings::flip(w, bloom).is_some());
+        assert_eq!(current_look(w), Look::Enhanced);
+        for tier in ["Low", "Medium", "Very High"] {
+            assert!(settings::pick(w, row, tier));
+            let smooth = if tier == "Very High" { "4 x 4" } else { "Off" };
+            assert_eq!(state(w), ("9 x 9", "4096", true, smooth), "{tier} lowers no row");
+            assert_eq!(quality_reading(w), tier);
+        }
+    }
+
+    #[test]
+    fn a_tier_lowers_what_is_above_its_most_and_never_turns_a_row_up() {
+        let _table = LaidTable::new(&SLICE_2_ROWS);
+        // The made-up Medium is the high file (only Smooth terrain sets it apart: Off).
+        let mut app = app_with_table_rows(&[("Low", LOW), ("Medium", HIGH), ("Very High", HIGH)]);
+        let w = app.world_mut();
+        let row = w.resource::<Settings>().index(QUALITY_KEY).unwrap();
+        let maps = w.resource::<Settings>().index("shadow-resolution").unwrap();
+        let ring = w.resource::<Settings>().index("full-detail").unwrap();
+        let bloom = w.resource::<Settings>().index("bloom").unwrap();
+        let state = |w: &World| {
+            let e = w.resource::<Extra>();
+            (e.ring, e.maps, e.bloom, w.resource::<Smooth>().0)
+        };
+        // The Vanilla look: Very High limits nothing, so 4096 maps still read Very High.
+        assert_eq!(current_look(w), Look::Vanilla);
+        assert!(settings::pick(w, maps, "4096"));
+        assert_eq!(quality_reading(w), "Very High");
+        // Low lowers the maps (a cost of both looks) and turns no effect on.
+        assert!(settings::pick(w, row, "Low"));
+        assert_eq!(state(w), ("Off", "2048", false, "Off"));
+        assert_eq!(quality_reading(w), "Low");
+        // Above Low's most again: Custom; Very High turns nothing down or up.
+        assert!(settings::pick(w, maps, "4096"));
+        assert_eq!(quality_reading(w), CUSTOM);
+        assert!(settings::pick(w, row, "Very High"));
+        assert_eq!(state(w), ("Off", "4096", false, "4 x 4"));
+        assert_eq!(quality_reading(w), "Very High");
+        // The Enhanced look (an effect on): Medium keeps the ring at 7 x 7 at most and leaves
+        // bloom, which no tier limits; Low turns the ring off.
+        assert!(settings::pick(w, ring, "9 x 9"));
+        assert!(settings::flip(w, bloom).is_some());
+        assert_eq!(current_look(w), Look::Enhanced);
+        assert_eq!(quality_reading(w), "Very High");
+        assert!(settings::pick(w, row, "Medium"));
+        assert_eq!(state(w), ("7 x 7", "2048", true, "Off"));
+        assert_eq!(quality_reading(w), "Medium");
+        assert!(settings::pick(w, ring, "9 x 9"));
+        assert_eq!(quality_reading(w), CUSTOM, "the ring above Medium's most");
+        assert!(settings::pick(w, row, "Low"));
+        assert_eq!(state(w), ("Off", "2048", true, "Off"));
+        assert_eq!(quality_reading(w), "Low");
+        // A row the caller keeps (a benchmark's command line) is left above the most.
+        assert!(settings::pick(w, maps, "4096"));
+        let kept = apply_preset(w, "Low", |_, k| k == "shadow-resolution", false).unwrap();
+        assert_eq!(kept, ["shadow-resolution"]);
+        assert_eq!(state(w).1, "4096");
     }
 }

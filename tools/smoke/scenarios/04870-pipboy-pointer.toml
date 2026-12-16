@@ -1,0 +1,26 @@
+[[scenario]]
+name = "pipboy-pointer"
+source = "CLAUDE.md: after changes to the Pip-Boy's pointer (pipboy_arm.rs follow_pointer, pipboy::drive_pointer), click on the model's screen"
+areas = ["pipboy"]
+paths = ["engine/nvforever/src/pipboy_arm.rs", "engine/nvf-play/src/pipboy*"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,13:point=stats,13.5:point=off,14:click=320:650,16:click=stats,18:click=600:650", NVF_PLAY_TEST_SHOTS = "13.3:pipboy_hover.png,17:pipboy_clicked.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 21
+expect = [
+  "pipboy: ITEMS Apparel",
+  "pipboy: the STATS button pressed",
+  "pipboy: STATS Perks",
+  { re = 'pipboy: buttons lit: ITEMS$', count = 1, label = "ITEMS alone once: the state does not leave it and come back (#1516)" },
+  { re = 'pipboy: buttons lit: STATS$', count = 1, label = "STATS alone once (#1516)" },
+  { re = 'pipboy: buttons lit: STATS, ITEMS, DATA$', max = 1, label = "all three only before the Pip-Boy first comes up (#1516)" },
+]
+order = [[
+  { re = 'pipboy: buttons lit: ITEMS$', label = "ITEMS alone once up" },
+  "test aid: the pointer on the STATS button",
+  "pipboy: the STATS button pressed",
+  { re = 'pipboy: buttons lit: STATS$', label = "STATS alone only after the click" },
+]]
+forbid = [
+  { re = 'pipboy: buttons lit: (?!ITEMS$|STATS$|STATS, ITEMS, DATA$)', label = "no other set of buttons lit, so ITEMS alone through the hover (#1516)" },
+]
+manual = "the frame at 13.3 s has the pointer on the STATS button with only the ITEMS button lit; the frame at 17 s only the STATS button"

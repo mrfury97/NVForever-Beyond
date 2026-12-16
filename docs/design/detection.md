@@ -15,7 +15,7 @@ parity does not matter.
 | Part | Where | What |
 |---|---|---|
 | The formula | `fnv_game::detection` | `Settings` (the 31 game settings with their documented defaults, read from the load order), `Pair` (what the two actors' records and actor values say), `Situation` (what the world shows), `Settings::evaluate` → `Detection { value, band, sound, visual, detector_skill, target_skill, … }` |
-| Bands | same | hidden (≤ −20, fSneakNoticedMin), noticed (−20 < D ≤ 0), detected (> 0) [documented] |
+| Bands | same | hidden (≤ −20, fSneakNoticedMin), noticed (−20 < D ≤ 0), detected (> 0) [documented]; the detected threshold read from fSneakSeenMin where set, 0 otherwise [hypothesis: the setting's name, #7365] |
 | The table | `Game::detection` | the latest value of every (detector, target) pair the engine measured; not saved |
 | Script functions | `fnv_game::detection` | `GetDetected` (band detected), `GetDetectionLevel` (0 not measured, 1 hidden, 2 noticed, 3 detected) |
 | Armour class | `fnv_sim::forms::Item::armor_class` | ARMO BMDT general flags Medium and Heavy [documented: xEdit] |
@@ -36,12 +36,20 @@ leaves open:
   page gives 0.21 for running, §9].
 - The distance falloff is 0 at and beyond the reach, so only the base and the target's
   skill remain there: a target out of reach is hidden (−35 or lower).
-- The target's Sneak (TargetSkill) counts only against a detector that sees the target
-  or hears it (Sound above 0): an unseen, silent target reads the same sneaking or
-  standing, by distance alone [observed: jip_detection, observer-jip-audit-2026-10-25.md
-  §3.2: −12 to −14 within 500 units, −32 to −33 at 3,000–4,000, −34 to −35 beyond, day
-  or night, standing or sneaking; #969]. Kept when the target is heard [hypothesis: no
-  unseen, noisy case was captured].
+- The target's Sneak (TargetSkill) counts whenever it sneaks, seen or not, heard or not,
+  as the formula reads [documented: GECK wiki Category:Detection]. Behind a solid interior
+  wall the original reads standing −27, sneaking at Sneak 15 −62 and at Sneak 100 −97;
+  outside the field of view (95° to 180°) standing −14, sneaking at Sneak 50 −67; beyond
+  the exterior reach standing −35, sneaking at Sneak 50 −87; and behind a hostile NPC's
+  back at 500 units at Sneak 80 a Silent detection event leaves it undetected (−74)
+  [observed: probes w7_s1_03_fov_cone_and_wall_los, w7_s1_04_exterior_day_night_pipboy,
+  w7_s2_02_sound_levels_and_unseen_sneak, 1.4.0.525; #7031].
+  History: until #7031 the engine left TargetSkill out for an unseen, silent target, from
+  a capture that read the same sneaking or standing [observed then: jip_detection,
+  observer-jip-audit-2026-10-25.md §3.2: −12 to −14 within 500 units, −32 to −33 at
+  3,000–4,000, −34 to −35 beyond, day or night, standing or sneaking; #969]. The later,
+  controlled probes above contradict it; why that capture showed no difference is not
+  known [hypothesis: the probe's sneak state or Sneak value did not take].
 
 ## 3. What the engine measures
 
@@ -52,7 +60,7 @@ Each is also listed in the module notes of `detection.rs`.
 | Distance | feet to feet | — |
 | Reach | fSneakMaxDistance, × fSneakExteriorDistanceMult outside | [documented] |
 | Line of sight | a ray through the collision world from the detector's eyes to the target's chest (¾ of its eye height), and when that is blocked one to its eyes (§7); for the player's GetLineOfSight from the camera; world shapes block it; actors and their capsules do not (the ray goes on past them), nor do the transparent layers, invisible walls, clutter, small debris and shell casings (docs/design/alert.md §7). Where either end is out of the loaded collision (3 × 3 cells around the player), only the landscape blocks it (§7) | [engineering choice]; the layers: [hypothesis] |
-| Field of view | 95° either side of where the actor's body faces, horizontally; for the player, of where the camera looks | [documented: GECK wiki GetLineOfSight]; using it for detection: [hypothesis] |
+| Field of view | 95° either side of where the actor's body faces, horizontally; for the player, of where the camera looks. Half of fDetectionViewCone where the load order or a run-time change sets it | [documented: GECK wiki GetLineOfSight]; using it for detection: [hypothesis]; the setting: [hypothesis: its name, #7365] |
 | Light at the target, 0–100 | outdoors 100 × the brightest channel of the weather's sunlight colour ÷ 255, its times of day blended on the stored bytes, day and night alike (the ambient is not counted); indoors the brightest channel of the cell's ambient colour; plus each point or spot light that reaches the target, its brightest channel × (1 − (d/r)²); capped at 100. Outdoors the sunlight counts only when a ray from the target's chest towards the sun meets nothing within 8,192 units (§8); a shaded target gets the weather's ambient instead. While the Pip-Boy light is on, the game's PipboyLight640 counts as a light at the player's chest (§9) | the sun and ambient terms: [observed: fitted to the original, below]; the lamps, the shade and the Pip-Boy light: [hypothesis] |
 | Moving, running | from the distance moved since the last measurement: moving above 10 units/s; actors run above 215 units/s; the player moves only while its movement controls are held, and runs when moving without holding Walk, sneaking or not | [engineering choice]; sneak-running counts as running: [hypothesis]; no footsteps from the player's capsule settling after a placement, a push or a slide: [hypothesis, #2286: p1/p3 at HELIOS One's pods noticed such a drift, which the original's stay undetected for] |
 | Sneaking | the player's sneak toggle; actors never sneak (Always Sneak packages are not acted on) | — |
@@ -104,7 +112,13 @@ colours mixed on their bytes: the brightest channel of the mix of (255, 173, 83)
 directional (101, 99, 58)) and the two Goodsprings rooms of o11 read 99–100, so their lamps
 must make up the rest [hypothesis: the point lights are added]. NVForever measures it so
 since 2026-11-06 (engine/nvforever/src/detection.rs `light_at`): no daylight factor, and
-the lights' brightest channel instead of their luminance.
+the lights' brightest channel instead of their luminance. That channel is the colour byte
+÷ 255 as the light stores it; until #7045 a second sRGB curve raised every channel below
+255 (a lamp of 38/255 counted as 108/255) and lights at intensity 0 (a grass fire's or a
+muzzle flash's before it lights) counted in full. The RedLight below, brightest channel
+255, reads the same either way. Only the game's lights count (the placed ones and the
+world's muzzle flashes, explosions, grass fires and attached lights); the lamps of our own
+scenes (the minigames, the creator view, photo mode) do not [design, #7045].
 
 A lamp's share [observed: job o29_light, 2026-11-08, `nvfairport`]: in SLGoodspringsCave
 INT (ambient alone 36.08), the player moved by `MoveTo` to set offsets in x and y from one
@@ -185,7 +199,7 @@ The light level decides most of the visual term, and its measure is a hypothesis
   observer check 200]. Still open here: GetDetected at night with the Pip-Boy light
   on and off.
 
-  [design, #2573; tools/smoke/scenarios.toml] `detection-combat-target-sneak` uses
+  [design, #2573; tools/smoke/scenarios/] `detection-combat-target-sneak` uses
   the cleared Searchlight Airport runway at hour 12 with god mode. The player sneaks
   from 2 s and stands still. Fighter GoodspringsSettler01Ref (00104F03) and watcher
   GoodspringsSettler03Ref (00104F0A) have Perception 5 and Assistance 0; the watcher
@@ -308,16 +322,33 @@ private survey]: WEAP 57 Loud / 119 Normal / 85 Silent; PROJ 1 / 90 / 4; EXPL 71
 8; IPCT 11 / 96 / 18; CREA 0 / 1,554 / 24. A level is worth iSoundLevelLoud, Normal or
 Silent (100 / 50 / 10), as a shot's.
 
-- **Impacts** raise their detection event (alert.md §4) at the impact record's (IPCT)
-  sound level [hypothesis: the impact's own loudness, its field's name]; an impact
-  without one at the firing weapon's, as before (the weapon as fired, its mods on: a
-  silenced shot's impact is Silent too). 85 weapons are Silent while their
-  projectiles are Normal, so the PROJ level is not the shot's.
-- **Projectiles in flight** raise an event where they are, at the PROJ's sound level,
-  owned by the shooter, once a measurement (0.25 s) for each projectile seen since the
-  last [hypothesis: PROJ VNAM is the noise of the projectile passing; a bullet passing an
-  actor alerts it, as the bullet whiz is heard]. A beam's event is a Beam event, others
-  Bullet.
+- **Each shot carries its own level** (#7418, #7364): the firing weapon's sound level as
+  fired, its unit's mods on (a Silence mod makes it Silent; weapon-mods.md §7), is set on
+  the shot when it leaves (`combat::By::sound`, `combat::shot_level`) and travels with its
+  drawn flight (`ShotVisual::shot`), its water splash and its impacts (`ImpactFx::shot`)
+  [design]. Nothing per shooter is kept between shots: before #7364 each actor's last
+  shot level was kept for good, and a later blow or explosion's ground impact without an
+  IPCT level by that actor was heard at it.
+- **A silenced shot stays Silent** in flight and on impact, whatever its PROJ and IPCT
+  levels [observed: #7418, 2026-12-11, Fallout: New Vegas 1.4.0.525 with xNVSE and JIP
+  LN, a sneaking player 300 units behind a restrained, facing-away LvlFiendGun firing 3
+  shots aimed to pass about 40 units beside it and land about 60 units from it: the
+  silenced .22 pistol (VNAM Silent) raised its detection value by 27, the 9mm pistol
+  (VNAM Normal) at the same angle by 147, 5.4 times as much, as iSoundLevelNormal ÷
+  iSoundLevelSilent = 5]. 85 weapons are Silent while their projectiles are Normal, so
+  the PROJ level is not the shot's.
+- **Impacts** of a plain shot raise their detection event (alert.md §4) at the impact
+  record's (IPCT) sound level [hypothesis: the impact's own loudness, its field's name];
+  without one at the shot's level [hypothesis]. An impact that is not a shot's (a melee
+  blow, an explosion's ground, a severed limb) is heard at its IPCT's level alone, and
+  without one raises a silent event (level 0) [design: #7364].
+- **Projectiles in flight** of a plain shot raise an event where they are, at the PROJ's
+  sound level, owned by the shooter, once a measurement (0.25 s) for each projectile seen
+  since the last [hypothesis: PROJ VNAM is the noise of the projectile passing; a bullet
+  passing an actor alerts it, as the bullet whiz is heard]; a silenced shot's at Silent
+  (above). A beam's event is a Beam event, others Bullet. Tests: nvforever detection.rs
+  `a_silenced_shots_flight_and_impact_are_silent`,
+  `a_blow_after_a_gunshot_keeps_no_stale_level`.
 - **Explosions** raise an Explosion event where they go off at the EXPL's sound level,
   owned by whoever set them off (the thrower, the shooter, the mine's placer); one with no
   known cause (a destruction stage) raises none [design]. Before, an explosion's dirt

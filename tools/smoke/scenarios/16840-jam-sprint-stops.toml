@@ -1,0 +1,15 @@
+[[scenario]]
+name = "jam-sprint-stops"
+source = "issue #2952: Just Assorted Mods' sprint, on (the plugin's own JVSEnabled 1): holding Left Shift while running starts it, and letting go ends it (its main loop callback, JVSMainLoopEventHandler, sees the key up)"
+note = "needs Just Assorted Mods in Data (and MCM, its master). NVFOREVER_HOME is a home with no JustMods.ini, so the plugin's own values hold. W is held from 10 s, Left Shift (JAM's JVSKey 42) from 11 to 14 s"
+areas = ["scripts", "nvse", "input"]
+paths = ["crates/fnv-game/src/jip_events.rs"]
+env = { NVFOREVER_HOME = "jam-sprint-home", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12.5:PrintC \"nvf jvs sprint %g enabled %g\" JVS.iSprint JVSEnabled;12.7:close;17:PrintC \"nvf jvs sprint %g enabled %g\" JVS.iSprint JVSEnabled;17.2:close", NVF_PLAY_TEST_KEYS = "10:w:9,11:shift:3" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "The Mod Configuration Menu.esp", "JustAssortedMods.esp"]
+data_files = ["JustAssortedMods.esp"]
+run_seconds = 20
+expect = [
+  { text = "nvf jvs sprint 1 enabled 1", label = "Shift held while running starts the sprint" },
+  { text = "nvf jvs sprint 0 enabled 1", label = "letting go of Shift ends it" },
+]
+order = [["nvf jvs sprint 1 enabled 1", "nvf jvs sprint 0 enabled 1"]]

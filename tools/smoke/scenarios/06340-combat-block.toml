@@ -1,0 +1,16 @@
+[[scenario]]
+name = "combat-block"
+source = "owner request 2026-10-16: melee NPCs block close-combat opponents' swings (docs/design/combat-ai.md §14.3)"
+note = "the NCR troopers and the Fiends of battle-ncr-fiends with no weapons drawn (--actor-weapons none): fists against fists"
+areas = ["combat", "combat-groups"]
+paths = ["engine/nvforever/src/combat_stance.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/attack_anims.rs", "engine/nvf-play/src/combat.rs", "crates/fnv-game/src/combat_style.rs", "crates/fnv-combat/src/damage.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000F36F5:player:-400:600:0,3:moveto:0x000F36F6:player:-200:650:0,3:moveto:0x0015CE0A:player:0:600:0,3:moveto:0x0015CE08:player:200:650:0,3:moveto:0x000FCEB1:player:400:600:0,3:moveto:0x000FD572:player:600:550:0" }
+args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice", "--actor-weapons", "none"]
+run_seconds = 90
+expect = [
+  { re = "npc combat: .* blocks .*'s blow \\((reacting|decided)", label = "a fighter blocks a blow" },
+  { re = "combat: \\S+ blocks \\S+'s blow: [\\d.]+ of [\\d.]+ stopped", label = "a blocked blow loses part of its damage" },
+  { re = 'npc combat: .* recoils: its blow was blocked by ', label = "the attacker of a blocked blow recoils" },
+  { re = 'npc stance summary: .*?(?P<n>\d+) blocks', range = [1, 100000], label = "blocks in the stance summary" },
+]
+forbid = [{ re = 'npc combat: .* crouches ', label = "a fist fighter crouches" }]

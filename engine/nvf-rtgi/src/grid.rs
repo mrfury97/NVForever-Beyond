@@ -105,6 +105,7 @@ pub struct Work<'a> {
     pub world: &'a PreparedScene,
     pub lights: &'a Lights<'a>,
     pub emission: f32,
+    pub emission_gain: f32,
     pub rays: usize,
     pub space: f32,
     pub threads: usize,
@@ -166,7 +167,7 @@ impl<'a> Grid<'a> {
         let asked: Vec<Place> = asked.into_iter().collect();
         let w = &self.work;
         let made = match by {
-            None => cancellable(asked.len(), w.threads, w.cancel, |i| probe(w.world, w.lights, self.point(asked[i]), &self.directions, w.emission))?,
+            None => cancellable(asked.len(), w.threads, w.cancel, |i| probe(w.world, w.lights, self.point(asked[i]), &self.directions, w.emission, w.emission_gain))?,
             Some(_) if asked.is_empty() => Vec::new(),
             Some(classify) => {
                 go_on(w.cancel)?;
@@ -296,7 +297,7 @@ pub mod tests {
     }
 
     pub fn work<'a>(world: &'a PreparedScene, lights: &'a Lights<'a>, threads: usize) -> Work<'a> {
-        Work { world, lights, emission: 0.0, rays: 512, space: SPACE, threads, limit: usize::MAX, cancel: &|| false }
+        Work { world, lights, emission: 0.0, emission_gain: 0.25, rays: 512, space: SPACE, threads, limit: usize::MAX, cancel: &|| false }
     }
 
     fn flood(world: &PreparedScene, seeds: &[V3], threads: usize) -> (BTreeSet<Place>, Coverage, Vec<(Place, Probe)>) {

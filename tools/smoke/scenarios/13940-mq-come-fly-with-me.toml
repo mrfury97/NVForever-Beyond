@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-come-fly-with-me"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/come-fly-with-me.actions.json: Come Fly With Me (VMS01), Manny's tip to the REPCONN ghouls' rockets launched (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/come-fly-with-me.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/come-fly-with-me.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS01 10.stage", equals = 10, label = "come-fly-with-me, milestone: VMS01 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS01 15.stage", equals = 15, label = "come-fly-with-me, milestone: VMS01 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS01 20.stage", equals = 20, label = "come-fly-with-me, milestone: VMS01 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS01 30.stage", equals = 30, label = "come-fly-with-me, milestone: VMS01 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS01 40.stage", equals = 40, label = "come-fly-with-me, milestone: VMS01 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS01 50.stage", equals = 50, label = "come-fly-with-me, milestone: VMS01 50: stage = 50" },
+  { json = "observations.?label=final: VMS01 100.done.100", equals = true, label = "come-fly-with-me, final: VMS01 100: done.100 = true" },
+  { json = "observations.?label=final: VMS01 100.completed", equals = true, label = "come-fly-with-me, final: VMS01 100: completed = true" },
+  { json = "observations.?label=final: VMQ01 50 (Manny's tip: Boulder City).stage", equals = 50, label = "come-fly-with-me, final: VMQ01 50 (Manny's tip: Boulder City): stage = 50" },
+  { json = "observations.?label=final: VMQ01 50 (Manny's tip: Boulder City).done.50", equals = true, label = "come-fly-with-me, final: VMQ01 50 (Manny's tip: Boulder City): done.50 = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the early side-quest walkthrough report"

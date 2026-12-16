@@ -1,0 +1,19 @@
+[[scenario]]
+name = "tiles-tag-stage-handover"
+source = "[design] chargen.md §3.1: a script replaces the tiled tag menu with hand-built traits, then opens tag tiles again"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/tag_menu.rs", "engine/nvf-play/src/tiles/selection_menu.rs", "engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "CharGenMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:SetTagSkills:3:0,26:menu:1084,32:call:-:SetTagSkills:3:0", NVF_PLAY_TEST_CHARGEN = "23:pick:Guns,28:pick:Kamikaze,29:done,33:pick:Guns,34:pick:Speech,35:pick:Survival,36:done", NVF_PLAY_TEST_SHOTS = "25:tiles_tag_handover_before.png,26.5:tiles_tag_handover_traits.png,35.5:tiles_tag_handover_back.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 40
+expect = [
+  { re = "tiles: CharGenMenu drawn from tiles \\(", count = 2, label = "tiles-tag-stage-handover: check 1" },
+  { text = "chargen: tag-skill menu open", count = 2, label = "tiles-tag-stage-handover: check 2" },
+  { text = "chargen: trait menu open", count = 1, label = "tiles-tag-stage-handover: check 3" },
+  { text = "tiles: TraitMenu drawn from tiles", count = 0, label = "tiles-tag-stage-handover: check 4" },
+  { text = "chargen: done, traits: Kamikaze", count = 1, label = "tiles-tag-stage-handover: check 5" },
+  { text = "chargen: done, tag skills: Guns, Speech, Survival", count = 1, label = "tiles-tag-stage-handover: check 6" },
+  { text = "tile menu blur: off", min = 2, label = "tiles-tag-stage-handover: check 7" },
+  { text = "CharGenMenu drawn by hand", count = 0, label = "tiles-tag-stage-handover: check 8" },
+  { re = "tiles: CharGenMenu .* drawn at .*not the", count = 0, label = "tiles-tag-stage-handover: check 9" },
+]

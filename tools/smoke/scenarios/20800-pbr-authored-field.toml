@@ -1,0 +1,29 @@
+# ------------------------------------------------------------------ authored PBR materials (#2981)
+
+[[scenario]]
+name = "pbr-authored-field"
+source = "[design, #2981] docs/spec-notes/pbr-materials.md: generated authored sets on the real material path; engineering comparator policy, not original-game pixels"
+areas = ["renderer", "textures", "nif"]
+paths = ["crates/fnv-dds/src/lib.rs", "crates/fnv-pbr/", "engine/nvf-assets/src/texture.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/nif_spawn/", "engine/nvf-assets/src/authored.rs", "engine/nvf-assets/src/authored/", "engine/nvf-assets/src/pbr_field.rs", "engine/nvf-assets/src/pbr_field/", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/data.rs", "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_PBR_FIELD = "1", NVFOREVER_HOME = "pbr-field-home", NVF_PLAY_TEST_GOD = "1" }
+# The setting is pinned on: both field scenarios share a home, and a given switch wins over a saved row in a timed run.
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--graphics-only", "authored-materials"]
+run_seconds = 20
+timeout = 180
+expect = [
+  "authored materials: on",
+  { text = "pbr field: authored sets found (orm in both slots", count = 1 },
+  { text = "pbr field: actual NIF material source, 5 panels (plain, lit, dark, reference, flat), setting on", count = 1 },
+  { re = 'pbr field: readback \d means plain=', count = 2, label = "each readback logs the panels' means and differences" },
+  { text = "pbr field: first rendered readback PASS", count = 1 },
+  { text = "pbr field: second rendered readback PASS", count = 1 },
+  { text = "pbr field: occlusion alone darkens, the two-channel normal matches the three-channel reference, the normal shows PASS", count = 1 },
+  { re = 'authored materials summary: [1-9]\d* material builds applied an ORM set \([1-9]\d* distinct ORM set stems at build\)', count = 1, label = "the exit summary counts the field's authored (ORM) material builds" },
+]
+order = [["pbr field: first rendered readback PASS", "pbr field: second rendered readback PASS", "pbr field: occlusion alone darkens, the two-channel normal matches the three-channel reference, the normal shows PASS"]]
+forbid = [
+  { re = '(?i)pbr field:.*(FAIL|timeout|missing|wrong byte count)' },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error' },
+]
+note = "Panels plain (no set), lit (_orm occlusion 1 + two-channel BC5 _n decoded on a worker), dark (as lit but for the ORM's red), reference (lit's _orm and the same normal as a three-channel game normal map) and flat (_orm, no normal), identical diffuse bytes, one light with a Y component. The thresholds (pbr_field.rs) are set from the first real readbacks with margins. Each run reserves a new run-* child under pbr-field-home/pbr-field-output with both readbacks (.rgba, .ppm) and the comparator reports."
+manual = "Open readback-1.ppm and readback-2.ppm in the evidence directory: the third panel is darker than the second (occlusion alone), the second and fourth look the same, the fifth differs from the fourth (the normal's tilt)."

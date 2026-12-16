@@ -10,7 +10,7 @@ shared with the message box), `script_events.rs` (`Note`: what a line carries),
 ## 1. Sources
 
 - **A screenshot from the owner**, 2026-10-11 (kept privately): the original game at
-  1080 x 607 showing "You are now Well Rested!" at the top left. Every "[observed:
+  1080 x 607 showing the Well Rested message (`AbilityWellRestedStartMsg`) at the top left. Every "[observed:
   screenshot]" is measured on it.
 - **The game's interface files** in the base archive `Fallout - Misc.bsa`:
   `menus\main\hud_main_menu.xml`, `menus\prefabs\hudtemplates.xml` (which the first
@@ -106,7 +106,7 @@ INAM is the icon (a form), DNAM the flags (bit 0 "Message Box"), TNAM the Displa
 - Display Time among those 308: 2 seconds (94 messages), 10 (85), 4 (41), 5 (36),
   3 (12), 6 (9), 1 (5), 15 (4), 8 (2), 7 (1). None has 0. Nineteen have no TNAM at all
   (and no DNAM): leftovers from Fallout 3. Boxes never have TNAM.
-- "You are now Well Rested!" is `AbilityWellRestedStartMsg`: no icon, 10 seconds.
+- The Well Rested message, `AbilityWellRestedStartMsg`, has no icon and 10 seconds.
 - The game setting `fDefaultNoticeTextDisplayTime` is 0.5. What it applies to is not
   known; it is not used.
 
@@ -160,8 +160,8 @@ within a pixel in every one of these (§7).
   NVForever's own lines for items a script added or removed and a default activation's
   message ("Gate is locked") go through the same area, with the default icon and the 2
   seconds. The wording of these lines is NVForever's. So do the refusals of the
-  lockpicking menu, of a terminal and of the Wait and Sleep menu ("You cannot sleep when
-  enemies are nearby.", "You need a Lockpick skill of 50 to pick this lock.") [owner,
+  lockpicking menu, of a terminal and of the Wait and Sleep menu (where no game setting
+  gives the words: `sNoWaitHostilActorsNear` and the like win when a plugin has them) [owner,
   list 5 items 44, 45]. The engine's own placeholder lines that were drawn white under
   the crosshair (an item picked up, a door opened or closed, a kill, a crippled limb, a
   control not built yet such as F5) are no longer drawn at all, only logged
@@ -214,8 +214,10 @@ within a pixel in every one of these (§7).
   `NVF_PLAY_TEST_SCRIPT_MENUS=0.3 NVF_PLAY_TEST_SCRIPT=3:message:FactionReminderNCR,3.1:message:AbilityWellRestedStartMsg`
   `nvforever --data <Data> --cell GSHouseInterior03 --play --no-voice --no-overlay --size 1080x607 --run-seconds 20`
   with `NVF_PLAY_TEST_SHOTS=8:<file.png>`. The log has, in this order,
-  `corner message: "You are still dressed as a member of the NCR." for 2 s, icon glow_message_vaultboy_ncr.dds`
-  and `corner message: "You are now Well Rested!" for 10 s, icon default`.
+  `corner message: "…" for 2 s, icon glow_message_vaultboy_ncr.dds (0 waiting) [message <FactionReminderNCR's FormID>]`
+  and `corner message: "…" for 10 s, icon default (0 waiting) [message <AbilityWellRestedStartMsg's FormID>]`:
+  each line ends with the record it shows (`Note::source`), which smoke matches rather than
+  the game's words (#6546); a line that is a game setting's text ends `[setting sName]`.
   Measured on the frame and on the owner's screenshot (pixels): the line across at
   height 28.5 against 29.1, ending at 280 against 279; the upright line at 35.4 against
   35.7, ending at 101 in both; the icon's face from 40 to 91 across and 34 to 100 down

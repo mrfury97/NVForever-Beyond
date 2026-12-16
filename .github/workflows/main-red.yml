@@ -1,0 +1,49 @@
+name: main-red
+
+# The alarm that stands in for a merge queue (#7891; tools/release/main_red.py says why
+# there is no queue). After every `ci` run for a push to main it opens the issue
+# "CI: main is red …" on the first failed run, with the failed jobs and main's
+# first-parent commits since the last green run, comments on it while main stays red and
+# closes it on the next green run. While that issue is open only the fix is merged
+# (CLAUDE.md, "Pull requests").
+#
+# `workflow_run` runs this file as it is on main, with main's token, whoever's run set it
+# off; so it acts only on `ci` runs for pushes to main (never a pull request's), checks
+# out main itself and runs nothing but main_red.py. Its token writes issues and nothing
+# else.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-red
+  cancel-in-progress: false
+
+jobs:
+  alarm:
+    if: >-
+      github.repository == 'LootJunkieAzza/NVForever' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion != 'cancelled'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          # The first-parent history since the last green run, without file contents.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Alarm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release/main_red.py alarm --repo "$GITHUB_REPOSITORY"

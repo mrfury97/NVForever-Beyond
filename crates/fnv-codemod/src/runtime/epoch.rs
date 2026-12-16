@@ -37,6 +37,8 @@ impl TickerPool {
 
 impl SharedTicker {
     fn start(engine: Engine) -> Result<Self> {
+        // The Luau engine enables exceptions; its stores have a separate epoch counter.
+        let script_engine = super::script_host_engine()?.clone();
         let state = Arc::new((Mutex::new(Activity::default()), Condvar::new()));
         let worker_state = Arc::clone(&state);
         let (ready, started) = std::sync::mpsc::sync_channel(0);
@@ -62,6 +64,7 @@ impl SharedTicker {
                         let now = Instant::now();
                         if now >= next {
                             engine.increment_epoch();
+                            script_engine.increment_epoch();
                             next = now + EPOCH_PERIOD;
                         } else {
                             std::hint::spin_loop();

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "jukebox-by-hand"
+source = "#1615 (docs/spec-notes/radio.md §4): the unscripted jukebox 0x00154F57 (JukeBoxDirty01) in the Coyote Mine house switches on and off by the player's own activation"
+areas = ["radio", "activators"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/radio.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_hand_tests.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "14:activate:0x00154F57,20:activate:0x00154F57", NVF_PLAY_TEST_CONSOLE = "24:00154F57.getdisabled;24.4:close" }
+args = ["--cell", "SLCoyoteMineHouseINT", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 28
+expect = [
+  { re = 'console: GetDisabled on ', label = "the jukebox run reaches its check" },
+  { re = 'radio summary: .*receivers switched 2 times', label = "both activations switched the jukebox" },
+]
+order = [[
+  { re = 'radio: 00154F57 \(.*\) switched on', label = "the first activation switches the jukebox on" },
+  { re = 'radio: 00154F57 \(.*\) switched off', label = "the second switches it off" },
+]]

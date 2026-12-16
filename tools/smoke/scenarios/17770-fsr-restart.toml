@@ -1,0 +1,10 @@
+[[scenario]]
+name = "fsr-restart"
+source = "docs/design/fsr-upscaling.md: a cold process restores Quality and the kept resolution from fsr-resize; no --size or --fsr is given, as in a test run a given switch wins over the INI (#1382)"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/fsr*", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/settings.rs"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "fsr-resize-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-lodgen"]
+run_seconds = 12
+expect = ["FSR 3.1.4: Quality, 1066x600 -> 1600x900", "FSR dispatch active: 3.1.4, 1066x600 -> 1600x900"]
+forbid = ["FSR dispatch failed", "FSR 3.1 unavailable", "Shader validation error", "Validation Error"]

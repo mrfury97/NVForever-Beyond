@@ -251,11 +251,9 @@ const MUG: u32 = 0x902;
 fn item_prompt_scene() -> App {
     let mut app = scene(&[]);
     let sim = app.world().resource::<SimState>();
-    let mut forms = FormStore {
-        bases: sim.forms.bases.clone(),
-        sigs: sim.forms.sigs.clone(),
-        ..Default::default()
-    };
+    let mut forms = FormStore::default();
+    forms.bases = sim.forms.bases.clone();
+    forms.sigs = sim.forms.sigs.clone();
     // `RefTable` has private fields (its base-form index): no struct update from here.
     let mut refs = RefTable::default();
     refs.refs = sim.refs.refs.clone();
@@ -473,11 +471,9 @@ fn crosshair_callback_uses_raw_item_when_the_prompt_picker_prefers_a_nearer_box(
 fn crosshair_callbacks_read_first_frame_name_verb_key_and_roll_back_on_suppression() {
     let mut app = scene(&[]);
     let sim = app.world().resource::<SimState>();
-    let mut forms = FormStore {
-        bases: sim.forms.bases.clone(),
-        sigs: sim.forms.sigs.clone(),
-        ..Default::default()
-    };
+    let mut forms = FormStore::default();
+    forms.bases = sim.forms.bases.clone();
+    forms.sigs = sim.forms.sigs.clone();
     let mut refs = RefTable::default();
     for (&id, placed) in sim.refs.refs.iter() {
         refs.refs.insert(id, placed.clone());
@@ -568,11 +564,9 @@ fn activation_prompt_shown_tracks_promoted_door_and_interaction_disabled_targets
     const STATIC_WALL: u32 = 0x999;
     let mut app = scene(&[]);
     let sim = app.world().resource::<SimState>();
-    let mut forms = FormStore {
-        bases: sim.forms.bases.clone(),
-        sigs: sim.forms.sigs.clone(),
-        ..Default::default()
-    };
+    let mut forms = FormStore::default();
+    forms.bases = sim.forms.bases.clone();
+    forms.sigs = sim.forms.sigs.clone();
     let mut refs = RefTable::default();
     for (&id, placed) in sim.refs.refs.iter() {
         refs.refs.insert(id, placed.clone());
@@ -652,11 +646,9 @@ fn on_crosshair_on_handlers_read_the_new_targets_prompt_flag() {
     const STATIC_WALL: u32 = 0x999;
     let mut app = scene(&[]);
     let sim = app.world().resource::<SimState>();
-    let mut forms = FormStore {
-        bases: sim.forms.bases.clone(),
-        sigs: sim.forms.sigs.clone(),
-        ..Default::default()
-    };
+    let mut forms = FormStore::default();
+    forms.bases = sim.forms.bases.clone();
+    forms.sigs = sim.forms.sigs.clone();
     let mut refs = RefTable::default();
     for (&id, placed) in sim.refs.refs.iter() {
         refs.refs.insert(id, placed.clone());

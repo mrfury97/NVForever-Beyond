@@ -4,7 +4,7 @@
 
 use crate::bvh::{self, Corners, Ray};
 use crate::failed::{guarded, unavailable, Cancel, Failed, Reason};
-use crate::gather::{counted, probe};
+use crate::gather::{counted, probe, window_probe};
 use crate::grid::{point, Place};
 use crate::light::{LightState, Lights};
 use crate::parallel::cancellable;
@@ -92,6 +92,45 @@ pub fn classified(scene: &PreparedScene, at: &[V3], directions: &[V3], threads: 
     })
 }
 
+/// Gather at the given points in order, with the same rays, light and arithmetic as a solve.
+pub fn gathered(scene: &PreparedScene, light: &LightState, at: &[V3], directions: &[V3], config: &crate::GatherConfig, cancel: Cancel) -> Result<Vec<crate::Moments>, Failed> {
+    guarded(|| {
+        if !(1..=MOST_THREADS).contains(&config.threads) || directions.len() != config.rays || !(1..=crate::MOST_RAYS).contains(&config.rays) || !EMISSIONS.contains(&config.emission) || !crate::GatherConfig::EMISSION_GAINS.contains(&config.emission_gain) {
+            return unavailable(Reason::Input("gather"));
+        }
+        let lights = Lights::new(light, cancel)?;
+        cancellable(at.len(), config.threads, cancel, |i| probe(scene, &lights, at[i], directions, config.emission, config.emission_gain).moments)
+    })
+}
+
+/// [`gathered`] for the exterior window's points ([design] #3009; nvf-rtgi-live `Config::window`): the sun bounced
+/// (gather.rs `window_probe`), every [`crate::Probe`] whole, its counts with it. Refused as [`gathered`] is.
+pub fn window_gathered(scene: &PreparedScene, light: &LightState, at: &[V3], directions: &[V3], config: &crate::GatherConfig, cancel: Cancel) -> Result<Vec<crate::Probe>, Failed> {
+    guarded(|| {
+        if !(1..=MOST_THREADS).contains(&config.threads) || directions.len() != config.rays || !(1..=crate::MOST_RAYS).contains(&config.rays) || !EMISSIONS.contains(&config.emission) || !crate::GatherConfig::EMISSION_GAINS.contains(&config.emission_gain) {
+            return unavailable(Reason::Input("gather"));
+        }
+        let lights = Lights::new(light, cancel)?;
+        cancellable(at.len(), config.threads, cancel, |i| window_probe(scene, &lights, at[i], directions, config.emission, config.emission_gain))
+    })
+}
+
+impl crate::ReachedBy {
+    /// Bytes of the four slabs around these places, with the same shell and limits as the packer.
+    pub fn atlas_bytes(&self, limit: u64) -> Result<u64, Failed> {
+        let first = self.reached.first().ok_or(Failed::Unavailable(Reason::NothingReached { seeds: self.coverage.seeds }))?;
+        let (mut low, mut high) = (*first, *first);
+        for p in &self.reached {
+            for k in 0..3 {
+                low[k] = low[k].min(p[k]);
+                high[k] = high[k].max(p[k]);
+            }
+        }
+        let dims = std::array::from_fn(|k| high[k].abs_diff(low[k]).saturating_add(1));
+        crate::volume::allowed(dims, limit).map(|(_, bytes)| bytes as u64)
+    }
+}
+
 /// What one ray meets and brings, as a point's [`crate::Probe`] counts it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounce {
@@ -125,7 +164,7 @@ pub fn bounces(scene: &PreparedScene, light: &LightState, rays: &[(V3, V3)], emi
         cancellable(rays.len(), threads, cancel, |i| {
             let (at, d) = rays[i];
             let h = scene.transport(&Ray::new(at, d), f32::INFINITY)?;
-            let one = probe(scene, &lights, at, &[d], emission);
+            let one = probe(scene, &lights, at, &[d], emission, crate::GatherConfig::DEFAULT_EMISSION_GAIN);
             let start = h.p + h.facing() * lift(h.p);
             Some(Bounce { tri: h.tri(), weights: h.weights(), p: h.p, front: h.front, hidden: h.hidden, start, light: one.moments.c[0], lamps: one.lamps, shadow_rays: one.shadow_rays })
         })

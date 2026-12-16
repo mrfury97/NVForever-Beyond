@@ -1,0 +1,30 @@
+[[scenario]]
+name = "volumetric-clouds-level-change"
+source = "[design, 2026-11-23, #3032] docs/design/volumetric-medium.md (The levels), engine/nvforever/src/volumetric_clouds.rs (CloudLevel), medium.rs (scale_in_force, plan): the Volumetric clouds row's level changed in play at Goodsprings at noon from the pause menu's settings page (NVF_PLAY_TEST_SETTINGS), Normal to High to Performance at a fixed 1280x720: each change makes the far buffer again once at the level's scale (427x240, 512x288, 320x180), hands back to the flat layers once with its reason and takes over again, without a rendering, shader or pipeline error; then Off releases the buffer"
+areas = ["renderer", "graphics", "weather", "settings"]
+paths = ["engine/nvforever/src/medium*", "engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "12:25", NVF_PLAY_TEST_SETTINGS = "13:volumetric-clouds=High,17:volumetric-clouds=Performance,21:volumetric-clouds=Off" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--size", "1280x720", "--graphics-only", "volumetric-clouds"]
+run_seconds = 30
+expect = [
+  { re = 'volumetric medium: far buffer \d+x\d+ \(', count = 3, label = "one buffer a level, each made once" },
+  { re = 'volumetric medium: hand-back to the flat layers: a new far buffer is being made', count = 2, label = "one hand-back a change, with its reason" },
+]
+order = [[
+  { text = "volumetric clouds: level Normal (far buffer scale 3, probe spacing x2)", label = "the row's key alone is the level Normal" },
+  { text = "volumetric medium: far buffer 427x240 (a third of the main pass's render size), one ray in nine a frame into 143x80", label = "a third of 1280x720" },
+  { text = "volumetric medium: far buffer 427x240 written whole and volumetric_clouds_pipeline ready, the clouds drawn from it", label = "drawn at Normal" },
+  { text = "volumetric clouds: level High (far buffer scale 2.5, probe spacing x1)", label = "High chosen in play" },
+  { text = "volumetric medium: far buffer 512x288 (two fifths of the main pass's render size), one ray in nine a frame into 171x96", label = "two fifths of 1280x720" },
+  { text = "volumetric medium: far buffer 512x288 written whole and volumetric_clouds_pipeline ready, the clouds drawn from it", label = "drawn at High" },
+  { text = "volumetric clouds: level Performance (far buffer scale 4, probe spacing x2)", label = "Performance chosen in play" },
+  { text = "volumetric medium: far buffer 320x180 (a quarter of the main pass's render size), one ray in nine a frame into 107x60", label = "a quarter of 1280x720" },
+  { text = "volumetric medium: far buffer 320x180 written whole and volumetric_clouds_pipeline ready, the clouds drawn from it", label = "drawn at Performance" },
+  { text = "volumetric medium: far buffer released", label = "Off releases the buffer" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the level changes" },
+  { re = 'pipeline \d+ failed after \d+ ms: (medium_|volumetric_clouds_pipeline)', label = "a pipeline of the medium or the proxy failed while the level changes" },
+  { text = "failed to process shader", label = "a shader that does not build while the level changes" },
+  { text = "light volume sets dropped (a frame's sweep was not drawn)", label = "the light volume dropped because a level change skipped its sweep (#5078)" },
+]

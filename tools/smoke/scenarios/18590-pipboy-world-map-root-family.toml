@@ -1,0 +1,16 @@
+[[scenario]]
+name = "pipboy-world-map-root-family"
+source = "[observed: run08 captures of MapMenu traits, 2026-11-07] The main map includes markers placed in children with PNAM Use Map Data, not just the root's own markers (docs/spec-notes/pipboy.md World Map)"
+note = "Goodsprings is on the main map; a nonzero count of shown markers from other worldspaces proves child markers enter the rendered list used for highlighting and travel."
+areas = ["pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/read.rs", "engine/nvf-play/src/pipboy/data/model.rs", "docs/spec-notes/pipboy.md", "docs/spec-notes/fast-travel.md"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "4:call:-:ShowAllMapMarkers:1", NVF_PLAY_TEST_PIPBOY = "8:open,9:page=data,10:tab=1,13:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 20
+order = [[
+  "script: test aid calls ShowAllMapMarkers",
+  { re = 'pipboy data: world map shows (\d+) of \d+ markers', range = [100, 100000], label = "the main map displays the family's markers" },
+]]
+expect = [
+  { re = 'pipboy data: world map shows .*; map family \S+, (\d+) shown from other worldspaces', range = [1, 100000], label = "the main map counts shown child-worldspace markers" },
+]

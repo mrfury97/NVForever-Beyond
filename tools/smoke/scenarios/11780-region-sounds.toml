@@ -1,0 +1,10 @@
+[[scenario]]
+name = "region-sounds"
+source = "ESM audit group 8 (docs/spec-notes/default-objects.md §2): in Doc Mitchell's house the sounds of the region its acoustic space names (AudioIntMitchellHouse, REGN RDSD) are tried every 10 s at their chance and some play"
+areas = ["audio"]
+paths = ["engine/nvf-play/src/ambient.rs", "crates/fnv-world/src/audio.rs"]
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 70
+expect = [
+  { re = 'ambient summary:.*; (?P<n>\d+) region sounds played', range = [1, 10], label = "region sounds play now and then (at most one a try, a try every 10 s)" },
+]

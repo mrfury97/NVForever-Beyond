@@ -1,0 +1,23 @@
+[package]
+name = "nvforever-luau-host"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mlua = { version = "0.12.3", default-features = false, features = ["luau", "vendored"] }
+nvforever-codemod = { path = "../../nvforever-codemod", features = ["v031"] }
+wit-bindgen = "=0.64.0"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[workspace]

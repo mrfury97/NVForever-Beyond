@@ -1,0 +1,38 @@
+[[scenario]]
+name = "rt-bounce-look-pronounced"
+source = "[design, #3009] engine/nvforever/src/rt_settings.rs `LOOKS`, docs/design/rt-shadows.md \"The settings rows\": the Pronounced look from the command line (--graphics-only ambient-occlusion,rt-bounce-light,rt-bounce-look-pronounced), no developer aid and the lamp shadows row off (the Bounce light outdoors row not named, so off: it is opt-in, owner decision 2026-12-11 on #4992, and no exterior window is made): in the Prospector Saloon the contact rays and the fit take the tested launcher's values (strength 0.630, spread 23 degrees, range 47 units, 5 rays at half resolution; share 0.950, least 0.800, pull 0.150), the Pip-Boy bounce x 1.4, the RT effects' hard arm runs with its mode off (no lamp shadows, no visibility pass line, no F6 change) and the visit's contact rays are counted"
+note = "needs a GPU with ray queries. No developer aid: it runs on a build with or without --features dev-aids. The contact line is the one the play test's Pronounced launcher logged on 2026-11-28."
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_settings.rs", "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/live.rs",
+  "engine/nvf-assets/src/nif_material.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--size", "1280x720", "--no-voice", "--no-messages", "--graphics-only", "ambient-occlusion,rt-bounce-light,rt-bounce-look-pronounced"]
+run_seconds = 20
+order = [[
+  "rtgi: short overhead contact rays on the pronounced bounce: strength 0.630, spread 23.0 degrees, range 47 units, 5 rays, half-resolution effects scene",
+  "rtgi entry: pronounced light balance, share 0.950, least 0.800, pull 0.150, directional spill 0.000",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the saloon lit under the screen (rt-bounce-look-pronounced)" },
+  { re = 'rtgi contact: [0-9A-F]{8} visit 0: effects scene, (?P<n>\d+) contact rays a frame over 120 active frames', range = [1, 1000000000], label = "the visit's contact rays counted (rt-bounce-look-pronounced)" },
+]]
+expect = [
+  { text = "ray-traced lighting: bounce light on (indoors only), look Pronounced, lamp shadows off", count = 1, label = "the run's choice from the command line, the outdoors row off as it is opt-in (rt-bounce-look-pronounced)" },
+  { text = "rtgi: indoor bounce contact AO mode darker", count = 1, label = "the default indoor bounce occlusion mode (rt-bounce-look-pronounced)" },
+  { re = 'graphics: .*pronounced bounce light look', label = "the graphics line names the look (rt-bounce-look-pronounced)" },
+  { text = "rt shadows: on for the bounce light look's contact rays alone", count = 1, label = "the hard arm with its mode off (rt-bounce-look-pronounced)" },
+  { text = "rtgi live: the bounce light look: the Pip-Boy light's bounce x 1.4", count = 1, label = "the look's Pip-Boy gain (rt-bounce-look-pronounced)" },
+  "lights: RT lamp shadows hook installed",
+  "rt shadows: the device admits the RT bindings",
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the saloon falls back to the stock light (rt-bounce-look-pronounced)" },
+  { text = "rt shadows: the visibility pass runs:", label = "the lamp shadows' pass line with the row off (rt-bounce-look-pronounced)" },
+  { text = "rt shadows: F6", label = "a mode change nobody asked for (rt-bounce-look-pronounced)" },
+  { text = "rtgi window: on", label = "the exterior window made with only the bounce light row on: the outdoors row is opt-in (rt-bounce-look-pronounced)" },
+  { text = "keeping direct shadows without contact", label = "the contact rays dropped (rt-bounce-look-pronounced)" },
+  { text = "rt shadows: off for the world view: the device", label = "the device refused (rt-bounce-look-pronounced)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (rt-bounce-look-pronounced)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-bounce-look-pronounced)" },
+  { text = "GPU validation error", label = "a validation error (rt-bounce-look-pronounced)" },
+]

@@ -432,8 +432,15 @@ impl MultiGame {
         }
         let winner = match b[4] {
             0xFF => None,
-            v if v & 0x80 != 0 => Some(Winner::Team(v & 0x7F)),
-            v => Some(Winner::Seat(v)),
+            v if v & 0x80 != 0 => {
+                let team = v & 0x7F;
+                if team > 1 {
+                    return None;
+                }
+                Some(Winner::Team(team))
+            }
+            v if usize::from(v) < mode.players() => Some(Winner::Seat(v)),
+            _ => return None,
         };
         let bits = |m: u8| [m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0];
         Some(MultiGame {
@@ -696,5 +703,33 @@ mod tests {
         assert_eq!(MultiGame::decode(&g.encode()), Some(g));
         assert_eq!(MultiGame::decode(&[0; 4]), None);
         assert_eq!(MultiGame::decode(&[9; MULTI_BYTES]), None);
+    }
+
+    #[test]
+    fn decode_rejects_out_of_range_winner_seat_and_team() {
+        for mode in Mode::ALL {
+            let base = MultiGame::new(mode).encode();
+            let players = mode.players() as u8;
+
+            // Preserve 0xFF (no winner), valid last seat (player_count - 1), and valid team 1.
+            let mut none_bytes = base;
+            none_bytes[4] = 0xFF;
+            assert_eq!(MultiGame::decode(&none_bytes).and_then(|g| g.winner), None);
+
+            let mut last_seat = base;
+            last_seat[4] = players - 1;
+            assert_eq!(MultiGame::decode(&last_seat).and_then(|g| g.winner), Some(Winner::Seat(players - 1)));
+
+            let mut team_one = base;
+            team_one[4] = 0x81;
+            assert_eq!(MultiGame::decode(&team_one).and_then(|g| g.winner), Some(Winner::Team(1)));
+
+            // Reject out-of-range seats (player_count, 99) and out-of-range team (0x85 -> team 5).
+            for bad in [players, 99, 0x85] {
+                let mut corrupted = base;
+                corrupted[4] = bad;
+                assert_eq!(MultiGame::decode(&corrupted), None, "{mode:?} byte4={bad:#04x}");
+            }
+        }
     }
 }

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "barter-owned-loose-bought-not-stolen"
+source = "#5913 (report R-NR5942GA): buying Blake's owned loose books in his barter menu was judged a theft in his sight (karma, NCR infamy, the camp turned hostile); a loose item bought from its owner is paid for, never theft (menu::model::Applied::bought, crime::report_deeds)"
+note = "Fresh game beside Blake (NVBlakeREF 0x000F1866) with 100 caps; the barter aid opens his menu at 6 s and buys his row of Stress and the Modern Refugee (VBSPsychologyBook 00134995, lying loose as VBSPsychologyBookREF 0x00178DB0, owned by CrimsonCaravanBlake 0x000F1863). Before the fix the trade logged `crime: the player took VBSPsychologyBook (0x00178DB0) x1, owned by someone else` and a theft against Blake's faction."
+areas = ["barter", "menus", "crime"]
+paths = ["engine/nvf-play/src/menu/model.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/crime.rs", "engine/nvf-play/src/menu/test_aid.rs"]
+env = { NVF_PLAY_TEST_BARTER = "000F1866", NVF_PLAY_TEST_BARTER_BUY = "00134995", NVF_PLAY_TEST_GIVE = "0000000F:100" }
+args = ["--world", "WastelandNV", "--pos=13316,17266,9939", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { text = "test aid: barter done", label = "the trade is made and the menu closed" },
+  { re = 'menu: bought reference 0x00178DB0', label = "the book lying loose is bought, leaving the world" },
+]
+forbid = [
+  { text = "crime: the player took", label = "no theft for what was bought" },
+  { re = 'theft against', label = "no theft against Blake's faction" },
+  { text = "panicked", label = "no panic" },
+]

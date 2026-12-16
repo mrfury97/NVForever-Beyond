@@ -1,0 +1,29 @@
+[[scenario]]
+name = "mq-classic-inspiration"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/classic-inspiration.actions.json: Classic Inspiration (VMS22): Michael Angelo's five photographs (90)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/classic-inspiration.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/classic-inspiration.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS22 10.running", equals = true, label = "classic-inspiration, milestone: VMS22 10: running = true" },
+  { json = "observations.?label=milestone: VMS22 10.stage", equals = 10, label = "classic-inspiration, milestone: VMS22 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS22 10.done.10", equals = true, label = "classic-inspiration, milestone: VMS22 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS22 20.done.20", equals = true, label = "classic-inspiration, milestone: VMS22 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS22 20.var.VMS22PicturesTaken", equals = 1.0, label = "classic-inspiration, milestone: VMS22 20: var.VMS22PicturesTaken = 1.0" },
+  { json = "observations.?label=milestone: VMS22 30.done.30", equals = true, label = "classic-inspiration, milestone: VMS22 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS22 30.var.VMS22PicturesTaken", equals = 2.0, label = "classic-inspiration, milestone: VMS22 30: var.VMS22PicturesTaken = 2.0" },
+  { json = "observations.?label=milestone: VMS22 40.done.40", equals = true, label = "classic-inspiration, milestone: VMS22 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS22 40.var.VMS22PicturesTaken", equals = 3.0, label = "classic-inspiration, milestone: VMS22 40: var.VMS22PicturesTaken = 3.0" },
+  { json = "observations.?label=milestone: VMS22 50.done.50", equals = true, label = "classic-inspiration, milestone: VMS22 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS22 50.var.VMS22PicturesTaken", equals = 4.0, label = "classic-inspiration, milestone: VMS22 50: var.VMS22PicturesTaken = 4.0" },
+  { json = "observations.?label=milestone: VMS22 60.done.60", equals = true, label = "classic-inspiration, milestone: VMS22 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS22 60.var.VMS22PicturesTaken", equals = 5.0, label = "classic-inspiration, milestone: VMS22 60: var.VMS22PicturesTaken = 5.0" },
+  { json = "observations.?label=final: VMS22 90.stage", equals = 90, label = "classic-inspiration, final: VMS22 90: stage = 90" },
+  { json = "observations.?label=final: VMS22 90.done.70", equals = true, label = "classic-inspiration, final: VMS22 90: done.70 = true" },
+  { json = "observations.?label=final: VMS22 90.done.90", equals = true, label = "classic-inspiration, final: VMS22 90: done.90 = true" },
+  { json = "observations.?label=final: VMS22 90.completed", equals = true, label = "classic-inspiration, final: VMS22 90: completed = true" },
+  { json = "steps.*.error", count = 0, label = "classic-inspiration: no step fails" },
+  { json = "given_errors.*", count = 0, label = "classic-inspiration: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

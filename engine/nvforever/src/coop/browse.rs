@@ -29,7 +29,7 @@ pub(super) type BrowseJob = Mutex<Receiver<Result<BrowseAnswer, String>>>;
 pub(super) fn start(q: &BrowseQuery) -> Option<BrowseJob> {
     let service = super::test_service::service()?;
     let query = wire::BrowseQuery {
-        protocol: (!q.all_versions).then_some(nvf_coop::net::VERSION as u32),
+        protocol: (!q.all_versions).then_some(nvf_coop::net::FAMILY),
         load_order: None,
         q: Some(q.search.clone()).filter(|s| !s.is_empty()),
         hide_empty: false,
@@ -94,8 +94,8 @@ pub(super) fn rows(a: &BrowseAnswer, load_order: &str, favourites: &[String]) ->
     a.lobbies
         .iter()
         .map(|r| {
-            let cannot = if r.protocol != nvf_coop::net::VERSION as u32 {
-                Some(trf("The host runs another version of NVForever ({build}): both games need the same one.", &[("build", &r.build)]))
+            let cannot = if r.protocol != nvf_coop::net::FAMILY {
+                Some(trf("The host's build ({build}) uses an incompatible co-op protocol.", &[("build", &r.build)]))
             } else if !r.load_order_hash.is_empty() && !load_order.is_empty() && r.load_order_hash != load_order {
                 Some(tr("The host runs a different load order: both games need the same plugins in the same order.").to_string())
             } else {
@@ -202,13 +202,13 @@ mod tests {
 
     #[test]
     fn rows_estimate_ping_and_say_what_cannot_join() {
-        let v = nvf_coop::net::VERSION as u32;
+        let v = nvf_coop::net::FAMILY;
         let a = BrowseAnswer { lobbies: vec![row("K7QM2X", v, "aa", Some(1500)), row("OLDOLD", v - 1, "aa", None), row("MODDED", v, "bb", Some(250))], cursor: None, total: 3 };
         let r = rows(&a, "aa", &["0123456789abcdef".to_string()]);
         assert_eq!(r[0].code, "K7Q-M2X");
         assert_eq!(r[0].ping_ms, Some(25));
         assert!(r[0].cannot.is_none() && r[0].favourite);
-        assert!(r[1].cannot.as_deref().is_some_and(|c| c.contains("another version")) && r[1].ping_ms.is_none());
+        assert!(r[1].cannot.as_deref().is_some_and(|c| c.contains("incompatible co-op protocol")) && r[1].ping_ms.is_none());
         assert!(r[2].cannot.as_deref().is_some_and(|c| c.contains("load order")));
         assert!(r.iter().all(|l| l.unofficial.is_none()));
         let mut fork = row("FORKED", v, "aa", None);

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "allies-alerted"
+launch = "ncr-fiends"
+source = "owner's list 2: allies alerted when one senses the enemy (GECK wiki Confidence, Alarms; docs/design/combat-ai.md §12.3)"
+areas = ["combat", "combat-groups", "alert"]
+paths = ["crates/fnv-game/src/combat_group.rs", "engine/nvforever/src/detection.rs", "engine/nvforever/src/combat_tactics.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000F36F5:player:-400:600:0,3:moveto:0x000F36F6:player:-200:650:0,3:moveto:0x0015CE0A:player:0:600:0,3:moveto:0x0015CE08:player:200:650:0,3:moveto:0x000FCEB1:player:400:600:0,3:moveto:0x000FD572:player:600:550:0" }
+args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 120
+expect = [
+  { re = 'combat group: (LvlNCR|NCRTrooper).* alarms (LvlNCR|NCRTrooper).* about ', min = 2, label = "NCR troopers alarm their comrades" },
+  { re = 'combat group: (FiendCookCookRef|LvlFiend).* alarms LvlFiend.* about ', label = "a Fiend alarms the camp" },
+]
+forbid = [{ re = 'combat group: (LvlNCR|NCRTrooper)\S* 0x\S+ alarms (FiendCookCookRef|LvlFiend)', label = "an NCR trooper alarms a Fiend" }]

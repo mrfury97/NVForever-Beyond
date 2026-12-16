@@ -1,0 +1,19 @@
+[[scenario]]
+name = "pipboy-glance-third-person"
+source = "[design, #5023: in third person the glance stays a glance] engine/nvf-play/src/pipboy.rs `keeps_view`, `flat_screen`: the glance raised in third person keeps the third-person camera, the body plays the game's own PipboyExamine idle (`idleanims/pipboyexamine.kf`), the screen is drawn small in the lower left over a world that is not darkened, and W walks"
+note = "Third person in NCR trooper armour on the Goodsprings road at noon (the settings aid binds the glance to G during a pause from 2 to 4 s; the view switch at 4.5 s). G at 6 s, W held 6.5 to 10 s, the ITEMS Apparel tab at 8 s, G again at 11 s"
+areas = ["pipboy", "animation"]
+paths = ["engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/pipboy/glance.rs", "engine/nvforever/src/pipboy_check.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000EE692", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "2.5:PipBoyGlance,3:bind:Pip-Boy Glance=G", NVF_PLAY_TEST_CONTROL = "4.5:view", NVF_PLAY_TEST_KEYS = "6:g,6.5:w:3.5,11:g", NVF_PLAY_TEST_PIPBOY = "8:page=items,8.3:tab=1", NVF_PLAY_TEST_SHOTS = "7.5:third_glance_up.png,9:third_glance_apparel.png,12.5:third_glance_down.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 14
+expect = [
+  { re = 'pipboy glance: up', label = "the glance comes up" },
+  { text = "pipboy glance: third person kept", label = "the camera stays third person" },
+  { text = "Third rig: PipBoyCheck plays", label = "the body raises its arm (PipboyExamine)" },
+  { text = "pipboy glance: the screen small in the lower left", label = "the screen is the small one, not the full-screen menu" },
+  { re = '(?i)pipboy: items apparel', label = "the small screen's pages work" },
+  { re = 'pipboy glance: down(?! \()', label = "G puts it down" },
+]
+forbid = ["menu: open Inventory", "Caught rendering error"]
+manual = "third_glance_up.png / third_glance_apparel.png: the third-person camera, the body walking with its left arm raised to look at the wrist, the Pip-Boy's screen small above the health bar in the lower left, the world not darkened; third_glance_down.png: the arm down, no screen"

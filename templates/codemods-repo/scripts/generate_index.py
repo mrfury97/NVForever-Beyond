@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import tomllib
 import zipfile
@@ -20,9 +21,18 @@ MAX_EXPANDED = 64 * 1024 * 1024
 MAX_METADATA = 1024 * 1024
 MAX_MANIFEST = 64 * 1024
 MAX_FILES = 1024
+# What the game takes; schemas/codemod/codemods-index.schema.json in NVForever lists the same.
+APIS = ("0.1", "0.2", "0.3", "0.3.1", "0.4")
+ASSET_CLUTTER = {"thumbs.db", "ehthumbs.db", "desktop.ini"}
+ASSET_WORKING_SUFFIXES = (".blend", ".blend1", ".psd", ".bak")
 PERMISSIONS = {
     "game.read", "game.write", "events", "script.functions", "hooks", "save",
     "config", "ui", "visual.bones", "visual.nif-data", "visual.world",
+    "weather.write", "vfx.draw", "audio.play", "physics.write", "input.bind", "anim.play",
+    "ui.overlay", "combat.write", "content.define", "ai.control", "dialogue.write",
+    "vehicles.control", "net.sync", "world.build", "render.rtt", "render.material", "interop.export",
+    "interop.call", "anim.rig", "ui.menus", "world.sim", "render.shader", "assets.preload",
+    "audio.control", "anim.pose", "anim.movement", "physics.rig", "debug.draw", "anim.assets",
 }
 ID = re.compile(r"[a-z0-9-]{3,40}")
 TOKEN = re.compile(r"[A-Za-z0-9._-]+")
@@ -40,9 +50,9 @@ COMPARATOR = re.compile(
 TIME = "%Y-%m-%dT%H:%M:%SZ"
 MANIFEST_FIELDS = {
     "id", "name", "version", "api", "component", "description",
-    "authors", "license", "permissions", "function-prefix", "limits", "load",
+    "authors", "license", "permissions", "function-prefix", "limits", "load", "runtime", "dependencies",
 }
-RELEASE_FIELDS = (MANIFEST_FIELDS - {"id", "load"}) | {
+RELEASE_FIELDS = (MANIFEST_FIELDS - {"id", "load", "runtime", "dependencies"}) | {
     "requires", "after", "plugins", "tier", "tag", "download_url", "sha256", "size_bytes", "changelog",
 }
 
@@ -95,6 +105,12 @@ def safe_leaf(value):
 
 def safe_relative(value):
     return isinstance(value, str) and len(value.encode("utf-8")) <= 220 and all(map(safe_leaf, value.split("/")))
+
+
+def asset_excluded(name, is_dir):
+    if name.startswith(".") or name.lower() in ASSET_CLUTTER:
+        return True
+    return not is_dir and name.lower().endswith(ASSET_WORKING_SUFFIXES)
 
 
 def precedence(value):
@@ -153,11 +169,7 @@ def plugin(value):
 def validate_info(info):
     expect(all(nonempty(info.get(k)) for k in ("name", "description", "license")), "Missing name, description or license")
     expect(precedence(info.get("version")) is not None, "Invalid SemVer version")
-    expect(
-        matches(re.compile(rf"{NUMBER}\.{NUMBER}"), info.get("api"))
-        and all(len(p) <= 20 and int(p) <= 2**64 - 1 for p in info["api"].split(".")),
-        "API must be a major.minor pair",
-    )
+    expect(info.get("api") in APIS, f"API must be one of {', '.join(APIS)}")
     component = info.get("component")
     expect(component_name(component) is not None, "Invalid component path")
     expect(matches(re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*"), info.get("function-prefix")), "Invalid function-prefix")
@@ -165,8 +177,9 @@ def validate_info(info):
     expect(strings(info.get("permissions"), lambda p: isinstance(p, str) and p in PERMISSIONS), "Invalid permission token")
     limits = info.get("limits")
     expect(
-        isinstance(limits, dict) and set(limits) == {"memory-mb"}
-        and type(limits["memory-mb"]) is int and 0 <= limits["memory-mb"] < 2**32,
+        isinstance(limits, dict) and set(limits) - {"motion-workers"} == {"memory-mb"}
+        and type(limits["memory-mb"]) is int and 0 <= limits["memory-mb"] < 2**32
+        and type(limits.get("motion-workers", 1)) is int and 0 <= limits.get("motion-workers", 1) < 256,
         "Invalid limits",
     )
     expect(strings(info.get("after"), id_valid), "Invalid after list")
@@ -193,9 +206,23 @@ def manifest(folder):
     expect(isinstance(load, dict) and load.keys() <= {"after", "requires", "plugins"}, "Invalid load table")
     for key in ("after", "requires", "plugins"):
         data[key] = load.get(key, [])
+    expect(data.pop("runtime", "wasm") == "wasm", "Script code mods can't be published yet")
+    # The game needs [dependencies] that aren't optional, so the catalog lists them as required.
+    dependencies = data.pop("dependencies", {})
+    expect(isinstance(dependencies, dict), "Invalid dependencies table")
+    for dependency, spec in sorted(dependencies.items()):
+        spec = {"version": spec} if isinstance(spec, str) else spec
+        expect(
+            id_valid(dependency) and dependency != mod_id and isinstance(spec, dict)
+            and {"version"} <= spec.keys() <= {"version", "optional"}
+            and version_requirement(spec["version"]) and type(spec.get("optional", False)) is bool,
+            f"Invalid dependency {dependency}",
+        )
+        if not spec.get("optional", False):
+            data["requires"] = [*data["requires"], {"id": dependency, "version": spec["version"]}]
     limits = data.get("limits", {})
-    expect(isinstance(limits, dict) and limits.keys() <= {"memory-mb"}, "Invalid limits table")
-    data["limits"] = {"memory-mb": limits.get("memory-mb", 32)}
+    expect(isinstance(limits, dict) and limits.keys() <= {"memory-mb", "motion-workers"}, "Invalid limits table")
+    data["limits"] = {"memory-mb": 32, **limits}
     data.setdefault("permissions", [])
     validate_info(data)
     data["permissions"] = sorted(set(data["permissions"]))
@@ -308,6 +335,44 @@ def package(folder, info, component, output, fnvtool):
                 name = path.relative_to(folder).as_posix()
                 expect(name not in files, f"Duplicate package path: {name}")
                 files[name] = path
+    assets = folder / "assets"
+    if assets.exists():
+        expect(assets.is_dir() and not assets.is_symlink(), "assets must be a regular directory")
+        skipped = []
+        for path in sorted(assets.rglob("*")):
+            parts = path.relative_to(folder).parts[1:]
+            if any(asset_excluded(part, True) for part in parts[:-1]):
+                continue
+            if asset_excluded(parts[-1], path.is_dir()):
+                skipped.append(path.relative_to(folder).as_posix())
+                continue
+            expect(not path.is_symlink(), f"Symbolic link in package: {path}")
+            if not path.is_dir():
+                name = path.relative_to(folder).as_posix()
+                expect(name not in files, f"Duplicate package path: {name}")
+                files[name] = path
+        if skipped:
+            print(f"Skipped assets: {', '.join(skipped)}", file=sys.stderr)
+
+    sizes = {name: source.stat().st_size for name, source in files.items()}
+
+    def largest():
+        ranked = sorted(sizes.items(), key=lambda item: (-item[1], item[0]))[:10]
+        return ", ".join(f"{name} ({size} bytes)" for name, size in ranked)
+
+    expect(
+        sum(sizes.values()) <= MAX_EXPANDED,
+        f"Archive exceeds its expanded size limit ({MAX_EXPANDED} bytes); largest files: {largest()}",
+    )
+    counted = set()
+    for name in files:
+        parts = name.split("/")
+        for i in range(1, len(parts) + 1):
+            counted.add("/".join(parts[:i]).lower())
+    expect(
+        len(counted) <= MAX_FILES,
+        f"Archive has too many paths (limit {MAX_FILES}); largest files: {largest()}",
+    )
 
     total = 0
     names = {}
@@ -338,7 +403,7 @@ def package(folder, info, component, output, fnvtool):
                 entry.external_attr = (stat.S_IFREG | 0o644) << 16
                 archive.writestr(entry, (staged / name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     size = output.stat().st_size
-    expect(size <= MAX_DOWNLOAD, "ZIP exceeds the 32 MiB download limit")
+    expect(size <= MAX_DOWNLOAD, f"ZIP exceeds the 32 MiB download limit; largest files: {largest()}")
     with output.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return size, digest

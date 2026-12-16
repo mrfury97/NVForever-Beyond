@@ -1,0 +1,19 @@
+[[scenario]]
+name = "rtgi-entry-emitters"
+source = "[design, #3009] docs/design/rtgi-solver.md, Glowing surfaces. The Prospector Saloon's entry counts the emitting materials, glow maps and placed shapes in the assembled ray scene."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvf-rtgi/src/**", "engine/nvf-rtgi-live/src/**", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_collect/**", "engine/nvforever/src/dev_aids.rs"]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+order = [[
+  "rtgi entry: the device: admitted",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: [1-9]\d* emitting materials \(\d+ with a glow map\) on [1-9]\d* shapes', label = "retained fixtures emit in the saloon" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: its volume bound in the render world', label = "the saloon receives its solve" },
+]]
+expect = [{ re = 'rtgi entry: .* emitting materials \(', count = 1, label = "one material census for the visit" }]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: refused', label = "the room was refused" },
+  "a panic in the worker", "GPU validation error", "Caught rendering error",
+]

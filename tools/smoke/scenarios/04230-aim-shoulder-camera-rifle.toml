@@ -1,0 +1,20 @@
+[[scenario]]
+name = "aim-shoulder-camera-rifle"
+source = "owner 2026-12-08, #6536 (engine/nvf-play/src/control.rs place_camera, wanted_spot, ease_spot): as aim-shoulder-camera with the varmint rifle, whose sights zoom the view further: the aiming spot frames the head, the shoulder and the rifle at the lower left with the crosshair clear of them"
+note = "The varmint rifle at Easy Pete, held 500 units north, in aim-shoulder-camera's home: the switch on from the start, off at 11.5 s, on again at 16.5 s. Third person at 4 s, drawn at 5 s; aimed 8-10 s, aimed with the switch off 13-14.5 s. Shots: aim_shoulder_rifle_drawn.png (7.5 s), aim_shoulder_rifle_on.png (9 s, the aiming spot), aim_shoulder_rifle_off.png (14 s, aiming as before)"
+areas = ["controls", "settings"]
+paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/player.rs"]
+env = { NVFOREVER_HOME = "aim-shoulder-camera-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_START_SETTINGS = "aim-shoulder-camera", NVF_PLAY_TEST_EQUIP = "0007EA24", NVF_PLAY_TEST_SCRIPT = "2.5:call:EasyPeteRef:SetRestrained:1,3:moveto:EasyPeteRef:player:0:500:0", NVF_PLAY_TEST_CONTROL = "4:view,5:weapon,6.5:aimnpc,8:aim,8.4:aimnpc,10:aim,13:aim,13.4:aimnpc,14.5:aim", NVF_PLAY_TEST_PAUSE = "11:12.5,16:17.5", NVF_PLAY_TEST_SETTINGS = "11.5:aim-shoulder-camera,16.5:aim-shoulder-camera", NVF_PLAY_TEST_SHOTS = "7.5:aim_shoulder_rifle_drawn.png,9:aim_shoulder_rifle_on.png,14:aim_shoulder_rifle_off.png" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--no-messages", "--size", "1920x1080"]
+run_seconds = 19
+order = [[
+  "camera: shoulder eased to aiming (35, 5), 70 behind",
+  { re = "test aid: aiming at actor 00104C80 \\(\\d+ units away, the third-person crosshair's line (?P<n>\\d+) right and 5 up of the pivot\\)", range = [34, 36], label = "the crosshair is built from the aiming spot: its line 35 right and 5 up of the pivot (rifle)" },
+  "camera: shoulder eased to drawn (40, -10), 170 behind",
+  "settings: aim-shoulder-camera off",
+  "settings: aim-shoulder-camera on",
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_SETTINGS: ("|no switch|\S+ is a (list|slider):)', label = "every settings step is understood (rifle)" },
+  { re = 'panicked', label = "nothing panics (rifle)" },
+]

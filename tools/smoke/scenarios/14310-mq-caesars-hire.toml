@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-caesars-hire"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/caesars-hire.actions.json: Caesar's Hire (VEFR00LegionMix2CaesarsHire): the messenger for a mixed standing and the dropbox (stage 50)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/caesars-hire.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/caesars-hire.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: messenger sent.running", equals = true, label = "caesars-hire, milestone: messenger sent: running = true" },
+  { json = "observations.?label=milestone: messenger sent.var.bLegionMsgrPlaced", equals = 1.0, label = "caesars-hire, milestone: messenger sent: var.bLegionMsgrPlaced = 1.0" },
+  { json = "observations.?label=milestone: messenger sent.var.bMessengerMarathon", equals = 1.0, label = "caesars-hire, milestone: messenger sent: var.bMessengerMarathon = 1.0" },
+  { json = "observations.?label=milestone: VEFR00LegionMix2CaesarsHire 10.stage", equals = 10, label = "caesars-hire, milestone: VEFR00LegionMix2CaesarsHire 10: stage = 10" },
+  { json = "observations.?label=milestone: VEFR00LegionMix2CaesarsHire 10.objective.10.displayed", equals = true, label = "caesars-hire, milestone: VEFR00LegionMix2CaesarsHire 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VEFR00LegionMix2CaesarsHire 10.var.bMixedQuestActive", equals = 1.0, label = "caesars-hire, milestone: VEFR00LegionMix2CaesarsHire 10: var.bMixedQuestActive = 1.0" },
+  { json = "observations.?label=final: VEFR00LegionMix2CaesarsHire 50.stage", equals = 50, label = "caesars-hire, final: VEFR00LegionMix2CaesarsHire 50: stage = 50" },
+  { json = "observations.?label=final: VEFR00LegionMix2CaesarsHire 50.done.50", equals = true, label = "caesars-hire, final: VEFR00LegionMix2CaesarsHire 50: done.50 = true" },
+  { json = "observations.?label=final: VEFR00LegionMix2CaesarsHire 50.completed", equals = true, label = "caesars-hire, final: VEFR00LegionMix2CaesarsHire 50: completed = true" },
+  { json = "observations.?label=final: VEFR00LegionMix2CaesarsHire 50.objective.10.completed", equals = true, label = "caesars-hire, final: VEFR00LegionMix2CaesarsHire 50: objective.10.completed = true" },
+  { json = "steps.*.error", count = 0, label = "caesars-hire: no step fails" },
+  { json = "given_errors.*", count = 0, label = "caesars-hire: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "sights-fire-bbgun"
+source = "issue #4960 (the CG02 BB gun's fire clip down the sights, 2hrattackrightis.kf, works the lever by turning the gun up to 78 degrees off the sights hold; the true iron sights kept the gun on the eye and turned the whole arms rig the other way, so the right forearm and sleeve hung into the view): the BB gun 0x000C0327 drawn, down the sights and fired three times 1.5 s apart, the view level; stills 0.1/0.35/0.6/0.8/1.0 s after the second shot (the original throws the hand, the sleeve and the barrel through the camera there: docs/spec-notes/animation.md section 9.5)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/iron_sights.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "sights-fire-bbgun.csv", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_LOOK = "5:0:-5,6.4:0:-5,7.9:0:-5,9.4:0:-5", NVF_PLAY_TEST_CONTROL = "3:equip=000C0327,3.5:weapon,5.5:aim,6.5:fire,6.6:fire,8:fire,8.1:fire,9.5:fire,9.6:fire", NVF_PLAY_TEST_SHOTS = "8.1:sights_fire_bbgun_a.png,8.35:sights_fire_bbgun_b.png,8.6:sights_fire_bbgun_c.png,8.8:sights_fire_bbgun_d.png,9.0:sights_fire_bbgun_e.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 12
+expect = [
+  { text = "true iron sights: the sights are on the eye", label = "the BB gun is down its sights for the shots" },
+  { re = 'while a clip moved the gun down the sights it turned it up to (\d+\.\d) degrees off its hold', range = [30, 180], label = "the BB gun's fire clip turns the gun far off its hold (the lever stroke)" },
+  { re = 'and the sights turned the arms up to (\d+\.\d) degrees off the held gun', range = [0, 3], label = "the sights leave the arms where they line up the held gun while the shot's clip plays" },
+]

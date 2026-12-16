@@ -1,0 +1,20 @@
+[[scenario]]
+name = "trudy-after-sunny-declined"
+source = "#7257 (player report): Trudy was not in the Prospector Saloon at the start of a game and Ghost Town Gunfight never started. TrudyRef, GSJoeCobbRef and GSJoeCobbTriggerRef are placed Initially Disabled; the end script of Sunny's last line 0x0015F8B6 (VCG02LastObjective) enables them, and every way out of Back in the Saddle reaches it through follow-ups (here the first: 0x0010A1E2, 0x0015D97C, 0x0015F8B6). [observed: FalloutNV.esm, fnvtool esm decode, script decompile, dialogue lines; docs/spec-notes/dialogue.md §5.1]"
+note = "a game from Goodsprings at 10:00: Trudy is disabled before Sunny; the player meets Sunny in the saloon and takes the tutorial (VCG02 10), the shooting lesson is stood in for (objective 10 completed), then the player activates Sunny and ends the tutorial at her first choice. Sunny's lines run to 0x0015F8B6, which enables Trudy; the player stands in Joe Cobb's trigger, the two argue, and Trudy's answer 0x00104C54 sets VMS16 5. After the argument she walks to her bar spot (GSTrudyAtBarPackage8x12, 8-20). The night case is trudy-after-sunny-night; the original's side is observer check 7257-trudy-before-sunny"
+areas = ["dialogue", "quests"]
+paths = ["crates/fnv-game/src/dialogue.rs", "engine/nvf-play/src/script_trigger.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "2:call:TrudyRef:GetDisabled,14:activate:ProspectorSaloonDoor,1@VCG02=10:objective_done:VCG02:10,50@VCG02=10:call:TrudyRef:GetDisabled,52@VCG02=10:walk:GSJoeCobbTriggerRef", NVF_PLAY_TEST_TALK = "0:*=VFreeformGoodspringsGSSunnySmilesTopic019;3@VCG02=10:SunnyRef=VCG02GSSunnySmilesTopic001;72@VCG02=10:TrudyRef=VFreeformGoodspringsGoodspringsRubyTopic000|leave" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "10"]
+run_seconds = 150
+order = [[
+  { text = "test aid calls GetDisabled on TrudyRef = 1", label = "Trudy starts disabled (Initially Disabled in the master)" },
+  { re = 'choice 1 made: .*\[VCG02GSSunnySmilesTopic001\]', label = "the player ends the tutorial at Sunny's first choice" },
+  { text = "SunnyRef says [VCG02LastObjective] 0x0015F8B6 response 1/2", label = "the follow-ups lead to Sunny's last line" },
+  { text = "script: TrudyRef enabled", label = "its end script enables Trudy" },
+  { text = "test aid calls GetDisabled on TrudyRef = 0", label = "Trudy is in the saloon" },
+  { text = "conversation between GSJoeCobbRef and TrudyRef started (topic GSJoeCobbIntro)", label = "Joe Cobb's trigger starts the argument" },
+  { re = 'TrudyRef: walks to \(.*\) in GSProspectorSaloonInterior', label = "by day she goes to her bar spot" },
+  { text = "TrudyRef answers with 0x00104C54", label = "the player asks her about the argument" },
+  { text = "script: VMS16 stage 5 set", label = "her answer starts Ghost Town Gunfight" },
+]]

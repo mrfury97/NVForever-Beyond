@@ -1,0 +1,15 @@
+[[scenario]]
+name = "pipboy-repair-repeat"
+source = "playtest list 7 item 16 (engine/nvf-play/src/pipboy/repair.rs, docs/spec-notes/repair.md §5): the repair list stays open after a repair while the item is below full condition and parts are left; three 10mm Pistols (one at 40 %, two at 30 %): the first use leaves one part and the list open, the second uses it up and the list closes (unit test the_list_stays_open_until_full_or_out_of_parts)"
+areas = ["repair", "pipboy"]
+paths = ["engine/nvf-play/src/pipboy/repair.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-repair-repeat-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItemHealthPercent:Weap10mmPistol:1:0.4,9.5:call:player:AddItemHealthPercent:Weap10mmPistol:2:0.3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=items,13.5:tab=0,15:repair=open,16:repair=down,17:repair=use,18.5:repair=use,20:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 23
+expect = [
+  { re = 'pipboy repair: open 10mm Pistol at 40% \(Repair \d+\): 10mm Pistol \(2\) 30%', label = "R lists the two other pistols as one part row" },
+  { re = 'pipboy repair: stays open: 10mm Pistol at \d+%, 1 part\(s\) left', label = "after the first repair the list stays open with one part left" },
+  { re = 'pipboy repair: closed: ', label = "the second repair uses the last part (or fills the pistol) and the list closes" },
+  { re = 'pipboy repair: 10mm Pistol \d+% with 10mm Pistol( \(2\))? 30% -> \d+%', count = 2, label = "two repairs in one opening" },
+]
+order = [["pipboy repair: open", "pipboy repair: stays open", "pipboy repair: closed"]]

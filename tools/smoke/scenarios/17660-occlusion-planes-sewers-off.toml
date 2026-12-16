@@ -1,0 +1,18 @@
+[[scenario]]
+name = "occlusion-planes-sewers-off"
+source = "issue #1434: --no-occlusion-planes turns the occlusion planes off"
+note = "as occlusion-planes-sewers with the switch; its frame `occl_sewers_off.png` is the one to compare with `occl_sewers_on.png`"
+areas = ["renderer", "performance"]
+paths = ["engine/nvforever/src/occlusion.rs", "engine/nvforever/src/rooms.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_SHOTS = "4:occl_sewers_off.png" }
+args = ["--cell", "OVWestSewers02", "--play", "--no-voice", "--no-messages", "--no-occlusion-planes"]
+run_seconds = 6
+expect = [
+  "occlusion: --no-occlusion-planes: occlusion planes hide nothing",
+  "occlusion: 0012BE13: 8 planes",
+  { re = 'occl_sewers_off.png: (?P<n>\d+) % of the view is one colour', range = [0, 80], label = "the frame is drawn" },
+]
+forbid = [
+  { re = 'occlusion: [1-9]\d* planes in front', label = "no plane is used" },
+  { re = '[1-9]\d* of \d+ meshes hidden by planes', label = "nothing is hidden by planes" },
+]

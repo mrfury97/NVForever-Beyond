@@ -1,0 +1,22 @@
+[[scenario]]
+name = "vats-helper-fires-first"
+source = "issue #6815 (player report): in the dead-eye style Mysterious Stranger and Miss Fortune came only after the player's rounds had killed the mark, fired at a body and left (docs/design/vats-mode.md 18.2)"
+note = "vats-mysterious-stranger's setup in the dead-eye style with the player's roll forced to hit and both dogs at 1 health from 3.2 s: before #6815 the player's round killed the dog and the Stranger, rolled with it, fired 0.3 game s later at the body. Now he is rolled before the round, fires first and kills it, and the player's round on the dead dog is dropped unspent"
+areas = ["combat", "vats", "perks"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "crates/fnv-game/src/vats.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_VATS_HELPER = "stranger", NVF_PLAY_TEST_VATS_ROLL = "hit", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player,3:perk:MysteriousStranger,3.2:set_av:0x000F573F:Health:1,3.2:set_av:0x0013E5BB:Health:1", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.36:e", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 18
+order = [[
+  "vats mode: firing 1 marked shots",
+  { re = 'vats mode: the Mysterious Stranger comes for mark 1 \(0x[0-9A-F]{8}\), 164 units from the player', label = "the Stranger is rolled as the queue starts firing" },
+  { re = 'vats mode: the Mysterious Stranger fires at 0x[0-9A-F]{8} from \d+ units(?!, not)', label = "he fires first, at his own living mark" },
+  { re = 'combat: hit 0x(?!00000014)[0-9A-F]{8} on .*health 0/', label = "his shot kills the dog" },
+  { re = 'vats mode: .* is dead: 1 queued attacks dropped', label = "the player's round on it is dropped" },
+  { re = 'vats mode: the Mysterious Stranger leaves', label = "and he leaves" },
+]]
+expect = [{ re = 'vats mode summary: .* 0 shots, .* 1 helpers', label = "no round of the player's left, one helper came" }]
+forbid = [
+  { re = 'vats mode: shot 1 of 1 at ', label = "the player's round left before the Stranger's shot" },
+  { text = "has no living mark in sight to fire at", label = "the Stranger found no mark" },
+]

@@ -164,6 +164,33 @@ impl LocomotionSet {
     }
 }
 
+/// The stances whose idle stands in for a missing unarmed idle (`mtidle.kf`), in the
+/// order they are tried by [`idle_fallbacks`]: the fists' (alert) idle, the crouched
+/// idle, then the swimming idles [observed: `h2hidle.kf` in the cazador's folder,
+/// `sneakmtidle.kf` beside the people's idle, `swimmtidle.kf` and the mirelurk king's
+/// `swimidle.kf`, docs/spec-notes/actors.md §8; design: the order, a standing pose
+/// before a floating one]. #2980.
+pub const IDLE_FALLBACK_STANCES: [&str; 4] = ["h2h", "sneakmt", "swimmt", "swim"];
+
+/// Where a stand-in idle is looked for when a skeleton's folder gives the unarmed stance
+/// no idle (none found by [`LocomotionSet::find`], or one that does not load): each
+/// stance of [`IDLE_FALLBACK_STANCES`] in order, each in the places
+/// [`clip_candidates`] looks. A creature whose set has no idle got no clips at all and
+/// stood in its bind pose, the T-pose, until an attack or aim clip covered it [design;
+/// hypothesis: that this is what #2980 reports for the lakelurk,
+/// observer check 2980-lakelurk-idle-on-the-shore].
+pub fn idle_fallbacks(folder: &str, body: Body) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for prefix in IDLE_FALLBACK_STANCES {
+        for p in clip_candidates(folder, body, prefix, Move::Idle) {
+            if !v.contains(&p) {
+                v.push(p);
+            }
+        }
+    }
+    v
+}
+
 /// The movement clips of a weapon stance (prefix `1hp`, `2hr`, …; `sneak2hh` crouched)
 /// in a skeleton's folder: the walks, runs and turns found by [`LocomotionSet::find`],
 /// without an idle. They take the place of the unarmed `mt` moves while the weapon is
@@ -598,6 +625,24 @@ mod tests {
         assert_eq!(hurt_move_in("h2hforward", Some("Forward"), "h2h"), Some(Move::Forward));
         assert_eq!(hurt_move_in("mtforward_hurt", Some("Forward_Hurt"), "h2h"), None);
         assert_eq!(hurt_move_in("forward", Some("Forward"), "h2h"), None);
+    }
+
+    #[test]
+    fn a_missing_idle_is_looked_for_in_the_other_stances_standing_first() {
+        let folder = "meshes\\creatures\\mirelurkking";
+        let v = idle_fallbacks(folder, Body::Male);
+        let at = |p: &str| v.iter().position(|c| c == p).unwrap_or_else(|| panic!("{p} not in {v:?}"));
+        // Every stance, in each place `clip_candidates` looks.
+        assert_eq!(at(r"meshes\creatures\mirelurkking\locomotion\male\h2hidle.kf"), 0);
+        assert!(at(r"meshes\creatures\mirelurkking\h2hidle.kf") < at(r"meshes\creatures\mirelurkking\sneakmtidle.kf"));
+        assert!(at(r"meshes\creatures\mirelurkking\sneakmtidle.kf") < at(r"meshes\creatures\mirelurkking\swimmtidle.kf"));
+        assert!(at(r"meshes\creatures\mirelurkking\swimmtidle.kf") < at(r"meshes\creatures\mirelurkking\swimidle.kf"));
+        // Never the unarmed idle itself, nothing twice.
+        assert!(v.iter().all(|p| !p.ends_with("\\mtidle.kf")));
+        let mut sorted = v.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), v.len());
     }
 
     fn keys<const N: usize>(pts: &[(f32, [f32; N])]) -> Keys<N> {

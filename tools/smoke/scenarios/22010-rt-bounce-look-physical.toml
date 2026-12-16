@@ -1,0 +1,38 @@
+[[scenario]]
+name = "rt-bounce-look-physical"
+source = "[design, #3009] engine/nvforever/src/rt_settings.rs `LOOKS` (the physical column), docs/design/rtgi-volume.md \"Under Physical lighting\": the Pronounced look under Physical lighting from the command line (--graphics-only physical-pbr,no-authored-reflections,rt-bounce-light,rt-bounce-light-outdoors,rt-bounce-look-pronounced; the opt-in outdoors row named so that its window is shown not made), no developer aid: in the Prospector Saloon the room is solved in the physical source mode and admitted under the start's screen, the run says the bounce's gain once (4.00, the look's, floor 0.10), and none of the display look acts (no contact rays, no RT effects started for them, no display fit, no Pip-Boy gain of its own)"
+note = "needs a GPU with ray queries. No developer aid: it runs on a build with or without --features dev-aids. Whether the stronger bounce looks right is checked in pictures by hand."
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_settings.rs", "engine/nvforever/src/rt_shadows.rs", "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume.wesl", "engine/nvforever/src/rtgi_volume/hook.rs",
+  "engine/nvforever/src/rtgi_volume/entry.rs", "engine/nvforever/src/rtgi_volume/entry/live.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/rtgi_window.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--size", "1280x720", "--no-voice", "--no-messages", "--graphics-only", "physical-pbr,no-authored-reflections,rt-bounce-light,rt-bounce-light-outdoors,rt-bounce-look-pronounced"]
+run_seconds = 20
+order = [[
+  "lights: physical RTGI volume hook installed",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: solved in physical mode', label = "the saloon solved in the physical source mode (rt-bounce-look-physical)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the saloon lit under the screen (rt-bounce-look-physical)" },
+]]
+expect = [
+  { text = "physical PBR: on", count = 1, label = "the run's switch is on (rt-bounce-look-physical)" },
+  { text = "ray-traced lighting: bounce light on, look Pronounced, lamp shadows off", count = 1, label = "the run's choice from the command line (rt-bounce-look-physical)" },
+  { text = "rtgi: under Physical lighting the bounce's gain is 4.00 (look Pronounced), floor 0.10", count = 1, label = "the look's physical gain, said once (rt-bounce-look-physical)" },
+  { text = "rtgi window: not under Physical lighting yet", count = 1, label = "the outdoors row named on, the window not made (rt-bounce-look-physical)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: solved in physical mode', count = 1, label = "one physical-mode line for the visit (rt-bounce-look-physical)" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the saloon falls back to the stock light (rt-bounce-look-physical)" },
+  { text = "rtgi: the hook is not in the lighting", label = "the physical hook not in the light loop (rt-bounce-look-physical)" },
+  { text = "rtgi window: on", label = "the exterior window made under Physical lighting, where it changes nothing (rt-bounce-look-physical)" },
+  { text = "the physical RTGI volume hook's anchors not found", label = "the physical hook refused (rt-bounce-look-physical)" },
+  { text = "rtgi: short overhead contact rays", label = "the display look's contact rays under Physical lighting (rt-bounce-look-physical)" },
+  { text = "rt shadows: on", label = "the RT effects started for the look alone (rt-bounce-look-physical)" },
+  { text = "rtgi entry: pronounced light balance", label = "the display look's fit under Physical lighting (rt-bounce-look-physical)" },
+  { text = "rtgi live: the bounce light look: the Pip-Boy light's bounce x", label = "the Pip-Boy bounce scaled twice (rt-bounce-look-physical)" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (rt-bounce-look-physical)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (rt-bounce-look-physical)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-bounce-look-physical)" },
+  { text = "GPU validation error", label = "a validation error (rt-bounce-look-physical)" },
+]

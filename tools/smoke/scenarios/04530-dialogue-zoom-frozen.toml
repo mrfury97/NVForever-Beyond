@@ -1,0 +1,14 @@
+[[scenario]]
+name = "dialogue-zoom-frozen"
+source = "docs/design/dialogue-play.md §8.8: with --menu-pause original the picture stands still, so the close-up's eases complete at once"
+note = "As dialogue-zoom under --menu-pause original. Nothing proves here that the eases took no time beyond their lines' order; unit test a_frozen_picture_gets_the_end_of_the_ease_at_once does"
+areas = ["dialogue", "camera"]
+paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/pause.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "4" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--menu-pause", "original", "--fov", "75"]
+run_seconds = 40
+order = [[
+  { re = 'dialogue zoom: in on ', label = "the close-up is on" },
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation ends" },
+  { re = 'dialogue zoom: out from \d+ units: the view is back at vertical (?P<n>[\d.]+)°', range = [59.8, 59.8], label = "the field of view is given back" },
+]]

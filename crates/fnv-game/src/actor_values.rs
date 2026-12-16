@@ -78,6 +78,13 @@ pub const UNARMED: u16 = 45;
 pub const INVENTORY_WEIGHT: u16 = 46;
 pub const UNARMED_DAMAGE: u16 = 56;
 pub const ASSISTANCE: u16 = 57;
+/// Ignore Crippled Limbs: while it is above 0, crippled legs neither slow the actor nor
+/// change its movement animations, and crippled arms or a crippled head add no gun spread
+/// [documented: GECK wiki Stats List, "If this is non-zero, movement animations and
+/// speed are unaffected by having crippled legs, and gun spread is unaffected by having
+/// crippled arms or a crippled head"; xEdit ActorValue, 72 IgnoreCrippledLimbs]. The
+/// limbs stay crippled (`Game::is_crippled`, IsLimbCrippled, sleep healing).
+pub const IGNORE_CRIPPLED_LIMBS: u16 = 72;
 
 /// The S.P.E.C.I.A.L. codes, Strength to Luck.
 pub const SPECIALS: std::ops::RangeInclusive<u16> = STRENGTH..=LUCK;
@@ -153,8 +160,11 @@ pub fn capped(code: u16, v: f64) -> f64 {
 }
 
 /// The skills a creature's Combat Skill stands for [documented: GECK wiki Stats Tab -
-/// Creatures, "Small Guns, Big Guns, Energy Weapons, Explosives, Melee Weapons"].
-const CREATURE_COMBAT_SKILLS: [u16; 5] = [BIG_GUNS, ENERGY_WEAPONS, EXPLOSIVES, MELEE_WEAPONS, GUNS];
+/// Creatures, "Small Guns, Big Guns, Energy Weapons, Explosives, Melee Weapons"], and
+/// Unarmed too: `CrRadroach` (Combat Skill 25) reads Unarmed 25 beside Guns and Melee
+/// Weapons [hypothesis: reported in #4365 from an uncommitted probe,
+/// `w6d7_04_npc_and_creature_skills_offsets_and_ai_avs`; docs/spec-notes/actor-values.md].
+const CREATURE_COMBAT_SKILLS: [u16; 6] = [BIG_GUNS, ENERGY_WEAPONS, EXPLOSIVES, MELEE_WEAPONS, GUNS, UNARMED];
 
 /// Actor base configuration flags (`ACBS/flags`, `u32` bitmask)
 /// [documented: GECK wiki GetActorBaseFlagsLow, GetActorBaseFlagsHigh, ActorHasBaseFlag;
@@ -242,6 +252,15 @@ impl<'a> Game<'a> {
         let new = if high { (cur & 0xFFFF) | (u32::from(half) << 16) } else { (cur & !0xFFFF) | u32::from(half) };
         self.other.acbs_flags.insert(b, new);
         self.field_overrides.insert((b, "ACBS/flags".into()), fnv_script::vm::XVal::Num(f64::from(new)));
+        self.actor_flags_gen += 1;
+    }
+
+    /// A count that changes whenever an actor's movement flags (Immobile, Flies) may have
+    /// changed since it was last read: an ACBS flags write, a leveled pick rolled again,
+    /// a load. The engine compares it each frame and re-reads [`Game::is_immobile`] and
+    /// [`Game::flies`] only when it moved (#7419) [design].
+    pub fn actor_flags_generation(&self) -> u64 {
+        self.actor_flags_gen
     }
 
     /// The resolved `(base_id, ActorDef)` supplying one group of `r`'s data: its base, or
@@ -268,10 +287,13 @@ impl<'a> Game<'a> {
     }
 
     /// A creature's type (CREA DATA type code: 0 Animal … 5 Feral Ghoul … 7 Giant),
-    /// from the definition supplying its stats, as GetIsCreatureType reads it; `None`
-    /// for NPCs.
+    /// from the definition supplying its traits, its leveled list's pick included: the
+    /// Creature Type is on the creatures' Traits tab, which "Use Traits" supplies
+    /// [documented: GECK wiki Traits Tab - Creatures; Category:Creatures, Template Data,
+    /// "Each checkbox corresponds to a tab"; issue #7380]. GetIsCreatureType,
+    /// GetCreatureType, the kill challenges and re-arming all read it. `None` for NPCs.
     pub fn creature_type(&self, r: FormId) -> Option<i64> {
-        self.stats_def(r).and_then(|d| d.creature_type)
+        self.traits_def(r).and_then(|d| d.creature_type)
     }
 
     /// A creature's CREA `TNAM` "Turning Speed" ("How quickly the creature rotates", on
@@ -408,6 +430,21 @@ impl<'a> Game<'a> {
             && self.base_data_source(r).is_some_and(|(id, d)| &d.sig == b"CREA" && self.acbs_flag(id, d, acbs::IMMOBILE, |d| d.immobile))
     }
 
+    /// `r`'s Energy level (AIDT Energy, 0 to 100) as its AI reads it now: the value
+    /// GetActorValue Energy gives (SetActorValue's base, else the AI data of the
+    /// definition supplying it, following "Use AI Data" templates, a spawned or leveled
+    /// actor's base included; plus ModActorValue, ForceActorValue and damage) [documented:
+    /// GECK wiki Sandbox Package, the Energy level decides how often a sandboxer changes
+    /// what it does; design: read live, as GetAV reads it, #7378]. `None` when neither the
+    /// AI data nor a script gives one, so the caller keeps its own default.
+    pub fn energy_level(&self, r: FormId) -> Option<f64> {
+        let authored = self.def_following(r, |d| d.template_ai).and_then(|d| d.energy).is_some();
+        let scripted = self.extra.get(&r).is_some_and(|e| {
+            e.actor_values.contains_key(&ENERGY) || e.av_permanent.contains_key(&ENERGY) || e.av_temporary.contains_key(&ENERGY) || e.av_damage.contains_key(&ENERGY)
+        }) || self.codemod_av_temporary.contains_key(&(r, ENERGY));
+        (authored || scripted).then(|| actor::inspect_actor_value(self, r, ENERGY).unwrap_or(0.0))
+    }
+
     /// The current value of an actor value as the formulas read it: within its range, 0
     /// when it cannot be read.
     fn formula_input(&self, r: FormId, code: u16) -> f64 {
@@ -457,6 +494,13 @@ impl<'a> Game<'a> {
         }
         if let Some(v) = creature.and_then(|d| d.stealth_skill).filter(|_| skill == SNEAK) {
             return v as f64;
+        }
+        // A creature's other skills are 0, not the attribute formula: `CrRadroach`
+        // (Stealth Skill 0) reads Sneak 0 and Science 0 [hypothesis: reported in #4365
+        // from an uncommitted probe, `w6d7p2_05b_healrate_all_end_and_melee_dmg_odd_str`;
+        // the other non-combat skills alike].
+        if creature.is_some() {
+            return 0.0;
         }
         self.derived_skill(r, skill)
     }
@@ -517,9 +561,10 @@ impl<'a> Game<'a> {
                 };
                 setting(self, "fAVDHealRateBase", 0.0) + bonus
             }
-            // [documented: GECK wiki Weapon Damage Formula.]
+            // [documented: GECK wiki Weapon Damage Formula], rounded down [observed:
+            // o43a, 2026-12-13, #4363: Strength 1 to 10 read 0, 1, 1, 2, 2, 3, 3, 4, 4, 5].
             MELEE_DAMAGE => {
-                setting(self, "fAVDMeleeDamageStrengthMult", 0.5) * (setting(self, "fAVDMeleeDamageStrengthOffset", 0.0) + self.formula_input(r, STRENGTH))
+                (setting(self, "fAVDMeleeDamageStrengthMult", 0.5) * (setting(self, "fAVDMeleeDamageStrengthOffset", 0.0) + self.formula_input(r, STRENGTH))).floor()
             }
             UNARMED_DAMAGE => setting(self, "fAVDUnarmedDamageBase", 0.5) + setting(self, "fAVDUnarmedDamageMult", 0.05) * self.formula_input(r, UNARMED),
             // [documented: GECK wiki Stats Tab - NPC, both derive from Endurance;

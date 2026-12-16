@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-fail-khans"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-khans.actions.json: Great Khans fail (VMS45, VMS46): Papa Khan's and Diane's requests taken (VMS45 20, VMS46 objective 10), then Jack killed (VMS46 70, VMS45 60)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-khans.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-khans.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS45 20.stage", equals = 20, label = "fail-khans, milestone: VMS45 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS45 20.done.20", equals = true, label = "fail-khans, milestone: VMS45 20: done.20 = true" },
+  { json = "observations.?label=final: VMS46 70.stage", equals = 70, label = "fail-khans, final: VMS46 70: stage = 70" },
+  { json = "observations.?label=final: VMS46 70.done.70", equals = true, label = "fail-khans, final: VMS46 70: done.70 = true" },
+  { json = "observations.?label=final: VMS45 60.stage", equals = 60, label = "fail-khans, final: VMS45 60: stage = 60" },
+  { json = "observations.?label=final: VMS45 60.done.60", equals = true, label = "fail-khans, final: VMS45 60: done.60 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-khans: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-khans: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

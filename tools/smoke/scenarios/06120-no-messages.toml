@@ -1,0 +1,18 @@
+[[scenario]]
+name = "no-messages"
+source = "engine/nvf-play/src/script.rs module doc: --no-messages answers message boxes that ask nothing with OK; a script's never opens (fnv_game GameConfig::answer_ok_boxes); the twelve add-on start-up boxes of a Goodsprings start are such boxes"
+note = "since 2026-11-14 the add-on boxes are answered as the scripts show them and never open (no MenuMode 1001 frame): the count moved from 'closed message box' to 'answered message box', and no box is left to close"
+areas = ["scripts", "menus"]
+# No `paths`: script.rs and main.rs change on most branches; run with --area or --only.
+paths = []
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--no-messages"]
+run_seconds = 35
+order = [[
+  "--no-messages: message boxes without a choice close at once; scripts' never open",
+  { re = 'message box shown: .*\[message 00174777, buttons \[\]\]$', label = "the Classic Pack's items-added box (PreorderMessageInventoryClassic), no buttons" },
+  "--no-messages: answered message box",
+]]
+expect = [
+  { text = "--no-messages: answered message box", min = 12 },
+  { text = "--no-messages: closed message box", max = 0, label = "no add-on box opened, so none was left to close" },
+]

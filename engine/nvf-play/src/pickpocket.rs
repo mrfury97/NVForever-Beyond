@@ -104,7 +104,7 @@ pub(crate) fn arm_given(
     victim: FormId,
     given: &[(FormId, i32)],
 ) -> Vec<Placed> {
-    let name = sim.ref_name(Some(&rt.game), victim.0).map_or_else(|| victim.to_string(), str::to_string);
+    let name = sim.ref_name(Some(&rt.game), victim.0).map_or_else(|| victim.to_string(), std::borrow::Cow::into_owned);
     let mut placed = Vec::new();
     let mut live = Vec::new();
     for &(item, n) in given {
@@ -201,7 +201,7 @@ fn results(mut done: MessageReader<Pickpocketed>, mut sim: ResMut<SimState>, mut
     for p in done.read() {
         let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { continue };
         let victim = p.victim;
-        let name = sim.ref_name(Some(&rt.game), victim.0).map_or_else(|| victim.to_string(), str::to_string);
+        let name = sim.ref_name(Some(&rt.game), victim.0).map_or_else(|| victim.to_string(), std::borrow::Cow::into_owned);
         for &(item, n) in &p.taken {
             stats.taken += 1;
             crate::script::with_world(rt, &mut sim, |rt| rt.game.pickpocket_took(victim, item, n));
@@ -273,5 +273,5 @@ fn count_opened(mut open: MessageReader<OpenPickpocket>, mut stats: ResMut<Stats
 }
 
 fn item_name(sim: &SimState, id: FormId) -> String {
-    sim.name(id).map_or_else(|| id.to_string(), str::to_string)
+    sim.name(id).map_or_else(|| id.to_string(), std::borrow::Cow::into_owned)
 }

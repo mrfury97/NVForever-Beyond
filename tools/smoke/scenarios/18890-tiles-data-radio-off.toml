@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-data-radio-off"
+source = "[design] pipboy.md section 5.3.1: without the switch Radio is the hand-built page: nothing of the tile page runs, no trace is painted over tiles, and its stations, clicks and keys work as before"
+note = "the same steps and times as tiles-data-radio, at the hand-built places (the first station about 200, 150 there too). Shots to compare with it."
+areas = ["ui", "menus", "pipboy", "radio"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,14:tab=4,16:point=200:150,17:click=200:150,18:point=off,20:key=down,20.5:key=use,23:key=use,25:close", NVF_PLAY_TEST_SHOTS = "15.5:tiles_data_radio_off_air_off.png,19:tiles_data_radio_off.png,22:tiles_data_radio_second_off.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 28
+expect = [
+  { re = 'tiles: MapMenu|MapMenu drawn by hand|waveform trace over the tiles', count = 0, label = "switch off: nothing of the tile page runs without its switch" },
+  { re = 'pipboy data: radio tuned to .+', min = 2, label = "switch off: the click and Enter tune, as before" },
+  { text = "pipboy data: radio off", count = 1, label = "switch off: Enter on the playing station turns it off, as before" },
+]
+order = [[{ re = 'pipboy data: radio tuned to ' }, { re = 'pipboy data: radio tuned to ' }, "pipboy data: radio off"]]

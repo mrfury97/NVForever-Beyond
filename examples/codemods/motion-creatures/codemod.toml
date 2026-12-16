@@ -1,0 +1,10 @@
+id = "motion-creatures"
+name = "Motion Creatures"
+version = "0.1.0"
+api = "0.4"
+component = "mod.wasm"
+authors = ["NVForever contributors"]
+license = "MIT OR Apache-2.0"
+description = "API 0.4 example: poses every actor near the player, creatures as well as people, with a slow nod of its head bone on top of the game's own pose, and gives each a physical rig."
+permissions = ["anim.assets", "anim.pose", "events", "game.read", "physics.rig"]
+function-prefix = "MotionCreatures_"

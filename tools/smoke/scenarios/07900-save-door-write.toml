@@ -1,0 +1,9 @@
+[[scenario]]
+name = "save-door-write"
+source = "#1611: Doc Mitchell's inner door 0x001062AC opened by the player and saved open; save-door-load reads it back, so run them together"
+areas = ["save", "doors"]
+paths = ["engine/nvf-play/src/doors.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/save.rs", "engine/nvforever/src/doors.rs"]
+env = { NVFOREVER_HOME = "save-door-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "14:activate:0x001062AC", NVF_PLAY_TEST_CONSOLE = "19:001062AC.getopenstate;save smoke-door;20:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 24
+order = [[{ re = 'door 0x001062AC opening', label = "the player opens the door" }, { re = 'console: GetOpenState on 0x001062AC >> 1\.00', label = "it reads open" }, { re = 'save: wrote .*smoke-door\.nvfsave', label = "the save is written" }]]

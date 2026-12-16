@@ -31,11 +31,14 @@ The activation target (`activate::Target`) is:
 - a pocket the player may pick (`Action::Steal` with no refusal,
   `fnv_game::Game::pickpocket_refusal`). One that has caught the player keeps its prompt.
 
-Not on a reference whose script has an OnActivate block, one set off by its activate parents
-only, or one that cannot be activated: the game's own activation decides those, so their
-prompt stays and E acts as it always did. That holds for pockets too: a sneaking target whose
-script has an OnActivate block (a quest guard that withholds `Activate`) cannot be picked by
-hand, so it gets no list. Nor on a container whose script calls `IsAnimPlaying` (#5795):
+Not on a container or body whose script has an OnActivate block, one set off by its activate
+parents only, or one that cannot be activated: the game's own activation decides those, so
+their prompt stays and E acts as it always did. A pocket follows what E does while sneaking:
+`activate::activate` opens the pickpocket menu for `Action::Steal` before any script runs,
+asking only `pickpocket_refusal`, so a living actor whose script has an OnActivate block
+(Fallout 3's Lucas Simms, `LucasSimmsScript`, as #6530 read `Fallout3.esm`) gets its list [design: matches our E;
+whether the original runs OnActivate before pickpocketing is [hypothesis], observer check
+6530-pickpocket-onactivate]. Nor on a container whose script calls `IsAnimPlaying` (#5795):
 Fallout 3's `VendorMerchantContainerScript` fills a vendor trunk only once its lid has played,
 so the full menu opens it, lid first. A perk's activate choices on a body (Cannibal and the like) are
 not offered by E or R; T's full menu path offers them as before. Not under the weapon wheel, VATS, the character
@@ -59,9 +62,10 @@ the pickpocket's `Steal` (rules, both Sneak skills, its seeded rolls) included. 
 - a body's dropped weapon is a row and is picked up from the ground when taken.
 
 Only a take is sounded as one: while the list shows the game runs on, and a shot's spent
-ammo or a hotkeyed Stimpak is not a take. What came in is said as a script's AddItem says it ("Stimpak (2) added"; four or more stacks:
-"N items added (M in all)"), and each take has its item's pick-up sound (Take All its own
-sound), as in the menu. The rows are read again every half second and after each take.
+ammo or a hotkeyed Stimpak is not a take. A take raises no "X added" corner message, as the
+Quick Loot mod shows none [design: the mod's behaviour per the player reports; #5498]; a
+pick-up in the world and the full container menu keep theirs. Each take has its item's
+pick-up sound (Take All its own sound), as in the menu. The rows are read again every half second and after each take.
 
 ## 4. Look
 

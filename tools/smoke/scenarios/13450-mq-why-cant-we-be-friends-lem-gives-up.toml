@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-why-cant-we-be-friends-lem-gives-up"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/why-cant-we-be-friends-lem-gives-up.actions.json: Why Can't We Be Friends? (VMS42), the sulfur cave sealed, Lem talked out of the gang (VMS42 50)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/why-cant-we-be-friends-lem-gives-up.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/why-cant-we-be-friends-lem-gives-up.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS42 11.running", equals = true, label = "why-cant-we-be-friends-lem-gives-up, milestone: VMS42 11: running = true" },
+  { json = "observations.?label=milestone: VMS42 11.stage", equals = 11, label = "why-cant-we-be-friends-lem-gives-up, milestone: VMS42 11: stage = 11" },
+  { json = "observations.?label=milestone: VMS42 11.done.11", equals = true, label = "why-cant-we-be-friends-lem-gives-up, milestone: VMS42 11: done.11 = true" },
+  { json = "observations.?label=milestone: VMS42 11.var.LemGoDestroySulfur", equals = 1, label = "why-cant-we-be-friends-lem-gives-up, milestone: VMS42 11: var.LemGoDestroySulfur = 1" },
+  { json = "observations.?label=milestone: VMS42 cave armed.var.microclineArmedCave", equals = 1, label = "why-cant-we-be-friends-lem-gives-up, milestone: VMS42 cave armed: var.microclineArmedCave = 1" },
+  { json = "observations.?label=milestone: VMS42 cave armed.objective.40.displayed", equals = true, label = "why-cant-we-be-friends-lem-gives-up, milestone: VMS42 cave armed: objective.40.displayed = true" },
+  { json = "observations.?label=final: VMS42 50.stage", equals = 50, label = "why-cant-we-be-friends-lem-gives-up, final: VMS42 50: stage = 50" },
+  { json = "observations.?label=final: VMS42 50.done.50", equals = true, label = "why-cant-we-be-friends-lem-gives-up, final: VMS42 50: done.50 = true" },
+  { json = "observations.?label=final: VMS42 50.var.lemQuestComplete", equals = 1, label = "why-cant-we-be-friends-lem-gives-up, final: VMS42 50: var.lemQuestComplete = 1" },
+  { json = "steps.*.error", count = 0, label = "why-cant-we-be-friends-lem-gives-up: no step fails" },
+  { json = "given_errors.*", count = 0, label = "why-cant-we-be-friends-lem-gives-up: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #1115, settable stages not walked)"

@@ -80,7 +80,8 @@ one while a lobby is open (docs/design/coop-shared-progress.md, `nvf_coop`).
 | A guest's save | its own game with the character as it is now: the place, world, quests and time are its own; inventory, values, level, XP and perks are what it has now | `save_now` with `SoloBase`, `GameSnapshot::with_character_of` |
 | What the host's story gave or took (its quest items, the perks its scripts gave) | taken off the guest's save, except the unique rewards of the stages it claimed | `fnv_game::coop_story` (`CoopStory::undo_on`) |
 | The character's stable ID | `PlayerState::character_id`, made at its first join as a guest | `Game::ensure_character_id` |
-| Stages it claimed, reputation from its own acts in them, map markers it found | `PlayerState::claims` (`coop_joint::ClaimLedger`), replayed when its own world next loads, then cleared | `Game::replay_claims`, `nvf_play::save::replay_claims` |
+| Stages it claimed, reputation from its own acts in them | `PlayerState::claims` (`coop_joint::ClaimLedger`), replayed when its own world next loads, then cleared | `Game::replay_claims`, `nvf_play::save::replay_claims` |
+| Map markers it found while visiting | its save's found set (the engine part's `map_markers_found`): its own game's, plus the markers it claimed (`ClaimLedger::markers`, taken out of the character as it is written) and every marker this game found by walking near it since its own game was kept (`DataState::found_since_kept`, cleared by `keep_solo`), so one found before the game was flagged a guest (the trip beside the host) is kept too; never the live found set as a whole, nor a marker found in the run before this save was loaded (#6221, #7744) | `nvf_play::save::guest_engine` |
 | Which characters were there for each stage the host set | the host's save, `GameSnapshot::coop_presence` (`coop_joint::SessionPresence`) | `Game::coop_joint_stage` |
 | Story gear checked in at a checkpoint (the Sierra Madre's) | the guest's save, `GameSnapshot::coop_checked`, `coop_checkpoint_gear` | `Game::coop_check_in`, `coop_check_out` |
 | A guest's save request | never a save of the host's kind: at most the host's own autosave comes forward, once per two minutes | `nvf_coop::progress::SaveForward` |
@@ -88,3 +89,7 @@ one while a lobby is open (docs/design/coop-shared-progress.md, `nvf_coop`).
 The new fields are optional like §2's: `fnv.game.state/1` stays, a solo game never
 writes them, and a load gives it none (test:
 `network_co_ops_save_fields_are_absent_solo_and_round_trip_when_set`, beside §3's).
+
+The map markers' round trip (join, find places beside the host, leave, load the guest's
+own save, join again) is `a_guests_map_markers_survive_joining_leaving_and_joining_again`
+(`nvf_play::save`) [design].

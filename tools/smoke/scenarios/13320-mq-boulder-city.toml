@@ -1,0 +1,22 @@
+# ------------------------------------------------------------------ main-quest walkthroughs (headless)
+
+[[scenario]]
+name = "mq-boulder-city"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md: the headless main-quest walkthrough crates/fnv-game/walkthrough/boulder-city.actions.json, Boulder City Showdown (VMS20, the negotiator's path) to the end of They Went That-a-Way (VMQ01 100) and Ring-a-Ding-Ding's start (VMQTops 10)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/boulder-city.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/boulder-city.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS20 10 (negotiator).done.10", equals = true, label = "milestone: VMS20 10 (negotiator): done.10 = true" },
+  { json = "observations.?label=milestone: VMS20 10 (negotiator).stage", equals = 10, label = "milestone: VMS20 10 (negotiator): stage = 10" },
+  { json = "observations.?label=milestone: VMS20 hostages freed.stage", equals = 10, label = "milestone: VMS20 hostages freed: stage = 10" },
+  { json = "observations.?label=milestone: VMS20 hostages freed.var.hostagesfreed", equals = 1.0, label = "milestone: VMS20 hostages freed: var.hostagesfreed = 1.0" },
+  { json = "observations.?label=milestone: VMS20 100 (Boulder City Showdown done).done.100", equals = true, label = "milestone: VMS20 100 (Boulder City Showdown done): done.100 = true" },
+  { json = "observations.?label=milestone: VMS20 100 (Boulder City Showdown done).completed", equals = true, label = "milestone: VMS20 100 (Boulder City Showdown done): completed = true" },
+  { json = "observations.?label=final: VMQ01 100.done.100", equals = true, label = "final: VMQ01 100: done.100 = true" },
+  { json = "observations.?label=final: VMQ01 100.completed", equals = true, label = "final: VMQ01 100: completed = true" },
+  { json = "observations.?label=final: VMQTops 10.done.10", equals = true, label = "final: VMQTops 10: done.10 = true" },
+  { json = "observations.?label=final: VMQTops 10.stage", equals = 10, label = "final: VMQTops 10: stage = 10" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

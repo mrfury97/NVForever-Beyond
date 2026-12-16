@@ -1,0 +1,16 @@
+[[scenario]]
+name = "imagespace-motion-blur"
+source = "queue item 15 (docs/spec-notes/image-modifiers.md §9): a modifier's motion blur smears the picture while the view moves; the log names its strength and source"
+note = "looking down Goodsprings' street at noon; VATScamNoDOF (the VATS camera shots' modifier, not animatable: motion blur 0.15) applied by script at 4 s, the view turned 125 degrees a second from 5 to 6 s, removed at 8 s; MS10DrinkSapISFX (animated 5 s: 0 up to 0.1 at 0.3 s, back to 0) applied at 9 s and ending by itself. Frames: motion_still.png at 4.4 s (on, view still), motion_turning.png at 5.5 s"
+areas = ["imagespace"]
+paths = ["crates/fnv-world/src/image_modifier.rs", "engine/nvforever/src/imagespace*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "4:call:-:ApplyImageSpaceModifier:VATScamNoDOF,8:call:-:RemoveImageSpaceModifier:VATScamNoDOF,9:call:-:ApplyImageSpaceModifier:MS10DrinkSapISFX", NVF_PLAY_TEST_LOOK = "4.5:0:-5,5.00:0.0:-5,5.02:2.5:-5,5.04:5.0:-5,5.06:7.5:-5,5.08:10.0:-5,5.10:12.5:-5,5.12:15.0:-5,5.14:17.5:-5,5.16:20.0:-5,5.18:22.5:-5,5.20:25.0:-5,5.22:27.5:-5,5.24:30.0:-5,5.26:32.5:-5,5.28:35.0:-5,5.30:37.5:-5,5.32:40.0:-5,5.34:42.5:-5,5.36:45.0:-5,5.38:47.5:-5,5.40:50.0:-5,5.42:52.5:-5,5.44:55.0:-5,5.46:57.5:-5,5.48:60.0:-5,5.50:62.5:-5,5.52:65.0:-5,5.54:67.5:-5,5.56:70.0:-5,5.58:72.5:-5,5.60:75.0:-5,5.62:77.5:-5,5.64:80.0:-5,5.66:82.5:-5,5.68:85.0:-5,5.70:87.5:-5,5.72:90.0:-5,5.74:92.5:-5,5.76:95.0:-5,5.78:97.5:-5,5.80:100.0:-5,5.82:102.5:-5,5.84:105.0:-5,5.86:107.5:-5,5.88:110.0:-5,5.90:112.5:-5,5.92:115.0:-5,5.94:117.5:-5,5.96:120.0:-5,5.98:122.5:-5,6.00:125.0:-5", NVF_PLAY_TEST_SHOTS = "4.4:motion_still.png,5.5:motion_turning.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 18
+order = [[
+  { re = 'motion blur: strength 0\.15 \(VATScamNoDOF\)$', label = "the camera shots' modifier: motion blur 0.15" },
+  { re = 'motion blur: off$', label = "gone when the script removes it" },
+  { re = 'motion blur: strength 0\.10 \(MS10DrinkSapISFX\)$', label = "the sap's: up to 0.1 early in its 5 s" },
+  { re = 'motion blur: off$', label = "off when the sap's modifier has run" },
+]]
+manual = "motion_turning.png against motion_still.png: the street and hills smeared sideways along the turn, the player's own arms (if drawn) sharp"

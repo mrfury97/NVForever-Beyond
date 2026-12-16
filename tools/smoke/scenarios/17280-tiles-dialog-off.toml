@@ -1,0 +1,12 @@
+[[scenario]]
+name = "tiles-dialog-off"
+source = "[design] docs/spec-notes/dialogue-menu.md §6: off by default: the hand-built menu draws the conversation and no tile of the dialogue menu is written or drawn"
+areas = ["ui", "dialogue"]
+paths = ["engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/dialogue_menu.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "6" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 40
+expect = [
+  { text = "dialogue menu: [Tab] Goodbye shown at the left of the choices", min = 1, label = "the hand-built menu with its hint" },
+  { re = 'tiles: DialogMenu', count = 0, label = "nothing of the tile view" },
+]

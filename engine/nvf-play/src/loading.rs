@@ -82,9 +82,10 @@ pub const CLOUDS_HOLD_SECS: f64 = 1.0;
 /// Real seconds after which a loading screen comes down whatever is still missing
 /// (logged as a warning), so a cell that never loads cannot hold the game forever.
 pub const TIMEOUT_SECS: f64 = 120.0;
-/// Real seconds a screen waits for pipelines alone once all else is in: a pipeline that
-/// never comes must not hold the game for [`TIMEOUT_SECS`] [engineering choice: about
-/// four times the longest wait measured, a Goodsprings start's 3.7 s].
+/// Real seconds a screen waits for pipelines alone once all else is in, counted from their
+/// last progress ([`Loading::pipelines_progressed`]): a pipeline that never comes must not
+/// hold the game for [`TIMEOUT_SECS`] [engineering choice: about four times the longest
+/// wait measured, a Goodsprings start's 3.7 s].
 pub const PIPELINE_CAP_SECS: f64 = 15.0;
 /// Render frames the start's screen is given to reach the window, the pipelines it is
 /// drawn with ready,
@@ -219,12 +220,24 @@ pub struct Loading {
     /// Pipelines the view still needs are compiling. Set by the renderer every frame
     /// (nvforever `loading_gate`, `pipeline_gate`); stays false without one.
     pub pipelines_busy: bool,
+    /// How many: the renderer's count behind [`Loading::pipelines_busy`] (0 before the first
+    /// render frame). The opening's wait after New Game (`crate::intro`) reads it to tell a
+    /// slow compile still going from one stuck (#7294).
+    pub pipelines_waiting: u32,
     /// Hidden Pip-Boy draws or their teardown still need the cover [design: nvforever/pipboy_arm.rs].
     pub pipboy_warming: bool,
     /// The lamps' shadow maps are still being drawn behind the screen, so they are whole when
     /// it comes down. Set by nvforever every frame (`light_shadows`, its pre-draw, which gives
     /// up after a few seconds of its own); stays false without it.
     pub lamp_shadows_busy: bool,
+    /// The bounce light of the destination is being made under the screen (nvforever
+    /// `rtgi_volume::entry`, behind its developer aid; #3009), so the room is lit on its first
+    /// frame. It gives up on its own within a limit of real time (stock light for the visit);
+    /// stays false without it.
+    pub rtgi_busy: bool,
+    /// Made, and waiting to be drawn under the screen: counted as pipelines, under their cap
+    /// ([`PIPELINE_CAP_SECS`]); stays false without it.
+    pub rtgi_drawing: bool,
     /// The volumetric clouds are asked for but not yet drawn behind the screen with every texel
     /// cast since the last cut (nvforever `medium.rs` `clouds_gate`, set every frame). A settled
     /// screen waits for them up to [`CLOUDS_HOLD_SECS`]; stays false without them.
@@ -235,6 +248,9 @@ pub struct Loading {
     /// [`PIPELINE_CAP_SECS`] has passed this screen.
     pipelines_since: Option<f64>,
     pipelines_capped: bool,
+    /// Since when the bounce light alone has been waited for, its pipelines' count held
+    /// ([`carry_pipelines`]).
+    pipelines_paused: Option<f64>,
     /// The cap has just passed: nvforever logs which pipelines are late.
     pub pipeline_cap_note: bool,
     /// The start's screen is not on the window yet (since this real time): the world holds
@@ -339,10 +355,12 @@ impl Loading {
         self.trip.is_some() || self.cover || self.start.is_some()
     }
 
-    /// Fewer pipelines are waited for than last frame: the cap's clock starts again, so the
-    /// cap ends a screen only after [`PIPELINE_CAP_SECS`] without progress. On macOS the
-    /// render thread spreads pipeline creates over the screen's frames (vendored bevy_render
-    /// `nvf_set_loading_screen`), and a steadily shrinking queue there is not stuck.
+    /// Fewer pipelines are waited for than the frame before (one was made): the cap's
+    /// clock starts again, so the cap ends a screen only after [`PIPELINE_CAP_SECS`] without
+    /// progress. A steadily shrinking queue is not stuck: on a cold driver cache a start can
+    /// compile for 40 s (#7331), and on macOS the render thread spreads pipeline creates over
+    /// the screen's frames (vendored bevy_render `nvf_set_loading_screen`). nvforever's
+    /// `world::loading_gate` calls it, on every platform.
     pub fn pipelines_progressed(&mut self) {
         self.pipelines_since = None;
     }
@@ -454,7 +472,7 @@ impl Plugin for LoadingPlugin {
                 hold_input.after(bevy::input::InputSystems).after(crate::pad::menu_keys).after(crate::test_aid::real_presses).before(bevy::ui::UiSystems::Focus),
             )
             .add_systems(Update, (send.in_set(PlaySet::Input), (sync_location_load_screens, begin_start, begin, hold, black_fade, look::fit_tip, look::turn_emblem).chain().in_set(PlaySet::Sync)))
-            .add_systems(Last, finish);
+            .add_systems(Last, finish.in_set(LoadingFinish));
         crate::settings::add_setting(
             app,
             crate::settings::Setting {
@@ -470,6 +488,11 @@ impl Plugin for LoadingPlugin {
         );
     }
 }
+
+/// The system in `Last` that takes a finished screen down: what tells it of a wait in the same
+/// frame runs before it ([`Loading::rtgi_busy`]).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LoadingFinish;
 
 /// While a screen is up nobody's input gets through (module notes): the keys and mouse
 /// buttons are let go before any system or the interface reads them (the controller's
@@ -668,7 +691,7 @@ fn hold(
 ) {
     let asked = up.read().last().copied();
     if down.read().last().is_some() && loading.cover {
-        info!("loading screen down (held for a restart)");
+        info!("loading screen down (a held cover, no trip)");
         loading.cover = false;
         for e in &roots {
             commands.entity(e).despawn();
@@ -810,8 +833,17 @@ fn missing(loading: &Loading, phys: Option<&PhysState>, scripts: Option<&crate::
     if loading.lamp_shadows_busy {
         out.push("ALCS");
     }
+    if loading.rtgi_busy {
+        out.push(BOUNCE_LIGHT);
+    }
+    if loading.rtgi_drawing && !out.contains(&PIPELINES) {
+        out.push(PIPELINES);
+    }
     out
 }
+
+/// What [`missing`] names for the bounce light of the destination ([`Loading::rtgi_busy`]).
+pub const BOUNCE_LIGHT: &str = "the bounce light";
 
 /// What [`missing`] names for pipelines.
 const PIPELINES: &str = "pipelines";
@@ -840,18 +872,36 @@ fn cap_placing(since: &mut Option<f64>, capped: &mut bool, wait: &mut Vec<&'stat
     !std::mem::replace(capped, true)
 }
 
-/// Take pipelines off `wait` once they alone have held the screen for [`PIPELINE_CAP_SECS`].
-/// Returns whether that has just happened.
+/// Take pipelines off `wait` once they alone have held the screen for [`PIPELINE_CAP_SECS`]
+/// (the bounce light beside them does not count against them: it has its own limit). Returns
+/// whether that has just happened.
 fn cap_pipelines(since: &mut Option<f64>, capped: &mut bool, wait: &mut Vec<&'static str>, now: f64) -> bool {
-    if wait.as_slice() != [PIPELINES] {
+    // The bounce light alone, between its pipelines and its draw: the count is held ([`carry_pipelines`]).
+    if wait.as_slice() == [BOUNCE_LIGHT] {
+        return false;
+    }
+    if !wait.contains(&PIPELINES) || wait.iter().any(|w| *w != PIPELINES && *w != BOUNCE_LIGHT) {
         *since = None;
         return false;
     }
     if now - *since.get_or_insert(now) < PIPELINE_CAP_SECS {
         return false;
     }
-    wait.clear();
+    wait.retain(|w| *w != PIPELINES);
     !std::mem::replace(capped, true)
+}
+
+/// The pipelines' count across frames that wait for the bounce light alone (its solve, between the
+/// pipelines' compile and its draw, which waits as pipelines do): neither started again nor run on
+/// meanwhile, so the time already spent, a cap already passed too, stays spent.
+fn carry_pipelines(since: &mut Option<f64>, paused: &mut Option<f64>, wait: &[&'static str], now: f64) {
+    if since.is_none() {
+        *paused = None;
+    } else if wait == [BOUNCE_LIGHT] {
+        paused.get_or_insert(now);
+    } else if let (Some(p), Some(s)) = (paused.take(), since.as_mut()) {
+        *s += now - p;
+    }
 }
 
 /// [`missing`] with the residents' and the pipelines' caps applied.
@@ -862,6 +912,7 @@ fn waiting_for(loading: &mut Loading, phys: Option<&PhysState>, scripts: Option<
         let left = loading.start_actors.map_or(0, |a| a.left);
         warn!("loading screen: {left} residents in view still not drawn after {PLACE_CAP_SECS:.0} s; going on without them (drawn after the screen)");
     }
+    carry_pipelines(&mut loading.pipelines_since, &mut loading.pipelines_paused, &wait, now);
     if cap_pipelines(&mut loading.pipelines_since, &mut loading.pipelines_capped, &mut wait, now) {
         warn!("loading screen: pipelines not ready after {PIPELINE_CAP_SECS:.0} s; going on without them");
         loading.pipeline_cap_note = true;
@@ -1042,7 +1093,7 @@ fn finish(
         info!("{what}: the volumetric clouds were drawn behind it, every texel cast");
     }
     loading.last_phases = Some(phases);
-    (loading.pipelines_since, loading.pipelines_capped) = (None, false);
+    (loading.pipelines_since, loading.pipelines_capped, loading.pipelines_paused) = (None, false, None);
     (loading.placing_since, loading.placing_capped) = (None, false);
     // (A door's black clears by itself, `black_fade`: no press waited for.)
     if loading.click_to_exit && !black {
@@ -1087,6 +1138,68 @@ mod tests {
         assert!(missing(&loading, None, None, true).contains(&"the Pip-Boy warm-up"));
         loading.pipboy_warming = false;
         assert!(missing(&loading, None, None, true).is_empty());
+    }
+
+    #[test]
+    fn a_screen_waits_for_the_bounce_light_of_its_destination() {
+        for start in [false, true] {
+            let mut loading = Loading { rtgi_busy: true, ..default() };
+            assert_eq!(missing(&loading, None, None, start), vec![BOUNCE_LIGHT]);
+            loading.rtgi_busy = false;
+            assert!(missing(&loading, None, None, start).is_empty());
+        }
+    }
+
+    /// A made bounce light waiting for its draw is a pipeline wait, under the pipelines' cap, which
+    /// the bounce light's own wait does not start again.
+    #[test]
+    fn the_bounce_lights_draw_waits_as_pipelines_do() {
+        let loading = Loading { rtgi_drawing: true, ..default() };
+        assert_eq!(missing(&loading, None, None, false), vec![PIPELINES]);
+        let loading = Loading { rtgi_drawing: true, pipelines_busy: true, ..default() };
+        assert_eq!(missing(&loading, None, None, false), vec![PIPELINES], "named once");
+        let (mut since, mut capped) = (None, false);
+        let mut wait = vec![PIPELINES, BOUNCE_LIGHT];
+        assert!(!cap_pipelines(&mut since, &mut capped, &mut wait, 1.0));
+        let mut wait = vec![PIPELINES];
+        assert!(!cap_pipelines(&mut since, &mut capped, &mut wait, 1.0 + PIPELINE_CAP_SECS - 0.1), "not started again");
+        assert!(cap_pipelines(&mut since, &mut capped, &mut wait, 1.0 + PIPELINE_CAP_SECS));
+        assert!(wait.is_empty());
+        let mut wait = vec![PIPELINES, BOUNCE_LIGHT];
+        let (mut since, mut capped) = (Some(0.0), false);
+        assert!(cap_pipelines(&mut since, &mut capped, &mut wait, PIPELINE_CAP_SECS));
+        assert_eq!(wait, [BOUNCE_LIGHT], "the bounce light keeps its own limit");
+        let mut wait = vec![PIPELINES, "cells to draw"];
+        assert!(!cap_pipelines(&mut since, &mut capped, &mut wait, 99.0) && since.is_none(), "other waits start it again");
+    }
+
+    /// Pipelines compiled while the bounce light is still being solved, then its draw: the frames
+    /// between hold the count, which goes on from where it was, an exhausted cap staying so.
+    #[test]
+    fn the_pipelines_count_holds_across_the_bounce_lights_solve() {
+        let frame = |since: &mut Option<f64>, capped: &mut bool, paused: &mut Option<f64>, waits: &[&'static str], now: f64| {
+            let mut wait = waits.to_vec();
+            carry_pipelines(since, paused, &wait, now);
+            let noted = cap_pipelines(since, capped, &mut wait, now);
+            (noted, wait)
+        };
+        let (mut since, mut capped, mut paused) = (None, false, None);
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[PIPELINES, BOUNCE_LIGHT], 0.0), (false, vec![PIPELINES, BOUNCE_LIGHT]));
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[BOUNCE_LIGHT], 5.0), (false, vec![BOUNCE_LIGHT]), "the middle frame");
+        assert_eq!((since, paused), (Some(0.0), Some(5.0)), "held, not started again");
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[BOUNCE_LIGHT], 5.9), (false, vec![BOUNCE_LIGHT]));
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[PIPELINES], 6.0), (false, vec![PIPELINES]), "the draw: 5 s spent, 10 left");
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[PIPELINES], 15.9), (false, vec![PIPELINES]));
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[PIPELINES], 16.0), (true, vec![]), "the cap: 15 s of pipelines in all");
+        // A cap already passed before the middle frame stays passed after it.
+        let (mut since, mut capped, mut paused) = (None, false, None);
+        frame(&mut since, &mut capped, &mut paused, &[PIPELINES, BOUNCE_LIGHT], 0.0);
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[PIPELINES, BOUNCE_LIGHT], PIPELINE_CAP_SECS), (true, vec![BOUNCE_LIGHT]));
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[BOUNCE_LIGHT], 16.0), (false, vec![BOUNCE_LIGHT]));
+        assert_eq!(frame(&mut since, &mut capped, &mut paused, &[PIPELINES], 17.0), (false, vec![]), "let go at once, not noted twice");
+        // Another wait starts it again, as before.
+        assert!(!frame(&mut since, &mut capped, &mut paused, &["cells to draw", BOUNCE_LIGHT], 18.0).0);
+        assert_eq!((since, paused), (None, None));
     }
 
     #[test]

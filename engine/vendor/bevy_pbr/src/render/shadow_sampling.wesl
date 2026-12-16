@@ -162,12 +162,22 @@ fn random_rotation_matrix(scale: vec2<f32>, temporal: bool) -> mat2x2<f32> {
 /// Calculates the distance between spiral samples for the given texel size and
 /// penumbra size. This is used for the Jimenez '14 (i.e. temporal) variant of
 /// shadow sampling.
-fn calculate_uv_offset_scale_jimenez_fourteen(texel_size: f32, blur_size: f32) -> vec2<f32> {
+fn calculate_uv_offset_scale_jimenez_fourteen(texel_size: f32, blur_size: f32, is_spot: bool) -> vec2<f32> {
     let shadow_map_size = vec2<f32>(textureDimensions(view_bindings::directional_shadow_textures));
 
+    // NVForever (#6216): world views use game units (70 units/m); convert directional
+    // cascade texel_size back to metres for Bevy's metre-calibrated fudge factor, clamped
+    // to Bevy's calibrated lower bound (0.00390625 m -> ~3.84 texels) so fine cascades
+    // (`ArmsShade`, zoomed C0) do not blow up, while leaving spot lights and non-world
+    // views unchanged.
+    // NVForever (#7061): the caller says whether it samples a spot light (`is_spot`); the
+    // light's kind is no longer guessed from `texel_size`, which on 4096 maps matched
+    // `SPOT_SHADOW_TEXEL_SIZE` (55/4096) for a cascade 55 units across.
+    let is_world_directional = view_bindings::lights.ambient_color.a < 0.0 && !is_spot;
+    let texel_m = select(texel_size, max(texel_size / 70.0, 0.00390625), is_world_directional);
     // Empirically chosen fudge factor to make PCF look better across different CSM cascades
-    let f = map(0.00390625, 0.022949219, 0.015, 0.035, texel_size);
-    return f * blur_size / (texel_size * shadow_map_size);
+    let f = map(0.00390625, 0.022949219, 0.015, 0.035, texel_m);
+    return f * blur_size / (texel_m * shadow_map_size);
 }
 
 fn sample_shadow_map_jimenez_fourteen(
@@ -178,9 +188,10 @@ fn sample_shadow_map_jimenez_fourteen(
     texel_size: f32,
     blur_size: f32,
     temporal: bool,
+    is_spot: bool,
 ) -> f32 {
     let rotation_matrix = random_rotation_matrix(frag_coord_xy, temporal);
-    let uv_offset_scale = calculate_uv_offset_scale_jimenez_fourteen(texel_size, blur_size);
+    let uv_offset_scale = calculate_uv_offset_scale_jimenez_fourteen(texel_size, blur_size, is_spot);
 
     // https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare (slides 120-135)
     let sample_offset0 = (rotation_matrix * utils::SPIRAL_OFFSET_0_) * uv_offset_scale;
@@ -249,18 +260,21 @@ fn search_for_blockers_in_shadow_map(
     return sum.x / sum.y;
 }
 
+// NVForever (#7061): `is_spot` is true for a spot light's map and false for a directional
+// cascade; the Temporal filter scales its radius by it.
 fn sample_shadow_map(
     light_local: vec2<f32>,
     depth: f32,
     array_index: i32,
     frag_coord_xy: vec2<f32>,
     texel_size: f32,
+    is_spot: bool,
 ) -> f32 {
     @if(SHADOW_FILTER_METHOD_GAUSSIAN)
     return sample_shadow_map_castano_thirteen(light_local, depth, array_index);
     @elif(SHADOW_FILTER_METHOD_TEMPORAL)
     return sample_shadow_map_jimenez_fourteen(
-        light_local, depth, array_index, frag_coord_xy, texel_size, 1.0, true);
+        light_local, depth, array_index, frag_coord_xy, texel_size, 1.0, true, is_spot);
     @elif(SHADOW_FILTER_METHOD_HARDWARE_2X2)
     return sample_shadow_map_hardware(light_local, depth, array_index);
     @else
@@ -289,6 +303,7 @@ fn sample_shadow_map_pcss(
     frag_coord_xy: vec2<f32>,
     texel_size: f32,
     light_size: f32,
+    is_spot: bool,
 ) -> f32 {
     // Determine the average Z value of the closest blocker.
     let z_blocker = search_for_blockers_in_shadow_map(
@@ -304,10 +319,10 @@ fn sample_shadow_map_pcss(
     // provide better blurs.
     @if(SHADOW_FILTER_METHOD_TEMPORAL)
     return sample_shadow_map_jimenez_fourteen(
-        light_local, depth, array_index, frag_coord_xy, texel_size, blur_size, true);
+        light_local, depth, array_index, frag_coord_xy, texel_size, blur_size, true, is_spot);
     @else   // SHADOW_FILTER_METHOD_TEMPORAL
     return sample_shadow_map_jimenez_fourteen(
-        light_local, depth, array_index, frag_coord_xy, texel_size, blur_size, false);
+        light_local, depth, array_index, frag_coord_xy, texel_size, blur_size, false, is_spot);
 }
 
 // Point-sampled directional shadow depth lookup for blocker search (no bilinear silhouette
@@ -379,7 +394,7 @@ fn nvf_sample_directional_pcss(
     // own PCSS still filters there; a thin caster (a wire, a fence rail, grass) between the
     // taps keeps its shadow instead of the fragment being lit at once.
     if (blocker_count <= 0.0) {
-        return sample_shadow_map(light_local, depth, array_index, frag_coord_xy, texel_size);
+        return sample_shadow_map(light_local, depth, array_index, frag_coord_xy, texel_size, false);
     }
 
     let blocker_dist = (blocker_dz_sum / blocker_count) / max(z_per_unit, 1e-7);
@@ -397,7 +412,7 @@ fn nvf_sample_directional_pcss(
     }
     return shadow * inv_n;
     } @else {
-    return sample_shadow_map(light_local, depth, array_index, frag_coord_xy, texel_size);
+    return sample_shadow_map(light_local, depth, array_index, frag_coord_xy, texel_size, false);
     }
 }
 

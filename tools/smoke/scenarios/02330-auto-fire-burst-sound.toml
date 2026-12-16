@@ -1,0 +1,18 @@
+[[scenario]]
+name = "auto-fire-burst-sound"
+source = "#1098: an automatic weapon's shots cut out in sustained fire; the sound voice limit (sfx.rs MAX_SAME, 8 of one SOUN) refused the newest shots. Now a sound at its limit takes over the oldest voice of the same SOUN"
+note = "the 10mm SMG (00004321, automatic, 9 shots a second, 30 rounds) fired into the sky above Goodsprings for 3 s (each `fire` press toggles the trigger: held, then let go): about 27 shots of WPN10mmSMGFire2D"
+areas = ["audio", "combat"]
+paths = ["engine/nvf-play/src/sfx.rs", "engine/nvf-play/src/audio_out.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "00004321", NVF_PLAY_TEST_GIVE = "00004241:60", NVF_PLAY_TEST_CONTROL = "4:weapon,8:fire,11:fire" }
+args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--pitch", "60", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'sfx: WPN10mmSMGFire2D: (?P<n>\d+) started', range = [20, 40], label = "every shot of the 3 s burst starts its sound" },
+  { re = 'sfx: WPN10mmSMGFire2D: .* (?P<n>\d+) refused at the voice limit', range = [0, 0], label = "none of the burst's shots is refused (#1098: some were)" },
+  { re = 'not started at the voice limit, at most (?P<n>\d+) one-shots at once', range = [1, 64], label = "the voices stay within the limit" },
+  { re = 'sfx files: (?P<n>\d+) sounds began in the frame they were asked for, \d+ later while their file was read', range = [10, 100000], label = "#1428: the exit report's sfx files line, with at least 10 sounds of the run beginning to play in the frame they were asked for (their file already decoded and, since #2217, no wait for a voice slot either: counted from the request to the actual start; it does not check how late the others were)" },
+  { re = 'sfx files: \d+ sounds began in the frame they were asked for, \d+ later while their file was read \(\d+ more than one frame later, at most (?P<n>\d+) frames\)', range = [0, 3], label = "#1428: no sound of the run began more than 3 frames after it was asked for (start delays growing; since #2217 from the request to the actual start, a wait for a voice slot's fade included)" },
+  { re = 'sfx hard stops: 0 steals, 0 loop stops, 0 script stops, 0 ambient stops, 0 radio stops, 0 voice stops', label = "#2217: no playing sound cut mid-waveform (each stop fades out)" },
+  { re = 'sfx declicks: (?P<n>\d+) steals', range = [1, 100000], label = "#2217: the shots over the oldest voice fade it out first" },
+]

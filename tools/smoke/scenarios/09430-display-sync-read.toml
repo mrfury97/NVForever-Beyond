@@ -1,0 +1,13 @@
+[[scenario]]
+name = "display-sync-read"
+source = "#1082: the second half of the display sync round trip: a new start in display-sync-write's home takes Variable refresh from NVForever.ini and sets its cap at the start"
+areas = ["renderer", "settings"]
+paths = ["engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/settings.rs"]
+env = { NVFOREVER_HOME = "display-sync-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68375,4800,8700"]
+run_seconds = 12
+expect = [
+  { re = 'settings: \d+ of \d+ switch\(es\) read from .*NVForever\.ini, \d+ changed: (.*, )?display-sync Variable refresh', label = "the stored choice is set at the start" },
+  { re = 'frame pace: variable refresh, at most \d+ fps \(the monitor.s \d+ Hz\), vsync on', label = "and its cap" },
+]
+forbid = [{ text = "from the old vsync=", label = "display-sync= is stored, so the old switch is not read" }]

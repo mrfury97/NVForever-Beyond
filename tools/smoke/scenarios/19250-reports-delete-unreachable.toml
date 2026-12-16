@@ -1,0 +1,15 @@
+[[scenario]]
+name = "reports-delete-unreachable"
+source = "#2055, docs/design/player-reports.md section 6: Settings > Gameplay > Reports > Reports already sent > Delete them now; with no server answering, it says so and keeps the IDs to try again (engine/nvforever/src/reports/delete.rs)"
+areas = ["reports"]
+paths = ["engine/nvforever/src/reports/delete.rs", "crates/fnv-install/src/reports.rs"]
+# Port 9 on this machine refuses connections: never the project's server.
+env = { NVFOREVER_HOME = "reports-delete-home", NVF_REPORTS = "1", NVF_REPORTS_ENDPOINT = "http://127.0.0.1:9", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "6:14", NVF_PLAY_TEST_SETTINGS = "7:reports-delete=Delete them now" }
+args = ["--play", "--cell", "Goodsprings"]
+run_seconds = 20
+expect = [
+  "settings: reports-delete Deleting…",
+  "reports: deleting the reports sent from this PC failed",
+  "run log: the game exited normally",
+]
+forbid = [{ text = "the server was asked to delete", label = "a deletion reported done with no server" }]

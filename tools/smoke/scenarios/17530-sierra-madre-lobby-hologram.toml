@@ -1,0 +1,22 @@
+[[scenario]]
+name = "sierra-madre-lobby-hologram"
+source = "#1424: in the Sierra Madre lobby the starlet hologram (NVDLC01StarletHologramLobby, its effect shader NVDLC01HologramNeutral) is drawn see-through; its boxing tape's skinned shapes, hung rigidly from the hand, had no skin, and every blended draw of them was a GPU validation error until the run stopped"
+note = "before the fix 4 of 5 runs stopped after 20 rendering errors right after `covers 21 meshes`; after it 3 of 3 ran clean with the effect on and the actor alpha switching"
+areas = ["effect-shaders", "render"]
+paths = ["engine/nvforever/src/effect_shaders.rs", "engine/nvforever/src/weapons.rs", "engine/nvforever/src/anim_objects.rs", "engine/nvf-assets/src/actor.rs"]
+args = ["--cell", "NVDLC01Lobby", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  { re = 'effect shader: NVDLC01HologramNeutral covers \d+ meshes of NVDLC01StarLobby \(overlays on [1-9]', label = "the hologram's effect shader covers it, with overlays on its see-through body (#3017: 0 before)" },
+  { re = 'actor alpha: NVDLC01StarLobby', label = "the hologram is drawn see-through" },
+  { text = "effect shader: NVDLC01HologramNeutral on NVDLC01StarLobby (fill and darkening edge, until stopped)", label = "#3017: the hologram's inverse edge darkens (flags 0x18 in the maintainer's decode)" },
+]
+order = [[
+  { re = 'effect shader: NVDLC01HologramNeutral covers \d+ meshes of NVDLC01StarLobby', label = "the membrane covers the hologram" },
+  { re = 'effect shader: NVDLC01HologramNeutral on NVDLC01StarLobby fades with its actor to 0\.70 \([1-9]\d* overlays on \d+ meshes\)', label = "#3017: then its flicker to 0.70 fades the membrane with its overlays still live (the alpha changes 0.00/0.70/1.00 were logged in runs of 2026-11-20)" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { re = 'effect shader: NVDLC01Hologram\w+: fill texture .* not found', label = "#3017: a hologram colour's fill texture missing" },
+  { re = 'effect shaders by script on \S+: (?:\S+, )*NVDLC0[13]Hologram\w+, (?:\S+, )*NVDLC0[13]Hologram\w+', label = "#3017: two hologram colours on one hologram" },
+]

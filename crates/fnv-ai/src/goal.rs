@@ -286,12 +286,6 @@ pub enum Trigger {
     Never,
 }
 
-/// How far inside a trigger box's sides a target is walked to ([`Trigger::lead_point`])
-/// [our choice].
-const LEAD_MARGIN: f32 = 48.0;
-/// The share of a trigger radius a target is walked to within [our choice].
-const LEAD_INSIDE_RADIUS: f32 = 0.75;
-
 /// How much of an actor is tested against a trigger location's volume: its feet, its
 /// middle and its head, this far apart [our choice; the game tests the actor's
 /// collision object against trigger volumes, docs/spec-notes/level-design.md §11.2].
@@ -337,54 +331,6 @@ impl Trigger {
         }
     }
 
-    /// Where to walk a target standing at `target` so that it is in the trigger
-    /// location: the nearest point a little inside its volume, or inside its radius,
-    /// at the target's height. `None` for a cell or no room.
-    pub fn lead_point(&self, game: &Game, feet: Place, target: Place) -> Option<[f32; 3]> {
-        let toward = |centre: Place, radius: f32| -> Option<[f32; 3]> {
-            if centre.space != target.space || radius <= 0.0 {
-                return None;
-            }
-            let (dx, dy) = (target.pos[0] - centre.pos[0], target.pos[1] - centre.pos[1]);
-            let len = dx.hypot(dy);
-            let keep = radius * LEAD_INSIDE_RADIUS;
-            if len <= keep {
-                return Some(target.pos);
-            }
-            Some([centre.pos[0] + dx / len * keep, centre.pos[1] + dy / len * keep, target.pos[2]])
-        };
-        match self {
-            Trigger::NearReference { reference, radius } => {
-                let place = place_of_ref(game, *reference)?;
-                if place.space != target.space {
-                    return None;
-                }
-                match game.world.placed.get(*reference).and_then(|p| p.primitive.map(|prim| (p, prim))) {
-                    Some((placed, prim)) if !prim.sphere => {
-                        let (pos, rot) = game.world.peek(*reference).map_or((placed.pos, placed.rot), |s| (s.pos, s.rot));
-                        let r = fnv_world::transform::ref_rotation(rot);
-                        let scale = placed.scale.filter(|s| *s > 0.0).unwrap_or(1.0);
-                        let d = [target.pos[0] - pos[0], target.pos[1] - pos[1], target.pos[2] - pos[2]];
-                        let mut local = [0, 1, 2].map(|i| (r[i] * d[0] + r[3 + i] * d[1] + r[6 + i] * d[2]) / scale);
-                        // x and y into the box, a margin inside its sides; the height kept.
-                        for (i, l) in local.iter_mut().enumerate().take(2) {
-                            let half = prim.bounds[i];
-                            let keep = (half - LEAD_MARGIN.min(half / 2.0)).max(0.0);
-                            *l = l.clamp(-keep, keep);
-                        }
-                        let w = [0, 1, 2].map(|i| (r[3 * i] * local[0] + r[3 * i + 1] * local[1] + r[3 * i + 2] * local[2]) * scale);
-                        Some([pos[0] + w[0], pos[1] + w[1], target.pos[2]])
-                    }
-                    Some((_, prim)) => toward(place, prim.bounds[0]),
-                    None => toward(place, *radius),
-                }
-            }
-            Trigger::Near { place, radius } => toward(*place, *radius),
-            Trigger::NearActor { radius } => toward(feet, *radius),
-            Trigger::None | Trigger::InCell(_) | Trigger::Never => None,
-        }
-    }
-
     /// Whether the trigger location is a place a target can be in: a volume, a radius
     /// above 0 or a cell. A reference with radius 0 and no volume of its own is not.
     pub fn has_room(&self, game: &Game) -> bool {
@@ -417,6 +363,10 @@ pub fn cell_of_place(refs: &RefTable, place: &Place) -> Option<FormId> {
         Space::World(w) => refs.world_grid.get(&FormId(w))?.get(&fnv_world::cell_of(place.pos[0], place.pos[1])).copied(),
     }
 }
+
+/// How near the seat an actor sent to one stops: furniture takes it the last steps
+/// (`nvforever` `furniture.rs`) [design].
+pub const SEAT_REACH: f32 = 64.0;
 
 /// Where a reference is now (moved references included).
 pub fn place_of_ref(game: &Game, r: FormId) -> Option<Place> {
@@ -544,6 +494,14 @@ fn route_from(game: &Game, start: FormId, repeatable: bool) -> Option<Route> {
 /// from it [documented: Patrol Package; observed: GSVictorRef, packages.md §3]. A Patrol
 /// with another location goes to that location [hypothesis].
 pub fn resolve(game: &Game, nav: &NavGraph, actor: FormId, def: &PackageDef) -> Goal {
+    // A seat the actor was sent to over its package (`fnv_game::armwrestle_table`): it
+    // goes there, whatever the package says [design].
+    if let Some(seat) = game.extra.get(&actor).and_then(|e| e.seat_override) {
+        return match place_of_ref(game, seat) {
+            Some(place) => Goal::Near { place, radius: SEAT_REACH, reference: Some(seat) },
+            None => Goal::Missing("the seat it was sent to is in no cell"),
+        };
+    }
     match def.ty {
         // A Use Weapon package stands at its location to shoot (`fnv_game::use_weapon`).
         PackageType::Travel | PackageType::Sandbox | PackageType::Sleep | PackageType::Eat | PackageType::Guard | PackageType::Wander | PackageType::Patrol | PackageType::UseWeapon => {}
@@ -680,7 +638,11 @@ fn follow(game: &Game, actor: FormId, def: &PackageDef) -> Goal {
         Some(TargetKind::Reference(Some(r))) => r,
         Some(TargetKind::LinkedReference) => match linked {
             Some(l) => l,
-            None => return Goal::Missing("the actor has no linked reference to follow"),
+            // Chosen all the same (`PackageDef::needs_linked_ref`), the package leaves the
+            // actor where it stands [observed: the Primm NCR trooper 0x00156FF5, no XLKR,
+            // stayed on its editor position on DefaultFollowLinkedClose in all four census
+            // samples, issue #6030].
+            None => return Goal::Here,
         },
         Some(TargetKind::Reference(None)) => {
             return Goal::Missing("the reference to follow is not in the load order")
@@ -892,6 +854,23 @@ fn flee(game: &Game, nav: &NavGraph, actor: FormId, def: &PackageDef) -> Goal {
     Goal::Flee(Flee { from, distance: if n > 0 { n as f32 } else { flee_distance(game, actor) }, to })
 }
 
+/// Height of a floor for the furniture and idle markers an actor's package gives it:
+/// objects further above or below the actor than this are on another floor
+/// [our choice; the cap predates #7367].
+pub const SAME_FLOOR: f32 = 200.0;
+
+/// Whether an object `dz` units above (or below, negative) the actor may be used by a
+/// package whose reach across the floor is `reach`. A package of the whole cell
+/// ("in cell", infinite reach) uses every floor of it: a Sleep package's bed may be
+/// anywhere in the cell [documented: GECK wiki, Sleep Package; docs/design/actor-behaviour.md],
+/// a sandbox's objects come from the whole cell [design: actor-behaviour.md, Location
+/// radius]; one with a radius keeps to the actor's floor [design, #7367]. A sandbox object
+/// the actor finds no way to waits out the failed-route delays like any other
+/// (`Sandbox::failed`).
+pub fn on_reachable_floor(reach: f32, dz: f32) -> bool {
+    reach.is_infinite() || dz.abs() < SAME_FLOOR
+}
+
 /// The furniture a package gives an actor that has arrived at `at`, if any:
 /// - the package's location, when that reference (or the linked reference it names) is
 ///   furniture [observed: under Travel
@@ -903,14 +882,17 @@ fn flee(game: &Game, nav: &NavGraph, actor: FormId, def: &PackageDef) -> Goal {
 /// - for an Eat package, the nearest seat within 256 units [documented: "sitting down
 ///   if furniture is available", Eat Package; the distance is our choice].
 ///
-/// Furniture given to another actor (`taken`: furniture to its user) is left alone.
+/// Furniture others hold (`held`, [`crate::Ai::held`]: kept for another actor, or the
+/// player or another actor is on it) is left alone, but for a bench's free seat (#5544),
+/// and so is a bed searched for that someone else owns (#5582); a bed the package names
+/// or links to is used whoever owns it.
 /// Sandbox and Wander packages choose for themselves (`crate::sandbox`). What the actor
 /// has no clips for is not given; what is searched for is not a cross either, what is
 /// named or linked may be ([`crate::furniture`]).
-pub fn package_furniture(game: &Game, taken: &std::collections::BTreeMap<FormId, FormId>, actor: FormId, def: &PackageDef, at: Place, eligibility: &mut crate::furniture::Eligibility) -> Option<FormId> {
+pub fn package_furniture(game: &Game, held: &crate::furniture::Held, actor: FormId, def: &PackageDef, at: Place, eligibility: &mut crate::furniture::Eligibility) -> Option<FormId> {
     let refs = game.world.placed;
     let flags = |r: FormId| refs.get(r).and_then(|p| game.data.furniture.get(&p.base)).copied();
-    let free = |r: &FormId| taken.get(r).is_none_or(|a| *a == actor);
+    let free = |r: &FormId| held.open(game, eligibility, *r);
     let loc = def.location?;
     // The package's place as one reference: a specific one, or the actor's linked
     // reference [observed: the crucified Powder Gangers of Nipton (vNiptonSurvivorCrucifix
@@ -935,6 +917,9 @@ pub fn package_furniture(game: &Game, taken: &std::collections::BTreeMap<FormId,
         _ => return None,
     };
     let cell = cell_of_place(refs, &at)?;
+    // Within the reach across the floor, on the actor's floor unless the package is the
+    // whole cell; the nearest in three dimensions, so a bed on the actor's floor wins over
+    // one about as far across but a floor up or down [design, #7367].
     let near: Vec<(f32, FormId)> = refs
         .by_cell
         .get(&cell)?
@@ -942,10 +927,13 @@ pub fn package_furniture(game: &Game, taken: &std::collections::BTreeMap<FormId,
         .filter(|r| free(r) && flags(**r).is_some_and(|f| f & want != 0))
         .filter_map(|r| {
             let p = refs.get(*r)?;
-            let d = (p.pos[0] - at.pos[0]).hypot(p.pos[1] - at.pos[1]);
-            (d <= reach && (p.pos[2] - at.pos[2]).abs() < 200.0).then_some((d, *r))
+            let [dx, dy, dz] = [p.pos[0] - at.pos[0], p.pos[1] - at.pos[1], p.pos[2] - at.pos[2]];
+            (dx.hypot(dy) <= reach && on_reachable_floor(reach, dz)).then(|| (dx.hypot(dy).hypot(dz), *r))
         })
         .collect();
     let excluded = eligibility.excluded_casual(game, actor, near.iter().map(|x| x.1));
-    near.into_iter().filter(|x| !excluded.contains(&x.1)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+    // A bed searched for is one the actor may sleep in (`furniture::may_sleep_in`, #5582);
+    // a seat of an Eat package is not held to its owner.
+    let open = |r: FormId| want != furniture::SLEEP || crate::furniture::may_sleep_in(game, actor, r);
+    near.into_iter().filter(|x| !excluded.contains(&x.1) && open(x.1)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "dialogue-zoom-victor"
+source = "docs/design/dialogue-play.md §8.8: a robot is framed by its drawn height, not a human's head: in the original the whole upper machine is in view, the screen about 0.25 of the height with its centre at 0.44"
+note = "Goodsprings' Victor (GSVictorRef 0x001073E8) is put 150 units in front of the player at 3 s, faced at 5 s and talked to at 7 s. Shot victor_settled.png to compare with the original's. The view's range is the rule's for his meshes, 187 tall in the bind pose: a run outside it first asks what the hit volume says (the 'drawn N tall' in the line)"
+areas = ["dialogue", "camera", "creatures"]
+paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/hitvol.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x001073E8:player:150:0:0", NVF_PLAY_TEST_FACE = "5:001073E8", NVF_PLAY_TEST_TALK = "7:0x001073E8=", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_SHOTS = "10:victor_settled.png" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+run_seconds = 34
+order = [[
+  { re = 'dialogue zoom: in on \S+ \(its head as drawn\): .*; view (?P<n>\d+) units tall \(drawn \d+ tall\)', range = [100, 135], label = "Victor is framed by his height, on his head bone" },
+  { re = 'dialogue: conversation with \S+ ended', label = "the conversation with Victor ends" },
+  { re = 'dialogue zoom: out from \d+ units: the view is back at vertical (?P<n>[\d.]+)°', range = [59.8, 59.8], label = "the field of view is given back after Victor" },
+]]

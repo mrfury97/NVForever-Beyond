@@ -1,0 +1,13 @@
+[[scenario]]
+name = "pipboy-glove-vault-suit"
+source = "#1067 (docs/spec-notes/actors.md §2.3): the vault suits' BIPL list `BaseFemale` holds the bare hands (ARMA `BaseFemaleGloveL` lefthand.nif, `BaseFemaleGloveR` righthand.nif); with the always-worn Pip-Boy Glove (Left Hand) both left hands were drawn, overlapping. A bare-hand addon now gives way to a worn item in its slot"
+note = "the player wears the Vault 21 Jumpsuit (VaultSuit21 0x00104184) in Goodsprings; third person, the camera turned to the player's front at 6 s, a frame at 7 s (one left hand, the Pip-Boy Glove's)"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/resolve.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "00104184", NVF_PLAY_TEST_CONTROL = "5:view,5.4:zoom=120,5.8:orbit=160:5", NVF_PLAY_TEST_SHOTS = "7:pipboy_glove_vault_suit.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 9
+expect = [
+  { re = 'player body: armour drawn \["PipBoy", "PipBoyGlove", "VaultSuit21", "BaseFemaleGloveR"\]', label = "the suit with its right bare hand and the Pip-Boy Glove" },
+  { re = 'player body: armour drawn \[[^\]]*"BaseFemaleGloveL"', count = 0, label = "the suit's left bare hand is left out under the Pip-Boy Glove" },
+]

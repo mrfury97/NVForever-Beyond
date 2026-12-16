@@ -1,0 +1,30 @@
+[[scenario]]
+name = "tiles-pipboy-default"
+source = "[design, #2215] ui-tile-tree.md section 6.2: with no TileMenus key or test-aid list, the six Pip-Boy menus use their files; the device tour of tiles-pipboy-all, then a quantity prompt over ITEMS"
+note = "[design, #2215] No NVF_PLAY_TEST_TILE_MENUS override: runner.py strips inherited aids; empty NVFOREVER_HOME clears any inherited custom home, so SettingsFile skips the player INI in this unattended run. The prompt repeats tiles-items-quantity after the tour; the drop aid reopens ITEMS on Aid, A accepts."
+areas = ["ui", "pipboy", "menus"]
+paths = ["crates/fnv-install/src/lib.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/tiles/repair_menu.rs", "engine/nvf-play/src/tiles/item_mod_menu.rs", "engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs"]
+env = { NVFOREVER_HOME = "", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_GIVE = "00015169:9", NVF_PLAY_TEST_DROP = "45:00015169:ask", NVF_PLAY_TEST_KEYS = "49:a", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "8:call:player:AddItemHealthPercent:Weap10mmPistol:1:0.4,8.3:call:player:AddItemHealthPercent:Weap10mmPistol:2:0.3,8.6:call:player:AddItem:ModNV10mmPistolExtMags:1,9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=stats,13.5:tab=0,14.5:tab=1,15.5:tab=2,16.5:tab=3,17.5:tab=4,18.5:page=items,19:tab=0,20:tab=1,21:tab=2,22:tab=3,23:tab=4,24:tab=0,25:mod=open,27:mod=cancel,28:repair=open,30:click=855:148,31.5:page=data,32:tab=0,34:tab=1,36:tab=2,37.5:tab=3,39:tab=4,41:close,47.5:click=250:151,51:close", NVF_PLAY_TEST_SHOTS = "14:tiles_all_status.png,16:tiles_all_skills.png,19.5:tiles_all_weapons.png,21.5:tiles_all_aid.png,26:tiles_all_mod.png,29:tiles_all_repair.png,33:tiles_all_local.png,35:tiles_all_world.png,37:tiles_all_quests.png,38.5:tiles_all_misc.png,40:tiles_all_radio.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 54
+expect = [
+  { re = 'tiles: QuantityMenu drawn from tiles \(\d+ file tiles, 0 code tiles\)', label = "default tour: the default quantity prompt draws its file" },
+  { re = 'menu: AmountOk: Dropped Stimpak x\d+', count = 1, label = "default tour: the default prompt accepts once" },
+  { text = "test aid: pipboy clicked the screen", label = "default tour: the click under the prompt was made" },
+  { text = "tiles: InventoryMenu Select", count = 0, label = "default tour: the prompt blocks the underlying row" },
+  { re = 'tiles: \[UI\] TileMenus=StatsMenu,InventoryMenu,RepairMenu,ItemModMenu,MapMenu,QuantityMenu \(from default\):', label = "default tour: the six menus selected by the missing list" },
+  { re = 'tiles: StatsMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', min = 1, label = "default tour: STATS from its file" },
+  { re = 'tiles: InventoryMenu page from tiles: ', min = 1, label = "default tour: ITEMS from its file" },
+  { text = "tiles: ItemModMenu ready: drawn from tiles", min = 1, label = "default tour: the weapon mod menu from its file" },
+  { re = 'tiles: RepairMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', min = 1, label = "default tour: the repair page from its file" },
+  { text = "tiles: RepairMenu Cancel on its tiles", count = 1, label = "default tour: the repair page left by its own Cancel" },
+  { text = "tiles: MapMenu draws local map from tiles", min = 1, label = "default tour: Local Map from its file" },
+  { text = "tiles: MapMenu draws world map from tiles", min = 1, label = "default tour: World Map from its file" },
+  { text = "tiles: MapMenu draws radio from tiles", min = 1, label = "default tour: Radio from its file" },
+  { re = 'tiles: MapMenu (local map|world map|quests|misc|radio) frames: [1-9]\d* from tiles, 0 by hand after a failed pass, 0 by hand with nothing prepared', min = 5, label = "default tour: each DATA tab's visit: no frame by hand while the Pip-Boy is up" },
+  { re = 'tiles: MapMenu (local map|world map|quests|misc|radio) frames: \d+ from tiles, [1-9]\d* by hand after a failed pass', count = 0, label = "default tour: no DATA tab fell back after a failed pass" },
+  { re = '(StatsMenu|InventoryMenu|RepairMenu|ItemModMenu|MapMenu) drawn by hand', count = 0, label = "default tour: no page warned of a fallback" },
+  { re = 'tiles: ItemModMenu no longer drawn from tiles after [1-9]\d* passes: closed', count = 1, label = "default tour: the mod menu drawn from tiles until it closed" },
+  { text = "pipboy: menu code 1061", label = "default tour: mod menu code" },
+  { text = "pipboy: menu code 1035", label = "default tour: repair menu code" },
+]

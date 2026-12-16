@@ -1,0 +1,14 @@
+[[scenario]]
+name = "time-lapse"
+source = "CLAUDE.md: after sky or lighting changes, the day/night time-lapse (a full day in about 20 s)"
+areas = ["sky", "lighting"]
+paths = [
+  "engine/nvforever/src/sky*", "engine/nvforever/src/lights.rs", "crates/fnv-world/src/sky.rs",
+  "crates/fnv-world/src/lighting.rs", "crates/fnv-sim/src/clock.rs",
+]
+args = ["--cell", "Goodsprings", "--play", "--hour", "17", "--time-scale", "1.2"]
+run_seconds = 28
+expect = [
+  # one "time-lapse" log line per game hour, 24 or more
+  { re = '^.*time-lapse \S.*\(\d+ hours passed\)', min = 24 },
+]

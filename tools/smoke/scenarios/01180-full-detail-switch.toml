@@ -1,0 +1,26 @@
+[[scenario]]
+name = "full-detail-switch"
+source = "[design, #2701] docs/design/graphics-enhanced.md §3.20 Sizes (engine/nvforever/src/full_detail.rs): the settings page's Full-detail scenery row goes to 9 x 9 while the game runs at Goodsprings noon, the ring comes on and streams in; then to 7 x 7 (the outer cells fade out) and Off, without a rendering or validation error; the exit summary names the last size the ring had"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/full_detail.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/graphics.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:12,24:28", NVF_PLAY_TEST_SETTINGS = "11:full-detail=9 x 9,25:full-detail=7 x 7,26.5:full-detail=Off" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 32
+order = [[
+  "settings: full-detail 9 x 9",
+  { text = "full detail: 9 x 9 ring (radius 4)", label = "the row turns the ring on at 9 x 9 in play" },
+  "settings: full-detail 7 x 7",
+  { text = "full detail: 7 x 7 ring (radius 3)", label = "made smaller in play" },
+  "settings: full-detail Off",
+  { re = 'full detail summary: 7x7, (?P<n>\d+) cells', range = [1, 500], label = "the exit summary: cells were spawned while it was on; 7 x 7 the last size it had" },
+]]
+expect = [
+  { re = 'graphics: .*full-detail scenery 9 x 9', label = "the graphics line names the ring" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the ring changes size" },
+  { text = "Shader validation error", label = "a shader that does not validate while the ring changes size" },
+  { text = "Validation Error", label = "a graphics API validation error while the ring changes size" },
+  { text = "panicked", label = "a panic while the ring changes size" },
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

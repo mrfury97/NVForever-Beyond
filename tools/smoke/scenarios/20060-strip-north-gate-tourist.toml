@@ -1,0 +1,20 @@
+[[scenario]]
+name = "strip-north-gate-tourist"
+source = "Issue #4990 and docs/spec-notes/actor-behaviour.md: the Strip North Gate's vanilla trigger sends the Securitrons after VFSVaporizedTouristREF."
+note = "Arrive outside the kill zone in FreesideWorld. Enable the initially disabled tourist at his editor location at 6 s. His vanilla package walks him into the kill zone at about 15 s. The gate's OnTrigger starts combat and the Securitrons must shoot and kill him before the run ends."
+areas = ["combat", "alert", "scripts"]
+paths = ["crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/combat_group.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvf-play/src/script_trigger.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:enable:VFSVaporizedTouristREF" }
+args = ["--play", "--plugins", "FalloutNV.esm", "--world", "FreesideWorld", "--pos=-6850,-10120,1040", "--heading", "40", "--hour", "13", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 24
+order = [[
+  { text = "script: VFSVaporizedTouristREF entered trigger VFSVegasAnnihilationVolumeREF", label = "the tourist walks into the gate's kill zone" },
+  { re = 'npc combat: VFSSecuritron(?:Greeter|[1-4])REF .* opens fire on VFSVaporizedTouristREF', label = "a gate Securitron fires at the tourist" },
+  { re = 'battle: VFSVaporizedTouristREF 0x00169CC2 killed by VFSSecuritron(?:Greeter|[1-4])REF', label = "a Securitron kills the tourist before the run ends" },
+]]
+expect = [
+  { gap = ["script: VFSVaporizedTouristREF entered trigger VFSVegasAnnihilationVolumeREF", { re = 'battle: VFSVaporizedTouristREF 0x00169CC2 killed by VFSSecuritron(?:Greeter|[1-4])REF' }], range = [0, 7], label = "the tourist dies within seven seconds of entering" },
+]
+forbid = [
+  { text = "script: player entered trigger VFSVegasAnnihilationVolumeREF", label = "the observing player stays outside the kill zone" },
+]

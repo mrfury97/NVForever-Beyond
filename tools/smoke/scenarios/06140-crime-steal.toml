@@ -1,0 +1,22 @@
+[[scenario]]
+name = "crime-steal"
+source = "owner's playtest list 2 (2026-10-12): stealing in front of the owner turns him hostile and costs karma (docs/spec-notes/crime-karma.md §3.1, §8); #5551: he first tries to take the carton back for 20 s (procedure 47), then attacks"
+note = "the player is put at Chet's counter at 14 s (after the add-ons' start-up message boxes) and takes the carton of cigarettes 0x00106D34 behind it at 20 s; Chet's store is his (CELL XOWN GSChet), public; his take-back runs 20 s of game time, so he fights at about 40 s"
+areas = ["crime", "karma"]
+paths = ["crates/fnv-game/src/crime.rs", "crates/fnv-game/src/functions/ai_state.rs", "engine/nvf-play/src/crime.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/model.rs", "engine/nvf-play/src/reticle.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOTO = "14:-400:540:560", NVF_PLAY_TEST_SCRIPT = "20:activate:0x00106D34", NVF_PLAY_TEST_CONSOLE = "28:GSChetRef.getcurrentaiprocedure;28.4:close" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 50
+order = [[
+  { re = 'crime: the player took .* \(0x00106D34\) x1, owned by someone else', label = "the carton taken is theft" },
+  { re = 'crime: karma -5 for stealing', label = "karma -5 for the theft" },
+  { re = 'crime: theft against GSChet .*turned on the player: \[\]', label = "Chet saw it and does not turn at once" },
+  { re = 'crime: GSChetRef 0x00104C79 tries to take .* back before attacking', label = "Chet tries to take the carton back" },
+  { re = 'console: GetCurrentAIProcedure on GSChetRef >> 47\.00', label = "meanwhile his procedure reads 47 TAKE_BACK_ITEM" },
+  { re = "crime: GSChetRef 0x00104C79's take-back ended: it turned on the player", label = "the take-back runs out and Chet turns on the player" },
+  { re = 'GSChet 00104C79 \w+ → Combat', label = "Chet fights after the take-back" },
+]]
+expect = [
+  { re = 'crime summary: 1 thefts \(1 seen\)', label = "crime summary: one theft, seen" },
+]
+forbid = [{ re = 'the player died', label = "the player dies" }]

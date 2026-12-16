@@ -232,7 +232,7 @@ pub fn decode_rect(bytes: &[u8], rect: Option<[u32; 4]>, max: u64) -> Result<Tex
 /// the image spans, [`mask_span`]), up to one texel an interface unit of the size it is
 /// drawn at (`drawn`, in units), and the source's alone when that would pass
 /// [`MAX_TEXELS`] [design: #1833 review, so a small picture stretched over a panel keeps
-/// its mask's detail].
+/// its mask's detail]. A side past [`MAX_SIDE`] counts as past the budget (#7631).
 pub fn resolution(across: (usize, usize), mask: Option<(usize, usize)>, drawn: (f64, f64)) -> (usize, usize) {
     let Some((mw, mh)) = mask else { return across };
     let up = |a: usize, m: usize, d: f64| {
@@ -240,17 +240,17 @@ pub fn resolution(across: (usize, usize), mask: Option<(usize, usize)>, drawn: (
         a.max(m.min(d))
     };
     let out = (up(across.0, mw, drawn.0), up(across.1, mh, drawn.1));
-    if out.0 as u64 * out.1 as u64 > MAX_TEXELS {
+    if out.0 as u64 * out.1 as u64 > MAX_TEXELS || out.0 > MAX_SIDE || out.1 > MAX_SIDE {
         across
     } else {
         out
     }
 }
 
-/// The longest side of an image [`oversized`] bakes, in texels: wgpu's default
-/// `max_texture_dimension_2d`, the cap `crate::intro` puts on a film's frame too [design:
-/// #1833 review, a longer image is one the GPU refuses].
-pub const MAX_SIDE: usize = 8192;
+/// The longest side of an image this module bakes, in texels: wgpu's default
+/// `max_texture_dimension_2d`, the cap `crate::intro` puts on a film's frame too
+/// ([`repeat::MAX_SIDE`]) [design: #1833 review, a longer image is one the GPU refuses].
+pub const MAX_SIDE: usize = repeat::MAX_SIDE as usize;
 
 /// An [`oversized`] box: its repeats' texels, its node in units, the texels baked.
 pub type Oversized = ((usize, usize), (f64, f64), (usize, usize));
@@ -944,6 +944,10 @@ mod tests {
         // Past the largest image: the picture's texels alone.
         assert_eq!(resolution((1, 1), Some((4096, 4096)), (5000.0, 5000.0)), (1, 1));
         assert_eq!(resolution((1, 1), Some((4, 4)), (f64::NAN, -1.0)), (1, 1));
+        // A side past the longest image (a long, thin box under a long mask, #7631): the
+        // picture's texels alone too, though the texels in all are few.
+        assert_eq!(resolution((1, 1), Some((12000, 1)), (17643.0, 2.0)), (1, 1));
+        assert_eq!(resolution((1, 1), Some((8192, 1)), (17643.0, 2.0)), (8192, 1));
         // The mask's texels an image spans: all of them over a whole picture once, a part
         // over an atlas piece, past them over a `tile` box's repeats.
         assert_eq!(mask_span((4, 1), (1, 1), (1, 1)), (4, 1));

@@ -18,6 +18,16 @@ pub enum Page {
     Perks,
 }
 
+/// How many lines a description reaches past its box, measured when a row was drawn, and
+/// the row it was measured for. A scroll asked on another row (chosen in the same update,
+/// not drawn yet) cannot use it: that row's text has not been measured (#7553, BUG-0075).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextReach {
+    pub page: Page,
+    pub row: usize,
+    pub most: usize,
+}
+
 /// A clickable part besides the rows.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -158,9 +168,20 @@ impl LevelUp {
     }
 
     /// Scroll the description by `by` lines, `most` being how far its text reaches past
-    /// the box (as last drawn).
-    pub fn scroll_text(&mut self, by: i32, most: usize) {
-        self.text_scroll = (self.text_scroll.min(most) as i32 + by).clamp(0, most as i32) as usize;
+    /// the box (as last drawn). A text not drawn yet (`None`, [`LevelUp::reach`]) is not
+    /// held to another row's reach: the line is kept, and the draw shows no further than
+    /// the text reaches (`draw::first_line`) [design, #7553].
+    pub fn scroll_text(&mut self, by: i32, most: Option<usize>) {
+        self.text_scroll = match most {
+            Some(most) => (self.text_scroll.min(most) as i32 + by).clamp(0, most as i32) as usize,
+            None => (self.text_scroll as i32 + by).max(0) as usize,
+        };
+    }
+
+    /// How far the chosen row's description reaches past its box, if `last` (the last
+    /// draw's measure) is of that row.
+    pub fn reach(&self, last: Option<TextReach>) -> Option<usize> {
+        last.filter(|r| r.page == self.page && r.row == self.selected).map(|r| r.most)
     }
 
     /// Reset: the page's choices back [documented: LUM_ResetButton; hypothesis: on the
@@ -313,20 +334,20 @@ mod tests {
     fn a_long_description_scrolls_and_starts_over_on_another_row() {
         let mut m = menu(true);
         m.to_perks(PerkSheet::new((1..=20).map(FormId).collect()));
-        m.scroll_text(1, 2);
-        m.scroll_text(5, 2);
+        m.scroll_text(1, Some(2));
+        m.scroll_text(5, Some(2));
         assert_eq!(m.text_scroll, 2, "no further than the text reaches");
-        m.scroll_text(-1, 2);
+        m.scroll_text(-1, Some(2));
         assert_eq!(m.text_scroll, 1);
         m.select(1);
         m.select(1);
         assert_eq!(m.text_scroll, 0, "another perk's text starts at its top");
-        m.scroll_text(2, 2);
+        m.scroll_text(2, Some(2));
         m.select(1);
         assert_eq!(m.text_scroll, 2, "the pointer resting on the same row keeps the scroll");
-        m.scroll_text(-1, 0);
+        m.scroll_text(-1, Some(0));
         assert_eq!(m.text_scroll, 0, "a text that fits does not scroll");
-        m.scroll_text(3, 4);
+        m.scroll_text(3, Some(4));
         m.back();
         assert_eq!(m.text_scroll, 0);
     }

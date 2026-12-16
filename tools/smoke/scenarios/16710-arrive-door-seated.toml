@@ -1,0 +1,18 @@
+[[scenario]]
+name = "arrive-door-seated"
+source = "issue #1208 (owner): after a load door or a fast travel the destination's actors are already where their package has them, seated on its furniture, not walking there in front of the player; those loaded before the trip are not moved (docs/spec-notes/packages.md §8)"
+note = "Goodsprings at 20:00, every resident; at 14 s the player goes through the Prospector Saloon's door. GoodspringsSettler04Ref (00104F08) is behind the door on GoodspringsSettlerSaloonPackage, at the bar stool 00106192 (the low process took him there): he is drawn on it at once. Before the change he walked up to it and played SpecialIdle_StoolEnter in front of the player (2026-11-01)"
+areas = ["ai", "residents", "loading"]
+paths = ["crates/fnv-ai/src/arrive.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:activate:ProspectorSaloonDoor" }
+args = ["--cell", "Goodsprings", "--play", "--npc-packages", "all,GoodspringsSettler04Ref,TrudyRef,SunnyRef,GSJoeCobbRef,CheyenneREF,EasyPeteRef", "--hour", "20", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  { re = 'trip behind a loading screen: (?P<n>\d+) residents in the loaded area .*stay where they are', range = [5, 999], label = "the residents of Goodsprings' streets stay where they are" },
+  { text = "GoodspringsSettler04Ref: already on 0x00106192 at its package's place on arrival: seated at once", label = "the settler is seated on his bar stool at once" },
+  { text = "furniture: 00104F08 is back on 00106192", label = "drawn on the stool, no walk up" },
+]]
+expect = [
+  { text = "furniture: 00104F08 goes to 00106192", count = 0, label = "he does not walk up to the stool in sight" },
+  { re = 'arrival summary: \d+ residents put .*, (?P<n>\d+) seated at once', range = [1, 99], label = "arrival summary: someone seated at once" },
+]

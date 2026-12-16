@@ -1,0 +1,18 @@
+[[scenario]]
+name = "hud-menu-scale-menus"
+source = "#2519: after hud-menu-scale-write, HUD 70% and handbuilt menus 100%; unchanged 100% wait pointer coordinates must still hit"
+note = "The slider and Accept points are wait-pointer-press's authored 100% positions, not the legacy 70% positions. Main/pause/settings/HUD screenshots require visual review."
+areas = ["hud", "settings", "menus", "wait"]
+paths = ["engine/nvf-play/src/menu_scale.rs", "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/wait.rs", "engine/nvf-play/src/ui_pointer.rs", "engine/nvf-play/src/settings_layout.rs"]
+env = { NVFOREVER_HOME = "hud-menu-scale-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "11:page,12:layout", NVF_PLAY_TEST_SHOTS = "12.5:hud70_menu100_settings.png,17:hud70_menu100_wait.png", NVF_PLAY_TEST_WAIT = "16:open,17.5:point=0.584:0.47,18:press,18.5:release,19:point=0.677:0.576,19.5:press,20.5:release" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { text = "interface: UI scale 70% (the HUD drawn at 70%, the menus at 100% of the original's size)", label = "restart keeps distinct sizes" },
+  "settings layout: ui-scale -> Display > Interface",
+  "settings layout: menu-scale -> Display > Interface",
+  "pause menu: open",
+  "wait menu: open",
+  { re = 'wait menu: waiting (?P<n>\d+) hour', range = [17, 19], label = "the unscaled menu slider and Accept receive their drawn presses" },
+]
+manual = "hud70_menu100_settings.png and hud70_menu100_wait.png: full-size centred menus, settings rows HUD scale and Menu scale in Display > Interface, smaller HUD kept at its edges. Compare 100% menu screenshots and ui_scale_70_settings/wait screenshots; no clipped Back/Defaults rows."

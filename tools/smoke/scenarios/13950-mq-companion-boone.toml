@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mq-companion-boone"
+kind = "tool"
+source = "addon-companions report (2026-10-28): the headless companion walkthrough crates/fnv-game/walkthrough/companion-boone.actions.json, One for My Baby (VMS53) and Boone's hiring: the beret, the bill of sale, Jeannie May led to the dinosaur, Boone's shot (VFreeformNovac nSnipersRevengeStage 20, 30), VMS53 completed, Boone hired (VNPCFollowers) with Spotter and Companion Suite on Boone"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/companion-boone.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/perks.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/companion-boone.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: One for My Baby started (stage 10).var.nSnipersRevengeStage", equals = 10.0, label = "companion-boone, milestone: One for My Baby started (stage 10): var.nSnipersRevengeStage = 10.0" },
+  { json = "observations.?label=milestone: Boone took his shot (stage 20).var.nSnipersRevengeStage", equals = 20.0, label = "companion-boone, milestone: Boone took his shot (stage 20): var.nSnipersRevengeStage = 20.0" },
+  { json = "observations.?label=milestone: One for My Baby completed.completed", equals = true, label = "companion-boone, milestone: One for My Baby completed: completed = true" },
+  { json = "observations.?label=milestone: One for My Baby completed.objective.40.completed", equals = true, label = "companion-boone, milestone: One for My Baby completed: objective.40.completed = true" },
+  { json = "observations.?label=milestone: Boone hired.var.bBooneHired", equals = 1.0, label = "companion-boone, milestone: Boone hired: var.bBooneHired = 1.0" },
+  { json = "observations.?label=milestone: Boone hired.var.bHumanoidInParty", equals = 1.0, label = "companion-boone, milestone: Boone hired: var.bHumanoidInParty = 1.0" },
+  { json = "observations.?label=final: Spotter perk.value", equals = 1.0, label = "companion-boone, final: Spotter perk: value = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the companions report (handoff doc section to be added by the coordinator)"

@@ -20,6 +20,12 @@
 //!   reference's position [hypothesis for the root-level ones: the alternative, under the
 //!   first body, put the thighs 30 units below the arm].
 //! - Nodes without a body keep their place under their parent.
+//! - A body on the model's root (the globe's stand, the hanging office light's ceiling
+//!   plate): its entry is not used and the root stays where the reference puts it
+//!   [observed: that entry repeats the reference's own world position and rotation on 115
+//!   of 118 hanging lights and 80 of 84 globes in FalloutNV.esm, while the entries below
+//!   the root are local transforms like the skeletons'; dead-on-spawn.md §5.4, issue
+//!   #6068]. A model whose only body is on the root is the file's own pose.
 //!
 //! The collision is posed by the same rule from the same entries, on the physics side
 //! (`crate::phys::prepare`, `fnv_collide::nif::NodeTree`), and held where it lies.
@@ -39,8 +45,24 @@ use nvf_assets::model::{ModelNode, PreparedShape};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
+/// The node a collision object hangs on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BodyNode {
+    /// The model's root, which the reference's own transform stands for (issue #6068).
+    Root,
+    /// A node below the root, by name (`None`: unnamed).
+    Below(Option<String>),
+}
+
+impl BodyNode {
+    /// A body on the node named `name`, below the root (tests, tools).
+    pub fn named(name: &str) -> BodyNode {
+        BodyNode::Below(Some(name.to_string()))
+    }
+}
+
 /// The nodes a file's collision objects hang on, in body order.
-pub type BodyNodes = Arc<Vec<Option<String>>>;
+pub type BodyNodes = Arc<Vec<BodyNode>>;
 
 /// [`BodyNodes`] by archive path (`None`: no collision).
 static BODIES: LazyLock<Mutex<HashMap<String, Option<BodyNodes>>>> = LazyLock::new(Default::default);
@@ -60,7 +82,9 @@ pub fn body_nodes(data: &GameData, path: &str) -> Option<BodyNodes> {
                 let Ok(file) = NifFile::parse(&bytes, Some(&data.schema)) else { return Ok(None) };
                 let dec = Decoded::new(&file, &bytes, &data.schema);
                 let ex = fnv_collide::nif::extract_collision(&file, &dec);
-                Ok((!ex.objects.is_empty()).then(|| Arc::new(ex.objects.iter().map(|o| o.node_name.clone()).collect())))
+                let root = file.footer.roots.first().and_then(|&r| usize::try_from(r).ok());
+                let node = |o: &fnv_collide::nif::RawCollision| if Some(o.node_block) == root { BodyNode::Root } else { BodyNode::Below(o.node_name.clone()) };
+                Ok((!ex.objects.is_empty()).then(|| Arc::new(ex.objects.iter().map(node).collect())))
             });
             read.unwrap_or_else(|e| {
                 bevy::log::warn!("clutter pose: {key}: collision not read ({e}); left in the file's pose");
@@ -71,19 +95,24 @@ pub fn body_nodes(data: &GameData, path: &str) -> Option<BodyNodes> {
 }
 
 /// Every node's transform from the model's root (game space, the root's own left out)
-/// with the bodies' nodes put where `bones` says (module notes); `Err` with the reason
-/// when the entries do not match the bodies (`xrgd::matching`), a body's node is missing,
-/// an entry is not finite or a node's parent does not come before it (a broken record or
+/// with the bodies' nodes put where `bones` says (module notes); a body on the root keeps
+/// the root where the reference puts it, its entry unused (issue #6068: that entry holds
+/// the reference's own world place, dead-on-spawn.md §5.4). `Err` with the reason when
+/// the entries do not match the bodies (`xrgd::matching`), a body's node is missing, an
+/// entry is not finite or a node's parent does not come before it (a broken record or
 /// model).
-pub fn pose(nodes: &[ModelNode], bodies: &[Option<String>], bones: &[Bone]) -> Result<Vec<Affine3A>, &'static str> {
-    let n = matching(bones.len(), bodies.len())?;
+pub fn pose(nodes: &[ModelNode], bodies: &[BodyNode], bones: &[Bone]) -> Result<Vec<Affine3A>, &'static str> {
+    let n = matching(bones.len(), bodies.len(), matches!(bodies, [BodyNode::Root]))?;
     let bones = &bones[..n];
     if !bones.iter().all(|b| b.position.iter().chain(&b.angles).all(|v| v.is_finite())) {
         return Err("an entry is not finite");
     }
     let mut local: Vec<Affine3A> = nodes.iter().map(|n| n.local).collect();
     for (body, bone) in bodies.iter().zip(bones) {
-        let name = body.as_deref().ok_or("a body's node is unnamed")?;
+        let name = match body {
+            BodyNode::Root => continue,
+            BodyNode::Below(name) => name.as_deref().ok_or("a body's node is unnamed")?,
+        };
         let i = nodes.iter().position(|n| n.name.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(name))).ok_or("a body's node is not in the model")?;
         let scale = Vec3::new(local[i].matrix3.x_axis.length(), local[i].matrix3.y_axis.length(), local[i].matrix3.z_axis.length());
         // The entry's rotation in a reference's convention (row-major, `v' = M v`).
@@ -112,7 +141,8 @@ pub struct Posed {
 
 /// The pose reference `r` (base type `sig`, model `path` with `nodes`) is drawn in, or
 /// `None` when it is drawn in the file's own pose: not a [`posable`] type, no `XRGD`, a
-/// model without collision, or entries that do not fit (logged once per model,
+/// model without collision, every body on the model's root (nothing for an entry to
+/// move), or entries that do not fit (logged once per model,
 /// [`log_refused`]). `bodies` gives the model's body nodes ([`body_nodes`], which reads
 /// the file; asked for only when the reference is posable and has `XRGD`). The one rule
 /// both drawing paths use (module notes).
@@ -123,6 +153,9 @@ pub fn drawn(lo: &LoadOrder, sig: &[u8; 4], r: u32, path: &str, nodes: &[ModelNo
     let bones = stored(lo, r)?;
     let bodies = bodies()?;
     match pose(nodes, &bodies, &bones) {
+        // Every body on the root (a lone body there, issue #6068): no entry moves a node,
+        // so it is the file's own pose, drawn as an unposed model is.
+        Ok(_) if bodies.iter().all(|b| *b == BodyNode::Root) => None,
         Ok(nodes) => Some(Posed { nodes, bodies: bodies.len() }),
         Err(why) => {
             log_refused(path, why, &bones, &bodies);
@@ -142,7 +175,7 @@ pub fn shape_transform(posed: Option<&Posed>, s: &PreparedShape) -> Affine3A {
 
 /// Once per model, log why a reference's `XRGD` does not pose it (issue #1400). `why` is
 /// [`matching`]'s count reason or [`pose`]'s model reason.
-pub fn log_refused(path: &str, why: &str, bones: &[Bone], bodies: &[Option<String>]) {
+pub fn log_refused(path: &str, why: &str, bones: &[Bone], bodies: &[BodyNode]) {
     static TOLD: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
     let key = fnv_vfs::normalize(path);
     if TOLD.lock().ok().map(|mut s| s.insert(key)).unwrap_or(false) {
@@ -167,7 +200,7 @@ mod tests {
     fn bodies_take_their_entries_and_children_follow() {
         // Root → Torso (body 0) → Ribs (no body) and Head (body 1).
         let nodes = vec![node("Torso", None, Vec3::new(0.0, 0.0, 69.0)), node("Ribs", Some(0), Vec3::new(10.0, 0.0, 0.0)), node("Head", Some(0), Vec3::new(45.0, 0.0, 0.0))];
-        let bodies = vec![Some("Torso".to_string()), Some("head".to_string())];
+        let bodies = vec![BodyNode::named("Torso"), BodyNode::named("head")];
         // The torso lies at the reference turned 90° about z (a clockwise angle, as
         // references store it), the head 45 out along it, unturned.
         let bones = [Bone { position: [0.0; 3], angles: [0.0, 0.0, -std::f32::consts::FRAC_PI_2] }, Bone { position: [45.0, 0.0, 0.0], angles: [0.0; 3] }];
@@ -178,7 +211,8 @@ mod tests {
         // The ribs keep their place under the torso.
         assert!((Vec3::from(at(1)) - Vec3::new(0.0, 10.0, 0.0)).length() < 1e-4, "{:?}", at(1));
         assert!(pose(&nodes, &bodies, &bones[..1]).is_err(), "fewer entries than bodies");
-        assert!(pose(&nodes, &[Some("Torso".into()), Some("Tail".into())], &bones).is_err(), "a body's node must exist");
+        assert!(pose(&nodes, &[BodyNode::named("Torso"), BodyNode::named("Tail")], &bones).is_err(), "a body's node must exist");
+        assert_eq!(pose(&nodes, &[BodyNode::named("Torso"), BodyNode::Below(None)], &bones).unwrap_err(), "a body's node is unnamed");
         let nan = [bones[0], Bone { position: [f32::NAN, 0.0, 0.0], ..bones[1] }];
         assert_eq!(pose(&nodes, &bodies, &nan).unwrap_err(), "an entry is not finite");
         let looped = vec![node("Torso", Some(1), Vec3::ZERO), node("Head", Some(0), Vec3::ZERO)];
@@ -197,7 +231,7 @@ mod tests {
             node("RightForeArm", Some(2), Vec3::new(23.0, 0.0, 0.0)),
             node("RightHand", Some(3), Vec3::new(18.0, 0.0, 0.0)),
         ];
-        let bodies: Vec<Option<String>> = ["Torso", "Head", "RightUpArm", "RightForeArm", "RightHand"].iter().map(|n| Some(n.to_string())).collect();
+        let bodies: Vec<BodyNode> = ["Torso", "Head", "RightUpArm", "RightForeArm", "RightHand"].iter().map(|n| BodyNode::named(n)).collect();
         let mut bones: Vec<Bone> = [0.0, 45.0, 40.0, 23.0, 18.0].iter().map(|&x| Bone { position: [x, 0.0, 0.0], angles: [0.0; 3] }).collect();
         while bones.len() < 15 {
             bones.push(Bone { position: [999.0; 3], angles: [0.0; 3] });
@@ -207,7 +241,28 @@ mod tests {
         // 23 → RightHand 18): the first five entries posed it, the extras did not interfere.
         let hand = Vec3::from(w[4].translation);
         assert!((hand.x - 81.0).abs() < 1e-3, "{hand:?}");
-        // One body cannot stand for several entries.
+        // One body below the root cannot stand for several entries.
         assert_eq!(pose(&nodes, &bodies[..1], &bones).unwrap_err(), "one body, but more XRGD entries than it can hold");
+    }
+
+    #[test]
+    fn a_body_on_the_root_keeps_the_reference_place() {
+        // The globe (issue #6068): body 0 on the root (`Globe01`, not among the nodes below
+        // it), body 1 on the ball node `Globe01b` 17 up. Entry 0 holds the reference's own
+        // world place, which must not move anything; entry 1 spins the ball a quarter turn.
+        let nodes = vec![node("Globe01b", None, Vec3::new(0.0, 0.0, 17.0)), node("Axis", Some(0), Vec3::new(5.0, 0.0, 0.0))];
+        let bodies = vec![BodyNode::Root, BodyNode::named("Globe01b")];
+        let world = Bone { position: [1000.0, -2000.0, 500.0], angles: [0.0, 0.0, 0.7] };
+        let spun = Bone { position: [0.0, 0.0, 17.0], angles: [0.0, 0.0, -std::f32::consts::FRAC_PI_2] };
+        let w = pose(&nodes, &bodies, &[world, spun]).unwrap();
+        assert!((Vec3::from(w[0].translation) - Vec3::new(0.0, 0.0, 17.0)).length() < 1e-4, "{:?}", w[0]);
+        assert!((Vec3::from(w[1].translation) - Vec3::new(0.0, 5.0, 17.0)).length() < 1e-4, "the axis turns with the ball: {:?}", w[1]);
+
+        // A lone body on the root with another model's extra entries (the unlit office light
+        // carrying the hanging light's three): accepted, nothing moves.
+        let light = vec![node("Lamp", None, Vec3::new(0.0, 0.0, -4.0))];
+        let three = [world, Bone { position: [-40.0, 0.0, 5.0], angles: [0.0; 3] }, Bone { position: [2.0, 0.0, -30.0], angles: [0.0; 3] }];
+        let w = pose(&light, &[BodyNode::Root], &three).unwrap();
+        assert_eq!(w, vec![light[0].local]);
     }
 }

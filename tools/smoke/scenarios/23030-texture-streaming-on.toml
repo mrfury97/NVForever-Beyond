@@ -1,0 +1,13 @@
+[[scenario]]
+name = "texture-streaming-on"
+source = "PR #7502 (texture streaming, first version; engine/nvforever/src/texture_streaming.rs): turned on by its test aid, world textures first load a few levels down and reload sharper where they are seen big, with none failing [observed: 137 promoted, 0 failed in Goodsprings]"
+areas = ["graphics", "streaming"]
+paths = ["engine/nvforever/src/texture_streaming.rs", "engine/nvf-assets/src/texture.rs", "engine/nvf-assets/src/model.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_TEXTURE_STREAMING = "1", NVF_PLAY_TEST_LOOK = "12:0:0,16:90:0,20:180:0,24:270:0" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  { re = 'texture streaming: on \(test aid NVF_TEXTURE_STREAMING=1\)', count = 1, label = "the aid turns it on" },
+  { re = 'texture streaming: [1-9]\d* promoted, \d+ demoted, 0 failed', label = "textures seen big reload sharper, and none fails" },
+]
+forbid = [{ text = "Caught rendering error", label = "a rendering (validation) error" }]

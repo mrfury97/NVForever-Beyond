@@ -1,0 +1,27 @@
+[[scenario]]
+name = "distant-objects-switch"
+source = "[design, #3014] docs/design/graphics-enhanced.md §3.21 (engine/nvforever/src/distant_objects.rs): the settings page's Distant objects row goes to 12 cells while the game runs at Goodsprings noon, the distant objects come on and stream in; then to 8 cells (the far ones fade out) and Off, without a rendering or validation error; the exit summary is logged as they were on"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/distant_objects.rs", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:12,24:28", NVF_PLAY_TEST_SETTINGS = "11:distant-objects=12 cells,25:distant-objects=8 cells,26.5:distant-objects=Off" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 32
+order = [[
+  "settings: distant-objects 12 cells",
+  { text = "distant objects: reach 12 cells (ratio", label = "the row turns the distant objects on at 12 cells in play" },
+  "settings: distant-objects 8 cells",
+  { text = "distant objects: reach 8 cells (ratio", label = "the reach made smaller in play" },
+  "settings: distant-objects Off",
+  { text = "distant objects: off, 0 cells left", label = "Off: every distant cell faded out and retired" },
+  { re = 'distant objects summary: (?P<n>\d+) cells', range = [1, 2000], label = "the exit summary: cells judged while they were on" },
+]]
+expect = [
+  { re = 'graphics: .*distant objects 12 cells', label = "the graphics line names the distant objects at 12 cells" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the distant objects' reach changes" },
+  { text = "Shader validation error", label = "a shader that does not validate while the distant objects' reach changes" },
+  { text = "Validation Error", label = "a graphics API validation error while the distant objects' reach changes" },
+  { text = "panicked", label = "a panic while the distant objects' reach changes" },
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

@@ -31,6 +31,11 @@ grammar.
 - Lines over 512 characters get a warning [documented: Inline Expression]. The editor's
   behaviour on them is not observed.
 
+- The regression in `tests/compile/quoted_lines.rs` covers the physical line
+  boundary for `SetUIString` (#6746). A later quote cannot repair a missing
+  quote on the call line. The test checks the existing `mismatched_quotes`
+  diagnostic for both LF and CRLF input.
+
 ## 2. Statements (`parse`, `gen`)
 
 | Source | Bytes (scripts.md §2.2) |
@@ -87,7 +92,12 @@ Each rule is followed by the evidence that pinned it down.
    (`s`/`f` + index). 125 units depend on this.
 6. **Globals.** A `GLOB` in an expression, a number parameter or a message's format
    variables is the global's value (`G` + index). In a form parameter it is the form
-   (`r` + index: `GetGlobalValue SomeGlobal`).
+   (`r` + index: `GetGlobalValue SomeGlobal`). In an extender expression the global's
+   name in quotes, given alone to a game function's form parameter, is the form too
+   (`GetGlobalValue "GameHour"`); a comparison after it applies to the call's result,
+   while `+`, `->` or a range keep the text a string. A quoted name that is no global
+   stays a string [hypothesis: shipped NVSE scripts rely on it, PSRO's ToD onADS.gek
+   and Lumen's LumenPoll.gek; no capture of the original yet].
 7. **Skip counts.** The skip count of `If`/`ElseIf`/`Else` is the number of statements up
    to the chain's next marker (scripts.md §2.6). An `ElseIf` or `Else` with no open chain
    starts a chain of its own: its count runs to the next marker, and that marker closes
@@ -201,7 +211,10 @@ reference and variable lists, and the compiler's diagnostics.
 `Compiled::diags` holds each problem with its line, kind and whether it is an error.
 Errors: `syntax`, `unknown_block`, `unknown_function`, `unresolved_name`,
 `unresolved_remote_variable`, `remote_variable_on_local_ref`, `bad_set_target`,
-`unknown_enum_name`, `bad_axis`, `end_without_begin`. Warnings: `line_too_long`,
+`unknown_enum_name`, `bad_axis`, `end_without_begin`, `nested_too_deep` (an expression
+whose tree reaches `fnv_script::MAX_NESTING` = 128 levels, or a block opened inside 128
+open ones; NVForever's own limit so a mod's script cannot overflow the stack, not the
+editor's [decision: #7909]). Warnings: `line_too_long`,
 `variable_added`, `reference_added`, `variable_type_differs`, `unmatched_marker`,
 `stray_punctuation`. Which of these the editor really refuses is to be checked with the
 GECK compile cases (extender-core-tasks.md G2) [hypothesis].

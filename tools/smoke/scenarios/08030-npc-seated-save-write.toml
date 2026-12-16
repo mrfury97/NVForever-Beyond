@@ -1,0 +1,13 @@
+[[scenario]]
+name = "npc-seated-save-write"
+source = "issue #2797: an NPC saved while seated stands after a load, GetSitting reads 0 until the engine seats it again; the first half: Easy Pete (EasyPeteRef, 00104C80) sits on his porch chair 0010634A at 09:00 under EasyPeteChairPackage8x4 (as resetai-seated), GetSitting reads 3, save (npc-seated-save-load and npc-seated-save-resits read this save, so run them together)"
+areas = ["save", "furniture"]
+paths = ["engine/nvf-play/src/script.rs", "engine/nvforever/src/furniture.rs", "crates/fnv-game/src/functions/furniture.rs"]
+env = { NVFOREVER_HOME = "npc-seated-save-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "15:call:EasyPeteRef:GetSitting", NVF_PLAY_TEST_CONSOLE = "18:save npcseated;19:close" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--hour", "9", "--npc-packages", "EasyPeteRef", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  { text = "furniture: 00104C80 is on 0010634A", label = "Easy Pete sits on his chair" },
+  { text = "script: test aid calls GetSitting on EasyPeteRef = 3", label = "seated before the save" },
+  { re = 'save: wrote .*npcseated\.nvfsave', label = "the save is written while he sits" },
+]]

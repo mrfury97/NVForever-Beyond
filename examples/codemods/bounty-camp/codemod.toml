@@ -1,0 +1,17 @@
+id = "bounty-camp"
+name = "Mojave Bounty Camp (Zero-ESP 0.2 Mini-DLC)"
+version = "0.2.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "MIT OR Apache-2.0"
+description = "Zero-ESP Phase 2C.1 mini-DLC showcase: discoverable Goodsprings bounty camp map marker, upright .glb Bounty Contract Terminal, Workbench crafting recipe, traveling quartermaster vendor, Pip-Boy tracked bounty quest with compass pip, holotape note, and timed Mojave Overdrive buff."
+permissions = [
+  "game.read",
+  "events",
+  "script.functions",
+  "content.define",
+  "dialogue.write",
+]
+function-prefix = "Bc_"

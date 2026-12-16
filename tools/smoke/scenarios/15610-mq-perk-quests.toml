@@ -1,0 +1,31 @@
+[[scenario]]
+name = "mq-perk-quests"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/perk-quests.actions.json: perk quests: the perks that set quest stages taken (Generic 10-110, FerociousLoyaltyQuest 10, FriendOfTheNightQuest 10)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/perk-quests.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/perk-quests.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Generic 10 (HereandNow).done.10", equals = true, label = "perk-quests, milestone: Generic 10 (HereandNow): done.10 = true" },
+  { json = "observations.?label=milestone: Generic 20/30 (AnimalFriend).done.20", equals = true, label = "perk-quests, milestone: Generic 20/30 (AnimalFriend): done.20 = true" },
+  { json = "observations.?label=milestone: Generic 20/30 (AnimalFriend).done.30", equals = true, label = "perk-quests, milestone: Generic 20/30 (AnimalFriend): done.30 = true" },
+  { json = "observations.?label=milestone: Generic 40 (Tag).done.40", equals = true, label = "perk-quests, milestone: Generic 40 (Tag): done.40 = true" },
+  { json = "observations.?label=milestone: Generic 50 (Explorer).done.50", equals = true, label = "perk-quests, milestone: Generic 50 (Explorer): done.50 = true" },
+  { json = "observations.?label=milestone: Generic 60 (FortuneFinder).done.60", equals = true, label = "perk-quests, milestone: Generic 60 (FortuneFinder): done.60 = true" },
+  { json = "observations.?label=milestone: Generic 70 (Scrounger).done.70", equals = true, label = "perk-quests, milestone: Generic 70 (Scrounger): done.70 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.101", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.101 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.102", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.102 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.103", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.103 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.104", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.104 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.105", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.105 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.106", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.106 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.107", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.107 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.108", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.108 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.109", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.109 = true" },
+  { json = "observations.?label=milestone: Generic 101-110 (IntenseTraining).done.110", equals = true, label = "perk-quests, milestone: Generic 101-110 (IntenseTraining): done.110 = true" },
+  { json = "observations.?label=milestone: FerociousLoyaltyQuest 10 (FerociousLoyalty).done.10", equals = true, label = "perk-quests, milestone: FerociousLoyaltyQuest 10 (FerociousLoyalty): done.10 = true" },
+  { json = "observations.?label=milestone: FriendOfTheNightQuest 10 (FriendOfTheNight).done.10", equals = true, label = "perk-quests, milestone: FriendOfTheNightQuest 10 (FriendOfTheNight): done.10 = true" },
+  { json = "steps.*.error", count = 0, label = "perk-quests: no step fails" },
+  { json = "given_errors.*", count = 0, label = "perk-quests: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

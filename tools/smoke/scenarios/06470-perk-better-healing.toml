@@ -1,0 +1,12 @@
+[[scenario]]
+name = "perk-better-healing"
+source = "perk audit 2026-10-23 §3.7, owner 2026-10-24 (the rest of the perks): Better Healing, Arcade's companion perk, multiplies the health an ingestible restores by 1.2, as the original game does (captures pk_better_healing*, docs/spec-notes/perk-entry-points.md §14)"
+note = "aid-items' Stimpak after 60 damage in Doc Mitchell's house with the perk BetterHealing at 3 s: Stimpak 30 x the new player's potency 1.3 x 1.2"
+areas = ["aid", "perks"]
+paths = ["crates/fnv-game/src/aid.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "00015169:1", NVF_PLAY_TEST_SCRIPT = "3:perk:BetterHealing,4:damage:player:Health:60", NVF_PLAY_TEST_DROP = "6:00015169:use" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 24
+expect = [
+  { re = 'aid: the player used Stimpak \(potency 1\.30\): Health \+46\.8 at once', label = "the Stimpak restores 46.8 (39 x 1.2)" },
+]

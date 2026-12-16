@@ -123,6 +123,31 @@ fn groups(flags: [bool; 7]) -> Vec<&'static str> {
     flags.into_iter().zip(nvf_play::control::group::NAMES).filter_map(|(locked, name)| locked.then_some(name)).collect()
 }
 
+/// The new game's opening quest, VCG01 (FalloutNV.esm 0x00104C1C), and the cell it holds
+/// the controls in, Doc Mitchell's house (`GSDocMitchellHouse`). Its stage scripts disable
+/// the Pip-Boy, fighting and sneaking until Doc gives the Pip-Boy, and everything during
+/// the wake-up [observed: `fnvtool script decompile --form 104C1C`; issue #6071, 61 of the
+/// 83 `controls_locked` events of build 0.9.1 were these locks].
+const OPENING_QUEST: (&str, u32) = ("FalloutNV.esm", 0x0010_4C1C);
+const OPENING_CELL: &str = "GSDocMitchellHouse";
+
+/// [design, #6071] Whether a hold is only the opening's own lock, as the data authors it:
+/// the standard lock's caller is the opening quest (`owner`, a load-order FormID), that
+/// quest is still `running`, the player is in its cell, and nothing else holds the player
+/// (no menu, no dialogue, no DisablePlayerControlsAlt lock). Such a hold is not reported:
+/// the player pressing the locked keys there is the opening going on. A mod's copy of the
+/// quest (another plugin's FormID) and the same lock elsewhere still report.
+fn opening_lock(load_order: &[String], owner: Option<fnv_sim::FormId>, running: bool, cell: Option<&str>, other_hold: bool) -> bool {
+    let Some(owner) = owner else { return false };
+    let plugin = load_order.get((owner.0 >> 24) as usize);
+    let (opening_plugin, opening_form) = OPENING_QUEST;
+    !other_hold
+        && running
+        && plugin.is_some_and(|p| p.eq_ignore_ascii_case(opening_plugin))
+        && owner.0 & 0x00FF_FFFF == opening_form
+        && cell.is_some_and(|c| c.eq_ignore_ascii_case(OPENING_CELL))
+}
+
 /// [design / file refs] Standard control flags keep the last DisablePlayerControls call
 /// that holds a group (`PlayerState::controls_disabled_by`: its script unit, quest and
 /// reference, #3044); Alt flags retain plugin names (`Game::other.alt_locks`).
@@ -428,6 +453,15 @@ pub(super) fn detect(
     }
     let c = &mut *c;
     let Some(held_s) = c.detectors.controls_locked.step(now, progress, presses) else { return };
+    if let Some(g) = g {
+        let owner = g.player.controls_disabled_by.as_ref().and_then(|c| c.quest);
+        let running = owner.and_then(|q| g.quests.get(&q)).is_some_and(|q| q.running && !q.completed);
+        let other_hold = menu.is_some() || dialogue.is_some() || g.other.alt_locks.values().any(|f| f.iter().any(|x| *x));
+        if opening_lock(&g.data.load_order, owner, running, c.here.cell.as_deref(), other_hold) {
+            debug!("reports: controls held {held_s:.0} s by the opening's own lock: not reported (#6071)");
+            return;
+        }
+    }
     let (sources, omitted) = g.map_or_else(|| (Vec::new(), 0), |g| sources(g.player.controls_disabled, g.player.controls_disabled_by.as_ref(), &g.other.alt_locks));
     let dialogue = dialogue.map(|d| {
         json!({
@@ -992,6 +1026,25 @@ mod tests {
         assert_eq!(groups([true, false, false, false, true, false, false]), ["movement", "looking"]);
         assert_eq!(menu_name(fnv_game::game::menus::MESSAGE), "MessageMenu");
         assert_eq!(menu_name(65535), "Menu 65535");
+    }
+
+    /// #6071: the opening's own lock in Doc Mitchell's house is not reported; the same
+    /// quest's lock elsewhere, after it ended, beside another hold, or a mod's copy is.
+    #[test]
+    fn the_openings_own_lock_is_not_reported() {
+        let order = ["FalloutNV.esm".to_string(), "DeadMoney.esm".into(), "TaleOfTwoWastelands.esm".into()];
+        let vcg01 = Some(fnv_sim::FormId(0x0010_4C1C));
+        let home = Some("GSDocMitchellHouse");
+        assert!(opening_lock(&order, vcg01, true, home, false));
+        assert!(opening_lock(&order, vcg01, true, Some("gsdocmitchellhouse"), false), "any case");
+        assert!(!opening_lock(&order, vcg01, true, Some("GoodspringsSaloon"), false), "another cell");
+        assert!(!opening_lock(&order, vcg01, true, None, false), "no cell known");
+        assert!(!opening_lock(&order, vcg01, false, home, false), "the quest no longer runs");
+        assert!(!opening_lock(&order, vcg01, true, home, true), "a menu, dialogue or Alt lock holds too");
+        assert!(!opening_lock(&order, None, true, home, false), "no quest named");
+        assert!(!opening_lock(&order, Some(fnv_sim::FormId(0x0210_4C1C)), true, home, false), "another plugin's form");
+        assert!(!opening_lock(&order, Some(fnv_sim::FormId(0x0010_4C1D)), true, home, false), "another quest");
+        assert!(!opening_lock(&order, Some(fnv_sim::FormId(0x0910_4C1C)), true, home, false), "outside the load order");
     }
 
     #[test]

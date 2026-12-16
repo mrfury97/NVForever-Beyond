@@ -40,9 +40,20 @@
 //!   into a conversation with another npc or while moving to a destination", a travel
 //!   package with the flag is "in a temporary NOT OFFER SERVICE state while they are
 //!   moving"; hypothesis: "on its way" is the AI layer's Travelling phase before the
-//!   goal is met, so an actor the AI does not move counts as there]; not in combat, nor
-//!   dead [hypothesis]. A conversation with the player does not stop it [hypothesis: the
-//!   function is meant for vendor dialogue conditions].
+//!   goal is met, so an actor the AI does not move counts as there]. Combat does not
+//!   stop it: the package under the combat reads on; a killed actor keeps it while it
+//!   is dying (fDyingTimer, `Game::is_dying`) and then has none, so 0, and a dead actor's
+//!   package is never chosen anew [observed: observer check 7414 answered, batch o43,
+//!   2026-12-13, #7739, nvf_capture sampled every game loop, CliffBriscoeREF (0x0008CD28)
+//!   running CliffBriscoeDefaultShopSandbox (0x000CD214, Offers Services) in
+//!   NovacGiftShop: GetDead 1 on the KillActor loop with the package still current and
+//!   GetOffersServicesNow 1; exactly 120 loops (2.00 s) later the package read 00000000
+//!   and the function 0, at once; with `setgs fDyingTimer 5` the same turn came 5.01 s
+//!   after the kill; three game hours later still no package and 0. In combat 1
+//!   [observed: probe `w6d9_37_offers_services_now_packages_combat_and_death`,
+//!   `cmb(in=1,svc=1)`, vendor-services.md §3; #7414 reported it 1 through about 8 s
+//!   of combat]. A conversation with the player does not stop it
+//!   [hypothesis: the function is meant for vendor dialogue conditions].
 //! - **Not gated by it**: `ShowBarterMenu` opens whatever the package [observed: Chet's
 //!   two packages and Mick's three have no "Offers Services" flag, yet both are the
 //!   game's vendors through dialogue; no condition or script of FalloutNV.esm calls
@@ -162,16 +173,23 @@ impl Game<'_> {
 
     /// `GetOffersServicesNow` (module notes).
     pub fn offers_services_now(&mut self, actor: FormId) -> bool {
-        if actor == FormId::PLAYER_REF || self.extra.get(&actor).is_some_and(|e| e.dead) {
-            return false;
-        }
-        if self.awareness.state(actor).in_combat() {
+        if actor == FormId::PLAYER_REF {
             return false;
         }
         if self.speech.iter().any(|s| s.conversation.is_some() && (s.speaker == actor || s.target == Some(actor))) {
             return false;
         }
-        let Some(p) = self.current_package(actor) else { return false };
+        // Dead: the package it ran lasts while it is dying, then it has none; a dead
+        // actor's package is never chosen anew (module notes, #7414).
+        let package = if self.extra.get(&actor).is_some_and(|e| e.dead) {
+            if !self.is_dying(actor) {
+                return false;
+            }
+            self.extra.get(&actor).and_then(|e| e.current_package)
+        } else {
+            self.current_package(actor)
+        };
+        let Some(p) = package else { return false };
         if !self.package_def(&p).is_some_and(|d| d.has(flags::OFFERS_SERVICES)) {
             return false;
         }

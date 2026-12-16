@@ -187,14 +187,14 @@ pub fn set_language(id_or_name: &str) -> bool {
 pub fn for_code_page(page: CodePage) -> Option<&'static str> {
     match page {
         CodePage::Windows1251 => Some("ru"),
-        CodePage::Windows1250 | CodePage::Windows1252 | CodePage::Windows936 => None,
+        CodePage::Windows1250 | CodePage::Windows1252 | CodePage::Windows936 | CodePage::Utf8 => None,
     }
 }
 
 /// The code page of the game's text and the language of NVForever's own words for the
 /// language Steam installed the game in (a Steamworks language name, lower case, as
 /// `fnv_install::steam::manifest_language` reads it) (#1443). It tells the languages the
-/// text cannot: Windows-1252 is English, French, German, Italian or Spanish, and 1250 is
+/// text cannot: Windows-1252 is English, French, German, Italian, Spanish or Brazilian Portuguese, and 1250 is
 /// Polish, Czech or Hungarian [documented: the Windows code pages' scripts]; the words'
 /// language is the one of the shipped files (`lang/`), none for English and for 1250's.
 /// `None`: a name this build does not know.
@@ -205,6 +205,9 @@ pub fn for_steam_language(name: &str) -> Option<(CodePage, Option<&'static str>)
         "french" => (CodePage::Windows1252, Some("fr")),
         "italian" => (CodePage::Windows1252, Some("it")),
         "spanish" | "latam" => (CodePage::Windows1252, Some("es")),
+        // [documented: Steamworks "Languages Supported on Steam", API code `brazilian`,
+        // https://partner.steamgames.com/doc/store/localization/languages]
+        "brazilian" => (CodePage::Windows1252, Some("pt-br")),
         "russian" => (CodePage::Windows1251, Some("ru")),
         "polish" | "czech" | "hungarian" => (CodePage::Windows1250, None),
         _ => return None,
@@ -255,9 +258,33 @@ pub fn tr_str(text: &str) -> &str {
     str_in(text, current())
 }
 
-/// [`tr_str`] in a given table (`None`: English).
+/// [`tr_str`] in a given table (`None`: English). A text with no line of its own that starts
+/// with a number (a slider's `8 units`, `30% slower`) is looked up with that number as
+/// `{n}` (`{n} units`), and the line's `{n}` filled with it.
 pub fn str_in<'a>(text: &'a str, table: Option<&Table>) -> &'a str {
-    table.and_then(|t| t.get(text)).unwrap_or(text)
+    let Some(t) = table else { return text };
+    t.get(text).or_else(|| numbered(text, t)).unwrap_or(text)
+}
+
+/// The `{n}` lines the settings page's run-time values are looked up by ([`str_in`]): the
+/// sliders' and lists' steps NVForever writes with a number first (`8 units`, `1 unit`,
+/// `45 degrees`, `12 cells`, `30% slower`). A language file may give any of them.
+pub const NUMBERED: [&str; 5] = ["{n} units", "{n} unit", "{n} degrees", "{n} cells", "{n}% slower"];
+
+/// `text`'s translation through its leading number's `{n}` line ([`str_in`]). The texts so
+/// made are kept for the run, one per (language, text): sliders' steps are a bounded set.
+fn numbered(text: &str, t: &Table) -> Option<&'static str> {
+    use std::sync::Mutex;
+    static MADE: OnceLock<Mutex<HashMap<(String, String), &'static str>>> = OnceLock::new();
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let len = digits.find(|c: char| !(c.is_ascii_digit() || c == ',' || c == '.')).unwrap_or(digits.len());
+    let number = &text[..text.len() - digits.len() + len];
+    if len == 0 || !digits.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let line = t.get(&format!("{{n}}{}", &text[number.len()..]))?;
+    let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    Some(*made.entry((t.id.clone(), text.to_string())).or_insert_with(|| Box::leak(line.replace("{n}", number).into_boxed_str())))
 }
 
 /// [`tr`] of a text with `{name}` places, each filled with its value from `with`.
@@ -294,6 +321,14 @@ mod tests {
         assert_eq!(str_in(&made, Some(&t)), "Angenommen.");
         assert_eq!(str_in("1920x1080", Some(&t)), "1920x1080");
         assert_eq!(str_in(&made, None), "Accepted.");
+        // A run-time text starting with a number: through its `{n}` line.
+        let u = Table::parse("pt-br", "name = \"P\"\n[words]\n\"{n} units\" = \"{n} unidades\"\n\"{n}% slower\" = \"{n}% mais lento\"\n").unwrap();
+        assert_eq!(str_in("8 units", Some(&u)), "8 unidades");
+        assert_eq!(str_in("12,500 units", Some(&u)), "12,500 unidades");
+        assert_eq!(str_in("30% slower", Some(&u)), "30% mais lento");
+        assert_eq!(str_in("8 cells", Some(&u)), "8 cells");
+        assert_eq!(str_in("units", Some(&u)), "units");
+        assert_eq!(str_in("8 units", None), "8 units");
         // Places may change order.
         assert_eq!(fill(tr_in("{n} of {len} right", Some(&t)), &[("n", &4), ("len", &7)]), "7: 4 richtig");
         assert_eq!(fill("{n} of {len} right", &[("n", &4), ("len", &7)]), "4 of 7 right");
@@ -371,6 +406,7 @@ mod tests {
         assert_eq!(for_code_page(CodePage::Windows1250), None);
         assert_eq!(for_code_page(CodePage::Windows1252), None);
         assert_eq!(for_code_page(CodePage::Windows936), None);
+        assert_eq!(for_code_page(CodePage::Utf8), None);
     }
 
     #[test]

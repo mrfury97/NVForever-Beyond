@@ -37,6 +37,7 @@
 //! `NVF_PLAY_TEST_PHYS_TRACE`, `phys/trace.rs`, logs what moves after a cell loads).
 
 pub mod cells;
+pub mod deferred;
 pub mod drawn;
 mod loader;
 pub mod prepare;
@@ -80,7 +81,9 @@ pub const CELLS_BEHIND_LOADING_SCREEN: usize = 8;
 pub struct PhysState {
     /// Increments after physics applies a player travel, including within one space.
     pub travel_serial: u64,
-    pub world: PhysWorld,
+    /// The world; its frame's last step may run on a thread of its own, and every way in
+    /// waits for it ([`deferred::DeferredWorld`], the Debug row `phys-step-off-chain`).
+    pub world: deferred::DeferredWorld,
     pub stepper: Stepper,
     /// The player's character, once placed.
     pub player: Option<Character>,
@@ -108,6 +111,10 @@ pub struct PhysState {
     /// Ash and goo piles left without collision ([`dropped::is_static_pile`], #5909),
     /// each logged once.
     pub static_piles: HashSet<u32>,
+    /// Ash and goo piles put on the ground under them when first seen
+    /// ([`PhysState::pile_on_ground`], #7150): (reference, position, angles) for the
+    /// settle write-back to give the simulation.
+    pub pile_grounds: Vec<(u32, [f32; 3], [f32; 3])>,
     /// Monotonic revision bumped whenever `ref_cell` or `created` changes membership so
     /// caches keyed on loaded physics refs (e.g. `crate::mines`) never alias equal-length
     /// cell swaps [design].
@@ -160,6 +167,10 @@ pub struct PhysState {
     /// How far below the player character's feet its body is drawn ([`drawn_sink`]),
     /// as of its last physics step.
     player_sink: f32,
+    /// The frame's steps ran with the last one off the chain ([`deferred`]):
+    /// [`PhysState::update_drawn_sinks`] is owed, and done by the next system in the chain
+    /// (`settle_created`) instead of by the player's step, which would wait for it there.
+    pub(crate) sinks_owed: bool,
     /// How far the player's body and view are drawn above where its feet and drawn
     /// ground put them, after a step or a bump ([`step_lift::StepLift`]).
     pub player_lift: step_lift::StepLift,
@@ -206,6 +217,8 @@ pub struct PhysState {
     /// seamless doors, #5771); `None` for the current place's state and for the place a
     /// crossing just left until it streams around its new arrival ([`staged_ready`]).
     staged_at: Option<[f32; 3]>,
+    /// Layered per-ref gravity scale overrides for rigid refs (Code Mods 0.2 Phase 2B).
+    ref_gravity_layers: BTreeMap<u32, fnv_phys::ScalarLayers>,
     /// Test aid: prepares cells instead of the plugins and archives.
     #[cfg(test)]
     fake: Option<fn(&Job) -> Prepared>,
@@ -263,7 +276,8 @@ impl PhysState {
         PhysState {
             travel_serial: 0,
             placed_at: None,
-            world,
+            world: world.into(),
+            sinks_owed: false,
             stepper: Stepper::default(),
             player: None,
             npcs: BTreeMap::new(),
@@ -273,6 +287,7 @@ impl PhysState {
             ref_cell: HashMap::new(),
             created: BTreeMap::new(),
             static_piles: HashSet::new(),
+            pile_grounds: Vec::new(),
             ref_cell_or_created_rev: 0,
             placed_dynamic: BTreeMap::new(),
             moved_now: Vec::new(),
@@ -304,6 +319,7 @@ impl PhysState {
             models: Arc::default(),
             loader: loader::Loader::default(),
             staged_at: None,
+            ref_gravity_layers: BTreeMap::new(),
             #[cfg(test)]
             fake: None,
         }
@@ -518,6 +534,59 @@ pub struct CreatedBody {
 /// lifted onto it ([`PhysState::lift_onto_support`]), game units [design: twice the
 /// terrain's shell].
 pub const LIFT_ONTO_SUPPORT_MOST: f32 = 7.0;
+
+/// How far above an ash or goo pile's made place the ground under it is looked for, game
+/// units: the actor's feet can stand a little into a slope or a step it died on [design].
+pub const PILE_GROUND_ABOVE: f32 = 24.0;
+/// How far below an ash or goo pile's made place the ground under it is looked for, game
+/// units: an actor that died in a stagger, a jump or a fall left its pile in the air
+/// [design].
+pub const PILE_GROUND_BELOW: f32 = 512.0;
+/// The most an ash or goo pile is tilted to the ground it lies on, radians (40°): a
+/// steeper face under its middle (a kerb, the edge of a step) tilts it no further [design].
+pub const PILE_MOST_TILT: f32 = 0.70;
+
+/// The angles of a pile made at angles `rot` that lies on ground whose surface normal is
+/// `normal`: turned so its up axis is the normal (tilted at most [`PILE_MOST_TILT`]),
+/// keeping its heading. Only the heading of `rot` counts: a tilt it already has (a pile
+/// grounded before, its pose saved and loaded again) is taken off first, so grounding a
+/// pile again gives the same pose (#7150). Unusable ground (a normal pointing down, or
+/// none) leaves `rot` as it is; level ground leaves a level pile as it is.
+pub fn pile_tilt(rot: [f32; 3], normal: [f32; 3]) -> [f32; 3] {
+    let len = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if !len.is_finite() || len < 1e-6 || normal[2] <= 0.0 {
+        return rot;
+    }
+    let n = normal.map(|v| v / len);
+    let made = ref_rotation(rot);
+    // The turn taking its up axis back to straight up: the heading alone is left.
+    let level = up_onto([made[2], made[5], made[8]], f32::INFINITY).map(|t| fnv_world::transform::transpose(&t));
+    let tilt = up_onto(n, PILE_MOST_TILT);
+    if level.is_none() && tilt.is_none() {
+        return rot;
+    }
+    let heading = level.map_or(made, |l| fnv_world::transform::mul(&l, &made));
+    ref_angles(&tilt.map_or(heading, |t| fnv_world::transform::mul(&t, &heading)))
+}
+
+/// The turn about a level axis taking straight up onto the unit vector `n`, at most `most`
+/// radians; `None` when `n` is (about) straight up or points down.
+fn up_onto(n: [f32; 3], most: f32) -> Option<fnv_world::transform::Mat3> {
+    if n[2] <= 0.0 {
+        return None;
+    }
+    // The axis turning straight up onto n: up × n.
+    let k = [-n[1], n[0]];
+    let s = (k[0] * k[0] + k[1] * k[1]).sqrt();
+    if s < 1e-6 {
+        return None;
+    }
+    let k = [k[0] / s, k[1] / s];
+    let (st, ct) = s.atan2(n[2]).min(most).sin_cos();
+    let c = 1.0 - ct;
+    // Rodrigues' formula for the axis (k0, k1, 0), row-major, rotating column vectors.
+    Some([ct + c * k[0] * k[0], c * k[0] * k[1], st * k[1], c * k[0] * k[1], ct + c * k[1] * k[1], -st * k[0], -st * k[1], st * k[0], ct])
+}
 
 /// How far a dropped item's box is kept from a wall between it and where it was dropped
 /// from ([`PhysState::pull_back_from_wall`]), game units [design, #6804: past a mesh's
@@ -1009,7 +1078,7 @@ impl PhysState {
     }
 
     fn ground_under(&mut self, at: [f32; 3], down: f32, exclude: Option<fnv_phys::Key>, no_dynamic: bool) -> Option<GroundUnder> {
-        let mut filter = Filter { exclude_layers: fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()), no_dynamic, ..Default::default() };
+        let mut filter = Filter { exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), no_dynamic, ..Default::default() };
         filter.exclude.extend(self.npcs.values().map(|b| b.ch.key()).chain(exclude));
         let hit = self.ray(at, [0.0, 0.0, -1.0], down, filter)?;
         Some(GroundUnder { bare: hit.point[2], drawn: self.drawn_over(&hit), shell: hit.shell })
@@ -1095,6 +1164,19 @@ impl PhysState {
         self.models.triggers(path)
     }
 
+    /// [`PhysState::model_triggers`], the model read now through the shared cache when the
+    /// cell loader has not read it yet (a reader that comes second waits for the first):
+    /// empty when it cannot be read or there are no archives. What a trigger's script
+    /// sees then never depends on how fast the loader is (#7900).
+    pub fn model_triggers_now(&self, data: Option<&GameData>, path: &str) -> Arc<Vec<fnv_collide::CollisionObject>> {
+        if let Some(t) = self.models.triggers(path) {
+            return t;
+        }
+        let Some(data) = data else { return Arc::default() };
+        let _ = self.models.objects(data, path, &mut LoadTimes::default());
+        self.models.triggers(path).unwrap_or_default()
+    }
+
     pub fn has_collision(&self, form_id: u32) -> bool {
         !self.world.ref_bodies(form_id).is_empty()
     }
@@ -1132,8 +1214,421 @@ impl PhysState {
     /// What stands under `at`, from `up` above it to `down` below, ignoring the layers
     /// the character passes through and actor hit volumes.
     pub fn ground_below(&mut self, at: [f32; 3], up: f32, down: f32) -> Option<RayHit> {
-        let filter = Filter { exclude_layers: fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
+        let filter = Filter { exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
         self.ray([at[0], at[1], at[2] + up], [0.0, 0.0, -1.0], up + down, filter)
+    }
+
+    // --- Code Mods 0.2 Phase 2B physics-movement bridge ---
+
+    fn codemod_character_mut(&mut self, ref_id: u32) -> Option<&mut Character> {
+        if ref_id == fnv_sim::FormId::PLAYER_REF.0 {
+            self.player.as_mut()
+        } else {
+            self.npcs.get_mut(&ref_id).map(|n| &mut n.ch)
+        }
+    }
+
+    fn codemod_character(&self, ref_id: u32) -> Option<&Character> {
+        if ref_id == fnv_sim::FormId::PLAYER_REF.0 {
+            self.player.as_ref()
+        } else {
+            self.npcs.get(&ref_id).map(|n| &n.ch)
+        }
+    }
+
+    /// Read authoritative 3D velocity (game units/s) for a character (player/NPC) or rigid ref.
+    pub fn codemod_get_velocity(&self, ref_id: u32) -> Option<[f32; 3]> {
+        if let Some(c) = self.codemod_character(ref_id) {
+            return Some(c.get_velocity());
+        }
+        self.world.ref_velocity(ref_id)
+    }
+
+    /// Set 3D velocity (game units/s) for a character or rigid ref. Rejects non-finite vectors.
+    pub fn codemod_set_velocity(&mut self, ref_id: u32, vel: [f32; 3]) -> bool {
+        if let Some(c) = self.codemod_character_mut(ref_id) {
+            return c.set_velocity(vel);
+        }
+        self.world.set_ref_velocity_vec(ref_id, vel) > 0
+    }
+
+    /// Add 3D velocity impulse (game units/s) to a character or rigid ref. Rejects non-finite vectors.
+    pub fn codemod_add_impulse(&mut self, ref_id: u32, impulse: [f32; 3]) -> bool {
+        if let Some(c) = self.codemod_character_mut(ref_id) {
+            return c.add_impulse(impulse);
+        }
+        self.world.add_ref_impulse_vec(ref_id, impulse, 2000.0).is_some()
+    }
+
+    /// Set an owner-keyed gravity scale layer on a character or dynamic rigid ref.
+    #[allow(clippy::too_many_arguments)]
+    pub fn codemod_set_gravity_scale(
+        &mut self,
+        owner: &str,
+        layer_name: &str,
+        ref_id: u32,
+        priority: i32,
+        load_ordinal: u32,
+        weight: f32,
+        mode: fnv_phys::BlendOp,
+        scale: f32,
+    ) -> bool {
+        let key = fnv_phys::ModLayerKey::new(owner, layer_name);
+        let layer = fnv_phys::ModLayer { priority, load_ordinal, weight, mode, value: scale };
+        if let Some(c) = self.codemod_character_mut(ref_id) {
+            return c.modifiers.gravity_scale.set(key, layer);
+        }
+        let entry = self.ref_gravity_layers.entry(ref_id).or_default();
+        if !entry.set(key, layer) {
+            return false;
+        }
+        let eff = entry.fold(1.0, fnv_phys::movement_mod::MIN_GRAVITY_SCALE, fnv_phys::movement_mod::MAX_GRAVITY_SCALE);
+        self.world.set_ref_gravity_scale(ref_id, eff) > 0
+    }
+
+    /// Set an owner-keyed air-control scale layer on a character.
+    #[allow(clippy::too_many_arguments)]
+    pub fn codemod_set_air_control(
+        &mut self,
+        owner: &str,
+        layer_name: &str,
+        ref_id: u32,
+        priority: i32,
+        load_ordinal: u32,
+        weight: f32,
+        mode: fnv_phys::BlendOp,
+        scale: f32,
+    ) -> bool {
+        let Some(c) = self.codemod_character_mut(ref_id) else {
+            return false;
+        };
+        c.modifiers.air_control_scale.set(
+            fnv_phys::ModLayerKey::new(owner, layer_name),
+            fnv_phys::ModLayer { priority, load_ordinal, weight, mode, value: scale },
+        )
+    }
+
+    /// Set an owner-keyed speed multiplier layer on a character.
+    #[allow(clippy::too_many_arguments)]
+    pub fn codemod_set_speed_multiplier(
+        &mut self,
+        owner: &str,
+        layer_name: &str,
+        ref_id: u32,
+        priority: i32,
+        load_ordinal: u32,
+        weight: f32,
+        mode: fnv_phys::BlendOp,
+        scale: f32,
+    ) -> bool {
+        let Some(c) = self.codemod_character_mut(ref_id) else {
+            return false;
+        };
+        c.modifiers.speed_multiplier.set(
+            fnv_phys::ModLayerKey::new(owner, layer_name),
+            fnv_phys::ModLayer { priority, load_ordinal, weight, mode, value: scale },
+        )
+    }
+
+    /// Enable or disable per-substep `ground_info` material/wall tracking on character `ref_id`.
+    pub fn codemod_set_track_ground_info(&mut self, ref_id: u32, enabled: bool) -> bool {
+        let Some(c) = self.codemod_character_mut(ref_id) else {
+            return false;
+        };
+        c.set_track_ground_info(enabled);
+        true
+    }
+
+    /// Read ground slope, material, support owner, ground distance, and wall-contact normal.
+    pub fn codemod_ground_info(&self, ref_id: u32) -> Option<fnv_phys::GroundInfo> {
+        self.codemod_character(ref_id).map(Character::ground_info)
+    }
+
+    /// Safely toggle live actor ragdoll state, requiring a loaded actor body in `self.npcs`.
+    pub fn codemod_set_ragdoll(
+        &self,
+        sim: &SimState,
+        game: &mut fnv_game::Game<'_>,
+        target_ref: fnv_sim::FormId,
+        enabled: bool,
+    ) -> Result<bool, crate::codemod_p2b::RagdollError> {
+        crate::codemod_p2b::set_ragdoll(sim, self, game, target_ref, enabled)
+    }
+
+    /// Sweep a vertical capsule from feet `from` to feet `to` with optional excluded actor/ref.
+    pub fn codemod_sweep_capsule(
+        &mut self,
+        from: [f32; 3],
+        to: [f32; 3],
+        radius: f32,
+        height: f32,
+        exclude_ref: Option<u32>,
+    ) -> Option<fnv_phys::CapsuleSweepHit> {
+        let mut filter = Filter {
+            exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()),
+            ..Default::default()
+        };
+        if let Some(rid) = exclude_ref {
+            if rid == fnv_sim::FormId::PLAYER_REF.0 {
+                if let Some(c) = &self.player {
+                    filter.exclude.push(c.key());
+                }
+            } else if let Some(npc) = self.npcs.get(&rid) {
+                filter.exclude.push(npc.ch.key());
+            } else {
+                filter.exclude.push(fnv_phys::Key::Ref(rid));
+            }
+        }
+        self.world.queries_no_hitvol().sweep_capsule(from, to, radius, height, &filter)
+    }
+
+    /// Run the 4-stage parkour ledge probe for character `ref_id`.
+    pub fn codemod_find_ledge(
+        &mut self,
+        ref_id: u32,
+        forward: [f32; 2],
+        max_height: f32,
+        max_reach: f32,
+    ) -> Option<fnv_phys::LedgeHit> {
+        let c = self.codemod_character(ref_id)?.clone();
+        self.world.find_ledge(&c, forward, max_height, max_reach, None)
+    }
+
+    /// Attach a pendulum/spring tether owned by `owner` to character `ref_id`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn codemod_attach_tether(
+        &mut self,
+        owner: &str,
+        ref_id: u32,
+        anchor_pos: [f32; 3],
+        rest_length: f32,
+        stiffness: f32,
+        damping: f32,
+        mode: fnv_phys::TetherMode,
+    ) -> Result<(), fnv_phys::TetherError> {
+        let Some(c) = self.codemod_character_mut(ref_id) else {
+            return Err(fnv_phys::TetherError::InvalidBounds);
+        };
+        let attach_h = c.params.height * fnv_phys::movement_mod::DEFAULT_TETHER_ATTACH_RATIO;
+        let spec = fnv_phys::TetherSpec::new(owner, anchor_pos, rest_length, stiffness, damping, mode, attach_h)?;
+        c.attach_tether(spec)
+    }
+
+    /// Update an existing tether owned by `owner` on character `ref_id`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn codemod_update_tether(
+        &mut self,
+        owner: &str,
+        ref_id: u32,
+        anchor_pos: [f32; 3],
+        rest_length: f32,
+        stiffness: f32,
+        damping: f32,
+        mode: fnv_phys::TetherMode,
+    ) -> Result<bool, fnv_phys::TetherError> {
+        let Some(c) = self.codemod_character_mut(ref_id) else {
+            return Ok(false);
+        };
+        c.update_tether(owner, anchor_pos, rest_length, stiffness, damping, mode)
+    }
+
+    /// Detach a tether owned by `owner` on character `ref_id`.
+    pub fn codemod_detach_tether(&mut self, owner: &str, ref_id: u32) -> bool {
+        self.codemod_character_mut(ref_id)
+            .is_some_and(|c| c.detach_tether_for_owner(owner))
+    }
+
+    /// Read live tether state (including committed VFX endpoints) for character `ref_id`.
+    pub fn codemod_tether_state(&self, ref_id: u32) -> Option<&fnv_phys::TetherState> {
+        self.codemod_character(ref_id).and_then(Character::tether_state)
+    }
+
+    /// Snapshot all active Phase 2B tether segments `(actor_attach_pos, anchor_pos)`
+    /// across the player and NPCs for Pillar 7 (`3G`) DevTools wireframe gizmos.
+    pub fn codemod_tether_segments(&self) -> Vec<([f32; 3], [f32; 3])> {
+        let mut out = Vec::new();
+        if let Some(t) = self.player.as_ref().and_then(Character::tether_state) {
+            out.push((t.committed_actor_attach_pos, t.committed_anchor_pos));
+        }
+        for npc in self.npcs.values() {
+            if let Some(t) = npc.ch.tether_state() {
+                out.push((t.committed_actor_attach_pos, t.committed_anchor_pos));
+            }
+        }
+        out
+    }
+
+    /// Set an owner-keyed ground friction scale layer (`0.0..=10.0`) on a character.
+    #[allow(clippy::too_many_arguments)]
+    pub fn codemod_set_friction_scale(
+        &mut self,
+        owner: &str,
+        layer_name: &str,
+        ref_id: u32,
+        priority: i32,
+        load_ordinal: u32,
+        weight: f32,
+        mode: fnv_phys::BlendOp,
+        scale: f32,
+    ) -> bool {
+        let Some(c) = self.codemod_character_mut(ref_id) else {
+            return false;
+        };
+        c.modifiers.friction_scale.set(
+            fnv_phys::ModLayerKey::new(owner, layer_name),
+            fnv_phys::ModLayer { priority, load_ordinal, weight, mode, value: scale },
+        )
+    }
+
+    /// Set owner-keyed aerodynamic air drag (`0.0..=10.0`) and glide lift (`0.0..=2.0`) layers on a character.
+    #[allow(clippy::too_many_arguments)]
+    pub fn codemod_set_air_drag(
+        &mut self,
+        owner: &str,
+        layer_name: &str,
+        ref_id: u32,
+        priority: i32,
+        load_ordinal: u32,
+        weight: f32,
+        mode: fnv_phys::BlendOp,
+        drag: f32,
+        glide_lift: f32,
+    ) -> bool {
+        let Some(c) = self.codemod_character_mut(ref_id) else {
+            return false;
+        };
+        let key = fnv_phys::ModLayerKey::new(owner, layer_name);
+        let ok_drag = c.modifiers.air_drag.set(
+            key.clone(),
+            fnv_phys::ModLayer { priority, load_ordinal, weight, mode, value: drag },
+        );
+        let ok_lift = c.modifiers.glide_lift.set(
+            key,
+            fnv_phys::ModLayer { priority, load_ordinal, weight, mode, value: glide_lift },
+        );
+        ok_drag && ok_lift
+    }
+
+    /// Apply a bounded radial shockwave impulse to rigid refs and optionally all live characters.
+    pub fn codemod_apply_radial_impulse(
+        &mut self,
+        origin: [f32; 3],
+        radius: f32,
+        force: f32,
+        falloff: fnv_phys::RadialFalloff,
+        upward_lift: f32,
+        affect_actors: bool,
+    ) -> fnv_phys::RadialImpulseReport {
+        if !affect_actors {
+            return self.world.apply_radial_impulse(origin, radius, force, falloff, upward_lift, None);
+        }
+        let mut chars: Vec<&mut Character> = Vec::with_capacity(self.npcs.len() + usize::from(self.player.is_some()));
+        if let Some(p) = self.player.as_mut() {
+            chars.push(p);
+        }
+        for npc in self.npcs.values_mut() {
+            chars.push(&mut npc.ch);
+        }
+        self.world.apply_radial_impulse(origin, radius, force, falloff, upward_lift, Some(&mut chars))
+    }
+
+    /// Grab a dynamic rigid ref with an owner-scoped spring-damped hold.
+    pub fn codemod_grab_ref(
+        &mut self,
+        owner: &str,
+        target_ref: u32,
+        hold_point: [f32; 3],
+        stiffness: f32,
+        damping: f32,
+    ) -> Result<u64, fnv_phys::ModGrabError> {
+        self.world.grab_ref(owner, target_ref, hold_point, stiffness, damping)
+    }
+
+    /// Update the hold point of an existing owner-scoped spring-damped grab.
+    pub fn codemod_update_grab(
+        &mut self,
+        owner: &str,
+        handle: u64,
+        hold_point: [f32; 3],
+    ) -> Result<bool, fnv_phys::ModGrabError> {
+        self.world.update_grab(owner, handle, hold_point)
+    }
+
+    /// Release an owner-scoped spring-damped grab with an optional bounded throw velocity impulse.
+    pub fn codemod_release_grab(
+        &mut self,
+        owner: &str,
+        handle: u64,
+        throw_impulse: Option<[f32; 3]>,
+    ) -> bool {
+        self.world.release_grab(owner, handle, throw_impulse)
+    }
+
+    /// Whether `handle` is still an active code-mod spring-damped grab in the physics world.
+    pub fn codemod_has_grab(&self, handle: u64) -> bool {
+        self.world.has_mod_grab(handle)
+    }
+
+    /// Clear a named `(owner, name)` modifier layer across the player, loaded NPCs,
+    /// and rigid-ref gravity overrides, restoring effective gravity scales immediately.
+    pub fn codemod_clear_layer(&mut self, owner: &str, name: &str) -> usize {
+        let mut removed = 0;
+        if let Some(c) = self.player.as_mut() {
+            if c.modifiers.clear_layer(owner, name) {
+                removed += 1;
+            }
+        }
+        for npc in self.npcs.values_mut() {
+            if npc.ch.modifiers.clear_layer(owner, name) {
+                removed += 1;
+            }
+        }
+        let mut emptied = Vec::new();
+        for (&fid, layers) in &mut self.ref_gravity_layers {
+            if layers.clear_layer(owner, name) {
+                removed += 1;
+                let eff = layers.fold(
+                    1.0,
+                    fnv_phys::movement_mod::MIN_GRAVITY_SCALE,
+                    fnv_phys::movement_mod::MAX_GRAVITY_SCALE,
+                );
+                self.world.set_ref_gravity_scale(fid, eff);
+                if layers.is_empty() {
+                    emptied.push(fid);
+                }
+            }
+        }
+        for fid in emptied {
+            self.ref_gravity_layers.remove(&fid);
+        }
+        removed
+    }
+
+    /// Retire every movement modifier layer, tether, spring-damped grab, and rigid-ref gravity override owned by `owner`.
+    pub fn codemod_retire_owner(&mut self, owner: &str) -> usize {
+        let mut removed = self.world.retire_grab_owner(owner);
+        if let Some(c) = self.player.as_mut() {
+            removed += c.retire_owner(owner);
+        }
+        for npc in self.npcs.values_mut() {
+            removed += npc.ch.retire_owner(owner);
+        }
+        let mut emptied = Vec::new();
+        for (&fid, layers) in &mut self.ref_gravity_layers {
+            let n = layers.retire_owner(owner);
+            if n > 0 {
+                removed += n;
+                let eff = layers.fold(1.0, fnv_phys::movement_mod::MIN_GRAVITY_SCALE, fnv_phys::movement_mod::MAX_GRAVITY_SCALE);
+                self.world.set_ref_gravity_scale(fid, eff);
+                if layers.is_empty() {
+                    emptied.push(fid);
+                }
+            }
+        }
+        for fid in emptied {
+            self.ref_gravity_layers.remove(&fid);
+        }
+        removed
     }
 
     /// What preparing a cell reads.
@@ -1428,6 +1923,7 @@ impl PhysState {
             self.repose_pending.remove(&r);
             if self.ref_cell.get(&r) == Some(&cell) {
                 self.ref_cell.remove(&r);
+                self.ref_gravity_layers.remove(&r);
                 self.bump_ref_cell_or_created();
             }
         }
@@ -1541,11 +2037,31 @@ impl PhysState {
             self.repose_pending.remove(&id);
             return;
         }
-        if single.is_none() && dist <= REPOSE_NOW_DISTANCE && turn <= REPOSE_NOW_ANGLE {
+        // A made body a co-op guest follows (`follow_only`: the host's thrown mine) is
+        // moved by the host's stream while this game's physics lets it settle on its own
+        // floor, so a small gap between the two is no script's move to build at once: it
+        // is built again when the host's pose has rested, not at each pose that comes in
+        // (a thrown mine's collision was built again every frame, 2,200 log lines in one
+        // run) [design].
+        let followed = single.is_some() && self.follow_only.contains(&id);
+        if (single.is_none() || followed) && dist <= REPOSE_NOW_DISTANCE && turn <= REPOSE_NOW_ANGLE {
             self.repose_pending.insert(id, now);
             return;
         }
         self.rebuild_moved(ctx, id, dist);
+    }
+
+    /// The pose reference `id`'s collision stands at: its one dynamic body's (placed or
+    /// made), else where it was built.
+    fn collision_pose(&self, id: u32) -> Option<([f32; 3], [f32; 9])> {
+        let single = match self.created.get(&id) {
+            Some(cb) => cb.local.filter(|_| cb.dynamic).map(|l| (l, 1.0)),
+            None => self.placed_dynamic.get(&id).map(|p| (p.local, p.scale)),
+        };
+        match single {
+            Some((local, scale)) => Some(dropped::ref_pose_from_body(&self.world.ref_bodies(id).first().copied()?, &local, scale)),
+            None => self.built_at.get(&id).map(|&(pos, angles)| (pos, ref_rotation(angles))),
+        }
     }
 
     /// Build again the collision of the references [`Self::repose_ref`] held back that
@@ -1557,9 +2073,9 @@ impl PhysState {
             if !self.has_collision(id) {
                 continue;
             }
-            let (Some(s), Some(&(pos, angles))) = (ctx.sim.world.peek(FormId(id)), self.built_at.get(&id)) else { continue };
+            let (Some(s), Some((pos, rot))) = (ctx.sim.world.peek(FormId(id)), self.collision_pose(id)) else { continue };
             let dist = (0..3).map(|i| (pos[i] - s.pos[i]).powi(2)).sum::<f32>().sqrt();
-            if dist > MOVED_DISTANCE || max_diff(&ref_rotation(s.rot), &ref_rotation(angles)) > 1e-3 {
+            if dist > MOVED_DISTANCE || max_diff(&ref_rotation(s.rot), &rot) > 1e-3 {
                 self.rebuild_moved(ctx, id, dist);
             }
         }
@@ -1698,6 +2214,9 @@ impl PhysState {
             c.refs.retain(|&r| r != id);
         }
         self.ref_cell.remove(&id);
+        if to.is_none() {
+            self.ref_gravity_layers.remove(&id);
+        }
         if let Some(c) = to.and_then(|t| self.cells.get_mut(&t).map(|c| (t, c))) {
             c.1.refs.push(id);
             self.ref_cell.insert(id, c.0);
@@ -1712,12 +2231,15 @@ impl PhysState {
         let Some(s) = ctx.sim.world.peek(FormId(id)).filter(|s| dropped::present(s)) else { return false };
         let counts = &mut self.stats.counts;
         // An ash or goo pile stays where it is made: no body, no collision (#5909).
-        if dropped::is_static_pile(ctx.sim.forms.get(s.base).and_then(|b| b.edid.as_deref())) {
+        if dropped::is_static_pile(ctx.sim.forms.get(s.base).as_deref().and_then(|b| b.edid.as_deref())) {
             let n = counts.entry("created_static_pile").or_default();
             *n += 1;
             if !self.static_piles.contains(&id) {
                 self.static_piles.insert(id);
                 info!("collision of dropped 0x{id:08X} not added: an ash or goo pile stays where it is made, at ({:.1}, {:.1}, {:.1})", s.pos[0], s.pos[1], s.pos[2]);
+                if let Some((pos, rot)) = self.pile_on_ground(id, s.pos, s.rot) {
+                    self.pile_grounds.push((id, pos, rot));
+                }
             }
             return false;
         }
@@ -1742,12 +2264,36 @@ impl PhysState {
                 return false;
             }
         };
+        // The drinking contest's bill and bottle (`fnv_game::drink_table`) stay where they were
+        // made: a prop, not loose items a falling body knocks over.
+        let objects = if fnv_game::drink_table::fixed_in_place(FormId(id)) && objects.iter().any(|o| o.motion == Motion::Dynamic) {
+            *self.stats.counts.entry("created_fixed_prop").or_default() += 1;
+            Arc::new(
+                objects
+                    .iter()
+                    .cloned()
+                    .map(|mut o| {
+                        if o.motion == Motion::Dynamic {
+                            o.motion = Motion::Static;
+                        }
+                        o
+                    })
+                    .collect(),
+            )
+        } else {
+            objects
+        };
         let joined = one_dynamic_body(&objects).map(|o| (objects.len(), o));
         let objects = match &joined {
             Some((_, o)) => Arc::new(vec![o.clone()]),
             None => objects,
         };
-        let pose = RefPose { form_id: id, position: s.pos, rotation: ref_rotation(s.rot), scale: 1.0 };
+        // A created reference that does not move keeps its scale (the arm-wrestling table made
+        // at 1.1, `fnv_game::armwrestle_table`); a loose one is at 1, as its pose is read back
+        // from its body at 1 (`settle_created`).
+        let still = !objects.iter().any(|o| o.motion == Motion::Dynamic);
+        let scale = if still { s.scale.unwrap_or(1.0) } else { 1.0 };
+        let pose = RefPose { form_id: id, position: s.pos, rotation: ref_rotation(s.rot), scale };
         // A panic converting or adding the bodies (`nvf_assets::guard`): no collision for
         // this reference, and nothing of it left in the world.
         let rep = match nvf_assets::guard::guarded(|| Ok(self.world.add_ref(&pose, &objects))) {
@@ -1810,7 +2356,7 @@ impl PhysState {
         let dir = [dx / len, dy / len, 0.0];
         // How far the box reaches past its middle along the way.
         let reach = ((hi[0] - lo[0]) * dir[0].abs() + (hi[1] - lo[1]) * dir[1].abs()) / 2.0;
-        let filter = Filter { exclude: vec![fnv_phys::Key::Ref(id)], no_actors: true, no_dynamic: true, exclude_layers: fnv_phys::layers::character_ignores(), ..Default::default() };
+        let filter = Filter { exclude: vec![fnv_phys::Key::Ref(id)], no_actors: true, no_dynamic: true, exclude_layers: fnv_phys::layers::object_ignores(), ..Default::default() };
         let Some(hit) = self.ray([from[0], from[1], mid[2]], dir, len + reach + DROP_WALL_CLEARANCE, filter) else { return false };
         let to = (hit.distance - hit.shell - DROP_WALL_CLEARANCE - reach).clamp(0.0, len);
         let back = len - to;
@@ -1841,7 +2387,7 @@ impl PhysState {
     fn lift_onto_support(&mut self, id: u32) {
         let Some(low) = self.world.ref_lowest_z(id) else { return };
         let Some(c) = self.world.ref_center(id) else { return };
-        let filter = Filter { exclude: vec![fnv_phys::Key::Ref(id)], no_actors: true, exclude_layers: fnv_phys::layers::character_ignores(), ..Default::default() };
+        let filter = Filter { exclude: vec![fnv_phys::Key::Ref(id)], no_actors: true, exclude_layers: fnv_phys::layers::object_ignores(), ..Default::default() };
         let Some(hit) = self.ray([c[0], c[1], c[2] + 100.0], [0.0, 0.0, -1.0], 100.0 + (c[2] - low) + LIFT_ONTO_SUPPORT_MOST + 10.0, filter) else { return };
         let rest = hit.point[2] + hit.shell;
         let reach = rest - low;
@@ -1849,6 +2395,52 @@ impl PhysState {
             self.world.lift_ref(id, reach);
             info!("collision of dropped 0x{id:08X} lifted {reach:.1} units onto the contact shell of what it rests on (made reaching into it)");
         }
+    }
+
+    /// Where an ash or goo pile made at `pos`, `rot` lies (#7150): on the bare surface of
+    /// the ground under its middle, tilted to that ground ([`pile_tilt`]). A pile is static,
+    /// with no body to settle it (#5909), and it is made at its actor's feet, which stand on
+    /// the ground's contact shell, on a slope or a step only at one point, or in the air
+    /// when the actor died in a stagger or a fall: it stood off the ground [observed: player
+    /// report R-9MBF9HGG, piles lying level at the sloping edge of the Goodsprings road].
+    /// The pile models stand on their origin [observed: `fnvtool nif scene`,
+    /// `effects\goopile01.nif` and `ashpile01.nif`, their geometry from about z 0 up]. The
+    /// ground is looked for from [`PILE_GROUND_ABOVE`] above it to [`PILE_GROUND_BELOW`]
+    /// below, past actors, ragdolls, loose bodies and the layers a character passes
+    /// through. `None` when nothing is found there, or the ray starts inside something.
+    pub(crate) fn pile_on_ground(&mut self, id: u32, pos: [f32; 3], rot: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
+        let filter = Filter { exclude: vec![fnv_phys::Key::Ref(id)], no_actors: true, no_dynamic: true, exclude_layers: fnv_phys::layers::object_ignores(), ..Default::default() };
+        let hit = self.ray([pos[0], pos[1], pos[2] + PILE_GROUND_ABOVE], [0.0, 0.0, -1.0], PILE_GROUND_ABOVE + PILE_GROUND_BELOW, filter)?;
+        if hit.distance < 1e-3 {
+            return None;
+        }
+        let at = [pos[0], pos[1], hit.point[2]];
+        let angles = pile_tilt(rot, hit.normal);
+        info!(
+            "ash pile 0x{id:08X} put on the ground under it: {:.1} units {}, tilted {:.1} degrees, on {} at ({:.1}, {:.1}, {:.1})",
+            (pos[2] - at[2]).abs(),
+            if at[2] <= pos[2] { "down" } else { "up" },
+            hit.normal[2].clamp(-1.0, 1.0).acos().min(PILE_MOST_TILT).to_degrees(),
+            trace::owner_name(Some(hit.owner)),
+            at[0],
+            at[1],
+            at[2]
+        );
+        Some((at, angles))
+    }
+
+    /// Give the simulation the places [`PhysState::pile_on_ground`] found for ash and goo
+    /// piles (their position and angles). Returns the piles moved.
+    pub fn write_pile_grounds(&mut self, sim: &mut World) -> Vec<u32> {
+        let mut moved = Vec::new();
+        for (id, pos, rot) in std::mem::take(&mut self.pile_grounds) {
+            if let Ok(s) = sim.get(FormId(id)) {
+                s.pos = pos;
+                s.rot = rot;
+                moved.push(id);
+            }
+        }
+        moved
     }
 
     /// Write the poses of moving dynamic created references back to the simulation (and,
@@ -2180,7 +2772,7 @@ impl PhysState {
         }
         // From over the feet and the surface down past the surface: the landscape first.
         let top = feet[2].max(stored + lift) + 1.0;
-        let mut filter = Filter { exclude_layers: fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
+        let mut filter = Filter { exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
         filter.exclude.extend(self.npcs.values().map(|b| b.ch.key()));
         let hit = self.ray([feet[0], feet[1], top], [0.0, 0.0, -1.0], top - (stored + lift) + 2.0, filter)?;
         matches!(hit.owner, Owner::Terrain { .. }).then_some(lift)
@@ -2222,6 +2814,8 @@ impl PhysState {
         let mut known: Vec<PhysCell> = self.cells.keys().copied().collect();
         known.extend(self.loader.pending());
         let plan = cells::plan(self.space, &known, feet);
+        crate::perf_probe::add(crate::perf_probe::K::PhysPlans, 1);
+        crate::perf_probe::add(crate::perf_probe::K::PhysNonEmpty, (!plan.load.is_empty() || !plan.unload.is_empty()) as u64);
         for c in plan.unload {
             self.unload(c);
         }
@@ -2449,6 +3043,7 @@ impl PhysState {
         std::mem::swap(self, staged);
         std::mem::swap(&mut self.stepper, &mut staged.stepper);
         std::mem::swap(&mut self.player_sink, &mut staged.player_sink);
+        std::mem::swap(&mut self.sinks_owed, &mut staged.sinks_owed);
         std::mem::swap(&mut self.player_lift, &mut staged.player_lift);
         std::mem::swap(&mut self.actor_heights, &mut staged.actor_heights);
         std::mem::swap(&mut self.actor_block_radii, &mut staged.actor_block_radii);
@@ -2528,7 +3123,7 @@ impl Plugin for PhysPlugin {
             .add_message::<StageEvent>()
             .add_systems(
                 Update,
-                (stage_events, travel, ref_changed, destruction_models, stream, stream_staged, step_staged, pose_doors, pose_groups).chain().in_set(PhysSystems).in_set(crate::PlaySet::Physics),
+                (stage_events, travel, ref_changed, destruction_models, stream, stream_staged, sync_land_friction, step_staged, pose_doors, pose_groups).chain().in_set(PhysSystems).in_set(crate::PlaySet::Physics),
             )
             .add_systems(PostUpdate, trace::trace);
         // The physics rate, the slow clock's pace and the cost guard (`crate::phys_rate`).
@@ -2577,6 +3172,34 @@ pub fn paced_step(full: f32, speed: f32) -> f32 {
     }
 }
 
+/// [hypothesis] In the original game, `fLandFriction:Landscape` controls ground friction
+/// only on LAND terrain and changes take effect live.
+pub(crate) fn land_friction(game: &mut fnv_game::Game<'_>) -> f32 {
+    game.ini_number("flandfriction:landscape").unwrap_or(2.5) as f32
+}
+
+/// Apply writes on the next physics update, including the staged destination.
+/// While scripts load (or are disabled), use the startup INI layers once.
+fn sync_land_friction(
+    mut script: Option<ResMut<crate::script::ScriptState>>,
+    mut phys: ResMut<PhysState>,
+    mut staged: ResMut<StagedPhys>,
+    mut startup: Local<Option<f32>>,
+) {
+    let value = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        Some(rt) => land_friction(&mut rt.game),
+        None => *startup.get_or_insert_with(|| {
+            crate::script::ini_texts().iter().rev()
+                .find_map(|text| fnv_install::mo2::ini_value(text, "Landscape", "fLandFriction"))
+                .and_then(|s| s.parse().ok()).unwrap_or(2.5)
+        }),
+    };
+    phys.world.set_land_friction(value);
+    if let Some(destination) = staged.0.as_deref_mut() {
+        destination.world.set_land_friction(value);
+    }
+}
+
 fn init_phys(d: Res<PlayWorld>, mut phys: ResMut<PhysState>) {
     phys.set_world(&d, d.world);
     phys.space = match d.interior {
@@ -2598,6 +3221,7 @@ fn travel(
     mut player: ResMut<Player>,
     mut location: ResMut<Location>,
     mut seat: ResMut<crate::furniture::PlayerSeat>,
+    p3b: Option<Res<crate::codemod_p3b::Phase3bBridge>>,
 ) {
     let Some(t) = msgs.read().last().copied() else { return };
     // Furniture holding the player lets go: the body is not on it any more (#5325).
@@ -2626,12 +3250,73 @@ fn travel(
     // travel; `crate::mem_status`).
     info!("travel: memory before it: {}", crate::mem_status::MemNow::read());
     phys.load_arrival(&ctx, t.feet);
-    let hit = phys.arrive_player(t.feet).support;
+    let mut installed_shell_trimesh = false;
+    let mut shell_default_spawn: Option<[f32; 3]> = None;
+    if let Some(ref bridge3b) = p3b {
+        bridge3b.on_travel(to);
+        if let Some(int_id) = to.interior {
+            if let Some(cell) = bridge3b.interior_cell_by_form(int_id) {
+                shell_default_spawn = Some(cell.spec.default_spawn.pos);
+                if let Some(ref shell) = cell.spec.shell_asset {
+                    match bridge3b.get_prepared_shell_collision(&cell.owner.mod_id, shell) {
+                        Ok(Some(coll)) => {
+                            if !coll.indices.is_empty()
+                                && phys.world.add_static_trimesh(
+                                    crate::codemod_p3b::INTERIOR_SHELL_COLLIDER_FORM_ID,
+                                    &coll.verts,
+                                    &coll.indices,
+                                )
+                            {
+                                installed_shell_trimesh = true;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            warn!("world-builder: shell collision prep failed on travel to {int_id:08X} ({shell}): {err}");
+                            bridge3b.fail_travel_for_cell(
+                                int_id,
+                                crate::codemod_p3b::FailureReason::InvalidAsset,
+                            );
+                        }
+                    }
+                }
+                // Only synthesize a legacy groundless floor slab when no valid shell trimesh was installed.
+                if !installed_shell_trimesh {
+                    let cx = (cell.spec.bounds_min[0] + cell.spec.bounds_max[0]) * 0.5;
+                    let cy = (cell.spec.bounds_min[1] + cell.spec.bounds_max[1]) * 0.5;
+                    let hx = ((cell.spec.bounds_max[0] - cell.spec.bounds_min[0]) * 0.5).max(128.0);
+                    let hy = ((cell.spec.bounds_max[1] - cell.spec.bounds_min[1]) * 0.5).max(128.0);
+                    let floor_top = cell.spec.default_spawn.pos[2].min(t.feet[2]);
+                    phys.world.add_static_box(
+                        int_id,
+                        [cx, cy, floor_top - 16.0],
+                        [hx, hy, 16.0],
+                    );
+                }
+            }
+        }
+    }
+    let mut arrival = phys.arrive_player(t.feet);
+    if arrival.support.is_none() && installed_shell_trimesh {
+        if let Some(fallback_pos) = shell_default_spawn {
+            if fallback_pos != t.feet {
+                arrival = phys.arrive_player(fallback_pos);
+            }
+        }
+    }
+    let hit = arrival.support;
     let feet = phys.player.as_ref().map_or(t.feet, |c| c.feet);
+    if let Some(ref bridge3b) = p3b {
+        bridge3b.confirm_travel_committed(to, feet, t.heading_deg);
+    }
     player.feet = feet;
     player.placed = Some(feet);
     phys.placed_at = Some(feet);
     phys.travel_serial = phys.travel_serial.wrapping_add(1);
+    if let Some(c) = phys.player.as_mut() {
+        c.detach_tether();
+    }
+    phys.world.clear_mod_grabs();
     player.heading = t.heading_deg.to_radians();
     if let Some(p) = t.pitch_deg {
         player.pitch = p.to_radians().clamp(-crate::player::MAX_PITCH, crate::player::MAX_PITCH);
@@ -2786,11 +3471,25 @@ pub(crate) fn piles_pass_their_corpses(mut phys: ResMut<PhysState>, script: Opti
 
 /// The settle write-back for dropped items ([`PhysState::settle_created`]) after the
 /// frame's fixed steps (in the player's chain, after its step).
-pub(crate) fn settle_created(d: Res<PlayWorld>, mut sim: ResMut<SimState>, mut phys: ResMut<PhysState>) {
+pub(crate) fn settle_created(d: Res<PlayWorld>, mut sim: ResMut<SimState>, mut phys: ResMut<PhysState>, mut rate: Option<ResMut<crate::phys_rate::PhysRate>>) {
+    // Owed by a step whose last step ran off the chain (`deferred`): first, as it would
+    // have been done at the end of the player's step, right before this system.
+    if std::mem::take(&mut phys.sinks_owed) {
+        phys.update_drawn_sinks();
+    }
+    // That step's own time, which the player's step did not take: the physics rate's guard
+    // counts it as it counts a step in place (`crate::phys_load::Meter`), before the next
+    // frame's `crate::phys_rate` pace reads it.
+    if let (Some(secs), Some(r)) = (phys.world.take_step_secs(), rate.as_deref_mut()) {
+        r.frame_secs = Some(r.frame_secs.unwrap_or(0.0) + secs);
+    }
     phys.moved_now = if phys.placed_dynamic.is_empty() { Vec::new() } else { phys.settle_placed(&mut sim.world) };
     // What is drawn between the steps this frame (after `settle_placed`, which marks
     // clutter moved).
     phys.update_between();
+    if !phys.pile_grounds.is_empty() {
+        phys.write_pile_grounds(&mut sim.world);
+    }
     if phys.created.is_empty() {
         return;
     }
@@ -2954,7 +3653,7 @@ fn step_staged(
 fn move_staged_characters(p: &mut PhysState) {
     let dt = p.world.params.dt;
     p.world.update_queries_for(fnv_phys::QueryConsumer::Npc);
-    let (world, npcs) = (&mut p.world, &mut p.npcs);
+    let (world, npcs) = (&mut *p.world, &mut p.npcs);
     for b in npcs.values_mut() {
         b.prev_feet = b.ch.feet;
         let footing = step_lift::footing(&b.ch);
@@ -3086,4 +3785,36 @@ pub fn one_dynamic_body(objects: &[fnv_collide::CollisionObject]) -> Option<fnv_
         shape: Arc::new(fnv_collide::Shape::Compound { children }),
         ..first.clone()
     })
+}
+
+/// #7900: a trigger's model is read through the cell loader's cache at once when the
+/// loader has not read it, so its volumes never depend on how fast the loader is.
+#[cfg(test)]
+mod trigger_read_tests {
+    use super::*;
+
+    fn empty_data() -> (tempfile::TempDir, GameData) {
+        let dir = tempfile::tempdir().unwrap();
+        let vfs = fnv_vfs::Vfs::open(dir.path(), &[]).unwrap();
+        (dir, GameData::new(Arc::new(vfs), Arc::new(fnv_nif::Schema::default())))
+    }
+
+    #[test]
+    fn a_triggers_model_is_read_at_once_and_the_answer_does_not_depend_on_the_loader() {
+        let (_dir, data) = empty_data();
+        let path = "meshes\\traps\\nvf7900trap.nif";
+        // A slow loader: it has not read the model when the trigger is looked at.
+        let slow = PhysState::default();
+        assert!(slow.model_triggers(path).is_none(), "the loader has not read it");
+        let first = slow.model_triggers_now(Some(&data), path);
+        assert!(slow.model_triggers(path).is_some(), "read now, through the loader's cache");
+        // A fast loader: it read the model first.
+        let fast = PhysState::default();
+        let _ = fast.models.objects(&data, path, &mut LoadTimes::default());
+        let second = fast.model_triggers_now(Some(&data), path);
+        assert_eq!(first.len(), second.len(), "the same volumes either way");
+        assert_eq!(slow.model_triggers(path).map(|t| t.len()), fast.model_triggers(path).map(|t| t.len()));
+        // No archives: no volumes, at once, nothing waited for.
+        assert!(PhysState::default().model_triggers_now(None, path).is_empty());
+    }
 }

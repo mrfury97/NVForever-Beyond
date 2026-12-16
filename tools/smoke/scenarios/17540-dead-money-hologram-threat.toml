@@ -1,0 +1,37 @@
+[[scenario]]
+name = "dead-money-hologram-threat"
+source = "#3017 (effect-shaders.md §9): a hostile Sierra Madre casino hologram goes from blue to yellow when the player comes within 600 units, to red when its timer runs out with the player still in range (StartCombat), and back to yellow and blue when the player leaves; each step of its threat machine (NVDLC01HoloCasinoCodeHolderSCRIPT) stops the old colour before playing the new"
+note = "Data: CasinoHologramB 0x01006377 in NVDLC01Casino. God mode; MoveTo by the call aid (its line marks each move): 450 units at 8 s (yellow), 1500 units at 30 s (the retreat). Seen in a run of 2026-11-21 (combined build): yellow 0.3 s after the move, red about 7 s later by the code holder's timer (its StartCombat logs `fights the player`, checked on its own: the fight and the shaders' playback are separate producers), yellow about 7 s after the retreat, blue 7 s after that; this sequence is what the order wants. The set count (5: blue, yellow, red, yellow, blue) fails on any other set in between, a blue between the red and the retreat included."
+areas = ["effect-shaders", "scripts"]
+paths = ["engine/nvforever/src/effect_shaders.rs", "crates/fnv-game/src/functions/misc.rs"]
+args = ["--cell", "NVDLC01Casino", "--play", "--no-voice", "--no-messages"]
+run_seconds = 55
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "8:call:player:MoveTo:CasinoHologramB:450:0:0,30:call:player:MoveTo:CasinoHologramB:1500:0:0", NVF_PLAY_TEST_SHOTS = "6:holo_calm.png,12:holo_attention.png,24:holo_aggressive.png,40:holo_retreat_attention.png,50:holo_retreat_calm.png" }
+expect = [
+  { re = 'effect shaders by script on CasinoHologramB: ', max = 5, label = "five sets in all (blue, yellow, red, yellow, blue): none in between" },
+  { re = 'npc combat: CasinoHologramB \S+ fights the player', label = "step 2: its timer runs out with the player in range: StartCombat (the fight is set up apart from the shaders' playback, so it is not in the order)" },
+  { re = 'effect shader: NVDLC01HologramNeutral covers \d+ meshes of CasinoHologramB \(overlays on [1-9]', label = "the membrane is on the hologram's see-through body (#3017: 0 before)" },
+]
+order = [[
+  { re = 'effect shaders by script on CasinoHologramB: NVDLC01HologramNeutral$', label = "calm before the first move: blue alone" },
+  { re = 'script: test aid calls MoveTo on ', label = "step 1: the player 450 units from it" },
+  { text = "effect shader: NVDLC01HologramNeutral on CasinoHologramB ends (stopped)", label = "step 1: blue stopped" },
+  { text = "effect shader: NVDLC01HologramAttention on CasinoHologramB (fill and darkening edge, until stopped)", label = "step 1: yellow" },
+  { re = 'effect shaders by script on CasinoHologramB: NVDLC01HologramAttention$', label = "step 1: yellow alone" },
+  { text = "effect shader: NVDLC01HologramAttention on CasinoHologramB ends (stopped)", label = "step 2: yellow stopped" },
+  { text = "effect shader: NVDLC01HologramAggressive on CasinoHologramB (fill and darkening edge, until stopped)", label = "step 2: red" },
+  { re = 'effect shaders by script on CasinoHologramB: NVDLC01HologramAggressive$', label = "step 2: red alone" },
+  { re = 'script: test aid calls MoveTo on ', label = "step 3: the player 1500 units away" },
+  { text = "effect shader: NVDLC01HologramAggressive on CasinoHologramB ends (stopped)", label = "step 3: red stopped" },
+  { text = "effect shader: NVDLC01HologramAttention on CasinoHologramB (fill and darkening edge, until stopped)", label = "step 3: yellow again" },
+  { re = 'effect shaders by script on CasinoHologramB: NVDLC01HologramAttention$', label = "step 3: yellow alone" },
+  { text = "effect shader: NVDLC01HologramAttention on CasinoHologramB ends (stopped)", label = "step 3: yellow stopped" },
+  { text = "effect shader: NVDLC01HologramNeutral on CasinoHologramB (fill and darkening edge, until stopped)", label = "step 3: blue again" },
+  { re = 'effect shaders by script on CasinoHologramB: NVDLC01HologramNeutral$', label = "step 3: blue alone" },
+]]
+forbid = [
+  { re = 'effect shader: NVDLC01Hologram\w+: fill texture .* not found', label = "a hologram colour's fill texture missing" },
+  { re = 'effect shaders by script on \S+: (?:\S+, )*NVDLC0[13]Hologram\w+, (?:\S+, )*NVDLC0[13]Hologram\w+', label = "two hologram colours on one hologram" },
+  { re = 'effect shader: NVDLC01Hologram\w+ on CasinoHologramB fades with its actor to \S+ \(0 overlays', label = "the membrane off while the hologram flickers" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

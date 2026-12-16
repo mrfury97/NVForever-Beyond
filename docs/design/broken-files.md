@@ -34,6 +34,7 @@ physics conversion refuses non-finite poses.
 | File | Missing | Broken |
 |---|---|---|
 | Model (`.nif`) of a placed object | drawn as the game's error marker, `meshes\marker_error.nif` (a red sign with an exclamation mark) [observed: the owner's screenshot of the original with a mod's model missing] | the same |
+| The Vigor Tester's menu models (`nv_vitomaticvigortester_activate.nif`, `…_cabinet.nif`) | its S.P.E.C.I.A.L. menu opens as the character menu's attributes list instead, so the opening goes on (#6085, docs/spec-notes/vigor-tester.md §6) | the same |
 | Other models (actor parts, effects, sky, grass, ...) | not drawn | not drawn |
 | Texture (`.dds`) | the shape is drawn without it | the same |
 | Animation (`.kf`) | that clip is not played | the same; also when a key is not a finite number |

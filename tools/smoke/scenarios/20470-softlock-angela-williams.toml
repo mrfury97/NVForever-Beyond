@@ -1,0 +1,20 @@
+[[scenario]]
+name = "softlock-angela-williams"
+source = "issue #6807 (players' reports 0.9.2: controls_held in CampMCTermInt02, 4 installs): V22AngelaWilliamsTalkTriggerREF (SCPT 0x0017B776, OnTrigger player) turns the controls off every frame the player is in it while Angela Williams's current package is V22WilliamsTalkToPlayerPackage (a Dialogue package of her list, VMS06 stage 10); only her greeting (INFO 0x000F1B05, end script) gives them back [observed: fnvtool script decompile, esm decode]. The package stayed current after the conversation, so the trigger took the controls again at once and nothing gave them back. Now the conversation's end lets the Dialogue package go and she does not take it up again while its conditions hold (Game::let_go_talked_package) [hypothesis, from the data: GECK wiki Category:Packages, a finished package is not immediately selected again; REPCONN's HarlandResetTrigger calls ResetAI to have a Dialogue package greet again]"
+note = "Camp McCarran terminal, the player put inside the trigger box; VMS06 is started and set to 10 (Hildern's job) at 3 s, so Angela takes up her package and greets. The unattended run leaves the conversation at her choices; the player stays in the box for the rest of the run"
+areas = ["quests", "scripts", "dialogue", "ai"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/softlock.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SOFTLOCK_SECS = "10", NVF_PLAY_TEST_SCRIPT = "3:start:VMS06,3.2:stage:VMS06:10" }
+args = ["--play", "--cell", "CampMCTermInt02", "--pos=4800,-60,18240", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 60
+order = [[
+  "VMS06 stage 10 set",
+  { text = "player controls: movement, Pip-Boy, fighting disabled by scripts", label = "the trigger holds the player while her package runs" },
+  { text = "conversation with AngelaWilliamsREF started (topic GREETING)", label = "her Dialogue package starts the conversation" },
+  { text = "player controls: all enabled", label = "her greeting's end script gives the controls back" },
+  { text = "conversation with AngelaWilliamsREF ended", label = "the conversation ends" },
+]]
+expect = [
+  { text = "player controls: movement, Pip-Boy, fighting disabled by scripts", count = 1, label = "the trigger does not take the controls again after the conversation" },
+]
+forbid = [{ re = 'softlock: controls_held', label = "the player is not left held" }]

@@ -223,9 +223,12 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         }
         // [documented: GetMerchantContainer] the actor's merchant container reference.
         "getmerchantcontainer" => XVal::Ref(subject.and_then(|a| g.merchant_container(a)).map_or(0, |c| c.0)),
-        // [documented: IsFleeing] fleeing from combat [hypothesis: the combat AI's flight;
-        // flee packages not counted].
-        "isfleeing" => yes(subject.is_some_and(|a| g.awareness.tactics.flights.contains_key(&a))),
+        // [documented: GECK wiki IsFleeing, "either fleeing from combat, or is running a
+        // Flee-type AI package"]: the combat AI's flight, or a Flee Not Combat package
+        // running from a threat [observed: issue #7392's capture, VMS49StaceyREF fleeing
+        // VMS49MaxREF read 1 on 160 of 160 samples]; one with no threat about reads 0
+        // [hypothesis: its package then reads DONE, not FLEE, packages.md §4].
+        "isfleeing" => yes(subject.is_some_and(|a| g.awareness.tactics.flights.contains_key(&a) || g.flees_by_package(a))),
         _ => return None,
     };
     Some(Ok(v))

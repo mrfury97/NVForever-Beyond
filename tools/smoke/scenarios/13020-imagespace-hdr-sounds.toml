@@ -1,0 +1,15 @@
+[[scenario]]
+name = "imagespace-hdr-sounds"
+source = "ESM audit gaps 8 and 9 (docs/spec-notes/image-modifiers.md §10-11): a scripted modifier's HDR tracks change the exposure, its intro sound plays"
+note = "Goodsprings' street at noon; BarkScorpionPoisonISFX (animated 6 s: Target LUM x2 and Bright Scale x3 at 1.5 s; intro FXPoisonStinger) applied at 4 s; CGCameraFlashISFX (8 s: Bright Scale x5, Bright Clamp x0.1; intro FXExplosionThermite) at 12 s. Frames: hdr_before.png at 3 s, hdr_poison.png at 5.5 s, hdr_flash.png at 13 s"
+areas = ["imagespace"]
+paths = ["crates/fnv-world/src/image_modifier.rs", "engine/nvforever/src/imagespace*", "engine/nvforever/src/eye_adapt.rs", "engine/nvforever/src/post.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "4:call:-:ApplyImageSpaceModifier:BarkScorpionPoisonISFX,12:call:-:ApplyImageSpaceModifier:CGCameraFlashISFX", NVF_PLAY_TEST_SHOTS = "3:hdr_before.png,5.5:hdr_poison.png,13:hdr_flash.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 18
+order = [[
+  "image space modifier sound: BarkScorpionPoisonISFX intro 0x001598F0",
+  { re = 'eye adaptation: .*modifiers \+1\.00 EV$', label = "the poison doubles Target LUM: one EV brighter" },
+  { re = 'eye adaptation: .*modifiers \+0\.00 EV$', label = "back when it has run" },
+  "image space modifier sound: CGCameraFlashISFX intro 0x00179418",
+]]

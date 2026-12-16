@@ -1,0 +1,18 @@
+[[scenario]]
+name = "sun-shadow-stagger-off"
+source = "#2063 (nvforever shadow_rate.rs): the test aid NVF_PLAY_TEST_SHADOW_STAGGER=0 draws every cascade every frame on Quality; Performance still holds its maps"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/shadow_rate.rs", "engine/nvforever/src/shadow_anchor.rs", "engine/vendor/bevy_pbr/src/render/light.rs", "engine/vendor/bevy_pbr/src/render/gpu_preprocess.rs"]
+env = { NVF_PLAY_TEST_SHADOW_STAGGER = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:12,17:19", NVF_PLAY_TEST_SETTINGS = "11:sun-shadows=0.5,18:sun-shadows=1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--sun-shadows"]
+run_seconds = 23
+order = [[
+  "sun shadows: performance (maps drawn every other frame, the farthest every fourth, trees cast near the camera only, no arms shade light), 3 cascades",
+  "settings: sun-shadows Performance",
+  "sun shadows: a frame kept the shadow maps of the frame before",
+  "sun shadows: drawn every frame, 4 cascades",
+]]
+forbid = [
+  { text = "staggered schedule", label = "with the aid, no cascade is held on the staggered schedule" },
+  { text = "Caught rendering error", label = "a rendering (validation) error while the shadow maps are kept or the cascades change" },
+]

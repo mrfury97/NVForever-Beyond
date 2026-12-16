@@ -1,0 +1,14 @@
+[[scenario]]
+name = "tiles-hud-ammo-label"
+source = "[observed: hud_compare hud-ammo-label, 1280 x 720, T12e] hud-ammo-label with [UI] TileMenus=HUDMainMenu: the original draws the ammo type's abbreviation right-justified at AmmoTypeLabel's captured W - 236 (just left of the divider) and moves the condition row left by the abbreviation's width + 20 (\"HP\", 30 wide: 50); the hand-built HUD keeps the owner's place right of the divider (docs/spec-notes/hud.md §4, §14.7)"
+note = "the 9mm pistol with only 9mm hollow points (QNAM HP); at 1280 x 720 W is 1706.67, ActionPoints at 1320"
+areas = ["ui", "hud", "combat"]
+paths = ["engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/mod.rs", "crates/fnv-game/src/ui_hud.rs", "crates/fnv-game/src/ui_hud/*"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.2", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0013E43A:50", NVF_PLAY_TEST_LOOK = "20:247:-5", NVF_PLAY_TEST_CONTROL = "3:view", NVF_PLAY_TEST_CONSOLE = "10:PrintC \"tiles ammo %g %g %g %g\", (GetUIFloat \"HUDMainMenu/ActionPoints/MeterBackground/x\"), (GetUIFloat \"HUDMainMenu/ActionPoints/meter:0/x\"), (GetUIFloat \"HUDMainMenu/CNDArrows/x\"), (GetUIFloat \"HUDMainMenu/AmmoTypeLabel/x\");10.4:close", NVF_PLAY_TEST_SHOTS = "22:tiles_hud_ammo_label.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { re = 'hud: ammo label HP\s*$', label = "the pistol's hollow points have the abbreviation HP" },
+  { re = 'script: print "tiles ammo 40 40 1403 1470"', label = "the condition ground, fill and arrows 50 left (90 - 30 - 20), the label at W - 236" },
+]
+manual = "tiles_hud_ammo_label.png: \"HP\" just left of the divider, \"CND\" and its bar moved left to make room, \"13/37\" alone right of the divider; compare with the original's hud-ammo-label shot"

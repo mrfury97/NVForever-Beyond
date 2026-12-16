@@ -105,28 +105,35 @@ pub fn resolve(
         d.checks.clear();
         return;
     };
+    roll(&c, &mut d, &mut sim, rt, &parts, &mut out);
+    // The OnDeath blocks of the frame's killing hits, now that IsLimbGone sees what they
+    // took (#7230).
+    with_world(rt, &mut sim, |rt| rt.game.run_held_deaths());
+}
+
+/// [`resolve`]'s rolls.
+fn roll(c: &Combat, d: &mut Dismemberment, sim: &mut SimState, rt: &mut Runtime, parts: &ActorParts, out: &mut MessageWriter<Dismembered>) {
     for kill in std::mem::take(&mut rt.game.pending_scripted_kills) {
         let eligible = (|| {
-            let k = scripted_check(&c, &parts, &sim, kill.actor, kill.location, kill.by, None)?;
+            let k = scripted_check(c, parts, sim, kill.actor, kill.location, kill.by, None)?;
             let id = parts.data_of(k.target.0)?;
             let data = c.forms.body_parts.get(&id)?;
             let fate = k.scripted?;
-            limb_available(rt, &sim, kill.actor, kill.location).then_some((id, data, k, fate))
+            limb_available(rt, sim, kill.actor, kill.location).then_some((id, data, k, fate))
         })();
         let Some((id, data, k, fate)) = eligible else {
-            with_world(rt, &mut sim, |rt| rt.game.finish_vetoed_scripted_kill(kill, &[]));
+            with_world(rt, sim, |rt| rt.game.finish_vetoed_scripted_kill(kill, &[]));
             continue;
         };
         let gone = dismember::parts_gone(data, k.part, fate);
         let locations = locations_gone(data, &gone);
-        let new = with_world(rt, &mut sim, |rt| rt.game.finish_vetoed_scripted_kill(kill, &locations));
+        let new = with_world(rt, sim, |rt| rt.game.finish_vetoed_scripted_kill(kill, &locations));
         let name = sim.ref_name(Some(&rt.game), k.target.0);
-        announce(&mut d, &mut out, &k, (id, data), gone, &new, (name, "KillActor"));
+        announce(d, out, &k, (id, data), gone, &new, (name.as_deref(), "KillActor"));
     }
     if d.checks.is_empty() {
         return;
     }
-    let d = &mut *d;
     let settings = *d.settings.get_or_insert_with(|| Settings::from_forms(&c.forms));
     for k in std::mem::take(&mut d.checks) {
         let Some(data_id) = parts.data_of(k.target.0) else {
@@ -135,13 +142,13 @@ pub fn resolve(
         };
         let Some(data) = c.forms.body_parts.get(&data_id) else { continue };
         let Some(part) = data.parts.get(k.part) else { continue };
-        if !limb_available(rt, &sim, k.target, part.location()) {
+        if !limb_available(rt, sim, k.target, part.location()) {
             continue;
         }
         let (fate, why) = match k.scripted {
             Some(f) => (Some(f), "KillActor".to_string()),
             None => {
-                let bloody_mess = k.by.is_some_and(|a| with_world(rt, &mut sim, |rt| rt.game.has_bloody_mess(a)));
+                let bloody_mess = k.by.is_some_and(|a| with_world(rt, sim, |rt| rt.game.has_bloody_mess(a)));
                 let sole_part = data.parts.len() == 1;
                 let blow = Blow { on_hit: k.on_hit, corpse: k.corpse, crippled: k.crippled, overkill: k.overkill, max_health: k.max_health, bloody_mess, sole_part };
                 let (pe, ps) = dismember::chances(part, &blow, &settings);
@@ -156,9 +163,9 @@ pub fn resolve(
         };
         let gone = dismember::parts_gone(data, k.part, fate);
         let locations = locations_gone(data, &gone);
-        let new = with_world(rt, &mut sim, |rt| rt.game.dismember(k.target, &locations, k.by));
+        let new = with_world(rt, sim, |rt| rt.game.dismember(k.target, &locations, k.by));
         let name = sim.ref_name(Some(&rt.game), k.target.0);
-        announce(d, &mut out, &k, (data_id, data), gone, &new, (name, &why));
+        announce(d, out, &k, (data_id, data), gone, &new, (name.as_deref(), &why));
     }
 }
 
@@ -184,8 +191,12 @@ fn announce(
     new: &[(i32, bool)],
     (name, why): (Option<&str>, &str),
 ) {
+    // An exploded torso takes the whole body (`dismember::parts_gone`, #7231): the others
+    // are logged as taken with it, and the renderer throws only the torso's gore.
+    let whole = gone.first().filter(|&&(i, f)| dismember::takes_whole_body(data, i, f)).map(|g| g.0);
     for (i, fate) in gone {
         let Some(part) = data.parts.get(i) else { continue };
+        let why = if whole.is_some_and(|t| t != i) { "with the torso" } else { why };
         let exploded = fate == Fate::Explode;
         if !new.contains(&(part.location(), exploded)) {
             continue;
@@ -203,6 +214,8 @@ fn announce(
 
 #[cfg(test)]
 mod itr_predeath_tests;
+#[cfg(test)]
+mod ondeath_order_tests;
 
 /// KillActor's limb (`CombatRequest::Dismember`): the part at that location that can go,
 /// its fate by its flags.
@@ -244,6 +257,10 @@ mod tests {
     }
 
     fn resolve_check_with_roll(parts_list: Vec<BodyPart>, on_hit: OnHit, target: FormId, roll: Option<f32>) -> (Vec<Dismembered>, Vec<(i32, bool)>, u32, u32) {
+        resolve_check_with(parts_list, on_hit, target, roll, None)
+    }
+
+    fn resolve_check_with(parts_list: Vec<BodyPart>, on_hit: OnHit, target: FormId, roll: Option<f32>, scripted: Option<dismember::Fate>) -> (Vec<Dismembered>, Vec<(i32, bool)>, u32, u32) {
         let script = ScriptState::over_no_plugins();
         let (forms, refs) = {
             let game = &script.rt.as_ref().unwrap().game;
@@ -267,7 +284,7 @@ mod tests {
             by: None,
             point: [0.0, 0.0, 10.0],
             dir: [1.0, 0.0, 0.0],
-            scripted: None,
+            scripted,
             roll,
         });
 
@@ -348,6 +365,38 @@ mod tests {
         };
         let (events, gone, exploded, severed) = resolve_check(vec![no_explode], OnHit::Normal, FormId(0x1003));
         assert!(events.is_empty() && gone.is_empty() && exploded == 0 && severed == 0);
+    }
+
+    /// #7231: a torso that explodes takes the whole body, which the renderer draws none of:
+    /// the head and the limbs are recorded exploded with it, so IsLimbGone 1 reads 1 (the
+    /// bounty Fiends' OnDeath then gives the mangled head) and a later KillActor on the head
+    /// finds it gone. Each part gone is announced (co-op guests record it from the message);
+    /// the renderer throws only the torso's gore.
+    #[test]
+    fn an_exploded_torso_takes_the_head_and_limbs_with_it() {
+        let part = |kind: &str, flags: &[&str], av: &str| BodyPart {
+            part_type: Some(kind.into()),
+            flags: flags.iter().map(|f| f.to_string()).collect(),
+            health_percent: 20,
+            explodable_chance_percent: 50,
+            actor_value: Some(av.into()),
+            ..BodyPart::default()
+        };
+        let body = vec![
+            part("Torso", &["Explodable"], "Endurance Condition"),
+            part("Head 1", &["Severable", "Explodable"], "Perception Condition"),
+            part("Left Arm 1", &["Severable", "Explodable"], "Left Attack Condition"),
+            part("Right Leg 1", &["Severable"], "Right Mobility Condition"),
+            part("Weapon", &[], "Endurance Condition"),
+        ];
+        let target = FormId(0x1020);
+        let (events, gone, exploded, severed) = resolve_check_with(body, OnHit::Normal, target, None, Some(dismember::Fate::Explode));
+        let mut gone = gone;
+        gone.sort();
+        assert_eq!(gone, vec![(0, true), (1, true), (3, true), (10, true)]);
+        assert_eq!((exploded, severed), (4, 0));
+        assert_eq!(events.iter().map(|e| (e.location, e.exploded)).collect::<Vec<_>>(), vec![(0, true), (1, true), (3, true), (10, true)]);
+        assert_eq!(events[0].location, 0, "the torso's message comes first: its gore is the one thrown");
     }
 
     #[test]

@@ -349,7 +349,8 @@ pub(crate) fn hand_destination(endpoint_env: Option<&str>, forced_off: Option<&s
 }
 
 /// Made by the release workflow (`.github/workflows/release.yml` sets it at build time).
-pub const OFFICIAL_BUILD: bool = option_env!("NVF_OFFICIAL_BUILD").is_some();
+/// The one check, shared with the overlays' build tag: `nvf_build::OFFICIAL` (#5092).
+pub const OFFICIAL_BUILD: bool = nvf_build::OFFICIAL;
 
 /// `NVF_REPORTS_PRODUCTION=1`: a local build may send to the project's server.
 fn production_allowed() -> bool {
@@ -605,13 +606,25 @@ fn base_summary(active: &Active, plugins: &[String], data: &Path, mo2: bool, now
         .and_then(|h| std::fs::read_to_string(h.config_file()).ok())
         .map(|t| settings_rows(&t))
         .unwrap_or_default();
+    #[cfg(not(target_os = "ios"))]
+    let cores = Some(sys.cpus().len()).filter(|&n| n > 0);
+    #[cfg(not(target_os = "ios"))]
+    let ram_gib = Some((sys.total_memory() as f64 / (1u64 << 30) as f64).round() as u64).filter(|&g| g > 0);
+    #[cfg(target_os = "android")]
+    let (cores, ram_gib) = android_summary_hardware(
+        cores,
+        ram_gib,
+        || std::thread::available_parallelism().ok().map(usize::from),
+        crate::memory_budget::read_total_ram_mb,
+    );
     Summary {
         install_id: active.install_id.clone(),
         session_id: new_uuid(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        commit: option_env!("NVF_GIT_COMMIT").map(str::to_string),
+        commit: nvf_build::commit().map(str::to_string),
         profile: if cfg!(debug_assertions) { "dev" } else { "release" },
         dirty: None,
+        nightly: (nvf_build::channel() == nvf_build::Channel::Nightly).then(|| nvf_build::build_id().unwrap_or_default().to_string()),
         start_utc: iso_minute(now),
         #[cfg(not(target_os = "ios"))]
         os: System::name(),
@@ -620,14 +633,33 @@ fn base_summary(active: &Active, plugins: &[String], data: &Path, mo2: bool, now
         #[cfg(not(target_os = "ios"))]
         cpu: sys.cpus().first().map(|c| c.brand().trim().to_string()).filter(|s| !s.is_empty()),
         #[cfg(not(target_os = "ios"))]
-        cores: Some(sys.cpus().len()).filter(|&n| n > 0),
+        cores,
         #[cfg(not(target_os = "ios"))]
-        ram_gib: Some((sys.total_memory() as f64 / (1u64 << 30) as f64).round() as u64).filter(|&g| g > 0),
+        ram_gib,
         settings,
         plugins: plugins.iter().map(|p| (p.clone(), fnv_install::child_ci(data, p).and_then(|f| std::fs::metadata(f).ok()).map(|m| m.len()), None)).collect(),
         mo2,
         ..Default::default()
     }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_summary_hardware(
+    cores: Option<usize>,
+    ram_gib: Option<u64>,
+    parallelism: impl FnOnce() -> Option<usize>,
+    total_ram_mb: impl FnOnce() -> Option<u64>,
+) -> (Option<usize>, Option<u64>) {
+    let ram_gib = ram_gib.or_else(|| total_ram_mb().map(|mb| ((mb as f64 / 1024.0).round() as u64).max(1)));
+    (cores.or_else(parallelism), ram_gib)
+}
+
+#[cfg(test)]
+#[test]
+fn android_summary_fills_only_missing_hardware_fields() {
+    assert_eq!(android_summary_hardware(None, None, || Some(8), || Some(7550)), (Some(8), Some(7)));
+    assert_eq!(android_summary_hardware(Some(8), Some(7), || panic!("cores already read"), || panic!("RAM already read")), (Some(8), Some(7)));
+    assert_eq!(android_summary_hardware(None, None, || None, || None), (None, None));
 }
 
 /// The plugins' CRC32s (§3.1 `load_order`), in load order, once [`spawn_plugin_crcs`] has
@@ -856,6 +888,7 @@ fn refresh_snapshot(
     sim: Option<ResMut<nvf_play::sim::SimState>>,
     streamer: Option<Res<crate::world::Streamer>>,
     memory: Option<Res<crate::memory_budget::MemoryBudget>>,
+    combat: Option<Res<nvf_play::combat::Combat>>,
 ) {
     let now = real.elapsed_secs_f64();
     if now - *last < snapshot::EVERY_SECS && !form::snapshot_now() {
@@ -873,8 +906,10 @@ fn refresh_snapshot(
         "vram_use_mb": memory.as_ref().and_then(|m| m.vram_use_mb),
         "ram_share": memory.as_ref().and_then(|m| m.ram_share),
     });
+    // The DT the Pip-Boy shows (#7995), worked out before the world is lent to the snapshot.
+    let dt = combat.as_deref().map(|c| nvf_play::combat::shown_dt(c, Some(&mut *script), &mut sim, fnv_sim::FormId::PLAYER_REF));
     let Some(rt) = script.rt.as_mut() else { return };
-    let v = nvf_play::script::with_world(rt, &mut sim, |rt| snapshot::build(&mut rt.game, &defaults, cells, memory));
+    let v = nvf_play::script::with_world(rt, &mut sim, |rt| snapshot::build(&mut rt.game, &defaults, dt, cells, memory));
     snapshot::keep(v);
 }
 
@@ -1003,7 +1038,7 @@ fn detect(
         c.detectors.check_memory(&mut c.summary, &c.here, t_s, m.vram_use_mb, m.ram_share);
     }
     if let Some(v) = voice {
-        c.detectors.check_voice(&mut c.summary, &c.here, t_s, v.missing);
+        c.detectors.check_voice(&mut c.summary, &c.here, t_s, v.missing, v.last_missing.as_ref());
     }
 }
 

@@ -42,19 +42,92 @@ fn sample_depth_map(uv: vec2<f32>, material_bind_group_slot: u32) -> f32 {
     return 1.0 - clamp(height, 0.0, 1.0);
 }
 
-/// An implementation of parallax mapping, see https://en.wikipedia.org/wiki/Parallax_mapping
-/// Code derived from: https://web.archive.org/web/20150419215321/http://sunandblackcat.com/tipFullView.php?l=eng&topicid=28
-fn parallaxed_uv(
+// NVForever monotonic grazing offset limiting & world-space depth cap (#2979, #6375, #8229):
+// denom(c) = sqrt(c^2 + PARALLAX_GRAZING_K * (1 - c^2)^2) stays close to exact tan(theta) at
+// steep views, is strictly monotonic from 0 to 90 degrees (no backward rubber-band reversal on
+// curved rocks/props), and flattens to df/dtheta = 0 at silhouettes (plateau 1 / sqrt(k) ~ 1.58x).
+// Mirrored on the CPU by nvf-assets `authored::Parallax::full_depth_shift`, whose test reads these
+// lines. PARALLAX_MAX_WORLD_DEPTH caps virtual relief in world units (~11.4 cm) so coarsely UV-mapped
+// rocks, vehicles, and scaled references cannot turn a UV-unit depth into 30-90 cm shifts.
+const PARALLAX_GRAZING_K: f32 = 0.40;
+const PARALLAX_MAX_WORLD_DEPTH: f32 = 8.0;
+
+fn parallax_grazing_denom(view_steepness: f32) -> f32 {
+    let c = clamp(abs(view_steepness), 0.0, 1.0);
+    let s2 = max(1.0 - c * c, 0.0);
+    return sqrt(c * c + PARALLAX_GRAZING_K * s2 * s2);
+}
+
+// Compute the full-depth UV shift (xy) and smooth-normal view steepness (z) for a mesh fragment
+// (#8229): uses the smooth-normal screen-space UV Jacobian (grad_u, grad_v from dpdx/dpdy,
+// Schuler 2013) so mixed vertex handedness (w = +/-1), unnormalized/non-orthogonal TBN, flipped
+// stored tangents, anisotropic UV stretch/skew, and uv_transform all shift accurately, with a
+// world-space depth cap and a Gram-Schmidt orthonormalized vertex-TBN fallback on degenerate
+// triangles.
+fn parallax_full_shift(
     depth_scale: f32,
+    V: vec3<f32>,
+    world_normal: vec3<f32>,
+    world_tangent: vec4<f32>,
+    dp_dx: vec3<f32>,
+    dp_dy: vec3<f32>,
+    duv_dx: vec2<f32>,
+    duv_dy: vec2<f32>,
+) -> vec3<f32> {
+    let n_len2 = dot(world_normal, world_normal);
+    if !(depth_scale > 0.0 && depth_scale < 1e6 && n_len2 > 1e-12 && n_len2 < 1e30) {
+        return vec3(0.0, 0.0, 1.0);
+    }
+    let N = world_normal * inverseSqrt(n_len2);
+    let v_along_n = dot(V, N);
+    let view_steepness = clamp(abs(v_along_n), 0.0, 1.0);
+    let denom = parallax_grazing_denom(view_steepness);
+    let v_tang = -(V - N * v_along_n);
+
+    let dp2perp = cross(dp_dy, N);
+    let dp1perp = cross(N, dp_dx);
+    let face_n = cross(dp_dx, dp_dy);
+    let face_len2 = dot(face_n, face_n);
+    let det = dot(dp_dx, dp2perp);
+    if face_len2 > 1e-24 && det * det > 0.01 * face_len2 {
+        let inv_det = 1.0 / det;
+        let grad_u = (dp2perp * duv_dx.x + dp1perp * duv_dy.x) * inv_det;
+        let grad_v = (dp2perp * duv_dx.y + dp1perp * duv_dy.y) * inv_det;
+        let gu2 = dot(grad_u, grad_u);
+        let gv2 = dot(grad_v, grad_v);
+        let max_g2 = max(gu2, gv2);
+        if gu2 > 1e-12 && gv2 > 1e-12 && max_g2 < 1e12 {
+            let uv_per_world = sqrt(max_g2);
+            let world_depth = min(depth_scale / uv_per_world, PARALLAX_MAX_WORLD_DEPTH);
+            let world_shift = v_tang * (world_depth / denom);
+            let shift = vec2(dot(grad_u, world_shift), dot(grad_v, world_shift));
+            return vec3(shift, view_steepness);
+        }
+    }
+
+    let t_proj = world_tangent.xyz - N * dot(world_tangent.xyz, N);
+    let t_len2 = dot(t_proj, t_proj);
+    if !(t_len2 > 1e-12 && t_len2 < 1e30) {
+        return vec3(0.0, 0.0, view_steepness);
+    }
+    let T = t_proj * inverseSqrt(t_len2);
+    let handed = select(1.0, -1.0, world_tangent.w < 0.0);
+    let B = handed * cross(N, T);
+    let vt_xy = vec2(dot(v_tang, T), dot(v_tang, B));
+    let shift = depth_scale * vt_xy * vec2(1.0, -1.0) / denom;
+    return vec3(shift, view_steepness);
+}
+
+fn parallaxed_uv_from_shift(
+    full_shift: vec2<f32>,
+    view_steepness: f32,
     max_layer_count: f32,
     max_steps: u32,
-    /// The original interpolated uv
     original_uv: vec2<f32>,
-    /// The vector from the camera to the fragment at the surface in tangent space
-    Vt: vec3<f32>,
     material_bind_group_slot: u32,
 ) -> vec2<f32> {
-    if max_layer_count < 1.0 {
+    let shift_len2 = dot(full_shift, full_shift);
+    if !(max_layer_count >= 1.0 && shift_len2 > 1e-12 && shift_len2 < 1e12) {
         return original_uv;
     }
     var uv = original_uv;
@@ -62,28 +135,15 @@ fn parallaxed_uv(
     // Steep Parallax Mapping
     // ======================
     // Split the depth map into `layer_count` layers.
-    // When Vt hits the surface of the mesh (excluding depth displacement),
-    // if the depth is not below or on surface including depth displacement (textureSample), then
-    // look forward (+= delta_uv) on depth texture according to
-    // Vt and distance between hit surface and depth map surface,
-    // repeat until below the surface.
-    //
     // Where `layer_count` is interpolated between `1.0` and
-    // `max_layer_count` according to the steepness of Vt.
-
-    let view_steepness = abs(Vt.z);
+    // `max_layer_count` according to the steepness of the view.
+    let steepness = clamp(view_steepness, 0.0, 1.0);
     // We mix with minimum value 1.0 because otherwise,
     // with 0.0, we get a division by zero in surfaces parallel to viewport,
     // resulting in a singularity.
-    let layer_count = mix(max_layer_count, 1.0, view_steepness);
+    let layer_count = mix(max_layer_count, 1.0, steepness);
     let layer_depth = 1.0 / layer_count;
-    // NVForever grazing clamp (#2979): upstream divides by `view_steepness` unbounded, so a
-    // shallow view shifts the samples several texture repeats away and a view along the
-    // surface (|Vt.z| = 0) gives non-finite coordinates. The divisor stops at 0.15 (a view
-    // about 81 degrees from the normal), so the full-depth shift is at most about 6.6 x the
-    // depth scale [design]. Mirrored on the CPU by nvf-assets `authored::Parallax::full_depth_shift`,
-    // whose test reads this line.
-    var delta_uv = depth_scale * layer_depth * Vt.xy * vec2(1.0, -1.0) / max(view_steepness, 0.15);
+    var delta_uv = full_shift * layer_depth;
 
     var current_layer_depth = 0.0;
     var texture_depth = sample_depth_map(uv, material_bind_group_slot);
@@ -163,4 +223,31 @@ fn parallaxed_uv(
     // Note: `current_layer_depth` is not returned, but may be useful
     // for light computation later on in future improvements of the pbr shader.
     return uv;
+}
+
+/// An implementation of parallax mapping, see https://en.wikipedia.org/wiki/Parallax_mapping
+/// Code derived from: https://web.archive.org/web/20150419215321/http://sunandblackcat.com/tipFullView.php?l=eng&topicid=28
+fn parallaxed_uv(
+    depth_scale: f32,
+    max_layer_count: f32,
+    max_steps: u32,
+    /// The original interpolated uv
+    original_uv: vec2<f32>,
+    /// The vector from the camera to the fragment at the surface in tangent space
+    Vt: vec3<f32>,
+    material_bind_group_slot: u32,
+) -> vec2<f32> {
+    if !(depth_scale > 0.0 && depth_scale < 1e6) {
+        return original_uv;
+    }
+    let view_steepness = clamp(abs(Vt.z), 0.0, 1.0);
+    let full_shift = depth_scale * Vt.xy * vec2(1.0, -1.0) / parallax_grazing_denom(view_steepness);
+    return parallaxed_uv_from_shift(
+        full_shift,
+        view_steepness,
+        max_layer_count,
+        max_steps,
+        original_uv,
+        material_bind_group_slot,
+    );
 }

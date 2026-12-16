@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-fail-bitter-springs-mountain"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-bitter-springs-mountain.actions.json: Bitter Springs (VMS37, VMS40), the deaths: VMS40 10 as in bitter-springs-mountain, then Lieutenant Markland, Captain Gilles killed (VMS40 30, VMS37 30)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-bitter-springs-mountain.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-bitter-springs-mountain.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS37 10.stage", equals = 10, label = "fail-bitter-springs-mountain, milestone: VMS37 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS40 10.stage", equals = 10, label = "fail-bitter-springs-mountain, milestone: VMS40 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS40 30.stage", equals = 30, label = "fail-bitter-springs-mountain, milestone: VMS40 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS40 30.done.30", equals = true, label = "fail-bitter-springs-mountain, milestone: VMS40 30: done.30 = true" },
+  { json = "observations.?label=final: VMS37 30.stage", equals = 30, label = "fail-bitter-springs-mountain, final: VMS37 30: stage = 30" },
+  { json = "observations.?label=final: VMS37 30.done.30", equals = true, label = "fail-bitter-springs-mountain, final: VMS37 30: done.30 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-bitter-springs-mountain: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-bitter-springs-mountain: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

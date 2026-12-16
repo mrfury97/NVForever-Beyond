@@ -126,11 +126,18 @@ impl DrawnFloors {
         if cx < 0.0 || cy < 0.0 || cx as usize >= self.dims[0] || cy as usize >= self.dims[1] {
             return None;
         }
-        self.cells[cy as usize * self.dims[0] + cx as usize]
-            .iter()
-            .filter_map(|&i| z_over(&self.tris[i as usize], x, y))
-            .filter(|z| (lo..=hi).contains(z))
-            .reduce(f32::max)
+        let cell = &self.cells[cy as usize * self.dims[0] + cx as usize];
+        let found = cell.iter().filter_map(|&i| z_over(&self.tris[i as usize], x, y)).filter(|z| (lo..=hi).contains(z)).reduce(f32::max);
+        if crate::perf_probe::on() {
+            use crate::perf_probe::{add, K};
+            // Every triangle of the cell is tested before the height window (#7557).
+            let in_window = cell.iter().filter(|&&i| self.tris[i as usize].iter().any(|v| (lo..=hi).contains(&v[2]))).count();
+            add(K::GroundQueries, 1);
+            add(K::GroundTris, cell.len() as u64);
+            add(K::GroundInWindow, in_window as u64);
+            add(K::GroundHits, found.is_some() as u64);
+        }
+        found
     }
 
     pub fn triangles(&self) -> usize {

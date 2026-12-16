@@ -29,6 +29,10 @@ fn words(out: &mut Vec<u8>, values: &[u32]) {
     out.extend(values.iter().flat_map(|value| value.to_le_bytes()));
 }
 
+fn block_u16(out: &mut Vec<u8>, value: u16) {
+    out.extend(value.to_le_bytes());
+}
+
 fn floats(out: &mut Vec<u8>, values: &[f32]) {
     out.extend(values.iter().flat_map(|value| value.to_le_bytes()));
 }
@@ -149,7 +153,47 @@ fn skin_data() -> Vec<u8> {
 }
 
 fn cape_nif(duplicate_names: bool, cape3_scale: f32, cape3_rotation: &[f32; 9]) -> Vec<u8> {
+    cape_nif_with(duplicate_names, cape3_scale, cape3_rotation, false)
+}
+
+/// A controller of its own (nif.xml NiTimeController, NiSingleInterpController): next
+/// controller, flags 72 (Active, as the worn models' [observed: #6515]; bits 1-2 0:
+/// loop), frequency 1, phase 0, start 0, `stop`, `target`, `interpolator`.
+fn own_controller(stop: f32, target: u32, interpolator: u32) -> Vec<u8> {
+    let mut block = Vec::new();
+    words(&mut block, &[NONE]);
+    block.extend(72u16.to_le_bytes());
+    floats(&mut block, &[1., 0., 0., stop]);
+    words(&mut block, &[target, interpolator]);
+    block
+}
+
+/// NiFloatData: linear keys (KeyType 1) as `(time, value)`.
+fn float_data(keys: &[(f32, f32)]) -> Vec<u8> {
+    let mut block = Vec::new();
+    words(&mut block, &[keys.len() as u32, 1]);
+    for &(time, value) in keys {
+        floats(&mut block, &[time, value]);
+    }
+    block
+}
+
+/// The cape, its shape listing a texturing property whose base texture scrolls along U
+/// (`NiTextureTransformController`, TT_TRANSLATE_U, 0 to 1 over 2 s) and a material
+/// property whose alpha falls from 1 to 0 over 1 s (`NiAlphaController`), both looping
+/// controllers of their own, as on the worn models of #6515. Authored from nif.xml's
+/// field lists (`schemas/nif`), no game file copied.
+fn animated_cape_nif() -> Vec<u8> {
+    cape_nif_with(false, 1., &ROTATION, true)
+}
+
+fn cape_nif_with(duplicate_names: bool, cape3_scale: f32, cape3_rotation: &[f32; 9], animated: bool) -> Vec<u8> {
     let mut shape = object(6, 0., 1., &ROTATION, &[]);
+    if animated {
+        // The two words `object` ends with: no properties, no collision object.
+        shape.truncate(shape.len() - 8);
+        words(&mut shape, &[2, 18, 19, NONE]);
+    }
     words(&mut shape, &[7, 8, 0, NONE]); // data, skin, materials, active material
     shape.push(0); // material needs update
     let mut skin = Vec::new();
@@ -165,8 +209,7 @@ fn cape_nif(duplicate_names: bool, cape3_scale: f32, cape3_rotation: &[f32; 9]) 
         } else {
             (4., 4, &[2], &[4])
         };
-    nif(
-        &[
+    let mut blocks = vec![
             ("NiNode", node(0, 0., 1., &[10, 11, 12, 13, 14], &[1, 6])),
             ("NiNode", node(1, 0., 1., &[], &[5])),
             ("NiNode", node(5, cape4_y, 1., &[], &[])), // Cape4 precedes its ancestors in the file
@@ -191,7 +234,56 @@ fn cape_nif(duplicate_names: bool, cape3_scale: f32, cape3_rotation: &[f32; 9]) 
             ("NiFloatExtraData", extra(8, 0.25f32.to_bits())),
             ("NiStringExtraData", extra(10, 13)),
             ("NiIntegerExtraData", extra(12, (-2i32) as u32)),
-        ],
+        ];
+    if animated {
+        // NiObjectNET (no name, no extras, its controller), then the property's own fields.
+        let net = |controller: u32| {
+            let mut block = Vec::new();
+            words(&mut block, &[NONE, 0, controller]);
+            block
+        };
+        // A base texture (TexDesc: source, map flags, no transform of its own), so the
+        // shape is drawn rather than taken for a helper.
+        let mut texturing = net(20);
+        block_u16(&mut texturing, 0); // flags
+        words(&mut texturing, &[1]); // texture count
+        texturing.push(1);
+        words(&mut texturing, &[26]);
+        block_u16(&mut texturing, 0);
+        texturing.push(0);
+        texturing.extend([0; 4]); // no dark, detail, gloss or glow texture
+        words(&mut texturing, &[0]); // shader textures
+        // NiSourceTexture: external file `cape.dds` (string 14), no pixel data, format
+        // preferences, static, direct render, no persistent render data.
+        let mut source = net(NONE);
+        source.push(1);
+        words(&mut source, &[14, NONE, 0, 0, 0]);
+        source.extend([1, 1, 0]);
+        let mut material = net(21);
+        floats(&mut material, &[0., 0., 0., 0., 0., 0., 10., 1., 1.]); // specular, emissive, glossiness, alpha, emissive multiplier
+        let mut scroll = own_controller(2., 18, 22);
+        scroll.push(0); // shader map
+        words(&mut scroll, &[0, 0]); // base texture, TT_TRANSLATE_U
+        let interpolator = |data: u32| {
+            let mut block = Vec::new();
+            floats(&mut block, &[f32::MAX]);
+            words(&mut block, &[data]);
+            block
+        };
+        blocks.extend([
+            ("NiTexturingProperty", texturing),
+            ("NiMaterialProperty", material),
+            ("NiTextureTransformController", scroll),
+            ("NiAlphaController", own_controller(1., 19, 23)),
+            ("NiFloatInterpolator", interpolator(24)),
+            ("NiFloatInterpolator", interpolator(25)),
+            ("NiFloatData", float_data(&[(0., 0.), (2., 1.)])),
+            ("NiFloatData", float_data(&[(0., 1.), (1., 0.)])),
+            ("NiSourceTexture", source),
+        ]);
+    }
+    nif(
+        &blocks,
         &[
             "Cape Root",
             "Bip01 Spine2",
@@ -207,6 +299,7 @@ fn cape_nif(duplicate_names: bool, cape3_scale: f32, cape3_rotation: &[f32; 9]) 
             "cloth",
             "segments",
             "hem",
+            "cape.dds",
         ],
     )
 }
@@ -272,7 +365,12 @@ fn cape_with(
     cape3_scale: f32,
     cape3_rotation: &[f32; 9],
 ) -> (FixtureAssets, PartUse) {
-    let bytes = cape_nif(duplicate_names, cape3_scale, cape3_rotation);
+    cape_from(cape_nif(duplicate_names, cape3_scale, cape3_rotation), &[])
+}
+
+/// The cape prepared from `bytes`, the textures it names (which the fixture does not
+/// load) being `missing`.
+fn cape_from(bytes: Vec<u8>, missing: &[&str]) -> (FixtureAssets, PartUse) {
     let schema =
         Schema::load_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/nif")).unwrap();
     let file = NifFile::parse(&bytes, Some(&schema)).unwrap();
@@ -289,7 +387,8 @@ fn cape_with(
         &mut failures,
     )
     .unwrap();
-    assert!(failures.is_empty(), "{failures:?}");
+    let expected: Vec<String> = missing.iter().map(|t| format!("cape.nif: texture {t} not loaded")).collect();
+    assert_eq!(failures, expected);
     assert_eq!(part.shapes.len(), 1);
     assert!(part.shapes[0].skin.is_some());
     assert_eq!(part.shapes[0].cpu.count_vertices(), 4);
@@ -820,4 +919,55 @@ fn bone_override_preserves_animation_bind_and_world_poses_across_frames_and_clea
             .local_transform(root, tip_index),
         None
     );
+}
+
+/// #6515: a skinned worn part's controllers of their own (a texture transform on its
+/// texturing property, an alpha controller on its material) are kept when the part is
+/// prepared, and every drawn shape they name carries them, their values moving as the
+/// clock advances, each on its own looping cycle.
+#[test]
+fn skinned_part_carries_its_own_texture_transform_and_alpha_tracks() {
+    use crate::actor::OwnMaterialTracks;
+    use crate::anim_play::MaterialTarget;
+
+    let (_assets, part) = cape_from(animated_cape_nif(), &["cape.dds"]);
+    assert!(part.part.shapes[0].skin.is_some(), "the fixture's shape is skinned");
+    assert!(!part.part.plays_itself, "a skinned part is not drawn as a model of its own");
+    let mut targets: Vec<MaterialTarget> = part.part.own_materials.iter().map(|t| t.target).collect();
+    targets.sort_by_key(|t| format!("{t:?}"));
+    assert_eq!(targets, [MaterialTarget::Alpha, MaterialTarget::UvOffset(0)]);
+    assert!(part.part.own_materials.iter().all(|t| t.shape == "Cape Mesh" && t.cycle.is_some()));
+
+    let mut world = World::new();
+    let actor = draw(&mut world, &skeleton(), &[part]);
+    // The shape and its second layer (`cape_with`), each with the tracks.
+    let carriers: Vec<Entity> = actor.drawn.iter().copied().filter(|&e| world.get::<OwnMaterialTracks>(e).is_some()).collect();
+    assert_eq!(carriers.len(), 2);
+
+    let at = |world: &mut World, e: Entity, clock: f32| {
+        world.get_mut::<OwnMaterialTracks>(e).unwrap().clock = clock;
+        let own = world.get::<OwnMaterialTracks>(e).unwrap();
+        let mut values = Vec::new();
+        own.values(&mut values);
+        let of = |target| values.iter().find(|v| v.1 == target).map(|v| v.2[0]).unwrap();
+        (of(MaterialTarget::UvOffset(0)), of(MaterialTarget::Alpha))
+    };
+    let e = carriers[0];
+    let (u0, a0) = at(&mut world, e, 0.0);
+    let (u1, a1) = at(&mut world, e, 0.5);
+    let (u2, a2) = at(&mut world, e, 1.5);
+    assert!(u0.abs() < 1e-5 && (a0 - 1.0).abs() < 1e-5, "{u0} {a0}");
+    assert!((u1 - 0.25).abs() < 1e-5 && (a1 - 0.5).abs() < 1e-5, "{u1} {a1}");
+    // U runs on over its 2 s cycle; alpha has looped its 1 s one.
+    assert!((u2 - 0.75).abs() < 1e-5 && (a2 - 0.5).abs() < 1e-5, "{u2} {a2}");
+}
+
+/// A part whose file has no controllers of its own carries none (#6515).
+#[test]
+fn part_without_own_controllers_carries_no_tracks() {
+    let (_assets, part) = cape();
+    assert!(part.part.own_materials.is_empty());
+    let mut world = World::new();
+    let actor = draw(&mut world, &skeleton(), &[part]);
+    assert!(actor.drawn.iter().all(|&e| world.get::<crate::actor::OwnMaterialTracks>(e).is_none()));
 }

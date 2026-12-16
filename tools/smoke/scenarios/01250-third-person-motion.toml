@@ -1,0 +1,17 @@
+[[scenario]]
+name = "third-person-motion"
+source = "#6510, owner 2026-12-07, #6536 (engine/nvforever/src/third_motion.rs, player_body.rs; NVF Features › Visual Only): with Third-person body motion on, in third person the body leans into a run (about 6 degrees at a full run, at most 12), turns its legs into a forward-right run (at most 40 degrees), and sways against a quick turn of the view (at most 15)"
+note = "the view goes to third person at 3 s; the run is ahead from 5 s, ahead and to the right from 7 s, ahead again from 9.5 s with the view turned 60 degrees right in 0.6 s and back, then a stop; the screenshots are taken mid-lean, mid-diagonal and mid-turn"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_CONTROL = "3:view", NVF_PLAY_TEST_LOOK = "4:0:0,10:0:0,10.1:10:0,10.2:20:0,10.3:30:0,10.4:40:0,10.5:50:0,10.6:60:0,11:50:0,11.1:40:0,11.2:30:0,11.3:20:0,11.4:10:0,11.5:0:0", NVF_PLAY_TEST_MOVE = "5:1:0,7:1:1,9.5:1:0,12:0:0", NVF_PLAY_TEST_SHOTS = "6.5:third_motion_lean.png,8.5:third_motion_diagonal.png,10.5:third_motion_turn.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--third-person-motion"]
+run_seconds = 15
+expect = [
+  { text = "third-person motion: on", label = "the main switch is on from the command line" },
+  { re = 'third-person motion: lean -?[\d.]+ -?[\d.]+ deg, diagonal -?[\d.]+ deg, sway -?[\d.]+ deg, lag -?[\d.]+ units, camera -?[\d.]+ units, head -?[\d.]+ deg', label = "the debug line while the motion is active" },
+  { re = 'third-person motion summary: (?P<n>\d+) frames', range = [100, 1e9], label = "the motion was active in third person" },
+  { re = 'third-person motion summary: .*most lean (?P<n>[\d.]+) degrees', range = [2, 12.01], label = "the body leans into the run, within the 12 degree limit" },
+  { re = 'third-person motion summary: .*most diagonal (?P<n>[\d.]+) degrees', range = [5, 40.01], label = "the forward-right run turns the legs, within the 40 degree limit" },
+  { re = 'third-person motion summary: .*most turn sway (?P<n>[\d.]+) degrees', range = [0.5, 15.01], label = "the quick turn sways the body, within the 15 degree limit" },
+]

@@ -390,7 +390,7 @@ impl Game<'_> {
         }
     }
 
-    /// The actor's weapon use is let go, whatever it was doing (ResetAI, death).
+    /// The actor's weapon use is let go, whatever it was doing (ResetAI, death, Disable).
     pub fn drop_weapon_use(&mut self, actor: FormId) {
         if let Some(old) = self.weapon_uses.remove(&actor) {
             self.give_back_set_aside(actor, &old);

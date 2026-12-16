@@ -1,0 +1,12 @@
+[[scenario]]
+name = "tiles-dialog-pause"
+source = "[design] docs/spec-notes/dialogue-menu.md §6.3: under the pause menu the tile input takes nothing; after it the same press is accepted"
+areas = ["ui", "dialogue", "menus"]
+paths = ["engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/pause.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "DialogMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "90", NVF_PLAY_TEST_PAUSE = "24:27", NVF_PLAY_TEST_POINTER = "25:853:744:click,26:off,29:853:744:click,30:off" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 45
+expect = [
+  { re = 'tiles: DialogMenu choice \d+ picked on its tiles', count = 1, label = "only the press after the pause picks" },
+  { re = 'dialogue: choose Some\(\d+\) by tile click', count = 1, label = "accepted once, as a tile click" },
+]

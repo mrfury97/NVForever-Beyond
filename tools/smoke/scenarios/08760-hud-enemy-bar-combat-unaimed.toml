@@ -1,0 +1,18 @@
+[[scenario]]
+name = "hud-enemy-bar-combat-unaimed"
+source = "issue #935 (docs/spec-notes/hud.md §8, point 4; private jobs hud_enemy4 g4, hud_enemy3 g2): a hurt actor in combat with the player keeps the bar with the crosshair off it, for longer than the linger"
+note = "the dogs of perk-meltdown-anatomy set on the player (god mode) at 3 s, the player looking up at the sky from 3.5 s and never aimed at one; the Goodsprings dog's (000F573F) Health set to 2 at 4 s. Its bar holds to the end of the run, 9 s on"
+areas = ["hud", "combat"]
+paths = ["engine/nvf-play/src/hud_target.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player,4:set_av:0x000F573F:Health:2", NVF_PLAY_TEST_LOOK = "3.5:0:70", NVF_PLAY_TEST_SHOTS = "11:enemy_bar_combat_unaimed.png" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB", "--size", "1280x720"]
+run_seconds = 13
+expect = [
+  { re = 'hud: enemy health \S.* 0x000F573F \d+ %', label = "the hurt dog fighting the player has the bar, not aimed at" },
+]
+forbid = [
+  { re = 'hud: enemy health off', label = "the bar stays while it fights" },
+  { re = 'hud: enemy health .* held by the linger', label = "held by the fight, not by a linger" },
+  { re = 'reticle: hostile spread', label = "never aimed at: a dog under the crosshair would turn it red" },
+]
+manual = "enemy_bar_combat_unaimed.png: the sky; the enemy bar in red at the bottom middle, almost empty, the dog's name under it"

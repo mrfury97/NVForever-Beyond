@@ -125,7 +125,7 @@ pub fn report(lo: &LoadOrder, schema: &Schema, vfs: &fnv_vfs::Vfs, nif: &fnv_nif
             .collect();
         let mut carried = BTreeSet::new();
         for inv in &invs {
-            for e in forms.entries(*inv).unwrap_or_default() {
+            for e in forms.entries(*inv).as_deref().unwrap_or_default() {
                 if e.count > 0 {
                     items(&forms, e.item, 0, &mut carried);
                 }
@@ -186,7 +186,7 @@ pub fn report(lo: &LoadOrder, schema: &Schema, vfs: &fnv_vfs::Vfs, nif: &fnv_nif
             }
             skel_rows.push(json!({"skeleton": skeleton, "kind": kind, "weapon_node": node, "weapons": weapon_rows}));
         }
-        let non_weapons = invs.iter().any(|i| matches!(forms.get(*i).map(|b| &b.data), Some(BaseData::Actor(_))));
+        let non_weapons = invs.iter().any(|i| matches!(forms.get(*i).as_deref().map(|b| &b.data), Some(BaseData::Actor(_))));
         rows.push(json!({
             "base": formid_str(base.0),
             "edid": edid,

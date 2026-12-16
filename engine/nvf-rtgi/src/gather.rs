@@ -5,18 +5,30 @@
 //! single-sided surface's back is solid and black; a double-sided one is lit from the side met; below
 //! the alpha cutoff the ray goes on; an unlit surface brings a share of its own colour; a miss brings nothing.
 //! Any surface is in a lamp's way, so one in a closed shade lights nothing outside of it.
+//!
+//! In a light of [`Source::Physical`] a lit surface sends its albedo times the physical loop's light of the lamps in
+//! sight and of the directionals (light.rs), without an ambient and without a clip; the rest is as above.
+//!
+//! The exterior window's points ([`window_probe`], [design] #3009) bounce the sun as well: a shadow ray from the
+//! surface towards each directional that faces it, and the directionals it finds join the lamps' side of the
+//! difference, which is taken against the ambient alone. Indoors the directional is never traced (rtgi-solver.md
+//! "The physical source": a ray towards it would meet every closed room's ceiling).
 
 use crate::bvh::Ray;
-use crate::light::{lit, Lights};
+use crate::light::{lit, Lights, Source};
 use crate::texture::Lookup;
 use crate::trace::{Hit, PreparedScene};
 use crate::vec3::V3;
 
+// An albedo can overflow and be multiplied by a zero texel. That channel stays black.
+fn clipped(c: f32) -> f32 {
+    if c > 0.0 { c.min(1.0) } else { 0.0 }
+}
+
 /// What an unlit surface shows: its colour, clipped; linear.
 pub fn own(hit: &Hit) -> V3 {
     let a = hit.albedo(Lookup::Color);
-    // One that is no number (an overflow times 0) is black.
-    V3([a[0], a[1], a[2]].map(|c| if c > 0.0 { c.min(1.0) } else { 0.0 }))
+    V3([a[0], a[1], a[2]].map(clipped))
 }
 
 /// What lamps of the display sum `seen` add to what a surface of albedo `a` shows under `base`. A lamp never
@@ -32,8 +44,30 @@ struct Asked {
     shadow_rays: u32,
 }
 
-/// What a lit surface sends back of the lamps' light.
-fn leaving(world: &PreparedScene, lights: &Lights, hit: &Hit, asked: &mut Asked) -> V3 {
+/// The directionals' display light on a surface facing `n` at `p` (leaving on the side of `g`) where a shadow ray towards
+/// each that faces it is free, in their order: the window's sun ([`window_probe`], [design] #3009). In this order of
+/// roundings, which the live kernel keeps (kernel.wgsl, the window's sun); its shadow rays are counted with the lamps'.
+fn sunlit(world: &PreparedScene, lights: &Lights, p: V3, n: V3, g: V3, asked: &mut Asked) -> V3 {
+    let mut sum = V3::ZERO;
+    for d in lights.directionals() {
+        let add = d.display * n.dot(d.to_source).clamp(0.0, 1.0);
+        if add == V3::ZERO {
+            continue;
+        }
+        asked.shadow_rays += 1;
+        if world.sees_towards(p, g, d.to_source) {
+            sum = sum + add;
+        }
+    }
+    sum
+}
+
+/// What a lit surface sends back of the lamps' light; in the window (`window`) of the directionals in sight too, against
+/// the ambient alone: `lit(a, ambient + lamps + sun) - lit(a, ambient)`.
+fn leaving(world: &PreparedScene, lights: &Lights, hit: &Hit, asked: &mut Asked, window: bool) -> V3 {
+    if lights.source() == Source::Physical {
+        return leaving_physically(world, lights, hit, asked, window);
+    }
     let (n, g) = (hit.shading(), hit.facing());
     let mut seen = V3::ZERO;
     for l in lights.near(hit.p) {
@@ -46,12 +80,46 @@ fn leaving(world: &PreparedScene, lights: &Lights, hit: &Hit, asked: &mut Asked)
             }
         }
     }
+    if window {
+        let total = seen + sunlit(world, lights, hit.p, n, g, asked);
+        if total == V3::ZERO {
+            return V3::ZERO;
+        }
+        let a = hit.albedo(Lookup::Color);
+        return added([a[0], a[1], a[2]], lights.ambient(), total);
+    }
     if seen == V3::ZERO {
         // Both sums are the same.
         return V3::ZERO;
     }
     let a = hit.albedo(Lookup::Color);
     added([a[0], a[1], a[2]], lights.base(n), seen)
+}
+
+/// What a lit surface sends back in a light of [`Source::Physical`]: its albedo times the lamps in sight (the same
+/// lamps looked at and the same shadow rays as the display sum's: a lamp's physical light is 0 where its display light
+/// is) and the directionals, each unshadowed as in the display sum (in the window, `window`, those a shadow ray finds
+/// free, as the display sum's there); no ambient, no clip. In this order of roundings, which the live kernel keeps.
+fn leaving_physically(world: &PreparedScene, lights: &Lights, hit: &Hit, asked: &mut Asked, window: bool) -> V3 {
+    let (n, g) = (hit.shading(), hit.facing());
+    let mut seen = V3::ZERO;
+    for l in lights.near(hit.p) {
+        asked.lamps += 1;
+        let add = l.physical_light(hit.p, n);
+        if add != V3::ZERO {
+            asked.shadow_rays += 1;
+            if world.sees(hit.p, g, l.position) {
+                seen = seen + add;
+            }
+        }
+    }
+    let sun = if window { sunlit(world, lights, hit.p, n, g, asked) } else { lights.sun(n) };
+    let total = seen + sun;
+    if total == V3::ZERO {
+        return V3::ZERO;
+    }
+    let a = hit.albedo(Lookup::Color);
+    V3(std::array::from_fn(|k| a[k] * total[k]))
 }
 
 /// Direction `i` of `count` over the sphere (a Fibonacci spiral).
@@ -129,9 +197,72 @@ pub fn counted(world: &PreparedScene, at: V3, directions: &[V3]) -> [u32; 2] {
     out
 }
 
+/// How much open sky a point sees, by its rays: the reference of the live kernel's window mode (nvf-rtgi-live
+/// kernel.wgsl `store_point`; the exterior window, #3009). [design]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sky {
+    /// As [`counted`]: the rays that met a surface, and of them the hidden sides.
+    pub hits: u32,
+    pub backs: u32,
+    /// The share of the rays that met nothing: misses / rays, 0..=1.
+    pub s0: f32,
+    /// Twice the mean over all rays of (met nothing) x (the ray's up part, world +y): 2 sum(miss d.y) / rays,
+    /// -1..=1. Over an open flat ground and directions even over the sphere both are 1/2; with nothing around, 1
+    /// and 0; under a roof that closes everything, 0 and 0.
+    pub s_up: f32,
+}
+
+impl Sky {
+    /// As [`Probe::inside`]: more than a quarter of the surfaces met show their back. A point that meets nothing
+    /// is not inside, and for the window it counts (open air: s0 = 1).
+    pub fn inside(&self) -> bool {
+        self.backs > self.hits / 4
+    }
+}
+
+/// The [`Sky`] at a point, its rays in the order of `directions`; nothing is lit. The sum of the up parts is in
+/// f32 in the rays' order, so another order (the kernel's) may differ in its last bits.
+pub fn sky(world: &PreparedScene, at: V3, directions: &[V3]) -> Sky {
+    let (mut out, mut misses, mut up) = (Sky::default(), 0u32, 0.0f32);
+    for d in directions {
+        match world.transport(&Ray::new(at, *d), f32::INFINITY) {
+            Some(h) => {
+                out.hits += 1;
+                out.backs += u32::from(h.hidden);
+            }
+            None => {
+                misses += 1;
+                up += d[1];
+            }
+        }
+    }
+    let each = 1.0 / directions.len().max(1) as f32;
+    Sky { s0: misses as f32 * each, s_up: 2.0 * (up * each), ..out }
+}
+
 /// The [`Probe`] at a point, its rays in the order of `directions`; `emission` is the share of the unlit
 /// surfaces' own light that counts.
-pub fn probe(world: &PreparedScene, lights: &Lights, at: V3, directions: &[V3], emission: f32) -> Probe {
+pub fn probe(world: &PreparedScene, lights: &Lights, at: V3, directions: &[V3], emission: f32, emission_gain: f32) -> Probe {
+    probe_in(world, lights, at, directions, emission, emission_gain, false)
+}
+
+/// The [`Probe`] at a point of the exterior window ([design] #3009; nvf-rtgi-live `Config::window`): as [`probe`],
+/// with the sun bounced. At each lit surface a shadow ray towards each directional that faces it (stopped by any
+/// surface, as a lamp's), and the light that leaves is, of the display sum,
+///
+/// ```text
+/// L = max(lit(a, A + lamps in sight + sum of the directionals in sight x max(0, N.L)) - lit(a, A), 0)
+/// ```
+///
+/// with A the ambient alone (the directional is taken out of the base: it is bounced, not ambient); of the physical
+/// source the albedo times the lamps in sight and the directionals in sight. The shadow rays towards the directionals
+/// are counted in [`Probe::shadow_rays`] after the lamps'. Without a directional it is [`probe`]'s light where the
+/// display sum's base is the ambient alone.
+pub fn window_probe(world: &PreparedScene, lights: &Lights, at: V3, directions: &[V3], emission: f32, emission_gain: f32) -> Probe {
+    probe_in(world, lights, at, directions, emission, emission_gain, true)
+}
+
+fn probe_in(world: &PreparedScene, lights: &Lights, at: V3, directions: &[V3], emission: f32, emission_gain: f32, window: bool) -> Probe {
     let (mut out, mut asked) = (Probe::default(), Asked::default());
     for d in directions {
         let Some(h) = world.transport(&Ray::new(at, *d), f32::INFINITY) else { continue };
@@ -140,17 +271,53 @@ pub fn probe(world: &PreparedScene, lights: &Lights, at: V3, directions: &[V3], 
             out.backs += 1;
             continue;
         }
-        let light = if h.material().unlit { own(&h) * emission } else { leaving(world, lights, &h, &mut asked) };
+        let explicit = h.material().emission != [0.0; 3];
+        let mut light = if h.material().unlit {
+            if explicit {
+                // Unlit explicit emission tints the drawn base, including an XEMI drive.
+                let a = h.albedo(Lookup::Color);
+                let e = h.emission();
+                V3(std::array::from_fn(|k| clipped(a[k] * e[k]))) * emission_gain
+            } else {
+                own(&h) * emission
+            }
+        } else {
+            let reflected = leaving(world, lights, &h, &mut asked, window);
+            if explicit && emission_gain > 0.0 { reflected + h.emission() * emission_gain } else { reflected }
+        };
+        if explicit && lights.source() == Source::Display {
+            light = light.min(V3([1.0; 3]));
+        }
         out.moments.add(*d, light);
     }
-    Probe { moments: out.moments.over(directions.len()), lamps: asked.lamps, shadow_rays: asked.shadow_rays, ..out }
+    out.moments = out.moments.over(directions.len());
+    if emission_gain > 0.0 {
+        for sample in world.emission_samples() {
+            let delta = sample.position - at;
+            let r2 = delta.dot(delta);
+            if r2 <= 0.0 || !r2.is_finite() {
+                continue;
+            }
+            let r = r2.sqrt();
+            let dir = delta * r.recip();
+            let facing = sample.normal.dot(-dir);
+            let cosine = (if sample.two_sided { facing.abs() } else { facing }).clamp(0.0, 1.0);
+            let sphere = (4.0 * std::f32::consts::PI) * r2;
+            let fraction = (sample.area * cosine).min(0.5 * sphere) / sphere;
+            let end = 1.0 - crate::lift(sample.position) / r.max(1e-6);
+            if fraction > 0.0 && !world.blocked(&Ray::new(at, delta), end) {
+                out.moments.add(dir, sample.radiance * (emission_gain * fraction));
+            }
+        }
+    }
+    Probe { lamps: asked.lamps, shadow_rays: asked.shadow_rays, ..out }
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
     use crate::light::tests::lights_of;
-    use crate::light::{Directional, Lamp, LightState};
+    use crate::light::{Directional, Lamp, LightState, Source};
     use crate::scene::{Cull, Material, Mesh, SceneInput};
     use crate::trace::tests::{prepared, scene, SAME};
     use crate::vec3::tests::Rng;
@@ -208,7 +375,53 @@ pub mod tests {
     }
 
     fn of(world: &PreparedScene, state: &LightState, at: V3, emission: f32) -> Probe {
-        probe(world, &lights_of(state), at, &directions(512), emission)
+        probe(world, &lights_of(state), at, &directions(512), emission, 0.25)
+    }
+
+    #[test]
+    fn lit_emission_adds_to_reflected_lamp_light() {
+        use crate::trace::tests::quad;
+
+        let at = V3::new(0.0, 0.0, 1.0);
+        let emission = [8.0, 0.5, 0.0];
+        for source in [Source::Display, Source::Physical] {
+            let state = LightState { source, ..state(AMBIENT, vec![lamp(at)]) };
+            let sample = |rgb, gain| {
+                let world = built(vec![(quad(0.0), SAME, Material { emission: rgb, ..plain() })]);
+                probe(&world, &lights_of(&state), at, &[axis(5)], 0.25, gain).moments.c[0]
+            };
+            let reflected = sample([0.0; 3], 0.25);
+            assert!(reflected[1] > 0.0);
+            assert_eq!(sample(emission, 0.0), reflected);
+            let sum = reflected + V3(emission) * 0.25;
+            assert_eq!(sample(emission, 0.25), if source == Source::Display { sum.min(V3([1.0; 3])) } else { sum });
+        }
+    }
+
+    #[test]
+    fn explicit_emission_is_sampled_at_the_hit() {
+        use crate::scene::Wrap;
+        use crate::texture::tests::rgba;
+        use crate::trace::tests::quad;
+
+        let glow = rgba(2, 2, &[[255; 4], [0; 4], [0; 4], [0; 4]], false, Wrap::Clamp);
+        let screen = Material { emission: [8.0, 0.5, 0.25], glow: Some(0), ..plain() };
+        let sample = |material, x, y, source, gain| {
+            let scene = prepared(scene(vec![(quad(0.0), SAME, material)], vec![Some(glow.clone())]), 1);
+            let state = LightState { source, ..LightState::default() };
+            probe(&scene, &lights_of(&state), V3::new(x, y, 1.0), &[axis(5)], 0.25, gain).moments.c[0]
+        };
+        for source in [Source::Display, Source::Physical] {
+            let bright = sample(screen, -0.5, -0.5, source, 0.25);
+            assert_eq!(bright, V3([if source == Source::Display { 1.0 } else { 2.0 }, 0.125, 0.0625]));
+            assert_eq!(sample(screen, 0.5, 0.5, source, 0.25), V3::ZERO);
+            assert_eq!(sample(screen, -0.5, -0.5, source, 0.0), V3::ZERO);
+            let unlit = Material { unlit: true, ..plain() };
+            assert_eq!(sample(unlit, -0.5, -0.5, source, 0.0), V3(ALBEDO) * 0.25);
+            let tinted = Material { unlit: true, ..screen };
+            assert_eq!(sample(tinted, -0.5, -0.5, source, 0.25), V3([1.0, 0.125, 0.2]) * 0.25);
+            assert_eq!(sample(tinted, 0.5, 0.5, source, 0.25), V3::ZERO);
+        }
     }
 
     /// The moments of rays traced for them alone, with both display sums at every lit surface, and whether
@@ -237,8 +450,73 @@ pub mod tests {
         (out.over(directions.len()), fronts > 0 && fronts >= 3 * backs)
     }
 
+    /// In a light of the physical source a lit surface sends its albedo times the lamp's physical light and the
+    /// directional's, by hand: no ambient and no clip; in the lamp's shadow the directional's alone, the shadow ray
+    /// counted all the same.
+    #[test]
+    fn physical_light_leaving() {
+        let floor = rectangle(V3::ZERO, V3::new(0.0, 0.0, 200.0), V3::new(200.0, 0.0, 0.0), plain());
+        let blocker = rectangle(V3::new(1.25, 45.0, 0.0), V3::new(10.0, 0.0, 0.0), V3::new(0.0, 0.0, 10.0), plain());
+        let lamp = Lamp { position: V3::new(0.0, 60.0, 0.0), display: V3::new(6.0, 0.8, 0.3), range: 120.0, cone: None };
+        let to_sun = V3::new(0.6, 0.8, 0.0);
+        let light = LightState { ambient: AMBIENT, directionals: vec![Directional { display: V3::new(0.2, 0.1, 0.05), to_source: to_sun }], lamps: vec![lamp], source: Source::Physical };
+        let (at, down) = (V3::new(5.0, 30.0, 0.0), V3::new(0.0, -1.0, 0.0));
+        let decode = |c: f64| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        let u = (25.0 + 3600.0) / 14400.0f64;
+        let att = (1.0 - u * u).powi(2) * 0.22 / (u + 0.09);
+        let facing = 60.0 / 3625.0f64.sqrt();
+        let lamp_part = [6.0, 0.8, 0.3].map(|c| decode(c / 6.0) * 6.0 * 1.1 * att * facing);
+        let sun_part = [0.2, 0.1, 0.05].map(|c| c * 0.8);
+        for (parts, shadowed) in [(vec![floor.clone()], false), (vec![floor, blocker], true)] {
+            let g = probe(&built(parts), &lights_of(&light), at, &[down], 0.25, 0.25);
+            let want: [f64; 3] = std::array::from_fn(|k| f64::from(ALBEDO[k]) * (if shadowed { 0.0 } else { lamp_part[k] } + sun_part[k]));
+            let got = g.moments.c[0];
+            assert!((0..3).all(|k| (f64::from(got[k]) - want[k]).abs() <= 1e-5 * want[k]), "{shadowed}: {got:?} {want:?}");
+            assert!(g.hits == 1 && g.shadow_rays == 1 && g.lamps == 1, "{g:?}");
+            assert!(shadowed || got[0] > 1.0, "no clip at 1");
+        }
+        // The display sum of the same lights is what it was.
+        let display = probe(&built(vec![rectangle(V3::ZERO, V3::new(0.0, 0.0, 200.0), V3::new(200.0, 0.0, 0.0), plain())]), &lights_of(&LightState { source: Source::Display, ..light.clone() }), at, &[down], 0.25, 0.25);
+        assert!(display.moments.c[0][0] <= 1.0 && display.moments.c[0] != V3::ZERO);
+    }
+
     fn close(a: V3, b: V3, off: f32) -> bool {
         (a - b).max_abs() <= off
+    }
+
+    /// The window's sun by hand ([design] #3009): a wall facing it, met straight on, sends lit(a, A + D N.L) -
+    /// lit(a, A), the ambient alone as the base; under a roof in the sun's way nothing, its shadow ray counted; a sun
+    /// behind the wall nothing and no shadow ray; at night (no directional) nothing; the physical source the albedo
+    /// times D N.L where the sun is seen. A room's probe bounces none of the same sun.
+    #[test]
+    fn the_window_bounces_the_sun() {
+        // Its front towards -x (z x y = -x), met at (100, 0, 0) by the ray along +x.
+        let wall = || rectangle(V3::new(100.0, 0.0, 0.0), V3::new(0.0, 0.0, 100.0), V3::new(0.0, 100.0, 0.0), plain());
+        // Its front down (x x z = -y), over x 61..99 at 40: across the shadow ray (at x 70 there), not the ray.
+        let roof = rectangle(V3::new(80.0, 40.0, 0.0), V3::new(19.0, 0.0, 0.0), V3::new(0.0, 0.0, 50.0), plain());
+        let sun = Directional { display: V3::new(0.5, 0.4, 0.3), to_source: V3::new(-0.6, 0.8, 0.0) };
+        let day = LightState { directionals: vec![sun], ..state(AMBIENT, Vec::new()) };
+        let along = [V3::new(1.0, 0.0, 0.0)];
+        let window = |parts: Vec<Part>, s: &LightState| window_probe(&built(parts), &lights_of(s), V3::ZERO, &along, 0.25, 0.25);
+        let open = window(vec![wall()], &day);
+        let want = added(ALBEDO, AMBIENT, sun.display * 0.6);
+        assert!(close(open.moments.c[0], want, 1e-6) && want[0] > 0.01 && (open.hits, open.lamps, open.shadow_rays) == (1, 0, 1), "{open:?} {want:?}");
+        let shaded = window(vec![wall(), roof], &day);
+        assert!(shaded.moments == Moments::default() && (shaded.hits, shaded.shadow_rays) == (1, 1), "{shaded:?}");
+        let behind = LightState { directionals: vec![Directional { to_source: V3::new(0.6, 0.8, 0.0), ..sun }], ..day.clone() };
+        assert_eq!(window(vec![wall()], &behind), Probe { hits: 1, ..Probe::default() });
+        assert_eq!(window(vec![wall()], &state(AMBIENT, Vec::new())), Probe { hits: 1, ..Probe::default() }, "night");
+        assert_eq!(probe(&built(vec![wall()]), &lights_of(&day), V3::ZERO, &along, 0.25, 0.25), Probe { hits: 1, ..Probe::default() }, "a room's");
+        let physical = LightState { source: Source::Physical, ..day.clone() };
+        let lit = window(vec![wall()], &physical);
+        let want = V3(std::array::from_fn(|k| ALBEDO[k] * (sun.display[k] * 0.6)));
+        assert!(close(lit.moments.c[0], want, 1e-6) && lit.shadow_rays == 1, "{lit:?} {want:?}");
+        assert!(window(vec![wall(), rectangle(V3::new(80.0, 40.0, 0.0), V3::new(19.0, 0.0, 0.0), V3::new(0.0, 0.0, 50.0), plain())], &physical).moments == Moments::default());
+        // A lamp's light joins the sun's on the same side of the difference.
+        let both = LightState { lamps: vec![lamp(V3::new(50.0, 0.0, 0.0))], ..day };
+        let lit = window(vec![wall()], &both);
+        let l = lamp(V3::new(50.0, 0.0, 0.0)).light(V3::new(100.0, 0.0, 0.0), V3::new(-1.0, 0.0, 0.0));
+        assert!(close(lit.moments.c[0], added(ALBEDO, AMBIENT, l + sun.display * 0.6), 1e-6) && (lit.lamps, lit.shadow_rays) == (1, 2), "{lit:?}");
     }
 
     /// What lamps add by hand: a grey of 1 under an ambient of 0.15 and lamps of 0.4; both clipped; lamps
@@ -273,6 +551,22 @@ pub mod tests {
         assert!(axis(0) == V3::new(1.0, 0.0, 0.0) && axis(5) == V3::new(0.0, 0.0, -1.0));
         // A light from one side alone is below 0 from the other.
         assert!(on(&of(&|w| V3([if w[0] > 0.9 { 1.0 } else { 0.0 }; 3])), axis(1))[0] < 0.0);
+    }
+
+    /// The window's sky moments by hand: over an open ground (wide enough that the flattest ray, 1/256 off level, meets
+    /// it 16 below) half the rays miss, all upwards, and 2 mean(miss y) is 1/2; a roof 16 above closes the rest;
+    /// under the ground's back all that is met is hidden.
+    #[test]
+    fn the_sky_by_hand() {
+        let ground = || rectangle(V3::new(0.0, -16.0, 0.0), V3::new(0.0, 0.0, 5e4), V3::new(5e4, 0.0, 0.0), plain());
+        let roof = rectangle(V3::new(0.0, 16.0, 0.0), V3::new(5e4, 0.0, 0.0), V3::new(0.0, 0.0, 5e4), plain());
+        let d = directions(256);
+        let open = sky(&built(vec![ground()]), V3::ZERO, &d);
+        assert!(open.hits == 128 && open.backs == 0 && open.s0 == 0.5 && (open.s_up - 0.5).abs() < 1e-5 && !open.inside(), "{open:?}");
+        let closed = sky(&built(vec![ground(), roof]), V3::ZERO, &d);
+        assert_eq!(closed, Sky { hits: 256, ..Sky::default() });
+        let below = sky(&built(vec![ground()]), V3::new(0.0, -32.0, 0.0), &d);
+        assert!(below.hits == 128 && below.backs == 128 && below.inside() && below.s0 == 0.5 && (below.s_up + 0.5).abs() < 1e-5, "{below:?}");
     }
 
     #[test]

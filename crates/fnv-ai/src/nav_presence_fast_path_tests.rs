@@ -41,8 +41,8 @@ fn apart_separate_aabb_and_dist_sq_matches_exact_hypot_oracle() {
     ];
     for (label, feet, space, movable, expect_touch) in cases {
         let bodies = vec![
-            Body { id: 1, space: Space::World(10), feet: [0.0, 0.0, 0.0], movable: true },
-            Body { id: 2, space, feet, movable },
+            Body { id: 1, space: Space::World(10), feet: [0.0, 0.0, 0.0], movable: true, radius: RADIUS },
+            Body { id: 2, space, feet, movable, radius: RADIUS },
         ];
         let (moves, touched) = apart::separate(&bodies, 0.016);
         assert_eq!(touched[0], expect_touch, "{label}: touched[0]");

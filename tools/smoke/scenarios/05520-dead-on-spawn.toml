@@ -1,0 +1,14 @@
+[[scenario]]
+name = "dead-on-spawn"
+source = "owner's playtest 2026-10-11 (the tribal village's corpses stand up): Base Health 0 starts dead, docs/spec-notes/dead-on-spawn.md"
+areas = ["combat", "deaths"]
+paths = ["crates/fnv-game/src/combat.rs", "crates/fnv-game/src/data.rs", "engine/nvforever/src/deaths.rs", "engine/nvforever/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1" }
+args = ["--play", "--pos=-73500,29700,8000", "--heading", "300", "--hour", "12", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'new game: (?P<n>\d+) placed actors start dead \(Base Health 0\)', range = [800, 1000], label = "new game: about 889 placed actors start dead" },
+  { re = 'ragdolls: .* (?P<n>\d+) laid in the pose their reference stores', range = [9, 1000], label = "ragdolls: the village's nine corpses or more in their stored pose" },
+  { re = 'ragdolls: .* \(0 stored poses did not fit\)' },
+]
+forbid = [{ re = 'ragdoll: actor 001578F7 starts with bone', label = "a village corpse in its stored pose is not lifted out of the ground (#2753: saved poses only past 20 units under)" }]

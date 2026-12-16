@@ -34,8 +34,8 @@ pub(super) fn is_nvsescript(src: &str) -> bool {
 
 /// The unit written in the first grammar, or the first error.
 pub(super) fn translate(src: &str) -> Result<Translated, Diag> {
-    let toks = lex(src, 1)?;
-    let mut p = Parser { t: toks, i: 0, pattern: false };
+    let toks = lex(src, 1, 0)?;
+    let mut p = Parser { t: toks, i: 0, pattern: false, depth: 0 };
     let items = p.root()?;
     let mut o = Out::default();
     o.root(&items);
@@ -44,6 +44,12 @@ pub(super) fn translate(src: &str) -> Result<Translated, Diag> {
 
 fn err(line: usize, msg: impl Into<String>) -> Diag {
     Diag { line, kind: "syntax", error: true, detail: msg.into() }
+}
+
+/// Nested deeper than [`crate::MAX_NESTING`]: refused before the parser's or the writer's
+/// recursion can overflow the stack (#7909).
+fn too_deep(line: usize) -> Diag {
+    Diag { line, kind: "nested_too_deep", error: true, detail: format!("nested deeper than {} levels", crate::MAX_NESTING) }
 }
 
 // ---------------------------------------------------------------- tokens
@@ -86,7 +92,11 @@ fn word_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-fn lex(src: &str, first_line: usize) -> Result<Vec<Tk>, Diag> {
+/// `nest`: how many `${…}` this text is inside.
+fn lex(src: &str, first_line: usize, nest: usize) -> Result<Vec<Tk>, Diag> {
+    if nest > crate::MAX_NESTING {
+        return Err(too_deep(first_line));
+    }
     let c: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -163,7 +173,7 @@ fn lex(src: &str, first_line: usize) -> Result<Vec<Tk>, Diag> {
                             if !lit.is_empty() {
                                 parts.push(SPart::Lit(std::mem::take(&mut lit)));
                             }
-                            parts.push(SPart::Expr(lex(&inner, line)?));
+                            parts.push(SPart::Expr(lex(&inner, line, nest + 1)?));
                             i = j + 1;
                             continue;
                         }
@@ -285,6 +295,8 @@ struct Parser {
     i: usize,
     /// Parsing a match arm's pattern, where `->` ends it.
     pattern: bool,
+    /// Statements and expressions open around the one being parsed.
+    depth: usize,
 }
 
 impl Parser {
@@ -432,6 +444,30 @@ impl Parser {
     }
 
     fn stmt(&mut self) -> Result<S, Diag> {
+        self.enter()?;
+        let s = self.stmt_in();
+        self.depth -= 1;
+        s
+    }
+
+    /// One level deeper, or the error past [`crate::MAX_NESTING`].
+    fn enter(&mut self) -> Result<(), Diag> {
+        if self.depth >= crate::MAX_NESTING {
+            return Err(too_deep(self.line()));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    /// Whether a tree `depth` deep at this level stays within [`crate::MAX_NESTING`].
+    fn fits(&self, depth: usize) -> Result<(), Diag> {
+        if self.depth + depth > crate::MAX_NESTING {
+            return Err(too_deep(self.line()));
+        }
+        Ok(())
+    }
+
+    fn stmt_in(&mut self) -> Result<S, Diag> {
         let line = self.line();
         let k = if self.peek() == Some(&T::LBrace) {
             SK::Block(self.block()?)
@@ -566,7 +602,16 @@ impl Parser {
 
     /// Precedence climbing over the operators of NVSE Expressions, as `gen/x.rs`.
     fn expr(&mut self, min: u8) -> Result<E, Diag> {
+        self.enter()?;
+        let e = self.expr_in(min);
+        self.depth -= 1;
+        e
+    }
+
+    fn expr_in(&mut self, min: u8) -> Result<E, Diag> {
         let mut left = self.unary()?;
+        // Operators that bind to the left deepen the tree without recursing: counted here.
+        let mut depth = edepth(&left);
         while let Some(T::Op(op)) = self.peek().cloned() {
             let Some((lb, rb)) = binding(&op) else { break };
             if lb < min {
@@ -574,6 +619,8 @@ impl Parser {
             }
             self.i += 1;
             let right = self.expr(rb)?;
+            depth = depth.max(edepth(&right)) + 1;
+            self.fits(depth)?;
             left = if matches!(op.as_str(), "=" | ":=" | "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "|=" | "&=") {
                 E::Assign(if op == "=" { ":=".into() } else { op }, Box::new(left), Box::new(right))
             } else {
@@ -599,6 +646,8 @@ impl Parser {
         }
         let mut e = self.primary()?;
         loop {
+            // Postfix chains (`a[0][0]…`, `f()()…`) deepen the tree without recursing.
+            self.fits(edepth(&e) + 1)?;
             match self.peek().cloned() {
                 Some(T::LBrack) => {
                     self.i += 1;
@@ -666,7 +715,7 @@ impl Parser {
                     match p {
                         SPart::Lit(s) => v.push(SP::Lit(s)),
                         SPart::Expr(toks) => {
-                            let mut sub = Parser { t: toks, i: 0, pattern: false };
+                            let mut sub = Parser { t: toks, i: 0, pattern: false, depth: self.depth };
                             let e = sub.expr(0)?;
                             if sub.peek().is_some() {
                                 return Err(err(line, "unexpected text in ${…}"));
@@ -714,6 +763,37 @@ impl Parser {
         self.i += 1;
         Ok(v)
     }
+}
+
+/// An expression tree's depth (a leaf is 1), measured without recursion and stopping past
+/// [`crate::MAX_NESTING`]; a lambda's block is its statements' and not counted.
+fn edepth(e: &E) -> usize {
+    let mut deepest = 0;
+    let mut todo = vec![(e, 1usize)];
+    while let Some((e, d)) = todo.pop() {
+        deepest = deepest.max(d);
+        if deepest > crate::MAX_NESTING {
+            break;
+        }
+        let d = d + 1;
+        match e {
+            E::Num(_) | E::Name(_) => {}
+            E::Str(parts) => todo.extend(parts.iter().filter_map(|p| match p {
+                SP::E(e) => Some((e, d)),
+                SP::Lit(_) => None,
+            })),
+            E::Call { on, args, .. } => {
+                todo.extend(on.iter().map(|o| (&**o, d)));
+                todo.extend(args.iter().map(|a| (a, d)));
+            }
+            E::Index(a, b) | E::Bin(_, a, b) | E::Assign(_, a, b) => todo.extend([(&**a, d), (&**b, d)]),
+            E::Member(a, _) | E::Unary(_, a) | E::Postfix(_, a) => todo.push((a, d)),
+            E::List(v) | E::Map(v) => todo.extend(v.iter().map(|a| (a, d))),
+            E::Lambda { body: LBody::Expr(b), .. } => todo.push((b, d)),
+            E::Lambda { body: LBody::Block(_), .. } => {}
+        }
+    }
+    deepest
 }
 
 /// Left and right binding power, as `gen/x.rs` `infix`.

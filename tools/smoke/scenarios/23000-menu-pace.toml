@@ -1,0 +1,20 @@
+[[scenario]]
+name = "menu-pace"
+source = "#7873: with the game's logic held behind a menu the frames came faster than in play and the GPU drew more of them (engine/nvforever/src/menu_pace.rs): a menu is held to play's frame rate just before it, at least 30 fps, at most the refresh rate"
+note = "Goodsprings at noon, vsync off and no page cap (--log-frame-times): the Pip-Boy is up from 12 to 20 s, the pause menu from 24 to 30 s. Each menu says its cap as it opens and, as it closes, the rate it ran at as a share of the cap"
+areas = ["renderer", "pipboy", "menus"]
+paths = ["engine/nvforever/src/menu_pace.rs", "engine/nvforever/src/frame_pace.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,20:close", NVF_PLAY_TEST_PAUSE = "24:30" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--log-frame-times", "5"]
+run_seconds = 34
+order = [[
+  "pipboy: up, page ITEMS tab Weapons",
+  { re = 'menu pace: at most \d+ fps in the menu \(play ran at \d+ fps\)', label = "the Pip-Boy's frames are capped as it opens" },
+  "pipboy: down",
+  { re = 'menu pace: off after', label = "and freed as it closes" },
+  "pause menu: open",
+  { re = 'menu pace: at most \d+ fps in the menu', label = "the pause menu's too" },
+]]
+expect = [
+  { re = 'menu pace: off after [\d.]+ s in the menu at \d+ fps, (\d+)% of its cap', range = [0, 103], all = true, min = 2, label = "no menu ran faster than its cap" },
+]

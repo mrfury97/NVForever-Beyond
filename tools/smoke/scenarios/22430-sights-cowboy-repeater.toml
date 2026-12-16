@@ -1,0 +1,13 @@
+[[scenario]]
+name = "sights-cowboy-repeater"
+source = "owner 2026-11-30 (screenshot of the original's Cowboy Repeater down its sights: the rear sight ring about two fifths of the view's height with the front post in it, no hand): the arms rig zooms with the view down the true iron sights and the hand only needs to be 3 units ahead of the eye (engine/nvforever/src/iron_sights.rs MIN_GRIP_AHEAD, player_body.rs lens)"
+note = "Advanced Movement's parts on as in the report; the Cowboy Repeater equipped at 2.5 s, drawn at 4 s, Block held from 8 s; screenshots at 6 s from the hip and at 10 s down the sights (the ring large in the middle, the hand out of the frame)"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/iron_sights.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:WeapNVCowboyRepeater:1,2:call:player:AddItem:Ammo357Magnum:60,2.5:call:player:EquipItem:WeapNVCowboyRepeater", NVF_PLAY_TEST_CONTROL = "4:weapon,8:aim", NVF_PLAY_TEST_SHOTS = "6:cowboy_hip.png,10:cowboy_sights.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob", "--first-person-body"]
+run_seconds = 12
+expect = [
+  { re = 'aim zoom: WeapNVCowboyRepeater \S+ sight FOV', label = "aiming the Cowboy Repeater zooms in" },
+  { re = 'true iron sights: the sights are on the eye', label = "aimed, the Cowboy Repeater's sights come onto the eye" },
+]

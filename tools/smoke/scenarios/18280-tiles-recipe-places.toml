@@ -1,0 +1,22 @@
+[[scenario]]
+name = "tiles-recipe-places"
+source = "[design] crafting.md section 4, issue #1468: where the recipe menu's tiles stand at 1280x720 and that the pointer finds them, read before any click"
+note = "[observed 2026-11-07, first run at 1280x720, interface units] Rows at 600:186 and 600:238, and the bar's page area 362:480 were read from the pointer lines. [observed, the original's capture, where they were clicked by id] The arrows 400:107 and 543:107, the title 468:109, Accept 1304:693 and Exit 1321:740. Move-only: the lines name what is under each place. Accept takes the pointer only while the selected recipe can be made (its target), so Survival is set first and the pointer is back on the first row before it. No click, so nothing here changes the model but the hover."
+areas = ["ui", "crafting", "menus"]
+paths = ["engine/nvf-play/src/tiles/recipe_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/crafting.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "RecipeMenu", NVF_PLAY_TEST_GIVE = "0002210F:10,0013B2B8:10", NVF_PLAY_TEST_CONSOLE = "5:player.setav survival 60;5.3:close", NVF_PLAY_TEST_SCRIPT = "10:call:player:ShowRecipeMenu:CampfireRecipes", NVF_PLAY_TEST_POINTER = "13:600:238,14:400:107,14.5:543:107,15:468:109,16:362:480,16.5:1100:396,17:600:186,18:1304:693,19:1321:740,21:off", NVF_PLAY_TEST_RECIPE = "20:exit", NVF_PLAY_TEST_SHOTS = "12:tiles_recipe_places.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 23
+expect = [
+  { re = 'tiles: RecipeMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', label = "the menu is drawn from its file" },
+  { text = "RecipeMenu drawn by hand:", count = 0, label = "no path missing" },
+  { re = 'tiles: pointer over RecipeMenu/NOGLOW_BRANCH/RM_ItemsRect/RM_Items_InventoryList/', label = "a row" },
+  { re = 'tiles: pointer over RecipeMenu/NOGLOW_BRANCH/RM_ItemsRect/RM_Items_LeftFilterArrow', label = "the left arrow" },
+  { re = 'tiles: pointer over RecipeMenu/NOGLOW_BRANCH/RM_ItemsRect/RM_Items_RightFilterArrow', label = "the right arrow" },
+  { re = 'tiles: pointer over RecipeMenu/NOGLOW_BRANCH/RM_ItemsRect/RM_ItemsTitle', label = "the title" },
+  { re = 'tiles: pointer over RecipeMenu/.*/lb_scrollbar/scrollbar_vert_page_down', label = "the bar's page area" },
+  { re = 'tiles: pointer over RecipeMenu/NOGLOW_BRANCH/RM_ButtonRect/RM_ButtonX', label = "Accept" },
+  { re = 'tiles: pointer over RecipeMenu/NOGLOW_BRANCH/RM_ButtonRect/RM_ButtonB', label = "Exit" },
+  { re = 'tiles: pointer over RecipeMenu/.*RM_Items_IngredientList', count = 0, label = "an ingredient row takes no pointer" },
+  "recipe menu: closed",
+]

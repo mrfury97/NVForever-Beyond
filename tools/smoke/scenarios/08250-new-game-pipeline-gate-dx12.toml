@@ -1,0 +1,22 @@
+[[scenario]]
+name = "new-game-pipeline-gate-dx12"
+source = "#7294 (player report on DX12): the renderer not on Vulkan says why (engine/nvforever/src/backend_note.rs), and on DX12 (FXC, no pipeline cache: a mesh pipeline took 14.9 s to create on the bench, 2026-12-10) New Game's opening waits behind a loading screen instead of running on a view without its pipelines (engine/nvf-play/src/intro.rs). The wait outlasts the run, so the opening itself is checked by new-game-pipeline-gate"
+areas = ["main-menu"]
+platforms = ["windows"]
+paths = ["engine/nvf-play/src/intro.rs", "engine/nvforever/src/backend_note.rs"]
+env = { NVFOREVER_HOME = "opening-gate-dx12-home", WGPU_BACKEND = "dx12", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MAIN_MENU = "6:new", NVF_PLAY_TEST_INTRO_SKIP = "0.5" }
+args = ["--play", "--menu", "--no-voice"]
+run_seconds = 24
+expect = [
+  { re = 'renderer: Dx12 \(.*\), not Vulkan: WGPU_BACKEND=dx12 leaves Vulkan out', count = 1, label = "the renderer says why it is not on Vulkan" },
+  { re = 'renderer: DX12 shader compiler (FXC|DXC|WGPU_DX12_COMPILER)', count = 1, label = "and which DX12 shader compiler it was given" },
+  "main menu: New Game",
+  { re = 'intro: skipped at 0\.\d s', label = "the film is skipped at once (test aid)" },
+  { re = 'intro: \d+ pipelines still compiling; the opening waits behind a loading screen', count = 1, label = "the opening waits for its pipelines behind a loading screen" },
+  { re = 'loading screen up: .* for anywhere', label = "the screen is up" },
+]
+order = [["main menu: New Game", "intro: skipped at", "the opening waits behind a loading screen", "loading screen up:"]]
+forbid = [
+  { re = 'intro: \d+ pipelines not ready after', label = "the wait does not give up on DX12's slow compiles" },
+  { re = 'ERROR .*(InvalidViewQuery|panic)', label = "no render error on DX12" },
+]

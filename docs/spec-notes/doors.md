@@ -247,6 +247,42 @@ to the player.
 - Open, for a capture: whether the original's NPCs wait at a refusing door, take another
   way or never plan through it; whether a refusal is remembered.
 
+### 5.3 Locked doors whose block lets an actor through by name (#8055)
+
+- The case [documented: FalloutNV.esm SCPT 0x00172536 `VMcCarranSilusDoorSCRIPT`,
+  `fnvtool script decompile`; issue #8055]: both doors of the interrogation room in
+  McCarran are locked (level 255, no key) and their OnActivate block calls `Activate` when
+  the action reference is `LieutenantBoydREF`, the player or `CorporalHornsbyREF` (Silus
+  once `VFreeformMcCarran2.bSilusCanExit` is set). The quest moves Boyd in and then has
+  her walk out [observed: player report R-RY2SXZAT, the log of NVForever 0.9.2]; before
+  this rule her path planning took the lock as shut and she stayed in the room.
+- The rule [hypothesis: the quest is written for Boyd to leave through a door its script
+  admits her through, and no key exists]: a locked door is open to an actor's paths, as
+  a door it owns is, when the door's own OnActivate block, read without running it,
+  reaches a call of `Activate` for the action reference (`Activate` or `Activate
+  <actor>`, no run-on-activate flag) under conditions that
+  - are not false for that actor: `IsActionRef`, `GetActionRef` compared with `==`/`!=`
+    and `Begin OnActivate <ref or form list>` are decided for it; variables (globals, the
+    door's own, `Quest.var`) are read as they stand; numbers, references, comparisons,
+    `&&`, `||` and `If`/`ElseIf`/`Else` are followed in three values (true, false, not
+    known); any other function, arithmetic or extended expression is not known; a
+    `Return` the actor takes ends the walk;
+  - and name it: one of those action-reference tests came out true for it.
+- At the door the block runs as in §5.2; a block that activates the door for the actor
+  lets it through the lock as well (the lock is kept), and only for a door the rule above
+  admits it to. A block that does not refuses it as in §5.2: so a condition the read
+  could not know (Silus's variable is known; a function such as `GetDead` is not) is
+  settled by the block when the actor gets there.
+- Not counted [design: the narrowest rule]: a block that lets everyone but the player
+  through without naming anyone (`if IsActionRef player == 0 … Activate`, §5.1's 111
+  doors): its locked doors keep NPCs out as before. Whether the original lets an NPC
+  through such a locked door is open.
+- Code: `fnv_game::Game::door_script_admits` (`crates/fnv-game/src/npc_doors.rs`),
+  `fnv_ai` `path_params` and `ask_door` (`crates/fnv-ai/src/carry.rs`). Tests (synthetic
+  data): `crates/fnv-ai/tests/carry.rs`
+  `a_locked_door_whose_script_admits_an_actor_by_name_lets_only_that_actor_through`,
+  `door_script_admits_reads_the_guards_of_activate`.
+
 ## 6. A scripted load door and a player a script disabled (#2617)
 
 - **The Power Plant 01 elevator.** VHDODeckElevREF (REFR 0x0013151C, in
@@ -284,6 +320,32 @@ to the player.
   room after a `coc` started from this state: a disabled player [hypothesis: not checked
   against that run's log, which is not in hand]. A save from before this fix loads with
   the player enabled again.
+
+## 7. A door a trigger's OnLoad destroys: the Bison Steve elevator (#6249)
+
+- **The data.** The two elevator doors of the Bison Steve Hotel are plain load doors with
+  no lock and no script (base HotelElevatorDoor01, DOOR 0x00061907): BisonLowerElevator
+  (REFR 0x000D702E, in BisonSteve01 0x000D6FAF) and BisonUpperElevator (REFR 0x000D702F,
+  in BisonSteve02 0x000D6FA8). Each floor holds a trigger with GenericDestroyOnLoad
+  (SCPT 0x000D7B47): UpperDestroyTrigger (REFR 0x000D7B4B, linked to 0x000D702F) and
+  LowerDestroyTrigger (REFR 0x000D7BA7, linked to 0x000D702E). Its OnLoad, once
+  (`onceonly`) and only while `GetDisabled` reads 0, calls `linkedref.SetDestroyed 1`.
+  The Elevator Button activators (BisonSteveElevatorButton, SCPT 0x000E3E90;
+  BSUpperButton 0x000E3E9C, BSLowerButton 0x000E3EB0) show BisonElevatorMessage
+  (MESG 0x000E3EB9); its Repair button (a Repair >= 35 condition) runs `Disable 1` on
+  both triggers, `SetDestroyed 0` on both doors, `SetDestroyed 1` on both buttons
+  [observed: `fnvtool esm decode`, `script decompile`, FalloutNV.esm; #6249].
+- **The trap.** `Disable 1` keeps the trigger enabled for the fade hold
+  (`functions::refs::FADE_OUT_HOLD`, 2 s). The far floor's cell has not loaded yet; a
+  player who repairs and rides at once loads it inside the hold, so its trigger's
+  OnLoad reads GetDisabled 0 with `onceonly` 0 and destroys the repaired door again, for
+  good [observed: headless `fnvtool script run`, #6249].
+- **Ours now.** A `Disable 1` hold of a reference whose cell was not loaded ends as its
+  cell loads, before that cell's OnReset and OnLoad blocks (`Game::set_loaded`)
+  [hypothesis: the original fades only what it draws, so a reference in a cell not
+  loaded has no fade to wait for; whether the original's trigger reads GetDisabled 1
+  there is observer check `docs/handoff/observer-checks/6249-bison-steve-elevator.md`].
+  Smoke `bison-steve-elevator-repair` repairs and rides down and up at once.
 
 ## Wave 6D-9 Live Observation (2026-11-25)
 

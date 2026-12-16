@@ -27,6 +27,9 @@ job and the evidence tag.
 
 **Settled.** Write the answer into the spec note, fix the engine if needed, take out the
 mentions of the check (`git grep <name>`) and delete the file.
+A check named in [contested-rules.md](../contested-rules.md) (#7902) also updates that
+rule's evidence there and in its markers; the guard `contested_rules` in fnv-game's tests
+fails until it does.
 
 **By priority** (from the repository's root, `P1` for the first):
 

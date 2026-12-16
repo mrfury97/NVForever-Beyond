@@ -20,6 +20,18 @@
 //!   pushed`). Calm for `ragdoll::CALM_TIME` as a corpse is, or still moving after
 //!   [`MAX_FALLING`], the wreck is held at rest where it lies
 //!   (`PhysWorld::set_ragdoll_at_rest`) until a blast or a push rouses it.
+//! - **Enabled loose parts** (#7224): a moveable static whose model is loose parts and
+//!   that a script enables at run time (`nvf_play::script_draw::ScriptDrawnLoose`:
+//!   Calvert Mansion's ceiling planks in Point Lookout, nine planks of one model, enabled
+//!   with the gas cylinder's blast) falls the same way once its collision is built from
+//!   its own model: the held bodies set aside, an object ragdoll without joints, awake,
+//!   each body moving its node. A body on the model's root moves the root, and the other
+//!   bodies' nodes under it are placed where their own bodies are
+//!   (`swing_traps::follow_bodies`), so the root plank does not carry the others.
+//!   Disabled again, its drawing goes and the ragdoll with it [design; the original's
+//!   planks drop within about 2 s of the blast, observed in a Fallout 3 video, #7224].
+//!   One present from the start stays held [design: not met; whether the original lets
+//!   it go asleep is open, #7224].
 //! - A wreck whose rig leaves the world (its cell unloads, ClearDestruction) loses its
 //!   ragdoll; drawn again, its parts fall again from the file's poses [design: where they
 //!   came to rest is not kept]. A change of drawn model (a later stage with another
@@ -59,6 +71,42 @@ pub struct WreckRig {
     pub form_id: u32,
     pub path: String,
     pub nodes: HashMap<String, Entity>,
+    pub kind: LooseKind,
+}
+
+/// Why a drawn model's loose parts fall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LooseKind {
+    /// Drawn with its destruction model (render streaming, world.rs): its parts fall once
+    /// the game has it destroyed to that model and its collision is built from it.
+    Destroyed,
+    /// A moveable static a script enabled (`nvf_play::script_draw::ScriptDrawnLoose`,
+    /// #7224: Calvert Mansion's ceiling planks): its parts fall once its collision is
+    /// built from its own model.
+    Enabled,
+}
+
+/// Whether a drawn rig's parts may fall now: the model it is drawn with (`drawn`,
+/// normalized archive path), the destruction model the game has it at (`destroyed_to`),
+/// the destruction model physics built its collision from (`built`, `None`: its base
+/// object's) and whether physics holds collision for it.
+fn may_fall(kind: LooseKind, drawn: &str, destroyed_to: Option<&str>, built: Option<&str>, has_collision: bool) -> bool {
+    match kind {
+        LooseKind::Destroyed => destroyed_to == Some(drawn) && built == Some(drawn),
+        // Built from the base object's model, which it is drawn with; one a destruction
+        // stage draws with another model is render streaming's (destroyed.rs).
+        LooseKind::Enabled => destroyed_to.is_none() && built.is_none() && has_collision,
+    }
+}
+
+/// A moveable static of loose parts a script enabled (`nvf_play::script_draw`) gets a
+/// [`WreckRig`], as a destroyed car's hulk does in world.rs. Run after the transforms are
+/// propagated, so that [`fall`] never reads its nodes before they are placed.
+fn script_drawn(mut commands: Commands, added: Query<(Entity, &nvf_play::script_draw::ScriptDrawnLoose), Added<nvf_play::script_draw::ScriptDrawnLoose>>) {
+    for (e, d) in &added {
+        commands.entity(e).insert(WreckRig { form_id: d.reference, path: d.path.clone(), nodes: d.nodes.clone(), kind: LooseKind::Enabled });
+        info!("wrecks: {:08X} {}: enabled at run time with loose parts", d.reference, d.path);
+    }
 }
 
 /// A wreck whose parts fell.
@@ -98,7 +146,10 @@ pub struct WrecksPlugin;
 
 impl Plugin for WrecksPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Wrecks>().add_systems(Update, (fall, follow).chain().after(nvf_play::PlaySet::Physics)).add_systems(Last, report);
+        app.init_resource::<Wrecks>()
+            .add_systems(Update, (fall, follow).chain().after(nvf_play::PlaySet::Physics))
+            .add_systems(PostUpdate, script_drawn.after(bevy::transform::TransformSystems::Propagate))
+            .add_systems(Last, report);
     }
 }
 
@@ -162,8 +213,9 @@ fn fall(
         }
         // The model the game has it destroyed to, and physics built its collision from.
         let model = |m: Option<&str>| m.and_then(fnv_world::placed::archive_path).map(|p| fnv_vfs::normalize(&p));
-        let drawn = Some(fnv_vfs::normalize(&rig.path));
-        if model(rt.game.destruction_model(FormId(r))) != drawn || model(phys.built_model(r)) != drawn {
+        let drawn = fnv_vfs::normalize(&rig.path);
+        let (destroyed_to, built) = (model(rt.game.destruction_model(FormId(r))), model(phys.built_model(r)));
+        if !may_fall(rig.kind, &drawn, destroyed_to.as_deref(), built.as_deref(), phys.has_collision(r)) {
             continue;
         }
         let Some(rag) = wrecks.data(&data, &rig.path) else { continue };
@@ -192,7 +244,8 @@ fn fall(
             }
         };
         let moving = rag.bodies.iter().filter(|b| b.object.motion == Motion::Dynamic).count();
-        info!("wrecks: {r:08X} {}: {} parts fall ({moving} moving)", rig.path, built.bodies);
+        let how = if rig.kind == LooseKind::Enabled { ", enabled at run time" } else { "" };
+        info!("wrecks: {r:08X} {}: {} parts fall ({moving} moving{how})", rig.path, built.bodies);
         wrecks.count += 1;
         let nodes = rag.bodies.iter().map(|b| node(b).filter(|_| b.object.motion == Motion::Dynamic)).collect();
         let start = poses.iter().map(|p| p.translation).collect();
@@ -279,4 +332,33 @@ fn report(mut exit: MessageReader<AppExit>, wrecks: Res<Wrecks>) {
         return;
     }
     info!("wrecks summary: {} wrecks' parts fell", wrecks.count);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLANKS: &str = "meshes\\dlc04\\effects\\dlc04fxceilingcrashplanks01.nif";
+    const HULK: &str = "meshes\\vehicles\\carhulk01.nif";
+
+    /// Issue #7224: an enabled moveable static's loose parts fall once physics holds its
+    /// collision, built from its own model; not before, and not while a destruction stage
+    /// has it drawn with another model.
+    #[test]
+    fn enabled_loose_parts_fall_once_their_collision_is_built() {
+        assert!(may_fall(LooseKind::Enabled, PLANKS, None, None, true));
+        assert!(!may_fall(LooseKind::Enabled, PLANKS, None, None, false), "no collision yet");
+        assert!(!may_fall(LooseKind::Enabled, PLANKS, None, Some(HULK), true), "built from a destruction model");
+        assert!(!may_fall(LooseKind::Enabled, PLANKS, Some(HULK), None, true), "destroyed to another model");
+    }
+
+    /// The car hulk's rule is kept (#1410): destroyed to the model drawn, and its
+    /// collision built from it.
+    #[test]
+    fn a_wrecks_parts_fall_once_destroyed_to_the_model_drawn() {
+        assert!(may_fall(LooseKind::Destroyed, HULK, Some(HULK), Some(HULK), true));
+        assert!(!may_fall(LooseKind::Destroyed, HULK, Some(HULK), None, true), "collision still the base model's");
+        assert!(!may_fall(LooseKind::Destroyed, HULK, None, None, true), "not destroyed");
+        assert!(!may_fall(LooseKind::Destroyed, HULK, Some(PLANKS), Some(PLANKS), true), "destroyed to another model");
+    }
 }

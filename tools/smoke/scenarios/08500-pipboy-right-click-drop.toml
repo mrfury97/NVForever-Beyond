@@ -1,0 +1,15 @@
+[[scenario]]
+name = "pipboy-right-click-drop"
+source = "#1393 (owner 2026-11-02; docs/spec-notes/pipboy.md §6): a right click on an ITEMS row drops it; on a 10mm Pistol (Weap10mmPistol, a weapon with mod slots, first in the Weapons tab by name) with a fitting mod carried, so Mod X) shows, the right click drops the pistol and never opens the mod menu or equips it"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy/items.rs", "engine/nvf-play/src/pipboy/test_aid.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-right-click-drop-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItem:Weap10mmPistol:1,9.6:call:player:AddItem:ModNV10mmPistolExtMags:1", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=items,13.5:tab=0,15:rclick=260:150,18:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 21
+expect = [
+  { re = 'pipboy items: 10mm Pistol Modify \[X\]', label = "the pistol's Modify [X] shows: a weapon with mod slots" },
+  { text = "test aid: pipboy clicked the screen", label = "the right click lands on the screen" },
+  { re = 'menu: Drop: Dropped 10mm Pistol x1', label = "the right click drops the pistol" },
+  { text = "pipboy mod: open", count = 0, label = "the mod menu stays closed" },
+  { re = 'menu: (Select|One).*Equipped 10mm Pistol', count = 0, label = "the right click does not equip it" },
+]

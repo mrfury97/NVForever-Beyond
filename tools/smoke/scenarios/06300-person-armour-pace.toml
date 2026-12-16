@@ -1,0 +1,15 @@
+[[scenario]]
+name = "person-armour-pace"
+launch = "ncr-fiends"
+source = "AI observer in the original game, 2026-10-16 to 10-24 (docs/spec-notes/actors.md §8.10, People): people in medium armour walk and run at 0.925 of the light-armoured, in heavy at 0.85"
+note = "the NCR troopers wear medium armour (ArmorNVNCRTrooper*, BMDT Medium), Cook-Cook heavy (ArmorMetal); the people's speeds are fnv_ai::NPC_WALK 85.3 and NPC_RUN 344"
+areas = ["combat", "ai"]
+paths = ["engine/nvforever/src/creature_pace.rs", "crates/fnv-game/src/combat.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000F36F5:player:-400:600:0,3:moveto:0x000F36F6:player:-200:650:0,3:moveto:0x0015CE0A:player:0:600:0,3:moveto:0x0015CE08:player:200:650:0,3:moveto:0x000FCEB1:player:400:600:0,3:moveto:0x000FD572:player:600:550:0" }
+args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 120
+expect = [
+  { re = 'person pace: LvlNCRTrooperGun 0x000F36F5 walks 79 and runs 318 units/s \(92\.5%', label = "an NCR trooper in medium armour walks 79 and runs 318" },
+  { re = 'person pace: 1ECookCook 0x000F5704 walks 80 and runs 322 units/s \(85\.0%', label = "Cook-Cook in metal armour (Speed Mult 110) walks 80 and runs 322" },
+]
+forbid = [{ re = 'person pace: LvlFiend', label = "a fiend in light raider armour is slowed" }]

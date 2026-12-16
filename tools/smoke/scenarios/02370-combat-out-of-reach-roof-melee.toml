@@ -1,0 +1,21 @@
+[[scenario]]
+name = "combat-out-of-reach-roof-melee"
+source = "issue #5260, docs/design/combat-ai.md §24 [design]: the god-mode player on the roof of Goodsprings' general store (NVGeneralStore 0x00101CA6; its roof is 415 units above the ground at the ref's x, y [observed: fnvtool phys cell --world WastelandNV --x -17 --y 0, a probe dropped there lands on the ref], the nearest navmesh is the ground's [observed: fnvtool nav near]), a gecko set on the player below. Its chase finds the player out of its reach twice in a row; it hides from the player (or moves away with nowhere to hide) instead of standing below; once the player is back on the ground (MoveTo at 32 s) it can reach the player again and attacks"
+note = "The gecko is placed at the player on the ground at 2 s (the first created reference, 0xFF000000) and put 900 units west of the store at 2.3 s; the player is put 700 units above the store's ref at 3 s and lands on its roof. From the west the player on the roof is in sight [observed: fnvtool phys cell rays from 900 and 1,300 units west reach the player's chest; from the east, north and south the store or the saloon is in the way]. On 2026-12-11 (#7316): out of reach about 4 s in (its way ended 385 units below and 390 short of where it aimed), it hid 27 units away; the player put back on the ground south of the store at 32 s, it could reach the player again at once and swung at it 4 times"
+areas = ["combat", "ai"]
+paths = ["crates/fnv-ai/src/alert.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/combat_tactics.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_SCRIPT = "2:call:player:PlaceAtMe:NVCrGecko:1,2.3:moveto:0xFF000000:0x00101CA6:-900:0:0,3:moveto:player:0x00101CA6:0:0:700,5:combat:0xFF000000:player,32:moveto:player:0x00101CA6:0:-1075:50" }
+args = ["--cell", "Goodsprings", "--pos=-69290,2800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+expect = [
+  { re = 'ai \[[^\]]*\] NVCrGecko 0xFF000000: created by a script \(PlaceAtMe\)', label = "precondition: the gecko is 0xFF000000" },
+  { re = 'NVCrGecko 0xFF000000: cannot reach the player, \d+ units away: (no way to it|its way ends beyond its reach), twice; it closes in no more', label = "its chase finds the player on the roof out of its reach, twice in a row" },
+  { re = 'npc combat: 0xFF000000 (hides from the player, out of its reach|has nowhere to hide from the player, out of its reach: it moves away)', label = "it hides from the player (or moves away), not standing below in the open" },
+  { re = 'npc combat summary: .*; (?P<n>\d+) hid from a target out of reach', range = [1, 100], label = "the summary counts its hiding" },
+]
+order = [[
+  { re = 'npc combat: 0xFF000000 (hides from the player, out of its reach|has nowhere to hide from the player)', label = "hidden while the player is on the roof" },
+  { re = 'test aid: script MoveTo\("player", "0x00101CA6", \[0\.0, -1075\.0', label = "the player is put back on the ground" },
+  { re = 'NVCrGecko 0xFF000000: can reach the player again, \d+ units away: it closes in', label = "a way that reaches the player is found again" },
+  { re = 'npc combat: 0xFF000000 swings at the player from', label = "and it attacks" },
+]]

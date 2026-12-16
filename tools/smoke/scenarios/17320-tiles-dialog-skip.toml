@@ -1,0 +1,18 @@
+[[scenario]]
+name = "tiles-dialog-skip"
+source = "[design] docs/spec-notes/dialogue-menu.md §6.2: while the actor speaks a click on the file's click area skips what is being said, accepted once as a tile click"
+note = "the pointer aid presses no real button, so the skip can only come from the tile; the greeting is said from 8 s"
+areas = ["ui", "dialogue"]
+paths = [
+  "engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs",
+  "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs",
+  "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/dialogue_menu.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs",
+]
+env = { NVF_PLAY_TEST_TILE_MENUS = "DialogMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_POINTER = "9:853:300:click,9.5:off" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 30
+expect = [
+  { re = 'tiles: clicked DialogMenu/.*DM_(ClickRect|SpeakerText)', count = 1, label = "the press hits the click area" },
+  { re = 'tiles: DialogMenu line skipped on its tiles', count = 1, label = "asked once" },
+  { re = 'dialogue: skip None by tile click', count = 1, label = "accepted once, as a tile click" },
+]

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "settings-reopen"
+source = "#1953, the fork owner's request 2026-11-09: the settings page opens again where it was left, its tab and chosen row (from the pause menu's column, the aid's settings verb, as Settings or S)"
+note = "no home: the row and the scroll are kept for the run only, the tab in the INI only with a home (settings-tab-write)"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/settings_layout.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:18", NVF_PLAY_TEST_SETTINGS = "11:tab:Debug,12:select:god-mode", NVF_PLAY_TEST_PAUSE_MENU = "13:back,14:settings,15:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  "pause menu: tab Debug; selected overlay",
+  "pause menu: select god-mode: god-mode on Debug",
+  "pause menu: settings",
+  { text = "pause menu: settings open on Debug; selected god-mode", label = "Settings again opens on the tab and the row it was left on" },
+  "pause menu: inspect: Debug, keys on the rows, selected god-mode",
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+  { re = 'settings page: \[UI\] SettingsTab=', label = "an unattended run without a home reads and writes no INI", known_failing = "#7903: every launch without a home of its own now runs in one the runner makes for it, holding a fresh install's NVForever.ini (tools/smoke/smoke/player.py), so the tab Debug is kept there as a player's is; the no-home path this forbid checks is no longer one a smoke launch takes" },
+]

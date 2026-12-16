@@ -1,0 +1,15 @@
+[[scenario]]
+name = "frame-generation-hud-compare"
+source = "docs/design/frame-generation.md \"The HUD and menus\": NVF_FG_UI_LAYER=0 keeps AMD's HUD-less mode (the HUD taken where the frame differs from its copy without it), for side-by-side checks against the UI layer"
+manual = "Against frame-generation: walk with the HUD up; with this switch the HP bar's and compass's faint parts smear or double in motion, with the UI layer they stay sharp. Screenshots take the real frame only; NVF_FRAME_GEN_CAPTURE_DIR writes the generated ones."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/fg_ui_layer.rs"]
+env = { WGPU_BACKEND = "vulkan", NVF_FG_UI_LAYER = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MOVE = "4:0:1,9:0.5:-1" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--fsr", "quality", "--frame-generation", "--no-voice", "--no-lodgen"]
+run_seconds = 20
+expect = [
+  "frame generation active: 1280x720, generated frame presented first, the real frame second",
+  { text = "frame generation: the HUD is taken from where the frame differs from its copy without it (AMD's HUD-less mode, NVF_FG_UI_LAYER=0)", label = "the switch keeps AMD's HUD-less mode" },
+  { re = 'frame generation: \d+ real frames and (\d+) generated in ', range = [100, 1000000], label = "generated frames presented" },
+]
+forbid = [{ text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }, { text = "the UI drawn alone over each generated frame", label = "the UI layer used despite the switch" }]

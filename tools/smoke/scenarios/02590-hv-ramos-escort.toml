@@ -1,0 +1,20 @@
+[[scenario]]
+name = "hv-ramos-escort"
+source = "issue #2453: Paladin Ramos's Dialogue package (HVRamosEntryDialogPackage: wait at RamosWaitingMarker, trigger location the box HVRamosTargetDialogTriggerREF, the player within 300, Do Not Control Target Movement off) waits for the player to step into the box before he greets; the player is never walked (owner decision 2026-12-10, #7293; GECK wiki Dialogue Package: the trigger location is where the target must be), so the box's OnTrigger block (SCPT 0015E57A) can end the escort his line 000A3CE0 starts: controls back, the player moved to NolanXMarkerRef in HiddenValley02 (docs/spec-notes/packages.md section 3)"
+note = "Hidden Valley bunker L1 from the new-game state: the console makes the Brotherhood and the player neutral (SetEnemy 0001D3FE 0001B2A4 1 1, as the bunker's entry trigger SCPT 000E27E0 and the line 000A3CE0 do) and sets VDialogueHiddenValley's HowPlayerEntered to 5 (sneaked in), which Ramos's greeting 000E4B65 needs. The player starts on the stairs 28 units outside the box and within 300 of the marker, where Ramos greeted before #2453's fix and the escort never ended: he must wait there. At 6 s the console moves the player 90 units down the stairs into the box (y -5470; the box runs from y -6132 to -5408), as a player walking in would be; the talk aid answers 'I'll speak to your Elder'"
+areas = ["ai", "dialogue-packages"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/goal.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "0.2:setenemy 0001D3FE 0001B2A4 1 1;set 000E327C.howplayerentered to 5;0.7:close;6:player.setpos y -5470;6.3:close", NVF_PLAY_TEST_TALK = "1:*=HVRamosExplainSneakedIn" }
+args = ["--cell", "HiddenValley01", "--play", "--pos=5022,-5380,15100", "--npc-packages", "000E2807", "--no-voice"]
+run_seconds = 50
+order = [[
+  { re = '(RamosREF|000E2807): waits for the player to step into its trigger location \(HVRamosEntryDialogPackage\)', label = "Ramos waits while the player stands outside the box" },
+  { re = 'dialogue: conversation with RamosREF started \(topic GREETING\)', label = "he greets the player once they step in" },
+  { re = 'dialogue: choice \d+ made: .*\[HVRamosExplainSneakedIn\]', label = "the player agrees to see the Elder" },
+  { re = 'player controls: .*disabled by scripts', label = "his line takes the controls" },
+  { re = 'player controls: all enabled', label = "the box's OnTrigger block gives them back" },
+]]
+expect = [
+  { re = 'travel to interior 000D7505', label = "the player is moved to HiddenValley02" },
+]
+forbid = [{ re = 'dialogue lead|walks the player into its trigger location', label = "the player is never walked" }]

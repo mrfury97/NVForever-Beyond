@@ -99,9 +99,11 @@ impl SimState {
     }
 
     /// Display name of a base form (FULL), else its Editor ID.
-    pub fn name(&self, base: FormId) -> Option<&str> {
-        let b = self.forms.get(base)?;
-        b.name.as_deref().or(b.edid.as_deref())
+    pub fn name(&self, base: FormId) -> Option<std::borrow::Cow<'_, str>> {
+        match self.forms.get(base)? {
+            fnv_sim::forms::FormRef::Static(b) => b.name.as_deref().or(b.edid.as_deref()).map(std::borrow::Cow::Borrowed),
+            fnv_sim::forms::FormRef::Runtime(arc) => arc.name.as_deref().or(arc.edid.as_deref()).map(|s| std::borrow::Cow::Owned(s.to_owned())),
+        }
     }
 
     /// The name a placed reference is shown by: for an actor, its "Base Data" template
@@ -111,18 +113,20 @@ impl SimState {
     /// the game data, its base form's ([`SimState::name`]). A name a script gave the base
     /// (SetActorFullName, [`fnv_game::Game::script_name`]) comes first: it renames every
     /// reference of the base [documented: GECK wiki SetActorFullName].
-    pub fn ref_name<'s>(&'s self, game: Option<&'s fnv_game::Game<'_>>, form_id: u32) -> Option<&'s str> {
+    pub fn ref_name<'s>(&'s self, game: Option<&'s fnv_game::Game<'_>>, form_id: u32) -> Option<std::borrow::Cow<'s, str>> {
         // Another player of a co-op game goes by its player's name (none outside co-op).
         if let Some(n) = game.and_then(|g| g.coop_actors.get(&FormId(form_id))) {
-            return Some(n);
+            return Some(std::borrow::Cow::Borrowed(n));
         }
         // NVForever's poker tables (blackjack tables in the plugins).
         if crate::poker_tables::is_poker_table(self, FormId(form_id)) {
-            return Some(crate::poker_tables::name());
+            return Some(std::borrow::Cow::Borrowed(crate::poker_tables::name()));
         }
         let base = self.base_of(form_id)?;
         let shown = self.shown_base(game, base, form_id);
-        let renamed = game.and_then(|g| g.script_name(base).or_else(|| g.script_name(shown)));
+        let renamed = game
+            .and_then(|g| g.script_name(base).or_else(|| g.script_name(shown)))
+            .map(std::borrow::Cow::Borrowed);
         renamed.or_else(|| self.name(shown)).or_else(|| self.name(base))
     }
 
@@ -130,11 +134,18 @@ impl SimState {
     /// an Editor ID. `None` for a reference with no name anywhere in its chain, which is
     /// then shown without one (#3445: a Lonesome Road deathclaw placed from the nameless
     /// `NVDLC04DeathclawAmbusherLVL` was named by that Editor ID in VATS).
-    pub fn ref_shown_name<'s>(&'s self, game: Option<&'s fnv_game::Game<'_>>, form_id: u32) -> Option<&'s str> {
+    pub fn ref_shown_name<'s>(&'s self, game: Option<&'s fnv_game::Game<'_>>, form_id: u32) -> Option<std::borrow::Cow<'s, str>> {
         let base = self.base_of(form_id)?;
         let shown = self.shown_base(game, base, form_id);
-        let full = |id: FormId| self.forms.get(id).and_then(|b| b.name.as_deref()).filter(|n| !n.is_empty());
-        let renamed = game.and_then(|g| g.script_name(base).or_else(|| g.script_name(shown)));
+        let full = |id: FormId| -> Option<std::borrow::Cow<'s, str>> {
+            match self.forms.get(id)? {
+                fnv_sim::forms::FormRef::Static(b) => b.name.as_deref().filter(|n| !n.is_empty()).map(std::borrow::Cow::Borrowed),
+                fnv_sim::forms::FormRef::Runtime(arc) => arc.name.as_deref().filter(|n| !n.is_empty()).map(|s| std::borrow::Cow::Owned(s.to_owned())),
+            }
+        };
+        let renamed = game
+            .and_then(|g| g.script_name(base).or_else(|| g.script_name(shown)))
+            .map(std::borrow::Cow::Borrowed);
         renamed.or_else(|| full(shown)).or_else(|| full(base))
     }
 
@@ -222,7 +233,7 @@ pub(crate) fn placed_ref(id: u32) -> fnv_sim::refs::PlacedRef {
         open_by_default: false,
         primitive: None,
         activate_parents: Vec::new(),
-        parent_activate_only: false,
+        parent_activate_only: false, ignored_by_sandbox: false,
         prompt: None,
         radiation: None,
         radius: None,
@@ -332,9 +343,9 @@ mod tests {
         };
         let sim = test_world::sim(vec![actor(0x10, None), actor(0x11, Some("Deathclaw")), actor(0x12, Some(""))], vec![test_world::placed(0x20, 0x10), test_world::placed(0x21, 0x11), test_world::placed(0x22, 0x12)]);
         // The log's name falls back on the Editor ID; the screen's does not.
-        assert_eq!(sim.ref_name(None, 0x20), Some("Edid10"));
+        assert_eq!(sim.ref_name(None, 0x20).as_deref(), Some("Edid10"));
         assert_eq!(sim.ref_shown_name(None, 0x20), None);
-        assert_eq!(sim.ref_shown_name(None, 0x21), Some("Deathclaw"));
+        assert_eq!(sim.ref_shown_name(None, 0x21).as_deref(), Some("Deathclaw"));
         assert_eq!(sim.ref_shown_name(None, 0x22), None);
         assert_eq!(sim.ref_shown_name(None, 0x99), None);
     }
@@ -469,7 +480,7 @@ pub(crate) mod test_world {
             open_by_default: false,
             primitive: None,
             activate_parents: Vec::new(),
-            parent_activate_only: false,
+            parent_activate_only: false, ignored_by_sandbox: false,
             prompt: None,
             radiation: None,
             radius: None,

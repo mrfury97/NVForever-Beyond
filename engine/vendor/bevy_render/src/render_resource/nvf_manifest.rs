@@ -57,7 +57,13 @@ pub const MAX_REBUILT: usize = 768;
 pub const MAX_BYTES: usize = 512 << 20;
 /// Times an entry waits for its shaders' imports before it is given up for this run.
 const MAX_RETRIES: u8 = 8;
+/// Recipes that trace rays built ahead even where [`MAX_REBUILT`] ordinary ones fill the cap
+/// (beyond it, so they displace none): a run with the RT effects always replays some.
+pub const RAY_RESERVE: usize = 32;
 const MAGIC: &str = "NVF pipeline list 1";
+/// The prefix of every shader def under which a shader traces rays (`enable wgpu_ray_query;`
+/// and its declarations; nvforever `rt_shadows`, nvf-assets `RT_SPIKE_DEF`).
+pub const RAY_QUERY_DEF_PREFIX: &str = "NVF_RT_";
 
 /// The producer line: entries from other crate versions are not used.
 fn producer() -> String {
@@ -212,6 +218,25 @@ impl Recipe {
     fn key(&self) -> Option<Box<[u8]>> {
         serde_json::to_vec(self).ok().map(Vec::into_boxed_slice)
     }
+
+    /// Whether it needs a device with ray queries (a bind group layout with an acceleration
+    /// structure, or a stage with a def of [`RAY_QUERY_DEF_PREFIX`]): replayed only once
+    /// [`PipelineManifest::admit_ray_queries`] says the device admitted them. Replay makes a recipe's bind group
+    /// layouts before its validation scope, so on a device without the feature such a layout
+    /// would be an error of the frame, not a stale entry.
+    pub fn needs_ray_queries(&self) -> bool {
+        let (Recipe::Render { layout, .. } | Recipe::Compute { layout, .. }) = self;
+        let structure = layout.iter().flat_map(|l| &l.entries).any(|e| {
+            matches!(e.ty, wgpu::BindingType::AccelerationStructure { .. })
+        });
+        let def = |d: &ShaderDefVal| {
+            let name = match d {
+                ShaderDefVal::Bool(n, _) | ShaderDefVal::Int(n, _) | ShaderDefVal::UInt(n, _) => n,
+            };
+            name.starts_with(RAY_QUERY_DEF_PREFIX)
+        };
+        structure || self.stages().iter().any(|s| s.defs.iter().any(def))
+    }
 }
 
 /// Where one listed pipeline is.
@@ -233,6 +258,11 @@ pub struct Entry {
     meta: Mutex<Meta>,
     slot: Mutex<Slot>,
     changed: Condvar,
+    /// A recipe that needs ray queries handed to the queue after the RT admission, idle then
+    /// ([`PipelineManifest::admit_ray_queries`]): its outcome counts in [`RayStats`], once.
+    released: AtomicBool,
+    /// Its outcome counted.
+    counted: AtomicBool,
 }
 
 /// A shader module, compared by address.
@@ -273,7 +303,21 @@ impl Entry {
             meta: Mutex::new(Meta { last_run, order, asked: false, retries: 0 }),
             slot: Mutex::new(Slot::Idle),
             changed: Condvar::new(),
+            released: AtomicBool::new(false),
+            counted: AtomicBool::new(false),
         }
+    }
+
+    /// Marked as handed on after the admission where nothing has taken it yet (under its
+    /// slot's lock, so that a game's ask is either before, and it is not released, or after);
+    /// whether it was.
+    fn release(&self) -> bool {
+        let slot = lock(&self.slot);
+        let idle = matches!(*slot, Slot::Idle);
+        if idle {
+            self.released.store(true, Relaxed);
+        }
+        idle
     }
 
     fn set(&self, slot: Slot) {
@@ -357,6 +401,33 @@ struct Queue {
     /// Entries whose shaders are not all loaded, looked at again when shaders change.
     waiting: Vec<Arc<Entry>>,
     shaders_set: u64,
+    /// Entries that need ray queries, held until [`PipelineManifest::admit_ray_queries`].
+    held: Vec<Arc<Entry>>,
+}
+
+/// What became of the recipes that need ray queries in this run ([`Recipe::needs_ray_queries`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RayStats {
+    /// Held at load, until the device admitted them (or for the whole run).
+    pub held: u32,
+    /// Handed to the list's pool once admitted.
+    pub released: u32,
+    /// Of those, built by the list's pool, failed there, taken over by the game's own task
+    /// before the pool reached them, and given up waiting for their shaders.
+    pub replayed: u32,
+    pub failed: u32,
+    pub claimed: u32,
+    pub dropped: u32,
+    /// The file was read (read with the counts under the queue's lock, which the releases
+    /// take too).
+    pub loaded: bool,
+}
+
+impl RayStats {
+    /// Whether the file was read and every recipe handed on has its one outcome.
+    pub fn complete(&self) -> bool {
+        self.loaded && self.replayed + self.failed + self.claimed + self.dropped >= self.released
+    }
 }
 
 /// The pipeline list of this run (module notes). Shared by `PipelineCache` and nvforever.
@@ -375,6 +446,15 @@ pub struct PipelineManifest {
     served: AtomicU32,
     claimed: AtomicU32,
     fresh: AtomicU32,
+    /// Recipes that need ray queries ([`Recipe::needs_ray_queries`]) are replayed: off until
+    /// nvforever's RT effects were admitted on this device ([`Self::admit_ray_queries`]).
+    ray_queries: AtomicBool,
+    ray_held: AtomicU32,
+    ray_released: AtomicU32,
+    ray_replayed: AtomicU32,
+    ray_failed: AtomicU32,
+    ray_claimed: AtomicU32,
+    ray_dropped: AtomicU32,
     /// NVForever (Metal): microseconds the render thread spent building the list's pipelines
     /// under loading screens (vendored `pipeline_cache.rs` `nvf_build_list_inline`).
     inline_us: core::sync::atomic::AtomicU64,
@@ -403,7 +483,51 @@ impl PipelineManifest {
             served: AtomicU32::new(0),
             claimed: AtomicU32::new(0),
             fresh: AtomicU32::new(0),
+            ray_queries: AtomicBool::new(false),
+            ray_held: AtomicU32::new(0),
+            ray_released: AtomicU32::new(0),
+            ray_replayed: AtomicU32::new(0),
+            ray_failed: AtomicU32::new(0),
+            ray_claimed: AtomicU32::new(0),
+            ray_dropped: AtomicU32::new(0),
             inline_us: core::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// The device admitted nvforever's RT effects (their aid on, the feature there, every
+    /// limit counted): recipes that need ray queries are built ahead from now on, those held
+    /// at load handed to the queue. Before it, and in a run that never calls it, they stay
+    /// listed and kept in the file but are never built ahead, because replay makes a recipe's
+    /// layouts before its validation scope. Returns how many were handed on now; called again,
+    /// none.
+    pub fn admit_ray_queries(&self) -> u32 {
+        let mut q = lock(&self.queue);
+        if self.ray_queries.swap(true, Relaxed) {
+            return 0;
+        }
+        let held = core::mem::take(&mut q.held);
+        let n = held.iter().filter(|e| e.release()).count() as u32;
+        q.todo.extend(held);
+        q.todo.make_contiguous().sort_by_key(|e| e.queue_key());
+        self.ray_released.fetch_add(n, Relaxed);
+        n
+    }
+
+    /// The file's recipes held at load as needing ray queries in this run.
+    pub fn held_back(&self) -> u32 {
+        self.ray_held.load(Relaxed)
+    }
+
+    pub fn ray_stats(&self) -> RayStats {
+        let _q = lock(&self.queue);
+        RayStats {
+            loaded: self.loaded.load(Relaxed),
+            held: self.ray_held.load(Relaxed),
+            released: self.ray_released.load(Relaxed),
+            replayed: self.ray_replayed.load(Relaxed),
+            failed: self.ray_failed.load(Relaxed),
+            claimed: self.ray_claimed.load(Relaxed),
+            dropped: self.ray_dropped.load(Relaxed),
         }
     }
 
@@ -415,11 +539,13 @@ impl PipelineManifest {
         let mut lines = text.lines();
         let (Some(MAGIC), Some(made_by), Some(run)) = (lines.next(), lines.next(), lines.next())
         else {
+            let _q = lock(&self.queue);
             self.loaded.store(true, Relaxed);
             return 0;
         };
         let run = run.strip_prefix("run ").and_then(|r| r.parse::<u32>().ok());
         let (true, Some(run)) = (made_by == producer(), run) else {
+            let _q = lock(&self.queue);
             self.loaded.store(true, Relaxed);
             return 0;
         };
@@ -447,10 +573,32 @@ impl PipelineManifest {
         // one run, so sorting by it alone would interleave the runs).
         let last_run = |e: &Arc<Entry>| lock(&e.meta).last_run;
         loaded.retain(|e| this_run.saturating_sub(last_run(e)) <= REBUILD_RUNS);
-        loaded.sort_by_key(|e| e.queue_key());
-        loaded.truncate(MAX_REBUILT);
-        lock(&self.queue).todo.extend(loaded);
-        self.loaded.store(true, Relaxed);
+        // The cap after the partition: the ordinary recipes built ahead are those a list without
+        // any that trace rays would build (the latest MAX_REBUILT); those that trace rays take
+        // only what room the ordinary ones leave, so they never displace one.
+        let (mut rays, mut plain): (Vec<_>, Vec<_>) = loaded.into_iter().partition(|e| e.recipe.needs_ray_queries());
+        plain.sort_by_key(|e| e.queue_key());
+        plain.truncate(MAX_REBUILT);
+        rays.sort_by_key(|e| e.queue_key());
+        rays.truncate((MAX_REBUILT - plain.len()).max(RAY_RESERVE));
+        {
+            // Under the queue's lock: an admission at the same time either sees these held or
+            // finds the flag set here.
+            let mut q = lock(&self.queue);
+            self.ray_held.store(rays.len() as u32, Relaxed);
+            if self.ray_queries.load(Relaxed) {
+                let released = rays.iter().filter(|e| e.release()).count() as u32;
+                self.ray_released.fetch_add(released, Relaxed);
+                q.todo.extend(rays);
+                q.todo.extend(plain);
+                q.todo.make_contiguous().sort_by_key(|e| e.queue_key());
+            } else {
+                q.held.extend(rays);
+                q.todo.extend(plain);
+            }
+            // With the queue's lock held: `ray_stats` reads it with the releases.
+            self.loaded.store(true, Relaxed);
+        }
         n
     }
 
@@ -577,6 +725,9 @@ impl PipelineManifest {
                 _ => {
                     if entry.listed {
                         self.claimed.fetch_add(1, Relaxed);
+                        if matches!(*slot, Slot::Idle) {
+                            self.ray_outcome(&entry, &self.ray_claimed);
+                        }
                     }
                     *slot = Slot::Building;
                     drop(slot);
@@ -614,6 +765,10 @@ impl PipelineManifest {
             if !entry.idle() {
                 continue;
             }
+            // Allowed at load and taken back since: never replayed without the feature.
+            if !self.ray_queries.load(Relaxed) && entry.recipe.needs_ray_queries() {
+                continue;
+            }
             if entry.recipe.stages().iter().all(|s| resolvable(&s.shader)) {
                 out.push(entry);
             } else {
@@ -630,6 +785,16 @@ impl PipelineManifest {
         if meta.retries <= MAX_RETRIES {
             drop(meta);
             lock(&self.queue).waiting.push(entry);
+        } else {
+            self.ray_outcome(&entry, &self.ray_dropped);
+        }
+    }
+
+    /// One outcome of a released recipe that traces rays, the first (a recipe given up waiting
+    /// and later taken by the game counts once).
+    fn ray_outcome(&self, entry: &Entry, counter: &AtomicU32) {
+        if entry.released.load(Relaxed) && !entry.counted.swap(true, Relaxed) {
+            counter.fetch_add(1, Relaxed);
         }
     }
 
@@ -638,11 +803,13 @@ impl PipelineManifest {
         self.asked.fetch_add(1, Relaxed);
     }
 
-    pub(crate) fn note_replayed(&self, ok: bool) {
+    pub(crate) fn note_replayed(&self, ok: bool, entry: &Entry) {
         if ok {
             self.replayed.fetch_add(1, Relaxed);
+            self.ray_outcome(entry, &self.ray_replayed);
         } else {
             self.failed.fetch_add(1, Relaxed);
+            self.ray_outcome(entry, &self.ray_failed);
         }
     }
 }
@@ -772,6 +939,44 @@ mod tests {
     }
 
     #[test]
+    fn recipes_that_trace_rays_never_displace_ordinary_ones_under_the_cap() {
+        let first = PipelineManifest::new();
+        first.loaded.store(true, Relaxed);
+        for i in 0..MAX_REBUILT {
+            first.ask(recipe(&format!("p{i}"), "s/p"), &[]);
+        }
+        let plain_only = first.to_bytes();
+        // Asked last (so first in the old queue order): they would have pushed ordinary ones out.
+        for i in 0..5 {
+            first.ask(traced(&format!("t{i}"), true), &[]);
+        }
+        let labels = |m: &PipelineManifest| -> Vec<String> {
+            // `next` looks at 256 entries a call at the most: called until the queue is empty.
+            let mut v = Vec::new();
+            loop {
+                let got = m.next(usize::MAX, 1, |_| true);
+                if got.is_empty() {
+                    break;
+                }
+                v.extend(got.iter().map(|e| match &e.recipe {
+                    Recipe::Compute { label, .. } => label.clone().unwrap(),
+                    _ => unreachable!(),
+                }));
+            }
+            v.sort();
+            v
+        };
+        let without = PipelineManifest::new();
+        without.load(&plain_only);
+        let mixed = PipelineManifest::new();
+        mixed.load(&first.to_bytes());
+        assert_eq!(mixed.queued(), MAX_REBUILT);
+        assert_eq!(mixed.admit_ray_queries(), 5, "the reserve beyond the cap: all five");
+        let ordinary = |m: &PipelineManifest| -> Vec<String> { labels(m).into_iter().filter(|l| l.starts_with('p')).collect() };
+        assert_eq!(ordinary(&mixed), labels(&without), "the same ordinary set as a list without them");
+    }
+
+    #[test]
     fn the_latest_runs_pipelines_are_built_first_each_run_in_its_order() {
         // A file of run 10: "old-0" and "old-1" asked first in run 8, "new-0" and "new-1"
         // in run 10. Each run counts its order from 0, so order alone would interleave them.
@@ -854,5 +1059,66 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert!(m.next(10, 1, |_| true).is_empty(), "no shader set since: not looked at again");
         assert_eq!(m.next(10, 2, |_| true).len(), 1, "a shader was set: looked at again");
+    }
+
+    /// `recipe` with an acceleration structure in its layout, or with a def of the ray-query
+    /// prefix (nvforever's RT effects).
+    fn traced(label: &str, by_layout: bool) -> Recipe {
+        let mut r = recipe(label, &format!("s/{label}"));
+        let Recipe::Compute { layout, stage, .. } = &mut r else { unreachable!() };
+        if by_layout {
+            layout[0].entries.push(wgpu::BindGroupLayoutEntry {
+                binding: 53,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::AccelerationStructure { vertex_return: false },
+                count: None,
+            });
+        } else {
+            stage.defs.push("NVF_RT_SPIKE".into());
+        }
+        r
+    }
+
+    #[test]
+    fn a_recipe_needs_ray_queries_by_its_layout_or_its_defs() {
+        assert!(!recipe("a", "s/a").needs_ray_queries());
+        assert!(traced("l", true).needs_ray_queries(), "an acceleration structure");
+        assert!(traced("d", false).needs_ray_queries(), "a def of the prefix");
+        let mut rtgi = recipe("v", "s/v");
+        let Recipe::Compute { stage, .. } = &mut rtgi else { unreachable!() };
+        stage.defs.push("NVF_RTGI_VOLUME".into());
+        assert!(!rtgi.needs_ray_queries(), "the bounce volume's def is not one");
+    }
+
+    #[test]
+    fn ray_query_recipes_are_held_until_admitted_and_kept_in_the_file() {
+        let first = PipelineManifest::new();
+        first.ask(recipe("plain", "s/plain"), &[]);
+        first.ask(traced("l", true), &[]);
+        first.ask(traced("d", false), &[]);
+        let bytes = first.to_bytes();
+
+        let off = PipelineManifest::new();
+        assert_eq!(off.load(&bytes), 3, "all listed");
+        assert_eq!(off.held_back(), 2);
+        assert_eq!(off.queued(), 1, "only the plain one is built ahead");
+        let got = off.next(10, 1, |_| true);
+        assert_eq!(got.len(), 1);
+        assert!(!got[0].recipe.needs_ray_queries());
+        assert_eq!(off.to_bytes().split(|b| *b == b'\n').filter(|l| !l.is_empty()).count(), 3 + 3, "header and three kept");
+
+        let on = PipelineManifest::new();
+        assert_eq!(on.load(&bytes), 3);
+        assert_eq!(on.queued(), 1, "not admitted yet: held, whatever the aid");
+        assert_eq!(on.admit_ray_queries(), 2, "admitted: the held ones handed on");
+        assert_eq!(on.queued(), 3);
+        assert_eq!(on.admit_ray_queries(), 0, "once");
+        let stats = on.ray_stats();
+        assert_eq!((stats.held, stats.released), (2, 2));
+
+        let early = PipelineManifest::new();
+        assert_eq!(early.admit_ray_queries(), 0, "admitted before the file was read");
+        early.load(&bytes);
+        assert_eq!((early.queued(), early.ray_stats().released), (3, 2), "then read: built ahead at once");
     }
 }

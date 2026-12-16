@@ -1,0 +1,22 @@
+[[scenario]]
+name = "third-person-motion-left"
+source = "owner 2026-12-07 and 2026-12-08, #6536 (engine/nvforever/src/player_body.rs, player_body/mirror_legs.rs, third_motion.rs; docs/design/player-body.md §1.4a.5): with Third-person body motion on, going to the left is the mirror image of going to the right. The original's unarmed walk and run left turn the whole body a quarter turn and the right ones step sideways square (91 degrees apart, measured as the clips' hips face), so going left unarmed the body plays the right clips mirrored, the arms unmirrored; a weapon drawn plays its own clips (the rifle's run left is already the mirror image of its run right, 5 degrees apart); a strafe to the left at a run leans the body 4 degrees to the left, and a run ahead and to the left turns the legs (at most 40 degrees)"
+note = "the varmint rifle is given at the start and stays away until 10.5 s; the view goes to third person at 3 s; the run is to the left from 5 s, ahead and to the left from 7.5 s, a stop at 10 s, the rifle drawn at 10.5 s and a run to the left again 12-14.5 s. Shots mid-strafe, mid-diagonal and mid-strafe with the rifle (third_motion_left_strafe.png, third_motion_left_diagonal.png, third_motion_left_rifle.png), to compare flipped with a strafe to the right and with third-person-motion's third_motion_diagonal.png"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/player_body/mirror_legs.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "0007EA24", NVF_PLAY_TEST_CONTROL = "3:view,10.5:weapon", NVF_PLAY_TEST_LOOK = "4:0:0", NVF_PLAY_TEST_MOVE = "5:0:-1,7.5:1:-1,10:0:0,12:0:-1,14.5:0:0", NVF_PLAY_TEST_SHOTS = "7:third_motion_left_strafe.png,9.5:third_motion_left_diagonal.png,13.5:third_motion_left_rifle.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--third-person-motion"]
+run_seconds = 16
+expect = [
+  { text = "third-person motion: on", label = "the main switch is on from the command line" },
+  { re = 'player Third rig: MoveMirrored\(Stand, false, true, Left, None, false, false\) plays \S+\\mtfastright\.kf mirrored, the arms its own \(\S+\\mtfastleft\.kf faces (?P<n>\d+)° off its mirror image\)', range = [80, 100], label = "unarmed, the strafe to the left runs on the strafe to the right, mirrored but for the arms: the run left's hips face 91 degrees off the run right's mirror image" },
+  { re = 'player Third rig: MoveMirrored\(Stand, false, true, Forward, None, false, false\) plays \S+\\mtfastforward\.kf mirrored, the arms its own', label = "ahead and to the left the forward run is mirrored too: the blend is the mirror image of ahead and to the right" },
+  { re = 'player Third rig: MoveMirrored\(Stand, false, true, Left, Some\("2hr"\), false, false\): a weapon drawn, the way.s own plays', label = "with the rifle drawn the run to the left is the rifle's own" },
+  { re = 'third-person motion: lean -?[\d.]+ -(?P<n>[\d.]+) deg, diagonal 0\.0 deg', range = [3.5, 4.5], label = "strafing to the left at a run the body leans 4 degrees to the left, as a strafe to the right leans it 4 to the right" },
+  { re = 'third-person motion summary: (?P<n>\d+) frames', range = [100, 1e9], label = "the motion was active in third person going to the left" },
+  { re = 'third-person motion summary: .*most lean (?P<n>[\d.]+) degrees', range = [2, 12.01], label = "the body leans into the runs to the left, within the 12 degree limit" },
+  { re = 'third-person motion summary: .*most diagonal (?P<n>[\d.]+) degrees', range = [5, 40.01], label = "the run ahead and to the left turns the legs, within the 40 degree limit" },
+]
+forbid = [
+  { re = 'MoveMirrored\(.*Some\("2hr"\).* plays \S+ mirrored', label = "no rifle clip is mirrored: the arms would swing the rifle across the body" },
+]

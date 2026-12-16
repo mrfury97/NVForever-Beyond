@@ -1,0 +1,25 @@
+[[scenario]]
+name = "settings-rail-hover"
+source = "#1953, the fork owner's request 2026-11-09: a rail line under the pointer is boxed (unfilled) and drawn bright, with the focus sound once, so the tabs read as clickable; the pointer resting on it takes nothing"
+note = "point:<target> puts the pointer on the middle of what is drawn; inspect logs the line hovered"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/ui_pointer.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:17", NVF_PLAY_TEST_SETTINGS = "11:tab:Gameplay", NVF_PLAY_TEST_PAUSE_MENU = "12:point:tab:Debug,13:inspect,14:point:heading-down,15:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 19
+expect = [
+  { text = "pause menu: hover Debug", count = 1, label = "the pointer coming onto Debug, once (no repeat while it rests there)" },
+]
+order = [[
+  "pause menu: tab Gameplay; selected difficulty",
+  "pause menu: the pointer on tab:Debug",
+  "pause menu: hover Debug",
+  { text = "pause menu: inspect: Gameplay, keys on the rows, selected difficulty", label = "hovering takes no tab" },
+  { text = "pause menu: inspect: hovered Debug", label = "Debug is drawn hovered" },
+  "pause menu: the pointer on heading-down",
+  { text = "pause menu: inspect: hovered none", label = "off the rail, nothing hovered" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood, every target drawn" },
+  { text = "pause menu: tab Debug", label = "the pointer resting on a tab does not show it" },
+]

@@ -1,0 +1,27 @@
+[[scenario]]
+name = "volumetric-light-solid-cores-tank"
+source = "[design, #3032 stage 3] volumetric-light-solid-cores with the aid that names the tank's own cores: docs/design/volumetric-medium.md (Solid cores of blended shapes), engine/nvforever/src/solid_cores.rs, engine/nvf-assets/src/nif_spawn.rs (solid_core_rules, solid_core) and texture.rs (alpha_solidity): the light in the air by its row, by the Goodsprings water tank (reference 00106B5E at -68245,591,8183 [documented: FalloutNV.esm REFR DATA], about 1,540 units off at heading 176; nv_watertank.nif, NiAlphaProperty flags 4333: blend on, no test) at 07:00 under NVWastelandHazy: the loaded cells' blended shapes with solid texels get their core draws, so they are in the depth the composite reads, and the light is composed, without a shader, pipeline or rendering error. With the light off there is none but those of nearly whole textures (solid-shapes-tank): volumetric-light-off. Smoke cannot read the depth at a pixel: that the tank is solid in it is checked by hand in pictures of the light alone (NVF_PLAY_DEBUG_SOLID_CORES=off for the pair)"
+areas = ["renderer", "graphics", "models"]
+paths = ["engine/nvforever/src/solid_cores.rs", "engine/nvforever/src/medium_air_compose*", "engine/nvforever/src/medium_air_demand.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/nif_material*", "engine/nvf-assets/src/nif_prepass.wesl"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_LOOK = "1:176:0", NVF_PLAY_DEBUG_SOLID_CORES = "ref:00106B5E" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68354,2129,8372", "--hour", "7", "--weather", "NVWastelandHazy", "--msaa", "4", "--sun-shadows", "--graphics-only", "volumetric-light"]
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+run_seconds = 45
+expect = [
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light (the tank named)" },
+  { re = 'volumetric medium: light in the air on: grid \d+x\d+x\d+ to \d+ units, ', label = "the gate opens by day outdoors (the tank named)" },
+  { re = 'solid cores: [1-9]\d* \(draws of [1-9]\d* materials', label = "blended shapes with solid texels have their core draws (how many is not fixed) (the tank named)" },
+  { re = 'solid cores: reference 00106B5E: [1-9]\d* cores \([1-9]\d* of them in view\)', label = "the tank itself has cores, and the view holds them (the tank named)" },
+  { text = "volumetric medium: light in the air: composite drawn (", label = "the light was composed over them (the tank named)" },
+]
+forbid = [
+  { text = "solid cores: off", label = "the debug aid switched the cores off (the tank named)" },
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn (the tank named)" },
+  { re = 'pipeline \d+ failed after \d+ ms', label = "a pipeline failed with the cores (the tank named)" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error with the cores (the tank named)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the cores (the tank named)" },
+  { text = "failed to process shader", label = "a shader that does not build with the cores (the tank named)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good with the cores (the tank named)" },
+  { text = "panicked", label = "a panic with the cores (the tank named)" },
+]

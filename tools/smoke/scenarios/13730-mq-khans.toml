@@ -1,0 +1,23 @@
+[[scenario]]
+name = "mq-khans"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/khans.actions.json (a tribe outcome the Yes Man / House chains give as done), Oh My Papa (VMS45), the NCR side: Papa Khan and Regis (stage 20), Jack, Melissa and the ledger (objective 55), Papa Khan's refusal (75), Moore's order (70), Regis takes the Khans to the NCR (50, VStoryEventKhans 1)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/khans.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/khans.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS45 20.done.20", equals = true, label = "milestone: VMS45 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS45 20.stage", equals = 20, label = "milestone: VMS45 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS45 objective 55.var.NumObjectivesComplete", equals = 3.0, label = "milestone: VMS45 objective 55: var.NumObjectivesComplete = 3.0" },
+  { json = "observations.?label=milestone: VMS45 objective 55.objective.50.completed", equals = true, label = "milestone: VMS45 objective 55: objective.50.completed = true" },
+  { json = "observations.?label=milestone: VMS45 objective 75.stage", equals = 20, label = "milestone: VMS45 objective 75: stage = 20" },
+  { json = "observations.?label=milestone: VMS45 objective 75.objective.55.completed", equals = true, label = "milestone: VMS45 objective 75: objective.55.completed = true" },
+  { json = "observations.?label=milestone: VMS45 objective 80.objective.75.completed", equals = true, label = "milestone: VMS45 objective 80: objective.75.completed = true" },
+  { json = "observations.?label=milestone: VMS45 objective 80.objective.80.displayed", equals = true, label = "milestone: VMS45 objective 80: objective.80.displayed = true" },
+  { json = "observations.?label=milestone: VMS45 objective 70.objective.80.completed", equals = true, label = "milestone: VMS45 objective 70: objective.80.completed = true" },
+  { json = "observations.?label=milestone: VMS45 objective 70.objective.70.displayed", equals = true, label = "milestone: VMS45 objective 70: objective.70.displayed = true" },
+  { json = "observations.?label=final: VMS45 50.done.50", equals = true, label = "final: VMS45 50: done.50 = true" },
+  { json = "observations.?label=final: VMS45 50.completed", equals = true, label = "final: VMS45 50: completed = true" },
+  { json = "observations.?label=final: VStoryEventKhans.value", equals = 1.0, label = "final: VStoryEventKhans: value = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the tribes walkthrough report (side-session notes addon-tribes-report.md)"

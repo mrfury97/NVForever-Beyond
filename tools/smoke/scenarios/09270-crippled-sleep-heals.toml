@@ -1,0 +1,15 @@
+[[scenario]]
+name = "crippled-sleep-heals"
+source = "crippled limbs (docs/spec-notes/crippled-limbs.md §6): a sleep heals crippled limbs outside Hardcore [observed: FalloutNV.esm MESG HelpHealingLimbs]"
+note = "15:00, not 22:00 (as #5838): Easy Pete sleeps in the bed 0x00176ACE from 22:00 to 08:00 (EasyPeteSleepPackage), so at 22:00 the player's activation finds him on it and the bed is never used. the console cripples the player's left leg; the player lies on the Goodsprings house bed (as sleep-goodsprings-24h) and sleeps 2 hours"
+areas = ["wait", "combat"]
+paths = ["crates/fnv-game/src/needs.rs", "engine/nvf-play/src/aid.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "10:player.DamageAV LeftMobilityCondition 1000;10.5:close", NVF_PLAY_TEST_NEAR = "00176ACE", NVF_PLAY_TEST_ACTIVATE = "16", NVF_PLAY_TEST_WAIT = "22:open,23.5:hours=2,24.5:accept" }
+args = ["--cell", "GSHouseInterior03", "--play", "--hour", "15", "--no-voice"]
+run_seconds = 34
+expect = [
+  "combat: player's left leg crippled",
+  "wait menu: open as sleep (the player lies on a bed)",
+  { re = 'sleep: crippled limbs healed: Left Mobility Condition', label = "the first hour slept heals the leg" },
+  "combat: player's left leg healed",
+]

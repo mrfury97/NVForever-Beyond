@@ -1,0 +1,12 @@
+[[scenario]]
+name = "movement-inertia-trace-block"
+source = "owner 2026-11-15 (twelfth playtest: \"does blocking using melee weapons have inertia applied also?\"; engine/nvforever/src/player_body.rs MotionTrace): a frame-by-frame trace of a lead pipe raised to block and lowered twice, for checking that the block follows the aim's settling curve and the sway's raise lag"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/view_sway.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-block.csv", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:WeapLeadPipe:1,2.5:call:player:EquipItem:WeapLeadPipe", NVF_PLAY_TEST_CONTROL = "4:weapon,8:aim,10:aim,12:aim,14:aim" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 17
+expect = [
+  { re = 'motion trace: writing', label = "the trace of the block is written" },
+  { re = 'player body summary: weapon sway on', label = "the block: the run reached its end" },
+]

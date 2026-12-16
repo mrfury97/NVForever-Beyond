@@ -1,0 +1,19 @@
+[[scenario]]
+name = "radio-jukebox"
+launch = "saloon-jukebox"
+source = "CLAUDE.md: after radio changes, the saloon jukebox switched off at 14 s and on at 22 s (docs/spec-notes/radio.md §6: the programme runs on from when first heard, at the scripts' first frame, so it comes back about 22 s in; the aids count from the same frame since the start's loading screen, #703)"
+areas = ["radio", "audio"]
+paths = ["crates/fnv-world/src/radio.rs", "crates/fnv-game/src/radio.rs", "engine/nvf-play/src/radio.rs", "engine/nvf-play/src/music.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00107D73", NVF_PLAY_TEST_ACTIVATE = "14,22" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice"]
+run_seconds = 40
+expect = [
+  "00109087 (vCountryRadio) is destroyed: silent",
+  "radio summary: 1 receivers heard, 1 songs started, 0 DJ lines, 0 lines without a file; receivers switched 3 times, 1 on at exit",
+  { text = "music: the Pip-Boy radio plays", count = 0, label = "a world receiver alone does not turn the music down (#3311)" },
+]
+order = [[
+  { re = '00107D73 tuned to vCountryRadio playing (?P<f>sound\\songs\\radionv\\.*_mono\.ogg)', label = "00107D73 tuned to vCountryRadio playing sound\\songs\\radionv\\…_mono.ogg" },
+  "switched off",
+  { re = 'sound\\songs\\radionv\\.*_mono\.ogg.* from (?P<n>[\d.]+) s', range = [20, 25], label = "the same file again from <s> s (20–25 s)" },
+]]

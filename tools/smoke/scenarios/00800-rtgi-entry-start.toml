@@ -1,0 +1,40 @@
+[[scenario]]
+name = "rtgi-entry-start"
+source = "[design, #3009] docs/design/rtgi-entry.md: with the entry's switch on, Doc Mitchell's house from a start: armed once the scripts are made, the room taken under the start's screen and solved on the GPU, the volume and its fit published together and drawn under the screen before it lifts; one line for the visit, admitted"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The line's times are said, not judged: machines differ."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**",
+  "engine/nvf-rtgi-live/src/**", "engine/nvf-play/src/loading.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  "rtgi entry: on, each interior lit under its loading screen",
+  "rtgi entry: the device: admitted",
+  { re = 'rtgi: cell [0-9A-F]{8}, revision 1: the empty texture of \[3, 3, 12\] bound', label = "the empty texture warms the readers under the screen" },
+  { re = 'rtgi entry: the room.s structures built: \d+ triangles, done [0-9.]+ ms after their submission', label = "the structures are built before the waves (#7974)" },
+  { re = 'rtgi: cell [0-9A-F]{8}, revision 2: a solved texture of \[\d+, \d+, \d+\] bound', label = "the solved one takes its place under the screen" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "drawn under the screen, then the screen goes" },
+  "loading screen down after",
+]]
+expect = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the visit" },
+  { re = 'rtgi entry: .*visit 0: admitted.*published (?P<n>\d+) ms after arming', range = [0, 1500], label = "published within the limit" },
+  { re = 'rtgi entry: .*visit 0: admitted, bound before the screen lifts: (?P<n>\d+) points, ', range = [1, 65536], label = "points reached" },
+  { re = 'loading screen phases: .*the bounce light [\d.]+ s', label = "the screen waited for it" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: its volume drawn in \d+ frames in a row; the lost-room guard let go', after = 'visit 0: admitted, bound before the screen lifts', count = 1, label = "the house's lost-room guard let go once its volume was drawn steadily for 15 s (#8069; run_seconds 40: admitted within about 12 s, then 15 s, with margin for slow smoke machines)" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the house falls back to the stock light" },
+  { text = "rtgi: unbound", label = "the house's volume stays bound" },
+  { text = "asked for with no screen up", label = "the house's volume is bound under the start's screen" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (the house)" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads failed for good (the house)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the entry's work on the queue (the house)" },
+  { text = "GPU validation error", label = "a validation error with the entry's work on the queue (the house)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the house)" },
+]

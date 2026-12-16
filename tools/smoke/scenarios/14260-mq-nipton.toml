@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-nipton"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/nipton.actions.json: Keep Your Eyes on the Prize (vMojaveGhost) and Booted (VNipton): Nipton reconned, the captives cut loose (100, 30)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/nipton.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/nipton.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: vMojaveGhost 10.running", equals = true, label = "nipton, milestone: vMojaveGhost 10: running = true" },
+  { json = "observations.?label=milestone: vMojaveGhost 10.stage", equals = 10, label = "nipton, milestone: vMojaveGhost 10: stage = 10" },
+  { json = "observations.?label=milestone: vMojaveGhost 10.objective.10.displayed", equals = true, label = "nipton, milestone: vMojaveGhost 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: vMojaveGhost 10.var.bMetGhost", equals = 1.0, label = "nipton, milestone: vMojaveGhost 10: var.bMetGhost = 1.0" },
+  { json = "observations.?label=milestone: vMojaveGhost objective 20.var.ghostint", equals = 1.0, label = "nipton, milestone: vMojaveGhost objective 20: var.ghostint = 1.0" },
+  { json = "observations.?label=milestone: vMojaveGhost objective 20.objective.10.completed", equals = true, label = "nipton, milestone: vMojaveGhost objective 20: objective.10.completed = true" },
+  { json = "observations.?label=milestone: vMojaveGhost objective 20.objective.20.displayed", equals = true, label = "nipton, milestone: vMojaveGhost objective 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VNipton 25.stage", equals = 25, label = "nipton, milestone: VNipton 25: stage = 25" },
+  { json = "observations.?label=milestone: VNipton 25.objective.25.displayed", equals = true, label = "nipton, milestone: VNipton 25: objective.25.displayed = true" },
+  { json = "observations.?label=final: VNipton 30.stage", equals = 30, label = "nipton, final: VNipton 30: stage = 30" },
+  { json = "observations.?label=final: VNipton 30.done.30", equals = true, label = "nipton, final: VNipton 30: done.30 = true" },
+  { json = "observations.?label=final: VNipton 30.completed", equals = true, label = "nipton, final: VNipton 30: completed = true" },
+  { json = "observations.?label=final: vMojaveGhost 100.stage", equals = 100, label = "nipton, final: vMojaveGhost 100: stage = 100" },
+  { json = "observations.?label=final: vMojaveGhost 100.done.100", equals = true, label = "nipton, final: vMojaveGhost 100: done.100 = true" },
+  { json = "observations.?label=final: vMojaveGhost 100.completed", equals = true, label = "nipton, final: vMojaveGhost 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "nipton: no step fails" },
+  { json = "given_errors.*", count = 0, label = "nipton: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

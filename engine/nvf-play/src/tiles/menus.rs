@@ -571,6 +571,148 @@ pub fn meter_box(ui: &Ui) -> Option<super::layout::Rect> {
     super::layout::layout(ui, meter, &|_, _, _| (0.0, 0.0), true).into_iter().find(|i| i.tile == meter).map(|i| i.rect)
 }
 
+// ---- the prompt in the sharp design -----------------------------------------------------------
+
+/// How a piece of the prompt is drawn while the Menu Font row says Sharp ([`sharp_prompt`],
+/// drawn by `super::draw`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SharpPart {
+    /// A vector drawing (`crate::vector_menu`), its top left `at` units from the piece's box's:
+    /// an arrow, a button's box.
+    Drawing(crate::vector_menu::Drawing, bevy::prelude::Vec2),
+    /// The frame with its backing, on the piece's box's top left: the backing at least as dark
+    /// as the file's background picture was to be drawn (its alpha, 0 to 1), the Box
+    /// Background row's darkness where that is darker (`crate::vector_menu::shade_at_least`).
+    Backed(crate::vector_menu::Drawing, f32),
+    /// The meter's ground (`crate::vector_hud::meter_ground`).
+    Ground,
+    /// The meter's ticks over `full` units of the meter (`crate::vector_hud::meter_ticks`), cut
+    /// to the piece's box.
+    Ticks { full: f32 },
+}
+
+/// The prompt's box and its background, under which [`sharp_prompt`] finds its pieces by the
+/// files' names [documented: quantity_menu.xml and its prefabs top_bracket.xml,
+/// bottom_bracket.xml, meter.xml, text_box.xml and box.xml].
+const MAIN_RECT: &str = "QuantityMenu/NOGLOW_BRANCH/QM_MainRect";
+const BACKGROUND: &str = "QuantityMenu/NOGLOW_BRANCH/QM_Background";
+
+/// Whether `piece` draws the picture file `file` (its name's last part, in any case).
+fn shows(piece: &super::draw::Piece, file: &str) -> bool {
+    matches!(&piece.look, super::draw::Look::Picture { name, .. } if name.trim().rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case(file)))
+}
+
+/// The prompt's frame in vector from its top bracket's top left: that bracket's line `w`
+/// across with a side `side` long down from each end, and the bottom bracket's line `below`
+/// lower with its sides up from its foot; the lines `crate::vector_menu::LINE` thick and
+/// square, as the hand-built prompt's frame while Sharp (`crate::menu::look`'s
+/// `quantity_frame`: the file's 690, 290 and 50 make the same drawing).
+pub fn prompt_frame(w: f32, below: f32, side: f32) -> crate::vector_menu::Drawing {
+    let foot = below + crate::vector_menu::LINE;
+    crate::vector_menu::Drawing::new(w, foot)
+        .hline(0.0, w, 0.0)
+        .vline(0.0, 0.0, side)
+        .vline_left(w, 0.0, side)
+        .hline_up(0.0, w, foot)
+        .vline(0.0, foot - side, foot)
+        .vline_left(w, foot - side, foot)
+}
+
+/// The prompt's pieces in the sharp design while the Menu Font row says Sharp [design:
+/// "transfer how many box still uses old box design in Sharp"], as the
+/// hand-built prompt draws them then (`crate::menu::look::spawn_quantity`), each from its
+/// tiles' places and sizes and in its piece's colour; what to draw for each piece kept is
+/// returned by its tile:
+/// - **The brackets** (a `solid.dds` line across and two fading sides each): one frame in the
+///   top line's place ([`prompt_frame`], the sides as long as the file's), its piece then the
+///   frame's box, with the boxes' backing over the frame alone, ending on its lines' pixels
+///   (`crate::vector_menu::Drawing::fill`), in place of the background picture
+///   (`QM_Background`, `solid_black.dds` over the whole box), as the hand-built prompt's. The
+///   backing is as dark as that picture was to be drawn ([`SharpPart::Backed`], its alpha,
+///   `background_alpha`'s 237 of 255 as written) where the Box Background row is lighter (70%
+///   by default), so the list behind the prompt does not show through its words [design: Menu
+///   Font Sharp, the item list read busy through the row's 70%]. The frame is drawn first,
+///   under everything; the other pieces are dropped.
+/// - **The meter** (`meter.xml`): its ground and its ticks ([`SharpPart::Ground`],
+///   [`SharpPart::Ticks`], over the ground's width).
+/// - **The arrows** (`main_arrow_left.dds`, `main_arrow_right.dds`): the menus' one triangle
+///   filling the arrow's box (`crate::vector_menu::ARROW`, the file's 17.5 x 35), its middle on
+///   the meter's middle, where the pictures' triangles stand (10.5 of their 32 rows down
+///   without a meter) [observed: the pictures, read with `fnvtool bsa extract`, 2026-11-30].
+/// - **The buttons' boxes** (`box.xml`'s four `solid.dds` lines, shown while the pointer is
+///   over the button): one frame in the top line's place, its piece then the box, as the
+///   crafting and dialogue menus' highlight boxes.
+///
+/// The controller buttons' pictures (`general_button_*.dds`) are kept: glyphs, not lines. A
+/// piece whose file draws another picture (a mod's), turned, or short of a part of its group
+/// keeps the game's picture.
+pub fn sharp_prompt(ui: &Ui, pieces: &mut Vec<super::draw::Piece>) -> HashMap<TileId, SharpPart> {
+    use super::draw::Piece;
+    use crate::vector_menu::{Dir, Drawing, LINE};
+    use bevy::prelude::Vec2;
+    let mut parts = HashMap::new();
+    let Some(main) = ui.find_tile(MAIN_RECT) else { return parts };
+    // The piece of the tile at `path` under the main box drawing `file`, unturned.
+    let at = |pieces: &[Piece], path: &str, file: &str| -> Option<usize> {
+        let tile = ui.find_child_path(main, path)?;
+        pieces.iter().position(|p| p.tile == tile && p.turn.is_none() && shows(p, file))
+    };
+    let bracket = |pieces: &[Piece], name: &str, fade: &str| -> Option<[usize; 3]> {
+        Some([at(pieces, &format!("{name}/MainLine"), "solid.dds")?, at(pieces, &format!("{name}/LeftVert"), fade)?, at(pieces, &format!("{name}/RightVert"), fade)?])
+    };
+    let mut dropped: Vec<TileId> = Vec::new();
+    let mut first = None;
+    if let (Some(top), Some(bottom)) = (bracket(pieces, "QM_TopBracket", "fade_to_bottom.dds"), bracket(pieces, "QM_BottomBracket", "fade_to_top.dds")) {
+        let line = pieces[top[0]].rect;
+        let (w, below, side) = (line.width as f32, (pieces[bottom[0]].rect.top - line.top) as f32, pieces[top[1]].rect.height as f32);
+        if w > 0.0 && below > 0.0 && side > 0.0 {
+            let background = ui.find_tile(BACKGROUND).and_then(|t| pieces.iter().position(|p| p.tile == t && shows(p, "solid_black.dds")));
+            let frame = prompt_frame(w, below, side);
+            let part = match background {
+                Some(b) => SharpPart::Backed(frame.fill(0.0, 0.0, w, below + LINE), pieces[b].colour[3]),
+                None => SharpPart::Drawing(frame, Vec2::ZERO),
+            };
+            pieces[top[0]].rect.height = f64::from(below + LINE);
+            parts.insert(pieces[top[0]].tile, part);
+            dropped.extend(top[1..].iter().chain(&bottom).chain(&background).map(|&i| pieces[i].tile));
+            first = Some(pieces[top[0]].tile);
+        }
+    }
+    let ground = at(pieces, "QM_AmountMeter/MeterBackground", "solid.dds");
+    if let Some(g) = ground {
+        parts.insert(pieces[g].tile, SharpPart::Ground);
+    }
+    if let Some(t) = at(pieces, "QM_AmountMeter/MeterImage", "hud_tick_mark.dds") {
+        let full = ground.map_or(pieces[t].rect.width, |g| pieces[g].rect.width.max(pieces[t].rect.width));
+        parts.insert(pieces[t].tile, SharpPart::Ticks { full: full as f32 });
+    }
+    let middle = ground.map(|g| pieces[g].rect.top + pieces[g].rect.height / 2.0);
+    for (path, file, dir) in [("QM_DecreaseArrow", "main_arrow_left.dds", Dir::Left), ("QM_IncreaseArrow", "main_arrow_right.dds", Dir::Right)] {
+        let Some(a) = at(pieces, path, file) else { continue };
+        let r = pieces[a].rect;
+        let (w, h) = (r.width as f32, r.height as f32);
+        let mid = middle.unwrap_or(r.top + r.height * 10.5 / 32.0);
+        parts.insert(pieces[a].tile, SharpPart::Drawing(Drawing::new(w, h).arrow(0.0, 0.0, w, h, dir), Vec2::new(0.0, (mid - r.top) as f32 - h / 2.0)));
+    }
+    for button in ["QM_OKButton", "QM_CancelButton"] {
+        let side = |pieces: &[Piece], s: &str| at(pieces, &format!("{button}/box/{s}"), "solid.dds");
+        let (Some(t), Some(l), Some(b), Some(r)) = (side(pieces, "top"), side(pieces, "left"), side(pieces, "bottom"), side(pieces, "right")) else { continue };
+        let (top, foot) = (pieces[t].rect, pieces[b].rect.top + pieces[b].rect.height);
+        let (w, h) = (top.width as f32, (foot - top.top) as f32);
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
+        pieces[t].rect.height = foot - top.top;
+        parts.insert(pieces[t].tile, SharpPart::Drawing(Drawing::new(w, h).frame(0.0, 0.0, w, h), Vec2::ZERO));
+        dropped.extend([l, b, r].map(|i| pieces[i].tile));
+    }
+    pieces.retain(|p| !dropped.contains(&p.tile));
+    if let Some(i) = first.and_then(|t| pieces.iter().position(|p| p.tile == t)) {
+        pieces[..=i].rotate_right(1);
+    }
+    parts
+}
+
 /// Whether the tiled `QuantityMenu` is built and currently visible.
 pub(crate) fn normal_touch_quantity_shown(ui: &Ui) -> bool {
     quantity_built(ui).yes() && ui.menu(QUANTITY_MENU).is_some_and(|menu| fnv_ui::input::shown(ui, menu))
@@ -788,6 +930,53 @@ pub fn describe_quantity(ui: &Ui) -> String {
 }
 
 /// Module-owned authored prompt fixture, no production API or game file access.
+/// [design] A layout written for the sharp design's tests ([`sharp_prompt`]), with its own
+/// structure and plain numbers; it does not come from the game's files. It keeps the tiles'
+/// names, which are what [`sharp_prompt`] reads, and the places and sizes docs/spec-notes/
+/// barter-menu.md §7 describes: the frame 690 wide, its bottom line 290 lower, sides 50 long;
+/// the meter 391 x 24 at 149.5, 115, half full; the arrows 17.5 x 35 at 130 and 549; Ok's box
+/// shown (the pointer over it), Cancel's not; the background at 237, as [`write_quantity`]
+/// writes it.
+#[cfg(test)]
+pub(crate) const SHARP_PROMPT_TEST_LAYOUT: &str = r#"<menu name="QuantityMenu"><rect name="NOGLOW_BRANCH">
+  <image name="QM_Background"><filename>Interface\Shared\background\solid_black.dds</filename><x>270</x><y>295</y><width>740</width><height>370</height><zoom>-1</zoom><alpha>237</alpha><depth>1</depth></image>
+  <hotrect name="QM_MainRect"><x>292</x><y>337</y><depth>2</depth>
+    <rect name="QM_TopBracket"><width>690</width><height>50</height>
+      <image name="MainLine"><filename>solid.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><width>690</width><height>2</height></image>
+      <image name="LeftVert"><filename>fade_to_bottom.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><width>2</width><height>50</height></image>
+      <image name="RightVert"><filename>fade_to_bottom.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><x>688</x><width>2</width><height>50</height></image>
+    </rect>
+    <rect name="QM_BottomBracket"><y>290</y><width>690</width><height>50</height>
+      <image name="MainLine"><filename>solid.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><width>690</width><height>2</height></image>
+      <image name="LeftVert"><filename>fade_to_top.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><y>-49</y><width>2</width><height>50</height></image>
+      <image name="RightVert"><filename>fade_to_top.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><x>688</x><y>-49</y><width>2</width><height>50</height></image>
+    </rect>
+    <text name="QM_HowManyText"><x>345</x><y>50</y><font>2</font><string>How many?</string></text>
+    <rect name="QM_AmountMeter"><x>149.5</x><y>115</y><width>391</width><height>24</height>
+      <image name="MeterBackground"><filename>solid.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><width>391</width><height>24</height><alpha>64</alpha><depth>1</depth></image>
+      <image name="MeterImage"><filename>Interface\HUD\hud_tick_mark.dds</filename><width>195.5</width><height>24</height><tile>1</tile><depth>2</depth></image>
+    </rect>
+    <image name="QM_DecreaseArrow"><filename>Interface\Main\main_arrow_left.dds</filename><x>130</x><y>115</y><width>17.5</width><height>35</height><zoom>-1</zoom></image>
+    <image name="QM_IncreaseArrow"><filename>Interface\Main\main_arrow_right.dds</filename><x>549</x><y>115</y><width>17.5</width><height>35</height><zoom>-1</zoom></image>
+    <text name="QM_AmountChosen"><x>345</x><y>170</y><font>6</font><string>10</string></text>
+    <hotrect name="QM_OKButton"><x>600</x><y>155</y><width>65</width><height>40</height>
+      <text name="button_text"><x>10</x><y>10</y><string>OK</string></text>
+      <rect name="box"><width>65</width><height>40</height>
+        <image name="top"><filename>solid.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><width>65</width><height>2</height></image>
+        <image name="left"><filename>solid.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><y>2</y><width>2</width><height>36</height></image>
+        <image name="bottom"><filename>solid.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><y>38</y><width>65</width><height>2</height></image>
+        <image name="right"><filename>solid.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><x>63</x><y>2</y><width>2</width><height>36</height></image>
+      </rect>
+      <image name="xbox_button"><filename>general_button_a.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><x>48</x><width>75</width><height>75</height></image>
+    </hotrect>
+    <hotrect name="QM_CancelButton"><x>580</x><y>200</y><width>85</width><height>40</height>
+      <text name="button_text"><x>10</x><y>10</y><string>Cancel</string></text>
+      <rect name="box"><visible>0</visible><width>85</width><height>40</height>
+        <image name="top"><filename>solid.dds</filename><texatlas>Interface\InterfaceShared.tai</texatlas><width>85</width><height>2</height></image>
+      </rect>
+    </hotrect>
+  </hotrect></rect></menu>"#;
+
 #[cfg(test)]
 pub(crate) fn load_quantity_fixture_for_touch_tests(ui:&mut Ui,change:impl FnOnce(&str)->String) {
     tests::load_whole_prompt(ui,change);
@@ -1231,6 +1420,81 @@ mod tests {
         assert_eq!(quantity_tile(&ui, tile("QM_AmountMeter/Fill")), Some(QuantityTile::Meter));
         assert_eq!(quantity_tile(&ui, tile("QM_DecreaseArrow")), Some(QuantityTile::Decrease));
         assert_eq!(quantity_tile(&ui, tile("QM_AmountChosen")), None);
+    }
+
+    /// The prompt in the sharp design [design: "transfer how many
+    /// box still uses old box design in Sharp"]: the brackets one frame in the top line's place
+    /// with its backing (the hand-built prompt's `quantity_frame` with its fill, from the same
+    /// numbers), drawn first, in place of the background picture; the meter's ground and ticks;
+    /// the arrows the one triangle centred on the meter (the hand-built prompt's 5.5 over the
+    /// meter's top); the shown button's box one frame; the rest as it was.
+    #[test]
+    fn the_prompts_pictures_take_the_sharp_design() {
+        use super::super::draw::{pieces, Look, Select};
+        use crate::vector_menu::{Dir, Drawing};
+        use bevy::prelude::Vec2;
+        let src = MemSource::default().with("q.xml", SHARP_PROMPT_TEST_LAYOUT);
+        let mut ui = Ui::new();
+        let menu = ui.load_menu(&src, "q.xml").unwrap();
+        ui.update();
+        let (before, _) = pieces(&ui, menu, &size, Select::Whole { kept: &[], strip: None }, false);
+        let mut after = before.clone();
+        let parts = sharp_prompt(&ui, &mut after);
+        let tile = |p: &str| ui.find_tile(&format!("{MAIN_RECT}/{p}")).unwrap();
+        let named = |p: &super::super::draw::Piece| ui.path_of(p.tile);
+        // Dropped: the background, the frame's other pieces and the shown box's other sides.
+        let gone: Vec<String> = before.iter().filter(|p| !after.iter().any(|a| a.tile == p.tile)).map(named).collect();
+        assert_eq!(gone.len(), 9, "{gone:?}");
+        assert!(gone.iter().any(|p| p.ends_with("QM_Background")));
+        // The frame: first, over the frame's box, the hand-built prompt's drawing.
+        let frame = &after[0];
+        assert_eq!(frame.tile, tile("QM_TopBracket/MainLine"));
+        assert_eq!((frame.rect.left, frame.rect.top, frame.rect.width, frame.rect.height), (292.0, 337.0, 690.0, 293.0));
+        let hand_built = Drawing::new(690.0, 293.0)
+            .hline(0.0, 690.0, 0.0)
+            .vline(0.0, 0.0, 50.0)
+            .vline_left(690.0, 0.0, 50.0)
+            .hline_up(0.0, 690.0, 293.0)
+            .vline(0.0, 243.0, 293.0)
+            .vline_left(690.0, 243.0, 293.0)
+            .fill(0.0, 0.0, 690.0, 293.0);
+        // Its backing at least the background picture's alpha (the layout's 237).
+        assert_eq!(parts[&frame.tile], SharpPart::Backed(hand_built, 237.0 / 255.0));
+        // The meter.
+        assert_eq!(parts[&tile("QM_AmountMeter/MeterBackground")], SharpPart::Ground);
+        assert_eq!(parts[&tile("QM_AmountMeter/MeterImage")], SharpPart::Ticks { full: 391.0 });
+        // The arrows: the titles' triangle, its middle on the meter's (127).
+        for (path, dir) in [("QM_DecreaseArrow", Dir::Left), ("QM_IncreaseArrow", Dir::Right)] {
+            assert_eq!(parts[&tile(path)], SharpPart::Drawing(Drawing::new(17.5, 35.0).arrow(0.0, 0.0, 17.5, 35.0, dir), Vec2::new(0.0, -5.5)), "{path}");
+        }
+        // Ok's box one frame over the box; Cancel's not shown.
+        let ok = after.iter().find(|p| p.tile == tile("QM_OKButton/box/top")).unwrap();
+        assert_eq!((ok.rect.width, ok.rect.height), (65.0, 40.0));
+        assert_eq!(parts[&ok.tile], SharpPart::Drawing(Drawing::new(65.0, 40.0).frame(0.0, 0.0, 65.0, 40.0), Vec2::ZERO));
+        assert_eq!(parts.len(), 6);
+        // Kept as they were: the texts and the controller button's picture.
+        for p in after.iter().filter(|p| !parts.contains_key(&p.tile)) {
+            assert!(before.contains(p), "{}", named(p));
+            assert!(matches!(&p.look, Look::Text { .. }) || p.tile == tile("QM_OKButton/xbox_button"), "{}", named(p));
+        }
+        // Without the meter the arrows centre on their pictures' triangles (10.5 of 32 rows).
+        let mut no_meter: Vec<_> = before.iter().filter(|p| !named(p).contains("QM_AmountMeter")).cloned().collect();
+        let parts = sharp_prompt(&ui, &mut no_meter);
+        let SharpPart::Drawing(_, at) = &parts[&tile("QM_DecreaseArrow")] else { panic!("an arrow") };
+        assert!((at.y - (35.0 * 10.5 / 32.0 - 17.5)).abs() < 1e-4, "{at:?}");
+        // A mod's other pictures keep their own; a bracket short of a side keeps the pictures.
+        let mut modded = before.clone();
+        for p in &mut modded {
+            if let Look::Picture { name, .. } = &mut p.look {
+                *name = name.replace("main_arrow_left", "mod_arrow").replace("hud_tick_mark", "mod_tick");
+            }
+        }
+        modded.retain(|p| p.tile != tile("QM_BottomBracket/RightVert"));
+        let parts = sharp_prompt(&ui, &mut modded);
+        assert!(!parts.contains_key(&tile("QM_DecreaseArrow")) && !parts.contains_key(&tile("QM_AmountMeter/MeterImage")));
+        assert!(!parts.contains_key(&tile("QM_TopBracket/MainLine")));
+        assert!(modded.iter().any(|p| named(p).ends_with("QM_Background")), "the background stays with the pictures");
+        assert!(parts.contains_key(&tile("QM_IncreaseArrow")));
     }
 
     #[test]

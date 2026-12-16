@@ -1,0 +1,19 @@
+[[scenario]]
+name = "audio-mute"
+source = "owner 2026-12-05 (the tests start with the game muted; engine/nvf-play/src/audio_out.rs, tools/smoke/smoke/runner.py): with the mute aid, which the runner gives every game it starts, the output device opens and pulls the sound as ever but every sample it gets is 0, while the Goodsprings music plays into the mix and is measured as heard"
+note = "audio-reopen's spot. The scenario sets NVF_PLAY_TEST_MUTE itself, so a `run --audible` still checks the aid; NVF_PLAY_TEST_UNATTENDED keeps the desktop's input out, as the mute alone leaves a run attended"
+areas = ["audio", "music"]
+paths = ["engine/nvf-play/src/audio_out.rs", "tools/smoke/smoke/runner.py"]
+env = { NVF_PLAY_TEST_MUTE = "1", NVF_PLAY_TEST_UNATTENDED = "1" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-69000,3500,8900", "--hour", "12"]
+run_seconds = 12
+expect = [
+  { text = "test aid: muted (sound systems running)", label = "the mute aid is on" },
+  { re = 'music summary: [1-9]\d* started', label = "the music plays" },
+  { re = 'audio mix: pre peak (?P<n>[\d.]+),', range = [0.01, 1000], label = "its sound reaches the mix and is measured as heard" },
+  { re = 'audio output: the device got (?P<n>[\d.]+) s, peak 0\.000000000 \(muted: NVF_PLAY_TEST_MUTE\)', range = [3, 1e9], label = "the device pulled seconds of it, and every sample it got was 0" },
+]
+order = [[
+  "audio output: opened",
+  { re = 'audio output: the device got ', label = "the device's share, told at the end" },
+]]

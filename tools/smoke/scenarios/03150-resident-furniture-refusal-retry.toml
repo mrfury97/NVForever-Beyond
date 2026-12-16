@@ -1,0 +1,26 @@
+[[scenario]]
+name = "resident-furniture-refusal-retry"
+source = "issue #1506, docs/spec-notes/furniture.md §7: the test aid's settler is on Easy Pete's chair when his AI resumes; refused (in use), he waits, asks again (logged once) and sits soon after the settler got off"
+areas = ["ai", "residents", "furniture"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvforever/src/furniture.rs", "crates/fnv-actor/src/furniture_retry.rs"]
+args = ["--cell", "Goodsprings", "--play", "--hour", "15", "--size", "1280x720", "--no-voice", "--no-messages", "--npc-packages", "EasyPeteRef", "--npc-sit", "GoodspringsSettler01Ref@00106349=0010634A:60"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_NEAR = "00106349", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "0:call:EasyPeteRef:SetActorsAI:0,25:call:GoodspringsSettler01Ref:GetSitting,26:call:EasyPeteRef:SetActorsAI:1,45:call:GoodspringsSettler01Ref:GetSitting,45.1:call:EasyPeteRef:GetSitting,60:call:GoodspringsSettler01Ref:GetSitting,60.1:call:EasyPeteRef:GetSitting,60.2:call:EasyPeteRef:GetCurrentAIPackage,60.3:call:EasyPeteRef:GetCurrentAIProcedure,95:call:GoodspringsSettler01Ref:GetSitting,95.1:call:EasyPeteRef:GetSitting,105:call:GoodspringsSettler01Ref:GetSitting,105.1:call:EasyPeteRef:GetSitting,105.2:call:EasyPeteRef:GetCurrentAIPackage,105.3:call:EasyPeteRef:GetCurrentAIProcedure,115:call:GoodspringsSettler01Ref:GetSitting,115.1:call:EasyPeteRef:GetSitting" }
+run_seconds = 125
+order = [[
+  "script: test aid calls GetSitting on GoodspringsSettler01Ref = 3",
+  'test aid: script Call("EasyPeteRef", "SetActorsAI", ["1"])',
+  "furniture: 00104C80 cannot use 0010634A: in use",
+  "furniture: 00104F03 got off 0010634A",
+  "furniture: 00104C80 goes to 0010634A",
+  "furniture: 00104C80 is on 0010634A",
+  "script: test aid calls GetSitting on EasyPeteRef = 3",
+]]
+expect = [
+  { text = "furniture: 00104C80 cannot use 0010634A: in use", count = 1, label = "the refusal is logged once" },
+  { text = "furniture: 00104C80 goes to 0010634A", count = 1, label = "the use begins once, after the release" },
+  { re = 'furniture refusals: 1 logged, (?P<n>\d+) identical repeats', range = [3, 20], label = "he asked again, without excess retries (spacing: unit tests)" },
+  { gap = ["furniture: 00104F03 got off 0010634A", "furniture: 00104C80 goes to 0010634A"], range = [0, 10], label = "asks again soon after the release" },
+  { gap = ["furniture: 00104F03 got off 0010634A", "furniture: 00104C80 is on 0010634A"], range = [0, 20], label = "on the chair soon after the release" },
+  { text = "script: test aid calls GetSitting on EasyPeteRef = 0", min = 2, label = "standing while the chair is taken" },
+  { text = "script: test aid calls GetSitting on EasyPeteRef = 3", min = 2, label = "sitting afterwards" },
+]

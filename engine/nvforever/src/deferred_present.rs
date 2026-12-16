@@ -17,12 +17,19 @@
 //! reduction (Reflex/anti-lag) is on: its markers describe the render thread's own present,
 //! which this path does not make. Screenshots still read the render target, so they capture
 //! the frame itself.
+//!
+//! The present mode does not turn it off: the one measurement so far
+//! (docs/spec-notes/deferred-present.md §3) was taken with `AutoNoVsync` and showed a gain,
+//! so a bypass without vsync waits for an A/B under both kinds of mode (#6865). [`decide`]
+//! holds the order: latency reduction, then the aid, then the row; the log names the path
+//! and the primary window's present mode, for that A/B.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::Texture;
 use bevy::render::renderer::{render_system, RenderDevice, RenderQueue};
 use bevy::render::view::{prepare_windows, DeferredSwapchain, SharedSurface, SurfaceData};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
+use bevy::window::PrimaryWindow;
 use std::sync::mpsc;
 
 /// The settings row `deferred-present` (`settings.rs`): the render app's extraction reads it
@@ -42,6 +49,53 @@ struct Wanted {
     frame_gen: bool,
     /// `NVF_TEST_DEFERRED_PRESENT=1`/`=0`: wins over the row ([`DeferredPresent`]).
     forced: Option<bool>,
+    /// The last [`Path`] logged, so the log names the path at start-up and on each change.
+    logged: Option<Path>,
+}
+
+/// Which way the window's image goes this frame, and why ([`decide`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Path {
+    /// Latency reduction is on: its markers need the render thread's own present.
+    OffLatency,
+    /// `NVF_TEST_DEFERRED_PRESENT=0`.
+    OffForced,
+    /// The settings row is off (the default).
+    OffRow,
+    /// `NVF_TEST_DEFERRED_PRESENT=1`, whatever the row and the present mode say.
+    OnForced,
+    /// The row is on.
+    OnRow,
+}
+
+impl Path {
+    fn on(self) -> bool {
+        matches!(self, Path::OnForced | Path::OnRow)
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Path::OffLatency => "off: latency reduction is on",
+            Path::OffForced => "off: NVF_TEST_DEFERRED_PRESENT=0",
+            Path::OffRow => "off: the settings row is off",
+            Path::OnForced => "on: NVF_TEST_DEFERRED_PRESENT=1",
+            Path::OnRow => "on: the settings row is on",
+        }
+    }
+}
+
+/// The path this frame takes, frame generation aside (`manage` guards that). Latency reduction
+/// wins over everything, then the test aid, then the row [design: #6865].
+fn decide(row_on: bool, forced: Option<bool>, latency_on: bool) -> Path {
+    if latency_on {
+        return Path::OffLatency;
+    }
+    match forced {
+        Some(true) => Path::OnForced,
+        Some(false) => Path::OffForced,
+        None if !row_on => Path::OffRow,
+        None => Path::OnRow,
+    }
 }
 
 /// A presenter thread that stopped or could not start: no more threads this run, as
@@ -81,25 +135,34 @@ pub fn install(app: &mut App) {
         _ => None,
     };
     render
-        .insert_resource(Wanted { on: false, frame_gen: false, forced })
+        .insert_resource(Wanted { on: false, frame_gen: false, forced, logged: None })
         .init_resource::<Failed>()
         .add_systems(ExtractSchedule, extract)
         .add_systems(Render, manage.in_set(RenderSystems::PrepareViews).before(prepare_windows))
         .add_systems(Render, hand_over.in_set(RenderSystems::Render).after(render_system));
 }
 
-/// The rows, less the modes that cannot have this path: latency reduction's markers describe
-/// the render thread's own present, and frame generation has its own presenter or swapchain.
+/// The rows, less the modes that cannot have this path ([`decide`]): latency reduction's
+/// markers describe the render thread's own present, and frame generation has its own
+/// presenter or swapchain. The primary window's present mode is read for the log only.
 fn extract(
     row: Extract<Option<Res<DeferredPresent>>>,
     latency: Extract<Option<Res<crate::anti_lag::LatencyReduction>>>,
     frame_gen: Extract<Option<Res<crate::frame_gen::FrameGeneration>>>,
+    primary: Extract<Query<&Window, With<PrimaryWindow>>>,
     mut wanted: ResMut<Wanted>,
 ) {
     let row_on = row.as_ref().is_some_and(|row| row.on);
     let latency_on = latency.as_ref().is_some_and(|latency| latency.active());
+    let present = primary.iter().next().map(|window| window.present_mode);
     wanted.frame_gen = frame_gen.as_ref().is_some_and(|frame_gen| frame_gen.kind != crate::frame_gen::FrameGenKind::Off);
-    wanted.on = wanted.forced.unwrap_or(row_on) && !latency_on;
+    let path = decide(row_on, wanted.forced, latency_on);
+    wanted.on = path.on();
+    if wanted.logged != Some(path) {
+        let mode = present.map_or_else(|| "no window".to_owned(), |mode| format!("{mode:?}"));
+        bevy::log::info!("deferred present: {} (present mode {mode})", path.reason());
+        wanted.logged = Some(path);
+    }
 }
 
 /// Start, keep or stop the presenter so the window follows [`Wanted`] and frame generation.
@@ -134,7 +197,7 @@ fn manage(
             } else if state.is_none() {
                 "the window closed"
             } else {
-                "the row or latency reduction"
+                "the row, the test aid or latency reduction"
             };
             bevy::log::info!("deferred present: off ({why}); the window is presented as before");
             return;
@@ -217,5 +280,37 @@ fn run(received: &mpsc::Receiver<Frame>, surface: &SharedSurface, device: &wgpu:
         }
         queue.submit([encoder.finish()]);
         guard.present(queue, image);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_row_turns_it_on() {
+        assert_eq!(decide(true, None, false), Path::OnRow);
+        assert!(decide(true, None, false).on());
+        assert_eq!(decide(false, None, false), Path::OffRow);
+        assert!(!decide(false, None, false).on());
+    }
+
+    #[test]
+    fn the_test_aid_wins_over_the_row() {
+        for row in [false, true] {
+            assert_eq!(decide(row, Some(true), false), Path::OnForced, "row {row}");
+            assert_eq!(decide(row, Some(false), false), Path::OffForced, "row {row}");
+        }
+    }
+
+    #[test]
+    fn latency_reduction_wins_over_everything() {
+        for row in [false, true] {
+            for forced in [None, Some(true), Some(false)] {
+                let path = decide(row, forced, true);
+                assert_eq!(path, Path::OffLatency, "row {row} forced {forced:?}");
+                assert!(!path.on());
+            }
+        }
     }
 }

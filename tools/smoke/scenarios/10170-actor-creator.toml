@@ -1,0 +1,18 @@
+[[scenario]]
+name = "actor-creator"
+kind = "tool"
+source = "docs/spec-notes/character-creator.md §2, §7: what the creator offers, from the masters and the FaceGen controls file si.ctl"
+areas = ["actors", "chargen"]
+paths = ["crates/fnv-actor/src/creator.rs", "crates/fnv-actor/src/facegen.rs", "crates/fnv-actor/src/records.rs", "crates/fnvtool/src/actor_creator.rs"]
+commands = [["actor", "creator", "--schema", "schemas/fnv", "{data}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm"]]
+expect = [
+  { json = "ctl_problem", null = true },
+  { json = "counts.races", equals = 4 },
+  { json = "counts.sliders", equals = 115 },
+  { json = "counts.presets", equals = 80 },
+  { json = "counts.facial_hair", equals = 47 },
+  { json = "races.?edid=Caucasian.male.hairs.#", equals = 18 },
+  { json = "races.?edid=Caucasian.female.hairs.#", equals = 23 },
+  { json = "races.?edid=Hispanic.male.eyes.#", equals = 4 },
+  { json = "sliders.?label=Skin Shade Dark / Light.body_colour_per_unit.*", range = [15, 30], all = true },
+]

@@ -11,7 +11,9 @@ publish = false
 [dev-dependencies]
 bevy_asset = { version = "=0.20.1", default-features = false }
 bevy_shader = { version = "=0.20.1", default-features = false }
-naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out"] }
+# hlsl-out and msl-out for surface_buffer.rs: what each back end writes for a local declared
+# without a value (no dependency of their own).
+naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out", "hlsl-out", "msl-out"] }
 
 [[test]]
 name = "depth_invariance"
@@ -32,3 +34,19 @@ path = "tests/reflection_gate.rs"
 [[test]]
 name = "sky"
 path = "tests/sky.rs"
+
+[[test]]
+name = "rt_spike"
+path = "tests/rt_spike.rs"
+
+[[test]]
+name = "rt_shadows_hook"
+path = "tests/rt_shadows_hook.rs"
+
+[[test]]
+name = "rtgi_sky"
+path = "tests/rtgi_sky.rs"
+
+[[test]]
+name = "surface_buffer"
+path = "tests/surface_buffer.rs"

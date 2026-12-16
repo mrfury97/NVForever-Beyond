@@ -1,0 +1,31 @@
+[[scenario]]
+name = "mq-yesman-vault-destroyed"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/yesman-vault-destroyed.actions.json: branch of Yes Man's line: the Fort's Securitron vault destroyed instead of activated (VMQYesMan01a 110)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/yesman-vault-destroyed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/yesman-vault-destroyed.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQYesMan01 started.stage", equals = 0, label = "yesman-vault-destroyed, milestone: VMQYesMan01 started: stage = 0" },
+  { json = "observations.?label=milestone: VMQYesMan01 started.objective.50.displayed", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan01 started: objective.50.displayed = true" },
+  { json = "observations.?label=milestone: VMQYesMan02 started.objective.20.displayed", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan02 started: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: House neutralized.value", equals = 1.0, label = "yesman-vault-destroyed, milestone: House neutralized: value = 1.0" },
+  { json = "observations.?label=milestone: VMQYesMan01 objective 60.objective.60.displayed", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan01 objective 60: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 70.stage", equals = 70, label = "yesman-vault-destroyed, milestone: VMQYesMan01 70: stage = 70" },
+  { json = "observations.?label=milestone: VMQYesMan01 70.done.70", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan01 70: done.70 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 75.stage", equals = 75, label = "yesman-vault-destroyed, milestone: VMQYesMan01 75: stage = 75" },
+  { json = "observations.?label=milestone: VMQYesMan01 75.done.75", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan01 75: done.75 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 100.completed", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan01 100: completed = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 100.stage", equals = 100, label = "yesman-vault-destroyed, milestone: VMQYesMan01 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQYesMan01 100.done.80", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan01 100: done.80 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01 100.done.100", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan01 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMQYesMan01a started.objective.40.displayed", equals = true, label = "yesman-vault-destroyed, milestone: VMQYesMan01a started: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: the vault blown (VMQYesMan01a 110).found", equals = true, label = "yesman-vault-destroyed, milestone: the vault blown (VMQYesMan01a 110): found = true" },
+  { json = "observations.?label=final: VMQYesMan01a 110 (the army destroyed).completed", equals = true, label = "yesman-vault-destroyed, final: VMQYesMan01a 110 (the army destroyed): completed = true" },
+  { json = "observations.?label=final: VMQYesMan01a 110 (the army destroyed).stage", equals = 110, label = "yesman-vault-destroyed, final: VMQYesMan01a 110 (the army destroyed): stage = 110" },
+  { json = "observations.?label=final: VMQYesMan01a 110 (the army destroyed).done.110", equals = true, label = "yesman-vault-destroyed, final: VMQYesMan01a 110 (the army destroyed): done.110 = true" },
+  { json = "observations.?label=final: VMQYesMan01a 110 (the army destroyed).objective.48.completed", equals = true, label = "yesman-vault-destroyed, final: VMQYesMan01a 110 (the army destroyed): objective.48.completed = true" },
+  { json = "steps.*.error", count = 0, label = "yesman-vault-destroyed: no step fails" },
+  { json = "given_errors.*", count = 0, label = "yesman-vault-destroyed: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

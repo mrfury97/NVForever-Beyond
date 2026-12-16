@@ -1,0 +1,9 @@
+[[scenario]]
+name = "flashlight"
+source = "CLAUDE.md: after flashlight changes, on and off in a dark interior"
+areas = ["flashlight"]
+paths = ["engine/nvf-play/src/flashlight.rs", "engine/nvforever/src/flashlight.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONTROL = "2:flashlight,12:view,20:flashlight" }
+args = ["--cell", "GSHouseInterior03", "--play", "--hour", "23", "--no-voice"]
+run_seconds = 28
+order = [["flashlight: on", "flashlight: off"]]

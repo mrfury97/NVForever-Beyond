@@ -1,0 +1,40 @@
+name: Build and release code mod
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: LootJunkieAzza/NVForever
+          ref: main
+          path: nvforever-tools
+          persist-credentials: false
+      - name: Install guest target
+        run: rustup target add wasm32-wasip2
+      - name: Build NVForever authoring tools
+        run: cargo build --manifest-path nvforever-tools/Cargo.toml --locked --release -p fnvtool
+      - name: Build and check the component
+        run: |
+          nvforever-tools/target/release/fnvtool codemod build .
+          nvforever-tools/target/release/fnvtool codemod check .
+      - name: Package the mod
+        run: nvforever-tools/target/release/fnvtool codemod package . --out "${RUNNER_TEMP}/codemod-${GITHUB_REF_NAME}.zip"
+      - name: Attach ZIP to the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="${RUNNER_TEMP}/codemod-${GITHUB_REF_NAME}.zip"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$asset" --verify-tag --generate-notes
+          fi

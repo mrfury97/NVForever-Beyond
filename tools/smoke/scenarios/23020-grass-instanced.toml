@@ -1,0 +1,18 @@
+[[scenario]]
+name = "grass-instanced"
+source = "PR #7488, docs/spec-notes/grass.md (instanced plants, grass.rs module notes) [design]: on a device with storage buffers in the vertex stage the grass is drawn instanced, each plant one 48-byte record and each shape's vertices on the GPU once; the instanced shaders compile and the plants of Goodsprings' loaded cells end the run in instance records"
+note = "the position and hour are grass-fire's (tufts about 230 units north of the Prospector Saloon). A device without vertex-stage storage, or a GL backend, logs 'grass: merged meshes (<why>)' instead and fails the first line: on such a machine the check does not apply"
+areas = ["renderer", "grass"]
+paths = ["engine/nvforever/src/grass.rs", "engine/nvforever/src/grass.wesl", "engine/nvforever/src/fade.rs", "engine/nvforever/src/profile.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvf-shader-tests/tests/depth_invariance.rs", "engine/nvf-shader-tests/tests/physical_pbr.rs", "docs/spec-notes/grass.md"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "12:grass_instanced.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 20
+expect = [
+  { re = 'grass: instanced \(48 bytes a plant, each model.s vertices on the GPU once\)', count = 1, label = "the instanced path is chosen once at the start (grass.rs:366)" },
+  { re = 'grass at the end: grass [1-9]\d* plants .*, instanced: (?P<n>\d+) plants in records', range = [1, 100000000], label = "Goodsprings' plants end the run in instance records (main.rs:3251, describe grass.rs:519-525)" },
+]
+forbid = [
+  { re = 'grass: merged meshes', label = "no fallback on this machine (grass.rs:367)" },
+  { re = "grass: a shape's buffer was not kept", label = "every shape's buffer is kept (grass.rs:726)" },
+  { re = 'failed to process shader', label = "the GRASS_INSTANCED and GRASS_TUFT_NORMALS variants compile" },
+]

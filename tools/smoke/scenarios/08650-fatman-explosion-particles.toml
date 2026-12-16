@@ -1,0 +1,15 @@
+[[scenario]]
+name = "fatman-explosion-particles"
+source = "the owner (2026-10-20): every particle system of the weapon effect models drawn (docs/spec-notes/particles.md §6): a Fat Man fired at the ground by the Prospector Saloon; its explosion model's mesh emitters and bomb modifier and the dirt impact's bomb and planar collider are read and emit"
+areas = ["combat", "particles"]
+paths = ["engine/nvforever/src/particles.rs", "engine/nvf-assets/src/particles.rs", "engine/nvforever/src/shot_fx.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "0000432C", NVF_PLAY_TEST_GIVE = "00020799:2", NVF_PLAY_TEST_LOOK = "2:46:-8", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 17
+expect = [
+  { re = 'combat: explosion FatManNukeExplosion at' },
+  { re = 'particles: model meshes.effects.explosionlarge01.nif: \d+ system\(s\) \[.*pCloudGround keyed rate, at most \d+, mesh emitter \(1 mesh\(es\), FaceSurface, Normals\).*1 bomb\(s\)' },
+  { re = 'particles: model .*not read', count = 0, label = "every particle block of the models read" },
+  { re = 'particles: (?P<n>\d+) born in', range = [100, 1000000] },
+  { re = 'particles: born in meshes.effects.explosionlarge01.nif: .*pCloudGround [1-9].*pTinySparkBurstCloud [1-9].*pCloudSky01 [1-9]', label = "the mesh emitters and the bombed sparks emit" },
+]

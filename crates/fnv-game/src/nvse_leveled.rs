@@ -97,7 +97,7 @@ impl Game<'_> {
             .filter(|(_, p)| matches!(&p.sig, b"ACHR" | b"ACRE"))
             .filter(|(r, _)| include_generated || self.world.peek(**r).and_then(|s| s.inventory.as_ref()).is_none())
             .map(|(&r, p)| {
-                let source = self.template_source(p.base, r, |d| d.template_inventory).map(|(id, _)| id).filter(|&id| id != p.base);
+                let source = self.template_source_id(p.base, r, |d| d.template_inventory).filter(|&id| id != p.base);
                 (r, source)
             }).collect();
         for (r, source) in sources {
@@ -174,6 +174,28 @@ fn is_list_function(name: &str) -> bool {
 pub(crate) fn edits_lists_only(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     matches!(name.as_str(), "addnpctoleveledlist" | "addcreaturetoleveledlist") || is_list_function(&name)
+}
+
+/// Whether the command `name` (any case) reads no placed actor's inventory source, so a
+/// run of actor-list edits need not bring those sources up to date before it
+/// ([`Game::settle_actor_sources`]): the list functions ([`edits_lists_only`]), and the
+/// commands that only look up forms, plugins or form lists, print, or work on arrays and
+/// strings. Mods wrap every list edit in such lookups: a Script Runner patch that passes
+/// each list and actor through EditorIDToFormID made one walk of the placed actors per
+/// lookup, 11.7 ms each and about 2 s for the one file in a 244-plugin load order
+/// [observed: 2026-12-12, the script profiler, `gr_zzzzz_Dark_Armored_Mutants.txt`]. A
+/// command that runs a script (an array function with a callback, say) is still safe:
+/// each command inside that script settles first if it reads a source.
+pub(crate) fn keeps_actor_sources(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    edits_lists_only(&name)
+        || name.starts_with("ar_")
+        || name.starts_with("sv_")
+        || matches!(name.as_str(),
+            "editoridtoformid" | "geteditorid" | "getformfrommod" | "getmodindex" | "getsourcemodindex"
+            | "ismodloaded" | "isplugininstalled" | "getpluginversion" | "buildref" | "getformidstring"
+            | "getrawformidstring" | "gettype" | "isformvalid" | "isreference" | "listgetcount"
+            | "listgetnthform" | "listgetformindex" | "print" | "printc" | "printtoconsole" | "debugprint")
 }
 
 /// The functions of this file; `None` for any other name.
@@ -496,6 +518,20 @@ mod actor_addition_tests {
         assert_eq!(g.actor_source_walks - walks, 2, "before GetRandomPercent, and at the end; not before GetNumLevItems");
         assert!(edits_lists_only("GetNumLevItems") && edits_lists_only("addcreaturetoleveledlist"));
         assert!(!edits_lists_only("getrandompercent") && !edits_lists_only("additem"));
+    }
+
+    /// The lookups mods wrap around each list edit (EditorIDToFormID on the list and the
+    /// actor) read no source, so a run of them between the edits still walks the placed
+    /// actors once; a command that may read one still settles first.
+    #[test]
+    fn lookups_between_list_edits_do_not_walk_the_placed_actors() {
+        let f = fixture(); let mut g = game(&f);
+        let walks = g.actor_source_walks;
+        let line = "LeveledListAddForm NPCTiers NestedNPC 5 1 0\nEditorIDToFormID \"NPCTiers\"\nGetModIndex \"Nothing.esp\"\n";
+        source(&mut g, &line.repeat(20));
+        assert_eq!(g.actor_source_walks - walks, 1, "one walk for the whole run, at its end");
+        assert!(keeps_actor_sources("EditorIDToFormID") && keeps_actor_sources("ar_Append") && keeps_actor_sources("GetNumLevItems"));
+        assert!(!keeps_actor_sources("GetRandomPercent") && !keeps_actor_sources("additem") && !keeps_actor_sources("getitemcount"));
     }
 
     /// Outside a script (the console, a direct call) an edit takes effect at once, as before.

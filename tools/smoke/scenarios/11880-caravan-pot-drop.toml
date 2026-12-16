@@ -1,0 +1,16 @@
+[[scenario]]
+name = "caravan-pot-drop"
+source = "[design]: the Caravan pot falls onto the table as real objects (engine/nvforever/src/caravan_pot.rs): the notes flutter down first, then the caps and coins drop onto them and heap up, none on its rim, nothing in the planks. As the caravan scenario (pot 108 against Ringo); the pot is laid when play starts (about 23 s) and comes to rest by itself"
+areas = ["caravan"]
+paths = ["engine/nvforever/src/caravan_pot.rs", "engine/nvforever/src/caravan_view.rs", "engine/nvf-play/src/caravan/screen.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CARAVAN = "1:seed:7,14:caps:200,14.5:open:104C7D:15D7A2:0.25,15:cards:15D7A2,16:open:104C7D:15D7A2:0.25,18:help,19:match,20:accept,21:help,22:randomize,23:play,24:auto", NVF_PLAY_TEST_SHOTS = "23.6:caravan_pot_small_falling.png,31:caravan_pot_small_settled.png" }
+args = ["--cell", "GSHouseInterior02", "--play", "--no-voice", "--no-messages"]
+run_seconds = 34
+manual = "caravan_pot_small_*.png: the notes falling flat, then the pot at rest in heaps on its notes, clear of the cards and the screen's words, no cap on its rim"
+order = [[
+  { re = 'caravan view: the pot of 108 on the table as \d+ pieces, falling in', label = "the pot of 108 is laid and falls" },
+  { re = 'caravan view: the pot of 108 settled: ', label = "and comes to rest" },
+]]
+expect = [
+  { re = 'caravan view: the pot of 108 settled: \d+ pieces, \d+ caps and coins resting on others, \d+ pinned, at rest by itself: true, in the planks: 0', label = "at rest by itself, nothing in the planks" },
+]

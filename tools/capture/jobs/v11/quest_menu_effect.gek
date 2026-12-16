@@ -1,0 +1,5 @@
+scn NVFTimingMenuScript
+Begin ScriptEffectStart
+  set NVFTimingMenuSaw to NVFTimingMarker
+  set NVFTimingMenuCount to NVFTimingMenuCount + 1
+End

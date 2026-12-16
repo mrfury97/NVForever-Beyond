@@ -1,0 +1,35 @@
+[[scenario]]
+name = "preset-editor"
+source = "[design] #5831 slice 1: the visual preset editor opens on its own binding over the running game, holds the play controls (Toggle Visual Preset does nothing while it is open), edits the active preset live, saves it to its file and reads it back, reverts to the saved look, and Esc closes it without opening the pause menu (engine/nvforever/src/preset_editor/)"
+note = "The test aid rewrites smoke-dusk.toml at every start, so the save repeats on a rerun; the home's INI may hold an earlier run's pick of Smoke Dusk (the editor's pick logs it as active either way). Duplicate is left to the unit tests: the home keeps its files, so a rerun would find the name taken."
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/preset_editor/", "engine/nvforever/src/tool_panel.rs", "engine/nvforever/src/tone_presets.rs", "engine/nvf-play/src/live_tool.rs", "engine/nvf-play/src/tool_kit/**", "engine/nvf-play/Cargo.toml"]
+env = { NVFOREVER_HOME = "preset-editor-home", NVF_PLAY_TEST_TONE_PRESET = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "6:8", NVF_PLAY_TEST_SETTINGS = "6.5:page,7:bind:Visual Preset Editor=F8,7.5:bind:Toggle Visual Preset=F11", NVF_PLAY_TEST_KEYS = "10:f8,16:f11,17:esc,18.5:f11", NVF_PLAY_TEST_PRESET_EDITOR = "11:pick=Smoke Dusk,12:set=exposure=0.25,13:save,14:set=post.vignette=0.3,15:revert" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 21
+order = [[
+  { text = "NVF_PLAY_TEST_TONE_PRESET: wrote", label = "the test preset is written" },
+  { re = 'controls: Toggle Visual Preset bound to F11 ', label = "Toggle Visual Preset is on F11 in this run" },
+  { re = 'visual preset editor: open \(active .+\)', label = "the binding opens the editor" },
+  { text = "visual preset editor: active Smoke Dusk", label = "the list picks the preset" },
+  { text = "visual preset editor: exposure 0.25 (draft)", label = "a value changes the draft" },
+  { re = 'visual preset editor: saved Smoke Dusk to .*smoke-dusk\.toml; read back: Smoke Dusk \(exposure \+0\.25 EV, contrast 1\.10, highlights 0\.30\)', label = "save writes a file the reader reads back equal" },
+  { text = "visual preset editor: post.vignette 0.3 (draft)", label = "a second value changes the draft" },
+  { text = "visual preset editor: reverted Smoke Dusk", label = "revert drops the draft" },
+  { text = "tonemapping presets: Smoke Dusk (exposure +0.25 EV, contrast 1.10, highlights 0.30)", label = "the saved look is back (no vignette)" },
+  { re = 'visual preset editor: closed$', label = "Esc closes the editor (the plain close, not a forced one)" },
+  { text = "tonemapping presets: Smoke Dusk bypassed (showing Default)", label = "F11 after the close compares again: the hold was let go" },
+]]
+expect = [
+  { text = "tool panel: drawn", label = "egui lays the editor's panel out" },
+  { re = 'tool panel: closed \([1-9][0-9]* egui textures released\)', label = "closing the editor frees the textures egui painted for it" },
+  { text = "pause menu: open", count = 1, label = "only the aid's pause: the Esc that closed the editor opened no pause menu" },
+  { text = "tonemapping presets: Smoke Dusk bypassed", count = 1, label = "Toggle Visual Preset went through once only: not while the editor held the controls" },
+]
+forbid = [
+  { text = "tonemapping presets: reloaded", label = "the watcher read the editor's own save as an outside edit" },
+  { re = 'tonemapping presets: .* left out: ', label = "a preset file refused" },
+  { text = "visual preset editor: not now", label = "the editor refused to open" },
+  "visual preset editor: save refused", { re = 'stray entity command.*bevy_egui' }, "bevy_egui::render::systems",
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

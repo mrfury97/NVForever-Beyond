@@ -9,8 +9,8 @@ beyond reading the game data.
 |---|---|---|---|
 | **Original game** | `F:\SteamLibrary\steamapps\common\Fallout New Vegas` | Steam only | `Data\*.esm`, `*.bsa`, loose files: **read-only input** for NVForever |
 | **NVForever program** | `C:\Games\NVForever\` (any folder outside the game) | installer / you | `nvforever.exe`, `fnvtool.exe`, `schemas\` |
-| **NVForever home** | `Documents\My Games\NVForever\` (or `NVFOREVER_HOME`) | NVForever | `NVForever.ini`, `plugins.txt` (its own load order), `saves\`, `logs\` (run logs, crash reports), `mods\`, `themes\` (the launcher's player-made themes) |
-| NVForever cache | `%LOCALAPPDATA%\NVForever\cache\` (`<home>\cache` with `NVFOREVER_HOME`) | NVForever | generated LOD; can be deleted |
+| **NVForever home** | `Documents\My Games\NVForever\` (or the launcher's Home folder, or `NVFOREVER_HOME`; [Moving the home](#moving-the-home-6080)) | NVForever | `NVForever.ini`, `plugins.txt` (its own load order), `saves\`, `logs\` (run logs, crash reports), `mods\`, `themes\` (the launcher's player-made themes), `picture-loading` (while the launcher decodes a theme picture; a leftover one skips that picture once) |
+| NVForever cache | `%LOCALAPPDATA%\NVForever\cache\` (`<home>\cache` with a chosen home or `NVFOREVER_HOME`) | NVForever | generated LOD; can be deleted |
 
 The home is beside the original game's own `My Games\FalloutNV` (owner request
 2026-10-16), never inside it. The cache stays in Local AppData [our choice]: it can grow to
@@ -77,6 +77,14 @@ other machine is left as it is; `off` turns it off. `--cpu-cache-placement auto|
 wins over it for one run. The rules and measurements: frame-rate-audit.md §6
 (`engine/nvforever/src/cpu_placement.rs`, #1842).
 
+Another is read at start only and never written: `rt-ignore-known-crash`, off when absent, and
+read only by a run that reads the INI (a `--play` run, or a benchmark with stored settings),
+as the GPU row; a value other than a switch word is warned of and off. Set to `1`, it admits
+AMD integrated graphics on Windows to the ray-traced rows, which a known-crash rule otherwise
+refuses (#8069), at the player's own risk: the graphics device may be lost. On any other
+adapter it changes nothing. The rule and the key: docs/design/rtgi-entry.md "The device"
+(`engine/nvforever/src/rtgi_volume/admit.rs`).
+
 The player's keys are kept there too, under `[Controls]` (`nvf_play::bindings`): one line
 per control by the game's control name, the key and mouse button by name
 (`Forward=W`, `Block=Left Alt, Right Mouse`, `Auto Move=None`), plus `Always Run By
@@ -94,7 +102,10 @@ horizontal, two decimals, 1.00 as the game has it, on the same steps and floor [
 #2201]; an INI without them reads 1.00 and gets the lines written. `Mouse Aim Sensitivity` in
 `[Controls]` and `Stick Aim Sensitivity` in `[Controller]` is each device's look while
 aiming down the sights or through a scope as a multiple of its unzoomed look, kept and read
-the same way (1.00 leaves the look as unzoomed) [design: owner 2026-11-15].
+the same way (1.00 leaves the look as unzoomed) [design: owner 2026-11-15]. `Mouse Aim Pixel
+Velocity Match` (`[Controls]`) and `Stick Aim Pixel Velocity Match` (`[Controller]`) toggle
+Monitor Distance 0% dead-center pixel velocity scaling while aiming (`0` by default; `1`
+overrides and disables the device's Aim Sensitivity slider).
 
 [design, #2200; `nvf_play::bindings`] `[Controls]` also keeps `Input Device` as
 `Keyboard and Mouse` or `Controller` and `Automatic Input Switching` as `1` (default)
@@ -180,6 +191,55 @@ On the first start of the new home, the settings and saves of the earlier home
 folder is left alone; saves already in the new home are not replaced). `nvforever.json`
 there is still read when no INI exists.
 
+## Moving the home (#6080)
+
+Players with a small or full C: drive, or a Documents folder synced to OneDrive, can keep
+the home elsewhere: the launcher's Game folder page has a **Home folder** row
+(launcher.md). The code is `crates/fnv-install/src/home_location.rs` and
+`crates/nvf-launcher/src/home_folder.rs`.
+
+**Where the choice is kept** [design]. `NVForever.ini` is in the home, so it cannot say
+where the home is. The choice is one line, the home's absolute path, in
+`home-location.txt` in the per-user local data folder: `%LOCALAPPDATA%\NVForever` on
+Windows, `~/Library/Application Support/NVForever` on macOS, `$XDG_DATA_HOME/nvforever` or
+`~/.local/share/nvforever` elsewhere (the `directories` crate's local data folder, where
+the cache already is). The launcher and the game both find it without the home. Empty
+lines and `#` lines are skipped, so the file can carry a note; deleting it goes back to
+the default.
+
+**Lookup order** (`EngineHome::default_root`, `home_location::resolve`; a unit test keeps it):
+
+1. `NVFOREVER_HOME`, when set and not empty. Developers and the smoke tests are
+   unchanged, and the launcher shows the variable as the source and offers no change.
+2. The folder `home-location.txt` names, when it is an absolute path to a folder that
+   exists.
+3. The default: `Documents\My Games\NVForever` on Windows, the local data folder elsewhere.
+
+A file naming a folder that is gone (an unplugged drive) or a line that is not an absolute
+path is **not followed**: no new empty home is made there. The default is used; the game
+logs a warning at start (`engine/nvforever/src/setup.rs`) and the launcher's row says so
+and offers Change… or Reset to default. With a chosen home the cache is `<home>\cache`, as
+with `NVFOREVER_HOME`; the default home keeps it in the local data folder. The earlier
+builds' home (`%LOCALAPPDATA%\NVForever`) is adopted only into the default home.
+
+**Refused homes** (`home_location::check_new_home`): a path that is not absolute; a folder
+inside the game install or holding it; a folder overlapping the original game's
+`My Games\FalloutNV` or `%LOCALAPPDATA%\FalloutNV` (the same rules as `check_separation`);
+a folder inside the current home or holding it (a copy into itself). The launcher also
+refuses a move while the game, a benchmark or a mod install runs, and under
+`NVFOREVER_HOME`. The reason is shown.
+
+**Copy, not move** [design]. The player chooses between copying the current home into the
+new folder and starting empty there. The copy takes every file and folder of the home
+except `cache` (it is made again and can be gigabytes) and `home-location.txt`; a file
+already in the new folder is kept, not replaced; folder links are not followed; every
+write passes `guard_write`. The old home is never changed or deleted, so a copy cut short
+(the launcher closed, a full disk) loses nothing: the location file is written **only
+after the copy succeeded**, so until then the old home stays in use, and running the move
+again copies only what is missing. Choosing the default folder again removes the file
+instead of writing it. After the move the launcher starts itself again on the new home,
+since most of its pages hold state read from the home.
+
 ## Rules enforced in code (`crates/fnv-install`)
 
 - `GameInstall::open` accepts the install root or its `Data` folder and requires
@@ -200,7 +260,7 @@ Mods for NVForever go into `<home>\mods\` and are layered over the read-only gam
 by NVForever's virtual file system (planned with Layer 2/3). Nothing is ever installed
 into the game's `Data` folder, so the original game keeps running exactly as before.
 
-Paths come from the `directories` crate: the home is under the Documents known folder and
+Paths come from the `directories` crate: the default home is under the Documents known folder and
 the cache under the Local AppData known folder, so a redirected Documents folder (e.g.
 OneDrive) is followed. Off Windows the home is the platform data directory (no dialog
 there yet: pass `--data` or write the INI).

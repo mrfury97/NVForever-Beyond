@@ -1,0 +1,14 @@
+[[scenario]]
+name = "package-ambush"
+source = "Ambush packages (fnv-ai errand.rs; docs/spec-notes/packages.md §3.1): QJDeathclawAmbushPackage given to a Goodsprings settler"
+note = "GoodspringsSettler04Ref, in the saloon at noon, is given QJDeathclawAmbushPackage (wait at the editor location, hidden; the player within 5000 of it sets it off): it lies in wait, then attacks the player (god mode). The ambusher springs only on a player it has detected inside the trigger (docs/spec-notes/npc-behaviour-compare.md §16.2, since 41675fe5b); from the saloon door the settler only notices the player, so at 20 s the player is put 150 units from him, where he detects the player (#6999)"
+areas = ["ai", "packages", "combat"]
+paths = ["crates/fnv-ai/src/errand.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/awareness.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "4:call:GoodspringsSettler04Ref:AddScriptPackage:QJDeathclawAmbushPackage,20:moveto:player:GoodspringsSettler04Ref:0:-150:0" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler04Ref"]
+run_seconds = 40
+expect = [
+  "GoodspringsSettler04Ref: package QJDeathclawAmbushPackage",
+  "GoodspringsSettler04Ref: lies in wait, hidden (QJDeathclawAmbushPackage)",
+  { re = 'GoodspringsSettler04Ref: springs its ambush on the player from \d+ units', label = "the player in the trigger location sets it off" },
+]

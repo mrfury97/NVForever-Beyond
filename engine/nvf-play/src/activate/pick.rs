@@ -336,6 +336,46 @@ pub fn to_occupant(picked: Option<Pick>, occupant: impl FnOnce(u32) -> Option<(u
     }
 }
 
+/// How close a load door's origin must be to a plain door's for the plain one to yield
+/// the crosshair to it ([`to_load_twin`]), game units. The Hoover Dam helipad's lower
+/// ladder pair stands 1.4 units apart [documented: cells-refs.md §5, the #2528 ESM
+/// decode]; a double door's two leaves stand a leaf's width apart, far more than this
+/// [design, #2528].
+pub const TWIN_REACH: f32 = 8.0;
+
+/// The load door standing in a plain door's place: of `doors` (reference, origin, has a
+/// teleport destination), the nearest one with a destination within [`TWIN_REACH`] of
+/// `at`, the plain door's origin, other than `plain` itself [design, #2528].
+pub fn load_twin(plain: u32, at: Vec3, doors: impl IntoIterator<Item = (u32, Vec3, bool)>) -> Option<u32> {
+    doors
+        .into_iter()
+        .filter(|&(id, pos, teleports)| teleports && id != plain && pos.distance(at) <= TWIN_REACH)
+        .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
+        .map(|(id, _, _)| id)
+}
+
+/// A picked door that leads nowhere yields to a load door standing in its place
+/// [design, #2528]. Below the Hoover Dam helipad a plain ladder door (`00164C65`, no XTEL)
+/// stands back to back with the teleporting ladder (`00164C64`, `VHDExteriorLadder`), 1.4
+/// units apart and turned about 180 degrees [documented: cells-refs.md §5]; from the
+/// landing the crosshair picked the plain one, which offered Open / Close and moved no
+/// one (#2528) [observed: the 2026-11-14 helipad runs, cells-refs.md §5]. Players expect
+/// the ladder to take them down, as the report says the original's does; that the
+/// original offers the teleporting member from that side is [hypothesis] (observer check
+/// 171). `plain` says whether a reference is a door without a teleport destination,
+/// `twin` names the load door in its place ([`load_twin`]), `accept` is [`choose`]'s.
+/// The pick's distance and source stay: the twin is in the same place.
+pub fn to_load_twin(picked: Option<Pick>, plain: impl FnOnce(u32) -> bool, twin: impl FnOnce(u32) -> Option<u32>, accept: impl FnOnce(u32) -> bool) -> Option<Pick> {
+    let p = picked?;
+    if !plain(p.form_id) {
+        return Some(p);
+    }
+    match twin(p.form_id) {
+        Some(t) if accept(t) => Some(Pick { form_id: t, ..p }),
+        _ => Some(p),
+    }
+}
+
 /// Distance from `p` to the segment `a`–`b` (a posed bone).
 pub fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     let ab = b - a;
@@ -450,6 +490,47 @@ mod tests {
 
     const ANY: fn(u32) -> bool = |_| true;
     const YIELDS: fn(u32, u32) -> bool = |_, _| true;
+
+    // The helipad's lower ladder pair (#2528, cells-refs.md §5): the plain ladder and the
+    // teleporting one 1.4 units apart.
+    const PLAIN: u32 = 0x00164C65;
+    const LOAD: u32 = 0x00164C64;
+    fn pair() -> Vec<(u32, Vec3, bool)> {
+        vec![(PLAIN, Vec3::new(67941.33, 19400.33, 4664.01), false), (LOAD, Vec3::new(67942.66, 19400.51, 4663.61), true)]
+    }
+
+    #[test]
+    fn a_plain_ladder_yields_to_the_load_ladder_in_its_place() {
+        let at = Vec3::new(67941.33, 19400.33, 4664.01);
+        assert_eq!(load_twin(PLAIN, at, pair()), Some(LOAD));
+        let picked = Some(Pick { form_id: PLAIN, distance: 60.0, source: Source::Collision });
+        let got = to_load_twin(picked, |id| id == PLAIN, |id| load_twin(id, at, pair()), ANY);
+        assert_eq!(got, Some(Pick { form_id: LOAD, distance: 60.0, source: Source::Collision }));
+    }
+
+    #[test]
+    fn a_load_door_picked_stays_and_far_or_plain_doors_are_no_twin() {
+        // The load ladder itself is not plain: it stays the target.
+        let picked = Some(Pick { form_id: LOAD, distance: 60.0, source: Source::Bounds });
+        assert_eq!(to_load_twin(picked, |id| id == PLAIN, |_| panic!("not asked"), ANY), picked);
+        // A load door a leaf's width away (the other half of a double door) is no twin.
+        let at = Vec3::ZERO;
+        assert_eq!(load_twin(1, at, [(2, Vec3::new(60.0, 0.0, 0.0), true)]), None);
+        assert_eq!(load_twin(1, at, [(2, Vec3::new(TWIN_REACH, 0.0, 0.0), true)]), Some(2));
+        // A plain door in the same place is no twin, nor the picked door itself.
+        assert_eq!(load_twin(1, at, [(2, Vec3::new(1.0, 0.0, 0.0), false), (1, at, true)]), None);
+        // The nearest of two load doors.
+        assert_eq!(load_twin(1, at, [(2, Vec3::new(5.0, 0.0, 0.0), true), (3, Vec3::new(0.0, 2.0, 0.0), true)]), Some(3));
+    }
+
+    #[test]
+    fn a_plain_door_keeps_the_pick_without_an_activatable_twin() {
+        let picked = Some(Pick { form_id: PLAIN, distance: 60.0, source: Source::Collision });
+        assert_eq!(to_load_twin(picked, |_| true, |_| None, ANY), picked);
+        // A twin that cannot be activated now (disabled, refused) leaves the plain door.
+        assert_eq!(to_load_twin(picked, |_| true, |_| Some(LOAD), |_| false), picked);
+        assert_eq!(to_load_twin(None, |_| true, |_| Some(LOAD), ANY), None);
+    }
 
     #[test]
     fn collision_hit_on_an_activatable_reference_wins() {

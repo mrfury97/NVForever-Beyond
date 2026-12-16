@@ -916,6 +916,27 @@ fn get_camera_movement_writes_two_float_outvars_and_returns_zero() {
     assert_eq!(out, "0|0.0000|0.0000");
 }
 
+/// A recoil script reads the turn to tell the player turning from its own recoil: the
+/// engine's last look turn reaches the two variables, Z first, with its sign either way.
+#[test]
+fn get_camera_movement_gives_the_look_turn_the_engine_told() {
+    let f = fixture();
+    let mut g = game(&f);
+    let read = |g: &mut fnv_game::Game<'_>| {
+        let XVal::Str(out) = g.run_query(
+            "float fZ\nfloat fX\nint iR\nBegin Function { }\nlet iR := GetCameraMovement fZ fX\nSetFunctionValue (sv_Construct \"%.0f|%.4f|%.4f\" iR fZ fX)\nEnd\n",
+            RunCtx::default(),
+        ).unwrap() else { panic!("expected string") };
+        out
+    };
+    g.senses.camera_movement = [0.0125, -0.004];
+    assert_eq!(read(&mut g), "0|0.0125|-0.0040", "turning right, looking up");
+    g.senses.camera_movement = [-0.0125, 0.004];
+    assert_eq!(read(&mut g), "0|-0.0125|0.0040", "the mirrored turn, mirrored values");
+    g.senses.camera_movement = [f32::NAN, 0.0];
+    assert_eq!(read(&mut g), "0|0.0000|0.0000", "a turn that is not a number reads 0");
+}
+
 #[test]
 fn get_equipped_armor_refs_returns_inv_refs_including_cloned_armor() {
     const ARMO_BODY: u32 = 0x990;

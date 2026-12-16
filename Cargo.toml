@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 exclude = ["vendor/rapier3d"]
-members = ["crates/fnv-util", "crates/fnv-install", "crates/fnv-save", "crates/fnv-inflate", "crates/fnv-bsa", "crates/fnv-esm", "crates/fnv-nif", "crates/fnv-dds", "crates/fnv-spt", "crates/fnv-font", "crates/fnv-vfs", "crates/fnv-pbr", "crates/fnv-world", "crates/fnv-sim", "crates/fnv-actor", "crates/fnv-combat", "crates/fnv-collide", "crates/fnv-phys", "crates/fnv-script", "crates/fnv-game", "crates/fnv-nav", "crates/fnv-ai", "crates/fnv-voice", "crates/fnv-ui", "crates/fnv-codemod", "crates/fnvtool", "crates/nvf-launcher", "crates/nvf-dlss-files", "crates/nvf-settings-layout", "crates/nvf-nat", "crates/nvf-signal", "crates/nvf-relay", "crates/nvf-signal-server"]
+members = ["crates/fnv-util", "crates/fnv-install", "crates/fnv-save", "crates/fnv-inflate", "crates/fnv-bsa", "crates/fnv-esm", "crates/fnv-nif", "crates/fnv-dds", "crates/fnv-spt", "crates/fnv-font", "crates/fnv-vfs", "crates/fnv-pbr", "crates/fnv-world", "crates/fnv-sim", "crates/fnv-actor", "crates/fnv-combat", "crates/fnv-collide", "crates/fnv-phys", "crates/fnv-script", "crates/fnv-game", "crates/fnv-nav", "crates/fnv-ai", "crates/fnv-voice", "crates/fnv-ui", "crates/fnv-codemod", "crates/nvforever-codemod", "crates/fnvtool", "crates/nvf-launcher", "crates/nvf-dlss-files", "crates/nvf-settings-layout", "crates/nvf-build", "crates/nvf-nat", "crates/nvf-signal", "crates/nvf-relay", "crates/nvf-signal-server", "crates/nvf-test-data"]
 
 [workspace.package]
 # The release's version, the same as engine/Cargo.toml's: saves are stamped with it and
@@ -15,7 +15,7 @@ repository = "https://github.com/LootJunkieAzza/NVForever"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
-wasmtime = { version = "=51.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "component-model", "backtrace", "demangle"] }
+wasmtime = { version = "=51.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "component-model", "gc-drc", "backtrace", "demangle"] }
 wasmtime-wasi = { version = "=51.0.1", default-features = false, features = ["p2"] }
 
 # Same bounded no-time collision refresh correction in both workspaces.

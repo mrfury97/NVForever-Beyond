@@ -1,0 +1,22 @@
+[[scenario]]
+name = "coop-lobby-settings-page"
+source = "the co-op Lobby menu's settings [design, 2026-12-05]: the host's rules kept past a lobby in coop-lobby.ini beside NVForever.ini, the old [Settings] lines of the rows that moved read once as their starting values (engine/nvf-play/src/lobby_settings.rs)"
+areas = ["coop", "menus", "settings"]
+paths = ["engine/nvf-play/src/lobby_settings.rs", "engine/nvf-play/src/lobby.rs", "engine/nvf-play/src/extra_games.rs", "engine/nvf-play/src/coop_talk.rs", "tools/smoke/fixtures/coop-lobby-settings-home/"]
+note = "No lobby is opened. The run's own home (tools/smoke/fixtures/coop-lobby-settings-home) holds an NVForever.ini whose [Settings] lines still hold the three rows that moved (kill-in-conversation=0, extra-coop-games=1, coop-ask=0) and no coop-lobby.ini: the start moves them (read once as the rows' values), the Lobby entry opens the menu, and two rows are set as a press sets them; each change writes coop-lobby.ini at once and the log says it read the file back with the same rows. The moved rows are listed in the Lobby menu's row order (Gameplay's kill-in-conversation and coop-ask, then Social's extra-coop-games; lobby_settings.rs ROWS, #7260). The runner copies the home to target/smoke/homes first, so every run starts from the fixture as committed and never writes into it."
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/coop-lobby-settings-home", NVF_PLAY_TEST_COOP = "on", NVF_PLAY_TEST_LOBBY = "10:lobby,12:setting=friendly-fire=1,13:setting=extra-coop-games=0,15:shot=lobby_settings_page.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 18
+expect = [
+  { re = 'lobby settings: 3 row\(s\) moved from the old \[Settings\] lines of .*NVForever\.ini: kill-in-conversation=0, coop-ask=0, extra-coop-games=1', label = "the old [Settings] lines are read once as the starting values" },
+  { re = 'lobby settings: 3 row\(s\) of \d+ read from .*coop-lobby\.ini', label = "the moved rows are the lobby file's rows" },
+  { text = "lobby: Lobby", label = "the Lobby entry opens the menu" },
+  { text = "lobby settings: friendly-fire 1", label = "a row set on the menu is taken" },
+  { text = "lobby settings: extra-coop-games 0", label = "a moved row set on the menu overrides its old line" },
+  { re = 'lobby settings: 4 row\(s\) written to .*coop-lobby\.ini and read back', label = "coop-lobby.ini is written at once and reads back with the same rows" },
+]
+forbid = [
+  { re = 'lobby settings: .*is not a value of its row', label = "no line of the file is refused" },
+  { text = "lobby settings: not saved", label = "the file is written" },
+  { re = 'lobby settings: .* read back differs', label = "the file reads back as written" },
+]

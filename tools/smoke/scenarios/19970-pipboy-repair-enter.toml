@@ -1,0 +1,18 @@
+[[scenario]]
+name = "pipboy-repair-enter"
+source = "[design, #2553] Real Enter through the repair and ITEMS key systems, using pipboy-repair's existing two-pistol setup; the last part closes the repair list without toggling the repaired row's worn state."
+areas = ["repair", "pipboy"]
+paths = ["engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/pipboy/repair.rs", "engine/nvf-play/src/pipboy/item_mod.rs", "engine/nvf-play/src/pipboy/items.rs", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/tiles/repair_menu.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVFOREVER_HOME = "pipboy-repair-enter-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItemHealthPercent:Weap10mmPistol:1:0.4,9.5:call:player:AddItemHealthPercent:Weap10mmPistol:1:0.3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=items,13.5:tab=0,15:repair=open,16:repair=down,20:close", NVF_PLAY_TEST_KEYS = "18:enter" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 23
+expect = [
+  { re = 'pipboy repair: open 10mm Pistol at [34]0% \(Repair \d+\): 10mm Pistol [34]0%', label = "the repair list opens with the other pistol as its part" },
+  { text = "test aid: real input Key(Enter) pressed", label = "Enter enters the real key handlers" },
+  { re = 'pipboy repair: 10mm Pistol [34]0% with 10mm Pistol [34]0% -> \d+% \(Repair \d+\)', count = 1, label = "Enter repairs once" },
+  { text = "pipboy repair: closed:", label = "using the last part closes the repair list" },
+]
+forbid = [
+  { re = 'menu: .*: (Equipped|Unequipped) 10mm Pistol', label = "the repair key must not toggle equipment" },
+]
+order = [["pipboy repair: open", "test aid: real input Key(Enter) pressed", "pipboy repair: 10mm Pistol", "pipboy repair: closed:"]]

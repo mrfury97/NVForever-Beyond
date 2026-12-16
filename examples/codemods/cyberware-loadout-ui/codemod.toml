@@ -1,0 +1,20 @@
+id = "cyberware-loadout-ui"
+name = "Cyberware Loadout & Garage UI Showcase"
+version = "0.3.0"
+api = "0.3"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "GPL-3.0-or-later"
+description = "Code Mods 0.3 Pillar 6 showcase: interactive Cyberware Loadout & Garage UI panel with tabs, live spinning 3D .glb turntable preview, slider, toggle, text input, scrollable implant list, and 4x2 drag-and-drop inventory grid."
+permissions = [
+    "ui.menus",
+    "events",
+    "game.read",
+]
+script-permissions = [
+    "ui.menus",
+    "events",
+    "game.read",
+]
+function-prefix = "CyberUi_"

@@ -1,0 +1,22 @@
+[[scenario]]
+name = "ui-typewriter-tile-script"
+source = "[documented: SetUITypewriter, SetTileScript, RemoveTileScript] authored XML links _TS0/_TA0 to visible text; [design: nvse_small.rs, tiles/draw.rs] frame callbacks change drawn colour traits, run only on nonzero traits, replace per trait and can be removed"
+note = "The authored controller samples stages on GetSessionTime: mid-fade after 3 s, enable at 3 s, suppress at 4 s, replace at 5 s, remove at 6 s, sample after in-flight work at 7 s, final after 8.5 s. No console opens."
+areas = ["ui", "scripts", "hud"]
+paths = ["crates/fnv-game/src/nvse_small.rs", "crates/fnv-game/tests/small_libs.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "tools/smoke/fixtures/ui-typewriter-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/ui-typewriter-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "4.5:ui_typewriter_middle.png,12:ui_typewriter_final.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 16
+expect = [
+  { text = 'script: print "nvf type injected 1"', count = 1 },
+  { re = 'script: print "nvf type middle (\d+)"', range = [1, 254], count = 1, label = "an intermediate alpha, neither invisible nor finished" },
+  { text = 'script: print "nvf type zero 0"', count = 1, label = "zero gate suppresses the original callback" },
+  { text = 'script: print "nvf type active 1"', count = 1 },
+  { text = 'script: print "nvf type suppressed 1"', count = 1, label = "returning to zero stops its counter" },
+  { text = 'script: print "nvf type replaced 1 1"', count = 1, label = "old counter stays still while replacement runs" },
+  { text = 'script: print "nvf type removed 1"', count = 1, label = "removed callback stays stopped with gate still nonzero" },
+  { text = 'script: print "nvf type final 255 A"', count = 1 },
+  { re = 'tiles: HUDMainMenu: 1 mod tiles drawn \(3 items\)', label = "the authored rect, bar and linked text enter rendering", known_failing = "bench install 2026-11-12: the owner put Just Assorted Mods's loose menus/prefabs/J*/ files in the game's Data, which every run includes in HUDMainMenu (7 more mod tiles: JBT, JDC, JHI, JHM, JLM, JVO, JWH); main the same" }
+]
+order = [["nvf type middle", "nvf type active", "nvf type suppressed", "nvf type replaced", "nvf type removed", "nvf type final"]]
+manual = "ui_typewriter_middle.png: a partially faded letter A in the blue box above the amber bar; ui_typewriter_final.png: the same letter fully visible with the replacement callback's pink colour. Verify the text and alpha links affect the rendered result."

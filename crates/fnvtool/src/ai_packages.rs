@@ -454,7 +454,7 @@ pub fn show(data: &GameData, refs: &RefTable, packages: &[String], actors: &[Str
                 let mut v = package_brief(data, refs, *p);
                 // A package that needs a linked reference is skipped for an actor
                 // without one (packages.md §3); only known for a placed actor.
-                if placed.is_some() && linked.is_none() && data.package_defs.get(p).is_some_and(|d| d.uses_linked_ref()) {
+                if placed.is_some() && linked.is_none() && data.package_defs.get(p).is_some_and(|d| d.needs_linked_ref()) {
                     v["needs_linked_ref_the_actor_lacks"] = json!(true);
                 }
                 v
@@ -632,7 +632,7 @@ fn schedules(data: &GameData, refs: &RefTable, rows: &[Seen]) -> Value {
                 if !d.conditions.is_empty() || !d.schedule.in_window(r.hour) {
                     continue;
                 }
-                if d.uses_linked_ref() && !*has_link {
+                if d.needs_linked_ref() && !*has_link {
                     bump(&mut linked_skips, type_name(d.ty));
                     if linked_examples.len() < 8 {
                         linked_examples.insert(format!("{} ran {} past {}", data.name(r.actor), data.name(r.package), data.name(*e)));

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "perk-spotter"
+source = "perk audit 2026-10-23 §3.8, owner 2026-10-24 (the rest of the perks): Spotter, Boone's companion perk, highlights hostile actors while the player aims (docs/spec-notes/perk-entry-points.md §13)"
+note = "the Goodsprings dogs set on the player (god mode) at 3 s, the perk Spotting (Spotter's record) at 3 s, the 10mm Pistol drawn; the player aims (the right button held) from 9 to 12 s: the dogs play fxSpotterShader while it aims, and it ends after"
+areas = ["perks", "effects"]
+paths = ["engine/nvf-play/src/perk_marks.rs", "engine/nvforever/src/effect_shaders.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_SCRIPT = "3:perk:Spotting,3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_CONTROL = "2:weapon,8.2:aimactor,8.95:aimactor", NVF_PLAY_TEST_KEYS = "9:mouse-right:3", NVF_PLAY_TEST_SHOTS = "8.6:spotter_not_aiming.png,10.5:spotter_aiming.png" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 16
+order = [[
+  { re = 'perk marks: Spotter marks [1-9]\d* hostile actors while the player aims', label = "Spotter marks the dogs while the player aims" },
+  { re = 'effect shader: fxSpotterShader on .* while the player aims', label = "they play the Spotter Effect" },
+  { re = 'perk marks: Spotter marks 0 hostile actors', label = "none once the player stops aiming" },
+]]

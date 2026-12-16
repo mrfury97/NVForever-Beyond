@@ -1,0 +1,49 @@
+[[scenario]]
+name = "mq-forlorn-hope"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/forlorn-hope.actions.json, Restoring Hope (VMS30) and Medical Mystery (VMS31) at Camp Forlorn Hope: Mayes's supplies (60), Richards's patients through their message boxes (120), the assault on Nelson (170, 200); Private Stone turned in by Speech (VMS31 125)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/forlorn-hope.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/forlorn-hope.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS30 10.stage", equals = 10, label = "forlorn-hope milestone: VMS30 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS30 10.done.10", equals = true, label = "forlorn-hope milestone: VMS30 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS30 40.stage", equals = 40, label = "forlorn-hope milestone: VMS30 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS30 40.done.40", equals = true, label = "forlorn-hope milestone: VMS30 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS30 50.stage", equals = 50, label = "forlorn-hope milestone: VMS30 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS30 50.done.50", equals = true, label = "forlorn-hope milestone: VMS30 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS30 60.stage", equals = 60, label = "forlorn-hope milestone: VMS30 60: stage = 60" },
+  { json = "observations.?label=milestone: VMS30 60.done.60", equals = true, label = "forlorn-hope milestone: VMS30 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS30 80.stage", equals = 80, label = "forlorn-hope milestone: VMS30 80: stage = 80" },
+  { json = "observations.?label=milestone: VMS30 80.done.80", equals = true, label = "forlorn-hope milestone: VMS30 80: done.80 = true" },
+  { json = "observations.?label=milestone: VMS30 100.stage", equals = 100, label = "forlorn-hope milestone: VMS30 100: stage = 100" },
+  { json = "observations.?label=milestone: VMS30 100.done.100", equals = true, label = "forlorn-hope milestone: VMS30 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMS30 100.var.iBattlefieldMedicActive", equals = 1.0, label = "forlorn-hope milestone: VMS30 100: var.iBattlefieldMedicActive = 1.0" },
+  { json = "observations.?label=milestone: VMS30 three healed.var.iBattlefieldMedic", equals = 3.0, label = "forlorn-hope milestone: VMS30 three healed: var.iBattlefieldMedic = 3.0" },
+  { json = "observations.?label=milestone: VMS30 three healed.var.iBattlefieldMedicWorsened", equals = 0.0, label = "forlorn-hope milestone: VMS30 three healed: var.iBattlefieldMedicWorsened = 0.0" },
+  { json = "observations.?label=milestone: VMS30 three healed.objective.110.displayed", equals = true, label = "forlorn-hope milestone: VMS30 three healed: objective.110.displayed = true" },
+  { json = "observations.?label=milestone: VMS30 120.stage", equals = 120, label = "forlorn-hope milestone: VMS30 120: stage = 120" },
+  { json = "observations.?label=milestone: VMS30 120.done.120", equals = true, label = "forlorn-hope milestone: VMS30 120: done.120 = true" },
+  { json = "observations.?label=milestone: VMS30 150.stage", equals = 150, label = "forlorn-hope milestone: VMS30 150: stage = 150" },
+  { json = "observations.?label=milestone: VMS30 150.done.140", equals = true, label = "forlorn-hope milestone: VMS30 150: done.140 = true" },
+  { json = "observations.?label=milestone: VMS30 150.done.150", equals = true, label = "forlorn-hope milestone: VMS30 150: done.150 = true" },
+  { json = "observations.?label=milestone: VMS30 155.stage", equals = 155, label = "forlorn-hope milestone: VMS30 155: stage = 155" },
+  { json = "observations.?label=milestone: VMS30 155.done.155", equals = true, label = "forlorn-hope milestone: VMS30 155: done.155 = true" },
+  { json = "observations.?label=milestone: VMS30 170.stage", equals = 170, label = "forlorn-hope milestone: VMS30 170: stage = 170" },
+  { json = "observations.?label=milestone: VMS30 170.done.170", equals = true, label = "forlorn-hope milestone: VMS30 170: done.170 = true" },
+  { json = "observations.?label=final: VMS30 200.stage", equals = 200, label = "forlorn-hope final: VMS30 200: stage = 200" },
+  { json = "observations.?label=final: VMS30 200.done.200", equals = true, label = "forlorn-hope final: VMS30 200: done.200 = true" },
+  { json = "observations.?label=final: VMS30 200.completed", equals = true, label = "forlorn-hope final: VMS30 200: completed = true" },
+  { json = "observations.?label=milestone: VMS31 20.stage", equals = 20, label = "forlorn-hope milestone: VMS31 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS31 20.done.20", equals = true, label = "forlorn-hope milestone: VMS31 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS31 70.stage", equals = 70, label = "forlorn-hope milestone: VMS31 70: stage = 70" },
+  { json = "observations.?label=milestone: VMS31 70.done.70", equals = true, label = "forlorn-hope milestone: VMS31 70: done.70 = true" },
+  { json = "observations.?label=milestone: VMS31 120.stage", equals = 120, label = "forlorn-hope milestone: VMS31 120: stage = 120" },
+  { json = "observations.?label=milestone: VMS31 120.done.120", equals = true, label = "forlorn-hope milestone: VMS31 120: done.120 = true" },
+  { json = "observations.?label=final: VMS31 125.stage", equals = 125, label = "forlorn-hope final: VMS31 125: stage = 125" },
+  { json = "observations.?label=final: VMS31 125.done.125", equals = true, label = "forlorn-hope final: VMS31 125: done.125 = true" },
+  { json = "observations.?label=final: VMS31 125.completed", equals = true, label = "forlorn-hope final: VMS31 125: completed = true" },
+  { json = "steps.*.error", count = 0, label = "forlorn-hope: no step fails" },
+  { json = "given_errors.*", count = 0, label = "forlorn-hope: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and data notes are in the walk4 main-quest/faction group's report (issue #918)"

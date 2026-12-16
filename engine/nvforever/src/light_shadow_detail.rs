@@ -190,7 +190,16 @@ fn soften(
 ) {
     let _timed = crate::light_shadows::Timed::start(2);
     let mut sizes: EntityHashMap<f32> = EntityHashMap::default();
+    let started = crate::lamp_probe::on().then(std::time::Instant::now);
     if detailed(settings.choice) {
+        {
+            use crate::lamp_probe::{add, K};
+            add(K::SoftenRuns, 1);
+            add(K::SoftenNewFixtures, (!new_fixtures.is_empty()) as u64);
+            if crate::lamp_probe::on() {
+                add(K::SoftenFixtures, fixtures.iter().count() as u64);
+            }
+        }
         // Fixtures that came (a cell loaded after its lights; a shape has its bounds only once
         // its mesh is loaded, a frame or more after it is spawned): the lamps without one look
         // again.
@@ -204,21 +213,32 @@ fn soften(
             if !(casting || hold.slots.contains_key(&e) || hold.far_slots.contains_key(&e)) {
                 continue;
             }
+            crate::lamp_probe::add(crate::lamp_probe::K::SoftenLamps, 1);
             let size = soft_aid().or_else(|| soft_radius(source.map(|s| s.0))).unwrap_or_else(|| {
                 known
                     .entry(e)
                     .or_insert_with(|| {
                         let at = place.translation();
-                        lamp_soft_size(fixtures.iter().map(|(t, aabb)| {
+                        let mut visits = 0u64;
+                        let found = lamp_soft_size(fixtures.iter().map(|(t, aabb)| {
+                            visits += 1;
                             let (scale, _, _) = t.to_scale_rotation_translation();
                             (t.transform_point(Vec3::from(aabb.center)).distance(at), Vec3::from(aabb.half_extents) * scale.abs())
-                        }))
+                        }));
+                        use crate::lamp_probe::{add, K};
+                        add(K::SoftenSearches, 1);
+                        add(K::SoftenVisits, visits);
+                        add(K::SoftenMatched, found.1 as u64);
+                        found
                     })
                     .0
             });
             if size > 0.0 {
                 sizes.insert(e, size);
             }
+        }
+        if let Some(t) = started {
+            crate::lamp_probe::add(crate::lamp_probe::K::SoftenNs, t.elapsed().as_nanos() as u64);
         }
         // Lamps gone: forgotten once there are many.
         if known.len() > 512 {

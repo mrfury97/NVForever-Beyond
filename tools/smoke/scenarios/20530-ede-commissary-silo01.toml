@@ -1,0 +1,28 @@
+[[scenario]]
+name = "ede-commissary-silo01"
+source = "issue #3031 (player report R-MRXMNF6P, build 0.8.0): at Hopeville Silo (NVDLC04Silo01) ED-E, put beside the Commissary Terminal by the console, only looked about and took no wheel command nor the terminal's button 1, the one that sends ED-E to unlock it (the message NVDLC04EDECommissaryLockedMSG; NVDLC04EDECommissarySCRIPT on button 1 adds NVDLC04EDEMoveToPlayerCommissary01: near the marker 0x0100DE8C, Use Weapon NVDLC04WeapEDEUnlockZapper on the terminal 0x0100AB4D; its OnHit NVDLC04EDEREF block completes NVDLC04MQ01a objective 25) [observed: fnvtool esm decode]. The report's log: ED-E went Normal -> Alert 'saw an ally fight 0017B04A ... 90687 units away' each time its search ended, a coyote the player had fought in the Mojave before Lonesome Road. Fixed by #3456 (teammates take up only the player's fights within their reach) and #4175 (unreachable alerts are given up); from the report's save, main zaps the terminal and Wait/Follow give ED-E its WAIT and DEFAULT packages"
+note = "The report's setup rebuilt from the data: ED-E hired in Goodsprings (enabled, moved to the player, its hire line INFO 0x04004D09 at 5 s) while a coyote (CrCoyote; the report's 0x0017B04A is a VSpawnTier1CoyoteSmall50, whose OblivionSpawnTestScript kills it on load when placed; health forced to 9999 at the console so it outlives the fight) fights the player 600 units off from 6 s; the player is moved to the silo's commissary at 12 s (ED-E comes along as a teammate) with the commissary's access trigger 0x0400AB53 disabled, so the terminal's button is the way in, as in the report. ED-E is put where the report's console put it, (435, 3482, 14255), at 16 s; the terminal is activated at 18 s and its button 1 given at 19 s; the wheel's Wait at 31 s and Follow at 39 s. Needs LonesomeRoad.esm (the ten masters), as the other add-on scenarios need theirs"
+areas = ["followers", "use-weapon", "alert", "lonesome-road"]
+paths = ["crates/fnv-ai/src/alert.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/followers.rs", "crates/fnv-game/src/provocation.rs", "engine/nvforever/src/use_weapon.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "3:start:NVDLC04MQ01a,3:stage:NVDLC04MQ01a:30,4:enable:NVDLC04EDEREF,4:moveto:NVDLC04EDEREF:player:0:150:0,5:info:0x04004D09:NVDLC04EDEREF,6:call:player:PlaceAtMe:CrCoyote:1,6.4:moveto:0xFF000000:player:0:600:0,6.6:call:0xFF000000:StartCombat:player,11:call:0x0400AB53:Disable,12:moveto:player:0x0400DE8C:-80:0:0,16:moveto:NVDLC04EDEREF:0x0400AB4D:-71:56:-100,18:activate:0x0400AB4D,19:button:1", NVF_PLAY_TEST_CONSOLE = "6.2:FF000000.forceav health 9999;6.3:close", NVF_PLAY_TEST_WHEEL = "30:open:NVDLC04EDEREF,31:stay_follow,33:close,38:open,39:stay_follow,41:close" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--npc-packages", "all"]
+run_seconds = 50
+order = [[
+  { re = 'npc combat: NVDLC04EDEREF \S+ fights 0xFF000000', label = "the setup: ED-E takes up the coyote's fight in Goodsprings" },
+  { re = 'ai \[.*\] NVDLC04EDEREF: put at \S+ \S+ \S+ in NVDLC04Silo01 with the player \(teammate\)', label = "the setup: ED-E comes to the silo with the player, the fight left behind" },
+  { re = 'script: message NVDLC04EDECommissaryLockedMSG', label = "the terminal is still locked: its message box asks for ED-E" },
+  { re = 'ai \[.*\] NVDLC04EDEREF: package NVDLC04EDEMoveToPlayerCommissary01', label = "button 1 gives ED-E its commissary package" },
+  { re = 'use weapon: NVDLC04EDEREF .* uses NVDLC04WeapEDEUnlockZapper on 0x0400AB4D', label = "ED-E reaches its marker and zaps the terminal" },
+  { text = 'script: NVDLC04MQ01a objective 25 completed true', label = "the terminal's OnHit block unlocks it" },
+  { re = 'companion wheel: stay_follow \(Wait Here\): NVDLC04EDEREF says \S+ \(FollowersWait\)', label = "Wait on the wheel" },
+  { re = 'ai \[.*\] NVDLC04EDEREF: package NVDLC04EDEFollowPlayerWAIT', label = "ED-E waits" },
+  { re = 'companion wheel: stay_follow \(Follow\): NVDLC04EDEREF says \S+ \(FollowersLetsGo\)', label = "Follow on the wheel" },
+  { re = 'ai \[.*\] NVDLC04EDEREF: package NVDLC04EDEFollowPlayerDEFAULT', label = "ED-E follows again" },
+]]
+expect = [
+  { re = 'script: NVDLC04EDEREF moved to Some\(0x04002ADF\) \[43\d\.', label = "ED-E is put where the report's console put it" },
+]
+forbid = [
+  { re = 'alert: NVDLC04EDE \S+ Normal → Alert: saw an ally fight \S+, value [\d.]+, \d{5,} units away', label = "ED-E in the silo takes up a fight left in the Mojave (the report's loop)" },
+  { re = 'companion wheel: \S+ \(.*\): failed', label = "a wheel command failed" },
+]

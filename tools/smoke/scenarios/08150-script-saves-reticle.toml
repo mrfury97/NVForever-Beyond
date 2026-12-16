@@ -1,0 +1,17 @@
+[[scenario]]
+name = "script-saves-reticle"
+source = "docs/outstanding.md §1 rows 2 and 12 (2026-10-18): SystemSave writes the one system slot, ForceSave a new save by hand, PlaceAtReticle places where the crosshair hits (docs/spec-notes/script-saves-and-reticle.md)"
+areas = ["save", "script"]
+paths = ["engine/nvf-play/src/save.rs", "engine/nvf-play/src/activate.rs", "crates/fnv-save/", "crates/fnv-game/src/functions/ui.rs", "crates/fnv-game/src/functions/objects.rs", "crates/fnv-game/src/functions/senses.rs"]
+env = { NVFOREVER_HOME = "script-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "10:0:-30", NVF_PLAY_TEST_CONSOLE = "12:player.placeatreticle Stimpak 2;12.5:player.placeatreticle Stimpak 1 0 1;13:systemsave;14:forcesave;16:systemsave;18:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 21
+expect = [
+  { re = 'console: PlaceAtReticle on player >> 0xFF[0-9A-F]{6}', label = "a reference is created where the crosshair hits the ground (the console names a created reference by its ID, as for PlaceAtMe)" },
+  { re = 'dropped reference 0xFF[0-9A-F]{6} drawn: meshes.clutter.health.stimpak01\.nif', label = "the placed Stimpak is drawn" },
+  { re = 'console: PlaceAtReticle on player >> none', label = "nothing is placed when the ground is beyond maxDistance" },
+  { text = "save: SystemSave asked by a script", min = 2, label = "both SystemSave calls are taken" },
+  { re = 'save: wrote .*systemsave\.nvfsave \(system, ', min = 2, label = "the system slot is written each time" },
+  { re = 'save: ForceSave asked by a script: "Save \d+"', label = "ForceSave names a new save" },
+  { re = 'save: wrote .*Save \d+\.nvfsave \(manual, ', label = "ForceSave's save is written" },
+]

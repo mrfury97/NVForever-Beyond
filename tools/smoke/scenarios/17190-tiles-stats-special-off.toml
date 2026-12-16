@@ -1,0 +1,17 @@
+[[scenario]]
+name = "tiles-stats-special-off"
+source = "[design] pipboy.md section 5.1.1: without the switch the page is the hand-built one on the device: nothing of the tile page runs, and its keys, pointer, tabs and log lines work as before"
+note = "the same steps and times as tiles-stats-special, at the hand-built places. Shots to compare with it."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvforever/src/pipboy_arm.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_KEYS = "29:s,37:a,38:d", NVF_PLAY_TEST_CONSOLE = "22.5:player.equipitem 00015038;22.8:close", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=1,30.5:point=200:240,32:click=200:344,33.5:point=off,34:click=500:651,36:tab=1,39:close,41:open,43:close", NVF_PLAY_TEST_SHOTS = "28:tiles_stats_off_device.png,31:tiles_stats_off_device_row.png,35:tiles_stats_off_device_skills.png,42:tiles_stats_off_device_reopened.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 46
+expect = [
+  { re = 'tiles: StatsMenu|StatsMenu drawn by hand', count = 0, label = "switch off, on the device: nothing of the tile page runs without its switch" },
+  { re = 'pipboy stats: LVL \S+, HP \S+, AP \S+, XP \S+; 7 S\.P\.E\.C\.I\.A\.L\.', min = 3, label = "switch off, on the device: the summary as before" },
+  { re = 'pipboy stats: S\.P\.E\.C\.I\.A\.L\.: Perception \d+\S* ?\S* ?selected', label = "switch off, on the device: a key selects, the page's own keys and log line" },
+  { re = 'pipboy stats: S\.P\.E\.C\.I\.A\.L\.: Endurance \d+\S* ?\S* ?selected', label = "switch off, on the device: the pointer moved onto row 2 selects it" },
+  { re = 'pipboy stats: S\.P\.E\.C\.I\.A\.L\.: Intelligence \d+\S* ?\S* ?selected', label = "switch off, on the device: a click on row 4 selects it" },
+  { text = "pipboy: STATS Skills", min = 1, label = "switch off, on the device: a click on the tab line goes to the next tab, hand-built" },
+]

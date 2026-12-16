@@ -1,0 +1,12 @@
+[[scenario]]
+name = "render-diagnostics-frame-times"
+source = "docs/design/frame-rate-audit.md §1 (profiling options together) and issue #1275: --log-frame-times enables the graphics frame-time path and its render diagnostics registration"
+note = "Source-reviewed on pinned Bevy 0.20.1; default-build frame-time startup/output verification passes; broader profiling validation remains"
+areas = ["renderer", "graphics", "profiling"]
+paths = ["engine/nvforever/src/graphics.rs", "engine/nvforever/src/profile.rs"]
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--log-frame-times", "2"]
+run_seconds = 15
+expect = [
+  { re = '\bframe time: \d', min = 1, label = "frame-time logging is enabled" },
+  { re = '\bprofile: \d', max = 0, label = "profile reporting remains disabled" },
+]

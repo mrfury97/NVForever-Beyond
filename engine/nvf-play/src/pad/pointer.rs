@@ -91,21 +91,28 @@ pub fn step(p: PadPointer, f: Frame) -> PadPointer {
 #[allow(clippy::too_many_arguments)]
 pub fn follow(
     bindings: Option<Res<Bindings>>,
-    pads: Query<&Gamepad>,
+    pads: Query<(Entity, &Gamepad)>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut moved: MessageReader<CursorMoved>,
     mut wheel: MessageReader<MouseWheel>,
     mut pointer: ResMut<PadPointer>,
     mut before: Local<Option<InputDevice>>,
-    mut pushed: Local<bool>,
+    mut pushed: Local<std::collections::HashMap<Entity, [bool; 2]>>,
 ) {
     let device = bindings.map_or(InputDevice::KeyboardMouse, |b| b.device);
     let controller = device == InputDevice::Controller;
     let became_controller = controller && *before != Some(InputDevice::Controller);
     *before = Some(device);
-    let push = pads.iter().any(|g| g.left_stick().length() > super::STICK_DEAD || g.right_stick().length() > super::STICK_DEAD);
-    let pad = pads.iter().any(|g| g.get_just_pressed().next().is_some()) || (push && !*pushed);
-    *pushed = push;
+    let mut stick_edge = false;
+    let mut next_pushed = std::collections::HashMap::new();
+    for (e, g) in &pads {
+        let now = [g.left_stick().length() > super::STICK_DEAD, g.right_stick().length() > super::STICK_DEAD];
+        let prev = pushed.get(&e).copied().unwrap_or_default();
+        stick_edge |= (now[0] && !prev[0]) || (now[1] && !prev[1]);
+        next_pushed.insert(e, now);
+    }
+    *pushed = next_pushed;
+    let pad = pads.iter().any(|(_, g)| g.get_just_pressed().next().is_some()) || stick_edge;
     let travel: f32 = moved.read().map(|m| m.delta.map_or(0.0, |d| d.length())).sum();
     let wheeled = wheel.read().count() > 0;
     let mouse_used = wheeled || mouse.get_just_pressed().next().is_some();
@@ -180,5 +187,144 @@ mod tests {
         app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, GamepadButton::DPadDown, 1.0)));
         app.update();
         assert!(app.world().resource::<PadPointer>().asleep(), "the D-pad pressed");
+    }
+
+    fn pointer_hover_scene() -> (App, Entity, Entity, Entity) {
+        use crate::ui_pointer::{Button, PointerState, UiPointerPlugin};
+        use bevy::app::{HierarchyPropagatePlugin, PropagateSet};
+        use bevy::camera::{visibility::VisibilityPlugin, ComputedCameraValues, RenderTargetInfo};
+        use bevy::input::InputSystems;
+        use bevy::ui::{update::propagate_ui_target_cameras, ui_surface::UiSurface, ComputedUiRenderTargetInfo, UiScale, UiStack, UiSystems};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, bevy::asset::AssetPlugin::default(), bevy::transform::TransformPlugin, bevy::text::TextPlugin));
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+            .add_plugins((
+                VisibilityPlugin,
+                HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(PostUpdate),
+                HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(PostUpdate),
+                UiPointerPlugin,
+            ))
+            .init_resource::<UiScale>()
+            .init_resource::<UiSurface>()
+            .init_resource::<UiStack>()
+            .init_resource::<PadPointer>()
+            .init_resource::<Bindings>()
+            .add_message::<CursorMoved>()
+            .add_systems(PostUpdate, (ApplyDeferred, propagate_ui_target_cameras, bevy::ui::ui_layout_system).chain())
+            .add_systems(PreUpdate, follow.after(InputSystems).before(UiSystems::Focus));
+        app.world_mut().resource_mut::<Bindings>().device = InputDevice::Controller;
+        app.configure_sets(PostUpdate, PropagateSet::<ComputedUiTargetCamera>::default().after(propagate_ui_target_cameras).before(bevy::ui::ui_layout_system));
+        app.configure_sets(PostUpdate, PropagateSet::<ComputedUiRenderTargetInfo>::default().after(propagate_ui_target_cameras).before(bevy::ui::ui_layout_system));
+
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera2d,
+                Camera {
+                    computed: ComputedCameraValues {
+                        target_info: Some(RenderTargetInfo { physical_size: UVec2::splat(400), scale_factor: 1.0 }),
+                        ..default()
+                    },
+                    ..default()
+                },
+            ))
+            .id();
+        let window = app.world_mut().spawn((Window { resolution: bevy::window::WindowResolution::new(400, 400), ..default() }, bevy::window::PrimaryWindow)).id();
+        let button = app
+            .world_mut()
+            .spawn((
+                Button,
+                Node { position_type: PositionType::Absolute, left: px(20.0), top: px(20.0), width: px(100.0), height: px(50.0), ..default() },
+                UiTargetCamera(camera),
+            ))
+            .id();
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        for _ in 0..4 {
+            app.update();
+        }
+        let mut stack = app.world_mut().resource_mut::<UiStack>();
+        stack.uinodes = vec![button];
+        stack.partition.clear();
+        stack.partition.push(0..1);
+        app.world_mut().get_mut::<Window>(window).unwrap().set_cursor_position(Some(Vec2::splat(40.0)));
+        app.update();
+        assert!(app.world().resource::<PadPointer>().asleep());
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), PointerState::None);
+        (app, window, button, pad)
+    }
+
+    fn wake_with_mouse(app: &mut App, window: Entity, button: Entity) {
+        use crate::ui_pointer::PointerState;
+        app.world_mut().get_mut::<Window>(window).unwrap().set_cursor_position(Some(Vec2::splat(40.0)));
+        app.world_mut().write_message(CursorMoved { window, position: Vec2::splat(40.0), delta: Some(Vec2::new(WAKE_TRAVEL + 2.0, 0.0)) });
+        app.update();
+        assert!(!app.world().resource::<PadPointer>().asleep(), "mouse travel >= WAKE_TRAVEL wakes pointer");
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), PointerState::Hovered);
+    }
+
+    fn set_axis(app: &mut App, pad: Entity, axis: GamepadAxis, value: f32) {
+        use bevy::input::gamepad::{RawGamepadAxisChangedEvent, RawGamepadEvent};
+        app.world_mut().write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(pad, axis, value)));
+    }
+
+    #[test]
+    fn second_stick_crossing_dead_zone_sleeps_pointer_and_clears_hover_while_first_held() {
+        use crate::ui_pointer::PointerState;
+
+        // Hold left stick -> wake via >= 8 px mouse travel -> cross right stick dead zone -> sleeps & clears hover.
+        let (mut app, window, button, pad) = pointer_hover_scene();
+        set_axis(&mut app, pad, GamepadAxis::LeftStickX, 0.8);
+        app.update();
+        assert!(app.world().resource::<PadPointer>().asleep());
+
+        wake_with_mouse(&mut app, window, button);
+        // Holding left stick steady alone keeps pointer awake.
+        app.update();
+        assert!(!app.world().resource::<PadPointer>().asleep());
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), PointerState::Hovered);
+
+        // Cross right stick dead zone while left stick stays held.
+        set_axis(&mut app, pad, GamepadAxis::RightStickX, 0.8);
+        app.update();
+        assert!(app.world().resource::<PadPointer>().asleep(), "right stick crossing puts pointer to sleep");
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), PointerState::None, "hover cleared on sleep");
+
+        // Reverse sticks: hold right stick -> wake via mouse -> cross left stick dead zone -> sleeps & clears hover.
+        let (mut app, window, button, pad) = pointer_hover_scene();
+        set_axis(&mut app, pad, GamepadAxis::RightStickY, 0.8);
+        app.update();
+        wake_with_mouse(&mut app, window, button);
+
+        set_axis(&mut app, pad, GamepadAxis::LeftStickY, 0.8);
+        app.update();
+        assert!(app.world().resource::<PadPointer>().asleep(), "left stick crossing puts pointer to sleep");
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), PointerState::None, "hover cleared on sleep");
+    }
+
+    #[test]
+    fn neutral_return_and_button_press_controls_sleep_woken_pointer() {
+        use crate::ui_pointer::PointerState;
+        use bevy::input::gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent};
+
+        // Neutral-first control: left stick held -> released to neutral -> wake -> left stick pushed again -> sleeps.
+        let (mut app, window, button, pad) = pointer_hover_scene();
+        set_axis(&mut app, pad, GamepadAxis::LeftStickX, 0.8);
+        app.update();
+        set_axis(&mut app, pad, GamepadAxis::LeftStickX, 0.0);
+        app.update();
+        wake_with_mouse(&mut app, window, button);
+        set_axis(&mut app, pad, GamepadAxis::LeftStickX, 0.8);
+        app.update();
+        assert!(app.world().resource::<PadPointer>().asleep());
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), PointerState::None);
+
+        // Button press control while stick is held still puts woken pointer back to sleep.
+        wake_with_mouse(&mut app, window, button);
+        app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, GamepadButton::South, 1.0)));
+        app.update();
+        assert!(app.world().resource::<PadPointer>().asleep());
+        assert_eq!(*app.world().get::<PointerState>(button).unwrap(), PointerState::None);
     }
 }

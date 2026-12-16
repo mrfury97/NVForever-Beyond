@@ -1,0 +1,14 @@
+[[scenario]]
+name = "tiles-stats-general-holds"
+source = "[design] pipboy.md section 5.1.2: General's mode holds across a tab change and a closing of the Pip-Boy [observed: private job run07b_stats]; only the first entry opens on reputations"
+note = "the switch at 30 s, Perks and back by the aid, a close and a reopening; the model's own view, so nothing writes the mode but the switch."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=4,30:click=840:120,32:tab=3,33:tab=4,35:close,37:open,38:page=stats,39:tab=4,41:close", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 44
+expect = [
+  { text = "tiles: StatsMenu Switch on its tiles", count = 1, label = "the one switch" },
+  { text = "pipboy stats: General (Reputation)", count = 1, label = "the first entry only: the model's own log line" },
+]
+order = [[{ text = "tiles: StatsMenu Switch on its tiles" }, { re = 'General \(General\) from tiles: 43 rows' }, "pipboy: STATS Perks", { re = 'General \(General\) from tiles: 43 rows', label = "back from Perks in the same mode" }, "pipboy: down", { re = 'General \(General\) from tiles: 43 rows', label = "reopened in the same mode" }, "pipboy: down"]]

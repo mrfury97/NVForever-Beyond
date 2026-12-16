@@ -1,0 +1,40 @@
+[[scenario]]
+name = "rtgi-made-volume"
+source = "[design, #3009] docs/design/rtgi-volume.md: a bounce light volume made by hand (engine/nvforever/src/rtgi_volume/made.rs), bound the way a solved one will be: the empty texture under the start's screen, the made one after it with the same view key; the pipelines that read it are there, none failed, and a compute pass's reads of it on the GPU are within their bounds of the CPU's"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_*", "engine/nvforever/src/rtgi_volume/**", "engine/nvforever/src/lights.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvf-rtgi/src/volume.rs",
+  "engine/nvf-assets/src/nif_material*", "engine/vendor/bevy_pbr/src/render/mesh*.rs",
+]
+# No pipeline or composed shader of an earlier run, none kept for a later one; no scripts, so that the
+# visit is the same from its first frame (the game's token may come in the frame the screen settles,
+# which is late: the stock light).
+env = { NVF_PLAY_SCRIPTS = "0", NVF_PLAY_DEBUG_RTGI_MADE = "1", NVF_PIPELINE_CACHE = "0" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+order = [[
+  "lights: RTGI volume hook installed",
+  { re = 'rtgi: cell [0-9A-F]{8}, revision 1: the empty texture of \[3, 3, 12\] bound', label = "the empty texture is bound under the start's screen" },
+  "loading screen down after",
+  { re = 'rtgi: cell [0-9A-F]{8}, revision 1: a solved texture of \[5, 4, 24\] bound', label = "the made one takes its place when the screen is down" },
+  { re = 'rtgi: readback ', label = "the GPU's reads come back" },
+]]
+expect = [
+  { re = 'rtgi: pipelines that read the volume: (?P<n>\d+) there, 0 to come, 0 failed', range = [1, 100000], label = "at least one pipeline that reads is there and none failed" },
+  { text = "rtgi: readback passed: 96 reads", count = 1, label = "every read on the GPU is within its bound of the CPU's" },
+  { re = 'rtgi: \d+ allocations, \d+ uploads, \d+ binds, 1 dispatches; view bind groups \d+, with RTGI entries (?P<n>\d+)', range = [1, 100000000], label = "view bind groups were made with the three entries" },
+]
+forbid = [
+  { text = "rtgi: readback FAILED", label = "a read beyond its bound, or no pipeline to read with" },
+  { text = "rtgi: unbound", label = "it stays bound" },
+  { text = "asked for with no screen up", label = "it is bound under the start's screen" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads failed for good" },
+  { re = 'rtgi: .*; the stock light', label = "the hook or the device refused it" },
+  { text = "hook's anchors not found", label = "the lighting hooks apply" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the volume bound" },
+  { text = "GPU validation error", label = "a validation error with the volume bound" },
+  { text = "Shader validation error", label = "a shader that reads the volume does not compile" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+]

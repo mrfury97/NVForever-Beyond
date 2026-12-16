@@ -33,7 +33,8 @@ any number of `CTDA` conditions; `ANAM` (required); `DATA` (required).
   1 Movement, 2 Left Arm, 3 Left Hand, 4 Weapon, 5 Weapon Up, 6 Weapon Down,
   7 Special Idle, 20 Whole Body, 21 Upper Body [documented: xEdit wbIdleAnam]. xEdit names
   bit 0x40 "Loose Idle" and prints "Must return a file" when bit 0x80 is clear
-  [documented]; what the engine does with either bit is not known (§5). The reader keeps
+  [documented]; the GECK wiki says what that flag does (idles.md §9, read by the tree
+  walks since #7378); what the engine does with 0x40 is not known (§5). The reader keeps
   the byte raw (`Idle::group_raw`) and exposes `section()` and `group_high_bits()`.
 - **MODL** is relative to `meshes\` [observed: every name resolves under `meshes\`, §2.2].
 
@@ -206,7 +207,8 @@ it also documents Loop Forever, without saying how it is stored.
 
 1. **Bits 0x40 / 0x80 of the IDLE group byte**: xEdit calls 0x40 "Loose Idle" and links
    0x80 to "must return a file". 441 records set 0x40 (414 Special Idles); 93 set 0x80.
-   Do you know (GECK UI, wiki) what they do?
+   Do you know (GECK UI, wiki) what they do? 0x80 answered by the GECK wiki (idles.md §9,
+   #7378); 0x40 still open.
 2. **Tree walk**: is the reading in §2.2 right — roots in previous-chain order, first
    passing node, first passing leaf? A capture could settle it (§7).
 3. **Childless roots** (452, 244 named `Loose…`): played only on request (scripts,

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "helipad-ladder-landing-crosshair"
+source = "[observed: supplied main-session run 2026-11-14 23:14, ov15/smoke-2528b/*.log] from the landing (spot 3, settled feet near (67950,19440,4802)), heading 236 pitch -60 picked the plain ladder 00164C65 (no XTEL) with Open / Ladder; [design: pick::to_load_twin, #2528] a plain door yields to the load door within TWIN_REACH of it, the teleporting ladder 00164C64"
+note = "[hypothesis, #2528] Not run when written (a cloud session without game data); the view repeats the 2026-11-14 sweep's look 7 at spot 3 (GOTO at deck height settled on the landing then). That the original offers the teleporting member from this side is observer check 171."
+areas = ["activation", "hud"]
+paths = ["engine/nvf-play/src/activate.rs", "engine/nvf-play/src/activate/pick.rs", "engine/nvf-play/src/reticle.rs", "engine/nvf-play/src/activate/outcome.rs", "crates/fnv-sim/src/refs.rs", "crates/fnv-sim/src/world.rs", "docs/spec-notes/cells-refs.md"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOTO = "1:67950:19440:5101", NVF_PLAY_TEST_LOOK = "4:236:-60", NVF_PLAY_TEST_ACTIVATE = "8" }
+args = ["--play", "--pos=67950,19440,5101", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'target 0x00164C64 .*by (?:Collision|Bounds)', label = "landing crosshair: the teleporting ladder is the target, not the plain one beside it" },
+  { re = '(?:activate 0x00164C64 .*Teleported \{ to_door: 0x00164C63|script: \S+ activated by \S+: .*"result":"teleported".*"to_door":"0x00164C63")', label = "landing crosshair: E takes the player along the ladder" },
+]
+forbid = [
+  { re = 'target 0x00164C65 ', label = "landing crosshair: the plain ladder never takes the crosshair" },
+  { re = 'activate 0x00164C65 .*DoorToggled', label = "landing crosshair: no ladder toggles open or closed" },
+]

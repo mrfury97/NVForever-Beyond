@@ -51,7 +51,20 @@ pub struct ModelCache {
 
 impl ModelCache {
     fn slot(&self, path: &str) -> Arc<OnceLock<ModelResult>> {
-        self.map.lock().unwrap_or_else(|e| e.into_inner()).entry(path.to_ascii_lowercase()).or_default().clone()
+        use crate::perf_probe::{add, on, K};
+        let started = on().then(std::time::Instant::now);
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let before = started.map(|_| map.len());
+        let slot = map.entry(path.to_ascii_lowercase()).or_default().clone();
+        if let (Some(t), Some(n)) = (started, before) {
+            // The lower-case key is made on every lookup, hit or miss (#7557).
+            add(K::ModelLookups, 1);
+            add(K::ModelKeys, 1);
+            add(K::ModelNew, (map.len() > n) as u64);
+            drop(map);
+            add(K::ModelLockNs, t.elapsed().as_nanos() as u64);
+        }
+        slot
     }
 
     fn read(&self, data: &GameData, path: &str, times: &mut LoadTimes) -> ModelResult {
@@ -417,7 +430,9 @@ pub fn cell(src: &Source, job: &Job) -> Prepared {
 /// not modelled, so the parts fell apart, and the reference is drawn where it was placed
 /// whatever its bodies do. Tallied as `jointed_held`. A destroyed car's hulk
 /// (`vehicles\carhulk01.nif`: doors, hood, trunk, chassis, no constraints) is held so
-/// too, until the drawing lets its parts fall (nvforever `wrecks.rs`).
+/// too, until the drawing lets its parts fall (nvforever `wrecks.rs`), and so is a
+/// moveable static of loose parts a script enables (Calvert Mansion's ceiling planks,
+/// #7224: `script_draw::ScriptDrawnLoose`), let go awake once its collision is in.
 fn hold_jointed(objects: &mut [fnv_collide::CollisionObject], tallies: &mut Vec<&'static str>) {
     use fnv_collide::Motion;
     if objects.iter().filter(|o| o.motion == Motion::Dynamic).count() < 2 {
@@ -456,10 +471,17 @@ pub(super) fn join_jointed_item(base_sig: Option<[u8; 4]>, objects: &mut Vec<Col
 /// §5.1): its collision objects put where the drawing puts their nodes
 /// (`nvforever::clutter_pose`), entry k on object k's node under its parent, the other nodes
 /// as in the file. The same count rule as the drawing (`fnv_world::xrgd::matching`, so a
-/// skeleton part copied with a whole skeleton's `XRGD` poses from the first entries).
-/// `false` (objects untouched) when the entries do not fit.
+/// skeleton part copied with a whole skeleton's `XRGD` poses from the first entries, and
+/// a lone body on the mesh root from its first, issue #6068). A body on the mesh root
+/// keeps the reference's place (`NodeTree::pose_objects`). `false` (objects untouched)
+/// when the entries do not fit, or when every body is on the root (nothing to move: the
+/// file's own pose, as the drawing's `clutter_pose::drawn` leaves it).
 pub(super) fn pose_stored(tree: &NodeTree, bones: &[fnv_world::xrgd::Bone], objects: &mut [CollisionObject]) -> bool {
-    let Ok(n) = fnv_world::xrgd::matching(bones.len(), objects.len()) else { return false };
+    if objects.iter().all(|o| tree.is_root(o.node_block)) {
+        return false;
+    }
+    let lone_on_root = matches!(objects, [one] if tree.is_root(one.node_block));
+    let Ok(n) = fnv_world::xrgd::matching(bones.len(), objects.len(), lone_on_root) else { return false };
     let bones = &bones[..n];
     if !bones.iter().all(|b| b.position.iter().chain(&b.angles).all(|v| v.is_finite())) {
         return false;

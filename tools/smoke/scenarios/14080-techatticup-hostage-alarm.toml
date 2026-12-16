@@ -1,0 +1,25 @@
+[[scenario]]
+name = "techatticup-hostage-alarm"
+kind = "tool"
+source = "issue #2926: the headless walkthrough crates/fnv-game/walkthrough/techatticup-hostages-2926.actions.json frees both Techatticup hostages through their message boxes; each one's SendAssaultAlarm Player CaesarsLegionTechMineFaction must not turn the hostage, and the second box must open"
+areas = ["quests", "scripts", "crime"]
+paths = ["crates/fnv-game/walkthrough/techatticup-hostages-2926.actions.json", "crates/fnv-game/src/crime.rs", "crates/fnv-game/src/runner.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/techatticup-hostages-2926.actions.json"]]
+expect = [
+  { json = "observations.?label=hostages: VTechatticup 10.stage", equals = 10, label = "techatticup-hostage-alarm: VTechatticup 10 from Renolds" },
+  { json = "events.?kind=message_shown.message", equals = "0x001231B8", count = 2, label = "techatticup-hostage-alarm: TecMineHostageMSG shown twice: the first hostage's box, then the second's (none skipped by a fight)" },
+  { json = "observations.?label=hostages: first hostage alarmed.value", equals = 0.0, label = "techatticup-hostage-alarm: the first hostage is not alarmed after its alarm on the Legion" },
+  { json = "observations.?label=hostages: player in combat after the first.value", equals = 0.0, label = "techatticup-hostage-alarm: the player is not in combat after the first" },
+  { json = "observations.?label=hostages: raider 5 alarmed before.value", equals = 0.0, label = "techatticup-hostage-alarm: raider 5 is not alarmed before the untie" },
+  { json = "observations.?label=hostages: raider 5 alarmed after the first.value", equals = 1.0, label = "techatticup-hostage-alarm: raider 5 (the faction's first member, 0x0011F654) is alarmed by the first hostage's alarm" },
+  { json = "events.?kind=assault_alarm.victim", equals = "0x0011F654", count = 2, label = "techatticup-hostage-alarm: both alarms pick TecLegionaryRaider5REF as the victim" },
+  { json = "observations.?label=hostages: raider 5 disabled.value", equals = 0.0, label = "techatticup-hostage-alarm: probe: raider 5 is enabled" },
+  { json = "observations.?label=hostages: raider 5 dead.value", equals = 0.0, label = "techatticup-hostage-alarm: probe: raider 5 is alive" },
+  { json = "observations.?label=hostages: raider 5 in the mine's faction.value", equals = 1.0, label = "techatticup-hostage-alarm: probe: raider 5 is in CaesarsLegionTechMineFaction" },
+  { json = "observations.?label=hostages: second hostage alarmed.value", equals = 0.0, label = "techatticup-hostage-alarm: the second hostage is not alarmed" },
+  { json = "observations.?label=hostages: VTechatticup 20.stage", equals = 20, label = "techatticup-hostage-alarm: both freed: stage 20" },
+  { json = "observations.?label=hostages: VTechatticup 20.var.NumHostages", equals = 2.0, label = "techatticup-hostage-alarm: both freed: NumHostages 2" },
+  { json = "steps.*.error", count = 0, label = "techatticup-hostage-alarm: no step fails" },
+  { json = "given_errors.*", count = 0, label = "techatticup-hostage-alarm: no given fails" },
+]
+manual = "#2926 probe: run once by hand with NVFOREVER_LOG=fnv_game::crime=info; each hostage's 'assault alarm: faction 0x001400F9 ...' line gives the victim and the members not present or dead"

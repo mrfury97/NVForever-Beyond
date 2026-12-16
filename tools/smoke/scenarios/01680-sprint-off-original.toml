@@ -1,0 +1,15 @@
+[[scenario]]
+name = "sprint-off-original"
+source = "#3000 (engine/nvf-play/src/sprint.rs, engine/nvf-play/src/bindings.rs): with Sprint off (the default) Left Shift is Run's as in the original: held while running it walks, and nothing sprints or spends AP for it; Sprint has no key"
+areas = ["player-body"]
+paths = ["engine/nvf-play/src/sprint.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/bindings.rs"]
+env = { NVF_PLAY_TEST_MOVE = "5:1:0,12:0:0", NVF_PLAY_TEST_KEYS = "6:shift:4" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 13
+expect = [
+  { text = "advanced movement: Global Toggle on, Movement Inertia off, Weapon Handling off, Advanced Recoil on, Animation Smoothing off, Sprint off", label = "Sprint off by default" },
+  { text = "controls: Sprint off; Sprint's key None, Run's Left Shift", label = "Run on Left Shift, Sprint with no key" },
+]
+forbid = [
+  { re = 'sprint: (started|ended|test aid|out of breath)', label = "nothing of the sprint with its switch off" },
+]

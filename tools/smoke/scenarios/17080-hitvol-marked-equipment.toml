@@ -1,0 +1,27 @@
+[[scenario]]
+name = "hitvol-marked-equipment"
+source = "issue #1388 (engine/nvf-play/src/hitvol.rs, module notes): the bounds walk only the meshes with the ActorBoundsCandidate mark; the comparison aid walks every RefVisual as well, each frame, and must find no actor mesh or bounds the marked walk does not; each actor named here must have a volume from its meshes after its change"
+note = "the npc-equip-drawn run: Sunny's armour and rifle are replaced. The armour's line must say it put parts on, the armor among them, and a line before the rifle comes off must count new meshes of hers: nothing else of hers changes then, and a mesh counts once it has bounds and her RefVisual. Then meshes go with the rifle and come with it again, each with meshes shown and a volume. New and gone are counted, not the net change, because the old and new armour can fall in one frame, as the order of follow_inventory and sync_volumes is not fixed. Her package has Weapons Unequipped by then (alert.rs hides the Weapon node), so the rifle's meshes are hidden and only the number of all her meshes moves. Which part a new mesh is the log does not say: the outfits tests read the replacement entities themselves"
+areas = ["combat", "actors"]
+paths = ["engine/nvf-play/src/hitvol.rs"]
+env = { NVF_PLAY_TEST_HITVOL_COMPARE = "1", NVF_PLAY_TEST_HITVOL_SCAN = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "5:00104E85", NVF_PLAY_TEST_SCRIPT = "3:moveto:player:SunnyRef:0:-160:0,8:call:SunnyRef:AddItem:0x000EF1CB:1,9:call:SunnyRef:EquipItem:0x000EF1CB,12:call:SunnyRef:UnequipItem:0x0007EA24,14:call:SunnyRef:EquipItem:0x0007EA24", NVF_PLAY_TEST_SHOTS = "7,11,13,16" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 20
+order = [[
+  { re = 'outfit: actor 00104E85: armour 0x00020423 taken off, 0x000EF1CB put on; [1-9]\d* part\(s\) put on \(.*\barmor\b' },
+  { re = 'hitvol compare: actor 00104E85 has [1-9]\d* of \d+ meshes shown and a volume; [1-9]\d* new, ' },
+  "outfit: actor 00104E85: weapon 0x0007EA24 no longer held",
+  { re = 'hitvol compare: actor 00104E85 has [1-9]\d* of \d+ meshes shown and a volume; \d+ new, [1-9]\d* gone' },
+  "outfit: actor 00104E85: weapon 0x0007EA24 now held",
+  { re = 'hitvol compare: actor 00104E85 has [1-9]\d* of \d+ meshes shown and a volume; [1-9]\d* new, ' },
+]]
+expect = [
+  { re = 'hitvol compare summary: frames=(?P<n>\d+)', range = [60, 100000000], label = "the comparison ran through the run (equipment)" },
+  { re = 'hitvol compare summary: .* with_actors=(?P<n>\d+)', range = [60, 100000000], label = "with actors drawn (equipment)" },
+  { re = 'hitvol compare summary: .* left_out_most=(?P<n>\d+)', range = [1, 100000000], label = "the mark spares the walk meshes that are no actors' (equipment)" },
+  { re = 'hitvol compare summary: .* accepted_most=(?P<n>\d+)', range = [1, 100000000], label = "actor meshes were accepted (equipment)" },
+  { re = 'hitvol compare summary: .* missed=0 mismatched=0 volume_ids_wrong=0', label = "the marked walk finds every actor mesh, the bounds used are those of every mesh, the ids with a volume those of the actors kept (equipment)" },
+  { re = 'hitvol compare: (missed entity|bounds of reference|volume ids differ)', count = 0, label = "nothing named as missed (equipment)" },
+  { re = 'hitvol scan: matched=\d+ visible=\d+ accepted=(?P<n>\d+) actors=\d+', range = [1, 100000000], label = "the walk's counts are logged, with actor meshes among them (equipment)" },
+  "hitvol scan summary: ",
+]

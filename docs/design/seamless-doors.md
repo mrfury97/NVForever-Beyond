@@ -329,5 +329,5 @@ All [design, #5771].
 - The smoke scenarios `seamless-door-*` and `seamless-gate-*` check it in game, from the
   log and from frames of the black and the cuts. They bound a held black by the rule (the
   swap no sooner than `FADE_OUT`) and by what it logs it waited for, not by wall time,
-  which other games running beside them stretch (`tools/smoke/scenarios.toml`). [design,
+  which other games running beside them stretch (`tools/smoke/scenarios/`). [design,
   #5771]

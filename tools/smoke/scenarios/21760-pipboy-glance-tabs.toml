@@ -1,0 +1,19 @@
+[[scenario]]
+name = "pipboy-glance-tabs"
+source = "[design, #4748, #5023: Q and E change the page, the arrows only the tabs] engine/nvf-play/src/pipboy/glance.rs: the glance is the real Pip-Boy held live: it comes up on the page the Pip-Boy last showed (ITEMS), Q (the glance's previous-page key) shows STATS, E (next page) ITEMS again, Right the Apparel tab, E DATA, and its key puts it down; the stills show the screen"
+note = "First person in NCR trooper armour on the Goodsprings road at noon. The glance's control ships unbound: the settings aid binds it to G during a pause from 2 to 4 s; G at 6 s, Q at 8 s, E at 9.5 s, Right at 11 s, E at 11.8 s, G at 12.5 s. Q is Auto Move and E Activate in the game and both idle while the glance is up. The words are the Pip-Boy's own tab names (the game's strings where it defines them), so the expectations ignore case. The state stays Playing: the full Pip-Boy's open line (`menu: open`) never appears"
+areas = ["pipboy", "hud"]
+paths = ["engine/nvf-play/src/pipboy/glance.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/bindings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000EE692", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "2.5:PipBoyGlance,3:bind:Pip-Boy Glance=G", NVF_PLAY_TEST_KEYS = "6:g,8:q,9.5:e,11:right,11.8:e,12.5:g", NVF_PLAY_TEST_SHOTS = "7.5:glance_items.png,9:glance_stats.png,10.5:glance_weapons.png,11.5:glance_apparel.png,12.2:glance_map.png,14.5:glance_put_away.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = '(?i)pipboy glance: up, items weapons', label = "the glance comes up on the ITEMS page" },
+  { re = '(?i)pipboy: stats ', label = "Q shows the STATS page (previous page)" },
+  { re = '(?i)pipboy: items weapons', label = "E shows the ITEMS page again (next page)" },
+  { re = '(?i)pipboy: items apparel', label = "Right steps the ITEMS page's tab to Apparel" },
+  { re = '(?i)pipboy: data ', label = "E shows the DATA page" },
+  { re = 'pipboy glance: down(?! \()', label = "its key puts it down" },
+]
+forbid = ["menu: open Inventory"]
+manual = "glance_items.png: the ITEMS page's list and the selected item's card on the raised Pip-Boy; glance_stats.png: the STATS page; glance_map.png: the DATA page; glance_put_away.png: the arm down, the crosshair back"

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "lakelurk-rests-on-bed"
+source = "issue #2980 (docs/spec-notes/physics.md §6.6, Actors standing on the bed): a lakelurk with a live character on a bed deeper than wade_depth swims, held at the bed; standing still there it plays its standing idle (mtidle.kf) alone at full weight, the swimming idle faded out (engine/nvforever/src/swimming.rs rests_now)"
+note = "the player swims out from the Boulder Beach shore as wade-in-swim and the beach's lakelurks, not kept unaware, follow it in (god mode). Dependent, not run yet: a lakelurk keeps its character only while on its way (residents.rs); one holding its ground in range loses it (fnv_ai alert Search::Holding, activity There) unless an attack carries it, so it rests with a character only when it waits at the end of its way for the moving player (Search::Closing). No test aid holds a character in place; hence the known_failing marks"
+areas = ["physics", "actors", "creatures"]
+paths = ["engine/nvforever/src/swimming.rs", "engine/nvforever/src/locomotion.rs", "crates/fnv-phys/src/character.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_MOVE = "10:1:0,14:0:0", NVF_PLAY_TEST_POSE_WATCH = "lakelurk" }
+args = ["--play", "--pos=56992,37536,2745", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  { re = 'swimming: [0-9A-F]{8} rests on the bed under water: it stands on its standing clips', label = "a lakelurk with a character comes to rest on the bed", known_failing = "dependent: needs a lakelurk to stand still while it keeps its character (a holder loses it, residents.rs); not run yet" },
+  { re = 'pose watch: Creature [0-9A-F]{8} \w*[Ll]akelurk\w*: layer 0 \S*mirelurkking.mtidle\.kf \(weight 1\.0\) from its \w+ set; idle layers .*; a character, swimming, resting on the bed', label = "resting on the bed, once the fade is done, the standing idle alone at full weight on its base layer (#2980)", known_failing = "dependent: as above" },
+]
+forbid = [
+  { re = 'pose watch: Creature [0-9A-F]{8} \w*[Ll]akelurk\w*: layer 0 \S*swimidle\.kf .*resting on the bed', label = "never its swimming idle on the base layer while it rests on the bed" },
+  { re = 'actor base layer fault: Creature [0-9A-F]{8} \w*[Ll]akelurk', label = "no lakelurk lacks a base clip or has a non-finite one" },
+]

@@ -204,8 +204,8 @@ pub struct DetailQuadrant {
     pub normal_sampler: u16,
     /// The overlays in drawing order: diffuse and optional normal palette numbers, and
     /// whether the normal map is a two-component one. The first `folded` are folded into
-    /// the base draw (their colour takes the base material's colour and their normal maps
-    /// its decoding, terrain.wesl); the rest are separately drawn overflow layers.
+    /// the base draw (their colour takes the base material's colour); each normal map uses
+    /// its own format when decoded. The rest are separately drawn overflow layers.
     pub overlays: Vec<(u16, Option<u16>, bool)>,
     pub folded: usize,
     /// The base normal map is a two-component one (StandardMaterial's rule).
@@ -255,9 +255,7 @@ impl DetailQuadrant {
         let mut decode = u32::from(self.base_two_component) | u32::from(self.flip_y) << 1;
         for (k, &(diffuse, normal, two)) in self.overlays.iter().take(total).enumerate() {
             w[3] |= u32::from(normal.is_some()) << k;
-            // Folded overlays decode with the base's flags (terrain.wesl), overflow ones
-            // with their own material's.
-            let two = if k < self.folded { self.base_two_component } else { two };
+            // Folded and overflow normals both retain their own texture format.
             decode |= (u32::from(two) | u32::from(self.flip_y) << 1) << (2 + 2 * k);
             w[15 + k] = u32::from(diffuse) | u32::from(normal.unwrap_or(0)) << 16;
         }
@@ -557,6 +555,7 @@ impl From<&NifSurfaceBlendColour> for NifSurfaceBlendKey {
             // An object blended into the landscape, not a landscape layer: bevy_pbr's rule
             // decides its ambient occlusion.
             terrain_layer: false,
+            lod_terrain: false,
             skin: s.skin,
             foliage: s.foliage,
             eye: false,
@@ -729,6 +728,7 @@ impl MaterialExtension for NifSurfaceBlend {
         blend_interface(descriptor, key.bind_group_data.1);
         // The landscape takes no bounce light, and this surface is partly the landscape's.
         rtgi_volume_opt_out(descriptor);
+        rt_effects_opt_out(descriptor);
         Ok(())
     }
 }
@@ -881,9 +881,10 @@ mod tests {
         assert_eq!(w[0], 1 | 2 | 4 | 8 | 2 << 8 | 3 << 12);
         assert_eq!(&w[28..], &[0, 0, 0, 0], "neither feature: words 28-31 zero");
         assert_eq!((w[1], w[2], w[3]), (3 | 4 << 16, 1 | 2 << 16, 0b101));
-        // Base: flip only. Folded overlays 0 and 1 decode as the base (two-component off even
-        // where their own map is one); overflow overlay 2 with its own two-component map.
-        assert_eq!(w[4], 0b10 | 0b10 << 2 | 0b10 << 4 | 0b11 << 6);
+        // Each folded or overflow map keeps its own format and the shared flip flag.
+        assert_eq!(w[4], 0b10 | 0b11 << 2 | 0b10 << 4 | 0b11 << 6);
+        let reverse = DetailQuadrant { base_two_component: true, overlays: vec![(5, Some(6), false), (8, Some(9), true)], folded: 1, flip_y: false, ..q.clone() }.words();
+        assert_eq!(reverse[4], 0b01_00_01, "BC5 base, three-component folded normal and BC5 overflow without flip");
         assert_eq!((f32::from_bits(w[5]), f32::from_bits(w[7]), f32::from_bits(w[12]), f32::from_bits(w[13]), f32::from_bits(w[14])), (0.5, 1.0, 0.25, -0.5, 256.0));
         assert_eq!((w[15], w[16], w[17], w[18]), (5 | 6 << 16, 7, 8 | 9 << 16, 0));
         assert_eq!(f32::from_bits(w[27]), -1.0, "the tangents' handedness");

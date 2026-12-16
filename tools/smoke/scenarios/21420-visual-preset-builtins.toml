@@ -1,0 +1,17 @@
+[[scenario]]
+name = "visual-preset-builtins"
+source = "docs/design/tonemapping-presets.md: under Physical lighting, built-in opt-in looks AgX Neutral and Mojave Filmic switch Bevy's Tonemapping curve, grading, and bloom/halation live, and Default restores neutral values"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/tone_presets.rs", "engine/nvforever/src/post.rs", "engine/nvforever/src/lights.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:15", NVF_PLAY_TEST_SETTINGS = "9:page,10:tonemap-preset=AgX Neutral,11.5:tonemap-preset=Mojave Filmic,13:tonemap-preset=Default" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12", "--graphics-only", "physical-pbr,glow,bloom", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 18
+order = [[
+  { text = "tonemapping presets: AgX Neutral (curve agx, exposure +0.00 EV, contrast 1.00, highlights 0.00)", label = "AgX Neutral applies AgX under Physical lighting" },
+  { text = "tonemapping presets: Mojave Filmic (curve agx, exposure +0.00 EV, contrast 1.00, highlights 0.08, bloom x1.08 halation 0.15)", label = "Mojave Filmic applies AgX, grading, and halation" },
+  { text = "tonemapping presets: Default (exposure +0.00 EV, contrast 1.00, highlights 0.00)", label = "Default restores neutral grading and curve" },
+]]
+forbid = [
+  { text = "display clip kept", label = "curve override should not be held under Physical lighting" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

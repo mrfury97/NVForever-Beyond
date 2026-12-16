@@ -1,0 +1,16 @@
+[[scenario]]
+name = "dlss-frame-generation"
+source = "#2198, docs/design/frame-generation.md: frame generation asked for with DLSS drawing is held off (FSR's frame generation runs only with FSR drawing); DLSS draws as usual"
+note = "needs NVF_DLSS_DIR (NVIDIA's files)"
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/fg_presenter.rs"]
+requires = ["NVF_DLSS_DIR"]
+env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "--no-voice", "--no-lodgen"]
+run_seconds = 14
+expect = [
+  { text = "frame generation: on but not running (Not with DLSS)", label = "held off while DLSS draws" },
+  { re = 'DLSS: evaluate active: Quality \(MaxQuality\), 1280x720 output, HDR on, 853x480 -> 1280x720', label = "DLSS draws" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok, none failed" },
+]
+forbid = [{ text = "frame generation active", label = "frame generation running with DLSS" }, { text = "frame generation: presenting on a thread of its own", label = "a frame generation presenter with DLSS" }, { text = "FSR dispatch active", label = "FSR drawing in a DLSS session" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }]

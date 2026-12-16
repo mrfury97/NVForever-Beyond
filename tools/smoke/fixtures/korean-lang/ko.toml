@@ -1,0 +1,5 @@
+# Authored text to inspect Hangul fallback, spacing and jamo; not game text.
+name = "한국어"
+
+[words]
+"Search" = "Aa 한글1 (퀘스트2) ㄱ가"

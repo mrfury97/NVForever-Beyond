@@ -1,0 +1,35 @@
+[[scenario]]
+name = "mq-return-to-sender"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/return-to-sender.actions.json: Return to Sender (VMS52): the six Ranger Station upgrades, the false reports, Hanlon talked down (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/return-to-sender.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/return-to-sender.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS52 10.running", equals = true, label = "return-to-sender, milestone: VMS52 10: running = true" },
+  { json = "observations.?label=milestone: VMS52 10.stage", equals = 10, label = "return-to-sender, milestone: VMS52 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS52 10.objective.11.displayed", equals = true, label = "return-to-sender, milestone: VMS52 10: objective.11.displayed = true" },
+  { json = "observations.?label=milestone: VMS52 10.objective.16.displayed", equals = true, label = "return-to-sender, milestone: VMS52 10: objective.16.displayed = true" },
+  { json = "observations.?label=milestone: VMS52 20.stage", equals = 20, label = "return-to-sender, milestone: VMS52 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS52 20.done.20", equals = true, label = "return-to-sender, milestone: VMS52 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS52 30.stage", equals = 30, label = "return-to-sender, milestone: VMS52 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS52 30.done.30", equals = true, label = "return-to-sender, milestone: VMS52 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS52 40.stage", equals = 40, label = "return-to-sender, milestone: VMS52 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS52 40.done.40", equals = true, label = "return-to-sender, milestone: VMS52 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS52 50.stage", equals = 50, label = "return-to-sender, milestone: VMS52 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS52 50.done.50", equals = true, label = "return-to-sender, milestone: VMS52 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS52 50.objective.41.completed", equals = true, label = "return-to-sender, milestone: VMS52 50: objective.41.completed = true" },
+  { json = "observations.?label=milestone: VMS52 50.objective.42.completed", equals = true, label = "return-to-sender, milestone: VMS52 50: objective.42.completed = true" },
+  { json = "observations.?label=milestone: VMS52 50.objective.43.completed", equals = true, label = "return-to-sender, milestone: VMS52 50: objective.43.completed = true" },
+  { json = "observations.?label=milestone: VMS52 60.stage", equals = 60, label = "return-to-sender, milestone: VMS52 60: stage = 60" },
+  { json = "observations.?label=milestone: VMS52 60.done.60", equals = true, label = "return-to-sender, milestone: VMS52 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS52 70.stage", equals = 70, label = "return-to-sender, milestone: VMS52 70: stage = 70" },
+  { json = "observations.?label=milestone: VMS52 70.done.70", equals = true, label = "return-to-sender, milestone: VMS52 70: done.70 = true" },
+  { json = "observations.?label=final: VMS52 100.stage", equals = 100, label = "return-to-sender, final: VMS52 100: stage = 100" },
+  { json = "observations.?label=final: VMS52 100.done.100", equals = true, label = "return-to-sender, final: VMS52 100: done.100 = true" },
+  { json = "observations.?label=final: VMS52 100.completed", equals = true, label = "return-to-sender, final: VMS52 100: completed = true" },
+  { json = "observations.?label=final: VMS52 100.var.nHanlonOutcome", equals = 2.0, label = "return-to-sender, final: VMS52 100: var.nHanlonOutcome = 2.0" },
+  { json = "steps.*.error", count = 0, label = "return-to-sender: no step fails" },
+  { json = "given_errors.*", count = 0, label = "return-to-sender: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

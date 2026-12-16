@@ -480,6 +480,26 @@ fn assert_copy_paths(ui: &Ui) {
     }
 }
 
+/// The crosshair copy has an alpha to read when its template leaves it out (a mod
+/// crosshair copies it to its own tiles every frame; absent it read -999 and no
+/// crosshair showed); a template's own alpha stays.
+#[test]
+fn the_crosshair_copy_has_an_alpha_to_read() {
+    let ui = copy_tree(&[]);
+    assert_eq!(ui.get_float("HUDMainMenu/ReticleCenter/reticle_center/alpha"), Some(255.0));
+    let files = MemSource::default().with(
+        "menus/hud.xml",
+        r#"<menu name="HUDMainMenu"><class>&hudmainmenu;</class>
+        <template name="template_reticle_center"><image name="reticle_center"><alpha>40</alpha><width>64</width><height>64</height></image></template>
+        <rect name="ReticleCenter"/></menu>"#,
+    );
+    let mut ui = Ui::new();
+    ui.load_menu(&files, "menus/hud.xml").unwrap();
+    ui_hud::build(&mut ui);
+    ui.update();
+    assert_eq!(ui.get_float("HUDMainMenu/ReticleCenter/reticle_center/alpha"), Some(40.0));
+}
+
 #[test]
 fn copies_exist_by_name_and_index_on_load_and_rebuild() {
     use fnv_esm::{LoadOrder, Plugin, Schema};

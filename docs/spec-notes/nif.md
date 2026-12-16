@@ -701,6 +701,17 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   copy on a triangle of no area in every render layer (`TransmissionAnchor`); otherwise
   the shader would read a white stand-in. Cost: one copy of the frame per view and frame.
 
+  The sum is right only where the copy is the frame the shape is drawn over. The
+  shape's own inputs are white for the light beams of #6248 (`FXSoftGlowBeamMulti.dds`,
+  white vertex colours and emissive), yet players saw red cones there. A copy brighter in
+  red than the picture would do that, since the linear light added to reach a fixed
+  display step grows with the value behind [hypothesis, #6248; the input is not yet
+  named]. A channel of the copy, or of the colour or alpha, that is NaN or infinite adds
+  nothing [design, #6248]. The developer aid `NVF_ADD_DISPLAY=copy` draws the copy where
+  an additive shape would add, so the shapes vanish where the copy matches the frame;
+  `NVF_ADD_DISPLAY=linear` adds in linear light without reading it
+  (`nif_material::AddDisplayAid`).
+
   Why the fixed power (alpha^1.5, `ADD_ALPHA_POWER`, fitted in the Saloon) was replaced
   [observed, `nvforever` against the original's frames, `C:\fnv-private\references\owb`
   and `fx_audit`, 2026-10-23]:
@@ -864,8 +875,49 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   in display values): p = 1, q = 1 (the old blend) 0.052, and 0.096 where behind is
   0.2 or darker; p = 1.5, q = 1 0.037, and 0.037 there; the best, p = 1.4, q = 1.1,
   0.036. The same power as additive shapes; the share behind is kept so smoke still
-  hides as much of the room as before. Lit blended shapes (glass, hair edges) are not
-  changed. Open: no frame was measured against the game's yet.
+  hides as much of the room as before. Lit blended hair edges and landscape layers are not
+  changed; every other lit alpha blend, glass and not glass alone, since #5910 (next
+  entry). Open: no frame
+  was measured against the game's yet.
+- **Alpha blend of lit glass** (#5910, player report: the Prospector Saloon's drinking
+  glasses and a "broken pane" read milky). The glasses on the bar are `DrinkingGlass02`
+  (`clutter\junk\drinkingglass01.nif`, e.g. 0x00107CBF) [observed: `fnvtool world refs`]:
+  one shape, NiAlphaProperty 0x10ED (SRC_ALPHA / INV_SRC_ALPHA, no test), material alpha
+  1, Environment_Mapping without the window flag, `KitchenUtensils01.dds` with slot-5 mask
+  `KitchenUtensils01_em.dds` and cube `ShinyBright_e.dds` [observed: `fnvtool nif
+  decode`]. Sampled at the glass's vertex UVs the texture is grey (mean 115, 115, 104 of
+  255) at alpha 149 of 255 (0.58), the mask's red 39 of 255 (0.15); the cube's faces are
+  dark on average (means 14-46 of 255) with bright streaks [observed: the textures,
+  2026-12-10]. So the glass is a grey, a little over half opaque, by its own texture: the
+  original's frame of the same glass (observer-checks.md 274) also "hides about half of
+  what is behind it" by day and is "a pale, bluish film" over a dark ground by night.
+  - The environment map is not what makes it milky: with `NVF_PLAY_DEBUG_ENV_STRENGTH=0`
+    the glasses' pixels change by under 1 level of 255 (frames of the smoke scenario's
+    view, 2026-12-10) [observed].
+  - The blend: Bevy forms colour × alpha + behind × (1 − alpha) in linear light, the game
+    in display values [hypothesis, as "Additive blend"]. Linear light is always the
+    brighter of the two, most where a lit glass stands over a dark wall: display 0.35 at
+    alpha 0.58 over 0.1 is 0.245 in display values and 0.279 in linear light. A lit
+    alpha-blended shape now takes the unlit shapes' factor (`blend_colour_scale`,
+    `nif_material::LIT_BLEND_DISPLAY_DEF`), which gives 0.248 there [hypothesis: the
+    fit of the previous entry, alpha 0.01-0.6, reused for lit colour; not measured against
+    the original's frame]. Only with the original's lighting order (not under Physical
+    lighting), and not on hair, landscape layers, the Pip-Boy screen or premultiplied
+    (window) glass. The glass stays as opaque as its alpha says; it is dimmer, not
+    clearer. The def is not limited to glass: every other lit SRC_ALPHA / INV_SRC_ALPHA
+    shape takes it too (`nif_material::lit_blend_display_applies`), decals and cobwebs
+    drawn so among them. Only frames of the Prospector Saloon's glasses were looked at;
+    frames of other lit blends (decals, cobwebs and the like) were not checked.
+  - The "broken pane" over the counter: the bar's back wall holds `RestroomMirror02`/`03`
+    (0x00107C89, 0x00107D66-0x00107D69 at x -22, z 3570), whose `RestroomMirror0N:1` is
+    `BrokenGlassSheet01.dds`, alpha-tested (NiAlphaProperty 0x12EC, threshold 128: 64 %
+    of the texels pass, grey 63, 67, 62 of 255 where they do), Environment_Mapping without
+    the window flag, the diffuse itself as the slot-5 mask, glossiness 100 [observed]. It
+    is not blended, so the change above leaves it; drawn opaque grey, lamp-lit, it reads
+    as pale shards over the dark wall. The windows of the room (`nvgsrmwindowseparate.nif`,
+    `NV_StoreGlass.dds`, window flag) are not over the counter. Whether the original's
+    mirror shards are darker is open: observer check
+    `docs/handoff/observer-checks/5910-prospector-glass.md`.
 - **Unlit shapes faded by vertex alpha alone** (2026-11-23, #3443). The cone of light at
   the end of Lonesome Road's silo lift (`NVDLC04Silo2Elevator`, placed by
   `NVDLC04SiloElevatorShaft06Ref`) is `Object03:0` of
@@ -1346,9 +1398,18 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   The static models' renderer uses them so (`nvf_assets::tangents`): a sign left open
   takes the remainder's (+ without one); a shape with a zero vector, a bitangent along
   its normal, a value that is not finite or arrays of the wrong length at a vertex a
-  triangle uses generates its tangents, as do actor parts [design]. That the original's
-  shader reads its normal maps in this stored frame is a [hypothesis]; it is the frame
-  the files carry. The models whose vertices differ most from the generator's (to look at
+  triangle uses generates its tangents [design]. Actor parts (skinned bodies, armour,
+  heads, creatures; `nvf_assets::actor`) take them the same way, with the same checks
+  [design]: a skinned shape's data block is the same block with the same flag, and the
+  engine draws it from that block's own vertices: the skin adds joint weights per vertex,
+  the dismemberment partitions only choose triangles over those vertices
+  (`actor::shape_partitions`, through each partition's vertex map), and a cut body or a
+  FaceGen head copies or moves vertices with their tangents. That those files' arrays
+  follow the frame above is a [hypothesis]: the sample above holds no `characters`,
+  `armor` or `creatures` models. A run logs the actor parts' counts apart
+  (`actor parts: normal-map tangents of …`). That the original's shader reads its normal
+  maps in this stored frame is a [hypothesis]; it is the frame the files carry. The
+  models whose vertices differ most from the generator's (to look at
   in game): Novac's `novac_home04burned.nif` (18 %), `novac_bungalow*.nif` (13-14 %),
   `novac_dino.nif` (10 %), `novac_motel02.nif`; Goodsprings' `scol\scolgshouse02.nif` and
   `06` (14 %, `NVRanchHouse01`), `noso\nv_noso_ranchhouse0*.nif`, the Nellis AFB sign, the

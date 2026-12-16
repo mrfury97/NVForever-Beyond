@@ -15,7 +15,8 @@
 //! contrast, saturation, warmth, vignette, film grain) and Frame (letterbox bars, a
 //! rule-of-thirds grid that is never in the photo, hide the player); two more tabs hold
 //! the photo lights (`crate::photo_lights`) and the camera paths (`crate::photo_path_tab`:
-//! keys added at the camera and played back as one move, #6182). The look and the
+//! keys added at the camera and played back as one move, #6182), and the last, Save, the
+//! folder photos go to (`crate::photo_folder`, #6639). The look and the
 //! depth of field go through nvforever's image-space grade (`imagespace.rs`,
 //! [`PhotoMode::look`], [`PhotoMode::finish`], [`PhotoMode::depth_of_field`]), so the
 //! photo is graded as the screen is. Every option goes back to its default when photo mode
@@ -34,7 +35,8 @@
 //!
 //! **The picture** ([`take`]): the panel, the corner messages and every other piece of the
 //! interface are hidden for one frame and the window is captured at its full size, then
-//! written as a PNG on its own thread to `<NVForever home>\Photos` ([`photos_dir`]), named by
+//! written as a PNG on its own thread to the photo folder (the Save tab's choice, else
+//! `<NVForever home>\Photos`: [`photos_dir`], `crate::photo_folder`), named by
 //! the local date and time and the place ([`photo_file_name`]): "NVForever 2026-11-10
 //! 01-23-45 Goodsprings.png". "Photo saved" is photo mode's own notice then, low in the
 //! middle of the view ([`NOTICE_SECONDS`]), the file's full path on a line below it (#6642); the corner messages wait, hidden and with their
@@ -60,7 +62,9 @@
 //! camera turns to the player), `set=<option>=<value>` ([`Setting::key`]: degrees
 //! for zoom and roll, the place 0-100 for focus, an index for a choice, a factor for the
 //! rest), `tab=<n>`, `select=<row>`, `screen=<file>` (a screenshot of the window as it is,
-//! with the panel, for the docs). The Path tab's: `path=<row>` presses a row
+//! with the panel, for the docs). The Save tab's: `folder=<row>` presses a row
+//! (`choose`, `default`, `open`), `folder=set=<path>` chooses a folder as the picker would.
+//! The Path tab's: `path=<row>` presses a row
 //! ([`PathRow::key`]: `add`, `remove`, `clear`, `play`, `loop`), `path=step=<seconds>`,
 //! `path=motion=smooth|eased`, `path=stop`, `path=clock=<seconds>` (a replay moves this
 //! much each frame instead of the real frame time) and `path=samples=<s>:<s>...` (the
@@ -90,6 +94,7 @@ use crate::control::{BodyView, PlayerControl, Pov};
 use crate::interface::{amber, at, u};
 use crate::lockpick::screen::{Ctx, FontKind, Kit};
 use crate::phys::PhysState;
+use crate::photo_folder::{self, Chose, FolderRow, SaveTo, Typed, Typing};
 use crate::photo_lights::{CameraHold, Inputs, PhotoLights, Route, Row};
 use crate::photo_path::{self, Here};
 use crate::photo_path_tab::{self, Added, Lens, PathEdit, PathPlay, PathRow};
@@ -97,6 +102,7 @@ use crate::player::Player;
 use fnv_util::words::{self, tr, trf};
 use crate::{space, PlaySet, PlayState, PlayerCamera};
 use bevy::image::CompressedImageFormatSupport;
+use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -161,13 +167,15 @@ pub enum Tab {
     Frame,
     /// Photo lights (`crate::photo_lights`): its rows are [`crate::photo_lights::Row`].
     Lights,
-    /// Camera paths (`crate::photo_path_tab`, #6182): its rows are [`PathRow`]. Last, so
-    /// the test aid's tab numbers keep their meaning.
+    /// Camera paths (`crate::photo_path_tab`, #6182): its rows are [`PathRow`]. New tabs
+    /// come after it, so the test aid's tab numbers keep their meaning.
     Path,
+    /// The photo folder (`crate::photo_folder`, #6639): its rows are [`FolderRow`].
+    Save,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Camera, Tab::Look, Tab::Frame, Tab::Lights, Tab::Path];
+    pub const ALL: [Tab; 6] = [Tab::Camera, Tab::Look, Tab::Frame, Tab::Lights, Tab::Path, Tab::Save];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -176,6 +184,7 @@ impl Tab {
             Tab::Frame => "FRAME",
             Tab::Lights => "LIGHTS",
             Tab::Path => tr("PATH"),
+            Tab::Save => tr("SAVE"),
         }
     }
 
@@ -185,7 +194,7 @@ impl Tab {
             Tab::Camera => &[Setting::Camera, Setting::Zoom, Setting::Roll, Setting::Aperture, Setting::Focus],
             Tab::Look => &[Setting::Brightness, Setting::Contrast, Setting::Saturation, Setting::Warmth, Setting::Vignette, Setting::Grain],
             Tab::Frame => &[Setting::Letterbox, Setting::Grid, Setting::HidePlayer],
-            Tab::Lights | Tab::Path => &[],
+            Tab::Lights | Tab::Path | Tab::Save => &[],
         }
     }
 }
@@ -696,6 +705,20 @@ pub struct PhotoMode {
     path_replays: u32,
     /// A replay was stopped: `place` brings the camera back within its range.
     path_settle: bool,
+    /// The photo folder chosen (`crate::photo_folder`, #6639; `None`: `<home>\Photos`),
+    /// read from NVForever's settings when photo mode opens.
+    pub folder: Option<PathBuf>,
+    /// The Save tab's chosen row ([`FolderRow::ALL`]).
+    pub folder_row: usize,
+    /// A Save tab row pressed, done by `folder_work` (it has the window for the picker).
+    folder_ask: Option<FolderRow>,
+    /// A folder path being typed (Choose Folder where no picker is built): photo mode's
+    /// other keys wait.
+    pub typing: Option<Typing>,
+    /// The system's folder picker open on its own thread: photo mode's keys wait.
+    picking: Option<std::thread::JoinHandle<Option<PathBuf>>>,
+    /// The test aid's `folder=set=<path>`: taken as a folder the picker gave.
+    folder_aid: Option<PathBuf>,
 }
 
 impl PhotoMode {
@@ -773,6 +796,51 @@ impl PhotoMode {
 
     fn path_row(&self) -> PathRow {
         PathRow::ALL[self.path_row.min(PathRow::ALL.len() - 1)]
+    }
+
+    fn folder_row(&self) -> FolderRow {
+        FolderRow::ALL[self.folder_row.min(FolderRow::ALL.len() - 1)]
+    }
+
+    /// A path is typed or the folder picker is open: photo mode's keys and camera wait.
+    pub fn choosing_folder(&self) -> bool {
+        self.typing.is_some() || self.picking.is_some()
+    }
+
+    /// Take a folder chosen (`None`: back to the default) over the one in use: kept in
+    /// NVForever's settings at `ini`, or refused with a message (#6639).
+    fn take_folder(&mut self, picked: Option<&Path>, default: &Path, ini: Option<&Path>) {
+        let protected = fnv_install::protected_folders();
+        let chose = photo_folder::choose(self.folder.as_deref(), picked, default, &protected);
+        let keep = |chosen: Option<&Path>| match ini {
+            Some(ini) => photo_folder::store_choice(ini, chosen).map_err(|e| warn!("photo folder: not kept in the settings: {e}")).is_ok(),
+            None => true,
+        };
+        match chose {
+            Chose::Set(dir) => {
+                if keep(Some(&dir)) {
+                    info!("photo folder: photos go to {}", dir.display());
+                    self.say(format!("{}\n{}", tr("Photo folder set"), dir.display()));
+                    self.folder = Some(dir);
+                } else {
+                    self.say(tr("Photo folder not saved").to_string());
+                }
+            }
+            Chose::Default => {
+                if keep(None) {
+                    info!("photo folder: photos go to the default {}", default.display());
+                    self.say(format!("{}\n{}", tr("Default photo folder"), default.display()));
+                    self.folder = None;
+                } else {
+                    self.say(tr("Photo folder not saved").to_string());
+                }
+            }
+            Chose::Refused(r) => {
+                warn!("photo folder: refused: {}", r.message());
+                self.say(format!("{}\n{}", tr("Folder not used"), r.message()));
+            }
+            Chose::Same => info!("photo folder: unchanged"),
+        }
     }
 
     /// Photo mode's keys act: no replay is under way and no press stopped one this frame.
@@ -1168,12 +1236,16 @@ impl PhotoInput<'_, '_> {
     }
 }
 
+/// A photo written: its file, and why the chosen folder was not used when it went to the
+/// default instead (#6639).
+type Developed = (PathBuf, Option<String>);
+
 /// The captured picture, from the screenshot's observer, and the writer's answers.
 #[derive(Resource)]
 struct Darkroom {
     picture: Option<Image>,
-    send: Sender<Result<PathBuf, String>>,
-    done: Mutex<Receiver<Result<PathBuf, String>>>,
+    send: Sender<Result<Developed, String>>,
+    done: Mutex<Receiver<Result<Developed, String>>>,
 }
 
 impl Default for Darkroom {
@@ -1273,7 +1345,7 @@ impl Plugin for PhotoModePlugin {
             .add_systems(Update, stop_path.after(PlaySet::Scripts).before(toggle))
             .add_systems(Update, hold_world.in_set(PlaySet::Sync))
             .add_systems(Update, place.in_set(PlaySet::Physics).after(crate::control::place_camera).after(crate::free_cam::fly))
-            .add_systems(Update, (adjust, count_notice, developed, draw).chain().in_set(PlaySet::Ui))
+            .add_systems(Update, (adjust, folder_work, count_notice, developed, draw).chain().in_set(PlaySet::Ui))
             .add_systems(Update, lift.in_set(PlaySet::Sync).before(crate::aim_zoom::zoom).before(crate::dialogue_zoom::apply))
             .add_systems(Update, zoom.in_set(PlaySet::Sync).after(crate::aim_zoom::zoom).after(crate::dialogue_zoom::apply))
             .add_systems(
@@ -1336,8 +1408,16 @@ fn toggle(
     // The Photo Mode binding, read here: `ControlInput` holds every play control while
     // photo mode is open.
     let pressed = input.just_pressed(PhotoKey::Open);
+    if photo.on && photo.typing.is_some() && input.pad_just_pressed(GamepadButton::East) {
+        // B stops typing a path (Esc is read with the typed keys), and does nothing else.
+        photo.typing = None;
+        info!("photo folder: typing cancelled; nothing changes");
+        return;
+    }
     if photo.on {
-        photo.active = !console.open;
+        // A folder path typed or the folder picker open (the Save tab, #6639): the keys
+        // are theirs, the camera holds and the pointer is free.
+        photo.active = !console.open && !photo.choosing_folder();
         if !photo.active || photo.capturing() {
             return;
         }
@@ -1400,6 +1480,10 @@ fn toggle(
     (f.locked, f.look_eased) = (false, Vec2::ZERO);
     // The path stays from the last time (`close_photo`); its row and any replay start anew.
     (f.path_row, f.path_play, f.path_swallow) = (0, None, false);
+    // The photo folder as NVForever's settings have it now (the launcher or a hand edit may
+    // have changed it since).
+    (f.folder_row, f.folder_ask, f.typing) = (0, None, None);
+    f.folder = fnv_install::EngineHome::user().and_then(|h| photo_folder::load_choice(&h.config_file(), &fnv_install::protected_folders()));
     f.settings = PhotoSettings::new(game_fov(vfov));
     control.pov = Pov::Third;
     if !coop {
@@ -1602,7 +1686,7 @@ fn place(
     // Walls stop the camera; actors and the player's own capsule do not (`no_actors`: on
     // the ship line the rays meet the characters' capsules, which pulled the orbit camera
     // in to the back of the player's head [observed 2026-11-13, ship frame run]).
-    let filter = Filter { exclude_layers: fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()), no_actors: true, ..Default::default() };
+    let filter = Filter { exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), no_actors: true, ..Default::default() };
     let mut reach = |from: [f32; 3], to: [f32; 3]| -> [f32; 3] {
         let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
@@ -1996,14 +2080,17 @@ fn adjust(
     }
     let lights_tab = f.tab() == Tab::Lights;
     let path_tab = f.tab() == Tab::Path;
+    let save_tab = f.tab() == Tab::Save;
     let n = match f.tab() {
         Tab::Lights => Row::ALL.len(),
         Tab::Path => PathRow::ALL.len(),
+        Tab::Save => FolderRow::ALL.len(),
         t => t.settings().len(),
     };
     let row_at = match f.tab() {
         Tab::Lights => &mut f.light_row,
         Tab::Path => &mut f.path_row,
+        Tab::Save => &mut f.folder_row,
         _ => &mut f.selected,
     };
     *row_at = (*row_at).min(n - 1);
@@ -2025,7 +2112,10 @@ fn adjust(
     let row = f.light_row();
     let path_row = f.path_row();
     // A choice changes once a press; a slider repeats while held.
-    let choice = if lights_tab {
+    let folder_row = f.folder_row();
+    let choice = if save_tab {
+        true
+    } else if lights_tab {
         row.slider().is_none()
     } else if path_tab {
         !path_row.slider()
@@ -2074,7 +2164,11 @@ fn adjust(
     }
     // One press of Left/Right on a row: a value steps; an action acts.
     if let Some(dir) = press {
-        if lights_tab {
+        if save_tab {
+            if folder_row != FolderRow::Folder {
+                f.folder_ask = Some(folder_row);
+            }
+        } else if lights_tab {
             light_row_press(f, row, dir);
         } else if path_tab {
             f.path_row_press(path_row, dir, here);
@@ -2105,12 +2199,24 @@ fn adjust(
                     }
                 }
             }
+        } else if let Some(rest) = a.strip_prefix("folder=") {
+            // `folder=<row>` presses a Save tab row (`choose` opens the picker or the
+            // typing); `folder=set=<path>` chooses a folder as the picker would.
+            if let Some(dir) = rest.strip_prefix("set=") {
+                info!("test aid NVF_PLAY_TEST_PHOTO: folder set {dir}");
+                f.folder_ask = None;
+                f.folder_aid = Some(PathBuf::from(dir));
+            } else if let Some(r) = FolderRow::by_name(rest) {
+                info!("test aid NVF_PLAY_TEST_PHOTO: folder {} pressed", r.key());
+                f.folder_ask = Some(r);
+            }
         } else if a == "light-done" {
             f.end_light_edit();
         } else if let Some(i) = a.strip_prefix("select=").and_then(|i| i.parse::<usize>().ok()) {
             match f.tab() {
                 Tab::Lights => f.light_row = i.min(Row::ALL.len() - 1),
                 Tab::Path => f.path_row = i.min(PathRow::ALL.len() - 1),
+                Tab::Save => f.folder_row = i.min(FolderRow::ALL.len() - 1),
                 t => f.selected = i.min(t.settings().len().saturating_sub(1)),
             }
         } else if let Some(i) = a.strip_prefix("tab=").and_then(|i| i.parse::<usize>().ok()) {
@@ -2122,13 +2228,156 @@ fn adjust(
         f.panel_hidden = !f.panel_hidden;
         info!("photo mode: panel {}", if f.panel_hidden { "hidden" } else { "shown" });
     }
-    if keys.just_pressed(PhotoKey::Reset) && !lights_tab && !path_tab {
+    if keys.just_pressed(PhotoKey::Reset) && !lights_tab && !path_tab && !save_tab {
         f.settings.reset();
         info!("photo mode: sliders reset");
     }
     if keys.just_pressed(PhotoKey::Take) || act("shot") {
         f.shot = Shot::Hiding;
         info!("photo mode: taking a photo");
+    }
+}
+
+/// The window the folder picker opens over (Windows: its handle; macOS: that there is one).
+#[derive(SystemParam)]
+struct PickerWindow<'w, 's> {
+    #[cfg(windows)]
+    windows: Query<'w, 's, &'static bevy::window::RawHandleWrapper, With<bevy::window::PrimaryWindow>>,
+    #[cfg(target_os = "macos")]
+    windows: Query<'w, 's, (), With<bevy::window::PrimaryWindow>>,
+    #[cfg(not(any(windows, target_os = "macos")))]
+    _state: std::marker::PhantomData<(&'w (), &'s ())>,
+}
+
+/// Open the system's folder picker on its own thread, starting in `start`; `None` where no
+/// window is there to open it over. Windows: over the game's window (Win32 accepts an owner
+/// window from another thread; Bevy's handle is kept alive until the modal picker has
+/// closed, as `pause::fos_import`'s Browse).
+#[cfg(windows)]
+fn open_picker(window: &PickerWindow, start: PathBuf) -> Option<std::thread::JoinHandle<Option<PathBuf>>> {
+    let window = window.windows.single().ok()?.clone();
+    let title = tr("Choose the photo folder");
+    std::thread::Builder::new()
+        .name("nvf-photo-folder".into())
+        .spawn(move || {
+            let owner = unsafe { window.get_handle() };
+            rfd::FileDialog::new().set_parent(&owner).set_title(title).set_directory(start).pick_folder()
+        })
+        .ok()
+}
+
+/// macOS: a sheet on the game's window, so it opens in the game's full-screen Space (as
+/// `pause::fos_import`'s Browse).
+#[cfg(target_os = "macos")]
+fn open_picker(window: &PickerWindow, start: PathBuf) -> Option<std::thread::JoinHandle<Option<PathBuf>>> {
+    window.windows.single().ok()?;
+    let title = tr("Choose the photo folder");
+    std::thread::Builder::new()
+        .name("nvf-photo-folder".into())
+        .spawn(move || {
+            let picked = bevy::tasks::block_on(rfd::AsyncFileDialog::new().set_title(title).set_directory(start).pick_folder());
+            picked.map(|f| f.path().to_path_buf())
+        })
+        .ok()
+}
+
+/// Elsewhere no picker is built: the path is typed in the panel instead.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn open_picker(_window: &PickerWindow, _start: PathBuf) -> Option<std::thread::JoinHandle<Option<PathBuf>>> {
+    None
+}
+
+/// The Save tab's work (#6639): a row pressed (Choose Folder opens the picker, or starts a
+/// typed path where none is built; Default Folder; Open Folder), the picker's answer, and
+/// the keys typed into a path.
+fn folder_work(mut photo: ResMut<PhotoMode>, window: PickerWindow, mut typed: MessageReader<KeyboardInput>) {
+    let f = &mut *photo;
+    let home = fnv_install::EngineHome::user();
+    let ini = home.as_ref().map(|h| h.config_file());
+    let default = home.as_ref().map(|h| photos_dir(&h.root));
+    // The picker's answer (it may come after photo mode closed: it is kept all the same).
+    if f.picking.as_ref().is_some_and(|j| j.is_finished()) {
+        let picked = f.picking.take().and_then(|j| j.join().ok()).flatten();
+        match (picked, &default) {
+            (Some(dir), Some(default)) => f.take_folder(Some(&dir), default, ini.as_deref()),
+            (None, _) => info!("photo folder: the picker was closed; nothing changes"),
+            (Some(_), None) => warn!("photo folder: no NVForever home folder (set NVFOREVER_HOME)"),
+        }
+    }
+    if !f.on {
+        f.typing = None;
+        typed.clear();
+        return;
+    }
+    if let (Some(dir), Some(default)) = (f.folder_aid.take(), &default) {
+        f.take_folder(Some(&dir), default, ini.as_deref());
+    }
+    if let Some(t) = &mut f.typing {
+        let mut done = None;
+        for k in typed.read().filter(|k| k.state == bevy::input::ButtonState::Pressed) {
+            match t.key(&k.logical_key) {
+                Typed::More => {}
+                other => {
+                    done = Some(other);
+                    break;
+                }
+            }
+        }
+        match done {
+            Some(Typed::Done(dir)) => {
+                f.typing = None;
+                if let Some(default) = &default {
+                    f.take_folder(Some(&dir), default, ini.as_deref());
+                }
+            }
+            Some(Typed::Cancel) => {
+                f.typing = None;
+                info!("photo folder: typing cancelled; nothing changes");
+            }
+            _ => {}
+        }
+        return;
+    }
+    typed.clear();
+    let Some(row) = f.folder_ask.take() else { return };
+    let Some(default) = default else {
+        f.say(tr("No NVForever home folder").to_string());
+        return;
+    };
+    let current = f.folder.clone().unwrap_or_else(|| default.clone());
+    match row {
+        FolderRow::Folder => {}
+        FolderRow::Choose => {
+            if f.picking.is_some() {
+                return;
+            }
+            match open_picker(&window, current.clone()) {
+                Some(job) => {
+                    info!("photo folder: the folder picker is open");
+                    f.picking = Some(job);
+                }
+                None => {
+                    info!("photo folder: typing a path (no folder picker here)");
+                    f.typing = Some(Typing::from(&current));
+                }
+            }
+        }
+        FolderRow::Default => f.take_folder(None, &default, ini.as_deref()),
+        FolderRow::Open => {
+            // The default folder is made on its first photo; made here so it can be opened.
+            if f.folder.is_none() {
+                if let Err(e) = fnv_install::guard_write(&current, None).map_err(|e| e.to_string()).and_then(|_| std::fs::create_dir_all(&current).map_err(|e| e.to_string())) {
+                    warn!("photo folder: {}: {e}", current.display());
+                }
+            }
+            match photo_folder::open_in_file_manager(&current) {
+                Ok(()) => info!("photo folder: opened {}", current.display()),
+                Err(e) => {
+                    warn!("photo folder: could not open {}: {e}", current.display());
+                    f.say(format!("{}\n{}", tr("Could not open the folder"), current.display()));
+                }
+            }
+        }
     }
 }
 
@@ -2159,10 +2408,10 @@ fn developed(
     let answers: Vec<_> = room.done.lock().map(|r| r.try_iter().collect()).unwrap_or_default();
     for a in answers {
         match a {
-            Ok(path) => {
+            Ok((path, fell_back)) => {
                 info!("photo mode: photo saved: {}", path.display());
                 info!("photo mode: notice: Photo saved");
-                photo.notice = Some((saved_notice(&path), NOTICE_SECONDS));
+                photo.notice = Some((saved_notice(&path, fell_back.is_some()), NOTICE_SECONDS));
             }
             Err(e) => {
                 warn!("photo mode: the photo was not saved: {e}");
@@ -2186,14 +2435,25 @@ fn developed(
     let now = jiff::Timestamp::now().to_zoned_datetime(zone);
     let when = (i32::from(now.year()), now.month() as u32, now.day() as u32, now.hour() as u32, now.minute() as u32, now.second() as u32);
     let name = photo_file_name(when, &place);
-    let dir = photos_dir(&home);
+    // The folder chosen on the Save tab when it can be written now; else the default, and
+    // the notice says so (#6639).
+    let default = photos_dir(&home);
+    let to = photo_folder::save_folder(&default, photo.folder.as_deref(), &fnv_install::protected_folders(), photo_folder::writable);
+    let fell_back = match &to {
+        SaveTo::Fallback { chosen, why, .. } => {
+            warn!("photo folder: {} cannot be used ({why}); this photo goes to {}", chosen.display(), default.display());
+            Some(why.clone())
+        }
+        _ => None,
+    };
+    let dir = to.dir().to_path_buf();
     let path = unique_path(&dir, &name, |p| p.exists());
     let (w, h) = (image.width(), image.height());
     let format = image.texture_descriptor.format;
     let data = image.data.unwrap_or_default();
     info!("photo mode: captured {w}x{h}, writing {}", path.display());
     std::thread::spawn(move || {
-        let r = rgb_rows(&data, format).and_then(|rgb| write_png(&path, w, h, &rgb)).map(|_| path);
+        let r = fnv_install::guard_write(&path, None).map_err(|e| e.to_string()).and_then(|_| rgb_rows(&data, format)).and_then(|rgb| write_png(&path, w, h, &rgb)).map(|_| (path, fell_back));
         let _ = send.send(r);
     });
 }
@@ -2365,8 +2625,9 @@ fn view_key(f: &PhotoMode, controller: bool) -> Option<String> {
         let values: Vec<String> = Setting::ALL.iter().map(|&x| s.text(x)).collect();
         let lights: Vec<String> = Row::ALL.iter().map(|&r| f.lights.text(r)).collect();
         let path: Vec<String> = PathRow::ALL.iter().map(|&r| f.path.text(r)).collect();
+        let folder = (f.folder_row, &f.folder, f.typing.as_ref().map(|t| &t.text), f.picking.is_some());
         format!(
-            "{}:{}:{}:{controller}:{:?}:{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{controller}:{:?}:{}:{}:{}:{}:{}:{}:{folder:?}",
             f.tab,
             f.selected,
             values.join("|"),
@@ -2393,11 +2654,14 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     roots: Query<Entity, OwnRoots>,
-    (mut kit, mut shown, glyphs): (Local<Option<Kit>>, Local<Option<String>>, Res<crate::pad::PadGlyphs>),
+    (mut kit, mut shown, glyphs): (Local<crate::interface::Kept<Kit>>, Local<Option<String>>, Res<crate::pad::PadGlyphs>),
 ) {
     let controller = bindings.device == InputDevice::Controller;
-    let key = view_key(&photo, controller);
-    if key == *shown {
+    // With Sharp, the view's pixels and the letters too: its lines are baked for them
+    // (`crate::vector_menu::DrawnFor`).
+    let key = view_key(&photo, controller).map(|k| if crate::vector_menu::on() { format!("{k}:{:?}", crate::vector_menu::drawn_for()) } else { k });
+    // New letters (`crate::vector_font::screen_face`): drawn again.
+    if key == *shown && !(key.is_some() && kit.stale()) {
         return;
     }
     for e in &roots {
@@ -2408,7 +2672,7 @@ fn draw(
         return;
     }
     let bc = crate::interface::bc_supported(formats.as_deref());
-    let kit = kit.get_or_insert_with(|| Kit::load(data.as_deref(), &mut images, bc));
+    let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
     let mut c = Ctx { kit, data: data.as_deref(), images: &mut images, bc, glyphs: &glyphs };
     spawn_panel(&mut commands, &mut c, &photo, controller);
     if photo.settings.grid() {
@@ -2420,9 +2684,14 @@ fn draw(
 }
 
 /// The notice for a saved photo (#6642): "Photo saved", then on a line of its own the file
-/// it was written to, its folder and name in full, so the player can find it.
-fn saved_notice(path: &Path) -> String {
-    format!("Photo saved\n{}", path.display())
+/// it was written to, its folder and name in full, so the player can find it. When the
+/// chosen folder could not be used (#6639) a last line says the default took the photo.
+fn saved_notice(path: &Path, fell_back: bool) -> String {
+    if fell_back {
+        format!("Photo saved\n{}\n{}", path.display(), tr("The chosen folder could not be used: saved to the default folder"))
+    } else {
+        format!("Photo saved\n{}", path.display())
+    }
 }
 
 /// The widest a notice's backing grows, in interface units (960 is the view's height, so
@@ -2487,6 +2756,39 @@ fn spawn_grid(commands: &mut Commands) {
     });
 }
 
+/// A line `w` long with Sharp on: the kit's, square-ended with the dark glow.
+fn sharp_rule(w: f32) -> crate::vector_menu::Drawing {
+    crate::vector_menu::Drawing::new(w, crate::vector_menu::LINE).hline(0.0, w, 0.0)
+}
+
+/// The slider's knob, the pictures' 6 by 18, its middle on the track's.
+const KNOB: Vec2 = Vec2::new(6.0, 18.0);
+
+/// A slider's track `w` long with Sharp on, its middle where the picture's 2-high track had
+/// it (1 under `ty`): the dim track the kit's line ([`sharp_rule`]), and over it the part up
+/// to `share` the same line lit with the knob at its end ([`sharp_slider_lit`]), in
+/// `colours.1` [design: "check all box UIs and make sure they
+/// have their Sharp font version"].
+fn sharp_slider(p: &mut ChildSpawnerCommands, c: &mut Ctx, x: f32, ty: f32, w: f32, share: f32, colours: (Color, Color)) {
+    let mid = ty + 1.0;
+    crate::vector_menu::spawn(p, &sharp_rule(w), x, mid - crate::vector_menu::LINE / 2.0, colours.0, c.images);
+    crate::vector_menu::spawn(p, &sharp_slider_lit(w, share), x - KNOB.x / 2.0, mid - KNOB.y / 2.0, colours.1, c.images);
+}
+
+/// The lit part of [`sharp_slider`]'s track `w` long, in a box the knob's height (its middle
+/// the track's) from half the knob before the track's start: the line from the start to
+/// `share` of it and the knob centred on that end.
+fn sharp_slider_lit(w: f32, share: f32) -> crate::vector_menu::Drawing {
+    let (line, half, end) = (crate::vector_menu::LINE, KNOB.x / 2.0, w * share.clamp(0.0, 1.0));
+    let mid = KNOB.y / 2.0;
+    let d = crate::vector_menu::Drawing::new(w + KNOB.x, KNOB.y).block(end, 0.0, end + KNOB.x, KNOB.y);
+    if end > 0.0 {
+        d.block(half, mid - line / 2.0, half + end, mid + line / 2.0)
+    } else {
+        d
+    }
+}
+
 /// A row of a tab whose rows scroll (Lights, Path): its label, its value, the slider's place
 /// when it has a track, whether it can do anything now, and whether its value sits between
 /// arrows (it changes with Left/Right).
@@ -2496,6 +2798,9 @@ struct ListRow {
     track: Option<f32>,
     usable: bool,
     arrows: bool,
+    /// A line drawn under the label across the panel in place of a track (the Save tab's
+    /// folder, cut from the front to fit).
+    detail: Option<String>,
 }
 
 /// The rows of the Lights or the Path tab, as the panel lists them.
@@ -2508,7 +2813,7 @@ fn list_rows(f: &PhotoMode, tab: Tab) -> (Vec<ListRow>, usize) {
                 .map(|&r| {
                     let track = (r.slider().is_some() && !none).then(|| f.lights.share(r));
                     // Rows of a light that is not there yet are dim.
-                    ListRow { label: r.label(), text: f.lights.text(r), track, usable: !none || matches!(r, Row::Light | Row::Add), arrows: track.is_none() }
+                    ListRow { label: r.label(), text: f.lights.text(r), track, usable: !none || matches!(r, Row::Light | Row::Add), arrows: track.is_none(), detail: None }
                 })
                 .collect();
             (rows, f.light_row.min(Row::ALL.len() - 1))
@@ -2518,13 +2823,36 @@ fn list_rows(f: &PhotoMode, tab: Tab) -> (Vec<ListRow>, usize) {
                 .iter()
                 .map(|&r| {
                     let track = r.slider().then(|| f.path.share());
-                    ListRow { label: r.label(), text: f.path.text(r), track, usable: f.path.usable(r), arrows: track.is_none() && r != PathRow::Path }
+                    ListRow { label: r.label(), text: f.path.text(r), track, usable: f.path.usable(r), arrows: track.is_none() && r != PathRow::Path, detail: None }
                 })
                 .collect();
             (rows, f.path_row.min(PathRow::ALL.len() - 1))
         }
+        Tab::Save => {
+            let rows = FolderRow::ALL.iter().map(|&r| folder_list_row(f, r)).collect();
+            (rows, f.folder_row.min(FolderRow::ALL.len() - 1))
+        }
         _ => (Vec::new(), 0),
     }
+}
+
+/// A Save tab row as the panel lists it (#6639).
+fn folder_list_row(f: &PhotoMode, r: FolderRow) -> ListRow {
+    let (text, usable, detail) = match r {
+        FolderRow::Folder => {
+            let line = match (&f.typing, &f.folder) {
+                (Some(t), _) => format!("{}_", t.text),
+                (None, Some(dir)) => dir.display().to_string(),
+                (None, None) => fnv_install::EngineHome::user().map_or_else(|| tr("No NVForever home folder").to_string(), |h| photos_dir(&h.root).display().to_string()),
+            };
+            let text = if f.typing.is_some() { tr("Typing") } else if f.folder.is_some() { tr("Chosen") } else { tr("Default") };
+            (text.to_string(), true, Some(line))
+        }
+        FolderRow::Choose => ((if f.picking.is_some() { tr("Open") } else if photo_folder::HAS_PICKER { tr("Browse") } else { tr("Type") }).to_string(), true, None),
+        FolderRow::Default => ((if f.folder.is_some() { tr("Reset") } else { "-" }).to_string(), f.folder.is_some(), None),
+        FolderRow::Open => (tr("Open").to_string(), true, None),
+    };
+    ListRow { label: r.label(), text, track: None, usable, arrows: r != FolderRow::Folder && usable, detail }
 }
 
 /// The least gap between two tabs' names on the strip.
@@ -2532,6 +2860,10 @@ const TAB_GAP: f32 = 16.0;
 
 fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: bool) {
     let bright = amber(255.0);
+    // Sharp: the tab's underline, the line under the tabs and the sliders in vector, square
+    // ended with the dark glow ([`sharp_rule`], [`sharp_slider`]); the game's font keeps
+    // upstream's pictures.
+    let sharp = crate::vector_menu::on();
     let dim = amber(DIM);
     let tab = f.tab();
     let rows = tab.settings();
@@ -2541,6 +2873,7 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
     let help = match tab {
         Tab::Lights => light_help_lines(controller, f.lights.editing.is_some()),
         Tab::Path => photo_path_tab::path_help_lines(controller),
+        Tab::Save => photo_folder::folder_help_lines(controller, f.typing.is_some()),
         _ => help_lines(controller, f.settings.free_camera()),
     };
     let help_step = c.font_size(FontKind::Body) + 4.0;
@@ -2570,12 +2903,20 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
                 let on = t == tab;
                 c.text_in(p, FontKind::Menu, t.label(), x, y - 6.0, false, if on { bright } else { dim });
                 if on {
-                    c.image(p, "interface\\shared\\line\\solid.dds", at(x, y + 28.0, w, 3.0), bright);
+                    if sharp {
+                        crate::vector_menu::spawn(p, &sharp_rule(w), x, y + 28.0, bright, c.images);
+                    } else {
+                        c.image(p, "interface\\shared\\line\\solid.dds", at(x, y + 28.0, w, 3.0), bright);
+                    }
                 }
                 x += w + gap;
             }
             y += tabs_h;
-            c.image(p, "interface\\shared\\line\\solid.dds", at(PAD, y - 12.0, panel_w - 2.0 * PAD, 2.0), dim);
+            if sharp {
+                crate::vector_menu::spawn(p, &sharp_rule(panel_w - 2.0 * PAD), PAD, y - 12.0 + 1.0 - crate::vector_menu::LINE / 2.0, dim, c.images);
+            } else {
+                c.image(p, "interface\\shared\\line\\solid.dds", at(PAD, y - 12.0, panel_w - 2.0 * PAD, 2.0), dim);
+            }
             let track_w = panel_w - 2.0 * PAD - 24.0;
             if !list.is_empty() {
                 // The Lights and Path rows scroll: as many as the longest other tab, round
@@ -2590,12 +2931,20 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
                         c.text_in(p, FontKind::Menu, ">", PAD - 2.0, y, false, bright);
                     }
                     c.text_in(p, FontKind::Menu, r.label, x, y, false, col);
-                    if let Some(share) = r.track {
+                    if let Some(line) = &r.detail {
+                        c.text_in(p, FontKind::Menu, &r.text, panel_w - PAD, y, true, col);
+                        let line = fit_from_start(line, track_w, |s| c.text_width(FontKind::Body, s));
+                        c.text_in(p, FontKind::Body, &line, x, y + TRACK_DROP - 12.0, false, col);
+                    } else if let Some(share) = r.track {
                         c.text_in(p, FontKind::Menu, &r.text, panel_w - PAD, y, true, col);
                         let ty = y + TRACK_DROP;
-                        c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty, track_w, 2.0), dim);
-                        c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty - 1.0, track_w * share, 4.0), col);
-                        c.image(p, "interface\\shared\\line\\solid.dds", at(x + track_w * share - 3.0, ty - 8.0, 6.0, 18.0), col);
+                        if sharp {
+                            sharp_slider(p, c, x, ty, track_w, share, (dim, col));
+                        } else {
+                            c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty, track_w, 2.0), dim);
+                            c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty - 1.0, track_w * share, 4.0), col);
+                            c.image(p, "interface\\shared\\line\\solid.dds", at(x + track_w * share - 3.0, ty - 8.0, 6.0, 18.0), col);
+                        }
                     } else if r.arrows {
                         c.text_in(p, FontKind::Menu, &format!("< {} >", r.text), panel_w - PAD, y, true, col);
                     } else {
@@ -2627,10 +2976,14 @@ fn spawn_panel(commands: &mut Commands, c: &mut Ctx, f: &PhotoMode, controller: 
                 } else {
                     c.text_in(p, FontKind::Menu, &f.settings.text(s), panel_w - PAD, y, true, col);
                     let ty = y + TRACK_DROP;
-                    c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty, track_w, 2.0), dim);
-                    let share = f.settings.share(s);
-                    c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty - 1.0, track_w * share, 4.0), col);
-                    c.image(p, "interface\\shared\\line\\solid.dds", at(x + track_w * share - 3.0, ty - 8.0, 6.0, 18.0), col);
+                    if sharp {
+                        sharp_slider(p, c, x, ty, track_w, f.settings.share(s), (dim, col));
+                    } else {
+                        c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty, track_w, 2.0), dim);
+                        let share = f.settings.share(s);
+                        c.image(p, "interface\\shared\\line\\solid.dds", at(x, ty - 1.0, track_w * share, 4.0), col);
+                        c.image(p, "interface\\shared\\line\\solid.dds", at(x + track_w * share - 3.0, ty - 8.0, 6.0, 18.0), col);
+                    }
                 }
                 y += ROW_STEP;
             }
@@ -2650,11 +3003,16 @@ mod tests {
     #[test]
     fn saved_notice_names_the_file() {
         let path = Path::new("/home/p/NVForever/Photos/NVForever 2026-12-07 13-53-46 Goodsprings.png");
-        let n = saved_notice(path);
+        let n = saved_notice(path, false);
         let mut lines = n.lines();
         assert_eq!(lines.next(), Some("Photo saved"));
         assert_eq!(lines.next(), Some("/home/p/NVForever/Photos/NVForever 2026-12-07 13-53-46 Goodsprings.png"));
         assert_eq!(lines.next(), None);
+        // #6639: a photo the chosen folder could not take says it went to the default.
+        let n = saved_notice(path, true);
+        let lines: Vec<&str> = n.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].contains("default folder"), "{}", lines[2]);
     }
 
     /// A long path is cut from the front, so the file's name stays whole.
@@ -2669,6 +3027,25 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_sharp_sliders_lit_line_ends_under_its_knob() {
+        use crate::vector_menu::LINE;
+        let rect = |p: &crate::vector_hud::Part| match &p.form {
+            crate::vector_hud::Form::Rect(r) => *r,
+            _ => panic!("a block is a rectangle"),
+        };
+        // Drawn from half a knob before the track: the track's start at KNOB.x / 2.
+        let d = sharp_slider_lit(300.0, 0.25);
+        let (knob, lit) = (rect(&d.parts[0]), rect(&d.parts[1]));
+        assert_eq!(knob, Rect::new(75.0, 0.0, 75.0 + KNOB.x, KNOB.y), "the knob centred on the lit line's end");
+        assert_eq!(lit, Rect::new(KNOB.x / 2.0, (KNOB.y - LINE) / 2.0, KNOB.x / 2.0 + 75.0, (KNOB.y + LINE) / 2.0));
+        assert_eq!(lit.center().y, knob.center().y, "on the knob's middle, the track's");
+        // At nothing: the knob alone at the start.
+        let d = sharp_slider_lit(300.0, 0.0);
+        assert_eq!(d.parts.len(), 1);
+        assert_eq!(rect(&d.parts[0]).center().x, KNOB.x / 2.0);
+    }
 
     #[test]
     fn alone_photo_mode_holds_the_world_and_in_co_op_only_the_view() {
@@ -3109,10 +3486,13 @@ mod tests {
     }
 
     #[test]
-    fn the_path_tab_comes_last_so_the_tab_numbers_stay() {
-        assert_eq!(Tab::ALL[2..], [Tab::Frame, Tab::Lights, Tab::Path]);
+    fn new_tabs_come_last_so_the_tab_numbers_stay() {
+        // The test aid's `tab=<n>` keeps its meaning: Path is 4, Save (#6639) after it.
+        assert_eq!(Tab::ALL, [Tab::Camera, Tab::Look, Tab::Frame, Tab::Lights, Tab::Path, Tab::Save]);
         assert!(Tab::Path.settings().is_empty());
+        assert!(Tab::Save.settings().is_empty());
         assert_eq!(Tab::Path.label(), "PATH");
+        assert_eq!(Tab::Save.label(), "SAVE");
     }
 
     const HERE: Here = Here { world: Some("WastelandNV"), cell: None, player: [0.0; 3] };

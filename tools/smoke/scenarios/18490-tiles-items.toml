@@ -1,0 +1,29 @@
+[[scenario]]
+name = "tiles-items"
+source = "[design] pipboy.md section 5.2.1, issues 1513 and 1468: with [UI] TileMenus=InventoryMenu the ITEMS page is drawn from inventory_menu.xml into the Pip-Boy's image on the device, its rows, tabs and figures through its tiles; the pointer's move, a click on the selected row, a tab and the right click send what the hand-built page sends"
+note = "the points are canvas units on the page as run [rows 52 high from the list's top at 125; the last tab's middle as the original's, the words being the same]. A revolver and 000E3778, two weapons, and 24 rounds are given; the pointer goes onto row 2 at 30 s, a click on row 1 at 32 s (the pointer's coming selects it, the click on the selected row equips it), the Ammo tab at 34 s, back by the aid, a right click on row 2 at 38 s drops it. Shots: compare tiles_items_device with tiles_items_off_device at the same times."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/tiles/item_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/item_card.rs", "engine/nvf-play/src/pipboy/items.rs", "engine/nvf-play/src/pipboy/hotkey_panel.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvforever/src/pipboy_arm.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "22.5:player.equipitem 00015038;22.8:close", NVF_PLAY_TEST_GIVE = "0008F216:1,000E3778:1,0008ED02:24", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=items,27:tab=0,30:point=250:203,32:click=250:151,34:click=797:650,36:tab=0,38:rclick=250:203,40:close", NVF_PLAY_TEST_TILE_MENUS = "InventoryMenu", NVF_PLAY_TEST_SHOTS = "28:tiles_items_device.png,31:tiles_items_device_row.png,35:tiles_items_device_ammo.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 44
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=InventoryMenu \(from test aid NVF_PLAY_TEST_TILE_MENUS\): InventoryMenu drawn from tiles; its QuantityMenu prompt follows', label = "on the device: the switch is read from the test aid" },
+  { text = "pipboy: frame Device", min = 1, label = "on the device: on the device" },
+  { re = 'tiles: InventoryMenu page from tiles: \d+ rows, "[^"]*" selected, tab \d, Wg \S+, HP \S+, DT \S+, Caps \d+, figures: .*, device$', min = 1, label = "on the device: the model's rows and figures, the device's layout" },
+  { re = 'tiles: InventoryMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', count = 1, label = "on the device: structure only, no pixels: the menu goes to the painter, once for the run: it is kept and its tabs with it" },
+  { re = '''tiles: InventoryMenu set out for the Pip-Boy's image: [1-9]\d* pieces, [1-9]\d* row names''', min = 1, label = "on the device: structure only, logs cannot prove pixels (the shots do): pieces of the file go to the painter, row names among them" },
+  { text = "InventoryMenu drawn by hand", count = 0, label = "on the device: the file has every name the page needs, and its rows take the pointer" },
+  { text = "does not take the pointer", count = 0, label = "on the device: nor is a tab warned of: each takes the pointer at its words" },
+  { text = "pipboy items: ", count = 0, label = "on the device: no hand-built body" },
+  { text = "tiles: InventoryMenu Hover(Player, 1) on its tiles", min = 2, label = "on the device: the pointer onto row 2 selects it, and the right click comes with it" },
+  { text = "tiles: InventoryMenu Hover(Player, 0) on its tiles", count = 1, label = "on the device: the pointer onto row 1 selects it, once" },
+  { text = "tiles: InventoryMenu Select(Player, 0) on its tiles", count = 1, label = "on the device: a click on the selected row, what the hand-built row sends" },
+  { re = 'menu: Select\(Player, 0\): Equipped \.357 Magnum Revolver', count = 1, label = "on the device: and the model equips it" },
+  { text = "tiles: InventoryMenu Tab(4) on its tiles", count = 1, label = "on the device: the click on the last tab, through its made tile" },
+  { text = "pipboy: ITEMS Ammo", min = 1, label = "on the device: it reaches the page" },
+  { text = "tiles: InventoryMenu Drop on its tiles", count = 1, label = "on the device: a right click on a row drops one [owner 2026-11-02, #1393]" },
+  { re = 'menu: Drop: Dropped \S', count = 1, label = "on the device: the model drops it" },
+  { text = "pipboy mod: open", count = 0, label = "on the device: the mod menu stays closed" },
+]
+order = [["pipboy: frame Device", { text = "tiles: InventoryMenu Hover(Player, 1) on its tiles" }, { text = "tiles: InventoryMenu Select(Player, 0) on its tiles" }, { text = "tiles: InventoryMenu Tab(4) on its tiles" }, "pipboy: ITEMS Ammo", { text = "tiles: InventoryMenu Drop on its tiles" }]]

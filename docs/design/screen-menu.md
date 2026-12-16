@@ -200,7 +200,7 @@ would need a widened layout. Left open (§7); the first build keeps 4:3 with sid
   and `frame/header_layout_tests.rs`: stock pages keep all three pickable page buttons on
   the heading line; intruding modded heading cards or long carry-weight figures lift them
   into the top margin with matching click hitboxes and zero overlap.
-- **Smoke scenarios** (`tools/smoke/scenarios.toml`): `pipboy-screen-menu` turns Use
+- **Smoke scenarios** (`tools/smoke/scenarios/`): `pipboy-screen-menu` turns Use
   Pip-Boy off (the Pip-Boy and glove taken off), opens the screen menu at 1920 × 1080 (the
   image made larger), changes page and tab, clicks a tab through the flat image, then turns
   it on (both put on) and opens the menus on the model's screen; `pipboy-screen-menu-unworn` unequips the Pip-Boy (`player.unequipitem

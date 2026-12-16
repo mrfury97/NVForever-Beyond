@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-volare"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/volare.actions.json (a tribe outcome the Yes Man / House chains give as done), Volare! (VMS15): Pearl's first task (stage 20), the Boomers' trust (30), Loyal's ballast, the B-29 raised (40), Pearl closes the quest (110) and pledges the Boomers to the player's side (VStoryEventBoomers 1)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/volare.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/volare.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS15 20.stage", equals = 20, label = "milestone: VMS15 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS15 20.objective.25.displayed", equals = true, label = "milestone: VMS15 20: objective.25.displayed = true" },
+  { json = "observations.?label=milestone: VMS15 30.done.30", equals = true, label = "milestone: VMS15 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS15 30.stage", equals = 30, label = "milestone: VMS15 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS15 40.done.40", equals = true, label = "milestone: VMS15 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS15 40.stage", equals = 40, label = "milestone: VMS15 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS15 110.done.110", equals = true, label = "milestone: VMS15 110: done.110 = true" },
+  { json = "observations.?label=milestone: VMS15 110.completed", equals = true, label = "milestone: VMS15 110: completed = true" },
+  { json = "observations.?label=final: VMS15 110.done.110", equals = true, label = "final: VMS15 110: done.110 = true" },
+  { json = "observations.?label=final: VMS15 110.completed", equals = true, label = "final: VMS15 110: completed = true" },
+  { json = "observations.?label=final: VStoryEventBoomers.value", equals = 1.0, label = "final: VStoryEventBoomers: value = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the tribes walkthrough report (side-session notes addon-tribes-report.md)"

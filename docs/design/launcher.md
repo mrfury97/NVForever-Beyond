@@ -11,6 +11,15 @@ To see live output, start the game with `--console`. It uses the parent terminal
 is available and opens a console otherwise. Run logs are still written to the NVForever
 home's `logs/` folder. See [Windows launch console](../spec-notes/windows-launch-console.md).
 
+On a Windows laptop with an NVIDIA GPU beside the integrated one (Optimus), the launcher
+asks to run on the NVIDIA GPU, as the game does (#7986): `nvforever-launcher.exe` exports
+`NvOptimusEnablement = 1` (`src/main.rs`, exported by `build.rs`) [documented: NVIDIA
+GameWorks, "NVIDIA Optimus", driver release 302 and later]. Its window is OpenGL, and an
+integrated GPU's OpenGL driver can draw nothing: on a Radeon 780M with AMD Software 26.11.2
+the window stayed white, and so did a bare WGL window [observed: 2026-12-13]. With a second
+GPU that is not NVIDIA's the workaround is the player's: Windows Settings → Display →
+Graphics, the launcher on High performance [design].
+
 ## Pages
 
 - **Home**: news posts. First the site's `https://nv-forever.com/news.json`
@@ -105,8 +114,19 @@ home's `logs/` folder. See [Windows launch console](../spec-notes/windows-launch
   other keys being saved. Each Save on the page (the folder's, the card's) keeps the other's
   unsaved change. The file is in `Documents\My Games\NVForever` on Windows,
   `~/Library/Application Support/NVForever` on macOS and `~/.local/share/nvforever` (or
-  `$XDG_DATA_HOME/nvforever`) on Linux; `NVFOREVER_HOME` overrides all three
-  (`fnv_install::EngineHome::default_root`).
+  `$XDG_DATA_HOME/nvforever`) on Linux, unless the Home folder row below moved it;
+  `NVFOREVER_HOME` overrides all of them (`fnv_install::EngineHome::default_root`).
+  A **Home folder** card (#6080, `src/home_folder.rs`) shows where the home is and where
+  that comes from: "the default", "chosen here" or the `NVFOREVER_HOME` variable (then
+  nothing on the card can change it). **Change…** picks a folder, then asks to copy the
+  settings, load order, saves and mods there (the default; files already there are kept,
+  the old folder is left as it is) or to start empty there; **Move** checks the folder
+  (refused inside or around the game install, `My Games\FalloutNV`, or the current home,
+  and while the game, a benchmark or an install runs; the reason is said), copies off the
+  UI thread, then writes `home-location.txt` and starts the launcher again on the new
+  home. **Reset to default** is the same move back to the default folder; when the chosen
+  folder is gone (an unplugged drive: the card says so in red and the default is in use) it
+  only forgets the choice. The rules: install-layout.md, Moving the home.
   The start's row (`src/start.rs`, #2945; on the Mods page until #4313) is `[General]
   sCharGenQuest` and `sIntroMovie`, written by the card's Save only when it changed (an empty
   field takes its line out, the game's default; "No intro film" writes `sIntroMovie=`). A
@@ -159,6 +179,16 @@ home's `logs/` folder. See [Windows launch console](../spec-notes/windows-launch
   prints one `benchmark upload: …` line a run, which the card shows under that run's result for
   the runs of this session.
 - **Website / GitHub**: open nv-forever.com and the repository in the browser.
+- **Introduction** (#6624, `src/intro.rs`): a few short pages over the window on what
+  NVForever adds and how each part is reached: the Vanilla and Enhanced looks, the settings
+  here and on the pause menu's Settings page, mods and code mods, and where logs, screenshots
+  and photos go, with buttons to the launcher's pages and the home's folders. It opens by
+  itself while `[Launcher] IntroSeen` is absent or `0` in the home's `NVForever.ini` (a new
+  home), and from **INTRODUCTION** under Website and GitHub at any time. Skip, Done, Escape
+  or a page's button closes it and writes `IntroSeen=1`; with "Show this again at the next
+  start" ticked it writes `IntroSeen=0`. A test aid that names a page (`NVF_LAUNCHER_PAGE`)
+  or a screenshot (`NVF_LAUNCHER_SHOT`) does not get it unless the page is `intro`. The
+  words are NVForever's own; a test holds the Settings page's tab names to `LAUNCHER_TABS`.
 
 ## Top and bottom bars
 
@@ -181,6 +211,14 @@ home's `logs/` folder. See [Windows launch console](../spec-notes/windows-launch
 - A game that ends with an error is said in the message line, with its exit code and the
   logs folder; a clean exit clears "The game is starting…" (#2938). Not when the launcher
   closed at the start (`CloseOnPlay`).
+- The game is watched off the window's thread (`src/watch.rs`, #6520): one thread waits for
+  the process, one reads its stderr to the end (so the game never blocks on the pipe), and
+  the window only polls, never waits. A game that ended for a lost graphics device (the
+  engine's own log lines for it, or a crash report it wrote since the start) is said as a
+  graphics driver error, in our own words. A program the game started that keeps the pipe
+  open delays the end by at most 2 s. While only the game runs the window is not woken
+  every second; the watch asks for a repaint when the game ends (#6520 [hypothesis]: a
+  window drawing through OpenGL while the driver is reset for the game may stop answering).
 
 ## Fonts
 
@@ -365,6 +403,26 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
   Release page. Closing the dialog lets a download carry on; the Update button opens it again.
   Downloads use their own HTTP agent: 15 s to connect and 30 s for any one read, no limit on
   the whole, so a slow line finishes and a dead one ends in an error.
+- **Stable / Nightly** (#7279, docs/design/nightly-channel.md §5-§7, `src/channel.rs`). The
+  Version card's **Build** row picks Stable or Nightly (experimental), stored as
+  `[Launcher] Channel` (`Stable`, the default, or `Nightly`). The nightly is a second install
+  in `<install>/nightly/` with its own launcher; each launcher drives its own game (the
+  nightly ignores `[Launcher] Exe`). The first switch opens a dialog (what nightlies are, the
+  size, "Copy my saves to Nightly", Install / Cancel), downloads the newest nightly from
+  NVForever-Nightly's `releases/latest` with the same checks as an update
+  (`update::install_new`), then writes the key and restarts into the nightly's launcher with
+  `--channel`. Later switches only write the key and restart. At start, before any window,
+  a launcher that is not the one the key asks for hands over to the other when it is
+  installed (`hand_over_to_wanted_channel`; never after `--channel`, `--updated` or
+  `--rolled-back`). On Nightly the version is the build id (`20261212.1`), shown as
+  "Nightly 12 Dec 2026" with a NIGHTLY mark; its updater compares build ids and keeps one
+  previous nightly as `update/previous/v<build id>/`. The nightly's Version card also has
+  **Choose a nightly…** (#8081): every nightly still published on NVForever-Nightly (the
+  newest 7), newest first, the running one marked; the kept one rolls back at once, any other
+  goes through the update dialog ("Run Nightly 12 Dec 2026 in place of …", Install it), so the
+  one it replaces is kept and the next start offers the newest again. Remove Nightly (Stable's Version card,
+  after a question) deletes `nightly/` and the nightly cache; its saves stay in
+  `saves/Nightly`.
 - **Crates.** `zip` 9 (MIT; deflate only, no AES/bzip2/lzma/zstd), `tar` 0.4 (MIT/Apache-2.0,
   no xattr), `flate2` on zlib-rs and `sha2`, both already in the workspace; `cargo deny`
   passes.

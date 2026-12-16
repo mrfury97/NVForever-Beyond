@@ -149,7 +149,9 @@ impl Game<'_> {
         let at = |g: &Game, r: FormId| g.world.peek(r).map(|p| p.pos).or_else(|| g.world.placed.get(r).map(|p| p.pos));
         let gap = |a: [f32; 3]| (0..3).map(|i| (a[i] - player[i]).powi(2)).sum::<f32>().sqrt() as f64;
         for w in watchers {
-            let out = |g: &Game, r: FormId| g.extra.get(&r).is_some_and(|e| e.dead || e.out_cold() || e.restrained || e.teammate);
+            let out = |g: &Game, r: FormId| {
+                g.has_teammate_flag(r) || g.extra.get(&r).is_some_and(|e| e.dead || e.out_cold() || e.restrained)
+            };
             if out(self, w) || !self.present(w) || self.provocations.holds(w, FormId::PLAYER_REF) {
                 continue;
             }

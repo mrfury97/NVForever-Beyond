@@ -29,12 +29,12 @@ SAMPLE_LOG = [
 class FlashlightAimedWeaponScenarioTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.scenarios_path = HERE / "scenarios.toml"
+        cls.scenarios_path = HERE / "scenarios"
         cls.suite = load(cls.scenarios_path)
         cls.scenario = cls.suite.by_name()["flashlight-aimed-weapon"]
 
     def test_scenarios_file_integrity_is_clean(self):
-        self.assertEqual(integrity.problems(self.scenarios_path.read_text(encoding="utf-8"), HERE), [])
+        self.assertEqual(integrity.folder_problems(self.scenarios_path), [])
 
     def test_scenario_shape_and_controls(self):
         s = self.scenario

@@ -190,7 +190,7 @@ Read here as [hypothesis where marked]:
   no arms were in view in that capture [hypothesis]; observer-checks.md item 100 asks. The regression scenario
   `burn-first-person` starts Flames01 in first person, then switches to third person;
   `effect shader: ... on the player: the camera sees N of M covered meshes` reports
-  changes in the camera's coverage [design: `tools/smoke/scenarios.toml`,
+  changes in the camera's coverage [design: `tools/smoke/scenarios/`,
   `effect_shaders.rs::sync_player_effects`].
 
 ## 5. SetActorAlpha, Reset3DState, SetSecuritronExpression

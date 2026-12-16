@@ -1,0 +1,22 @@
+# The issue's 180 s run, shortened: its stay of 90 s left 81 s after the release to watch;
+# here a stay of 60 s and 30 s or more of the wait are enough. The time ranges are
+# acceptance targets [design: a retry is due within 5 s of active play], not measurements.
+# The range of repeats catches excess retries only: it does not prove their spacing (retries
+# every 3 s would pass). The 5 s spacing is proved by the unit tests of
+# crates/fnv-actor/src/furniture_retry.rs.
+
+[[scenario]]
+name = "resident-resettles-after-fight"
+source = "issue #2013 (packages.md, furniture.md): Easy Pete on his chair by day is drawn into a fight with a spawned gecko, which gets him up; the gecko is taken away (disabled, as in the capture) and when his search ends inside his package's place he sits again [observed in the original: AI observer 2026-11-10, Easy Pete sat again about 5 real seconds after the fight]"
+areas = ["ai", "residents", "furniture"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/alert.rs"]
+args = ["--cell", "Goodsprings", "--play", "--hour", "9", "--size", "1280x720", "--no-voice", "--no-messages", "--npc-packages", "EasyPeteRef"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_NEAR = "00106349", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "20:call:EasyPeteRef:PlaceAtMe:NVCrGecko:1:200:0,20.5:combat:EasyPeteRef:0xFF000000,20.6:combat:0xFF000000:EasyPeteRef,26:call:0xFF000000:Disable,80:call:EasyPeteRef:GetSitting" }
+run_seconds = 85
+order = [[
+  "furniture: 00104C80 is on ",
+  "furniture: 00104C80 gets off ",
+  { re = 'EasyPeteRef: (is back in the place of|has searched: back to the place of) ', label = "his search over, he goes back to his chair" },
+  "furniture: 00104C80 is on ",
+  "script: test aid calls GetSitting on EasyPeteRef = 3",
+]]

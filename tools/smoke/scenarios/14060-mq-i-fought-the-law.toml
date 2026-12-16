@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-i-fought-the-law"
+kind = "tool"
+source = "the headless side-quest walkthrough crates/fnv-game/walkthrough/i-fought-the-law.actions.json, I Fought the Law (VMS02), the Powder Gangers' side: Chavez (15), the bounty hunter (25), Johnson Nash (35), Eddie (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/i-fought-the-law.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/i-fought-the-law.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS02 10.stage", equals = 10, label = "i-fought-the-law milestone: VMS02 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS02 10.done.10", equals = true, label = "i-fought-the-law milestone: VMS02 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS02 15.stage", equals = 15, label = "i-fought-the-law milestone: VMS02 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS02 15.done.15", equals = true, label = "i-fought-the-law milestone: VMS02 15: done.15 = true" },
+  { json = "observations.?label=milestone: VMS02 20.stage", equals = 20, label = "i-fought-the-law milestone: VMS02 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS02 20.done.20", equals = true, label = "i-fought-the-law milestone: VMS02 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS02 25.stage", equals = 25, label = "i-fought-the-law milestone: VMS02 25: stage = 25" },
+  { json = "observations.?label=milestone: VMS02 25.done.25", equals = true, label = "i-fought-the-law milestone: VMS02 25: done.25 = true" },
+  { json = "observations.?label=milestone: VMS02 30.stage", equals = 30, label = "i-fought-the-law milestone: VMS02 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS02 30.done.30", equals = true, label = "i-fought-the-law milestone: VMS02 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS02 35.stage", equals = 35, label = "i-fought-the-law milestone: VMS02 35: stage = 35" },
+  { json = "observations.?label=milestone: VMS02 35.done.35", equals = true, label = "i-fought-the-law milestone: VMS02 35: done.35 = true" },
+  { json = "observations.?label=final: VMS02 100.stage", equals = 100, label = "i-fought-the-law final: VMS02 100: stage = 100" },
+  { json = "observations.?label=final: VMS02 100.done.100", equals = true, label = "i-fought-the-law final: VMS02 100: done.100 = true" },
+  { json = "observations.?label=final: VMS02 100.completed", equals = true, label = "i-fought-the-law final: VMS02 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "i-fought-the-law: no step fails" },
+  { json = "given_errors.*", count = 0, label = "i-fought-the-law: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and data notes are in the walk4 main-quest/faction group's report (issue #918)"

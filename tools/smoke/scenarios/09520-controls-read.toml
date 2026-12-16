@@ -1,0 +1,12 @@
+[[scenario]]
+name = "controls-read"
+source = "owner 2026-10-16: the second half of the controls round trip: a new start in controls-write's home takes the keys it bound from [Controls] of NVForever.ini"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVFOREVER_HOME = "controls-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 12
+expect = [
+  # 162 lines: Pixel Velocity Match adds two INI lines (on top of Vanity Camera #6799 and Push to Talk).
+  { re = 'controls: 162 of 162 line\(s\) read from .*NVForever\.ini, 3 changed: Activate E -> F, Jump Space -> J, Toggle POV F, Middle Mouse -> E, Middle Mouse; input device Keyboard and Mouse', label = "the stored keys are bound at the start (the INI also lists the input device and the controller's buttons)" },
+]

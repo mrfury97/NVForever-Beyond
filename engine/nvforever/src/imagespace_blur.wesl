@@ -36,6 +36,8 @@ struct Grade {
     // Photo mode's lens blur (bokeh.rs): the aperture (0: off), the focus (game units),
     // the largest disc (a part of the screen height).
     bokeh: vec4<f32>,
+    // Code Mods' post-process overrides (imagespace.wesl), not read here.
+    codemod: vec4<f32>,
 }
 
 @group(0) @binding(0) var screen: texture_2d<f32>;
@@ -44,14 +46,24 @@ struct Grade {
 @if(MULTISAMPLED) @group(0) @binding(3) var depth: texture_depth_multisampled_2d;
 @if(!MULTISAMPLED) @group(0) @binding(3) var depth: texture_depth_2d;
 
+// The depth texel of the picture's point `uv`, across the whole texture: the depth bound
+// here always fills it (imagespace.rs `blur_pass`). Under an upscaler it was already
+// expanded from the render size to the display size (`upscaler::prep` `expand_depth` and
+// `expand_main_depth`), so it is not scaled again here: #8173, where scaling it a second
+// time by the render share blurred the Pip-Boy and the speaker in a dialogue below native
+// resolution. Mirrored on the CPU by imagespace.rs `blur_depth_texel`.
+fn depth_texel(uv: vec2<f32>) -> vec2<i32> {
+    let dims = max(vec2<f32>(textureDimensions(depth)), vec2(1.0));
+    return clamp(vec2<i32>(uv * dims), vec2(0), vec2<i32>(dims) - 1);
+}
+
 // Whether the picture at `uv` is nearer than `grade.sharp` (reverse depth: larger is
 // nearer), so neither blurred nor blurred into what is behind it.
 fn near(uv: vec2<f32>) -> bool {
     if grade.sharp <= 0.0 {
         return false;
     }
-    let dims = vec2<i32>(textureDimensions(depth));
-    let p = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2(0), dims - 1);
+    let p = depth_texel(uv);
     return textureLoad(depth, p, 0) > grade.sharp;
 }
 
@@ -96,8 +108,7 @@ fn gauss(uv: vec2<f32>, dir: vec2<f32>, radius: f32, centre: vec4<f32>) -> vec4<
 // Distance from the eye along the view, in game units, at `uv` (infinite for the sky:
 // reverse depth, 0 where nothing was drawn).
 fn view_distance(uv: vec2<f32>) -> f32 {
-    let dims = vec2<i32>(textureDimensions(depth));
-    let p = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2(0), dims - 1);
+    let p = depth_texel(uv);
     let d = textureLoad(depth, p, 0);
     if d <= 0.0 {
         return 1.0e30;
@@ -162,8 +173,7 @@ const MOTION_TAPS: i32 = 12;
 // The scene depth at `uv` (imagespace.rs `reads_main_depth`; reverse depth: larger is
 // nearer, 0 the sky).
 fn raw_depth(uv: vec2<f32>) -> f32 {
-    let dims = vec2<i32>(textureDimensions(depth));
-    let p = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2(0), dims - 1);
+    let p = depth_texel(uv);
     return textureLoad(depth, p, 0);
 }
 

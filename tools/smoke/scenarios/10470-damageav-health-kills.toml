@@ -1,0 +1,22 @@
+[[scenario]]
+name = "damageav-health-kills"
+source = "#1568: DamageActorValue on Health past zero kills an NPC and the player and knocks an essential actor out; no killer, so no XP (docs/spec-notes/unconscious.md §2.2, a hypothesis: observer-checks.md check 89)"
+note = "in Goodsprings: Easy Pete (not essential) survives 10 and dies of 9999, and is still dead 5 s later; Sunny Smiles is made essential and is knocked out; the player last, as the death ends the play"
+areas = ["scripts", "combat"]
+paths = ["crates/fnv-game/src/functions/actor.rs", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/unconscious.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "14:EasyPeteRef.damageav health 10;EasyPeteRef.getdead;EasyPeteRef.damageav health 9999;EasyPeteRef.getdead;SunnyRef.setactorrefessential 1;SunnyRef.damageav health 9999;SunnyRef.getdead;15:close;19:EasyPeteRef.getdead;player.damageav health 9999;player.getdead;20:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 24
+order = [[
+  { re = 'console: GetDead on EasyPeteRef >> 0\.00' },
+  { re = 'console: GetDead on EasyPeteRef >> 1\.00' },
+]]
+expect = [
+  { re = 'console: GetDead on EasyPeteRef >> 0\.00', count = 1, label = "10 of his health leaves him standing" },
+  { re = 'console: GetDead on EasyPeteRef >> 1\.00', count = 2, label = "Easy Pete is dead and stays dead" },
+  { re = 'console: GetDead on SunnyRef >> 0\.00', label = "the essential actor is not dead" },
+  { re = 'knockout: Sunny Smiles \S+ knocked out \(essential\)', label = "she is knocked out" },
+  { re = 'console: GetDead on player >> 1\.00', label = "the player is dead" },
+  "combat: the player died",
+]
+forbid = [{ re = 'xp: \S+ XP from a kill', label = "no killer, no kill XP" }]

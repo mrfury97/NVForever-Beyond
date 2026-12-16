@@ -1,0 +1,24 @@
+[[scenario]]
+name = "mq-i-hear-you-knocking"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/i-hear-you-knocking.actions.json: I Hear You Knocking (VMS32): the Boomers' firing mechanism, the Legion's howitzer mended (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/i-hear-you-knocking.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/i-hear-you-knocking.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS32 10.running", equals = true, label = "i-hear-you-knocking, milestone: VMS32 10: running = true" },
+  { json = "observations.?label=milestone: VMS32 10.stage", equals = 10, label = "i-hear-you-knocking, milestone: VMS32 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS32 10.objective.10.displayed", equals = true, label = "i-hear-you-knocking, milestone: VMS32 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS32 15.stage", equals = 15, label = "i-hear-you-knocking, milestone: VMS32 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS32 15.objective.15.displayed", equals = true, label = "i-hear-you-knocking, milestone: VMS32 15: objective.15.displayed = true" },
+  { json = "observations.?label=milestone: VMS32 20.stage", equals = 20, label = "i-hear-you-knocking, milestone: VMS32 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS32 20.objective.20.displayed", equals = true, label = "i-hear-you-knocking, milestone: VMS32 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMS32 30.stage", equals = 30, label = "i-hear-you-knocking, milestone: VMS32 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS32 30.objective.30.displayed", equals = true, label = "i-hear-you-knocking, milestone: VMS32 30: objective.30.displayed = true" },
+  { json = "observations.?label=final: VMS32 100.stage", equals = 100, label = "i-hear-you-knocking, final: VMS32 100: stage = 100" },
+  { json = "observations.?label=final: VMS32 100.done.100", equals = true, label = "i-hear-you-knocking, final: VMS32 100: done.100 = true" },
+  { json = "observations.?label=final: VMS32 100.completed", equals = true, label = "i-hear-you-knocking, final: VMS32 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "i-hear-you-knocking: no step fails" },
+  { json = "given_errors.*", count = 0, label = "i-hear-you-knocking: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

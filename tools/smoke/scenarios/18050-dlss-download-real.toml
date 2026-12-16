@@ -1,0 +1,27 @@
+[[scenario]]
+name = "dlss-download-real"
+source = "#2250, #2409, docs/dlss.md \"Download DLSS…\": the real download from NVIDIA's Streamline 2.14.16 release: only the eight entries fetched by ranges, each SHA-256 checked, installed in the DLSS folder, the dialog says to restart; NVIDIA's attribution joins the credits. dlss-download-real-restart then loads DLSS and sets up DLSS-G from them"
+note = "needs the network and NVF_DLSS_DOWNLOAD_REAL=1. The first half of a pair with dlss-download-real-restart (they share NVFOREVER_HOME and NVF_DLSS_DIR, so they run in this order). The aid's clear deletes the eight files from target/smoke-dlss-real at the start (it touches only a smoke-dlss-* folder), so the choice is offered every run; NVF_DLSS_PRELOAD=0 and --upscaler off keep the DLSS loader from holding a file left by the last run"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss_download/**", "crates/nvf-dlss-files/**"]
+requires = ["NVF_DLSS_DOWNLOAD_REAL"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlss-download-real-home", NVF_DLSS_DIR = "{repo}/target/smoke-dlss-real", NVF_DLSS_PRELOAD = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:170", NVF_PLAY_TEST_SETTINGS = "9:upscaler=Download DLSS...", NVF_PLAY_TEST_DLSS_DOWNLOAD = "clear,accept" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "off", "--no-voice", "--no-lodgen"]
+run_seconds = 175
+expect = [
+  { re = 'test aid NVF_PLAY_TEST_DLSS_DOWNLOAD: clear: \d of the listed files deleted', label = "the folder emptied of the eight files" },
+  "DLSS download: licence accepted",
+  { re = 'DLSS download: 8 entries, \d+ bytes to fetch from https://github\.com/NVIDIA-RTX/Streamline/releases/download/v2\.14\.16/streamline-sdk-v2\.14\.16\.zip', label = "the eight entries, from the pinned address" },
+  "DLSS download: sl.interposer.dll 652928 bytes, SHA-256 ok",
+  "DLSS download: sl.common.dll 843904 bytes, SHA-256 ok",
+  "DLSS download: sl.dlss.dll 422016 bytes, SHA-256 ok",
+  "DLSS download: nvngx_dlss.dll 58956912 bytes, SHA-256 ok",
+  "DLSS download: sl.dlss_g.dll 637056 bytes, SHA-256 ok",
+  "DLSS download: nvngx_dlssg.dll 7506544 bytes, SHA-256 ok",
+  "DLSS download: sl.reflex.dll 388736 bytes, SHA-256 ok",
+  "DLSS download: sl.pcl.dll 360064 bytes, SHA-256 ok",
+  { re = 'DLSS download: installed in .*smoke-dlss-real; restart NVForever to use DLSS', label = "installed in the folder" },
+  "DLSS download: result shown (ready)",
+  { text = "DLSS download: NVIDIA's attribution added to the credits", label = "the attribution once the files are there" },
+]
+forbid = [{ text = "DLSS download: failed", label = "a failed download" }, { text = "nvngx_update.exe", label = "the updater named" }, { text = "panicked", label = "a panic" }, { text = "Validation Error", label = "a Vulkan validation error" }]

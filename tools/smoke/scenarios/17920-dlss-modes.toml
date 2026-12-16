@@ -1,0 +1,31 @@
+[[scenario]]
+name = "dlss-modes"
+source = "#2198, docs/design/dlss-upscaling.md: all five DLSS modes picked in turn on the settings page; each sets DLSS's options again after the GPU is drained and DLSS's resources are freed, and draws in DLSS's own mode; FSR picked in the same session then draws at once, through Streamline's interposer"
+note = "needs NVF_DLSS_DIR (NVIDIA's files). The picks use the older key fsr-upscaling, which the test aid still takes for the Upscaler and Upscaling mode rows (logged under it). Since every switch is live with Streamline loaded (#2198's play-test), the last pick, FSR Quality, draws FSR: the expectation that it waited for a restart and the forbid on FSR drawing became expectations that FSR draws at once"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs"]
+requires = ["NVF_DLSS_DIR"]
+env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:23", NVF_PLAY_TEST_SETTINGS = "11:fsr-upscaling=DLSS Native AA,13:fsr-upscaling=DLSS Balanced,15:fsr-upscaling=DLSS Performance,17:fsr-upscaling=DLSS Ultra Performance,19:fsr-upscaling=DLSS Quality,21:fsr-upscaling=Quality" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--no-voice", "--no-lodgen"]
+run_seconds = 24
+expect = [{ re = 'DLSS: output observed: .*, generation 1, mean RGB', label = "DLSS's output seen after the black pre-clear, so NGX wrote it (dlss/evaluate.rs output proof)" }, { re = 'DLSS: output observed: .*, generation [2-9]\d*, mean RGB', label = "and again after the options were set again" }, 
+  "settings: fsr-upscaling DLSS Native AA",
+  "settings: fsr-upscaling DLSS Ultra Performance",
+  "upscaler: DLSS Balanced asked for, DLSS Balanced draws",
+  { re = 'DLSS: recreate: Quality \(MaxQuality\), 1280x720 output, HDR on -> Native AA \(DLAA\), 1280x720 output, HDR on: GPU drained, slFreeResources\(DLSS, viewport 0\) eOk', label = "Quality to Native AA: drained and freed before the options are set again" },
+  { re = 'DLSS: recreate: .* -> Ultra Performance \(UltraPerformance\), 1280x720 output, HDR on: GPU drained, slFreeResources\(DLSS, viewport 0\) eOk', label = "to Ultra Performance: drained and freed" },
+  { text = "upscaler: FSR 3.1 Quality asked for, FSR 3.1 Quality draws", label = "FSR picked with Streamline loaded draws at once" },
+  { text = "FSR dispatch active: 3.1.4, 853x480 -> 1280x720", label = "FSR draws through the interposer after DLSS" },
+  { re = 'DLSS: evaluates: [1-9]\d* ok, 0 failed; options set again (\d+) times', range = [5, 1000], label = "every evaluate ok, the options set again at least once per mode change" },
+]
+order = [[{ re = 'DLSS: output observed: Quality \(MaxQuality\), 1280x720 output, HDR on, generation 1,' }, { re = 'DLSS: output observed: Native AA \(DLAA\), 1280x720 output, HDR on, generation 2,' }, { re = 'DLSS: output observed: Balanced \(Balanced\), 1280x720 output, HDR on, generation 3,' }, { re = 'DLSS: output observed: Performance \(MaxPerformance\), 1280x720 output, HDR on, generation 4,' }, { re = 'DLSS: output observed: Ultra Performance \(UltraPerformance\), 1280x720 output, HDR on, generation 5,' }, { re = 'DLSS: output observed: Quality \(MaxQuality\), 1280x720 output, HDR on, generation 6,' }], [
+  { re = 'DLSS: evaluate active: Quality \(MaxQuality\), 1280x720 output, HDR on, \d+x\d+ -> 1280x720', label = "Quality at start" },
+  { re = 'DLSS: evaluate active: Native AA \(DLAA\), 1280x720 output, HDR on, \d+x\d+ -> 1280x720', label = "Native AA (DLAA)" },
+  { re = 'DLSS: evaluate active: Balanced \(Balanced\), 1280x720 output, HDR on, \d+x\d+ -> 1280x720', label = "Balanced" },
+  { re = 'DLSS: evaluate active: Performance \(MaxPerformance\), 1280x720 output, HDR on, \d+x\d+ -> 1280x720', label = "Performance" },
+  { re = 'DLSS: evaluate active: Ultra Performance \(UltraPerformance\), 1280x720 output, HDR on, \d+x\d+ -> 1280x720', label = "Ultra Performance, in DLSS's own mode" },
+  { re = 'DLSS: evaluate active: Quality \(MaxQuality\), 1280x720 output, HDR on, \d+x\d+ -> 1280x720', label = "Quality again" },
+  { text = "upscaler: FSR 3.1 Quality asked for, FSR 3.1 Quality draws", label = "then FSR, at once" },
+  { text = "FSR dispatch active: 3.1.4, 853x480 -> 1280x720", label = "FSR drawing only after DLSS's last mode" },
+]]
+forbid = [{ re = 'DLSS: output not (observed|valid)' }, "DLSS: NGX reported an evaluate error", "dlss_output_proof", { text = "until the next start", label = "a switch waiting for a restart with Streamline loaded" }, { text = "FSR dispatch failed", label = "FSR failing through the interposer" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "slDLSSSetOptions: ", label = "options refused" }, { text = "frames running without DLSS's output", label = "DLSS given up on" }, { re = 'DLSS: optimal settings: .*; the view renders natively', label = "a mode DLSS gave no usable size for" }, { text = "Shader validation error", label = "a shader validation error" }, { text = "Validation Error", label = "a Vulkan validation error" }]

@@ -1,0 +1,26 @@
+[[scenario]]
+name = "item-stacks"
+source = "owner 2026-10-15: the two 9mm stacks on the Goodsprings gas station counter hold 20 rounds each (AMMO Clip Rounds, GECK wiki Ammo; fnv-sim Item::placed_count); a stack of more than 5 asks for the quantity (menu::model::Quantity) and a dropped stack is one reference holding the count"
+areas = ["menu", "items"]
+paths = ["crates/fnv-sim/src/forms.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/**", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/dropped*", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/console.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "0008ED03:20", NVF_PLAY_TEST_CONSOLE = "18:prid 0010ABA6;18.5:prid 0010ABA7;19:close", NVF_PLAY_TEST_DROP = "21:0008ED03:7" }
+# --no-messages added 2026-10-18 (claude/vats-mode): the console aid's two prid commands
+# waited behind the add-on packs' start-up boxes and ran in one frame, so their answers
+# came out of the order checked below; the boxes now close at once.
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--no-messages"]
+run_seconds = 25
+order = [[
+  "console: > prid 0010ABA6",
+  "console: count 20 (as placed)",
+  "console: > prid 0010ABA7",
+  "console: count 20 (as placed)",
+  "menu: Drop: how many? (20 of 20)",
+  "menu: AmountOk: Dropped 9mm Round x7",
+  { re = 'menu: dropped reference 0xFF0000\w\w \(count 7\)' },
+  { re = 'dropped: dropped reference 0xFF0000\w\w drawn: meshes.ammo.9mmammo\.nif' },
+]]
+expect = [
+  { text = "console: count 20 (as placed)", count = 2 },
+  { text = "menu: dropped reference", count = 1 },
+  { re = 'after test drop\]   Player: .*9mm Round x13' },
+]

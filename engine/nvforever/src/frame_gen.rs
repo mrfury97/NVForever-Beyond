@@ -175,7 +175,7 @@ pub struct DlssgRequest {
 pub fn dlss_unavailable_reason(world: &World) -> Option<&'static str> {
     if let Some(why) = crate::dlss::frame_generation_unavailable(|| crate::settings::dlss_download_offered(world)) {
         Some(why)
-    } else if crate::upscaler::effective(world).sgsr2().is_some() {
+    } else if crate::upscaler::effective(world).sgsr2().is_some() || crate::upscaler::effective(world).bilinear().is_some() {
         Some("Needs FSR 3.1 or DLSS")
     } else if !crate::upscaler::temporal_active(world) {
         Some("Needs an upscaler")

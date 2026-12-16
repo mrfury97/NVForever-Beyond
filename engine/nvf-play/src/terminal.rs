@@ -7,7 +7,8 @@
 //! (`fnv_game::terminal::opening`). Winning the hacking game is the lock picking's
 //! crime when someone else owns the terminal (`crate::lockpick::LockOpened`). The menu
 //! lists the items whose conditions hold; choosing one runs its result script, shows its
-//! result text at the bottom, shows its note or opens its sub menu.
+//! result text at the bottom, shows its note or opens its sub menu. A result script that
+//! opens the barter menu (ShowBarterMenu) closes the terminal first ([`leave_for_barter`]).
 //!
 //! The screen is drawn into a picture ([`TerminalImage`]) that the engine puts on the
 //! screen of the game's monitor model (nvforever `terminal_view.rs`), as the original
@@ -488,6 +489,9 @@ fn parse_aid(v: &str) -> Result<Vec<(f32, AidStep)>, String> {
         .collect()
 }
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct TerminalDrawSet;
+
 pub struct TerminalPlugin;
 
 impl Plugin for TerminalPlugin {
@@ -517,7 +521,7 @@ impl Plugin for TerminalPlugin {
             .add_systems(Startup, (read_words, setup_image, touch::load))
             .add_systems(
                 Update,
-                (run_aid, follow_open, open, backdrop, touch::input, (keys, mouse, apply, timers).chain().run_if(in_state(PlayState::Menu)), draw)
+                (run_aid, follow_open, open, backdrop, touch::input, (keys, mouse, apply, leave_for_barter, timers).chain().run_if(in_state(PlayState::Menu)), draw.in_set(TerminalDrawSet))
                     .chain()
                     .after(crate::menu::open_menus)
                     .in_set(PlaySet::Ui),
@@ -942,11 +946,33 @@ fn mouse(
     }
 }
 
+/// A script asked for the barter menu while the terminal is up (a result script's
+/// ShowBarterMenu: the Lucky 38 suite's "Upgrade Suite?", #7737): the terminal closes,
+/// and the barter menu opens over the world once it has (`crate::menu` holds the request
+/// while a terminal is open) [hypothesis: the owner's recollection that the original
+/// closes the terminal; an observer check can confirm].
+pub(crate) fn leave_for_barter(screen: Res<TerminalScreen>, script: Option<Res<ScriptState>>, mut next: ResMut<NextState<PlayState>>) {
+    if screen.0.is_none() {
+        return;
+    }
+    if script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| !rt.game.barter_requests.is_empty()) {
+        leave(&mut next, "a script opens the barter menu");
+    }
+}
+
 /// Close the terminal: back to the world.
 fn leave(next: &mut NextState<PlayState>, why: &str) {
     info!("terminal: closed ({why})");
     next.set(PlayState::Playing);
 }
+
+type TerminalApplyOut<'w> = (
+    MessageWriter<'w, UiSound>,
+    MessageWriter<'w, crate::lockpick::LockOpened>,
+    ResMut<'w, ReadEntries>,
+    Res<'w, MenuRows>,
+    Option<ResMut<'w, crate::codemod_p2b::Phase2bEventQueue>>,
+);
 
 #[allow(clippy::too_many_arguments)]
 fn apply(
@@ -960,7 +986,7 @@ fn apply(
     mut stats: ResMut<TerminalStats>,
     mut rng: Local<Option<ChaCha8Rng>>,
     touch: Option<Res<touch::TouchState>>,
-    (mut sounds, mut opened, mut read, drawn): (MessageWriter<UiSound>, MessageWriter<crate::lockpick::LockOpened>, ResMut<ReadEntries>, Res<MenuRows>),
+    (mut sounds, mut opened, mut read, drawn, mut p2b_hooks): TerminalApplyOut,
 ) {
     let now = time.elapsed_secs();
     // The hover sound's gap is real time: the menu's pause and the game's speed do not
@@ -1044,6 +1070,9 @@ fn apply(
                         // karma, and the owner's side that sees it turns hostile
                         // (`crate::crime`; the owner, 2026-10-22).
                         opened.write(crate::lockpick::LockOpened { reference: reference.0, owner: None, how: crate::lockpick::OpenedBy::Hacked });
+                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Hack)) {
+                            q.push(crate::codemod_p2b::Phase2bEvent::Hack { reference, granted: true, locked_out: false, guesses: stats.guesses });
+                        }
                         h.ended = Some(now);
                     }
                     Outcome::LockedOut => {
@@ -1052,6 +1081,9 @@ fn apply(
                         stats.locked_out += 1;
                         info!("terminal: >{entered}: wrong word, no attempts left: the terminal is locked for good");
                         rules::hacked(&mut rt.game, reference, false);
+                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Hack)) {
+                            q.push(crate::codemod_p2b::Phase2bEvent::Hack { reference, granted: false, locked_out: true, guesses: stats.guesses });
+                        }
                         h.ended = Some(now);
                     }
                     Outcome::DudRemoved => {
@@ -1399,7 +1431,7 @@ fn fade_out(mut commands: Commands, time: Res<Time<Real>>, mut fading: Query<(En
 }
 
 #[allow(clippy::too_many_arguments)]
-fn close(
+pub(crate) fn close(
     mut commands: Commands,
     mut screen: ResMut<TerminalScreen>,
     roots: Query<Entity, With<screen::ScreenRoot>>,

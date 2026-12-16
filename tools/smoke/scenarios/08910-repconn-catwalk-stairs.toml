@@ -1,0 +1,11 @@
+[[scenario]]
+name = "repconn-catwalk-stairs"
+source = "owner's playtest 2026-10-23 (docs/spec-notes/physics.md §6.9.1): the REPCONN Facility's catwalk stairs up to Chris Haversam's and Jason Bright's intercom (RocketLabMid); walking east up the 312-448 flight (24-unit risers and treads), then left up the 450-504 flight onto the intercom catwalk, without a jump (the feral ghouls left out: they block the stairs and fight)"
+areas = ["physics", "controls"]
+paths = ["crates/fnv-phys/src/character.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/step_lift.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_MOVE = "10:1:0:walk,14:0:-1:walk,18:0:0" }
+args = ["--cell", "RocketLabMid", "--play", "--pos=1030,3840,330", "--heading", "90", "--no-actors", "--no-voice", "--no-messages"]
+run_seconds = 21
+expect = [
+  { re = 'physics: the player stepped up [1-9]\d* times, feet at \(1(2[3-9]|3[0-4])\d, (39[5-9]\d|4[01]\d\d), 50[4-9]\)', label = "up both flights and on the intercom catwalk (506, from y 3950)" },
+]

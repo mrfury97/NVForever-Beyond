@@ -1,0 +1,18 @@
+[[scenario]]
+name = "rt-shadows-warm-1"
+source = "[design, #3009 RT look S1a, plan R1.2.1] docs/design/rt-shadows.md: the warm restart, first run: the spike with the pipeline list on in a home of its own; its RT recipes saved to the list. rt-shadows-warm-2 and rt-shadows-warm-off start in the same home"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The pipeline list stays on in this chain by design (the warm restart is its check); rerun alone with --slots 1 where the start-up crash shows."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs", "engine/vendor/bevy_render/src/render_resource/nvf_manifest.rs", "engine/nvforever/src/pipeline_disk_cache.rs"]
+env = { NVFOREVER_HOME = "rt-shadows-warm-home", NVF_PIPELINE_MANIFEST = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "spike", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'rt shadows: spike: .*: PASS$', label = "the spike drawn (rt-shadows-warm-1)" },
+  { text = "pipeline list: saved", min = 1, label = "the list saved with the spike's recipes (rt-shadows-warm-1)" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-warm-1)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-warm-1)" },
+]

@@ -55,6 +55,8 @@ pub struct KnockedOut {
     stood: Transform,
     /// The side it lies on, once seen: face up.
     face_up: Option<bool>,
+    /// Its left side up, once seen (IsLeftUp).
+    left_up: Option<bool>,
     phase: Phase,
 }
 
@@ -103,6 +105,38 @@ pub(crate) fn face_up(rig: &ActorRig, globals: &Query<&GlobalTransform>) -> Opti
     Some(front.z > 0.0)
 }
 
+/// The skeleton's bones that come in a left and right pair, named alike but for " L " and
+/// " R " (`Bip01 L Thigh`, `Bip01 R Thigh`), left first [design: the creature skeletons'
+/// limbs use the biped naming; which ones a skeleton has varies, so all are taken].
+pub(crate) fn side_pairs<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
+    let names: Vec<&str> = names.collect();
+    let mut pairs: Vec<(String, String)> = names
+        .iter()
+        .filter(|n| n.contains(" L "))
+        .map(|n| (n.to_string(), n.replacen(" L ", " R ", 1)))
+        .filter(|(_, right)| names.contains(&right.as_str()))
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+/// Whether the left side faces up from paired left and right points in game space (z up):
+/// the sum of left − right points up [documented: GECK wiki IsLeftUp, "knocked down with
+/// its left side facing up"; design: measured over all the side pairs]. `None` without
+/// pairs, or when they lie level.
+pub(crate) fn left_side_up(pairs: &[(Vec3, Vec3)]) -> Option<bool> {
+    let lateral: Vec3 = pairs.iter().map(|(l, r)| *l - *r).sum();
+    (lateral.z != 0.0).then_some(lateral.z > 0.0)
+}
+
+/// Whether the body lies with its left side up ([`side_pairs`], [`left_side_up`]): IsLeftUp,
+/// the quadrupeds' side, measured for every skeleton. `None` for one without paired bones.
+pub(crate) fn left_up(rig: &ActorRig, globals: &Query<&GlobalTransform>) -> Option<bool> {
+    let g = |n: &str| bone(rig, globals, n).map(|p| Vec3::from(nvf_play::space::to_game(p)));
+    let points: Vec<(Vec3, Vec3)> = side_pairs(rig.skel.by_name.keys().map(String::as_str)).iter().filter_map(|(l, r)| Some((g(l)?, g(r)?))).collect();
+    left_side_up(&points)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_knockouts(
     time: Res<Time>,
@@ -148,7 +182,7 @@ fn show_knockouts(
             shows.fell += 1;
             shows.ragdolls += usize::from(falls);
             let mut ec = commands.entity(e);
-            ec.insert((Dying { clip, t: 0.0 }, KnockedOut { stood, face_up: None, phase: Phase::Down }));
+            ec.insert((Dying { clip, t: 0.0 }, KnockedOut { stood, face_up: None, left_up: None, phase: Phase::Down }));
             ec.remove::<Flinch>();
             if let Some(mut c) = body {
                 // Not falling, it lies without its ragdoll already (`ragdoll::unbuilt`).
@@ -194,6 +228,13 @@ fn show_knockouts(
                     if ko.face_up != Some(up) {
                         ko.face_up = Some(up);
                         rt.game.set_knocked_side(id, up);
+                    }
+                }
+                // And whether its left side is up, for IsLeftUp (#7380).
+                if let Some(up) = left_up(rig, &globals) {
+                    if ko.left_up != Some(up) {
+                        ko.left_up = Some(up);
+                        rt.game.set_knocked_left_up(id, up);
                     }
                 }
             }
@@ -245,11 +286,36 @@ fn show_knockouts(
                         t.rotation = (Quat::from_axis_angle(axis, -angle) * t.rotation).normalize();
                         t.translation += to_local.transform_vector3(shift);
                         info!("knockout: {:08X} laid over its ragdoll: turned {:.0}°, moved {:.0} units", r.0, angle.to_degrees(), shift.length());
+                        // The body may have fallen to another level while limp: it gets up
+                        // on the ground under where it lies, not at the height it stood at
+                        // (#5331: Calvert Mansion's last wave is knocked out above the hole
+                        // in the ceiling for 3 seconds, to drop into the room; they stood
+                        // up again in the ceiling). Its ragdoll has left the physics world
+                        // by now, so the ray meets the floor. A body still on its way down
+                        // when its time is up (pushed over a cliff, it can be hundreds of
+                        // units above the slope) gets up at the ground under it too
+                        // ([`GROUND_LOOK_DOWN`]).
+                        let lying = nvf_play::space::to_game(pelvis);
+                        let ground = phys.as_deref_mut().and_then(|p| p.ground_below(lying, GROUND_LOOK_UP, GROUND_LOOK_DOWN)).map(|h| h.point[2]);
+                        let mut elsewhere = false;
+                        match ground {
+                            Some(z) if got_up_elsewhere(z, t.translation.z) => {
+                                info!("knockout: {:08X} fell {:.0} units while it lay: it gets up at z {:.0}, not {:.0}", r.0, t.translation.z - z, z, t.translation.z);
+                                t.translation.z = z;
+                                elsewhere = true;
+                            }
+                            _ => info!("knockout: {:08X} gets up at the height it stood at, z {:.0} (pelvis at z {:.0}, ground under it {})", r.0, t.translation.z, lying[2], ground.map_or("not found".to_string(), |z| format!("at z {z:.0}"))),
+                        }
                         // A resident is drawn where its walker is, or its physics character
                         // when it has one: the walker comes along, and the character is made
                         // again where it stands when it next walks.
                         if let Some(res) = residents.as_deref_mut() {
                             res.put_walker(id, t.translation.to_array(), crate::nav::tr_heading(&t));
+                            // On another level the way it was on is gone: it takes up its
+                            // package afresh from where it stands (#7421).
+                            if elsewhere && res.got_up_elsewhere(&mut rt.game, id, t.translation.to_array(), crate::nav::tr_heading(&t)) {
+                                info!("knockout: {:08X} takes up its package afresh where it gets up", r.0);
+                            }
                         }
                         if let Some(p) = phys.as_deref_mut() {
                             p.remove_npc(r.0);
@@ -272,9 +338,70 @@ fn show_knockouts(
     }
 }
 
+/// A body lying this far, or further, from the height it stood at gets up at the height
+/// of the ground under it, game units [engineering choice: well over what a pose on a
+/// slope or a step differs by, under a storey].
+const GOT_UP_ELSEWHERE: f32 = 48.0;
+
+/// How far above and below the lying pelvis the ground under a body getting up is looked
+/// for, game units [engineering choice: above, a little, as a ray started higher meets
+/// what the body lies against (32 units put Chet, pushed against the General Store's
+/// counter, on its top 78 units up: smoke ragdoll-killed-getting-up); below, more than
+/// any drop seen to be still under way when the body gets up: knockdown-off-a-ledge's
+/// push over a cliff east of Goodsprings left the pelvis several hundred units above the
+/// slope].
+const GROUND_LOOK_UP: f32 = 8.0;
+const GROUND_LOOK_DOWN: f32 = 4096.0;
+
+/// Whether a body whose ground lies at `ground` gets up there rather than at the height
+/// it stood at, `stood`: when that is another level ([`GOT_UP_ELSEWHERE`]).
+fn got_up_elsewhere(ground: f32, stood: f32) -> bool {
+    (ground - stood).abs() >= GOT_UP_ELSEWHERE
+}
+
 fn report(mut exit: MessageReader<AppExit>, shows: Res<KnockoutShows>) {
     if exit.read().last().is_none() || shows.fell == 0 {
         return;
     }
     info!("knockouts shown: {} fell ({} as ragdolls), {} got up ({} with a get-up clip)", shows.fell, shows.ragdolls, shows.got_up, shows.clips);
+}
+
+#[cfg(test)]
+mod got_up_tests {
+    use super::*;
+
+    #[test]
+    fn only_another_level_moves_the_height() {
+        assert!(!got_up_elsewhere(100.0, 100.0));
+        assert!(!got_up_elsewhere(80.0, 100.0));
+        assert!(!got_up_elsewhere(130.0, 100.0));
+        assert!(got_up_elsewhere(-150.0, 100.0));
+        assert!(got_up_elsewhere(160.0, 100.0));
+    }
+}
+
+#[cfg(test)]
+mod side_tests {
+    use super::*;
+
+    #[test]
+    fn side_pairs_match_left_and_right_bones() {
+        let names = ["Bip01", "Bip01 L Thigh", "Bip01 R Thigh", "Bip01 L UpperArm", "Bip01 R UpperArm", "Bip01 L Ear", "Bip01 Head"];
+        assert_eq!(
+            side_pairs(names.into_iter()),
+            vec![("Bip01 L Thigh".into(), "Bip01 R Thigh".into()), ("Bip01 L UpperArm".into(), "Bip01 R UpperArm".into())]
+        );
+    }
+
+    /// IsLeftUp's side apart from IsFacingUp's front: on its right side (left up), on its
+    /// left side, and on its back (level: no answer) (#7380).
+    #[test]
+    fn the_left_side_is_up_when_the_left_bones_are_higher() {
+        let on_right_side = [(Vec3::new(0.0, 0.0, 20.0), Vec3::ZERO), (Vec3::new(5.0, 0.0, 22.0), Vec3::new(5.0, 0.0, 1.0))];
+        assert_eq!(left_side_up(&on_right_side), Some(true));
+        let on_left_side: Vec<_> = on_right_side.iter().map(|&(l, r)| (r, l)).collect();
+        assert_eq!(left_side_up(&on_left_side), Some(false));
+        assert_eq!(left_side_up(&[(Vec3::new(-10.0, 0.0, 3.0), Vec3::new(10.0, 0.0, 3.0))]), None, "on its back: level");
+        assert_eq!(left_side_up(&[]), None);
+    }
 }

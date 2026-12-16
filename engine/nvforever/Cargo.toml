@@ -34,13 +34,20 @@ fnv-install.workspace = true
 fnv-util.workspace = true
 # The DLSS download, its checks and the DLSS folder, shared with the launcher (#2765).
 nvf-dlss-files.workspace = true
+# Which build this is: stable or nightly, and the nightly's id (docs/design/nightly-channel.md §3).
+nvf-build.workspace = true
 fnv-save.workspace = true
 texpresso.workspace = true
 fnv-spt.workspace = true
 fnv-font.workspace = true
 nvf-play.workspace = true
+# Split screen asks which controllers connected with no mapping (split.rs, #6303); the
+# vendored gilrs bevy_gilrs already builds (engine/vendor/README.md). Apache-2.0/MIT.
+gilrs = "0.11"
 # The bounce light volume the lighting reads, and its read on the CPU (rtgi_volume.rs, #3009).
 nvf-rtgi.workspace = true
+# The bounce light solved on the GPU with ray queries as a room is entered (rtgi_volume/entry.rs, #3009).
+nvf-rtgi-live.workspace = true
 nvf-coop.workspace = true
 # Online lobby codes as players type them (co-op's join screen, coop/connect.rs).
 nvf-signal = { path = "../../crates/nvf-signal" }
@@ -158,6 +165,8 @@ objc2-metal-fx = { version = "0.3", default-features = false, features = ["std",
 [target.'cfg(target_os = "android")'.dependencies]
 bevy = { workspace = true, features = ["android-native-activity"] }
 jni = "0.21"
+# Reuse the libc version used on Linux for Android CPU clocks and RAM sizing.
+libc = "0.2"
 
 [build-dependencies]
 # The program icon in the Windows executable (build.rs); MIT.

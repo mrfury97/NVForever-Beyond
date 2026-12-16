@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-run-goodsprings-run-ringo-dead"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/run-goodsprings-run-ringo-dead.actions.json: Run Goodsprings Run (VMS16b), Ringo dead first: Joe Cobb's row (VMS16 5), Ringo killed, Joe Cobb told (VMS16 110, VMS16b 20)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/run-goodsprings-run-ringo-dead.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/run-goodsprings-run-ringo-dead.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS16 5.stage", equals = 5, label = "run-goodsprings-run-ringo-dead, milestone: VMS16 5: stage = 5" },
+  { json = "observations.?label=final: VMS16b 20.stage", equals = 20, label = "run-goodsprings-run-ringo-dead, final: VMS16b 20: stage = 20" },
+  { json = "observations.?label=final: VMS16b 20.done.20", equals = true, label = "run-goodsprings-run-ringo-dead, final: VMS16b 20: done.20 = true" },
+  { json = "steps.*.error", count = 0, label = "run-goodsprings-run-ringo-dead: no step fails" },
+  { json = "given_errors.*", count = 0, label = "run-goodsprings-run-ringo-dead: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

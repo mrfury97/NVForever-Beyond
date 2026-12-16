@@ -1,0 +1,13 @@
+[[scenario]]
+name = "head-bob-third-person"
+source = "owner 2026-11-07 (engine/nvforever/src/head_bob.rs): no head bob in third person; running after switching to third person, the camera's pivot leaves out the head's rise and fall"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/head_bob.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_CONTROL = "3:view", NVF_PLAY_TEST_MOVE = "5:1:0,10:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 12
+expect = [
+  { re = 'third-person pivot over (?P<n>\d+) frames', range = [150, 1e9], label = "the view was third person while running" },
+  { re = 'pivot/head (?P<n>[\d.]+)', range = [0, 0.35], label = "the pivot moves at most about a third as much as the head frame to frame" },
+  { re = 'deepest first-person dip (?P<n>[\d.]+) units', range = [0, 0.05], label = "no first-person bob in third person" },
+]

@@ -12,8 +12,9 @@
 
 #[cfg(feature = "contained-fs")]
 pub mod anchored;
+pub mod data_setup;
 
-use fnv_bsa::{Archive, ArchiveFile, BsaError, FolderRecord, Header};
+use fnv_bsa::{Archive, ArchiveFile, BsaError, FileRecord, FolderRecord, Header, StoredBlock};
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -127,6 +128,21 @@ pub fn archive_list_overridden() -> bool {
     ARCHIVE_LIST.get().is_some()
 }
 
+/// Whether the archive `name` (a file name, or a path whose last part is one) is one the game
+/// itself ships: an archive of [`DEFAULT_ARCHIVE_LIST`], `Update.bsa`, or one a master of
+/// [`DEFAULT_PLUGINS`] owns by the plugin-archive naming rule (`DeadMoney - Main.bsa`). Any other
+/// archive is a mod's. The base list set by [`set_archive_list`] is not consulted: a mod setup
+/// can add its own archives there (#1142). An archive a mod names after a base master
+/// (`FalloutNV - MyHud.bsa`) counts as the game's [design, #7903: the masters' own stems are
+/// all that is known without the run's load order].
+pub fn is_game_archive(name: &str) -> bool {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    if file.eq_ignore_ascii_case("Update.bsa") || DEFAULT_ARCHIVE_LIST.iter().any(|a| a.eq_ignore_ascii_case(file)) {
+        return true;
+    }
+    plugin_stems(&DEFAULT_PLUGINS).iter().any(|stem| plugin_archive_piece(stem, file).is_some())
+}
+
 /// Archive names of a comma-separated list (`SArchiveList` style), trimmed, empty items
 /// dropped.
 pub fn parse_archive_list(list: &str) -> Vec<String> {
@@ -141,14 +157,41 @@ pub fn parse_archive_list(list: &str) -> Vec<String> {
 /// doubled separator as one (#1705)]
 pub fn normalize(path: &str) -> String {
     let mut s = String::with_capacity(path.len());
+    push_normalized(&mut s, path);
+    s
+}
+
+/// Append `path` to `out` in [`normalize`]'s form, going on from what `out` already holds:
+/// a separator at the start of `out` or right after another is dropped, as there. So
+/// pushing the parts of a path one after another, separators included, gives the same
+/// text as normalising the whole path at once; the indexers build each key this way from
+/// a folder's prefix.
+fn push_normalized(out: &mut String, path: &str) {
     for c in path.chars() {
         let c = if c == '/' { '\\' } else { c.to_ascii_lowercase() };
-        if c == '\\' && (s.is_empty() || s.ends_with('\\')) {
+        if c == '\\' && (out.is_empty() || out.ends_with('\\')) {
             continue;
         }
-        s.push(c);
+        out.push(c);
     }
-    s
+}
+
+/// [`normalize`], borrowing `path` when it is already in normal form.
+///
+/// [design] An index lookup takes this, so a path written in normal form (the usual
+/// case: the game's own data files and a plugin's records spell them so) is looked up
+/// without building a `String`. Only ASCII letters are folded, as in [`normalize`];
+/// a non-ASCII character is never a reason to own the path.
+fn normalize_cow(path: &str) -> std::borrow::Cow<'_, str> {
+    // `after_sep` starts set: the output is empty, and a leading separator is dropped.
+    let mut after_sep = true;
+    for c in path.chars() {
+        if c.is_ascii_uppercase() || c == '/' || (c == '\\' && after_sep) {
+            return std::borrow::Cow::Owned(normalize(path));
+        }
+        after_sep = c == '\\';
+    }
+    std::borrow::Cow::Borrowed(path)
 }
 
 /// Map a texture path as written in a NIF to a VFS path: NIFs mostly store
@@ -181,6 +224,17 @@ pub fn normal_map_beside(texture: &str) -> Option<String> {
     Some(format!("{}_n{}", &texture[..dot], &texture[dot..]))
 }
 
+/// What kind of source a file is read from ([`Vfs::source_kind`], [`Vfs::read_range`]): a
+/// loose file, an archive entry stored as it is, or one stored compressed (a zlib stream,
+/// which a part of the file cannot be read from without inflating the whole:
+/// docs/spec-notes/bsa.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceKind {
+    Loose,
+    Stored,
+    Compressed,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Location {
     Archive { archive: usize, folder: usize, file: usize },
@@ -195,10 +249,68 @@ struct MountedArchive {
     file_len: u64,
     // Both readers use the immutable directory from mount time without taking the cursor lock.
     folders: Vec<FolderRecord>,
+    // [design] Only where the platform has no positional reads: there readers take turns on
+    // the one cursor. Elsewhere `file`, `header` and `file_len` are all a read needs, and no
+    // `Archive` keeps the mounted handle, so nothing seeks it (see `ArchiveFile::read_stored_at`).
+    #[cfg(not(any(windows, unix)))]
     reader: Mutex<Archive>,
 }
 
 impl MountedArchive {
+    /// The stored block of `record`, counted in [`read_stats`]. With positional reads every
+    /// reader reads at its own offset with no lock, so readers of one archive (the pool's
+    /// workers on the big texture and mesh archives) do not queue and the time queued is zero.
+    /// Elsewhere the lock covers only the seek and read of the stored bytes; inflating happens
+    /// after it is let go, so readers do not queue behind each other's decompression (#997).
+    fn read_stored(&self, record: &FileRecord) -> Result<StoredBlock, BsaError> {
+        let asked = std::time::Instant::now();
+        #[cfg(any(windows, unix))]
+        let (got, stored) = (asked, self.file.read_stored_at(&self.header, self.file_len, record));
+        #[cfg(not(any(windows, unix)))]
+        let (got, stored) = {
+            let mut reader = self.reader.lock().unwrap_or_else(|p| p.into_inner());
+            let got = std::time::Instant::now();
+            (got, reader.read_stored(record))
+        };
+        count_read(record.stored_size() as usize, got - asked, got.elapsed());
+        stored
+    }
+
+    /// Up to `limit` decoded bytes of `record`, read as [`Self::read_stored`] reads; counted
+    /// in [`read_stats`] by the bytes read from the archive when it succeeds.
+    fn read_prefix(&self, record: &FileRecord, limit: usize) -> Result<Vec<u8>, BsaError> {
+        let asked = std::time::Instant::now();
+        #[cfg(any(windows, unix))]
+        let (got, read) = (asked, self.file.read_prefix_at(&self.header, self.file_len, record, limit));
+        #[cfg(not(any(windows, unix)))]
+        let (got, read) = {
+            let mut reader = self.reader.lock().unwrap_or_else(|p| p.into_inner());
+            let got = std::time::Instant::now();
+            (got, reader.read_prefix(record, limit))
+        };
+        let (prefix, bytes) = read?;
+        count_read(bytes as usize, got - asked, got.elapsed());
+        Ok(prefix)
+    }
+
+    /// The decoded bytes `[offset, offset + len)` of `record` ([`Archive::read_range`]), read
+    /// as [`Self::read_stored`] reads; counted in [`read_stats`] by the bytes read from the
+    /// archive when it succeeds.
+    fn read_range(&self, record: &FileRecord, offset: u64, len: usize) -> Result<fnv_bsa::RangeRead, BsaError> {
+        let asked = std::time::Instant::now();
+        #[cfg(any(windows, unix))]
+        let (got, read) = (asked, self.file.read_range_at(&self.header, self.file_len, record, offset, len));
+        #[cfg(not(any(windows, unix)))]
+        let (got, read) = {
+            let mut reader = self.reader.lock().unwrap_or_else(|p| p.into_inner());
+            let got = std::time::Instant::now();
+            (got, reader.read_range(record, offset, len))
+        };
+        let read = read?;
+        count_read(read.read as usize, got - asked, got.elapsed());
+        Ok(read)
+    }
+
     fn reopen(&self) -> Result<Archive, BsaError> {
         let mut reader = self.file.reopen(&self.path)?;
         if reader.header != self.header || reader.file_len() != self.file_len {
@@ -226,6 +338,12 @@ pub struct Vfs {
     /// The highest archive copy of each loose path that also sits in an archive, which
     /// the loose file hides from [`Vfs::read`] ([`Vfs::read_archived`], #975).
     under_loose: HashMap<String, Location>,
+    /// The archived files whose stored names cannot give their path, by the folder and
+    /// file hashes of their path ([`fnv_bsa::Archive::hash_only`]): an archive written
+    /// without its name tables, or with names that disagree with their hashes. A path
+    /// [`Vfs::index`] does not have is looked for here; one it has from a lower source is
+    /// replaced by a higher archive's copy here (#6139). Empty with the shipped archives.
+    by_hash: HashMap<(u64, u64), Location>,
     /// Archives and folders that could not be read, with why: skipped, not fatal (a
     /// broken mod must not stop the game). Kept so a caller whose log is not up yet can
     /// report them later.
@@ -372,9 +490,20 @@ impl Vfs {
     /// [`Vfs::open`] with each archive's file given (a mod's archive does not sit in
     /// `Data`, #1526 phase 2); `archives` keeps the display names.
     pub fn open_files(data_dir: &Path, archives: &[(String, PathBuf)]) -> Result<Vfs, VfsError> {
+        Ok(Self::open_with_layers(data_dir, archives, &[]))
+    }
+
+    /// The archives, then the loose files of `data_dir` and of `layers` over it, lowest
+    /// precedence first, each layer with the folders at its top that are not entered. The
+    /// layers are walked together ([`Vfs::index_loose_layers`]).
+    fn open_with_layers(data_dir: &Path, archives: &[(String, PathBuf)], layers: &[(&Path, &[String])]) -> Vfs {
         let mut vfs = Self::open_archives(data_dir, archives);
-        vfs.index_loose(data_dir);
-        Ok(vfs)
+        let enter_all: &[String] = &[];
+        let mut all: Vec<(&Path, &[String])> = Vec::with_capacity(layers.len() + 1);
+        all.push((data_dir, enter_all));
+        all.extend_from_slice(layers);
+        vfs.index_loose_layers(&all);
+        vfs
     }
 
     /// Base-game archives for repeatable stock-data runs. No loose files, mod archives
@@ -396,6 +525,7 @@ impl Vfs {
             loose_sorted: Mutex::new(None),
             loose_roots: Vec::new(),
             under_loose: HashMap::new(),
+            by_hash: HashMap::new(),
             skipped: Vec::new(),
             broken: Vec::new(),
         };
@@ -415,11 +545,47 @@ impl Vfs {
                 vfs.broken.push((name.clone(), e.to_string()));
             }
             let ai = vfs.archives.len();
-            for e in a.entries() {
-                vfs.index.insert(
-                    normalize(&e.path()),
-                    Location::Archive { archive: ai, folder: e.folder_index, file: e.file_index },
+            // [design] The key of each file is built once, in its own `String`, from the
+            // folder's normalised path (made once per folder in `prefix`) and the file's name:
+            // the same text as normalising `Entry::path`, which builds the decoded folder,
+            // the decoded name and the joined path before the normalised copy (#3127).
+            // Folders and files go in the order `Archive::entries` gives them.
+            // An archive without folder or file names has no path to index by name: every
+            // file of it is found by its hashes alone, as a file whose names disagree with
+            // its hashes is found by them too (#6139).
+            let named = a.names_present();
+            for &(folder, file) in &a.hash_only {
+                let f = &a.folders[folder];
+                vfs.by_hash.insert((f.hash, f.files[file].hash), Location::Archive { archive: ai, folder, file });
+            }
+            if !a.hash_only.is_empty() {
+                let why = if named { "their names do not match the hashes stored with them" } else { "the archive stores no file or folder names" };
+                tracing::warn!(
+                    archive = %name,
+                    files = a.hash_only.len(),
+                    "archive: {} of its {} files are found by hash only: {why}. A tool that rewrote it (a BSA decompressor) may have left it so; if files it should hold are missing in game, reinstall it or redo that step",
+                    a.hash_only.len(),
+                    a.header.file_count,
                 );
+            }
+            let mut prefix = String::new();
+            for (folder_index, folder) in a.folders.iter().enumerate() {
+                if !named {
+                    break;
+                }
+                prefix.clear();
+                push_normalized(&mut prefix, &folder.decoded_name());
+                for (file_index, record) in folder.files.iter().enumerate() {
+                    let name = record.decoded_name();
+                    let mut key = String::with_capacity(prefix.len() + 1 + name.len());
+                    key.push_str(&prefix);
+                    // `Entry::path` puts no separator after a folder with no name.
+                    if !folder.name.is_empty() {
+                        push_normalized(&mut key, "\\");
+                    }
+                    push_normalized(&mut key, &name);
+                    vfs.index.insert(key, Location::Archive { archive: ai, folder: folder_index, file: file_index });
+                }
             }
             vfs.archives.push(MountedArchive {
                 name: name.clone(),
@@ -428,6 +594,7 @@ impl Vfs {
                 header: a.header.clone(),
                 file_len: a.file_len(),
                 folders: std::mem::take(&mut a.folders),
+                #[cfg(not(any(windows, unix)))]
                 reader: Mutex::new(a),
             });
         }
@@ -435,26 +602,41 @@ impl Vfs {
     }
 
     fn index_loose(&mut self, root: &Path) {
-        self.index_loose_skipping(root, &[]);
+        let enter_all: &[String] = &[];
+        self.index_loose_layers(&[(root, enter_all)]);
     }
 
-    fn index_loose_skipping(&mut self, root: &Path, skip_top: &[String]) {
-        if !self.loose_roots.iter().any(|r| r == root) {
-            self.loose_roots.push(root.to_path_buf());
-        }
-        let mut files = Vec::new();
-        let mut open: Vec<PathBuf> = std::fs::canonicalize(root).into_iter().collect();
-        walk(root, root, &mut open, &mut files, &mut self.skipped, skip_top);
-        for rel in files {
-            let key = normalize(&rel.to_string_lossy());
-            // Plugins and archives at the top level are not part of the asset namespace.
-            if !key.contains('\\') {
-                continue;
+    /// Index the loose files of `layers`, lowest precedence first, over everything indexed
+    /// already; each layer comes with the folders at its top that are not entered.
+    ///
+    /// [design] The layers are walked at the same time ([`walk_layers`], #3127), but what
+    /// they found is taken into the index here, on this thread, one layer after another in
+    /// the order given and each layer's files in the order its walk met them: the order the
+    /// layers were indexed in before, one walk at a time. So a later layer still replaces
+    /// an earlier one's file, a loose file still hides an archive's, and within a layer
+    /// the last of two names that differ only in case still wins, whichever thread finished
+    /// first. What could not be read is reported (log line and [`Vfs::skipped`]) here too,
+    /// in the order the one-at-a-time walk reported it.
+    fn index_loose_layers(&mut self, layers: &[(&Path, &[String])]) {
+        let walked = walk_layers(layers);
+        for (&(root, _), walked) in layers.iter().zip(walked) {
+            if !self.loose_roots.iter().any(|r| r == root) {
+                self.loose_roots.push(root.to_path_buf());
             }
-            if let Some(under @ Location::Archive { .. }) = self.index.insert(key.clone(), Location::Loose) {
-                self.under_loose.insert(key.clone(), under);
+            for (path, why) in walked.skipped {
+                tracing::warn!(path = %path, error = %why, "loose files skipped: cannot be read");
+                self.skipped.push((path, why));
             }
-            self.loose.insert(key, root.join(rel));
+            for (key, file) in walked.files {
+                // Plugins and archives at the top level are not part of the asset namespace.
+                if !key.contains('\\') {
+                    continue;
+                }
+                if let Some(under @ Location::Archive { .. }) = self.index.insert(key.clone(), Location::Loose) {
+                    self.under_loose.insert(key.clone(), under);
+                }
+                self.loose.insert(key, file);
+            }
         }
         *self.loose_sorted.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
@@ -480,14 +662,19 @@ impl Vfs {
     /// [`Vfs::open_for_plugins`] with the archives beside the plugins in NVForever's mods
     /// folder `mods` too ([`Vfs::archive_order_in`]), and its loose files above Data's.
     pub fn open_for_plugins_in<S: AsRef<str>>(data_dir: &Path, mods: Option<&Path>, plugins: &[S]) -> Result<Vfs, VfsError> {
-        let mut vfs = Vfs::open(data_dir, &Vfs::order_for_plugins_in(data_dir, mods, plugins).0)?;
-        if let Some(root) = mods {
-            // An absent optional layer is ordinary; other errors retain walk's diagnostics.
-            if !matches!(root.try_exists(), Ok(false)) {
-                vfs.index_loose(root);
-            }
-        }
-        Ok(vfs)
+        // Named as `Vfs::open` names them: a relative name lies in `data_dir`.
+        let files: Vec<(String, PathBuf)> = Vfs::order_for_plugins_in(data_dir, mods, plugins)
+            .0
+            .into_iter()
+            .map(|n| {
+                let file = data_dir.join(&n);
+                (n, file)
+            })
+            .collect();
+        let enter_all: &[String] = &[];
+        // An absent optional layer is ordinary; other errors retain walk's diagnostics.
+        let layers: Vec<(&Path, &[String])> = mods.filter(|root| !matches!(root.try_exists(), Ok(false))).map(|root| (root, enter_all)).into_iter().collect();
+        Ok(Vfs::open_with_layers(data_dir, &files, &layers))
     }
 
     /// [`Vfs::open_for_plugins`] with loose files from the mods folders `roots` layered
@@ -497,15 +684,14 @@ impl Vfs {
     /// archives, each taken from the highest layer that holds it.
     pub fn open_for_plugins_layered<S: AsRef<str>>(data_dir: &Path, roots: &[PathBuf], plugins: &[S]) -> Result<Vfs, VfsError> {
         let files = Vfs::order_for_plugins_layered(data_dir, roots, plugins).0;
-        let mut vfs = Vfs::open_files(data_dir, &files)?;
-        for root in roots {
-            // An absent optional layer is ordinary; other errors retain walk's diagnostics.
-            if root.as_path() == data_dir || matches!(root.try_exists(), Ok(false)) {
-                continue;
-            }
-            vfs.index_loose(root);
-        }
-        Ok(vfs)
+        let enter_all: &[String] = &[];
+        // An absent optional layer is ordinary; other errors retain walk's diagnostics.
+        let layers: Vec<(&Path, &[String])> = roots
+            .iter()
+            .filter(|root| root.as_path() != data_dir && !matches!(root.try_exists(), Ok(false)))
+            .map(|root| (root.as_path(), enter_all))
+            .collect();
+        Ok(Vfs::open_with_layers(data_dir, &files, &layers))
     }
 
     /// The launcher's own mods folder. `layers` are the enabled mod folders, lowest
@@ -526,16 +712,16 @@ impl Vfs {
         // archives an active plugin owns, in load order (`order_from_owned`).
         let archive_layers = bsa_scan_roots(layers);
         let files = Vfs::order_for_launcher_layers(data_dir, Some(mods_dir), &archive_layers, plugins).0;
-        let mut vfs = Vfs::open_files(data_dir, &files)?;
         let skip = mod_folder_names(mods_dir);
-        vfs.index_loose_skipping(mods_dir, &skip);
-        for root in layers {
-            if root.as_path() == data_dir || matches!(root.try_exists(), Ok(false)) {
-                continue;
-            }
-            vfs.index_loose(root);
-        }
-        Ok(vfs)
+        let enter_all: &[String] = &[];
+        let mut loose: Vec<(&Path, &[String])> = vec![(mods_dir, skip.as_slice())];
+        loose.extend(
+            layers
+                .iter()
+                .filter(|root| root.as_path() != data_dir && !matches!(root.try_exists(), Ok(false)))
+                .map(|root| (root.as_path(), enter_all)),
+        );
+        Ok(Vfs::open_with_layers(data_dir, &files, &loose))
     }
 
     /// Index `root`'s loose files over every layer already indexed (the highest precedence),
@@ -642,6 +828,13 @@ impl Vfs {
         self.archives.iter().find(|archive| archive.name.eq_ignore_ascii_case(name)).map(|archive| archive.path.as_path())
     }
 
+    /// How many files the mounted archive `name` lists (matched without case); `None` when
+    /// it is not mounted. A run logs it for the base archives, so a log shows an archive
+    /// that a tool rewrote with fewer files than the game's own (#7951).
+    pub fn archive_file_count(&self, name: &str) -> Option<usize> {
+        self.archives.iter().find(|a| a.name.eq_ignore_ascii_case(name)).map(|a| a.folders.iter().map(|f| f.files.len()).sum())
+    }
+
     /// The game's `Data` folder (its top-level files, `Credits.txt`, are not in the asset
     /// namespace).
     pub fn data_dir(&self) -> &Path {
@@ -658,14 +851,59 @@ impl Vfs {
         &self.broken
     }
 
+    /// Where the file at `key` (normalised) is read from: by its path ([`Vfs::index`]), or
+    /// by its hashes from an archive whose names cannot give it ([`Vfs::by_hash`]), the
+    /// higher source of the two. A loose file is above every archive.
+    fn locate(&self, key: &str) -> Option<Location> {
+        let named = self.index.get(key).copied();
+        if self.by_hash.is_empty() || matches!(named, Some(Location::Loose)) {
+            return named;
+        }
+        let hashed = fnv_bsa::path_hashes(key).and_then(|h| self.by_hash.get(&h).copied());
+        match (named, hashed) {
+            (Some(Location::Archive { archive: a, .. }), Some(h @ Location::Archive { archive: b, .. })) if b > a => Some(h),
+            (None, h) => h,
+            (n, _) => n,
+        }
+    }
+
+    /// The highest archive copy of `key`, also when a loose file hides it.
+    fn locate_archived(&self, key: &str) -> Option<Location> {
+        match self.locate(key)? {
+            Location::Loose => {
+                let under = self.under_loose.get(key).copied();
+                let hashed = fnv_bsa::path_hashes(key).and_then(|h| self.by_hash.get(&h).copied());
+                match (under, hashed) {
+                    (Some(Location::Archive { archive: a, .. }), Some(h @ Location::Archive { archive: b, .. })) if b > a => Some(h),
+                    (None, h) => h,
+                    (u, _) => u,
+                }
+            }
+            at => Some(at),
+        }
+    }
+
     pub fn exists(&self, path: &str) -> bool {
-        self.index.contains_key(&normalize(path))
+        self.locate(&normalize_cow(path)).is_some()
+    }
+
+    /// The archive that should hold `path` and does not: the highest mounted archive with a
+    /// folder of the path's folder hash, when no source has the file. A base archive that
+    /// holds a folder the game reads from but lacks a file in it was damaged or cut down
+    /// (#6139); `None` when the file is found or no archive has its folder.
+    pub fn archive_lacking(&self, path: &str) -> Option<&str> {
+        let key = normalize_cow(path);
+        if self.locate(&key).is_some() {
+            return None;
+        }
+        let (folder, _) = fnv_bsa::path_hashes(&key)?;
+        self.archives.iter().rev().find(|a| a.folders.iter().any(|f| f.hash == folder)).map(|a| a.name.as_str())
     }
 
     /// Which source provides `path`: an archive name, or `"loose"`.
     pub fn source_of(&self, path: &str) -> Option<&str> {
-        match self.index.get(&normalize(path))? {
-            Location::Archive { archive, .. } => Some(&self.archives[*archive].name),
+        match self.locate(&normalize_cow(path))? {
+            Location::Archive { archive, .. } => Some(&self.archives[archive].name),
             Location::Loose => Some("loose"),
         }
     }
@@ -673,29 +911,29 @@ impl Vfs {
     /// The file on disk of a loose `path` (for reading a large file as a stream); `None`
     /// when no source has it or an archive does.
     pub fn loose_path(&self, path: &str) -> Option<PathBuf> {
-        let key = normalize(path);
-        match self.index.get(&key)? {
-            Location::Loose => Some(self.loose[&key].clone()),
+        let key = normalize_cow(path);
+        match self.index.get(&*key)? {
+            Location::Loose => Some(self.loose[&*key].clone()),
             Location::Archive { .. } => None,
         }
     }
 
     /// Decoded contents of `path`, or `None` when no source has it.
     pub fn read(&self, path: &str) -> Option<std::io::Result<Vec<u8>>> {
-        let key = normalize(path);
-        Some(self.read_at(&key, *self.index.get(&key)?))
+        let key = normalize_cow(path);
+        Some(self.read_at(&key, self.locate(&key)?))
     }
 
     /// Read up to `limit` decoded bytes from the winning source for `path`.
     pub fn read_prefix(&self, path: &str, limit: usize) -> Result<Vec<u8>, VfsError> {
-        let key = normalize(path);
-        let at = self.index.get(&key).ok_or_else(|| {
+        let key = normalize_cow(path);
+        let at = self.locate(&key).ok_or_else(|| {
             VfsError::Io(PathBuf::from(path), io::ErrorKind::NotFound.into())
         })?;
         let asked = std::time::Instant::now();
-        match *at {
+        match at {
             Location::Loose => {
-                let path = &self.loose[&key];
+                let path = &self.loose[&*key];
                 let mut bytes = Vec::new();
                 std::fs::File::open(path).and_then(|file| file.take(limit as u64).read_to_end(&mut bytes))
                     .map_err(|e| VfsError::Io(path.clone(), e))?;
@@ -705,13 +943,58 @@ impl Vfs {
             Location::Archive { archive, folder, file } => {
                 let mounted = &self.archives[archive];
                 let record = &mounted.folders[folder].files[file];
-                let mut archive = mounted.reader.lock().unwrap_or_else(|p| p.into_inner());
-                let got = std::time::Instant::now();
-                let (prefix, bytes) = archive.read_prefix(record, limit).map_err(|e| VfsError::Bsa(mounted.name.clone(), e))?;
-                count_read(bytes as usize, got - asked, got.elapsed());
-                Ok(prefix)
+                mounted.read_prefix(record, limit).map_err(|e| VfsError::Bsa(mounted.name.clone(), e))
             }
         }
+    }
+
+    /// What kind of source the winning copy of `path` is ([`SourceKind`]), from the index
+    /// and the archive's records: nothing is read. `None` when no source has it.
+    pub fn source_kind(&self, path: &str) -> Option<SourceKind> {
+        Some(match *self.index.get(&*normalize_cow(path))? {
+            Location::Loose => SourceKind::Loose,
+            Location::Archive { archive, folder, file } => {
+                let mounted = &self.archives[archive];
+                if fnv_bsa::entry_compressed(&mounted.header, &mounted.folders[folder].files[file]) {
+                    SourceKind::Compressed
+                } else {
+                    SourceKind::Stored
+                }
+            }
+        })
+    }
+
+    /// The decoded bytes `[offset, offset + len)` of the winning copy of `path`, and the kind
+    /// of source they came from; `None` when no source has it. A loose file is opened and
+    /// read at exactly those bytes; an archive entry as [`fnv_bsa::Archive::read_range`]
+    /// reads it (a stored one at those bytes, a compressed one read and inflated whole). A
+    /// range past the end of the file is an error of kind `InvalidInput`, never a short
+    /// read. Counted in [`read_stats`] as [`Self::read`] counts, by the bytes read: one more
+    /// file for each call.
+    pub fn read_range(&self, path: &str, offset: u64, len: usize) -> Option<io::Result<(Vec<u8>, SourceKind)>> {
+        let key = normalize_cow(path);
+        Some(match *self.index.get(&*key)? {
+            Location::Loose => self.read_loose_range(&key, offset, len).map(|b| (b, SourceKind::Loose)),
+            Location::Archive { archive, folder, file } => {
+                let mounted = &self.archives[archive];
+                let record = &mounted.folders[folder].files[file];
+                mounted
+                    .read_range(record, offset, len)
+                    .map(|r| (r.bytes, if r.compressed { SourceKind::Compressed } else { SourceKind::Stored }))
+                    .map_err(|e| match e {
+                        // The out-of-range refusal keeps its kind.
+                        BsaError::Io(e) => io::Error::new(e.kind(), format!("{key}: {e}")),
+                        e => io::Error::other(format!("{key}: {e}")),
+                    })
+            }
+        })
+    }
+
+    fn read_loose_range(&self, key: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let t = std::time::Instant::now();
+        let bytes = read_physical_range(&self.loose[key], offset, len).map_err(|e| io::Error::new(e.kind(), format!("{key}: {e}")))?;
+        count_read(bytes.len(), std::time::Duration::ZERO, t.elapsed());
+        Ok(bytes)
     }
 
     /// [design] A worker-local reader with the same mounted source precedence as
@@ -724,11 +1007,8 @@ impl Vfs {
     /// replaces it; `None` when no archive has it. Menu files are compared with the
     /// copy a loose replacement hides (docs/design/ui-tile-tree.md, #975).
     pub fn read_archived(&self, path: &str) -> Option<std::io::Result<Vec<u8>>> {
-        let key = normalize(path);
-        let at = match *self.index.get(&key)? {
-            Location::Loose => *self.under_loose.get(&key)?,
-            at => at,
-        };
+        let key = normalize_cow(path);
+        let at = self.locate_archived(&key)?;
         Some(self.read_at(&key, at))
     }
 
@@ -738,18 +1018,8 @@ impl Vfs {
             Location::Archive { archive, folder, file } => {
                 let mounted = &self.archives[archive];
                 let record = &mounted.folders[folder].files[file];
-                // The lock covers only the seek and read of the stored bytes; inflating
-                // happens after it is let go, so workers reading the same archive do not
-                // queue behind each other's decompression (#997).
-                let stored = {
-                    let asked = std::time::Instant::now();
-                    let mut reader = mounted.reader.lock().unwrap_or_else(|p| p.into_inner());
-                    let got = std::time::Instant::now();
-                    let stored = reader.read_stored(record);
-                    count_read(record.stored_size() as usize, got - asked, got.elapsed());
-                    stored
-                };
-                stored.and_then(|b| b.decode()).map_err(std::io::Error::other)
+                // Inflating happens after the stored bytes are read, outside any lock (#997).
+                mounted.read_stored(record).and_then(|b| b.decode()).map_err(std::io::Error::other)
             }
         }
     }
@@ -762,8 +1032,8 @@ impl Vfs {
     /// `FileTooLarge` that names the path and the size. In [`read_stats`] an archived file
     /// counts once its stored bytes are read, a loose one when it is read whole.
     pub fn read_at_most(&self, path: &str, stored: usize, contents: usize) -> Option<std::io::Result<Vec<u8>>> {
-        let key = normalize(path);
-        Some(match *self.index.get(&key)? {
+        let key = normalize_cow(path);
+        Some(match self.locate(&key)? {
             Location::Loose => self.read_loose_at_most(&key, stored.min(contents)),
             Location::Archive { archive, folder, file } => self.read_archived_at_most(&key, (archive, folder, file), stored, contents),
         })
@@ -828,15 +1098,7 @@ impl Vfs {
         if size > stored {
             return Err(too_large(key, format_args!("{size} bytes stored, more than the {stored} allowed")));
         }
-        // The lock as in `read_at`: for the seek and the read of the stored bytes alone.
-        let block = {
-            let asked = std::time::Instant::now();
-            let mut reader = mounted.reader.lock().unwrap_or_else(|p| p.into_inner());
-            let got = std::time::Instant::now();
-            let block = reader.read_stored(record);
-            count_read(size, got - asked, got.elapsed());
-            block.map_err(broken)?
-        };
+        let block = mounted.read_stored(record).map_err(broken)?;
         if let Some(size) = block.contents_len().filter(|n| *n > contents) {
             return Err(too_large(key, format_args!("{size} bytes decoded, more than the {contents} allowed")));
         }
@@ -848,7 +1110,7 @@ impl Vfs {
     /// the index, so a folder made of several mods' files lists them all without walking the
     /// folders on disk.
     pub fn loose_paths_under(&self, folder: &str) -> Vec<String> {
-        let mut pre = normalize(folder);
+        let mut pre = normalize_cow(folder).into_owned();
         if !pre.is_empty() && !pre.ends_with('\\') {
             pre.push('\\');
         }
@@ -862,7 +1124,8 @@ impl Vfs {
         keys[start..].iter().take_while(|k| k.starts_with(&pre)).cloned().collect()
     }
 
-    /// Every path (normalised) for which `pred` holds, sorted.
+    /// Every path (normalised) for which `pred` holds, sorted. A file found by its hashes
+    /// only ([`Vfs::by_hash`]) has no path to list and is not among them.
     pub fn paths(&self, pred: impl Fn(&str) -> bool) -> Vec<String> {
         let mut v: Vec<String> = self.index.keys().filter(|k| pred(k)).cloned().collect();
         v.sort();
@@ -879,8 +1142,8 @@ pub struct IndependentReader<'a> {
 
 impl IndependentReader<'_> {
     pub fn read(&mut self, path: &str) -> Option<std::io::Result<Vec<u8>>> {
-        let key = normalize(path);
-        Some(match *self.vfs.index.get(&key)? {
+        let key = normalize_cow(path);
+        Some(match self.vfs.locate(&key)? {
             Location::Loose => self.vfs.read_loose(&key),
             Location::Archive { archive, folder, file } => self.read_archive(archive, folder, file),
         })
@@ -914,6 +1177,21 @@ fn take_at_most(mut from: impl std::io::Read, len: u64, most: usize) -> std::io:
     }
 }
 
+/// Bytes `[offset, offset + len)` of the file at `physical`: refused (`InvalidInput`) when the
+/// opened file's length does not hold them, else read at exactly them.
+fn read_physical_range(physical: &Path, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = std::fs::File::open(physical)?;
+    let size = file.metadata()?.len();
+    if offset.checked_add(len as u64).is_none_or(|end| end > size) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bytes {offset}..{} asked for, the file holds {size}", offset.saturating_add(len as u64))));
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![0u8; len];
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn too_large(key: &str, how: std::fmt::Arguments) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::FileTooLarge, format!("{key}: {how}"))
 }
@@ -930,77 +1208,217 @@ fn top_archives(dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Every loose file under `dir`, following directory symlinks and Windows NTFS directory
-/// junctions while skipping cycles (links back into an active ancestor in `open`) and
-/// broken links. A folder or entry that cannot be read is skipped (and noted in `skipped`);
-/// the rest of the walk goes on. A folder directly under `root` named in `skip_top` (a mod
-/// folder, seen from the top of the mods folder) is not entered, linked or not.
-fn walk(root: &Path, dir: &Path, open: &mut Vec<PathBuf>, out: &mut Vec<PathBuf>, skipped: &mut Vec<(String, String)>, skip_top: &[String]) {
-    fn skip(skipped: &mut Vec<(String, String)>, p: &Path, e: std::io::Error) {
-        tracing::warn!(path = %p.display(), error = %e, "loose files skipped: cannot be read");
-        skipped.push((p.display().to_string(), e.to_string()));
+/// What a walk of loose folders found, in the order it met them.
+#[derive(Default)]
+struct Walked {
+    /// Each file's normalised key (still with the top-level files, which the index leaves
+    /// out) and the file on disk.
+    files: Vec<(String, PathBuf)>,
+    /// Each folder or entry that could not be read, and why.
+    skipped: Vec<(String, String)>,
+}
+
+impl Walked {
+    fn skip(&mut self, p: &Path, e: std::io::Error) {
+        self.skipped.push((p.display().to_string(), e.to_string()));
     }
+
+    /// Note the file `path`, whose folder's key is `prefix`.
+    ///
+    /// [design] One `String` per file, the key itself: the folder's part comes from
+    /// `prefix`, made once per folder while the walk is in it, and the file's name is
+    /// borrowed from `path`, which is the entry's path the walk already has and which the
+    /// index keeps as the file on disk. Before #3127 the walk kept a copy of the relative
+    /// path, the index made the normalised key from it and joined the root to it again.
+    /// The name is read with `to_string_lossy` as the relative path was, so a name that
+    /// is not valid Unicode gives the same key as before.
+    fn file(&mut self, prefix: &str, path: PathBuf) {
+        let key = {
+            let Some(name) = path.file_name() else { return };
+            let name = name.to_string_lossy();
+            let mut key = String::with_capacity(prefix.len() + 1 + name.len());
+            key.push_str(prefix);
+            push_normalized(&mut key, "\\");
+            push_normalized(&mut key, &name);
+            key
+        };
+        self.files.push((key, path));
+    }
+
+    fn append(&mut self, mut later: Walked) {
+        self.files.append(&mut later.files);
+        self.skipped.append(&mut later.skipped);
+    }
+}
+
+/// [design] Threads that walk loose folders at once: as many as the machine runs, at most
+/// 8. A walk mostly waits on the file system, and a few walks in flight keep one disk busy;
+/// more add threads, not speed (#3127).
+fn walk_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get).min(8)
+}
+
+/// `f` of every item, worked on by up to [`walk_threads`] threads, and returned in the
+/// items' order whatever order the threads finish them in. With one item or one thread it
+/// runs here, on this thread.
+fn map_in_order<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = walk_threads().min(items.len());
+    if threads <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
+    std::thread::scope(|s| {
+        let (next, f) = (&next, &f);
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(move || {
+                    let mut done = Vec::new();
+                    // Each thread takes the next item no thread has taken yet.
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break };
+                        done.push((i, f(item)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        for worker in workers {
+            let done = match worker.join() {
+                Ok(done) => done,
+                Err(panic) => std::panic::resume_unwind(panic),
+            };
+            for (i, r) in done {
+                results[i] = Some(r);
+            }
+        }
+    });
+    results.into_iter().map(|r| r.expect("every item is taken by one thread")).collect()
+}
+
+/// Every loose file under each layer's root, one [`Walked`] per layer in the layers' order,
+/// following directory symlinks and Windows NTFS directory junctions while skipping cycles
+/// (links back into a folder the walk is inside) and broken links. A folder or entry that
+/// cannot be read is skipped (and noted in [`Walked::skipped`]); the rest of the walk goes
+/// on. A folder directly under a root named in its layer's list (a mod folder, seen from
+/// the top of the mods folder) is not entered, linked or not.
+///
+/// [design] The walk runs in two rounds on [`walk_threads`] threads (#3127): first the top
+/// of every root, then every folder found at the top of a root, each walked whole by one
+/// thread. A single big root (`Data`) is so split among threads as well as a load order of
+/// many mod folders. Each part keeps its files and errors in the order it met them, and the
+/// parts are joined in the order a walk of one folder at a time goes: a root's own files,
+/// then its folders one after another as its listing gave them. So a layer's [`Walked`] is
+/// the same, file for file and error for error, as one thread walking it would make.
+fn walk_layers(layers: &[(&Path, &[String])]) -> Vec<Walked> {
+    let tops = map_in_order(layers, |&(root, _)| {
+        // The real folders the walk is inside, for the cycle guard: the root alone here.
+        let open: Vec<PathBuf> = std::fs::canonicalize(root).into_iter().collect();
+        let mut out = Walked::default();
+        let folders = list_dir(root, "", &mut out);
+        (out, folders, open)
+    });
+    let mut walked = Vec::with_capacity(tops.len());
+    let mut opens = Vec::with_capacity(tops.len());
+    // Each folder at the top of a root: the layer it is in, its path, and whether it was
+    // reached through a link. In the roots' order, then each root's listing order.
+    let mut folders: Vec<(usize, PathBuf, bool)> = Vec::new();
+    for (layer, (out, found, open)) in tops.into_iter().enumerate() {
+        walked.push(out);
+        opens.push(open);
+        folders.extend(found.into_iter().map(|(p, linked)| (layer, p, linked)));
+    }
+    let parts = map_in_order(&folders, |(layer, p, linked)| {
+        let mut out = Walked::default();
+        let mut open: Vec<PathBuf> = opens[*layer].clone();
+        let mut prefix = String::new();
+        descend(p, *linked, layers[*layer].1, &mut prefix, &mut open, &mut out);
+        out
+    });
+    for ((layer, _, _), part) in folders.iter().zip(parts) {
+        walked[*layer].append(part);
+    }
+    walked
+}
+
+/// Note the files of `dir`, whose key is `prefix`, in `out`, and return its folders in the
+/// order the listing gave them, each with whether it was reached through a link.
+fn list_dir(dir: &Path, prefix: &str, out: &mut Walked) -> Vec<(PathBuf, bool)> {
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
-        Err(e) => return skip(skipped, dir, e),
+        Err(e) => {
+            out.skip(dir, e);
+            return Vec::new();
+        }
     };
-    let mut subdirs: Vec<(PathBuf, bool)> = Vec::new();
+    let mut folders: Vec<(PathBuf, bool)> = Vec::new();
     for e in rd {
         let e = match e {
             Ok(e) => e,
             Err(err) => {
-                skip(skipped, dir, err);
+                out.skip(dir, err);
                 continue;
             }
         };
         let p = e.path();
         match e.file_type() {
-            Ok(t) if t.is_dir() => subdirs.push((p, false)),
-            Ok(t) if t.is_file() => {
-                if let Ok(rel) = p.strip_prefix(root) {
-                    out.push(rel.to_path_buf());
-                }
-            }
+            Ok(t) if t.is_dir() => folders.push((p, false)),
+            Ok(t) if t.is_file() => out.file(prefix, p),
             // Symlinks and Windows NTFS directory junctions report neither `is_dir` nor
             // `is_file` on `DirEntry::file_type()`: follow via `metadata` and guard cycles.
             Ok(_) => match std::fs::metadata(&p) {
-                Ok(m) if m.is_dir() => subdirs.push((p, true)),
-                Ok(m) if m.is_file() => {
-                    if let Ok(rel) = p.strip_prefix(root) {
-                        out.push(rel.to_path_buf());
-                    }
-                }
+                Ok(m) if m.is_dir() => folders.push((p, true)),
+                Ok(m) if m.is_file() => out.file(prefix, p),
                 Ok(_) => {}
-                Err(err) => skip(skipped, &p, err),
+                Err(err) => out.skip(&p, err),
             },
-            Err(err) => skip(skipped, &p, err),
+            Err(err) => out.skip(&p, err),
         }
     }
-    for (p, linked) in subdirs {
-        // A mod folder seen from the top of the mods folder is a layer of its own, or off.
-        if dir == root && p.file_name().is_some_and(|n| skip_top.iter().any(|s| n.eq_ignore_ascii_case(s))) {
-            continue;
-        }
-        let real = match open.last() {
-            Some(parent) if !linked => p.file_name().map(|name| parent.join(name)),
-            _ => match std::fs::canonicalize(&p) {
-                Ok(r) => Some(r),
-                Err(err) => {
-                    skip(skipped, &p, err);
-                    continue;
-                }
-            },
-        };
-        if let Some(real) = real {
-            if open.contains(&real) {
-                continue;
-            }
+    folders
+}
+
+/// Walk the folder `p` found at the top of a root, unless it is named in `skip_top`.
+fn descend(p: &Path, linked: bool, skip_top: &[String], prefix: &mut String, open: &mut Vec<PathBuf>, out: &mut Walked) {
+    // A mod folder seen from the top of the mods folder is a layer of its own, or off.
+    if p.file_name().is_some_and(|n| skip_top.iter().any(|s| n.eq_ignore_ascii_case(s))) {
+        return;
+    }
+    enter(p, linked, prefix, open, out);
+}
+
+/// Walk the folder `p` inside the folder whose key is `prefix`, and every folder under it,
+/// unless it leads back into a folder the walk is inside (`open`, real paths).
+fn enter(p: &Path, linked: bool, prefix: &mut String, open: &mut Vec<PathBuf>, out: &mut Walked) {
+    let real = match open.last() {
+        Some(parent) if !linked => p.file_name().map(|name| parent.join(name)),
+        _ => match std::fs::canonicalize(p) {
+            Ok(r) => Some(r),
+            Err(err) => return out.skip(p, err),
+        },
+    };
+    let guarded = match real {
+        Some(real) if open.contains(&real) => return,
+        Some(real) => {
             open.push(real);
-            walk(root, &p, open, out, skipped, skip_top);
-            open.pop();
-        } else {
-            walk(root, &p, open, out, skipped, skip_top);
+            true
         }
+        None => false,
+    };
+    // The folder's key: the parent's, a separator and the folder's own name, normalised as
+    // the whole relative path was before (#3127).
+    let parent_len = prefix.len();
+    if let Some(name) = p.file_name() {
+        push_normalized(prefix, "\\");
+        push_normalized(prefix, &name.to_string_lossy());
+    }
+    for (sub, sub_linked) in list_dir(p, prefix, out) {
+        enter(&sub, sub_linked, prefix, open, out);
+    }
+    prefix.truncate(parent_len);
+    if guarded {
+        open.pop();
     }
 }
 
@@ -1102,6 +1520,16 @@ fn bsa_scan_roots(layers: &[PathBuf]) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_games_own_archives_are_told_from_a_mods() {
+        for n in ["Fallout - Misc.bsa", "fallout - misc.bsa", "Update.bsa", "DeadMoney - Main.bsa", "GunRunnersArsenal - Sounds.bsa", "C:\\Games\\FNV\\Data\\Fallout - Meshes.bsa", "/mods/Update.bsa"] {
+            assert!(is_game_archive(n), "{n}");
+        }
+        for n in ["DarnifiedUI.bsa", "MyHud - Main.bsa", "/home/me/mods/vui.bsa", "Fallout - Misc2.bsa.bak", "Other.bsa"] {
+            assert!(!is_game_archive(n), "{n}");
+        }
+    }
     use super::*;
 
     /// The install check (fnv-install) asks for every archive of the default list and
@@ -1126,6 +1554,61 @@ mod tests {
         assert_eq!(texture_path("textures\\\\weapons\\1HandPistol\\a.dds"), "textures\\weapons\\1handpistol\\a.dds");
         assert_eq!(normalize("\\\\Meshes//Clutter\\/X.NIF"), "meshes\\clutter\\x.nif");
         assert_eq!(texture_path("data\\\\textures\\\\b\\a.dds"), "textures\\b\\a.dds");
+    }
+
+    /// The rewrite `normalize` states, kept here as the reference `normalize_cow` must
+    /// agree with.
+    fn normalize_reference(path: &str) -> String {
+        let mut s = String::with_capacity(path.len());
+        for c in path.chars() {
+            let c = if c == '/' { '\\' } else { c.to_ascii_lowercase() };
+            if c == '\\' && (s.is_empty() || s.ends_with('\\')) {
+                continue;
+            }
+            s.push(c);
+        }
+        s
+    }
+
+    #[test]
+    fn a_lookup_normalises_a_path_without_building_a_string_when_it_can() {
+        // Every input gives the same result as the plain rewrite; the borrowing form is
+        // only an allocation choice.
+        let inputs = [
+            "",
+            "textures\\a\\b.dds",
+            "textures\\a\\b.dds\\",
+            "Textures\\A\\B.DDS",
+            "textures/a/b.dds",
+            "/textures/a/b.dds",
+            "\\\\textures\\\\a\\b.dds",
+            "textures\\\\a\\b.dds",
+            "a\\/\\b",
+            "\\\\",
+            // Only ASCII letters are folded: a non-ASCII character is kept as written.
+            "textures\\Ünïcode\\Ä.dds",
+            "textures\\ünïcode\\ä.dds",
+        ];
+        for input in inputs {
+            let expected = normalize_reference(input);
+            assert_eq!(normalize(input), expected, "{input:?}");
+            assert_eq!(normalize_cow(input).as_ref(), expected.as_str(), "{input:?}");
+        }
+        // A path the rewrite would return unchanged is borrowed, so the lookup allocates
+        // nothing: no ASCII upper case, forward slash, leading separator or doubled one.
+        for canonical in ["", "textures\\a\\b.dds", "textures\\a\\b.dds\\", "textures\\Ünïcode\\Ä.dds"] {
+            assert!(
+                matches!(normalize_cow(canonical), std::borrow::Cow::Borrowed(_)),
+                "{canonical:?} is already normal"
+            );
+        }
+        // Anything the rewrite would change is owned.
+        for changed in ["Textures\\a", "textures/a", "/textures", "\\\\textures", "textures\\\\a"] {
+            assert!(
+                matches!(normalize_cow(changed), std::borrow::Cow::Owned(_)),
+                "{changed:?} needs rewriting"
+            );
+        }
     }
 
     #[test]
@@ -1569,9 +2052,219 @@ mod tests {
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    /// The loose walk as it was before #3127: one folder at a time on one thread, each
+    /// file kept as its path relative to the root. The reference the parallel walk must
+    /// agree with, file for file and error for error.
+    fn walk_reference(root: &Path, dir: &Path, open: &mut Vec<PathBuf>, out: &mut Vec<PathBuf>, skipped: &mut Vec<(String, String)>, skip_top: &[String]) {
+        let skip = |skipped: &mut Vec<(String, String)>, p: &Path, e: std::io::Error| skipped.push((p.display().to_string(), e.to_string()));
+        let rd = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(e) => return skip(skipped, dir, e),
+        };
+        let mut subdirs: Vec<(PathBuf, bool)> = Vec::new();
+        for e in rd {
+            let e = match e {
+                Ok(e) => e,
+                Err(err) => {
+                    skip(skipped, dir, err);
+                    continue;
+                }
+            };
+            let p = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => subdirs.push((p, false)),
+                Ok(t) if t.is_file() => {
+                    if let Ok(rel) = p.strip_prefix(root) {
+                        out.push(rel.to_path_buf());
+                    }
+                }
+                Ok(_) => match std::fs::metadata(&p) {
+                    Ok(m) if m.is_dir() => subdirs.push((p, true)),
+                    Ok(m) if m.is_file() => {
+                        if let Ok(rel) = p.strip_prefix(root) {
+                            out.push(rel.to_path_buf());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => skip(skipped, &p, err),
+                },
+                Err(err) => skip(skipped, &p, err),
+            }
+        }
+        for (p, linked) in subdirs {
+            if dir == root && p.file_name().is_some_and(|n| skip_top.iter().any(|s| n.eq_ignore_ascii_case(s))) {
+                continue;
+            }
+            let real = match open.last() {
+                Some(parent) if !linked => p.file_name().map(|name| parent.join(name)),
+                _ => match std::fs::canonicalize(&p) {
+                    Ok(r) => Some(r),
+                    Err(err) => {
+                        skip(skipped, &p, err);
+                        continue;
+                    }
+                },
+            };
+            if let Some(real) = real {
+                if open.contains(&real) {
+                    continue;
+                }
+                open.push(real);
+                walk_reference(root, &p, open, out, skipped, skip_top);
+                open.pop();
+            } else {
+                walk_reference(root, &p, open, out, skipped, skip_top);
+            }
+        }
+    }
+
+    /// Per layer, what the one-at-a-time walk found: each file's key, made as the index
+    /// made it before #3127, with the file on disk, and what it could not read.
+    fn walked_reference(layers: &[(&Path, &[String])]) -> Vec<Walked> {
+        layers
+            .iter()
+            .map(|&(root, skip_top)| {
+                let (mut files, mut skipped) = (Vec::new(), Vec::new());
+                let mut open: Vec<PathBuf> = std::fs::canonicalize(root).into_iter().collect();
+                walk_reference(root, root, &mut open, &mut files, &mut skipped, skip_top);
+                let files = files.into_iter().map(|rel| (normalize_cow(&rel.to_string_lossy()).into_owned(), root.join(rel))).collect();
+                Walked { files, skipped }
+            })
+            .collect()
+    }
+
+    fn put(root: &Path, rel: &str, text: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    /// The layers walked at once give the same files in the same order, the same errors and
+    /// so the same index as the one-at-a-time walk (#3127): several roots, a path in more
+    /// than one (the last root wins), names in mixed case, nested folders, an empty root, a
+    /// root with folders not entered, folder links and a link cycle. And the same on every
+    /// run, whatever order the threads finish in.
+    #[test]
+    fn layers_walked_at_once_index_as_one_walk_at_a_time() {
+        let base = std::env::temp_dir().join(format!("nvf-vfs-parallel-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (data, a, empty, c, mods) = (base.join("Data"), base.join("A"), base.join("Empty"), base.join("C"), base.join("mods"));
+        put(&data, "Textures/Shared.dds", "data");
+        put(&data, "Textures/Only_Data.DDS", "data");
+        put(&data, "Meshes/Deep/Er/x.nif", "data");
+        put(&data, "Sound/fx/a.wav", "data");
+        put(&data, "Menus/main/hud.xml", "data");
+        put(&data, "Interface/x.dds", "data");
+        put(&data, "Credits.txt", "top level");
+        put(&a, "textures/shared.DDS", "a");
+        put(&a, "textures/only_a.dds", "a");
+        put(&a, "Meshes/Deep/er/X.NIF", "a");
+        std::fs::create_dir_all(&empty).unwrap();
+        put(&c, "TEXTURES/SHARED.dds", "c");
+        put(&c, "meshes/c.nif", "c");
+        put(&c, "d1/d2/d3/d4/F.txt", "c");
+        put(&mods, "ModA/textures/not_entered.dds", "mod folder");
+        put(&mods, "textures/Mods_Top.dds", "mods");
+        // Two names that differ only in case, where the file system keeps both: the later
+        // in the walk wins, as before.
+        #[cfg(unix)]
+        {
+            put(&a, "Textures/Only_A.dds", "a upper");
+            put(&a, "Meshes/Deep/ER/X.nif", "a upper");
+        }
+        // A linked folder is walked, and a link back up is not followed round.
+        let (linked, cycle) = (c.join("TEXTURES").join("linked"), c.join("d1").join("loop"));
+        let _ = link_dir(&a.join("Meshes"), &linked) && link_dir(&c, &cycle);
+
+        let skip_mods = ["ModA".to_string()];
+        let none: &[String] = &[];
+        let layers: [(&Path, &[String]); 5] =
+            [(data.as_path(), none), (a.as_path(), none), (empty.as_path(), none), (c.as_path(), none), (mods.as_path(), skip_mods.as_slice())];
+        let reference = walked_reference(&layers);
+        let first = walk_layers(&layers);
+        assert_eq!(first.len(), layers.len());
+        for (walked, one_at_a_time) in first.iter().zip(&reference) {
+            assert_eq!(walked.files, one_at_a_time.files);
+            assert_eq!(walked.skipped, one_at_a_time.skipped);
+        }
+        assert!(first[2].files.is_empty() && first[2].skipped.is_empty(), "the empty root finds nothing");
+        assert!(!first[4].files.iter().any(|(k, _)| k.contains("not_entered")), "a mod folder is not entered from the mods folder");
+        for _ in 0..8 {
+            let again = walk_layers(&layers);
+            for (w, f) in again.iter().zip(&first) {
+                assert_eq!(w.files, f.files);
+                assert_eq!(w.skipped, f.skipped);
+            }
+        }
+
+        // The mounted index is the one the walks taken one after another give.
+        let mut expected: HashMap<String, PathBuf> = HashMap::new();
+        let mut expected_skipped = Vec::new();
+        for one_at_a_time in &reference[..4] {
+            expected.extend(one_at_a_time.files.iter().filter(|(k, _)| k.contains('\\')).cloned());
+            expected_skipped.extend(one_at_a_time.skipped.iter().cloned());
+        }
+        let roots = [a.clone(), empty.clone(), c.clone()];
+        for _ in 0..4 {
+            let vfs = Vfs::open_for_plugins_layered(&data, &roots, &[] as &[&str]).unwrap();
+            assert_eq!(vfs.loose, expected);
+            assert_eq!(vfs.skipped, expected_skipped);
+            assert_eq!(vfs.loose_roots(), [data.clone(), a.clone(), empty.clone(), c.clone()].as_slice());
+            assert!(vfs.index.len() == expected.len() && vfs.index.values().all(|l| matches!(l, Location::Loose)));
+            assert_eq!(vfs.read("textures/shared.dds").unwrap().unwrap(), b"c");
+            assert_eq!(vfs.read("meshes/deep/er/x.nif").unwrap().unwrap(), std::fs::read(&expected["meshes\\deep\\er\\x.nif"]).unwrap());
+            assert_eq!(vfs.read("textures/only_data.dds").unwrap().unwrap(), b"data");
+            assert_eq!(vfs.read("d1/d2/d3/d4/f.txt").unwrap().unwrap(), b"c");
+            assert!(!vfs.exists("credits.txt"));
+        }
+        let _ = std::fs::remove_dir(&cycle);
+        let _ = std::fs::remove_dir(&linked);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Each archive file's key is its stored path normalised, built once per file from
+    /// the folder's prefix (#3127): mixed case, a doubled separator in a folder name and
+    /// names outside ASCII (Windows-1252 bytes, the default code page) as before.
+    #[test]
+    fn archive_keys_are_the_stored_paths_normalised() {
+        use fnv_bsa::{encode_block, flags, write_archive, WriteFile, WriteFolder};
+        let dir = std::env::temp_dir().join(format!("nvf-vfs-archive-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &[u8]| WriteFile { name: name.to_vec(), size_flag_bits: 0, data: encode_block(b"x", false, None) };
+        let folders = [
+            WriteFolder { name: b"Meshes\\Mixed\\Case".to_vec(), files: vec![file(b"Upper.NIF"), file(b"lower.nif")] },
+            WriteFolder { name: b"textures\\\\double".to_vec(), files: vec![file(b"A.dds")] },
+            WriteFolder { name: b"sound\\fx\xC9t\xE9".to_vec(), files: vec![file(b"\xC9cho.WAV")] },
+        ];
+        let mut bytes = Vec::new();
+        write_archive(&mut bytes, flags::DIR_NAMES | flags::FILE_NAMES, 0x1, 0, &folders).unwrap();
+        std::fs::write(dir.join("Keys.bsa"), &bytes).unwrap();
+        let vfs = Vfs::open(&dir, &["Keys.bsa".to_string()]).unwrap();
+        let mut expected = vec![
+            "meshes\\mixed\\case\\upper.nif".to_string(),
+            "meshes\\mixed\\case\\lower.nif".into(),
+            "textures\\double\\a.dds".into(),
+            "sound\\fx\u{c9}t\u{e9}\\\u{c9}cho.wav".into(),
+        ];
+        expected.sort();
+        assert_eq!(vfs.paths(|_| true), expected);
+        // Each key points at its own record, as the entries' paths did.
+        let archive = Archive::open(dir.join("Keys.bsa")).unwrap();
+        for e in archive.entries() {
+            let at = vfs.index[&normalize(&e.path())];
+            assert!(matches!(at, Location::Archive { archive: 0, folder, file } if (folder, file) == (e.folder_index, e.file_index)));
+        }
+        drop(archive);
+        drop(vfs);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(test)]
 mod at_most_tests;
+#[cfg(test)]
+mod hash_only_tests;
 #[cfg(test)]
 mod own_loose_tests;

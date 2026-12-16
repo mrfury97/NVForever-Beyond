@@ -163,7 +163,7 @@ mod tests {
         let glassy = Primitive { bounds: [239.0, 1.0, 153.0], kind: PrimitiveKind::PortalBox, layer: Some(crate::layers::TRANSPARENT as u32) };
         let o = primitive_object(&glassy, BoundsMeaning::HalfExtents).unwrap();
         assert_eq!(o.layer, crate::layers::INVISIBLE_WALL);
-        assert!(crate::layers::shot_ignores().contains(o.layer) && !crate::layers::character_ignores().contains(o.layer));
+        assert!(crate::layers::shot_ignores().contains(o.layer) && !crate::layers::object_ignores().contains(o.layer));
         let none = Primitive { bounds: [1.0; 3], kind: PrimitiveKind::None, layer: None };
         assert!(primitive_object(&none, BoundsMeaning::HalfExtents).is_none());
     }

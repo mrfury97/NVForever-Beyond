@@ -50,11 +50,26 @@ keeps three text files in the home:
   Tags column and its Tags window read it; that window writes it, and so does a
   rename, which carries the mod's tags to its new name [design] (code:
   `fnv_install::mod_tags`, `App::write_mod_tags`).
+- A rename (Rename mod…, refused while the game runs) also carries the mod's
+  `mod-meta/<name>/` folder (its note, install source and installer choices)
+  to the new name; a folder already there under the new name, left by a mod
+  removed earlier, goes into `recycle` first. If that move fails, the mod
+  folder gets its old name back. The new name is then written into every list
+  kept on disk that names the old one: the home's `mod-order.txt` and
+  `mod-locks.txt`, and each launcher profile's `modlist.txt` and `locks.txt`,
+  read and written back in their own forms (order, on/off, locks and
+  separators kept). An MO2 instance's profiles and the dated backups are not
+  changed. A list that cannot be written is named in the page's message
+  [design] (code: `modlist::rename_in_list`, `modlist::move_mod_meta`,
+  `App::rename_in_saved_lists`).
 - `tools.txt`: the Tools tab's outside programs, one a line:
   `name<TAB>path<TAB>arguments<TAB>folder`. A path inside the game folder is
   stored relative to it, forward slashes and all; arguments are split where
   whitespace is outside double quotes [design] (code: `crate::tools`,
   `App::run_tool`).
+- `mod-plugins.txt`: each listed mod's plugins, `mod<TAB>plugin` a line, so a mod
+  whose folder is gone keeps its plugins' places [design] (code:
+  `modlist::read_mod_plugins`, `App::refresh_plugin_notes`).
 - `tools-ack.txt`: the programs whose first Run showed the notice that they may
   change files in the game's `Data` folder and then started, one stored path (as
   in `tools.txt`) a line, sorted. A program not listed, or one whose path

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "codemod-motion-lean"
+source = "[design] Code mods API 0.4 motion tier, M1 player slice (docs/design/code-mods-0.4-animation.md §14) and the motion-lean example: the gameplay instance claims the player's pose and movement, the motion instance runs on-motion-prepare before the movement step and on-pose-finalize after the animation, and writes the spine bones"
+note = "PASS 2026-12-09 on a contributor's install (release-quick build). Build examples/codemods/motion-lean (README) and copy motion_lean.wasm as mod.wasm next to its codemod.toml, then set NVF_SMOKE_CODEMOD_MOTION_LEAN=1. The view goes to third person at 3 s; the player runs ahead from 5 s, ahead and to the right from 7 s, then stops."
+requires = ["NVF_SMOKE_CODEMOD_MOTION_LEAN"]
+areas = ["codemod", "animation", "player-body"]
+paths = ["crates/fnv-codemod/src/phase4a.rs", "crates/fnv-codemod/src/runtime/v04.rs", "crates/fnv-codemod/src/runtime/motion.rs", "engine/nvf-play/src/codemod_p4a.rs", "engine/nvforever/src/codemod_motion.rs", "engine/nvf-assets/src/bone_overrides.rs", "examples/codemods/motion-lean/**", "schemas/codemod/wit-v04/**"]
+env = { NVF_PLAY_TEST_CONTROL = "3:view", NVF_PLAY_TEST_MOVE = "5:1:0,7:1:1,9:0:0" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--hour", "12", "--codemod", "{repo}/examples/codemods/motion-lean"]
+run_seconds = 14
+expect = [
+  { text = "codemod[motion-lean]: motion-lean: claimed the player's pose and movement", count = 1, label = "the gameplay instance claims the player once" },
+  { re = 'codemod\[motion-lean\]: motion-lean: skeleton of [1-9]\d* bones, [1-9]\d* spine bones, ground found', label = "the motion instance gets the skeleton and the frame's ground sample" },
+  { re = 'codemod\[motion-lean\]: motion-lean: posing [1-9]\d* spine bones of [1-9]\d*', label = "on-pose-finalize writes the spine over the game's pose" },
+]
+forbid = [{ re = 'codemod\[motion-lean\]: .*?(stopped|init failed)' }]
+order = [[
+  { text = "codemod[motion-lean]: motion-lean: claimed the player's pose and movement", label = "claims first" },
+  { re = 'codemod\[motion-lean\]: motion-lean: skeleton of', label = "then the motion stages" },
+]]

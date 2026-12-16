@@ -1,0 +1,62 @@
+[[scenario]]
+name = "settings-quality-presets"
+source = "#1966: the Graphics tab's Quality row, over its own heading at the top: each preset sets the rows its file's keys map to (docs/spec-notes/quality-presets.md), each logged with its value; a change to one of them reads Custom (engine/nvforever/src/quality.rs)"
+note = "Shadow distance is a list of 0-100% in fifths (the menu overhaul, owner 2026-11-15): a file's part is taken to the nearest; the presets are the made-up files of tools/smoke/fixtures/quality-presets (NVF_PLAY_TEST_QUALITY_PRESETS), not an install's: a slider's part is the file's number against the largest of the four, so Very High is 100% and matches today's distances"
+areas = ["settings", "renderer"]
+paths = ["engine/nvforever/src/quality.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings.rs", "tools/smoke/fixtures/quality-presets/"]
+env = { NVF_PLAY_TEST_QUALITY_PRESETS = "{repo}/tools/smoke/fixtures/quality-presets", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:21", NVF_PLAY_TEST_SETTINGS = "11:layout,12:quality=Low,14:quality=Medium,15:quality=High,16:quality=Very High,18:object-distance=0.5" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 23
+expect = [
+  { re = 'quality presets: Low, Medium, High, Very High, Steam Deck from .*quality-presets; 9 key\(s\) set rows, 32 not used', count = 1, label = "the four made-up files are read once, at the start (Steam Deck is made from High's, #3909)" },
+  { text = "settings layout: quality -> Graphics > Quality", label = "the Quality row under its own heading" },
+]
+order = [[
+  "settings: shadow-distance 20%",
+  "settings: shadow-filter Fast",
+  { text = "settings: grass-distance 10%", label = "0 in the file: the slider's least" },
+  { text = "settings: sun-shadows Off", label = "bDrawShadows=0: Sun shadows Off" },
+  "settings: actor-distance 20%",
+  "settings: object-distance 40%",
+  "settings: item-distance 50%",
+  "settings: water-mirror off",
+  "settings: glow off",
+  { text = "settings: smooth-terrain Off", label = "Low turns Smooth terrain off, a row of NVForever's own beside the file's (#2864)" },
+  { text = "quality presets: Low: Smooth terrain Off, from the next start", label = "and says it applies at the next start" },
+  { re = 'quality presets: Low from .*quality-presets: 10 row\(s\) set', label = "Low sets its ten rows: the file's nine and Smooth terrain" },
+  "settings: quality Low",
+  "quality presets: the Quality row reads Low",
+  "settings: grass-distance 25%",
+  { text = "settings: sun-shadows Quality", label = "bDrawShadows=1: Sun shadows Quality (the row is a choice now, #2182)" },
+  "settings: actor-distance 40%",
+  "settings: object-distance 50%",
+  "settings: item-distance 60%",
+  "settings: water-mirror on",
+  { text = "settings: shadow-distance 60%", label = "the shadows' distance once Sun shadows are on (it is greyed while they are off)" },
+  "settings: quality Medium",
+  "quality presets: the Quality row reads Medium",
+  "settings: shadow-distance 80%",
+  "settings: shadow-filter Smooth",
+  "settings: grass-distance 75%",
+  "settings: actor-distance 60%",
+  "settings: object-distance 80%",
+  "settings: item-distance 70%",
+  "settings: glow on",
+  { text = "settings: smooth-terrain 4 x 4", label = "High brings Smooth terrain back to 4 x 4 (Medium left it Off)" },
+  "settings: quality High",
+  "quality presets: the Quality row reads High",
+  "settings: shadow-distance 100%",
+  "settings: grass-distance 100%",
+  "settings: actor-distance 100%",
+  "settings: object-distance 100%",
+  "settings: item-distance 100%",
+  "settings: quality Very High",
+  "quality presets: the Quality row reads Very High",
+  { text = "settings: object-distance 50%", label = "a covered row changed on its own" },
+  { text = "quality presets: the Quality row reads Custom", label = "the row reads Custom" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+  { re = 'quality presets: .*(is not offered|not a key|not a number|above 0 in no)', label = "every made-up file is read and every key known" },
+  { re = 'settings: (ambient-occlusion|fine-shadows|bloom|sharpen|anisotropic|light-shafts|water-reflections|anti-aliasing|fsr-upscaling|upscaler|upscaler-quality) ', label = "a preset touches no enhanced effect, anti-aliasing or FSR" },
+]

@@ -34,7 +34,10 @@ struct ModelInfo {
     constraints: usize,
     /// Bodies whose node is named.
     named: usize,
-    /// Bodies whose node is the mesh root (not below it); the drawing cannot pose these.
+    /// Bodies on a named node below the mesh root.
+    named_below: usize,
+    /// Bodies whose node is the mesh root (not below it): they keep the reference's place,
+    /// their entry unused (issue #6068, dead-on-spawn.md §5.4).
     rooted: usize,
     /// NiNode blocks below the mesh root (the drawing's `model.nodes.len()`).
     nodes_below_root: usize,
@@ -50,10 +53,15 @@ impl ModelInfo {
         self.dynamic >= 2 || self.constraints > 0
     }
 
-    /// Whether the drawing's `clutter_pose::pose` can pose it: every body on a named node
-    /// below the mesh root.
+    /// Whether the drawing's `clutter_pose::pose` can pose it: every body on the mesh root
+    /// or on a named node below it.
     fn posable_pose(&self) -> bool {
-        self.named == self.objects && self.rooted == 0
+        self.named_below + self.rooted == self.objects
+    }
+
+    /// Its one body hangs on the mesh root (`xrgd::matching`'s `lone_on_root`).
+    fn lone_on_root(&self) -> bool {
+        self.objects == 1 && self.rooted == 1
     }
 }
 
@@ -74,7 +82,8 @@ fn read_model(data: &[u8], nif: &NifSchema) -> ModelInfo {
     let dynamic = r.bodies.iter().filter(|b| b.object.motion == Motion::Dynamic).count();
     let named = r.bodies.iter().filter(|b| b.object.node.is_some()).count();
     let rooted = r.bodies.iter().filter(|b| roots.contains(&b.object.node_block)).count();
-    ModelInfo { objects, dynamic, constraints: r.joints.len(), named, rooted, nodes_below_root, skinned, unreadable: None }
+    let named_below = r.bodies.iter().filter(|b| b.object.node.is_some() && !roots.contains(&b.object.node_block)).count();
+    ModelInfo { objects, dynamic, constraints: r.joints.len(), named, named_below, rooted, nodes_below_root, skinned, unreadable: None }
 }
 
 /// One placed reference with what the sweep needs.
@@ -234,21 +243,23 @@ fn classify(ix: &WorldIndex, r: &RefRow, infos: &HashMap<String, ModelInfo>) -> 
     }
     let base_sig = r.base_sig.as_ref().map(sig);
     // Whether the engine poses it: the shared count rule (`xrgd::matching`) holds and
-    // every body's node is a named node below the mesh root (the drawing's
-    // `clutter_pose::pose`, and the collision's matching gate, dead-on-spawn.md §5.2).
-    let matched = xrgd::matching(r.xrgd, objects);
+    // every body's node is the mesh root or a named node below it (the drawing's
+    // `clutter_pose::pose`, and the collision's matching gate, dead-on-spawn.md §5.2,
+    // §5.4). Every body on the root: nothing for an entry to move, the file's own pose.
+    let matched = xrgd::matching(r.xrgd, objects, model.is_some_and(ModelInfo::lone_on_root));
     let nodes_below_root = model.map_or(0, |m| m.nodes_below_root);
     let rooted = model.map_or(0, |m| m.rooted);
     let fitting = has_xrgd && matched.is_ok() && model.is_some_and(|m| m.posable_pose());
 
     let (branch, refused) = if is_actor {
         ("actor", None)
+    } else if has_xrgd && posable && fitting && rooted == objects {
+        ("root_only", None)
     } else if has_xrgd && posable && fitting {
         ("posed", None)
     } else if has_xrgd && posable {
-        // The reason in the engine's own words (clutter_pose::pose): a body on the mesh
-        // root is one whose name the drawing's below-root node list does not hold.
-        ("refused_no_fit", Some(match matched { Err(e) => e, Ok(_) if rooted > 0 => "a body's node is not in the model", Ok(_) => "a body's node is unnamed" }))
+        // The reason in the engine's own words (clutter_pose::pose).
+        ("refused_no_fit", Some(match matched { Err(e) => e, Ok(_) => "a body's node is unnamed" }))
     } else if has_xrgd {
         ("not_posable_type", None)
     } else if r.base_sig.is_some_and(|s| matches!(&s, b"STAT" | b"SCOL")) {

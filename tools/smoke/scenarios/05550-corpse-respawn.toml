@@ -1,0 +1,14 @@
+[[scenario]]
+name = "corpse-respawn"
+source = "far-world leftovers 2026-10-12: corpses flagged Respawn back alive after iHoursToRespawnCell, docs/spec-notes/dead-on-spawn.md §4"
+areas = ["combat", "deaths", "wait"]
+paths = ["crates/fnv-game/src/respawn.rs", "engine/nvforever/src/cell_resets.rs"]
+# From the tribal village to Goodsprings, three 24 h waits there, and back: the village's
+# Fiends (TCFiend0?DEAD, Base Health 0, flag Respawn) are alive again.
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "20:-70500:1500:8800,82:-73300:30250:7900", NVF_PLAY_TEST_WAIT = "26:open,27:hours=24,28:accept,44:open,45:hours=24,46:accept,62:open,63:hours=24,64:accept" }
+args = ["--play", "--pos=-73500,29700,8000", "--heading", "300", "--hour", "12", "--no-voice"]
+run_seconds = 95
+expect = [
+  { re = 'wait summary: .* 72 hours passed' },
+  { re = 'cell reset: GNDeadTribalVillage after 7\d\.\d h away: (?P<n>\d+) actors back alive: .*TCFiend01DEAD', range = [7, 100], label = "cell reset: the village's seven Fiends or more back alive" },
+]

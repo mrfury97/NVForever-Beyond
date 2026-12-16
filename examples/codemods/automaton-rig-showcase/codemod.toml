@@ -1,0 +1,17 @@
+id = "automaton-rig-showcase"
+name = "Automaton Rig & IK Showcase"
+version = "0.3.0"
+api = "0.3"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Examples"]
+license = "GPL-3.0-or-later"
+description = "Code Mods 0.3 Pillar 5 showcase: upright skinned/animated glTF automaton with multi-clip blend trees, live 2-bone IK arm reaching toward a glowing beacon, active physics-blended ragdoll flinch, and 2D HUD telemetry."
+permissions = [
+    "anim.rig",
+    "vfx.draw",
+    "ui.overlay",
+    "events",
+    "game.read",
+]
+function-prefix = "Arik_"

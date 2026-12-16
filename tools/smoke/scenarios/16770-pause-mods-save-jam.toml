@@ -1,0 +1,15 @@
+[[scenario]]
+name = "pause-mods-save-jam"
+source = "issue #2944: the first half: a new game with MCM and Just Assorted Mods, with the Mods page opened in play (JAM registers under it again after the new game's GameMode reset its timer), then saved: its timer variable is saved at 1, MCM's list is not (ListAddForm's changes are not saved); pause-mods-load-jam loads it, so run them together"
+note = "needs MCM and Just Assorted Mods in Data, as pause-mods-page-jam. NVFOREVER_HOME keeps the save off the real saves folder"
+areas = ["ui", "menus", "scripts", "save"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "crates/fnv-game/src/game.rs"]
+env = { NVFOREVER_HOME = "mcm-load-home", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "9:14", NVF_PLAY_TEST_PAUSE_MENU = "10:mods,13:back", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "16:save smoke-mcm;17:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "The Mod Configuration Menu.esp", "JustAssortedMods.esp"]
+data_files = ["JustAssortedMods.esp"]
+run_seconds = 20
+expect = [
+  { text = "tiles: MCM's window is open on the Mods page", label = "the Mods page ran JAM's MenuMode 1013 block in play, so its timer is at 1 when saved" },
+  { re = 'save: wrote .*smoke-mcm\.nvfsave \(manual', label = "the save is written with JAM registered" },
+]
+order = [["pause menu: mods page closed", "save: wrote"]]

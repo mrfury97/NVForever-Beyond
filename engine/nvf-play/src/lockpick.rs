@@ -37,8 +37,12 @@
 //! clicked.
 //!
 //! [design, #2436] Dedicated Android arc/precision-slider and held Turn controls use the
-//! same rule-gated Turn/step paths. A selected controller uses left-stick X for the pin
-//! and its right trigger for torque, with neutral-on-open gating (touch module).
+//! same rule-gated Turn/step paths. On Android a selected controller uses left-stick X for
+//! the pin and its right trigger for torque, with neutral-on-open gating (touch module).
+//!
+//! [design, #5255] On every build a selected controller's right stick turns the pin and
+//! its right trigger holds torque (`stick`); the left stick is the movement controls,
+//! which hold torque as the keys do, and the D-pad's Left and Right are the arrow keys.
 //!
 //! A picked lock is a crime when the door or container is owned: a [`LockOpened`]
 //! message names the owner and a line is logged ("crime hook"); `crate::crime` judges it
@@ -60,6 +64,7 @@
 
 pub mod help;
 pub mod screen;
+pub mod stick;
 pub mod touch;
 
 use crate::bindings::{Bindings, Control, ControlInput};
@@ -367,6 +372,7 @@ impl Plugin for LockpickPlugin {
             .init_resource::<PracticeLock>()
             .init_resource::<LockpickStats>()
             .init_resource::<PointerOverLock>()
+            .init_resource::<stick::PadPin>()
             .insert_resource(LockpickDebug(debug))
             .insert_resource(LockpickAid { steps, skill: None })
             .add_message::<OpenLockpick>()
@@ -375,7 +381,7 @@ impl Plugin for LockpickPlugin {
         #[cfg(target_os = "android")]
         app.add_systems(
             Update,
-            (run_aid, open, (touch::input, keys, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
+            (run_aid, open, (touch::input, keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
                 .chain()
                 .after(crate::menu::open_menus)
                 .in_set(PlaySet::Ui),
@@ -384,7 +390,7 @@ impl Plugin for LockpickPlugin {
         #[cfg(not(target_os = "android"))]
         app.add_systems(
             Update,
-            (run_aid, open, (keys, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
+            (run_aid, open, (keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
                 .chain()
                 .after(crate::menu::open_menus)
                 .in_set(PlaySet::Ui),
@@ -478,7 +484,7 @@ fn open(
     let reference = FormId(asked.reference);
     let name = match practice {
         Some(_) => tr("practice lock").to_string(),
-        None => sim.base_of(asked.reference).and_then(|b| sim.name(b)).map_or_else(|| reference.to_string(), str::to_string),
+        None => sim.base_of(asked.reference).and_then(|b| sim.name(b)).map_or_else(|| reference.to_string(), std::borrow::Cow::into_owned),
     };
     let now = time.elapsed_secs();
     let (opening, skill) = with_world(rt, &mut sim, |rt| {
@@ -692,7 +698,7 @@ fn apply(
     time: AidTime,
     mut stats: ResMut<LockpickStats>,
     mut rng: Local<Option<ChaCha8Rng>>,
-    (mut sounds, mut opened): (MessageWriter<UiSound>, MessageWriter<LockOpened>),
+    (mut sounds, mut opened, mut p2b_hooks): (MessageWriter<UiSound>, MessageWriter<LockOpened>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
 ) {
     let now = time.elapsed_secs();
     for &cmd in input.read() {
@@ -751,6 +757,9 @@ fn apply(
                         if !s.practice {
                             let owner = with_world(rt, &mut sim, |rt| rules::opened(&mut rt.game, reference, level, false));
                             crime_hook(&mut opened, reference, owner, true);
+                            if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
+                                q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner, forced: true, success: true, pin_broke: false });
+                            }
                         }
                         s.status = Some(tr("Lock forced open").into());
                         s.ended = Some(now);
@@ -760,6 +769,9 @@ fn apply(
                     Some(false) if g.phase != Phase::LockBroken => {
                         stats.pins_broken += 1;
                         with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game));
+                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
+                            q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
+                        }
                         info!("lockpick: Force Lock ({chance:.0}%, roll {roll:.1}): failed, the pin broke and the lock holds ({} left, tweak)", g.pins);
                         s.status = Some(if g.pins > 0 { tr("The bobby pin broke").into() } else { tr("You have no bobby pins left").into() });
                         if g.pins == 0 {
@@ -772,6 +784,9 @@ fn apply(
                         stats.broken += 1;
                         if !s.practice {
                             with_world(rt, &mut sim, |rt| rules::broke(&mut rt.game, reference));
+                            if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
+                                q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
+                            }
                         }
                         info!("lockpick: Force Lock ({chance:.0}%, roll {roll:.1}): {reference} broken for good, the pin with it ({} left)", g.pins);
                         s.status = Some(tr("The lock is broken").into());
@@ -799,13 +814,14 @@ fn crime_hook(out: &mut MessageWriter<LockOpened>, reference: FormId, owner: Opt
 fn step(
     input: ControlInput,
     held: Option<Res<touch::HeldTorque>>,
+    pad: Option<Res<stick::PadPin>>,
     time: AidTime,
     mut screen: ResMut<LockpickScreen>,
     mut next: ResMut<NextState<PlayState>>,
     mut sim: ResMut<SimState>,
     mut script: Option<ResMut<ScriptState>>,
     mut stats: ResMut<LockpickStats>,
-    (mut sounds, mut opened): (MessageWriter<UiSound>, MessageWriter<LockOpened>),
+    (mut sounds, mut opened, mut p2b_hooks): (MessageWriter<UiSound>, MessageWriter<LockOpened>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
 ) {
     let Some(s) = screen.0.as_mut() else { return };
     let now = time.elapsed_secs();
@@ -854,7 +870,8 @@ fn step(
             && (physical_torque_held(&input, moving) || (mouse_turns && input.physical_mouse_pressed(MouseButton::Left)));
         touch::torque(physical, input.controller(), held, aid) || keyboard_with_pad
     } else {
-        physical || aid
+        // The right trigger (`stick`), off the Android build.
+        physical || aid || pad.is_some_and(|p| p.torque)
     };
     let strained = s.game.stopped;
     let reference = s.reference;
@@ -907,6 +924,9 @@ fn step(
                     let owner = with_world(rt, &mut sim, |rt| rules::opened(&mut rt.game, reference, level, true));
                     info!("lockpick: the lock turned all the way: {reference} picked open ({} lock, {:.0} XP)", level.name(), rt.game.player.xp - xp_before);
                     crime_hook(&mut opened, reference, owner, false);
+                    if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
+                        q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner, forced: false, success: true, pin_broke: false });
+                    }
                 }
                 if strained {
                     ui(UiEvent::Strain { on: false });
@@ -1043,4 +1063,5 @@ mod tests {
         }
     }
     include!("lockpick/input_union_tests.rs");
+    include!("lockpick/stick_tests.rs");
 }

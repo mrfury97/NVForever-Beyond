@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-search-and-mark"
+source = "perk audit 2026-10-23 §3.8, owner 2026-10-24 (the rest of the perks): Search and Mark, Rex's companion perk, highlights chems, guns and ammunition nearby while the player aims (docs/spec-notes/perk-entry-points.md §13)"
+note = "Doc Mitchell's house (quiet: outdoors the Goodsprings fiend dogs set on the player got in the way of the view), the 10mm Pistol drawn; the perk SearchAndMark at 3 s; a Stimpak (00015169) and a second 10mm Pistol given and dropped at 6 and 8 s (run-time references); the player looks down at them and aims from 11 to 14 s: both play fxSearchAndMark. Frames before and while aiming for the owner"
+areas = ["perks", "effects"]
+paths = ["engine/nvf-play/src/perk_marks.rs", "engine/nvforever/src/effect_shaders.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00015169:1,0000434F:1", NVF_PLAY_TEST_SCRIPT = "3:perk:SearchAndMark", NVF_PLAY_TEST_DROP = "6:00015169,8:0000434F", NVF_PLAY_TEST_CONTROL = "10:weapon", NVF_PLAY_TEST_KEYS = "11:mouse-right:3", NVF_PLAY_TEST_LOOK = "5:0:0,10.3:0:-50", NVF_PLAY_TEST_SHOTS = "10.8:search_and_mark_not_aiming.png,12.5:search_and_mark_aiming.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+order = [[
+  { re = 'perk marks: Search and Mark marks [2-9]\d* items while the player aims', label = "Search and Mark marks the dropped Stimpak and pistol while the player aims" },
+  { re = 'effect shader: fxSearchAndMark on .* while the player aims', label = "they play the Item Detected Effect" },
+]]

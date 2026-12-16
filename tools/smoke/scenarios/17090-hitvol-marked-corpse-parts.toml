@@ -1,0 +1,26 @@
+[[scenario]]
+name = "hitvol-marked-corpse-parts"
+source = "issue #1388 (engine/nvf-play/src/hitvol.rs, module notes): the bounds walk only the meshes with the ActorBoundsCandidate mark; the comparison aid walks every RefVisual as well, each frame, and must find no actor mesh or bounds the marked walk does not; each actor named here must have a volume from its meshes after its change"
+note = "the dismember-geckos run: gecko 2 has a volume, then its head explodes, its meshes stay accepted and its ragdoll takes over from the volume and is told at rest later (that it exists and was stepped, not that it behaves); gore has no RefVisual"
+areas = ["combat", "actors"]
+paths = ["engine/nvf-play/src/hitvol.rs"]
+env = { NVF_PLAY_TEST_HITVOL_COMPARE = "1", NVF_PLAY_TEST_HITVOL_SCAN = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "4:moveto:VERGSGecko4REF:player:150:250:0", NVF_PLAY_TEST_HIT = "8:VERGSGecko2REF:500:WeapSniperRifle:limb=PerceptionCondition,10:VERGSGecko3REF:200:WeapNVMachete:limb=PerceptionCondition,10.5:VERGSGecko3REF:40:WeapNVMachete:limb=PerceptionCondition,11:VERGSGecko3REF:40:WeapNVMachete:limb=PerceptionCondition,11.5:VERGSGecko3REF:40:WeapNVMachete:limb=PerceptionCondition,12:VERGSGecko3REF:40:WeapNVMachete:limb=LeftAttackCondition,12.5:VERGSGecko3REF:40:WeapNVMachete:limb=LeftAttackCondition,13:VERGSGecko3REF:40:WeapNVMachete:limb=LeftAttackCondition,13.5:VERGSGecko3REF:40:WeapNVMachete:limb=LeftAttackCondition", NVF_PLAY_TEST_CONSOLE = "15:VERGSGecko4REF.KillActor player 1;15.5:close", NVF_PLAY_TEST_LOOK = "5:0:-20", NVF_PLAY_TEST_SHOTS = "7:geckos_before.png,9:geckos_head.png,14.5:geckos_severed.png,17:geckos_after.png" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-69180,-17450,9000", "--heading", "0", "--hour", "12", "--no-voice"]
+run_seconds = 22
+order = [[
+  { re = 'hitvol compare: actor 00157B3D has [1-9]\d* of \d+ meshes shown and a volume' },
+  { re = 'combat: Gecko 0x00157B3D killed' },
+  { re = 'hitvol compare: actor 00157B3D has [1-9]\d* of \d+ meshes shown and no volume' },
+  { re = 'dismember: .* 0x00157B3D: Head exploded \(overkill' },
+  { re = 'ragdoll: actor 00157B3D at rest at ' },
+]]
+expect = [
+  { re = 'hitvol compare summary: frames=(?P<n>\d+)', range = [60, 100000000], label = "the comparison ran through the run (corpses)" },
+  { re = 'hitvol compare summary: .* with_actors=(?P<n>\d+)', range = [60, 100000000], label = "with actors drawn (corpses)" },
+  { re = 'hitvol compare summary: .* left_out_most=(?P<n>\d+)', range = [1, 100000000], label = "the mark spares the walk meshes that are no actors' (corpses)" },
+  { re = 'hitvol compare summary: .* accepted_most=(?P<n>\d+)', range = [1, 100000000], label = "actor meshes were accepted (corpses)" },
+  { re = 'hitvol compare summary: .* missed=0 mismatched=0 volume_ids_wrong=0', label = "the marked walk finds every actor mesh, the bounds used are those of every mesh, the ids with a volume those of the actors kept (corpses)" },
+  { re = 'hitvol compare: (missed entity|bounds of reference|volume ids differ)', count = 0, label = "nothing named as missed (corpses)" },
+  { re = 'hitvol scan: matched=\d+ visible=\d+ accepted=(?P<n>\d+) actors=\d+', range = [1, 100000000], label = "the walk's counts are logged, with actor meshes among them (corpses)" },
+  "hitvol scan summary: ",
+]

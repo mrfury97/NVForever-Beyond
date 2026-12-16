@@ -1,0 +1,14 @@
+[[scenario]]
+name = "impact-decals-flamer"
+source = "owner 2026-10-20: audit of shot effects, impact decals not built (docs/spec-notes/impact-decals.md): the flamer's stream scorches the ground (FlamerScorchBigImpact, texture set DecalDirtScorch 00019073)"
+note = "the flamer held at the ground by the Prospector Saloon from 6 s to 8 s; the stream lands every frame, so most impacts fall within the placement radius (16) of a live scorch and leave none; the frame at 8.5 s shows the scorches. --no-messages: since the aids' clock starts when the start's loading screen comes down (b8aa64a4f) the add-ons' OK-only start-up boxes stand from 5 s to 8 s, over the stream, and held all but one shot (2026-11-07)"
+areas = ["combat", "effects"]
+paths = ["engine/nvforever/src/decals.rs", "crates/fnv-combat/src/fx.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "0000432D", NVF_PLAY_TEST_GIVE = "00029371:300", NVF_PLAY_TEST_LOOK = "2:46:-30,7:60:-30", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire,8:fire", NVF_PLAY_TEST_SHOTS = "8.5:decals_flamer.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 12
+expect = [
+  { re = 'decals: FlamerScorchBigImpact leaves DecalDirtScorch \(Decals\\ImpactDecalScorch01\.dds\) on the world: side \d+ of 150-250, depth 96', label = "the flamer's scorch on the ground" },
+  { re = 'decals summary: (?P<n>\d+) placed', range = [1, 100], label = "scorches placed" },
+  { re = 'decals summary: .* (?P<n>\d+) within the placement radius of another', range = [1, 100000], label = "the stream does not pile a scorch on every impact" },
+]

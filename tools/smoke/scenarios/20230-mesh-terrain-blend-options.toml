@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mesh-terrain-blend-options"
+source = "[design] #2661: the aid's extended value: band, view, contact shape, 2048-texel cells and albedo-only shading (engine/nvforever/src/mesh_terrain_blend.rs::parse, terrain_surface.rs::check_resolution)"
+areas = ["rendering", "terrain"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/terrain_surface.*", "engine/nvforever/src/terrain_surface_mips.wgsl", "engine/nvforever/src/terrain_capture.wesl", "engine/nvf-assets/src/nif_surface_bindings.wesl", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvf-assets/src/nif_material.wesl"]
+env = { NVF_PLAY_TEST_MESH_BLEND = "8:status:penetration:2048:albedo", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages"]
+run_seconds = 20
+manual = "[design] Every resolved setting is logged; the explicit 2048-texel atlas (384 MiB with its mip chain, 288 MiB of it level 0) is allocated and published, or rejected by name on a device whose 2D texture limit is below 6144."
+expect = [
+  { re = 'mesh terrain blend: start band=8 variant=status resolution=2048 noise=0 shape=penetration shading=albedo', label = "every part of the value is resolved" },
+  { re = 'mesh terrain blend: colour atlas resolution=2048 atlas=6144x6144 rgba16f colour-mib=384 levels=12 ', label = "the 2048-texel atlas fits the device, with its twelve-level mip chain" },
+  { re = 'mesh terrain blend: assembly epoch=[0-9]+ request=[0-9]+ copied=[0-9]+ baked=[1-9][0-9]* .* levels=12', label = "an explicit 2048 keeps its meaning; the baked cells' twelve levels are assembled" },
+  { re = 'mesh terrain blend: ready eligible-shapes=([1-9][0-9]*) resident-cells=[1-9] generation=[0-9]+ variant=status shape=penetration resolution=2048 shading=albedo', range = [1, 1000000], label = "the published atlas carries the requested resolution" },
+  { re = 'mesh terrain blend: publication generation=[0-9]+ .* resolution=2048', label = "the publication line names the resolution" },
+  { re = 'mesh terrain blend: start band=8 variant=status resolution=2048 noise=0 shape=penetration shading=albedo weight-version=1', label = "the penetration formula: weight version 1, no widths" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors" },
+]

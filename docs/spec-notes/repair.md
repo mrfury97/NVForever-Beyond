@@ -192,7 +192,9 @@ for the settings above.
 **A title wider than its place**: the file's meter stands 85 in, which leaves room for a short
 word, and the label NVForever supplies for `sInventoryCondition` is longer. The meter then
 starts 10 past the title and keeps its right end, so it is shorter than the original's while
-that label is in use; a plugin's shorter setting leaves the file's place [design].
+that label is in use; a plugin's shorter setting leaves the file's place. It gives up at most half its
+width: a title that would leave it less leaves the file's place, as one that leaves none did,
+so the bar is never squeezed to a sliver (#6559) [design].
 
 **What the captures said** [observed: private jobs run07_repair_services and
 run07c_repair_services, 1280x720, read and in their pictures; the second has rows lit]:
@@ -366,7 +368,7 @@ epairmenuPlayer, Repair 17]:
   Regression coverage: `repair_keys_closing_the_list_preserve_worn_state` drives the
   real handlers with Enter, NumpadEnter and Space on synthetic inventories; smoke
   `pipboy-repair-enter` injects real Enter through `NVF_PLAY_TEST_KEYS` [design:
-  `engine/nvf-play/src/pipboy/repair.rs`, `tools/smoke/scenarios.toml`].
+  `engine/nvf-play/src/pipboy/repair.rs`, `tools/smoke/scenarios/`].
 - The hint: "Maintain R)" from 75 % (weapons) or 50 % (apparel), "Repair R)" below;
   dim when R would do nothing. "Mod X)" is drawn under it for weapons with mod slots
   (pipboy.md §5); the mod menu itself is not built.

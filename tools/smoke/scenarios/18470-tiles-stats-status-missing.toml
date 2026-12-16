@@ -1,0 +1,14 @@
+[[scenario]]
+name = "tiles-stats-status-missing"
+source = "[design] pipboy.md section 5.1.3: a file short of what Status needs keeps that tab hand-built, says why once, and the others stay tiled"
+note = "NVF_PLAY_TEST_STATS_TILE_CUT takes a button as missing, so no changed game file is needed."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=0,29:tab=1,31:tab=0,33:close", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_STATS_TILE_CUT = "stats_CND_button" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 36
+expect = [
+  { text = "StatsMenu drawn by hand: stats_CND_button missing", count = 1, label = "the reason, once across two visits" },
+  { re = 'tiles: StatsMenu Status ', count = 0, label = "not drawn from tiles" },
+  { re = 'tiles: StatsMenu page from tiles: 7 rows', min = 1, label = "S.P.E.C.I.A.L. does not need it" },
+]

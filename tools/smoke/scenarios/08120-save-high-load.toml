@@ -1,0 +1,13 @@
+[[scenario]]
+name = "save-high-load"
+source = "#1103 (owner playtest 2026-10-31): the second half: --load the save save-high-write made on the rollercoaster track; the player comes back on the track at the saved height, not on the ground below"
+areas = ["save"]
+paths = ["engine/nvf-play/src/save.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/phys.rs"]
+env = { NVFOREVER_HOME = "save-high-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "10:player.getpos z;11:close" }
+args = ["--play", "--load", "smoke-high", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'load: .*smoke-high\.nvfsave .*starting at .*feet: \[-50[01]\d\d\.\d+, -552\d\d\.\d+, 66[5-9]\d\.\d+\]', label = "the save holds the height on the track" },
+  { re = 'player placed: feet \(-50[01]\d\d, -552\d\d, 66[5-9]\d\.\d\), ground z 66[5-9]\d\.\d \(Ref', label = "the load places the player on the track at the saved height" },
+  { re = 'console: GetPos on player >> 66[5-9]\d\.', label = "and they stay there" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "combat-out-of-reach-roof-gunman"
+source = "issue #5260, docs/design/combat-ai.md §24 (#7316 review) [design]: the god-mode player on the roof of Goodsprings' general store as in combat-out-of-reach-roof-melee, a nightkin with a gun (CrSuperMutant1NightkinGunA) set on the player from 1,300 units west. Its gun reaches the roof from the ground: it keeps shooting and never hides from the player"
+note = "The nightkin is placed at the player at 2 s (0xFF000000) and put 1,300 units west of the store at 2.3 s, where the player on the roof is in sight (see combat-out-of-reach-roof-melee's note). On 2026-12-11 (#7316) it opened fire from 1,358 units (its hunting rifle's reach 2,000) and fired 26 shots in 35 s, never hiding"
+areas = ["combat", "ai"]
+paths = ["crates/fnv-ai/src/alert.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_SCRIPT = "2:call:player:PlaceAtMe:CrSuperMutant1NightkinGunA:1,2.3:moveto:0xFF000000:0x00101CA6:-1300:0:0,3:moveto:player:0x00101CA6:0:0:700,5:combat:0xFF000000:player" }
+args = ["--cell", "Goodsprings", "--pos=-69290,2800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  { re = 'ai \[[^\]]*\] CrSuperMutant1NightkinGunA 0xFF000000: created by a script \(PlaceAtMe\)', label = "precondition: the nightkin is 0xFF000000" },
+  { re = 'npc combat: 0xFF000000 opens fire on the player from', label = "it shoots at the player on the roof" },
+  { re = 'npc combat summary: .*; (\d+) shots \(', range = [5, 100000], label = "and keeps shooting (26 shots on 2026-12-11)" },
+  { re = 'npc combat: 0xFF000000 (hides from the player|cannot reach the player .*: it hides from it|has nowhere to hide from the player)', max = 0, label = "its gun reaches the player: it never hides (#7316 review)" },
+]

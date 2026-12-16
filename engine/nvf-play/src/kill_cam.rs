@@ -746,7 +746,7 @@ pub fn sides(forward: Vec3) -> [Vec3; 4] {
 /// module's notes), nothing that moves, no trigger or zone.
 fn ray_filter() -> fnv_phys::Filter {
     fnv_phys::Filter {
-        exclude_layers: fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()),
+        exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()),
         no_dynamic: true,
         no_actors: true,
         ..Default::default()

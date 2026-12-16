@@ -1,0 +1,14 @@
+[[scenario]]
+name = "dialogue-zoom-handy"
+source = "#6093 (owner's playtest 2026-12-05): talking to a Mr. Handy, the dialogue camera zoomed in and out rapidly and never settled. A robot's framing must settle once and hold for the conversation, as a human's does"
+note = "REPCONN HQ's main floor at 20:00, outside visiting hours: the Mr. Handy REPCONMrHandy (0x000E7520) is put 300 units in front of the player at 3 s and faced at 5 s; its script gives it REPCON1stFloorDialoguePackage, and it comes up and says its warning (REPCONHQGreeting 0x000E77D5, 7.4 s). Shots 0.5 s apart from 11 s, to compare the framing"
+areas = ["dialogue", "camera", "creatures"]
+paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/dialogue_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000E7520:player:300:0:0", NVF_PLAY_TEST_FACE = "5:000E7520", NVF_PLAY_TEST_TALK = "0:*=", NVF_PLAY_TEST_TALK_DELAY = "8", NVF_PLAY_TEST_SHOTS = "11:handy_a.png,11.5:handy_b.png,12:handy_c.png,12.5:handy_d.png" }
+args = ["--cell", "RepconHQ01", "--play", "--hour", "20", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+run_seconds = 30
+order = [[
+  { re = 'dialogue zoom: in on 0x000E7520 \(its head as drawn\)', label = "the view narrows on the robot's head" },
+  { re = 'dialogue: conversation with 0x000E7520 ended', label = "his warning ends" },
+  { re = 'dialogue zoom: held while in: .* (?P<n>\d+) swings of 0\.5° or more', range = [0, 0], label = "the view never went back and forth while fully in (19.1° to 28.7° and back before #6093; settling once as it comes up is no swing)" },
+]]

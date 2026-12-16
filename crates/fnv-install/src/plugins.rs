@@ -42,7 +42,7 @@
 //! mods listed later still win; in a new list they follow the masters in the masters'
 //! order [design].
 
-use crate::{child_ci, guard_write, EngineHome, GameInstall, InstallError, ADDON_MASTERS};
+use crate::{child_ci, guard_write, write_whole, EngineHome, GameInstall, InstallError, ADDON_MASTERS};
 use std::path::{Path, PathBuf};
 
 /// The list's file in the home.
@@ -711,7 +711,7 @@ pub fn turn_on(home: &EngineHome, name: &str) -> Result<bool, InstallError> {
     }
     guard_write(&path, None)?;
     std::fs::create_dir_all(&home.root).map_err(|e| InstallError::Io(home.root.clone(), e))?;
-    std::fs::write(&path, list.to_text()).map_err(|e| InstallError::Io(path.clone(), e))?;
+    write_whole(&path, list.to_text().as_bytes())?;
     Ok(true)
 }
 
@@ -841,6 +841,24 @@ mod tests {
         let s = sync(&home, &game).unwrap();
         assert_eq!(s.added, names(&["Later.esp"]));
         assert!(std::fs::read_to_string(home.plugins_file()).unwrap().ends_with("*Mod.esp\nLater.esp\n"));
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    /// A write that cannot finish leaves the old list whole (the temp file's name is
+    /// taken by a folder, so it cannot be made and nothing is renamed, #7911).
+    #[test]
+    fn turn_on_failed_write_keeps_the_old_list() {
+        let t = std::env::temp_dir().join(format!("nvf-plugins-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let home = EngineHome::new(t.join("home"));
+        std::fs::create_dir_all(&home.root).unwrap();
+        let before = "*FalloutNV.esm\n*Mine.esp\n";
+        std::fs::write(home.plugins_file(), before).unwrap();
+        let mut tmp = home.plugins_file().into_os_string();
+        tmp.push(".tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert!(matches!(turn_on(&home, "New.esp"), Err(InstallError::Io(..))));
+        assert_eq!(std::fs::read_to_string(home.plugins_file()).unwrap(), before);
         std::fs::remove_dir_all(&t).ok();
     }
 

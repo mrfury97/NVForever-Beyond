@@ -1,0 +1,13 @@
+[[scenario]]
+name = "hud-dialogue"
+source = "owner's playtest list 5, item 74 (docs/spec-notes/hud.md §10): Sunny greets the player in the saloon; Trudy's lines to Cheyenne while the conversation runs are logged, not drawn as subtitles"
+note = "the conversation is the force-greet scenario's; Trudy's say_to lines come every 4 s so one falls inside it"
+areas = ["hud", "dialogue"]
+paths = ["engine/nvf-play/src/script_hud.rs", "engine/nvf-play/src/corner_messages.rs", "engine/nvf-play/src/quest_messages.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:activate:ProspectorSaloonDoor,22:say_to:TrudyRef:0x0010588E:GREETING,26:say_to:TrudyRef:0x0010588E:GREETING,30:say_to:TrudyRef:0x0010588E:GREETING,34:say_to:TrudyRef:0x0010588E:GREETING" }
+args = ["--cell", "Goodsprings", "--play", "--npc-packages", "SunnyRef", "--no-voice"]
+run_seconds = 40
+expect = [
+  "dialogue: conversation with SunnyRef started (topic GREETING)",
+  { re = 'subtitle: .*\(not drawn: in dialogue\)', label = "another actor's line logged, not drawn" },
+]

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "impact-decals-blood"
+source = "owner's playtest list 7 item 27: blood decals floated off the bodies at wrong angles and came too often; they now lie on the drawn body where the shot's line meets it, at most 3 an actor, one each 0.3 s (docs/spec-notes/impact-decals.md §4). Issue #3318: no blood landed on the walls or floor near a shot actor; a shot on an organic actor now rolls fCombatEnvironmentBloodChance (default 0.75) and splatters its body part's blood impact on the first wall or floor within 512 units along the shot, else below (§4a)"
+note = "God mode in the Goodsprings general store (the energy-resist-hit setup): aimed at Chet's chest (aimnpc=0.6) the 10mm pistol with no spread shoots him four times from 14.1 s; a frame at 15.8 s is taken to check the blood on him and on the counter, wall or floor behind him (not yet looked at). The splatters' rolls are seeded (the first of the four 0.74, the second 0.45), so the default chance 0.75 wins the first"
+areas = ["combat", "render"]
+paths = ["engine/nvforever/src/decals.rs", "engine/nvf-play/src/combat.rs", "engine/nvforever/src/shot_fx.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:20", NVF_PLAY_TEST_CONTROL = "10:weapon,14:aimnpc=0.6,14.1:fire,14.5:aimnpc=0.6,14.6:fire,15:aimnpc=0.6,15.1:fire,15.4:aimnpc=0.6,15.5:fire", NVF_PLAY_TEST_SHOTS = "15.8:decals_blood.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 30
+expect = [
+  { re = 'decals: \w+ leaves \w+ \(\S+\) on actor [0-9A-F]{8}', label = "a shot leaves blood on Pete" },
+  { re = 'decals summary: \d+ placed \((?P<n>\d+) on actors\)', range = [1, 3], label = "no more than three on him" },
+  { re = 'decals summary: .* (?P<n>\d+) still alive;', range = [1, 100], label = "world blood splatters stay alive well after 10 s while under the limit (#3776)" },
+  { re = 'decals summary: .* (?P<n>\d+) faded out after 10 s', range = [1, 100], label = "body decals on Chet still count down 10 s and fade out (#3776)" },
+  { re = 'combat: blood on the world behind shot actors: chance \d', label = "the first shot on Chet rolls for blood on the world (the chance and fCombatEnvironmentBloodChance logged)" },
+  { re = 'decals: \w+ splatters blood \(\w+\) on the world behind a shot actor at', label = "a shot on Chet splatters blood on the counter, wall or floor behind or below him" },
+  { re = 'combat summary: blood on the world behind 00104C79: (?P<n>\d+) splatters from', range = [1, 4], label = "one splatter at most a shot on Chet (the player's four; his return fire on the player splatters on its own)" },
+]

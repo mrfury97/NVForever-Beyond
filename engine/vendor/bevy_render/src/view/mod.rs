@@ -824,8 +824,19 @@ pub struct PostProcessWrite<'a> {
     pub destination_texture: &'a Texture,
 }
 
-impl From<ColorGrading> for ColorGradingUniform {
-    fn from(component: ColorGrading) -> Self {
+impl ColorGradingUniform {
+    #[inline]
+    fn from_component(component: &ColorGrading) -> Self {
+        static DEFAULT_UNIFORM: std::sync::OnceLock<ColorGradingUniform> =
+            std::sync::OnceLock::new();
+        if *component == ColorGrading::default() {
+            return *DEFAULT_UNIFORM
+                .get_or_init(|| Self::compute_from_component(&ColorGrading::default()));
+        }
+        Self::compute_from_component(component)
+    }
+
+    fn compute_from_component(component: &ColorGrading) -> Self {
         // Compute the balance matrix that will be used to apply the white
         // balance adjustment to an RGB color. Our general approach will be to
         // convert both the color and the developer-supplied white point to the
@@ -900,6 +911,34 @@ impl From<ColorGrading> for ColorGradingUniform {
             hue: component.global.hue,
             post_saturation: component.global.post_saturation,
         }
+    }
+}
+
+impl From<ColorGrading> for ColorGradingUniform {
+    fn from(component: ColorGrading) -> Self {
+        Self::from_component(&component)
+    }
+}
+
+#[cfg(test)]
+mod color_grading_uniform_tests {
+    use super::*;
+
+    #[test]
+    fn cached_default_color_grading_uniform_is_bit_identical() {
+        let default_cg = ColorGrading::default();
+        let cached = ColorGradingUniform::from_component(&default_cg);
+        let computed = ColorGradingUniform::compute_from_component(&default_cg);
+        assert_eq!(cached.balance.to_cols_array(), computed.balance.to_cols_array());
+        assert_eq!(cached.saturation.to_array(), computed.saturation.to_array());
+        assert_eq!(cached.contrast.to_array(), computed.contrast.to_array());
+        assert_eq!(cached.gamma.to_array(), computed.gamma.to_array());
+        assert_eq!(cached.gain.to_array(), computed.gain.to_array());
+        assert_eq!(cached.lift.to_array(), computed.lift.to_array());
+        assert_eq!(cached.midtone_range.to_array(), computed.midtone_range.to_array());
+        assert_eq!(cached.exposure.to_bits(), computed.exposure.to_bits());
+        assert_eq!(cached.hue.to_bits(), computed.hue.to_bits());
+        assert_eq!(cached.post_saturation.to_bits(), computed.post_saturation.to_bits());
     }
 }
 
@@ -1227,6 +1266,8 @@ pub fn prepare_view_uniforms(
         Option<&MipBias>,
         Option<&MainPassResolutionOverride>,
     )>,
+    mut view_offsets: Query<Option<&mut ViewUniformOffset>>,
+    mut offsets_scratch: Local<Vec<(Entity, u32)>>,
     frame_count: Res<FrameCount>,
     shadow_lod_origin: Option<Res<RenderShadowLodOrigin>>,
 ) {
@@ -1239,6 +1280,7 @@ pub fn prepare_view_uniforms(
     else {
         return;
     };
+    offsets_scratch.clear();
     for (
         entity,
         extracted_camera,
@@ -1262,8 +1304,9 @@ pub fn prepare_view_uniforms(
         }
 
         let view_from_clip = clip_from_view.inverse();
-        let world_from_view = extracted_view.world_from_view.to_matrix();
-        let view_from_world = world_from_view.inverse();
+        let world_from_view_affine = extracted_view.world_from_view.affine();
+        let world_from_view = Mat4::from(world_from_view_affine);
+        let view_from_world = Mat4::from(world_from_view_affine.inverse());
 
         let clip_from_world = if temporal_jitter.is_some() {
             clip_from_view * view_from_world
@@ -1316,30 +1359,36 @@ pub fn prepare_view_uniforms(
             }
         };
 
-        let view_uniforms = ViewUniformOffset {
-            offset: writer.write(&ViewUniform {
-                clip_from_world,
-                unjittered_clip_from_world: unjittered_projection * view_from_world,
-                world_from_clip: world_from_view * view_from_clip,
-                world_from_view,
-                view_from_world,
-                clip_from_view,
-                view_from_clip,
-                world_position: extracted_view.world_from_view.translation(),
-                exposure: extracted_camera
-                    .map(|c| c.exposure)
-                    .unwrap_or_else(|| Exposure::default().exposure()),
-                viewport,
-                main_pass_viewport,
-                frustum,
-                lod_view_world_position,
-                color_grading: extracted_view.color_grading.clone().into(),
-                mip_bias: mip_bias.unwrap_or(&MipBias(0.0)).0,
-                frame_count: frame_count.0,
-            }),
-        };
+        let offset = writer.write(&ViewUniform {
+            clip_from_world,
+            unjittered_clip_from_world: unjittered_projection * view_from_world,
+            world_from_clip: world_from_view * view_from_clip,
+            world_from_view,
+            view_from_world,
+            clip_from_view,
+            view_from_clip,
+            world_position: extracted_view.world_from_view.translation(),
+            exposure: extracted_camera
+                .map(|c| c.exposure)
+                .unwrap_or_else(|| Exposure::default().exposure()),
+            viewport,
+            main_pass_viewport,
+            frustum,
+            lod_view_world_position,
+            color_grading: ColorGradingUniform::from_component(&extracted_view.color_grading),
+            mip_bias: mip_bias.unwrap_or(&MipBias(0.0)).0,
+            frame_count: frame_count.0,
+        });
 
-        commands.entity(entity).insert(view_uniforms);
+        offsets_scratch.push((entity, offset));
+    }
+
+    for &(entity, offset) in offsets_scratch.iter() {
+        if let Ok(Some(mut existing)) = view_offsets.get_mut(entity) {
+            existing.offset = offset;
+        } else {
+            commands.entity(entity).insert(ViewUniformOffset { offset });
+        }
     }
 }
 

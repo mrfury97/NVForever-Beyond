@@ -1,0 +1,24 @@
+[[scenario]]
+name = "seamless-door-locked"
+source = "#5771 (docs/design/seamless-doors.md §4; the playtest of #6118, item 8): a door the player cannot open (locked, no key) is not loaded ahead; once it is unlocked it is, and E on it crosses with no loading screen"
+note = "seamless-door-instant's start, the row on from the start. The face aid puts the player in front of the Goodsprings gas station's door 0x00109040 ('This lock requires a key.') at 0.2 s; the console reads its lock at 0.3 s, closes at 0.5 s, unlocks it at 2.5 s, reads it again at 2.7 s and closes at 2.9 s. From 0.5 s to 2.5 s the player stands at the locked door in play; E at 6.5 s. Before the fix the locked door was loaded ahead (17 ms of the main thread)"
+areas = ["activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "crates/fnv-sim/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_FACE = "0.2:00109040", NVF_PLAY_TEST_CONSOLE = "0.3:00109040.getlocked;0.5:close;2.5:00109040.unlock;2.7:00109040.getlocked;2.9:close", NVF_PLAY_TEST_ACTIVATE = "6.5" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 10
+expect = [
+  { re = 'console: GetLocked on .*>> 1\.00', label = "the gas station's door is locked at first (locked)" },
+  { re = 'console: GetLocked on .*>> 0\.00', label = "the console unlocks it (locked)" },
+  { re = 'seamless: staging .* for door 0x00109040', count = 1, label = "the door is loaded ahead once (locked)" },
+  { re = 'seamless: crossed 0x00109040 into .* \(Held, ', label = "E on the unlocked door goes in: a held crossing (locked)" },
+]
+order = [[
+  { re = 'console: GetLocked on .*>> 1\.00', label = "locked" },
+  { re = 'console: GetLocked on .*>> 0\.00', label = "then unlocked" },
+  { re = 'seamless: staging .* for door 0x00109040', label = "then loaded ahead" },
+  { re = 'seamless: crossed 0x00109040 into', label = "then crossed" },
+]]
+forbid = [
+  { re = 'loading screen up: ', after = 'test aid: ready after', label = "a loading screen after the start's (locked)" },
+]

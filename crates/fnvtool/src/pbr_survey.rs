@@ -1110,11 +1110,9 @@ impl Survey {
             let _ = writeln!(o, "   plugin left out: {d}");
         }
         let ground_heights = self.ground.iter().filter(|g| g.verdict == "height").count();
+        // With terrain anti-tiling on too since #7343 (engine terrain.rs `alpha_heights_wanted`;
+        // #5135 had them not loaded there, and this report said so).
         let _ = writeln!(o, "   diffuses: {}; alpha read as terrain height (Terrain parallax and Authored materials on): {ground_heights}", self.ground.len());
-        if ground_heights > 0 {
-            // The player's setting is not known here (engine terrain.rs `alpha_heights_wanted`).
-            let _ = writeln!(o, "   with terrain anti-tiling on, these heights are not loaded (#5135: anti-tiling draws no terrain parallax)");
-        }
         for (v, n) in ranked(self.ground.iter().map(|g| g.verdict.as_str())) {
             let ex = examples(&mut self.ground.iter().filter(|g| g.verdict == v).map(|g| shown(&g.path)));
             let _ = writeln!(o, "   {v:<16} {n:>5}  e.g. {ex}");

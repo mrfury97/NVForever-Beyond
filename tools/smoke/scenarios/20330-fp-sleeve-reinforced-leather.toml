@@ -1,0 +1,14 @@
+[[scenario]]
+name = "fp-sleeve-reinforced-leather"
+source = "#5442 (player report): with Leather Armor, Reinforced worn the first-person left forearm was missing between the Pip-Boy and the glove: its model mark2leather.nif names the left sleeve body:0 (arm partitions 3000 and 3 only) beside Arms01:0, and the arms rig drew only Arms… and Pip-Boy sleeve shapes (first_person::arm_only_shape)"
+note = "the player wears Leather Armor, Reinforced (0x001264FE) in Goodsprings with a Cowboy Repeater (0x0008F21A, the report's gun) out; a frame at 7 s shows both forearms on the gun, the left one sleeved up to the Pip-Boy"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "001264FE,0008F21A", NVF_PLAY_TEST_CONTROL = "3:weapon", NVF_PLAY_TEST_SHOTS = "7:fp_sleeve_reinforced_leather.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 9
+expect = [
+  { re = 'player body: armour drawn \[[^\]]*"ArmorLeatherReinforced"', label = "the reinforced leather armour is worn" },
+  { re = '(?i)player First rig part \S+ \S*mark2leather\.nif: body:0 is a sleeve by its arm partitions alone: drawn whole', label = "its left sleeve body:0 is drawn on the arms" },
+  { re = '(?i)player First rig part armor \S+ \S*mark2leather\.nif: shapes \[[^\]]*"body:0"', label = "among the arms rig's shapes" },
+]

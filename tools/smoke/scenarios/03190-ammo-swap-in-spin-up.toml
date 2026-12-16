@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ammo-swap-in-spin-up"
+source = "#1613: the minigun with five 5mm and five armour-piercing rounds, Ammo Swap 0.05 s into the spin-up: a reload into the armour-piercing ones, those five shots, then a click on the next pull; the plain rounds stay carried"
+note = "the plain rounds are never fired: the swap comes before the first shot and nothing swaps back, so five shots in all, not ten. The trigger is held from 9 to 19 s; the pull at 20 s is the one that clicks (3 s later than first written: with movement inertia and Weapon weight in handling the 30 lb minigun was not drawn yet at 6 s, tech/movement-inertia)"
+areas = ["combat"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/attack.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0000433F", NVF_PLAY_TEST_GIVE = "0006B53D:5,0013E43F:5", NVF_PLAY_TEST_CONTROL = "3:weapon,9:fire,9.05:swap,19:fire,20:fire,20.4:fire", NVF_PLAY_TEST_CONSOLE = "27:player.getitemcount 0006B53D;player.getitemcount 0013E43F;27.4:close" }
+args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--pitch", "60", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 31
+expect = [
+  "combat: ammo swapped to Ammo5mmArmorPiercing",
+  { re = 'combat: reloaded 5, magazine 5\b', count = 1, label = "one reload takes the five armour-piercing rounds" },
+  { re = 'combat: (?P<n>\d+) shots \(', range = [5, 5], all = true, label = "five shots" },
+  { re = 'combat: click \(no ammo\)', count = 1, label = "empty on the next pull" },
+]
+order = [["combat: ammo swapped to", { re = 'console: GetItemCount on player >> 5\.00' }, { re = 'console: GetItemCount on player >> 0\.00' }]]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "follower-door-off-navmesh"
+source = "issue #5860 (player report R-U46HUZHD): leaving Mick and Ralph's by its door (VFSMickandRalphsIntDoor 0x00112813) into FreesideEastGate, Boone was put 160 units to the player's left, inside a building's wall, 44 units off the navmesh (fnvtool nav near, FreesideNorthWorld). An actor brought along whose place beside the player is off the navmesh, or not a straight walk from the player, is put at the first place around the player that is (engine/nvforever/src/residents.rs brought_onto_navmesh)"
+note = "Boone is moved to the player at 2 s and hired by his recruit line (INFO 0x0015F30D, as follower-boone) at 3 s; the player goes out by the door at 10 s, arriving at its XTEL spot facing its way, so Boone's place beside the player is the report's (8289, -5679)"
+areas = ["followers", "ai"]
+paths = ["crates/fnv-game/src/followers.rs", "engine/nvforever/src/residents.rs"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:moveto:CraigBooneREF:player:0:100:0,3:info:0x0015F30D:CraigBooneREF,10:activate:0x00112813" }
+args = ["--cell", "FreesideMickandRalphs", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayerDEFAULT', label = "hired by his recruit line: his Follow package" },
+  { re = 'followers: CraigBooneREF \S+ brought along to \(8289, -5679, \d+\), off the navmesh beside the player: put at \(-?\d+, -?\d+, \d+\) instead', label = "his place beside the player, in the wall, is left for one on the navmesh" },
+  { re = 'CraigBooneREF: put at .* with the player \(teammate\)', label = "brought along through the door" },
+]
+forbid = [
+  { re = 'CraigBooneREF: put at \(8289, -5679, \d+\)', label = "put in the wall, as in the report" },
+]

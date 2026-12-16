@@ -539,6 +539,20 @@ pub struct Music {
     /// SetMusicState 1 holds the music where it is until SetMusicState 2 (or 0)
     /// [documented: SetMusicState].
     paused: bool,
+    /// A Code Mods 0.2 music layer currently overrides the place music (`codemod_p2a`).
+    codemod_override: bool,
+    /// Crossfade multiplier for vanilla place music under a code-mod music layer (1 = vanilla).
+    codemod_duck: f32,
+}
+
+impl Music {
+    pub(crate) fn set_codemod_override(&mut self, active: bool) {
+        self.codemod_override = active;
+    }
+
+    pub(crate) fn radio_duck(&self) -> f32 {
+        self.duck
+    }
 }
 
 impl Default for Music {
@@ -572,6 +586,8 @@ impl Default for Music {
             level_ups: 0,
             radio_holds: 0,
             paused: false,
+            codemod_override: false,
+            codemod_duck: 1.0,
         }
     }
 }
@@ -1337,7 +1353,17 @@ fn mix_tracks(
         }
     }
     let duck = music.duck;
-    for t in music.current.iter_mut().chain(music.script.iter_mut()).chain(music.leaving.iter_mut()) {
+    music.codemod_duck = fade_step(
+        music.codemod_duck,
+        if music.codemod_override { 0.0 } else { 1.0 },
+        dt,
+        DEFAULT_FADE,
+    );
+    let place_duck = duck * music.codemod_duck;
+    for t in music.current.iter_mut() {
+        mix(t, dt, volume, place_duck);
+    }
+    for t in music.script.iter_mut().chain(music.leaving.iter_mut()) {
         mix(t, dt, volume, duck);
     }
     music.leaving.retain(|t| {

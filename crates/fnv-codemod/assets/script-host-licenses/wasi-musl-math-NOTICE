@@ -1,0 +1,89 @@
+Per-file math notices for the retained vendored-musl math translation
+units in the pinned wasi-libc libc.a (wasi-libc revision
+2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13,
+libc-top-half/musl/src/math/), as flagged by wasi-musl-COPYRIGHT.
+Each block below is verbatim from the named source files at that
+revision. Retained math units with no copyright header
+(__expo2.c, __math_divzero.c, __math_invalid.c, __math_oflow.c,
+__math_uflow.c, __math_xflow.c, cosh.c, fmod.c, frexp.c, ldexp.c,
+modf.c, round.c, scalbn.c, sinh.c, tanh.c) carry no per-file block;
+wasi-musl-COPYRIGHT states such files are original musl works
+under its MIT license.
+
+
+[verbatim block from: __cos.c, __rem_pio2_large.c, __sin.c, acos.c, asin.c, log10.c]
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+
+
+[verbatim block from: __rem_pio2.c]
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ *
+ * Optimized by Bruce D. Evans.
+ */
+
+
+[verbatim block from: __tan.c]
+
+/*
+ * ====================================================
+ * Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+ *
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+
+
+[verbatim block from: atan.c, cos.c, expm1.c, sin.c, tan.c]
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunPro, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+
+
+[verbatim block from: atan2.c]
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ *
+ */
+
+
+[verbatim block from: exp.c, exp_data.c, log.c, log2.c, log2_data.c, log_data.c, pow.c, pow_data.c]
+
+ * Copyright (c) 2018, Arm Limited.
+ * SPDX-License-Identifier: MIT

@@ -1,0 +1,30 @@
+[[scenario]]
+name = "mesh-terrain-blend-live"
+source = "[design] #2661: the Graphics row mesh-terrain-blend switched on and off on the settings page while the game runs, no restart: on, the shapes and cells already drawn are taken in and the cache bakes; off, every converted shape gets its ordinary material back and nothing more is baked (engine/nvforever/src/mesh_terrain_blend.rs follow_setting, stop, close_gate; world.rs blend_backfill; terrain_surface.rs backfill_cells)"
+note = "the row starts off (a test run's vanilla look); it is flipped on at 11 s and off again at 22 s, each time on the settings page"
+areas = ["rendering", "terrain", "settings"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/terrain_surface.*", "engine/nvforever/src/terrain_surface_mips.wgsl", "engine/nvforever/src/terrain.*", "engine/nvforever/src/world.rs", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:12,21:23", NVF_PLAY_TEST_SETTINGS = "11:mesh-terrain-blend,22:mesh-terrain-blend" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages"]
+run_seconds = 26
+expect = [
+  { re = 'mesh terrain blend: start ', count = 1, label = "started once, by the row" },
+  { re = 'mesh terrain blend: stop ', count = 1, label = "stopped once, by the row" },
+  { re = 'mesh terrain blend: idle ', count = 1, label = "the material gate closed once, after the stop" },
+  { re = 'mesh terrain blend: start .* detail=layers', count = 1, label = "switched on while the game runs, the layer detail is resolved with the start" },
+  { re = 'mesh terrain blend: ready .* detail=layers detail-quadrants=[1-9][0-9]*', label = "the cells captured after the switch publish layer detail" },
+  { re = 'mesh terrain blend: rejected', max = 0, label = "nothing refused while switching" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors on or off" },
+]
+order = [[
+  { text = "settings: mesh-terrain-blend on", label = "the row on" },
+  { re = 'mesh terrain blend: start band=8 variant=surface resolution=512 noise=0 shape=height shading=full weight-version=1', label = "the row's look starts without a restart" },
+  { re = 'mesh terrain blend: backfill tracked-shapes=([1-9][0-9]*) convertible-shapes=([1-9][0-9]*)', label = "the shapes drawn while it was off are taken in" },
+  { re = 'mesh terrain blend: ready eligible-shapes=([1-9][0-9]*) resident-cells=[1-9] generation=[0-9]+ variant=surface shape=height', label = "the cells drawn while it was off are captured and published" },
+  { text = "settings: mesh-terrain-blend off", label = "the row off" },
+  { re = 'mesh terrain blend: stop restored-shapes=([1-9][0-9]*) tracked-shapes=[0-9]+ released-cells=[1-9]', label = "the converted shapes get their ordinary materials back, the captures go" },
+  { re = 'mesh terrain blend: idle materials-released=true', label = "with the materials gone the gate closes: its allocators are gone and Bevy's own draw functions are back" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "companion-fire-terminal-twice"
+source = "#7146 (crash report, 0.9.2): a main-thread access violation 0.1 s after the second \"Yes.\" of the Lucky 38 casino's Companion Dismissal Terminal, used twice in two seconds with companions hired. Each \"Yes.\" (TERM 0x0017B79F) runs ShowMessage P04CompanionFireMSG, StartQuest P04CompanionFireQuest and ForceTerminalBack; the quest's GameMode (SCPT 0x0017B777) fires one humanoid and one critter companion per run (SetPlayerTeammate 0, RemoveFromFaction, MoveTo its home marker) and stops itself [documented: FalloutNV.esm via fnvtool]"
+note = "Lucky 38 casino floor. Boone hired as in companion-wheel-boone (VFreeformNovac.nSnipersRevengeStage 30, his recruit line 0x0015F30D), first put beside the player; Rex (RexREF 0x0010D8DF) put beside the player and made a teammate the short way (VNPCFollowers.RexHired 1, SetPlayerTeammate 1), which is all the quest's critter branch tests. The terminal (REFR 0x0017B811, base P04CompanionFireTerminal) is opened at 14 s and Dismiss all companions, Yes. taken twice a second apart, the second while the first StartQuest is still pending (StartQuest of a running quest starts nothing); the quest's GameMode runs once the terminal is left at 19.5 s, half a second after the second Yes., and moves both out of the loaded cells (Boone to Novac, Rex to his home marker) in one frame. The run must end normally (the crash guard of every scenario)"
+areas = ["followers", "terminal", "scripts"]
+paths = ["crates/fnv-game/src/functions/refs.rs", "crates/fnv-game/src/followers.rs", "engine/nvforever/src/residents.rs", "engine/nvf-play/src/terminal.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "2:moveto:CraigBooneREF:player:0:150:0,2.5:var:VFreeformNovac:nSnipersRevengeStage:30,3:info:0x0015F30D:CraigBooneREF,5:moveto:RexREF:player:150:0:0,6:var:VNPCFollowers:RexHired:1", NVF_PLAY_TEST_CONSOLE = "7:0010D8DF.setplayerteammate 1; close", NVF_PLAY_TEST_TERMINAL = "14:open:0017B811,16:item:0,17:item:1,18:item:0,19:item:1,19.5:exit" }
+args = ["--cell", "Lucky38CasinoFloor01", "--play", "--pos=1087,-2290,7690", "--heading", "50", "--hour", "12", "--no-voice"]
+run_seconds = 35
+expect = [
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayer', label = "Boone hired: his Follow package" },
+  { re = 'terminal: chose "Yes." of P04CompanionFireTerminalSub', count = 2, label = "Yes. taken twice" },
+  { re = 'QuestStarted \{ quest: 0x0017BA12 \}', label = "the first Yes. starts P04CompanionFireQuest" },
+  { re = 'script: CraigBooneREF moved to Some\(0x000CAE83\)', label = "the quest fires Boone: MoveTo BooneHomeMarkerREF, out of the loaded cells" },
+  { re = 'script: RexREF moved to Some\((?!0x0010D512)', label = "and Rex: MoveTo RexHomeMarker" },
+  { text = "run log: the game exited normally", label = "no crash after the dismissal (#7146)" },
+]
+order = [['terminal: chose "Yes." of P04CompanionFireTerminalSub', "terminal: closed", "script: CraigBooneREF moved to Some(0x000CAE83)"]]

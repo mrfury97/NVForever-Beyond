@@ -195,7 +195,7 @@ Pip-Boy test aid steps (`NVF_PLAY_TEST_PIPBOY`): `travel=<marker FormID>` does w
 click on that marker of the World Map does; `key=use` takes the chosen answer, `key=down`
 moves to No. The log says "fast travel: …" for the question, the refusal (with its
 reason) and the trip ("fast travel: to … at …, N.NN hours on the clock"). Smoke
-scenarios `fast-travel-*` in `tools/smoke/scenarios.toml`.
+scenarios `fast-travel-*` in `tools/smoke/scenarios/`.
 
 ## 6. Open
 

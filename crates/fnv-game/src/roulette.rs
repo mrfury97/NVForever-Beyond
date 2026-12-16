@@ -343,6 +343,19 @@ pub fn spin(rng: &mut ChaCha8Rng) -> u8 {
     (rng.next_u32() % POCKETS as u32) as u8
 }
 
+/// A spin for the bets on `table` with the player's Luck tilt (`crate::casino::luck_tilt`,
+/// casino-luck.md §4): a pocket that loses the player chips is spun once more with a high
+/// Luck's chance, one that wins them chips with a low Luck's; the second spin stands
+/// [hypothesis: the original's way is not in the data].
+pub fn spin_with_luck(rng: &mut ChaCha8Rng, table: &Table, tilt: f64) -> u8 {
+    let pocket = spin(rng);
+    let net = table.net(pocket);
+    if net != 0 && crate::casino::luck_redraws(tilt, net > 0, rng) {
+        return spin(rng);
+    }
+    pocket
+}
+
 /// Why a bet was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -437,6 +450,11 @@ impl Table {
     pub fn remove(&mut self, point: &str) -> Result<u32, Refusal> {
         let i = self.bets.iter().position(|(s, _)| s.point.eq_ignore_ascii_case(point)).ok_or(Refusal::NoBet)?;
         Ok(self.bets.remove(i).1)
+    }
+
+    /// The player's net for `pocket` with the bets on the table (chips back less staked).
+    pub fn net(&self, pocket: u8) -> i64 {
+        self.bets.iter().map(|(s, stake)| if s.covers(pocket) { i64::from(*stake) * i64::from(s.payout()) } else { -i64::from(*stake) }).sum()
     }
 
     /// Pay the bets for the pocket the ball came to rest in and clear the table: each
@@ -601,6 +619,37 @@ mod tests {
         assert_eq!(neighbour("F24", 0.0, 1.0), None);
         for p in points() {
             assert!(place(&p).is_some(), "{p}");
+        }
+    }
+
+    #[test]
+    fn luck_tilts_the_wheel_slightly() {
+        // The net before the spin is the settle's.
+        let mut t = Table::new(1, 200);
+        t.place("S08", 10, 100).unwrap();
+        t.place("D12", 5, 100).unwrap();
+        for pocket in 0..POCKETS as u8 {
+            let mut c = t.clone();
+            assert_eq!(t.net(pocket), c.settle(pocket).1, "{pocket}");
+        }
+        // Red alone: 18 of 38 pockets win straight; Luck 10 brings it near half, Luck 1 lower.
+        let mut red = Table::new(1, 200);
+        red.place("S08", 1, 100).unwrap();
+        let rate = |luck: f64| {
+            let mut rng = ChaCha8Rng::seed_from_u64(11);
+            let n = 200_000;
+            let tilt = crate::casino::luck_tilt_by(luck, crate::casino::TEST_STEP);
+            (0..n).filter(|_| red.net(spin_with_luck(&mut rng, &red, tilt)) > 0).count() as f64 / n as f64
+        };
+        let (low, mid, high) = (rate(1.0), rate(5.0), rate(10.0));
+        let p = 18.0 / 38.0;
+        assert!((mid - p).abs() < 0.005, "{mid}");
+        assert!((high - (p + (1.0 - p) * 0.10 * p)).abs() < 0.005, "{high}");
+        assert!((low - (p - p * 0.08 * (1.0 - p))).abs() < 0.005, "{low}");
+        // Neutral Luck spins exactly as the plain wheel.
+        let (mut a, mut b) = (ChaCha8Rng::seed_from_u64(4), ChaCha8Rng::seed_from_u64(4));
+        for _ in 0..100 {
+            assert_eq!(spin_with_luck(&mut a, &red, 0.0), spin(&mut b));
         }
     }
 

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "code-page-utf8-auto"
+source = "[design] docs/spec-notes/fonts.md §2.1: multiple complete UTF-8 text fields select 65001 without a code-page override"
+note = "Run the smoke runner with --data pointing to a private UTF-8-translated Data folder, and set NVF_UTF8_SMOKE_HOME to a disposable writable home with no [Text] CodePage. No game files are shipped."
+areas = ["main-menu", "settings"]
+paths = ["crates/fnv-esm/src/text_guess.rs", "crates/fnv-util/src/lib.rs", "engine/nvforever/src/setup.rs"]
+requires = ["NVF_UTF8_SMOKE_HOME"]
+env = { NVFOREVER_HOME = "{env:NVF_UTF8_SMOKE_HOME}", NVF_CODE_PAGE = "" }
+args = ["--play", "--menu", "--no-voice"]
+run_seconds = 8
+order = [[
+  "setup: game text read as UTF-8 (65001), found in the plugins' text",
+  { re = 'main menu: open \(', label = "the main menu opens after automatic UTF-8 selection" },
+]]

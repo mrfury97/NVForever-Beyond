@@ -1,0 +1,19 @@
+[[scenario]]
+name = "ssgi"
+source = "[design, #3827 part 4] engine/nvforever/src/ssgi.rs: with --graphics-only ssgi at Goodsprings at noon, the graphics line names the screen-space global illumination and the pass draws (its one 'ssgi: active' line; it returns without a word on a format, depth or size mismatch), without a pipeline or rendering error. The look and the cost are checked in pictures and GPU spans by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/ssgi.rs", "engine/nvforever/src/ssgi.wesl"]
+env = { NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "ssgi", "--msaa", "4"]
+run_seconds = 20
+expect = [
+  { re = 'graphics: .*screen-space global illumination', label = "the graphics line names the SSGI" },
+  { text = "ssgi: active", count = 1, label = "the pass drew (its pipelines queued on the first view with the row on, then ready)" },
+  { text = "MSAA resolved depth", count = 1, label = "with 4x MSAA, through the depth resolve (#5392)" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the SSGI shader does not compile)" },
+  { text = "DeviceLost", label = "the GPU device was lost" },
+]
+note = "Written 2026-11-25 (the split of #3828); first run 2026-11-28 on vanilla data, PASS (#4264). The 'ssgi: active' line added 2026-12-01 after #4264's review. --msaa 4 written out 2026-12-02 (#5392): it was already the default, the log said 'MSAA resolved depth'."

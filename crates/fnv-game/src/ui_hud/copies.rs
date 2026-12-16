@@ -1,6 +1,7 @@
 //! Template copies beside the existing drawing [design: ui-tile-tree.md §4.1].
 
 use super::{Shown, Texts};
+use fnv_ui::expr::{Arg, Op, Src};
 use fnv_ui::{MemSource, TileId, Ui, Value};
 
 /// Kinds supplied by the drawing, including its unused player marker [design].
@@ -26,6 +27,12 @@ pub struct CompassMark {
 /// Prompt details shared with the drawing [design]. Height 42/80 gives the two
 /// captured subtitle positions; other heights follow the same rule [hypothesis:
 /// hud.md §14.3]. Text widths use the game's fonts [design: hud.md §14.8].
+/// `height` is the name's measured height at the name tile's font and `wrapwidth`
+/// ([`super::prompt_name_tile`]): a text tile's height is its font's tallest glyph and
+/// a line pitch for each line after the first, 42 and 80 for one and two lines of font
+/// 7 [observed: menu-xml.md §3.1.2], so a long name that wraps is two lines high and
+/// what stands under it (the `[EMPTY]` line, a mod's weight row) stays clear of its
+/// second line (#6229).
 #[derive(Clone, Debug)]
 pub struct Prompt {
     pub name: String,
@@ -92,6 +99,56 @@ impl Default for Frame {
     }
 }
 
+/// True when `src` names the parent tile: `parent()` or the bare `parent` spelling
+/// the stock/VUI+ files use.
+fn is_parent_src(src: &Src) -> bool {
+    matches!(src, Src::Parent) || matches!(src, Src::Named(name) if name.eq_ignore_ascii_case("parent"))
+}
+
+/// True when `ops` copies `trait_name` from the parent tile, including through
+/// nested operator sequences (`<sub><copy src="parent" trait="x"/></sub>`).
+fn expr_copies_parent_trait(ops: &[Op], trait_name: &str) -> bool {
+    ops.iter().any(|op| match &op.arg {
+        Arg::Ref { src, name } => is_parent_src(src) && name.eq_ignore_ascii_case(trait_name),
+        Arg::Seq(inner) => expr_copies_parent_trait(inner, trait_name),
+        _ => false,
+    })
+}
+
+/// True when `tile`'s `trait_name` expression copies that trait from its parent.
+fn trait_copies_parent(ui: &Ui, tile: TileId, trait_name: &str) -> bool {
+    ui.tile(tile)
+        .trait_index(trait_name)
+        .and_then(|index| ui.tile(tile).traits[index].expr.as_deref())
+        .is_some_and(|ops| expr_copies_parent_trait(ops, trait_name))
+}
+
+/// Marks only the VUI+ meter wrapper pattern with [`fnv_ui::input::NO_ORIGIN`]
+/// [design, #7014]: a `template_meter` subtree whose root `<rect name="meter">`
+/// wrapper omits `<locus>` and whose child copies the wrapper's parent `x`/`y`,
+/// so `HUDMainMenu`'s additive layout does not double-apply the wrapper's `(x, y)`
+/// onto that child (Vanilla UI Plus `menus\prefabs\hudtemplates.xml`; zero DLL/source
+/// consulted). Stock `template_meter` is an `<image>` root and both stock compass
+/// group rect templates set `<locus>1</locus>` authored `y` 5 (runtime `y` 30/10
+/// below), so they never match. Every other omitted-locus `<rect>` in any other
+/// template subtree is left untouched: this is deliberately narrower than marking
+/// every locus-less copied rect.
+fn mark_meter_wrapper_rects(ui: &mut Ui, root: TileId) {
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let tile = ui.tile(id);
+        let children = tile.children.clone();
+        let is_omitted_locus_rect = tile.kind == "rect" && tile.trait_index("locus").is_none();
+        let child_copies_parent_xy = children
+            .iter()
+            .any(|&child| trait_copies_parent(ui, child, "x") && trait_copies_parent(ui, child, "y"));
+        if is_omitted_locus_rect && child_copies_parent_xy {
+            ui.set_trait(id, fnv_ui::input::NO_ORIGIN, Value::Num(1.0));
+        }
+        stack.extend(children);
+    }
+}
+
 /// All HUD code-copy creation goes here [design]. The copies are `Origin::Code`, so
 /// the tile renderer does not draw them as mod tiles.
 /// Includes are already expanded in loaded templates [documented:
@@ -100,6 +157,11 @@ fn code_copy(ui: &mut Ui, at: &str, template: &str, name: &str) -> Option<TileId
     let tile = ui.add_code_tile_from_template(&MemSource::default(), at, template, Some(name))?;
     // Keep separate pools even when templates are missing or share names [design].
     ui.set_trait(tile, "_NVFHudTemplate", Value::Str(template.into()));
+    // Narrow [design, #7014] gate: only `template_meter` subtrees can mark a
+    // wrapper; compass groups and every other template keep their authored locus.
+    if template == "template_meter" {
+        mark_meter_wrapper_rects(ui, tile);
+    }
     Some(tile)
 }
 
@@ -126,6 +188,13 @@ pub(super) fn find_under(ui: &Ui, parent: TileId, path: &str) -> Option<TileId> 
 /// Uncaptured copy names retain template names [hypothesis: hud.md §14.6];
 /// template identifiers/names [documented: menus/prefabs/hudtemplates.xml].
 pub fn build(ui: &mut Ui) {
+    build_named(ui, &|_, ours| ours.to_string());
+}
+
+/// [`build`], each word the code writes asked of `word` (a game setting's name and
+/// NVForever's own word): the load order's setting when it defines one, else ours in the
+/// language shown, as `crate::ui_loading::load` does it (#5956) [design].
+pub fn build_named(ui: &mut Ui, word: &dyn Fn(&str, &'static str) -> String) {
     // Seed engine-owned `x`/`y` layout traits on `Info`, `InfoWrap`, and `ReticleCenter`
     // when omitted from `hud_main_menu.xml`, so startup scripts
     // (`SetUIFloatMultiple "HUDMainMenu/Info" "x" -5000`) running before the first HUD
@@ -204,20 +273,34 @@ pub fn build(ui: &mut Ui) {
     }
     if let Some(tile) = find(ui, "ReticleCenter/reticle_center") {
         num(ui, tile, "depth", 1.0);
+        // [design] The crosshair's own alpha, there to be read when the template leaves it
+        // out, as the ammo copy's below: the renderer already draws the picture at 255,
+        // and an absent trait otherwise reads -999. A mod crosshair that hides this
+        // picture and draws its own copies this alpha to its tiles every frame, so at
+        // -999 no crosshair showed at all [hypothesis: the original keeps a readable
+        // alpha here, 255 while the crosshair shows; hud.md §14.4]. A template's own
+        // alpha wins, and later script writes stay: this runs only when copies are built.
+        if ui.tile(tile).trait_index("alpha").is_none() {
+            num(ui, tile, "alpha", 255.0);
+        }
     }
-    for (path, text) in [
-        ("HitPoints/justify_left_text", "HP"),
-        ("ActionPoints/justify_right_text:0", "CND"),
-        ("ActionPoints/justify_right_text:2", "AP"),
-        ("Info/justify_left_text:0", "VAL"),
-        ("Info/justify_right_text:0", "--"),
-        ("Info/justify_left_text:1", "WG"),
-        ("Info/justify_right_text:1", "--"),
-        ("Info/justify_center_text:0", "[EMPTY]"),
-        ("Info/justify_center_text:1", "Locked"),
+    // The settings a localized install's language plugin defines for these words
+    // [observed: the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956;
+    // hypothesis: which setting is which word, by their names, as the menu file names none].
+    for (path, setting, text) in [
+        ("HitPoints/justify_left_text", "sHitPointsShort", "HP"),
+        ("ActionPoints/justify_right_text:0", "sStatsCNDAbbrev", "CND"),
+        ("ActionPoints/justify_right_text:2", "sActionPointsShort", "AP"),
+        ("Info/justify_left_text:0", "", "VAL"),
+        ("Info/justify_right_text:0", "", "--"),
+        ("Info/justify_left_text:1", "", "WG"),
+        ("Info/justify_right_text:1", "", "--"),
+        ("Info/justify_center_text:0", "sEmpty", "[EMPTY]"),
+        ("Info/justify_center_text:1", "sLocked", "Locked"),
     ] {
         if let Some(tile) = find(ui, path) {
-            string(ui, tile, text);
+            let text = if setting.is_empty() { text.to_string() } else { word(setting, text) };
+            string(ui, tile, &text);
         }
     }
     if let Some(tile) = find(ui, "ActionPoints/justify_right_text:1") {

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "combat-gun-with-spare-grenades"
+source = "docs/design/combat-ai.md §20: a gunman keeps grenades carried as spares"
+note = "ordinary moving live control with NPC packages enabled only for Violet; the player moves 1,200 units from Violet at 12 seconds, then two spare dynamite grenades and the combat request follow at 12.5 seconds; accepted gun projectiles and unchanged grenade count throughout a 35 second observation window; no vanilla cadence claim"
+areas = ["combat"]
+paths = ["engine/nvforever/src/npc_grenades.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/combat/held_grenade_probe.rs"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_HELD_GRENADE = "000F570B:000BA0F3:carried", NVF_PLAY_TEST_SCRIPT = "12:moveto:player:FiendVioletRef:1200:0:0,12.5:call:FiendVioletRef:AddItem:WeapNVDynamite:2,12.5:combat:FiendVioletRef:player" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "FiendVioletRef"]
+run_seconds = 125
+expect = [
+  { re = 'held grenade probe: armed mode=carried', label = "actual drawn gun is ready with two spare grenades" },
+  { re = 'held grenade probe: PASS mode=carried .*count=2', label = "accepted gunfire leaves both grenades carried" },
+]
+forbid = [{ re = 'held grenade probe: FAIL', label = "setup, combat, inventory and accepted gunfire validation" }]

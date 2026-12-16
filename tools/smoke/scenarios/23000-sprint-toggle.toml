@@ -1,0 +1,19 @@
+[[scenario]]
+name = "sprint-toggle"
+source = "#6634 (engine/nvf-play/src/sprint.rs SprintMode): with Sprint on, bound to G and Controls › Movement › Sprint mode set to Toggle, a tap of G while walking ahead starts a sprint that runs with G let go, a second tap ends it; a third tap starts it again and letting go of forward ends it"
+note = "NVF_SPRINT_AP_PER_SECOND=5 so the AP lasts the run. Written in a session without game data: not yet run with the game"
+areas = ["player-body", "settings"]
+paths = ["engine/nvf-play/src/sprint.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_SPRINT_AP_PER_SECOND = "5", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "3:bind:Sprint=G,3.5:sprint-mode=Toggle", NVF_PLAY_TEST_MOVE = "5:1:0,14:0:0", NVF_PLAY_TEST_KEYS = "6:g:0.2,9:g:0.2,11:g:0.2" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--sprint"]
+run_seconds = 16
+order = [[
+  "settings: sprint-mode Toggle",
+  "sprint: started",
+  "sprint: ended (the control pressed again)",
+  "sprint: started",
+  "sprint: ended (not moving ahead)",
+]]
+forbid = [
+  { re = 'sprint: ended \(the control let go\)', label = "Toggle: letting go of G never ends it" },
+]

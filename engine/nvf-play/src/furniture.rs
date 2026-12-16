@@ -33,6 +33,11 @@ pub struct PlayerSeat {
     /// On it: neither getting on nor getting off (a slot machine's menu opens then,
     /// `crate::slots::seat`).
     pub seated: bool,
+    /// A game played from the seat has the keys (the arm-wrestling chairs,
+    /// `crate::armwrestle`): no movement control asks to get up, the game's own key does
+    /// (the tap key is also Jump's, which stood the player up) [design]. Set by that game
+    /// each frame.
+    pub game: bool,
     /// Getting off it (its getting-off clip plays): co-op sends the player as off from
     /// now, so the other screens' puppet starts its own getting-off clip with this one
     /// (nvforever `coop.rs`). Set by nvforever's furniture; read only by co-op.

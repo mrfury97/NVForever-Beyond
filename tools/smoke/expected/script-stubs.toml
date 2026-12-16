@@ -1,5 +1,5 @@
 # The totals `fnvtool script stubs <Data> <the ten masters> --schema schemas/fnv` must
-# print (its "summary"): the smoke scenario script-stubs (tools/smoke/scenarios.toml)
+# print (its "summary"): the smoke scenario script-stubs (tools/smoke/scenarios/)
 # expects each value below, by its JSON path, to equal the run's.
 #
 # A branch that implements a stub (or moves one between statuses) changes the numbers

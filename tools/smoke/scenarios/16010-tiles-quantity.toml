@@ -1,0 +1,33 @@
+[[scenario]]
+name = "tiles-quantity"
+source = "[design] ui-tile-tree.md §6.2 step 3 (T15a, docs/handoff/ui-tile-tree-tasks.md): with [UI] TileMenus=QuantityMenu the quantity prompt over the Pip-Boy is drawn from the game's QuantityMenu tiles (Game::ui_prompt builds it; the model writes the meter's user0 and user2, the file works out the tiled fill and the amount), the hand-built prompt is not spawned, and pointer clicks on the decrease arrow and on OK drop one fewer than the stack"
+note = "the drop aid asks at 21 s for the 20 rounds given (the prompt opens at the whole stack, and `ask` holds it open until answered); the shot at 23 s; at 1280 x 800 the decrease arrow stands at 550-567 x 452-487 and OK ends at x 1085, y 492-543 (QM_Background centred by screen(), QM_MainRect 22, 42 in; quantity_menu.xml)"
+areas = ["ui", "menu", "items"]
+paths = [
+  "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs",
+  "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs",
+  "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/**",
+  "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs",
+]
+env = { NVF_PLAY_TEST_TILE_MENUS = "QuantityMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "0008ED03:20", NVF_PLAY_TEST_DROP = "21:0008ED03:ask", NVF_PLAY_TEST_SHOTS = "23:tiles_quantity.png", NVF_PLAY_TEST_POINTER = "24:558:470,24.5:558:470:click,25.5:1070:515,26:1070:515:click,27:off" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--no-messages", "--size", "1280x800"]
+run_seconds = 29
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=QuantityMenu \(from test aid NVF_PLAY_TEST_TILE_MENUS\): QuantityMenu drawn from tiles', label = "the switch is read from the test aid" },
+  { re = 'ui: built QuantityMenu \(menus\\[^,]+\.xml, [1-9]\d* tiles\)', label = "the prompt builds its file while it shows (Game::ui_prompt)" },
+  { re = 'tiles: QuantityMenu drawn from tiles \(\d+ file tiles, 0 code tiles\)', label = "the prompt's tree draws" },
+  "tiles: QuantityMenu drawn from tiles: amount 20 of 20",
+  { text = "tiles: QuantityMenu AmountStep(-1) on its tiles", count = 1, label = "a click on the decrease arrow steps the amount down" },
+  "tiles: QuantityMenu drawn from tiles: amount 19 of 20",
+  { text = "tiles: QuantityMenu AmountOk on its tiles", count = 1, label = "a click on OK" },
+  { text = "menu: AmountOk: Dropped 9mm Round x19", label = "OK drops the amount chosen" },
+  { re = 'ui: dropped QuantityMenu', label = "the closed prompt drops its tiles" },
+]
+order = [[
+  "menu: Drop: how many? (20 of 20)",
+  "tiles: QuantityMenu drawn from tiles: amount 20 of 20",
+  "tiles: QuantityMenu AmountStep(-1) on its tiles",
+  "tiles: QuantityMenu drawn from tiles: amount 19 of 20",
+  "tiles: QuantityMenu AmountOk on its tiles",
+  "menu: AmountOk: Dropped 9mm Round x19",
+]]

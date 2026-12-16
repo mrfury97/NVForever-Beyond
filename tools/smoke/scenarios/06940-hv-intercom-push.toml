@@ -1,0 +1,12 @@
+[[scenario]]
+name = "hv-intercom-push"
+kind = "tool"
+source = "issue #2454: a talking activator no SetTalkingActivatorActor has reached speaks for the one actor its scripts name (fnv-game talking_activators.rs scripted_talking_actor [hypothesis]): sent out of the Hidden Valley bunker by McNamara (INFO 0016329B: controls off) on a route that never used the intercom, the inner door's script (SCPT 000E3665) has HVIntercomREF start a conversation and Ramos says 000E3664, whose end script gives the controls back; before, the intercom spoke for itself, had no line (no_line) and the controls stayed off"
+areas = ["dialogue", "talking-activators"]
+paths = ["crates/fnv-game/src/talking_activators.rs", "crates/fnv-game/src/dialogue.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "tools/smoke/actions/hv-intercom-push.actions.json"]]
+expect = [
+  { json = "observations.?label=intercom push.actor", equals = "0x000E2807" },
+  { json = "events.?kind=line_started.info", equals = "0x000E3664" },
+  { json = "events.?kind=result_script.unit", equals = "FalloutNV.esm|INFO 0x000E3664 end" },
+]

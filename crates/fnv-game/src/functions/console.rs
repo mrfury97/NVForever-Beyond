@@ -515,9 +515,10 @@ fn setting_text(s: &Setting) -> String {
 
 /// `SetGameSetting <setting> <value>` (`setgs`): change a game setting for this run. The
 /// value's kind follows the setting's (its Editor ID's first letter). Readers of the game
-/// layer (`World::setting_f32`, `GetGameSetting`) see it; the change is not saved, and
-/// values the engine read at start (from the records) do not change [hypothesis: the
-/// original keeps it until it quits, not in the save].
+/// layer (`World::setting_f32`, `GetGameSetting`) see it, and so do the settings the game
+/// keeps between rounds (detection, awareness timers, combat groups, provocations) on
+/// their next read (`World::settings_generation`, #7365); the change is not saved
+/// [hypothesis: the original keeps it until it quits, not in the save].
 pub fn set_game_setting(g: &mut Game, _ctx: &ConsoleCtx, a: &[String]) -> Result<Vec<String>, String> {
     let (Some(name), Some(v)) = (a.first(), a.get(1)) else { return Err("setgs <setting> <value>".into()) };
     let old = g.world.setting_value(name).cloned().ok_or_else(|| format!("No game setting {name}"))?;
@@ -597,6 +598,8 @@ pub fn delete_reference(g: &mut Game, ctx: &ConsoleCtx, _a: &[String]) -> Result
     let what = label(g, r);
     g.extra.entry(r).or_default().marked_for_delete = true;
     g.world.set_deleted(r, true).map_err(|e| e.to_string())?;
+    // What scripts had it do ends with it, as on MarkForDelete (#7043).
+    super::refs::drop_orders(g, r);
     Ok(vec![format!("{what} deleted")])
 }
 
@@ -1153,13 +1156,14 @@ mod tests {
         let (console, other) = unhandled_unused(&j);
         eprintln!("unhandled console functions: {console:?}
 unhandled other vanilla functions: {other:?}");
-        // #5258, #5444, #6306, and #5605 land as independent registrations. Account for whichever are present.
+        // #5258, #5444, #6306, #5605 and #7376 land as independent registrations. Account for whichever are present.
         let implemented = [
             "GetWindSpeed",
             "GetIsPlayableRace",
             "GetArmorRatingUpperBody",
             "GetWalkSpeed",
             "ChallengeLocked",
+            "IsContinuingPackagePCNear",
         ]
             .into_iter()
             .filter(|name| super::super::lookup_name(name).is_some())

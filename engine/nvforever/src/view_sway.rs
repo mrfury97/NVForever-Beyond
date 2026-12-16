@@ -117,6 +117,47 @@ const BOB_ROLL: f32 = 1.2 * std::f32::consts::PI / 180.0;
 const BOB_SETTLE_SECONDS: f32 = 0.5;
 /// The first footfall's place in the movement cycle (0.40 s of 1.2 s).
 pub const FOOTFALL_PHASE: f32 = 0.33;
+/// Ground covered over one movement cycle, walking and running: `mtforward.kf`'s 102.3
+/// units and `mtfastforward.kf`'s 283.1 [observed: animation.md §9.2; every weapon's own
+/// forward clips stride 98–103 and 283–291 units a cycle].
+const WALK_STRIDE: f32 = 102.3;
+const RUN_STRIDE: f32 = 283.1;
+
+/// The phase of the stride (0–1) the walking bob and the head bob follow (#7866): the
+/// arms rig's synced movement phase while its movement clips advance it, else the ground
+/// covered over a cycle's stride ([`WALK_STRIDE`], [`RUN_STRIDE`]).
+///
+/// With a two-handed weapon drawn the arms rig has no movement clip of the weapon's own:
+/// the first-person folder holds movement clips only for `1hp` and `1hm`, and the unarmed
+/// `locomotion\mt{,fast}<dir>.kf` [documented: animation.md §9.5], which the clip choice
+/// falls back to (`fnv_actor::player_clips::move_clips`). A player reported rifles and
+/// shotguns gliding without a bob while the pistol bobs [observed: report R-4Z4PSME3];
+/// that the rig's phase then stood still is the issue's [hypothesis], not confirmed from a
+/// log. Whatever the cause, a rig whose phase does not move while the player does (no
+/// movement clip found or read, a clip of no length) no longer freezes the bob [design].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct StridePhase {
+    /// The rig's phase last frame.
+    last_rig: Option<f32>,
+    phase: f32,
+}
+
+impl StridePhase {
+    /// The stride's phase this frame: `rig` (the arms rig's synced phase) when it moved
+    /// since last frame, else the last phase moved on by `speed` (units/s) × `dt` over the
+    /// stride of the gait (`fast`: running). Paused (`dt` 0) it holds.
+    pub fn update(&mut self, rig: f32, speed: f32, fast: bool, dt: f32) -> f32 {
+        let rig_moved = self.last_rig.is_none_or(|p| p.to_bits() != rig.to_bits());
+        self.last_rig = Some(rig);
+        if rig_moved {
+            self.phase = rig;
+        } else if dt > 0.0 && speed.is_finite() && speed > 0.0 {
+            let stride = if fast { RUN_STRIDE } else { WALK_STRIDE };
+            self.phase = (self.phase + speed * dt / stride).rem_euclid(1.0);
+        }
+        self.phase
+    }
+}
 /// Movement lag: the hand's spring rate (1/s; 10 until the owner's fourth playtest, "when
 /// moving side to side … the gun slides to the sides too quick"), the most offset it
 /// shows for a sudden change of velocity, units per unit/s, and the most offset at all.
@@ -332,11 +373,14 @@ pub struct SwayInput {
     pub on: bool,
     /// The sprint's share (0–1): a larger bob (`crate::sprint_view`).
     pub sprint: f32,
+    /// The share of the sway and breathing down the sights kept (0–1): the held breath's
+    /// down a gun's sights (`nvf_play::tweaks::sights_steady`, #6527), 1 otherwise.
+    pub steady: f32,
 }
 
 impl Default for SwayInput {
     fn default() -> Self {
-        SwayInput { dt: 0.0, heading: 0.0, pitch: 0.0, velocity: Vec2::ZERO, vertical: 0.0, phase: 0.0, sights: false, sneaking: false, airborne: false, heft: 1.0, breathing: true, hard_landings: true, raised: 0.0, drawn: 0.0, kick: 0.0, punch: Vec3::ZERO, exertion: 0.0, reloading: 0.0, on: false, sprint: 0.0 }
+        SwayInput { dt: 0.0, heading: 0.0, pitch: 0.0, velocity: Vec2::ZERO, vertical: 0.0, phase: 0.0, sights: false, sneaking: false, airborne: false, heft: 1.0, breathing: true, hard_landings: true, raised: 0.0, drawn: 0.0, kick: 0.0, punch: Vec3::ZERO, exertion: 0.0, reloading: 0.0, on: false, sprint: 0.0, steady: 1.0 }
     }
 }
 
@@ -550,12 +594,14 @@ impl ViewSway {
         self.crouched.step(f32::from(u8::from(i.sneaking)), stance, dt);
         let (a, n) = (self.sighted.value.clamp(0.0, 1.0), self.crouched.value.clamp(0.0, 1.0));
         let mix = |share: f32, by: f32| 1.0 + (share - 1.0) * by;
-        let sway_share = g * mix(SIGHTS_SWAY, a);
+        // A held breath down the sights steadies their sway and breathing further (#6527).
+        let sights_sway = SIGHTS_SWAY * i.steady.clamp(0.0, 1.0);
+        let sway_share = g * mix(sights_sway, a);
         let bob_calm = g * mix(SIGHTS_BOB, a) * mix(SNEAK_BOB, n);
         let hush = 1.0 - smoothstep(LIFT_HUSH_FROM, LIFT_HUSH_FULL, -soft_clamp(self.lift.out.value, MAX_LIFT * heft));
         let (bob_share, bob_carried) = (bob_calm * self.bob.value * hush, bob_calm * self.bob_carry.value);
         let breath_calm = mix(SNEAK_BREATH, n);
-        let breath_share = g * self.breath * heft * (1.0 + (EXERTED_SIZE - 1.0) * exertion) * (breath_calm + (SIGHTS_SWAY - breath_calm) * a);
+        let breath_share = g * self.breath * heft * (1.0 + (EXERTED_SIZE - 1.0) * exertion) * (breath_calm + (sights_sway - breath_calm) * a);
         let recoil_share = g * mix(SIGHTS_RECOIL, a);
         let back = -soft_clamp(-self.recoil[0].value, MAX_RECOIL_BACK) * recoil_share;
         let kick_up = soft_clamp(self.recoil[1].value, MAX_RECOIL_UP) * recoil_share;
@@ -636,6 +682,67 @@ mod tests {
     }
 
     #[test]
+    fn the_stride_follows_the_rig_while_its_phase_moves() {
+        let mut s = StridePhase::default();
+        for i in 0..120 {
+            let rig = (i as f32 / 72.0).fract();
+            assert_eq!(s.update(rig, 300.0, true, 1.0 / 60.0), rig);
+        }
+    }
+
+    #[test]
+    fn a_rig_whose_phase_stands_still_strides_by_the_ground_covered() {
+        // #7866: a two-handed weapon's arms rig with no movement clip moving its phase.
+        let mut s = StridePhase::default();
+        assert_eq!(s.update(0.25, 0.0, false, 1.0 / 60.0), 0.25, "the rig's phase to start");
+        // Walking 102.3 units a second: a whole cycle a second, a quarter in 15 frames.
+        let mut p = 0.25;
+        for _ in 0..15 {
+            p = s.update(0.25, WALK_STRIDE, false, 1.0 / 60.0);
+        }
+        assert!((p - 0.5).abs() < 1e-4, "{p}");
+        // Running covers the longer stride.
+        for _ in 0..30 {
+            p = s.update(0.25, RUN_STRIDE, true, 1.0 / 60.0);
+        }
+        assert!((p - 0.0).abs() < 1e-4 || (p - 1.0).abs() < 1e-4, "{p}");
+        // Paused or standing still it holds.
+        assert_eq!(s.update(0.25, 300.0, true, 0.0), p);
+        assert_eq!(s.update(0.25, 0.0, true, 1.0 / 60.0), p);
+        // The rig moving again takes over.
+        assert_eq!(s.update(0.6, 300.0, true, 1.0 / 60.0), 0.6);
+    }
+
+    #[test]
+    fn a_rig_with_no_movement_clip_still_bobs_the_weapon() {
+        // #7866: running with a rifle, the arms rig's phase stuck at 0; the dip must still
+        // go up and down over the stride, as the pistol's does.
+        let (mut sway, mut stride) = (ViewSway::default(), StridePhase::default());
+        let speed = 300.0;
+        let mut dips = Vec::new();
+        for i in 0..240 {
+            let phase = stride.update(0.0, speed, true, 1.0 / 60.0);
+            let p = sway.update(input(0.0, Vec2::new(0.0, speed), phase));
+            if i >= 120 {
+                dips.push(p.offset.z);
+            }
+        }
+        let (lo, hi) = dips.iter().fold((f32::MAX, f32::MIN), |(a, b), &z| (a.min(z), b.max(z)));
+        assert!(hi - lo > 0.5 * BOB_DIP, "the dip moves over the stride: {lo}..{hi}");
+        // Without the stride's fallback the phase stands still and the dip with it.
+        let mut frozen = ViewSway::default();
+        let mut still = Vec::new();
+        for i in 0..240 {
+            let p = frozen.update(input(0.0, Vec2::new(0.0, speed), 0.0));
+            if i >= 120 {
+                still.push(p.offset.z);
+            }
+        }
+        let (lo, hi) = still.iter().fold((f32::MAX, f32::MIN), |(a, b), &z| (a.min(z), b.max(z)));
+        assert!(hi - lo < 0.05, "a frozen phase glides: {lo}..{hi}");
+    }
+
+    #[test]
     fn looking_down_raises_the_gun_and_up_lowers_it_but_not_down_the_sights() {
         let at = |pitch: f32, sights: bool| settle(&mut ViewSway::default(), SwayInput { pitch, sights, ..input(0.0, Vec2::ZERO, 0.0) }, 600).offset;
         let (level, down, up) = (at(0.0, false), at(-1.2, false), at(1.2, false));
@@ -683,6 +790,20 @@ mod tests {
             most = most.max(p.offset.x.abs());
         }
         assert!(most > 0.8 * BREATH_WIDTH && most <= BREATH_WIDTH + 1e-4, "a small drift: {most}");
+    }
+
+    #[test]
+    fn a_held_breath_steadies_the_breathing_down_the_sights() {
+        // #6527: down a non-scoped gun's sights, the held breath keeps its share
+        // (Held Breath Sway, 0.2 by default) of the sights' drift; away from them none.
+        let most = |sights: bool, steady: f32| {
+            let mut s = ViewSway::default();
+            (0..600).map(|_| s.update(SwayInput { sights, steady, ..input(0.0, Vec2::ZERO, 0.0) }).offset.x.abs()).skip(300).fold(0.0f32, f32::max)
+        };
+        let (free, held) = (most(true, 1.0), most(true, 0.2));
+        assert!(free > 0.0);
+        assert!((held / free - 0.2).abs() < 0.02, "{held} of {free}");
+        assert!((most(false, 0.2) - most(false, 1.0)).abs() < 1e-5, "only down the sights");
     }
 
     #[test]

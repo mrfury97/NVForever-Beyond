@@ -1,0 +1,19 @@
+[[scenario]]
+name = "sleeper-crosshair-talk"
+source = "issue #3231 (simulation.md §5, crosshair activation): a bed someone lies on yields the crosshair to the sleeper within reach (pick::to_occupant); E on it wakes the sleeper and the conversation follows, instead of the bed refused as in use [design]"
+note = "Easy Pete laid on his bed NVbedtwin01 00176ACE at 2:00 (placed at 497,-248,2334 turned 90°, collision box ±48.6 × ±84.7 in its own space, so it runs east-west over y -297..-200, the floor at 2304). At 25 s the player stands 50 south of the bed's south side; at 27 s the view looks north, 62° down, at that side under the mattress (497,-297,~2330), away from his body, so the ray meets the bed and not him; E at 30 s. Before the fix the bed was the target and `furniture: the player cannot use 00176ACE: in use` was all that happened. A target line `by Collision` or `by Bounds` on him means the view met his body: move the aim, do not loosen the line"
+areas = ["furniture", "dialogue"]
+paths = ["engine/nvf-play/src/activate/pick.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:0x00176ACE:0:60:0", NVF_PLAY_TEST_GOTO = "25:497:-347:2310", NVF_PLAY_TEST_LOOK = "27:0:-62", NVF_PLAY_TEST_ACTIVATE = "30" }
+args = ["--cell", "GSHouseInterior03", "--play", "--hour", "2", "--npc-packages", "EasyPeteRef", "--no-voice"]
+run_seconds = 60
+expect = [
+  { text = "furniture: the player cannot use 00176ACE", count = 0, label = "the bed is never what E uses while he lies on it" },
+]
+order = [[
+  { text = "furniture: 00104C80 is on 00176ACE", label = "Easy Pete asleep on his bed" },
+  { re = 'target 0x00104C80 .*\(Talk\) by Occupant', label = "the crosshair on his bed offers Talk to him, by the bed" },
+  { re = 'activate 0x00104C80 .*: asleep, it wakes and gets up before talking', label = "E wakes him" },
+  { text = "furniture: 00104C80 got off 00176ACE", label = "woken, he is off the bed (the exit played)" },
+  { re = 'dialogue: .* is up after [0-9.]+ s: the player talks to it', label = "and the conversation follows, him off the bed" },
+]]

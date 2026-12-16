@@ -1,0 +1,20 @@
+[[scenario]]
+name = "bison-steve-elevator-repair-lower"
+source = "#6249: bison-steve-elevator-repair from the other floor. The repair at BSLowerButton (000E3EB0) in the lobby, the player riding up at once: the upper floor's trigger UpperDestroyTrigger (000D7B4B) is still in its Disable 1 hold when BisonSteve02 loads for the first time, and its OnLoad must not destroy the repaired upper door (Game::set_loaded, doors.md section 7). Two saves for bison-steve-elevator-after-load and bison-steve-elevator-load-in-hold: one inside the hold, before the upper floor ever loaded (the hold saved as a disable, Game::restore), one after both rides"
+note = "the player starts in the lobby (BisonSteve01 000D6FAF, the upper floor BisonSteve02 000D6FA8 never loaded); Repair 50 by the console at 3 s; at BSLowerButton at 5 s, activates it at 6 s and picks Repair Elevator (button 1 of BisonElevatorMessage 000E3EB9) at 8 s; the console saves bison-in-hold at 8.2 s (inside the 2 s hold); at the door BisonLowerElevator (000D702E) at 8.4 s, rides up at 8.6 s (inside the hold); BisonUpperElevator (000D702F) rides back down at 20 s; the console saves bison-after at 26 s [observed: fnvtool esm decode, script decompile, #6249]"
+areas = ["scripts", "doors", "save"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/refs.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "bison-elevator-home", NVF_PLAY_TEST_SCRIPT_MENUS = "5", NVF_PLAY_TEST_CONSOLE = "3:player.setav repair 50;3.3:close;8.2:save bison-in-hold;8.3:close;26:save bison-after;26.3:close", NVF_PLAY_TEST_SCRIPT = "5:moveto:player:BSLowerButton,6:activate:BSLowerButton,8:button:1,8.4:moveto:player:BisonLowerElevator,8.6:activate:BisonLowerElevator,20:activate:BisonUpperElevator" }
+args = ["--cell", "BisonSteve01", "--play", "--no-voice"]
+run_seconds = 32
+expect = [
+  { re = 'save: wrote .*bison-in-hold\.nvfsave \(manual', label = "the save inside the hold is written" },
+  { re = 'save: wrote .*bison-after\.nvfsave \(manual', label = "the save after both rides is written" },
+]
+order = [[
+  { re = 'script: message BisonElevatorMessage .*buttons', label = "the lower button shows the broken elevator box" },
+  { text = "script: menu 1001 (message BisonElevatorMessage) answered (button 1)", label = "Repair Elevator is picked" },
+  { re = 'script: travel to Some\(880552\) / None at', label = "the lower door takes the player up to BisonSteve02 at once" },
+  { re = 'script: travel to Some\(880559\) / None at', label = "and the upper door, not destroyed again by its trigger's OnLoad, takes the player back down to BisonSteve01" },
+]]
+forbid = [{ re = 'activate 0x000D702[EF] .*destroyed or prevented' }]

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "pause-mods-added-save"
+source = "issue #2944: the first half: a save written with no MCM in the load order, as the owner's games begun before MCM was added; pause-mods-added-load loads it with MCM and Just Assorted Mods added, so run them together"
+note = "needs only the base game for the save; NVFOREVER_HOME keeps the save off the real saves folder"
+areas = ["ui", "menus", "scripts", "save"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/game.rs"]
+env = { NVFOREVER_HOME = "mcm-added-home", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12:save smoke-no-mcm;13:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm"]
+run_seconds = 16
+expect = [
+  { re = 'save: wrote .*smoke-no-mcm\.nvfsave \(manual', label = "the save is written without MCM" },
+]

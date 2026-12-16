@@ -1,0 +1,31 @@
+[[scenario]]
+name = "difficulty-levels-all"
+source = "#3569: every level scales the damage the player deals and takes as its own numbers say, and the kill XP (docs/spec-notes/difficulty.md §3)"
+note = "in Goodsprings, Easy Pete 300 units north (3 s), held by SetRestrained (3.2 s) so he never fights back. Every 3 s from 6 s the console sets the next level, Very Easy to Very Hard, and asks Pete's kill XP; a second later the hit aid's 20-point hit by Pete on the player and the player's 4-point hit on Pete. Taken 10/15/20/30/40, dealt 8/6/4/3/2 (the default fDiffMultHP*, no master sets them); kill XP 10 at every level (FalloutNV.esm's fDiffMultXP* are all 1)"
+areas = ["combat"]
+paths = ["crates/fnv-game/src/difficulty.rs", "engine/nvf-play/src/difficulty.rs", "crates/fnv-game/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:player:0:300:0,3.2:call:EasyPeteRef:SetRestrained:1", NVF_PLAY_TEST_CONSOLE = "6:setgamedifficulty 0;eval EasyPeteRef.GetKillXP;6.3:close;9:setgamedifficulty 1;eval EasyPeteRef.GetKillXP;9.3:close;12:setgamedifficulty 2;eval EasyPeteRef.GetKillXP;12.3:close;15:setgamedifficulty 3;eval EasyPeteRef.GetKillXP;15.3:close;18:setgamedifficulty 4;eval EasyPeteRef.GetKillXP;18.3:close", NVF_PLAY_TEST_HIT = "7:player:20:by=EasyPeteRef,7.5:EasyPeteRef:4,10:player:20:by=EasyPeteRef,10.5:EasyPeteRef:4,13:player:20:by=EasyPeteRef,13.5:EasyPeteRef:4,16:player:20:by=EasyPeteRef,16.5:EasyPeteRef:4,19:player:20:by=EasyPeteRef,19.5:EasyPeteRef:4" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice"]
+run_seconds = 23
+expect = [
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for ', count = 5, label = "five hits on the player" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for ', count = 5, label = "five hits by the player" },
+  { re = 'console: EasyPeteRef\.GetKillXP >> 10$', count = 5, label = "kill XP 10 at every level (fDiffMultXP 1 in FalloutNV.esm)" },
+]
+order = [[
+  "difficulty: Very Easy (0): damage by the player x2.00, to the player x0.50, kill XP x1.00",
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for 10: health', label = "Very Easy: takes 10 of 20" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for 8: health', label = "Very Easy: deals 8 of 4" },
+  "difficulty: Easy (1): damage by the player x1.50, to the player x0.75, kill XP x1.00",
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for 15: health', label = "Easy: takes 15" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for 6: health', label = "Easy: deals 6" },
+  "difficulty: Normal (2): damage by the player x1.00, to the player x1.00, kill XP x1.00",
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for 20: health', label = "Normal: takes 20" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for 4: health', label = "Normal: deals 4" },
+  "difficulty: Hard (3): damage by the player x0.75, to the player x1.50, kill XP x1.00",
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for 30: health', label = "Hard: takes 30" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for 3: health', label = "Hard: deals 3" },
+  "difficulty: Very Hard (4): damage by the player x0.50, to the player x2.00, kill XP x1.00",
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for 40: health', label = "Very Hard: takes 40" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for 2: health', label = "Very Hard: deals 2" },
+]]

@@ -510,3 +510,20 @@ fn a_string_names_an_actor_value_or_an_axis() {
     assert_eq!(num(&mut g, "player.GetPos (\"Z\")"), 12.0);
     assert_eq!(query(&mut g, "float fA\nlet fA := -99\nlet fA := player.GetAV (\"NoSuchAV\")\nSetFunctionValue fA"), XVal::Num(-99.0));
 }
+
+/// A string names every actor value the compiler takes bare, not only those vanilla
+/// source spells: the needs (73-75) and the script names (`CritChance`) [observed: NS.esp
+/// SCPT 0xF600D853 reads `player.GetActorValue svAVName` with the needs' names; refused
+/// as "no actor_value named" before].
+#[test]
+fn a_string_names_the_needs_and_the_script_names() {
+    let f = fixture();
+    let mut g = game(&f);
+    query(&mut g, "player.SetAV Dehydration 123");
+    query(&mut g, "player.SetAV SleepDeprivation 45");
+    assert_eq!(query(&mut g, "string_var s\nlet s := \"Dehydration\"\nSetFunctionValue (player.GetActorValue (s))"), XVal::Num(123.0));
+    assert_eq!(query(&mut g, "string_var s\nlet s := \"dehydration\"\nSetFunctionValue (player.GetAV (s))"), XVal::Num(123.0));
+    assert_eq!(num(&mut g, "player.GetAV (\"Sleep Deprivation\")"), 45.0);
+    assert_eq!(num(&mut g, "player.GetAV (\"SleepDeprivation\")"), 45.0);
+    assert_eq!(num(&mut g, "player.GetAV (\"CritChance\")"), num(&mut g, "player.GetAV CritChance"));
+}

@@ -127,6 +127,12 @@ impl Game<'_> {
     /// initialize freshly started `PlayAnimationPath` sequences on their first tick, and
     /// stop one-shot sequences that reached their end [observed: `w4e_08_knvse_legacy_anim_time`, #3803].
     pub(crate) fn script_sequences_tick(&mut self) {
+        // With no sequences there is nothing to integrate or stop, and with no clocks
+        // either the last step below (dropping the clocks of sequences gone) has nothing
+        // to drop: the whole tick does nothing.
+        if self.anim_paths.sequences.is_empty() && self.anim_paths.sequence_clocks.is_empty() {
+            return;
+        }
         let updates: Vec<_> = self
             .anim_paths
             .sequences

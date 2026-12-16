@@ -1,0 +1,19 @@
+[[scenario]]
+name = "crosshair-shotgun-circle"
+source = "owner 2026-12-07, #6663: a split-circle crosshair style, \"be good for shotguns\": Shotgun style gives a shotgun the Circle while other guns keep the cross (engine/nvf-play/src/reticle/look.rs, docs/spec-notes/reticle.md §8)"
+note = "The settings page picks Circle for shotguns at 6 s; the shotgun of sights-shotgun (001735E3) is drawn and fired, so its crosshair is the circle, parting with the spread, never the cross"
+areas = ["hud", "settings"]
+paths = ["engine/nvf-play/src/reticle.rs", "engine/nvf-play/src/reticle/look.rs", "engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/spread.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_PAUSE = "5:7", NVF_PLAY_TEST_SETTINGS = "6:crosshair-shotgun-style=Circle", NVF_PLAY_TEST_EQUIP = "001735E3", NVF_PLAY_TEST_GIVE = "0015367E:20", NVF_PLAY_TEST_CONTROL = "8:weapon,11.00:fire,12.20:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-69850,5700,8650", "--hour", "12", "--size", "1280x720"]
+run_seconds = 15
+expect = [
+  { re = 'reticle: plain spread [1-9]\d*\.\d \(cone [0-9.]+ deg\)', label = "the circle opens with the spread" },
+]
+order = [[
+  "reticle: crosshair style Cross",
+  "reticle: gun circle (four arcs)",
+]]
+forbid = [
+  { text = "reticle: gun cross (four bars)", label = "no cross with the shotgun drawn" },
+]

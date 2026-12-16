@@ -1,0 +1,15 @@
+[[scenario]]
+name = "true-iron-sights-laser"
+source = "owner 2026-10-20: the laser rifle's model has no sighting node, so it keeps the original aim and its crosshair (engine/nvforever/src/iron_sights.rs)"
+note = "Laser rifle drawn at 3 s, Block held 6-9 s"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/iron_sights.rs", "engine/nvforever/src/player_body.rs", "engine/nvf-play/src/reticle.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "00004336", NVF_PLAY_TEST_CONTROL = "3:weapon,6:aim,9:aim" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 12
+expect = [
+  { re = 'aim zoom: \S+ \(\S+\) sight FOV', label = "the laser rifle still zooms when aimed" },
+  { re = 'true iron sights: the sights are on the eye', count = 0, label = "the laser rifle keeps the original aim" },
+  { re = 'crosshair: hidden down the true iron sights', count = 0, label = "the laser rifle keeps its crosshair" },
+  { re = 'player weapon model \(First person\): no sighting node: aimed with the hip clips', label = "aimed in first person, the laser rifle keeps the hip pose (owner 2026-10-24: the original only zooms)" },
+]

@@ -1,0 +1,28 @@
+[[scenario]]
+name = "vats-classic-menu-file"
+source = "fork owner 2026-11-10: the classic style's target screen drawn from the game's own VATS menu file, the engine-drawn screen as the fallback (docs/design/vats-classic.md §11, docs/spec-notes/vats-menu.md)"
+note = "vats-classic-queue's run read for the screen: V builds VATSMenu from menus\\vats_menu.xml on the frame the targets are found (VATS is no menu to the runtime, so nothing else builds it), the tile renderer draws it, the model writes a box per body part with the selected one, then a row per queued attack; E plays the queue and the menu is dropped. The file never falls back to the engine-drawn screen"
+areas = ["combat", "vats", "ui"]
+paths = ["engine/nvf-play/src/tiles/vats_menu.rs", "engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/draw.rs", "crates/fnv-game/src/ui_loading.rs", "engine/nvforever/src/vats_highlight.rs", "engine/nvf-play/src/hud_target.rs", "engine/nvf-play/src/hud.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:s,11.5:mouse-left,12:mouse-left,12.5:e", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  { re = 'vats mode: classic: \d+ targets, [0-9A-F]{8} selected', label = "the targets are found" },
+  { re = 'ui: built VATSMenu \(menus\\vats_menu\.xml, \d+ tiles\)', label = "the game's VATS menu file is built on that frame" },
+  { re = 'tiles: VATSMenu drawn from tiles \(\d+ file tiles, \d+ code tiles\)', label = "the tile renderer draws it" },
+  { re = 'tiles: VATSMenu drawn from tiles: [1-9]\d* parts, selected ".+" \d+, 0 queued \[\], no special attack', label = "a box per body part, one selected, nothing queued" },
+  { re = 'tiles: VATSMenu drawn from tiles: [1-9]\d* parts, selected ".+" \d+, 1 queued \[[^,\]]+\]', label = "the first queued attack is a row of the file's list" },
+  { re = 'tiles: VATSMenu drawn from tiles: [1-9]\d* parts, selected ".+" \d+, 2 queued \[[^,\]]+, [^,\]]+\]', label = "the second is another" },
+  "vats mode: firing 2 marked shots",
+  { text = "ui: dropped VATSMenu", label = "the menu goes when the attacks play" },
+]]
+expect = [
+  { re = 'vats mode summary: entered 1 times, 2 marks, 2 shots, 52 AP spent', label = "the mode's rules are unchanged: two queued, two fired, 52 AP" },
+  { re = 'vats highlight: [0-9A-F]{8} part \w+: [1-9]\d* triangles on [1-9]\d* shapes', label = "the selected part is lit on the target's body" },
+  { text = "vats highlight: off", label = "and no longer once the attacks play" },
+  { re = 'hud: hidden: (the VATS attacks play|the kill camera has the view)', label = "nothing of the HUD is drawn while the attacks play" },
+  { re = 'tiles: VATSMenu: the pointer can click Accept at \d+, \d+ \([1-9]\d* x [1-9]\d*\); Return at \d+, \d+ \([1-9]\d* x [1-9]\d*\)', label = "the file's Accept and Return buttons have boxes a click lands in" },
+  { re = 'hud: enemy health .* 0x[0-9A-F]{8} 100 %', label = "the HUD's enemy bar shows the selected target at full health" },
+]
+forbid = [{ text = "VATSMenu drawn by hand", label = "the file fell back to the engine-drawn screen" }]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "occlusion-planes-sewers"
+source = "issue #1434 (docs/spec-notes/level-design.md §3.2, row C3): occlusion planes hide the placed meshes wholly behind them, in interiors"
+note = "OVWestSewers02 has 8 occlusion planes and no rooms. From the start (heading 0) 1,549 of 3,600 meshes are behind a plane; screenshots with and without (occlusion-planes-sewers-off) were the same on 2026-11-06 apart from the HUD's messages. The frame `occl_sewers_on.png` is kept for comparing with that scenario's"
+areas = ["renderer", "performance"]
+paths = ["engine/nvforever/src/occlusion.rs", "engine/nvforever/src/rooms.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_SHOTS = "4:occl_sewers_on.png" }
+args = ["--cell", "OVWestSewers02", "--play", "--no-voice", "--no-messages"]
+run_seconds = 6
+expect = [
+  "occlusion: 0012BE13: 8 planes",
+  { re = 'occlusion: 8 planes in front, (?P<n>\d+) of \d+ meshes hidden by planes', range = [500, 3000], label = "meshes behind the planes are hidden, not all" },
+  { re = 'occl_sewers_on.png: (?P<n>\d+) % of the view is one colour', range = [0, 80], label = "the frame is drawn, not empty (45 % in the dark sewer, with or without the planes)" },
+  { re = 'occlusion summary: \d+ frames with occlusion planes in front, at most (?P<n>\d+) meshes hidden by planes', range = [500, 3000], label = "the summary" },
+]

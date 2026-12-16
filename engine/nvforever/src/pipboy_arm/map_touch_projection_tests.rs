@@ -11,6 +11,45 @@ mod map_projection_controls {
         camera.world_to_viewport(at,point).unwrap()
     }
     #[test]
+    fn published_map_uses_only_the_claimed_replacement_screen() {
+        let mut app = model_control_fixture();
+        app.init_resource::<TouchMap>().init_resource::<crate::touch::pipboy_model::Geometry>();
+        {
+            let mut pip = app.world_mut().resource_mut::<PipBoy>();
+            pip.page = Page::Data;
+            pip.frame = Frame::Device;
+            pip.tabs[Page::Data.index()] = 1;
+        }
+        let world = app.world_mut();
+        let mut parts = world.query::<(Entity, &PipBoyPart)>();
+        let original = parts.iter(world).find_map(|(e, p)| (*p == PipBoyPart::Screen).then_some(e)).unwrap();
+        let mut mesh = (*square()).clone();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.2f32, 0.1], [1.0, 0.1], [1.0, 0.9], [0.2, 0.9]]);
+        let replacement = world.spawn((
+            PipBoyPart::Screen,
+            PartMesh(Arc::new(mesh)),
+            GlobalTransform::from(Transform::from_xyz(0.0, 1.0, -10.0).with_scale(Vec3::new(2.0, 1.5, 1.0))),
+            Visibility::Visible,
+            InheritedVisibility::VISIBLE,
+        )).id();
+        app.insert_resource(ModelScreenClaim(Some(replacement)));
+        frame(&mut app);
+
+        let geometry = app.world().resource::<crate::touch::pipboy_model::Geometry>();
+        assert!(geometry.entities.contains(&replacement));
+        assert!(!geometry.entities.contains(&original));
+        let world = app.world_mut();
+        let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<PlayerCamera>>();
+        let (camera, at) = cameras.single(world).unwrap();
+        let raw = camera.world_to_viewport(at, Vec3::new(0.0, 1.0, -10.0)).unwrap();
+        let expected = Vec2::new(0.6, 0.5) / 0.8 * CANVAS;
+        assert!(app.world().resource::<TouchMap>().projected_point(raw).unwrap().distance(expected) < 0.01);
+        app.world_mut().entity_mut(replacement).insert(Visibility::Hidden);
+        frame(&mut app);
+        assert!(app.world().resource::<TouchMap>().projected_point(raw).is_none());
+    }
+
+    #[test]
     fn actual_device_map_projector_uses_same_visible_nearest_ray_at_density_and_independent_lens_changes() {
         for density in [1.0,2.0] {for android_size in [false,true] {
             let mut app=model_control_fixture();app.init_resource::<TouchMap>().init_resource::<crate::touch::pipboy_model::Geometry>();

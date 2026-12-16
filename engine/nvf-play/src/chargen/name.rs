@@ -38,6 +38,11 @@ pub const OK_SETTING: &str = "sOk";
 ///
 /// How dark the box makes what is behind it: by eye, about the message box's; darker
 /// since the owner's playtest list 7 item 2 (`crate::interface::TOP_MENU_SHADE`).
+///
+/// With Sharp on the boxes' own backing stands in for the picture, over the box only and
+/// sharp edged, baked with the brackets (`crate::vector_menu`) [design:
+/// "make sure that all in-game boxes have the same non-blurred background box"]; the
+/// game's font keeps upstream's picture.
 const SHADE: f32 = crate::interface::TOP_MENU_SHADE;
 
 /// The name menu's state.
@@ -211,13 +216,27 @@ pub fn spawn(root: &mut ChildSpawnerCommands, m: &NameMenu, c: &mut Ctx) {
     let bright = amber(255.0);
     let size = m.size();
     root.spawn(Node { width: u(size.x), height: u(size.y), ..default() }).with_children(|p| {
-        let behind = at(-BEHIND, -BEHIND, size.x + 2.0 * BEHIND, size.y + 2.0 * BEHIND);
-        let shade = Color::srgba(0.0, 0.0, 0.0, SHADE);
-        if c.image(p, "interface\\shared\\background\\solid_black.dds", behind.clone(), shade, ()).is_none() {
-            p.spawn((behind, BackgroundColor(shade)));
+        if c.sharp() {
+            // Both brackets and the backing in one drawing, the backing on their pixels.
+            let (w, h, k) = (size.x, size.y, crate::chargen::draw::CORNER);
+            let d = crate::vector_menu::Drawing::new(w, h)
+                .hline(0.0, w, 0.0)
+                .vline(0.0, 0.0, TOP_CORNER)
+                .vline_left(w, 0.0, TOP_CORNER)
+                .hline_up(0.0, w, h)
+                .vline(0.0, h - k, h)
+                .vline_left(w, h - k, h)
+                .fill(0.0, 0.0, w, h);
+            c.drawing(p, &d, 0.0, 0.0, bright);
+        } else {
+            let behind = at(-BEHIND, -BEHIND, size.x + 2.0 * BEHIND, size.y + 2.0 * BEHIND);
+            let shade = Color::srgba(0.0, 0.0, 0.0, SHADE);
+            if c.image(p, "interface\\shared\\background\\solid_black.dds", behind.clone(), shade, ()).is_none() {
+                p.spawn((behind, BackgroundColor(shade)));
+            }
+            c.top_bracket(p, 0.0, 0.0, size.x, TOP_CORNER, bright);
+            c.bottom_bracket(p, 0.0, size.y - THICK, size.x, bright);
         }
-        c.top_bracket(p, 0.0, 0.0, size.x, TOP_CORNER, bright);
-        c.bottom_bracket(p, 0.0, size.y - THICK, size.x, bright);
         c.text(p, Which::Glow, &m.prompt, size.x / 2.0, PROMPT_Y, Align::Centre, bright);
         // The name, each line centred, the whole in the middle of the box's height (a
         // script's text wraps at the box's width less the margins [hypothesis]).
@@ -235,7 +254,14 @@ pub fn spawn(root: &mut ChildSpawnerCommands, m: &NameMenu, c: &mut Ctx) {
         if m.hover_ok && m.can_finish() {
             c.outline(p, ok_x, ok_y, ok_w, ok_h, amber(200.0));
         }
-        c.text(p, Which::Body, &m.ok, ok_x + ok_w - BUTTON_PAD, ok_y + BUTTON_PAD, Align::Right, color);
+        // Sharp: the word's capitals in the middle of the box (`draw::cap_base`); the game's
+        // font keeps upstream's place, `BUTTON_PAD` down.
+        let ok_top = if c.sharp() {
+            crate::chargen::draw::cap_base(c.face(Which::Body), ok_y + ok_h / 2.0, 1.0) - crate::chargen::draw::BODY_BASE
+        } else {
+            ok_y + BUTTON_PAD
+        };
+        c.text(p, Which::Body, &m.ok, ok_x + ok_w - BUTTON_PAD, ok_top, Align::Right, color);
         p.spawn((Button, OkButton, at(ok_x, ok_y, ok_w, ok_h)));
     });
 }

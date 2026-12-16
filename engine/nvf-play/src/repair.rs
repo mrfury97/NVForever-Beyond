@@ -24,7 +24,10 @@
 //! square at (223, 50), the gains in font 4 centred at 120 and 400, 90 down, the cards
 //! after the repair 140 down and the cost in font 6 230 down; the buttons right-aligned at
 //! 1010 from 75 down, 47 apart; the bottom bracket at 680. Observed: the screenshots for
-//! the words and how dim the dim rows are].
+//! the words and how dim the dim rows are]. With the Menu Font row at Sharp the headline,
+//! the cards' lines, the highlight box and the bottom bracket are the shared kit's
+//! (`crate::vector_menu`), their corners joined, and the equipped square and the arrow its
+//! square and triangle in the pictures' places.
 //!
 //! Test aid `NVF_PLAY_TEST_REPAIR=<seconds>:<action>[,…]`: `down`, `up`, `repair` (the
 //! chosen row), `all` (Repair All), `done`, `shot` (a screenshot `repair_menu.png` in the
@@ -36,13 +39,14 @@
 //! stay, [`draw`] spawns only a sheet that keeps the pointer from what is under the menu, and
 //! what the tiles are asked comes in as [`RepairServicesInput`].
 
-use crate::interface::{amber, bc_supported, face, plain_font, u, Pictures};
+use crate::interface::{amber, bc_supported, plain_font, u, Pictures};
 use crate::pause::AidTime;
 use crate::menu::readability::Typeface as Face;
 use crate::script::ScriptState;
 use crate::sim::SimState;
 use crate::start_menu::{color, highlight_colors, Shade, LINE};
 use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
+use crate::vector_menu::{self, Drawing, STUB};
 use crate::{PlaySet, PlayState};
 use bevy::image::CompressedImageFormatSupport;
 use bevy::input::mouse::AccumulatedMouseScroll;
@@ -90,13 +94,19 @@ const METER: Rect = Rect { min: Vec2::new(85.0, 17.0), max: Vec2::new(235.0, 37.
 /// The buttons' right end, top and spacing [documented: `RSM_ButtonRect`].
 const BUTTONS: Vec2 = Vec2::new(1010.0, 75.0);
 const BUTTON_STEP: f32 = 47.0;
-/// The sheet behind the menu [documented: `RSM_Background`, solid black at brightness 128
-/// and the background fill alpha, 1134 by 910 from (-55, -115)]: faint, as the original's,
-/// whose edge cannot be seen [observed: the owner's screenshot, 2026-10-19; the 0.75 of
-/// the other menus drew a dark box far past the frame]. The original also blurs the world
-/// behind the menu (not built). Ours darkens the whole screen as the character menus do:
-/// the owner found the world behind too bright for the text (playtest list 7 item 2,
-/// `crate::interface::top_menu_backing`) [design].
+// The sheet behind the menu [documented: `RSM_Background`, solid black at brightness 128
+// and the background fill alpha, 1134 by 910 from (-55, -115)]: faint, as the original's,
+// whose edge cannot be seen [observed: the owner's screenshot, 2026-10-19; the 0.75 of
+// the other menus drew a dark box far past the frame]. The original also blurs the world
+// behind the menu (not built). Ours darkens the whole screen as the character menus do:
+// the owner found the world behind too bright for the text (playtest list 7 item 2,
+// `crate::interface::top_menu_backing`) [design]. With the Menu Font row at Sharp only the
+// menu's box is dark, from its headline to its bottom bracket (baked with their lines,
+// `box_drawing`; the Box Background row's darkness), the rest of the screen as it is
+// [design: as the recipe menu, whose look this one shares: "crafting
+// menus should not make the whole screen dark - standardize it with the rest of the boxes -
+// dark background behind the box only and normal background elsewhere"].
+
 /// A row or a figure that cannot be had: dimmer than the rest [observed: the dim rows of
 /// the owner's screenshots stand at about two thirds of the bright ones].
 const DIM: f32 = 165.0;
@@ -314,7 +324,8 @@ fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, combat: Option<&cra
         let groups: Vec<(FormId, Extra, i32)> = rt.game.world.inventory_mut(FormId::PLAYER_REF).map(|i| i.groups().collect()).unwrap_or_default();
         let mut rows = Vec::new();
         for (item, extra, count) in groups {
-            let Some(BaseData::Item(it)) = forms.get(item).map(|b| &b.data) else { continue };
+            let Some(form) = forms.get(item) else { continue };
+            let BaseData::Item(it) = &form.data else { continue };
             let gear = match it.kind {
                 ItemKind::Weapon => Gear::Weapon,
                 ItemKind::Armor if !it.non_playable => Gear::Armor,
@@ -342,7 +353,8 @@ fn view(rt: &mut crate::script::Runtime, sim: &mut SimState, combat: Option<&cra
                     ("DT", at(condition), at(to))
                 }),
             });
-            let name = crate::menu::model::display_name(forms, item);
+            // The world is the game's here (`with_world`): names a script set show (#7305).
+            let name = crate::menu::model::display_name(&rt.game.world, item);
             let label = if count > 1 { format!("{name} ({count})") } else { name.clone() };
             let ysi = ysi_on.then(|| rt.game.ysi_item_display(item)).flatten();
             rows.push(RowView { item, extra, count, name, label, condition, quote, ready, icon: it.icon.clone(), stat, ysi });
@@ -546,7 +558,6 @@ fn keys(
         next.set(after_close(&rt.game));
         return;
     }
-    let forms = sim.forms;
     let vendor = open.vendor;
     let one = keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) || matches!(clicked, Some(RepairButton::Row(_))) || act("repair") || tile_asked(RepairServicesInput::Repair) || touch_one;
     let all = keys.just_pressed(KeyCode::KeyA) || clicked == Some(RepairButton::All) || act("all") || tile_asked(RepairServicesInput::All) || normal_all;
@@ -568,7 +579,7 @@ fn keys(
     if one || all {open.confirming = false;}
     if one {
         let Some(r) = v.rows.get(open.selected.min(n.saturating_sub(1))) else { return };
-        let name = crate::menu::model::display_name(forms, r.item);
+        let name = crate::menu::model::display_name(&sim.world, r.item);
         match crate::script::with_world(rt, &mut sim, |rt| repair_one(rt, vendor, r)) {
             Ok((to, cost)) => {
                 info!("repair menu: repaired {name} {:.0}% -> {:.0}% for {cost} caps", r.condition * 100.0, to * 100.0);
@@ -609,6 +620,8 @@ struct RepairLook {
     gain: Face,
     row: Face,
     pictures: Pictures,
+    /// The letters it was made with (`crate::vector_font::letters`).
+    letters: u32,
 }
 
 /// A line of text whose top is at `top` (as the menu files place texts).
@@ -654,11 +667,67 @@ fn bar(p: &mut ChildSpawnerCommands, r: Rect, fill: f32, c: Color) {
     p.spawn((at(r.min.x, r.min.y, r.width() * fill.clamp(0.0, 1.0), r.height()), BackgroundColor(c)));
 }
 
+/// The frames' lines' colour.
+fn frame_color() -> Color {
+    amber(200.0)
+}
+
+/// The headline in the kit's lines: along the top, open for the title from 50 to
+/// `title_end`, a short side down at its left, one at the right end of its middle part (at
+/// `v2`, before the caps) and one at its right; the corners joined.
+fn headline_drawing(title_end: f32, v2: f32) -> Drawing {
+    let l = vector_menu::LINE;
+    let mut d = Drawing::new(MAIN.x, STUB).hline(0.0, 50.0, 0.0).vline(0.0, 0.0, STUB);
+    if v2 + l > title_end {
+        d = d.hline(title_end, v2 + l, 0.0);
+    }
+    d.vline_left(v2 + l, 0.0, STUB).hline(v2 + 10.0, MAIN.x, 0.0).vline_left(MAIN.x, 0.0, STUB)
+}
+
+/// The headline and the bottom bracket (its line's top on `MAIN.y`, a `STUB` up at each end) in
+/// one drawing over the box's backing, so the backing ends on both lines' pixels.
+fn box_drawing(title_end: f32, v2: f32) -> Drawing {
+    let foot = MAIN.y + vector_menu::LINE;
+    let mut d = headline_drawing(title_end, v2);
+    d.size.y = foot;
+    d.bracket_up(0.0, MAIN.x, foot).fill(0.0, 0.0, MAIN.x, foot)
+}
+
+/// A card's lines in the kit's: a line along its top and a short side down at its right.
+fn card_drawing() -> Drawing {
+    Drawing::new(CARD.x, STUB).hline(0.0, CARD.x, 0.0).vline_left(CARD.x, 0.0, STUB)
+}
+
+/// The highlight box round a row `w` by `h`, in the kit's lines.
+fn highlight_drawing(w: f32, h: f32) -> Drawing {
+    Drawing::new(w, h).frame(0.0, 0.0, w, h)
+}
+
+/// The arrow between the figures now and after the repair with Sharp on, in its picture's
+/// box ([`ARROW`], 80 square): the menus' one triangle pointing down, hollow as the picture's
+/// outline is, as wide as the picture's head and its point where the picture's is, so 40
+/// deep from 21.25 to 61.25 [observed: `textures\interface\shared\arrow\repair_arrow_down.dds`,
+/// read 2026-12-01: in its 64 texels, two uprights from 18 down to a head across the whole
+/// width at 31 closing to its point at 49, its lines 3 texels thick; the head, 64 across and
+/// 18 deep, is not a right angle, so the triangle keeps the width and the point and runs up
+/// over the uprights, 17 to 49 against the picture's 18 to 49] [design: Menu Font Sharp].
+fn repair_arrow() -> Drawing {
+    let k = ARROW.width() / 64.0;
+    let (w, tip) = (64.0 * k, 49.0 * k);
+    Drawing::new(ARROW.width(), ARROW.height()).hollow_arrow(0.0, tip - w / 2.0, w, w / 2.0, vector_menu::Dir::Down)
+}
+
 /// A card as `card_info.xml`: a line along its top, a short side fading down at its
-/// right, the title at 5 and the value right-aligned 10 before the end, 20 down.
-fn card(p: &mut ChildSpawnerCommands, f: &Face, x: f32, y: f32, title: &str, value: &str, c: Color) {
-    rule(p, x, y, CARD.x, LINE);
-    rule(p, x + CARD.x - LINE, y, LINE, 40.0);
+/// right, the title at 5 and the value right-aligned 10 before the end, 20 down. With the
+/// sharp letters its lines are the kit's, one drawing, the corner joined.
+#[allow(clippy::too_many_arguments)]
+fn card(p: &mut ChildSpawnerCommands, f: &Face, x: f32, y: f32, title: &str, value: &str, c: Color, images: &mut Assets<Image>) {
+    if vector_menu::on() {
+        vector_menu::spawn(p, &card_drawing(), x, y, frame_color(), images);
+    } else {
+        rule(p, x, y, CARD.x, LINE);
+        rule(p, x + CARD.x - LINE, y, LINE, 40.0);
+    }
     text(p, f, title, x + 5.0, y + 8.0, c);
     if !value.is_empty() {
         right(p, f, value, x + CARD.x - 10.0, y + 8.0, c);
@@ -708,7 +777,14 @@ fn spawn(commands: &mut Commands, look: &mut RepairLook, presentation:(&View,cra
                 .and_then(|p| look.pictures.picture(p, data, images, bc))
         })
         .collect();
-    commands.spawn((RepairRoot, crate::menu::normal_services::Rendered::new(guard,look.row.scale), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(crate::interface::TOP_MENU_Z), crate::interface::top_menu_backing())).with_children(|root| {
+    let sharp = vector_menu::on();
+    let mut screen = commands.spawn((RepairRoot, crate::menu::normal_services::Rendered::new(guard,look.row.scale), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(crate::interface::TOP_MENU_Z)));
+    // The whole screen darkened (the sheet's note above); Sharp: the box's backing baked
+    // with the headline's and the bottom bracket's lines (`box_drawing`) instead.
+    if !sharp {
+        screen.insert(crate::interface::top_menu_backing());
+    }
+    screen.with_children(|root| {
         root.spawn(node).with_children(|m| {
             // The headline: the title, the vendor's skill and the player's caps, each part
             // closed by a short side fading down [documented]. The words here and on the
@@ -721,11 +797,15 @@ fn spawn(commands: &mut Commands, look: &mut RepairLook, presentation:(&View,cra
             let tw = look.title.width(title);
             let caps = format!("{}  {}", word("sInventoryCaps"), v.caps);
             let v2 = (1010.0 - look.row.width(&caps) - 35.0).max(860.0);
-            rule(m, 0.0, 0.0, 50.0, LINE);
-            rule(m, tw + 90.0, 0.0, (v2 - tw - 90.0).max(0.0), LINE);
-            rule(m, v2 + 10.0, 0.0, (MAIN.x - v2 - 10.0).max(0.0), LINE);
-            for x in [0.0, v2, MAIN.x - LINE] {
-                rule(m, x, 0.0, LINE, 40.0);
+            if sharp {
+                vector_menu::spawn(m, &box_drawing(tw + 90.0, v2), 0.0, 0.0, frame_color(), images);
+            } else {
+                rule(m, 0.0, 0.0, 50.0, LINE);
+                rule(m, tw + 90.0, 0.0, (v2 - tw - 90.0).max(0.0), LINE);
+                rule(m, v2 + 10.0, 0.0, (MAIN.x - v2 - 10.0).max(0.0), LINE);
+                for x in [0.0, v2, MAIN.x - LINE] {
+                    rule(m, x, 0.0, LINE, 40.0);
+                }
             }
             text(m, &look.title, title, 70.0, -13.0, bright);
             right(m, &look.row, &format!("{}  {}", word("sRepairSkill"), v.skill), v2 - 15.0, 20.0, bright);
@@ -741,13 +821,21 @@ fn spawn(commands: &mut Commands, look: &mut RepairLook, presentation:(&View,cra
                 let c = if r.ready { bright } else { dim };
                 let ysi_pic = &row_icons[slot];
                 let n = Node { border: UiRect::all(u(LINE)), ..at(0.0, y, ROW_WIDTH + 30.0, h) };
-                list.spawn((Button, RepairButton::Row(i), n, BorderColor::all(if on { line } else { Color::NONE }), BackgroundColor(if on { fill } else { Color::NONE }))).with_children(|row| {
+                // With the sharp letters the highlight's lines are the kit's, drawn over the
+                // border's place (the children stand inside it).
+                list.spawn((Button, RepairButton::Row(i), n, BorderColor::all(if on && !sharp { line } else { Color::NONE }), BackgroundColor(if on { fill } else { Color::NONE }))).with_children(|row| {
+                    if on && sharp {
+                        vector_menu::spawn(row, &highlight_drawing(ROW_WIDTH + 30.0, h), -LINE, -LINE, line, images);
+                    }
                     if let Some((img, rect)) = ysi_pic {
                         row.spawn((at(NAME_X, 15.0*look.row.scale, 24.0, 24.0), ImageNode { rect: *rect, color: c, image_mode: NodeImageMode::Stretch, ..ImageNode::new(img.clone()) }));
                     }
                     wrapped(row, &look.row, &r.label, name_x, NAME_Y*look.row.scale, name_wrap, c);
                     bar(row, BAR, r.condition, c);
-                    if r.extra.equipped {
+                    if r.extra.equipped && sharp {
+                        // Sharp: the picture's square in vector (`vector_menu::marker`).
+                        vector_menu::spawn(row, &vector_menu::marker(MARKER.width()), MARKER.min.x, MARKER.min.y, c, images);
+                    } else if r.extra.equipped {
                         let node = at(MARKER.min.x, MARKER.min.y, MARKER.width(), MARKER.height());
                         match &marker {
                             Some((img, rect)) => {
@@ -783,13 +871,16 @@ fn spawn(commands: &mut Commands, look: &mut RepairLook, presentation:(&View,cra
                     if k == 1 && r.quote == Quote::Beyond {
                         break;
                     }
-                    card(m, &look.row, sx, sy + y, "CND", "", bright);
+                    card(m, &look.row, sx, sy + y, "CND", "", bright, images);
                     bar(m, Rect::from_corners(Vec2::new(sx, sy + y) + METER.min, Vec2::new(sx, sy + y) + METER.max), cnd, bright);
-                    card(m, &look.row, sx + STAT_X, sy + y, stat_title, &stat(k), bright);
+                    card(m, &look.row, sx + STAT_X, sy + y, stat_title, &stat(k), bright, images);
                 }
                 match r.quote {
                     Quote::Repair { to, cost } => {
-                        if let Some((img, rect)) = &arrow {
+                        if sharp {
+                            // Sharp: the picture's arrowhead as the menus' triangle (`repair_arrow`).
+                            vector_menu::spawn(m, &repair_arrow(), sx + ARROW.min.x, sy + ARROW.min.y, bright, images);
+                        } else if let Some((img, rect)) = &arrow {
                             m.spawn((at(sx + ARROW.min.x, sy + ARROW.min.y, ARROW.width(), ARROW.height()), ImageNode { rect: *rect, color: bright, image_mode: NodeImageMode::Stretch, ..ImageNode::new(img.clone()) }));
                         }
                         let g = crate::pipboy::frame::base(&look.gain.font);
@@ -826,9 +917,12 @@ fn spawn(commands: &mut Commands, look: &mut RepairLook, presentation:(&View,cra
                 });
             }
             // The bottom bracket: a line along 680 with short sides fading up.
-            rule(m, 0.0, MAIN.y, MAIN.x, LINE);
-            rule(m, 0.0, MAIN.y - 40.0, LINE, 40.0);
-            rule(m, MAIN.x - LINE, MAIN.y - 40.0, LINE, 40.0);
+            // (In vector it is drawn with the headline, `box_drawing`.)
+            if !sharp {
+                rule(m, 0.0, MAIN.y, MAIN.x, LINE);
+                rule(m, 0.0, MAIN.y - 40.0, LINE, 40.0);
+                rule(m, MAIN.x - LINE, MAIN.y - 40.0, LINE, 40.0);
+            }
         });
     });
 }
@@ -849,7 +943,7 @@ fn draw(
     glyphs: Res<crate::pad::PadGlyphs>,
     (switch, mut was_tiled): (Option<Res<crate::tiles::vanilla::TileMenus>>, Local<bool>),
     touch: Option<Res<crate::maintenance_touch::State>>,
-    readability:Option<Res<crate::menu_readability::MenuReadability>>,
+    (readability, mut drawn_for): (Option<Res<crate::menu_readability::MenuReadability>>, Local<Option<crate::vector_menu::DrawnFor>>),
 ) {
     let Some(open) = menu.0.as_mut() else { return };
     if touch.as_ref().is_some_and(|s| s.visible()) {
@@ -879,13 +973,16 @@ fn draw(
         return;
     }
     let bc = bc_supported(formats.as_deref());
-    let Some(mut look) = look else {
-        let font = |n: usize, images: &mut Assets<Image>| face(crate::pipboy::frame::FONTS[n - 1], plain_font(30.0, 14.0), data.as_deref(), images, bc);
-        commands.insert_resource(RepairLook { title: font(TITLE_FONT, &mut images).into(), gain: font(GAIN_FONT, &mut images).into(), row: font(ROW_FONT, &mut images).into(), pictures: Pictures::load(data.as_deref()) });
+    // Made again when the letters change (`crate::vector_font::screen_face`).
+    let Some(mut look) = look.filter(|l| l.letters == crate::vector_font::letters()) else {
+        let font = |n: usize, images: &mut Assets<Image>| crate::interface::screen_face(crate::pipboy::frame::FONTS[n - 1], plain_font(30.0, 14.0), data.as_deref(), images, bc);
+        commands.insert_resource(RepairLook { title: font(TITLE_FONT, &mut images).into(), gain: font(GAIN_FONT, &mut images).into(), row: font(ROW_FONT, &mut images).into(), pictures: Pictures::load(data.as_deref()), letters: crate::vector_font::letters() });
         return;
     };
     let text_size=crate::menu::readability::size(readability.as_deref(),crate::menu_readability::MenuKind::Repair);
-    let resized=look.row.scale!=text_size;
+    // The view and the letters too (`crate::vector_menu::DrawnFor`).
+    let now = Some(crate::vector_menu::drawn_for());
+    let resized=look.row.scale!=text_size || std::mem::replace(&mut *drawn_for, now) != now;
     if resized {look.title.scale=text_size;look.gain.scale=text_size;look.row.scale=text_size;}
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
     // Back from the tiles (the file gone, its tree dropped): the hand-built menu is drawn anew.
@@ -1002,6 +1099,50 @@ mod tests {
         let mut o = open();
         o.chosen_on_tiles(&[RepairServicesInput::Select(1), RepairServicesInput::Repair, RepairServicesInput::Hover(2)], 3);
         assert_eq!(o.selected, 1, "a pointer step after it in the frame moves nothing");
+    }
+
+    /// How many separate pieces `d`'s lines make at `scale` pixels a unit (pixels lit at least
+    /// half, joined side by side).
+    fn pieces(d: &Drawing, scale: f32) -> usize {
+        let shape = crate::vector_hud::Shape { glow: false, ..crate::vector_hud::Shape::new(d.size, d.parts.clone()) };
+        let mask = crate::vector_hud::ink(&shape, scale);
+        let (w, h) = (mask.width, mask.height);
+        let mut seen = vec![false; w * h];
+        let mut count = 0;
+        for start in 0..w * h {
+            if seen[start] || mask.alpha[start] < 0.5 {
+                continue;
+            }
+            count += 1;
+            let mut todo = vec![start];
+            seen[start] = true;
+            while let Some(i) = todo.pop() {
+                let (x, y) = (i % w, i / w);
+                for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                    if nx < w && ny < h && !seen[ny * w + nx] && mask.alpha[ny * w + nx] >= 0.5 {
+                        seen[ny * w + nx] = true;
+                        todo.push(ny * w + nx);
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn the_sharp_lines_corners_join() {
+        // 50% on a 4K view (1.125 pixels a unit), 1080p, and a title and caps that end
+        // between pixels.
+        for scale in [1.125, 0.5625, 2.25] {
+            // The left corner, the middle part with the side before the caps, the right corner.
+            assert_eq!(pieces(&headline_drawing(213.7, 861.3), scale), 3, "{scale}");
+            // With the bottom bracket in the same drawing: its line and sides one piece more.
+            assert_eq!(pieces(&box_drawing(213.7, 861.3), scale), 4, "{scale}");
+            assert_eq!(pieces(&card_drawing(), scale), 1, "{scale}");
+            assert_eq!(pieces(&highlight_drawing(ROW_WIDTH + 30.0, 61.3), scale), 1, "{scale}");
+        }
+        // A title running up to the caps' side: no middle line, the side alone.
+        assert_eq!(headline_drawing(900.0, 861.3).parts.len(), 5);
     }
 
     #[test]

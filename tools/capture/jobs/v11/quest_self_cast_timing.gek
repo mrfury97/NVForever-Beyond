@@ -1,0 +1,28 @@
+scn NVFTimingQuestScript
+Begin GameMode
+  if NVFTimingMarker == -1 && NVFTimingPhase == 0
+    set NVFTimingPhase to 1
+    set NVFTimingMarker to 1
+    PlayerRef.CastImmediateOnSelf NVFTimingGameSpell
+    set NVFTimingGameInline to NVFTimingGameCount
+    set NVFTimingMarker to 2
+  elseif NVFTimingPhase == 1
+    set NVFTimingGameNext to NVFTimingGameSaw
+    set NVFTimingPhase to 2
+    ShowMessage NVFTimingMessage
+  endif
+End
+Begin GameMode
+  if NVFTimingPhase == 1
+    set NVFTimingGameBlock to NVFTimingGameSaw
+  endif
+End
+Begin MenuMode
+  if NVFTimingPhase == 2
+    set NVFTimingPhase to 3
+    set NVFTimingMarker to 3
+    PlayerRef.CastImmediateOnSelf NVFTimingMenuSpell
+    set NVFTimingMenuInline to NVFTimingMenuCount
+    set NVFTimingMarker to 4
+  endif
+End

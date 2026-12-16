@@ -1,0 +1,10 @@
+[[scenario]]
+name = "strip-signs-read"
+source = "#1540; docs/spec-notes/world.md section 6 \"HDR and bloom\": the Lucky 38's and the Tops' letters read at night, with the light glow on, and the sky is dark"
+areas = ["renderer", "effects", "lights"]
+paths = ["engine/nvforever/src/post.rs", "engine/nvforever/src/post.wesl", "engine/nvf-assets/src/nif_material*", "engine/nvf-assets/src/nif_spawn.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "70:strip_signs_read.png" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=-250,8600,1037", "--heading", "185", "--pitch", "0", "--hour", "22", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 72
+expect = [{ re = 'light glow: bright pass (1\.9\d|2\.00) ', label = "the Strip's night bright pass" }]
+manual = "strip_signs_read.png: \"Lucky\" and \"38\" read as letters, and T O P S; the sky is near black, with no grey haze around the signs"

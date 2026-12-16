@@ -33,6 +33,7 @@ nvf-relay --listen 0.0.0.0:47961
   learn is the players' IP addresses.
 - `--max-sessions N` (default 256) and `--rate BYTES` (bytes a second per player, default
   262144) cap what it will carry. A co-op game uses about 15-20 KB/s each way.
+- A datagram it cannot handle is dropped, and the relay keeps serving.
 - Every minute it prints one line: sessions, packets forwarded, dropped and refused. It keeps
   nothing on disk.
 
@@ -50,6 +51,19 @@ nvf-signal-server --listen 0.0.0.0:8787
 - It does what the Worker does: the same lobby codes, join approval, address exchange and peer
   relay introductions, with the rules in `docs/design/coop-signal-wire.md`. It has no rate
   limit, so do not leave it open to the whole internet without a proxy that limits requests.
+- It does cap what it holds, so a flood cannot exhaust the machine. Past a cap a request gets
+  a 429 ("try again shortly") or a socket closes, and the server prints a line saying which
+  cap. Each is a flag, and 0 turns one off:
+  - `--max-connections N`: connections open at once (default 512).
+  - `--max-per-address N`: connections open at once from one address (default 64). Behind a
+    proxy every connection comes from the proxy's address, so raise it or set 0 there and
+    let the proxy limit each client.
+  - `--max-lobbies N`: lobbies at once (default 1024).
+  - `--max-lobby-sockets N`: sockets open on one lobby (default 16).
+  - `--max-queue N`: messages waiting for one socket (default 256). A player whose game
+    stops reading is disconnected when it fills, and a write that blocks 10 s does the same.
+  - `--max-message BYTES`: the largest WebSocket message taken (default 65536).
+- A crash while handling one connection ends that connection only; the server keeps serving.
 - `--stun HOST:PORT` (repeatable) sets the STUN servers it hands to hosts. The default is
   Cloudflare's and Google's public ones. `--min-protocol N` turns away older game versions.
 - Lobbies live in memory only and end when the host leaves.

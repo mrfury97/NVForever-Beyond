@@ -1,0 +1,13 @@
+[[scenario]]
+name = "detection-pipboy-light"
+source = "Sneak audit (docs/design/detection.md §9): at night in Goodsprings the Pip-Boy light, switched on at 16 s, counts as the game's PipboyLight640 at the player's chest and lights the player near the top of the light term"
+note = "the light goes on after the add-ons' start-up scripts: their ResetPipboyManager turns it off (pipboy.rs reset_manager), at 5-10 s from the start"
+areas = ["detection"]
+paths = ["engine/nvforever/src/detection.rs", "engine/nvf-play/src/flashlight.rs"]
+env = { NVF_PLAY_TEST_CONTROL = "16:flashlight" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "23", "--no-voice"]
+run_seconds = 32
+expect = [
+  { re = 'detection summary: .*; the Pip-Boy light on at (?P<n>\d+) measurements', range = [20, 1000000], label = "the light is on and measured" },
+  { re = 'detection summary: .*; the Pip-Boy light on at \d+ measurements, the player lit up to (?P<n>\d+)', range = [85, 100], label = "the light lights the player" },
+]

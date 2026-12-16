@@ -1,0 +1,28 @@
+# NVForever Code Mods — AI Authoring Index (llms.txt)
+# Clean-room, sandboxed WebAssembly Component Model platform (API 0.1, 0.2, 0.3, 0.3.1).
+
+## Core Documentation
+- docs/codemods/README.md: Overview, installation layout, and manifest basics.
+- docs/codemods/api-0.3.md: Code Mods API 0.3 authoring guide (all 8 pillars, live toggle, vehicle axes).
+- docs/codemods/script-host.md: Luau (mlua) script-host authoring.
+- docs/codemods/rust-sdk.md: Rust SDK authoring (CodeMod, CodeModV02, CodeModV03, fnvtool).
+- docs/codemods/blender-glb-workflow.md: Clean-room glTF 2.0 (.glb) asset creation workflow.
+- docs/design/code-mods.md: API 0.1/0.2 platform architecture, sandbox budgets, and config schema.
+- docs/design/code-mods-0.3.md: API 0.3 architecture for all 8 pillars and controller input (coop-net, world-builder, render-fx, mod-interop, anim-ik, ui-menus, dev-tools, world-sim, pad-input).
+- docs/design/code-mods-0.4-animation.md: Code Mods 0.4 character motion tier (pose and movement claims, physical rigs on living actors, motion kernels, motion events).
+
+## Canonical WIT Contracts
+- schemas/codemod/wit/world.wit: Frozen API 0.1 contract (nvforever:api@0.1.0).
+- schemas/codemod/wit-v02/world.wit: Unstable API 0.2 contract (nvforever:api@0.2.0; may change until frozen).
+- schemas/codemod/wit-v03/world.wit: Unstable API 0.3 contract (nvforever:api@0.3.0; includes 0.1 + 0.2; may change until frozen).
+
+## Local MCP Server (Zero-Dependency Python 3.11+ stdlib)
+- tools/codemods/mcp_server.py: stdio JSON-RPC 2.0 MCP server (`python tools/codemods/mcp_server.py`).
+- tools/codemods/README.md: MCP client setup and `--self-test` instructions.
+- Tools: list_wit_interfaces, read_codemod_doc, validate_mod_manifest, scaffold_codemod.
+
+## Mandatory Clean-Room & Safety Rules
+- Never redistribute original game archives, plugins, meshes, textures, or audio (.esm, .esp, .bsa, .nif, .dds, .wav, .ogg).
+- Use only original code and original/appropriately licensed assets (.glb/.gltf).
+- Request only the minimum capability tokens required in codemod.toml.
+- API 0.3.1 adds render.shader with independent consent. It uses the 0.3.0 WIT ABI and audits both WGSL depth variants before compilation. The authoring MCP checks manifests and describes the gate. Shader validation runs in the engine.

@@ -1,0 +1,39 @@
+[[scenario]]
+name = "volumetric-light-aid"
+source = "[design, #3032 stage 3] volumetric-light asked for by its developer aid with the row off: docs/design/volumetric-medium.md (The near grid and the light in the air), engine/nvforever/src/medium_air*.rs, medium_air_grid.wesl, medium_air_filter.wesl and medium_air_compose.wesl, and the narrow edits in graphics.rs (the view kept HDR), terrain_shadows.rs (the map's producer demand) and sun_visibility.rs (the outdoor sun's marker): with the debug aid NVF_PLAY_DEBUG_MEDIUM_LIGHT=1 at Goodsprings at 17:30 under NVWastelandClear, 4x MSAA, sun shadows and the Terrain shadows and Cloud shadows rows on, the light is wanted, its gate opens, the volume is made with the filter's second volume, the grid, filter and composite pipelines compile, the terrain map and the cloud shadow are in use, and the grid pass and the composite (multisampled depth) draw, without a 'not drawn' reason or a shader, pipeline or rendering error. The look and the cost are checked in pictures and GPU spans by hand"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/shafts.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_DEBUG_MEDIUM_LIGHT = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "17.5", "--weather", "NVWastelandClear", "--msaa", "4", "--sun-shadows", "--graphics-only", "terrain-shadows,cloud-shadows"]
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+run_seconds = 30
+expect = [
+  { re = 'graphics: light glow, cloud shadows, terrain shadows$', label = "the two rows the light reads are on and nothing else of the enhanced look (by the aid)" },
+  { text = "volumetric medium: light in the air wanted (debug aid NVF_PLAY_DEBUG_MEDIUM_LIGHT)", label = "the aid asks for the light (medium_air_demand.rs) (by the aid)" },
+  { re = 'volumetric medium: light in the air on: grid \d+x\d+x\d+ to \d+ units, ', label = "the gate opens by day outdoors (medium_air_light.rs) and the on line states the grid and the bounds (by the aid)" },
+  { re = 'volumetric medium: light in the air: grid \d+x\d+x\d+ to \d+ units \([\d.]+ MiB in 2 volumes, filter 3x3\)', label = "the volume is made, with the filter's second volume (FILTER on by default) (by the aid)" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_grid_pipeline', label = "the grid pass compiles (medium_air_grid.wesl) (by the aid)" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_filter_pipeline', label = "the filter pass compiles (medium_air_filter.wesl) (by the aid)" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_compose_pipeline', label = "the composite compiles (medium_air_compose.wesl, multisampled depth) (by the aid)" },
+  { text = "volumetric medium: light in the air: terrain map in use (", label = "the terrain map is produced for the light and valid for the current sun (by the aid)" },
+  { text = "volumetric medium: light in the air: cloud shadow in use (", label = "the Cloud shadows image is published and read as K (by the aid)" },
+  { text = "volumetric medium: light in the air: cloud shadow source the weather's layers (", label = "with the Volumetric clouds row off K stays the image's (the surfaces' source, sun_visibility.rs) (by the aid)" },
+  { text = "volumetric medium: light in the air: grid pass drawn", label = "the grid pass drew (by the aid)" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, multisampled depth yes)", label = "the light was composed, on the 4x multisampled depth (by the aid)" },
+]
+order = [[
+  { text = "volumetric medium: light in the air wanted (debug aid NVF_PLAY_DEBUG_MEDIUM_LIGHT)", label = "the demand at the start (by the aid)" },
+  { re = 'volumetric medium: light in the air on: ', label = "the gate opens (by the aid)" },
+  { text = "volumetric medium: light in the air: composite drawn (", label = "before the composite draws (it runs only through the open gate) (by the aid)" },
+]]
+forbid = [
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn (projection, fog, adapter limit, failed pipeline, missing bindings) (by the aid)" },
+  { text = "pipeline failed", label = "the grid, filter or composite pipeline failed (by the aid)" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_', label = "a pipeline of the light failed (by the aid)" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error with the light (by the aid)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the light (by the aid)" },
+  { text = "failed to process shader", label = "a shader of the light that does not build (by the aid)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good with the light on (by the aid)" },
+  { text = "panicked", label = "a panic (by the aid)" },
+]

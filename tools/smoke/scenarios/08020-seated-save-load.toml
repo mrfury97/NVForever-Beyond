@@ -1,0 +1,12 @@
+[[scenario]]
+name = "seated-save-load"
+source = "issue #1573: the second half: --load the save seated-save-write made; the player stands, and GetSitting reads 0"
+areas = ["save", "furniture"]
+paths = ["engine/nvf-play/src/script.rs", "engine/nvforever/src/furniture.rs", "crates/fnv-game/src/functions/furniture.rs"]
+env = { NVFOREVER_HOME = "seated-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "12:player.getsitting;13:close" }
+args = ["--play", "--load", "seated", "--no-voice"]
+run_seconds = 16
+expect = [
+  { re = 'load: restored .*seated\.nvfsave', label = "the save is restored" },
+  { re = 'console: GetSitting on player >> 0\.00', label = "standing after the load" },
+]

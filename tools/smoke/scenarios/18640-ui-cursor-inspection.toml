@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ui-cursor-inspection"
+source = "[documented: GetUIElementType, DumpTileInfo] missing and nonexistent paths fall back to the cursor tile; [design: ui_more.rs] an authored frame callback inspects while the existing HUD pointer aid remains active"
+note = "No console is opened. The authored target covers x 120-380, y 300-420 in interface units; the explicit-path image control sits away from the pointer. DumpTileInfo uses toFile=1 so its output is logged directly while the HUD stays active."
+areas = ["ui", "scripts"]
+paths = ["crates/fnv-game/src/ui_more.rs", "crates/fnv-game/tests/ui_more.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/mod.rs", "tools/smoke/fixtures/ui-cursor-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/ui-cursor-home", NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_POINTER = "6:220:360,12:off" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 16
+expect = [
+  { text = 'script: print "nvf cursor injected 1"', count = 1 },
+  { re = 'tiles: pointer over HUDMainMenu/NVFCursorProbe \(id 977\)', label = "the aid actually highlights the authored image" },
+  { text = 'script: print "nvf cursor active HUDMainMenu/NVFCursorProbe"', count = 1 },
+  { text = 'script: print "nvf cursor types 2 2 2"', count = 1, label = "explicit image, missing-path probe image, invalid-path probe image" },
+  { text = '[ Tilename ] : Explicit', count = 1, label = "DumpTileInfo retains path argument 1" },
+  { text = '[ Tilename ] : NVFCursorProbe', count = 2, label = "both fallback dumps reach the cursor's tile" },
+]

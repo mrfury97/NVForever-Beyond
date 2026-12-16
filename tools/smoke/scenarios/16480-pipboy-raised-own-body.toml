@@ -1,0 +1,14 @@
+[[scenario]]
+name = "pipboy-raised-own-body"
+source = "#1523 (docs/design/player-body.md §1.5): with the body in first person, the weapon away and the Pip-Boy raised, the body's own arms stayed seen beside the arms rig's raised arm, as only the weapon hid them; the raised Pip-Boy now hides them too"
+note = "the player wears the Vault 21 Jumpsuit (VaultSuit21 0x00104184) in Goodsprings with --first-person-body and no weapon drawn; the Pip-Boy is raised at 4 s and lowered at 7 s, a frame at 5.5 s (one pair of hands: the arms rig's)"
+areas = ["player-body", "pipboy"]
+paths = ["engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "00104184", NVF_PLAY_TEST_PIPBOY = "4:open,7:close", NVF_PLAY_TEST_LOOK = "3:0:-30", NVF_PLAY_TEST_SHOTS = "5.5:pipboy_raised_own_body.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "--first-person-body"]
+run_seconds = 9
+expect = [
+  { re = 'player body: the camera sees Seen \{ body: true, head: false, arms: true, weapon: true \} of the body', label = "weapon away, Pip-Boy down: the body's own arms are seen" },
+  { re = 'player body: the camera sees Seen \{ body: true, head: false, arms: false, weapon: true \} of the body', label = "Pip-Boy up: the arms rig's arm stands in for them" },
+]
+order = [["player body: the camera sees Seen { body: true, head: false, arms: true, weapon: true } of the body", "player body: the camera sees Seen { body: true, head: false, arms: false, weapon: true } of the body"]]

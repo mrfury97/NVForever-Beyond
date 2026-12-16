@@ -999,8 +999,11 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                     one
                 }
                 Some(t) if g.itr_is_actor(t) && !g.is_dead(t) && t != a => {
+                    // An `ITR:OnPreStartCombat` veto leaves no forced target behind [design].
+                    if g.start_combat_outcome(a, t) == crate::awareness::CombatStart::Vetoed {
+                        return Some(Ok(zero));
+                    }
                     g.other.itr2.forced_targets.insert(a, t);
-                    g.start_combat(a, t);
                     one
                 }
                 Some(_) => zero,

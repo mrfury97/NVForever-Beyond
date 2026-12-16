@@ -23,7 +23,8 @@
 //!   only with ammunition) [design: owner 2026-10-25]. A weapon a script locked off (UnequipItem's
 //!   NoEquip flag) and a broken one are not taken; one locked on is not swapped out
 //!   (`fnv_sim::World::equip`).
-//! - **Who**: NPCs only (creatures fight with their bodies' attacks), alive, in combat
+//! - **Who**: NPCs and the creatures that re-arm (`Game::rearms`: super mutants, such as
+//!   the companion Lily; other creatures fight with their bodies' attacks), alive, in combat
 //!   (`Game::fighting`), every frame, so a companion switched to melee or ranged on the
 //!   companion wheel mid-fight (SetCombatStyle FollowersCombatStyleMelee /
 //!   FollowersCombatStyleRanged, Melee Only / Ranged Only [observed: `fnvtool esm decode`])
@@ -92,11 +93,13 @@ impl Game<'_> {
 
     /// The weapon `actor` should swap to now, if any (module notes).
     pub fn style_weapon_swap(&mut self, actor: FormId) -> Option<FormId> {
-        if actor == FormId::PLAYER_REF || self.is_dead(actor) {
+        // SetPreventWeaponSwitch: no swap of its own (`Game::prevent_weapon_switch`).
+        if actor == FormId::PLAYER_REF || self.is_dead(actor) || self.prevent_weapon_switch(actor) {
             return None;
         }
-        let base = crate::functions::base_of(self, actor)?;
-        if self.data.sig(base) != Some(*b"NPC_") {
+        // An NPC, or a creature that takes up people's weapons (`Game::rearms`: a super
+        // mutant such as Lily, #7379).
+        if !self.rearms(actor) {
             return None;
         }
         let restriction = self.combat_style(actor).map_or(0, |s| s.weapon_restrictions);

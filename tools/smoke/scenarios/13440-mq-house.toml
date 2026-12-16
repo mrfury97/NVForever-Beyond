@@ -1,0 +1,56 @@
+[[scenario]]
+name = "mq-house"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md: the headless main-quest walkthrough crates/fnv-game/walkthrough/house.actions.json, the Lucky 38 door, the elevator's floor box, the first meeting with Mr. House and The House Always Wins I-VIII to All or Nothing (VHDHouseBattle) stage 10"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/house.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/house.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Lucky 38 door open.var.L38EntranceOpen", equals = 1.0, label = "milestone: Lucky 38 door open: var.L38EntranceOpen = 1.0" },
+  { json = "observations.?label=milestone: VMQHouse1 25.stage", equals = 25, label = "milestone: VMQHouse1 25: stage = 25" },
+  { json = "observations.?label=milestone: VMQHouse1 25.objective.25.displayed", equals = true, label = "milestone: VMQHouse1 25: objective.25.displayed = true" },
+  { json = "observations.?label=milestone: basement demo done (VMQHouse1 objective 27).found", equals = true, label = "milestone: basement demo done (VMQHouse1 objective 27): found = true" },
+  { json = "observations.?label=milestone: VMQHouse1 100.completed", equals = true, label = "milestone: VMQHouse1 100: completed = true" },
+  { json = "observations.?label=milestone: VMQHouse1 100.stage", equals = 100, label = "milestone: VMQHouse1 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQHouse2 started.stage", equals = 0, label = "milestone: VMQHouse2 started: stage = 0" },
+  { json = "observations.?label=milestone: VMQHouse2 started.objective.30.displayed", equals = true, label = "milestone: VMQHouse2 started: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: Fort hatch button read (VMQHouse2 objective 30 done).objective.30.completed", equals = true, label = "milestone: Fort hatch button read (VMQHouse2 objective 30 done): objective.30.completed = true" },
+  { json = "observations.?label=milestone: Fort hatch button read (VMQHouse2 objective 30 done).objective.31.displayed", equals = true, label = "milestone: Fort hatch button read (VMQHouse2 objective 30 done): objective.31.displayed = true" },
+  { json = "observations.?label=milestone: vault console button read (VStoryEventSecuritronsFort 1).value", equals = 1.0, label = "milestone: vault console button read (VStoryEventSecuritronsFort 1): value = 1.0" },
+  { json = "observations.?label=milestone: VMQHouse2 100.completed", equals = true, label = "milestone: VMQHouse2 100: completed = true" },
+  { json = "observations.?label=milestone: VMQHouse2 100.stage", equals = 100, label = "milestone: VMQHouse2 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQHouse3 started.objective.40.displayed", equals = true, label = "milestone: VMQHouse3 started: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VMQHouse3 100.completed", equals = true, label = "milestone: VMQHouse3 100: completed = true" },
+  { json = "observations.?label=milestone: VMQHouse3 100.stage", equals = 100, label = "milestone: VMQHouse3 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQHouse4 started.objective.50.displayed", equals = true, label = "milestone: VMQHouse4 started: objective.50.displayed = true" },
+  { json = "observations.?label=milestone: VMQHouse4 100.completed", equals = true, label = "milestone: VMQHouse4 100: completed = true" },
+  { json = "observations.?label=milestone: VMQHouse4 100.stage", equals = 100, label = "milestone: VMQHouse4 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQHouse5 started.objective.60.displayed", equals = true, label = "milestone: VMQHouse5 started: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VMQHouse5 100.completed", equals = true, label = "milestone: VMQHouse5 100: completed = true" },
+  { json = "observations.?label=milestone: VMQHouse5 100.stage", equals = 100, label = "milestone: VMQHouse5 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQHouse6 started.objective.70.displayed", equals = true, label = "milestone: VMQHouse6 started: objective.70.displayed = true" },
+  { json = "observations.?label=milestone: VMQHouse6 100.completed", equals = true, label = "milestone: VMQHouse6 100: completed = true" },
+  { json = "observations.?label=milestone: VMQHouse6 100.stage", equals = 100, label = "milestone: VMQHouse6 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQHouse7 started.objective.76.displayed", equals = true, label = "milestone: VMQHouse7 started: objective.76.displayed = true" },
+  { json = "observations.?label=milestone: VMQHouse7 100.completed", equals = true, label = "milestone: VMQHouse7 100: completed = true" },
+  { json = "observations.?label=milestone: VMQHouse7 100.stage", equals = 100, label = "milestone: VMQHouse7 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQHouse8 started.objective.80.displayed", equals = true, label = "milestone: VMQHouse8 started: objective.80.displayed = true" },
+  { json = "observations.?label=milestone: VMQHouse8 80.done.80", equals = true, label = "milestone: VMQHouse8 80: done.80 = true" },
+  { json = "observations.?label=milestone: VMQHouse8 80.stage", equals = 80, label = "milestone: VMQHouse8 80: stage = 80" },
+  { json = "observations.?label=final: VHDHouseBattle 10.done.10", equals = true, label = "final: VHDHouseBattle 10: done.10 = true" },
+  { json = "observations.?label=final: VHDHouseBattle 10.stage", equals = 10, label = "final: VHDHouseBattle 10: stage = 10" },
+  { json = "observations.?label=milestone: VHDHouseBattle 20.stage", equals = 20, label = "house, milestone: VHDHouseBattle 20: stage = 20" },
+  { json = "observations.?label=milestone: VHDHouseBattle 20.done.20", equals = true, label = "house, milestone: VHDHouseBattle 20: done.20 = true" },
+  { json = "observations.?label=milestone: VHDHouseBattle 30.stage", equals = 30, label = "house, milestone: VHDHouseBattle 30: stage = 30" },
+  { json = "observations.?label=milestone: VHDHouseBattle 30.done.30", equals = true, label = "house, milestone: VHDHouseBattle 30: done.30 = true" },
+  { json = "observations.?label=milestone: VHDHouseBattle 40.stage", equals = 40, label = "house, milestone: VHDHouseBattle 40: stage = 40" },
+  { json = "observations.?label=milestone: VHDHouseBattle 40.done.40", equals = true, label = "house, milestone: VHDHouseBattle 40: done.40 = true" },
+  { json = "observations.?label=milestone: VHDHouseBattle 50.stage", equals = 50, label = "house, milestone: VHDHouseBattle 50: stage = 50" },
+  { json = "observations.?label=milestone: VHDHouseBattle 50.done.50", equals = true, label = "house, milestone: VHDHouseBattle 50: done.50 = true" },
+  { json = "observations.?label=milestone: VHDHouseBattle 90.stage", equals = 90, label = "house, milestone: VHDHouseBattle 90: stage = 90" },
+  { json = "observations.?label=milestone: VHDHouseBattle 90.done.90", equals = true, label = "house, milestone: VHDHouseBattle 90: done.90 = true" },
+  { json = "observations.?label=final: VHDHouseBattle 100.completed", equals = true, label = "house, final: VHDHouseBattle 100: completed = true" },
+  { json = "observations.?label=final: VHDHouseBattle 100.stage", equals = 100, label = "house, final: VHDHouseBattle 100: stage = 100" },
+  { json = "observations.?label=final: VHDHouseBattle 100.done.100", equals = true, label = "house, final: VHDHouseBattle 100: done.100 = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in docs/handoff/mq-walkthrough-2026-10-27.md"

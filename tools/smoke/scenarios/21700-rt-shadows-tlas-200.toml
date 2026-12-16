@@ -1,0 +1,25 @@
+[[scenario]]
+name = "rt-shadows-tlas-200"
+source = "[design, #3009 RT look S2] docs/design/rt-shadows.md \"S2\", the measuring aids: NVF_PLAY_DEBUG_RT_SHADOWS_INSTANCES=200 and NVF_PLAY_DEBUG_RT_SHADOWS_TLAS=every in Doc Mitchell's house: exactly 200 movables' slots (copies in turn past their number), the top level structure built again in every one of the pass's 300 frames, its CPU time said, no validation error (the cost itself is the VM's to measure)"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_DEBUG_RT_SHADOWS_INSTANCES = "200", NVF_PLAY_DEBUG_RT_SHADOWS_TLAS = "every", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: the effects. structure built: .*, \d+ instances in 202 slots \(test aid NVF_PLAY_DEBUG_RT_SHADOWS_INSTANCES=200\)', label = "200 movables' slots beside the static copy's and the fixtures' (rt-shadows-tlas-200)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: the effects. structure over 300 frames of the pass: \d+ instance changes of movables, built again (?P<n>\d+) times \([0-9.]+ ms mean, [0-9.]+ ms most on the CPU to record; \d+ instances in 202 slots\); test aid: built again every frame', range = [300, 300], label = "built again every frame, timed (rt-shadows-tlas-200)" },
+]]
+expect = [
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: the effects. structure built: .*\(test aid NVF_PLAY_DEBUG_RT_SHADOWS_INSTANCES=200\); (?P<n>\d+) slots of movables, \d+ housings in the static copy.s structure', range = [200, 200], label = "exactly 200 movables' slots, the housings in the static copy's structure, not slots of their own (rt-shadows-tlas-200)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: the effects. structure.s builds over 300 frames: the CPU.s time with the instance writes; [^;]+; (?P<n>\d+) slots of movables, \d+ movables a housing of a slotted lamp now, \d+ housings in the static copy.s structure', range = [200, 200], label = "the timed builds were of the 200 movables' slots (rt-shadows-tlas-200)" },
+]
+forbid = [
+  { text = "the effects' structure was not made", label = "the effects' structure refused (rt-shadows-tlas-200)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-tlas-200)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-tlas-200)" },
+]

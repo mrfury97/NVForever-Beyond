@@ -1,0 +1,13 @@
+[[scenario]]
+name = "door-behind-wall-face"
+source = "#1339 (docs/spec-notes/cells-refs.md §5): the Nipton town hall's collision mesh has a face 8.5 units in front of its door's slab, so the crosshair stopped on the building and the door could not be used; a door within 16 units behind a face that cannot be activated is the target"
+note = "the town hall's outside door (0x00130CFF, a teleport into NiptonTownHallInterior), the player put 100 units south of it facing it; E at 8 s takes the player inside"
+areas = ["activation"]
+paths = ["engine/nvf-play/src/activate.rs", "engine/nvf-play/src/activate/pick.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "5:00130CFF", NVF_PLAY_TEST_ACTIVATE = "8" }
+args = ["--play", "--pos=-33136,-91118,7000", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'target 0x00130CFF Door \(Open: Town Hall First Floor\) by Collision', label = "the door behind the building's face is targeted" },
+  { re = 'activate 0x00130CFF .*Teleported \{ to_door: 0x00130C7D', label = "E takes the player through it" },
+]

@@ -34,6 +34,12 @@ use fnv_sim::FormId;
 pub fn reset_ai(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
     let e = g.extra.entry(r).or_default();
+    // A finished package (its end script ran) that is chosen again begins afresh: its
+    // duration, start doors and begin script run again [hypothesis: as a completed re-add,
+    // #7046; no source read says what ResetAI does with a package it did not finish, so one
+    // still running is only taken up afresh by the AI, `ai_reset`]. A finished errand
+    // (`package_invalidated`) is restarted by the choice itself (`Game::set_package`).
+    let finished = e.current_package.filter(|_| e.package_goal_met && !e.package_invalidated);
     e.script_package = None;
     e.package_goal_met = false;
     e.package_reached = false;
@@ -56,6 +62,9 @@ pub fn reset_ai(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     } else if let Some(e) = g.extra.get_mut(&r) {
         // The runner's inputs choose packages: the choice is asked for again.
         e.current_package = None;
+    }
+    if let Some(p) = finished {
+        g.restart_package_or_hold(r, p);
     }
     none()
 }
@@ -94,23 +103,37 @@ pub fn package_code(t: PackageType) -> i32 {
 /// conversation between two actors), in combat, searching, or the package.
 enum Doing {
     Talking,
-    /// In Combat, or Lost (searching for a target it fought): scripts read a plain fight
-    /// [observed: an actor of the original fighting the player kept procedure COMBAT and
-    /// package type COMBAT while GetDetected player read 0, and SEARCH 36 and
-    /// SEARCH_FOR_ATTACKER 29 never appeared in about 480,000 samples,
-    /// npc-behaviour-compare.md §11; design, #2121: our Lost searches underneath].
+    /// In Combat, Lost (searching for a target it fought) or Alert (noticed, never
+    /// detected): scripts read a plain fight [observed: an actor of the original fighting
+    /// the player kept procedure COMBAT and package type COMBAT while GetDetected player
+    /// read 0, and SEARCH 36 and SEARCH_FOR_ATTACKER 29 never appeared in about 480,000
+    /// samples, npc-behaviour-compare.md §11; a LvlFiendGun in never-detected Alert
+    /// (GetPCDetectionState 1, GetDetected player 0, IsInCombat 1) ran a runtime package
+    /// read 5 COMBAT / 13 COMBAT throughout, never 29 or 36, issue #7391's capture
+    /// 2026-12-11; design, #2121: our Lost searches underneath].
     Fighting,
     /// Fleeing from a fight (`combat_group::Flight`, in any combat state).
     Fleeing,
-    /// Alert (noticed, never fought this time): no capture shows what the original reads
-    /// then (npc-behaviour-compare.md §11), so it keeps SEARCH [design, #2121: left as it
-    /// was until a capture shows it].
-    Searching,
+    /// Running from a threat under a Flee Not Combat package (`Game::flees_by_package`):
+    /// the original runs a FLEE package of its own [observed: issue #7392's capture,
+    /// VMS49StaceyREF read 10 FLEE / 16 FLEE on 160 of 160 samples].
+    FleeingByPackage,
     /// Warning the player, in Normal (`Game::warning_to`): the game runs a Guard package
     /// of its own meanwhile [observed: a young gecko's package read a form made at run
     /// time (FF…), GetCurrentAIPackage 35 GUARD and GetCurrentAIProcedure 44 GUARD from
     /// its first warning until it fought; capture `warnings`, young_gecko, 2026-10-24].
     Warning,
+    /// Trying to take a stolen item back before attacking (`Game::taking_back`, #5551):
+    /// procedure 47 TAKE_BACK_ITEM, not in combat [observed: npc-behaviour-compare.md
+    /// §15.5, §16.9]. The package the original runs meanwhile was not recorded: its own
+    /// package is read [hypothesis].
+    TakingBack,
+    /// A spectator of a fight nearby, out of a combat state ([`AiPhase::ObservingCombat`]):
+    /// procedure 9 OBSERVE_COMBAT [observed: `hv_knights`, `geckos`, 606 samples,
+    /// npc-behaviour-compare.md]; its package reads as the one underneath [hypothesis:
+    /// whether the original reads 9 SPECTATOR there is observer check
+    /// 7376-observe-combat-onlookers's to settle].
+    ObservingCombat(Option<PackageType>),
     Package(Option<PackageType>),
 }
 
@@ -129,31 +152,47 @@ fn doing(g: &mut Game, r: FormId) -> Doing {
         return Doing::Fleeing;
     }
     match g.awareness.state(r) {
-        State::Combat | State::Lost => return Doing::Fighting,
-        State::Alert => return Doing::Searching,
+        State::Combat | State::Lost | State::Alert => return Doing::Fighting,
         State::Normal => {}
+    }
+    if g.taking_back(r) {
+        return Doing::TakingBack;
     }
     if g.warning_to(r).is_some() {
         return Doing::Warning;
     }
+    if g.flees_by_package(r) {
+        return Doing::FleeingByPackage;
+    }
+    let ty = package_type(g, r);
+    if g.extra.get(&r).and_then(|e| e.ai_phase) == Some(AiPhase::ObservingCombat) {
+        return Doing::ObservingCombat(ty);
+    }
+    Doing::Package(ty)
+}
+
+/// The type of the package `r` runs, if any.
+fn package_type(g: &mut Game, r: FormId) -> Option<PackageType> {
     let p = g.current_package(r);
-    Doing::Package(p.and_then(|p| g.package_def(&p)).map(|d| d.ty))
+    p.and_then(|p| g.package_def(&p)).map(|d| d.ty)
 }
 
 /// `actor.GetCurrentAIPackage`: the kind of package the actor runs, by the codes of
-/// [`package_code`]; 5 COMBAT in combat (Combat and Lost; fleeing from it too), 29
-/// SEARCH_FOR_ATTACKER in Alert, 6 DIALOGUE in a conversation with the player
-/// [hypothesis: the game's combat, search and conversation run as packages of their own, as the table's
-/// COMBAT, SEARCH_FOR_ATTACKER and DIALOGUE suggest]; 0 with no package [observed:
+/// [`package_code`]; 5 COMBAT in combat (Combat, Lost and Alert; fleeing from it too),
+/// 10 FLEE running from a threat under a Flee Not Combat package, 6 DIALOGUE in a
+/// conversation with the player [hypothesis: the game's combat and conversation run as
+/// packages of their own, as the table's COMBAT and DIALOGUE suggest; observed: COMBAT in
+/// Alert and FLEE, [`Doing`]]; 0 with no package [observed:
 /// Trudy and Joe Cobb, none of whose packages was current, read 0, `fp7_packages_locks`].
 pub fn get_current_ai_package(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
     let code = match doing(g, r) {
         Doing::Talking => 6,
         Doing::Fighting | Doing::Fleeing => 5,
-        Doing::Searching => 29,
+        Doing::FleeingByPackage => 10,
         Doing::Warning => 35,
-        Doing::Package(t) => t.map_or(0, package_code),
+        Doing::TakingBack => package_type(g, r).map_or(0, package_code),
+        Doing::ObservingCombat(t) | Doing::Package(t) => t.map_or(0, package_code),
     };
     Ok(Value::Num(code as f64))
 }
@@ -165,6 +204,15 @@ pub fn get_offers_services_now(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Val
     Ok(Value::Num(if g.offers_services_now(r) { 1.0 } else { 0.0 }))
 }
 
+/// `actor.IsContinuingPackagePCNear`: 1 while the actor wants another package but its
+/// Continue If PC Near package holds it because the player is in its cell
+/// ([`Game::continuing_package_pc_near`]) [documented: GECK wiki
+/// IsContinuingPackagePCNear].
+pub fn is_continuing_package_pc_near(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
+    let r = ctx.subject()?;
+    Ok(Value::Num(if g.continuing_package_pc_near(r) { 1.0 } else { 0.0 }))
+}
+
 /// `actor.GetCurrentAIProcedure`: what the actor is doing within its package, by the
 /// codes of the GECK wiki's table [documented: GECK wiki GetCurrentAIProcedure: 0
 /// TRAVEL, 2 ACQUIRE, 3 WAIT, 4 DIALOGUE, 7 WANDER, 8 SLEEP, 10 EAT, 11 FOLLOW, 12
@@ -173,13 +221,16 @@ pub fn get_offers_services_now(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Val
 /// DIALOGUE_ACTIVATE, 44 GUARD, 45 SANDBOX, 46 USE_IDLE_MARKER, 48 SITTING; "a single
 /// package can contain several possible procedures"]. Chosen here:
 ///
-/// - a conversation with the player or between two actors 4, combat 13 (Combat and Lost),
-///   Alert 36;
+/// - a conversation with the player or between two actors 4, combat 13 (Combat, Lost and
+///   Alert [observed: [`Doing::Fighting`]]);
 /// - warning the player (`Game::warning_to`) 44 GUARD [observed: [`Doing::Warning`]];
+/// - trying to take a stolen item back (`Game::taking_back`) 47 TAKE_BACK_ITEM
+///   [observed: [`Doing::TakingBack`]];
 /// - fleeing from a fight 16 FLEE [documented: the wiki's table names 16 FLEE;
 ///   hypothesis: it is the procedure of the combat AI's flight, as the IDLE tree reads it:
 ///   `CowerIdles` (FalloutNV.esm 0x0006CB4A) and `3rdPCrouchedHit` want 16 or 34 with
-///   IsMoving 0, and the creatures' combat idles 13 or 16];
+///   IsMoving 0, and the creatures' combat idles 13 or 16]; and running from a threat
+///   under a Flee Not Combat package 16 too [observed: [`Doing::FleeingByPackage`]];
 /// - else what the actor does in its package ([`package_procedure`]);
 /// - 0 with no package [observed: Trudy and Joe Cobb, `fp7_packages_locks`].
 pub fn get_current_ai_procedure(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
@@ -189,9 +240,10 @@ pub fn get_current_ai_procedure(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Va
     let code = match doing(g, r) {
         Doing::Talking => 4,
         Doing::Fighting => 13,
-        Doing::Fleeing => 16,
-        Doing::Searching => 36,
+        Doing::Fleeing | Doing::FleeingByPackage => 16,
         Doing::Warning => 44,
+        Doing::TakingBack => crate::crime::TAKE_BACK_PROCEDURE,
+        Doing::ObservingCombat(_) => 9,
         Doing::Package(None) => 0,
         Doing::Package(Some(t)) => package_procedure(t, phase, furniture.map(|u| (u.state, bed(&u))), goal_met),
     };
@@ -244,7 +296,7 @@ pub fn package_procedure(t: PackageType, phase: Option<AiPhase>, furniture: Opti
                 SandboxPhase::Sleeping => 8,
                 SandboxPhase::GotUp => 21,
             },
-            Some(AiPhase::Travelling | AiPhase::There) => 0,
+            Some(AiPhase::Travelling | AiPhase::There | AiPhase::Fleeing | AiPhase::ObservingCombat) => 0,
             None => match seated {
                 Some((_, true)) => 8,
                 Some((_, false)) => 48,
@@ -295,7 +347,8 @@ pub fn procedure_code(t: PackageType) -> i32 {
 /// `actor.Look target [rotateBody]`: the actor's head tracks the target, over all
 /// other head tracking, until StopLook or the target leaves the loaded area; with
 /// `rotateBody` 1 the whole body turns to it [documented: GECK wiki Look]. Kept here
-/// ([`Game::script_look`]); the engine turns the head (`nvforever` `script_look.rs`),
+/// ([`Game::script_look`]), let go when the target leaves the loaded area
+/// (`Game::end_looks_out_of_loaded_area`, #7056); the engine turns the head (`nvforever` `script_look.rs`),
 /// and with `rotateBody` the body too ([`Game::body_looks`]: `fnv_ai` for an actor it
 /// runs, `script_look.rs` for one standing still).
 pub fn look(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {

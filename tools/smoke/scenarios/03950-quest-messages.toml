@@ -1,0 +1,14 @@
+[[scenario]]
+name = "quest-messages"
+note = "not shared with house-messages: there its line for VCG02's objective 3 was never shown on its own (run 2026-10-12); alone it passes"
+source = "CLAUDE.md: after changes to the quest lines at the left (docs/spec-notes/quest-messages.md §7)"
+areas = ["quest-messages", "hud"]
+paths = ["engine/nvf-play/src/quest_messages.rs", "engine/nvf-play/src/script_events.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:objective:VCG02:3,9:objective_done:VCG02:3,9.1:objective:VCG02:5" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice"]
+run_seconds = 45
+order = [[
+  "quest message on screen: Quest added: BACK IN THE SADDLE",
+  { re = 'quest message on screen: (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 3\]', label = "VCG02's objective 3 shown" },
+  { re = 'quest message on screen: COMPLETED: [^|]+ \[quest 0010A214, objective 3\] \| (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 5\]', label = "objective 3 completed, objective 5 shown in the same list" },
+]]

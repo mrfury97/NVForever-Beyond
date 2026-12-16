@@ -1,0 +1,32 @@
+[[scenario]]
+name = "terrain-parallax-contrast"
+source = "[design, #7403] engine/nvforever/src/terrain.rs \"Parallax\" (`TerrainParallaxContrast`, `sync_parallax_contrast`, `TerrainLayersUniform::from`'s tile.z), engine/nvforever/src/terrain.wesl (`parallax_contrast_height` in `parallax_depth_at`), docs/spec-notes/pbr-materials.md \"Terrain layers: parallax\" (\"Contrast control\"): over the generated DXT5 diffuses with a height map in the alpha (NVF_PLAY_TEST_PBR_GROUND_PACK=alpha-height) with Terrain parallax on, the Terrain parallax contrast slider moved on the settings page to 50 %, 100 % and back to 0 %: each move edits the loaded folded materials that hold the alpha heights at once (no restart), and the march's shader with the curve draws without a rendering or pipeline error"
+note = "The slider is set to 0 % at 11 s first (nothing changes then on a fresh home: it only puts back a value an interrupted run may have left in the home's INI), then 50 % at 12 s, 100 % at 13.5 s and 0 % at 15 s, on the settings page. The run ends at 0 %, so the home's INI is left at the default. The generated pack's top level holds heights 0 and 1 only (nvf-assets pbr_field/ground.rs), which the curve keeps, so its look changes only where filtering and the smaller levels give heights between (the ridges' edges, far ground); pictures of the contrast are taken by hand with a pack whose heights vary (the issue's stills at 0 % and 100 %)."
+areas = ["renderer", "graphics", "terrain", "textures", "settings"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_surface.rs", "engine/nvforever/src/settings.rs",
+  "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs",
+]
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha-height", NVFOREVER_HOME = "terrain-parallax-contrast-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:terrain-parallax-contrast=0,12:terrain-parallax-contrast=0.5,13.5:terrain-parallax-contrast=1,15:terrain-parallax-contrast=0" }
+args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--no-grass", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,terrain-parallax,no-eye-adaptation"]
+run_seconds = 22
+timeout = 180
+expect = [
+  { re = 'pbr ground pack: no sets; a diffuse for each landscape texture with the height map in its alpha', count = 1, label = "the generated alpha-height diffuses are in" },
+  { re = 'terrain: first folded material with heights from diffuse alphas: [0-6] of [0-6] layers( and the base)? \(depth 0\.03\)', count = 1, label = "a folded material took the alphas (the parallax pipeline, with the curve, draws them)" },
+]
+order = [[
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: terrain-parallax-contrast=0.5", label = "the aid moved the slider (the row is free with Terrain parallax on)" },
+  "settings: terrain-parallax-contrast 50%",
+  { re = 'terrain: parallax contrast 50% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "50 %: the loaded materials with alpha heights take the part at once" },
+  "settings: terrain-parallax-contrast 100%",
+  { re = 'terrain: parallax contrast 100% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "100 %: likewise" },
+  "settings: terrain-parallax-contrast 0%",
+  { re = 'terrain: parallax contrast 0% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "back at 0 %: likewise" },
+]]
+forbid = [
+  { text = "terrain: first folded material with authored height maps", label = "there is no authored set in this run" },
+  { text = "pbr ground pack: FAIL", label = "the ground pack was not written (terrain-parallax-contrast)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error while the contrast changes" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (terrain-parallax-contrast)" },
+]

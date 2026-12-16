@@ -110,14 +110,17 @@ bitflags::bitflags! {
         const NVF_CLOUD_VOLUME                 = 1 << 19;
         // NVForever RTGI volume: bindings 47-49 ([`NvfRtgiVolumeBindings`]).
         const NVF_RTGI_VOLUME                  = 1 << 20;
-        // NVForever skin colour: binding 51 ([`NvfSkinAlbedoBindings`]).
+        // NVForever skin colour: bindings 51-52 ([`NvfSkinAlbedoBindings`]).
         const NVF_SKIN_ALBEDO                  = 1 << 21;
         // NVForever patch (#6073), physical aerial perspective LUT: bindings 53-55 ([`NvfAerialLutBindings`]).
         const NVF_AERIAL_LUT                   = 1 << 22;
         // NVForever Bend screen-space shadows: binding 57 ([`NvfBendShadowsBindings`]).
         const NVF_BEND_SHADOWS                 = 1 << 23;
-        // NVForever Two-Level GI-1.0 radiance, direction & sky visibility: bindings 58-60 ([`NvfGiBindings`]).
-        const NVF_GI_RADIANCE                  = 1 << 24;
+        // NVForever RT effects: bindings 58-61 ([`NvfRtEffectsBindings`]). Bit 24 by the slot
+        // table (#6214); 23 is held for #5963.
+        const NVF_RT_EFFECTS                   = 1 << 24;
+        // NVForever Two-Level GI-1.0 radiance, direction & sky visibility: bindings 62-64 ([`NvfGiBindings`]).
+        const NVF_GI_RADIANCE                  = 1 << 25;
     }
 }
 
@@ -194,11 +197,86 @@ pub struct NvfRtgiVolumeBindings {
     pub sampler: Sampler,
 }
 
+/// NVForever RT effects (2026-11-27, engine/vendor/README.md): what a view's mesh view bind
+/// group holds for the ray-traced effects of a room (nvforever `rt_shadows`, #3009 RT look),
+/// at bindings 58 (a top level acceleration structure), 59 (a uniform: the view's lamp
+/// slots), 60 (the slots' visibility of the view's RT pass, an unfilterable float 2D texture,
+/// half resolution) and 61 (that pass's own view distances, an unfilterable float 2D texture),
+/// all seen by the fragment stage alone (2026-11-27, slice S1b). A view with it gets
+/// [`MeshPipelineViewLayoutKey::NVF_RT_EFFECTS`] and those bindings, and its pipelines
+/// `MeshPipelineKey::NVF_RT_EFFECTS`; the mesh pipeline pushes no shader def for them: the
+/// materials that trace push their own, under which alone `enable wgpu_ray_query;` and the
+/// declarations are compiled. Both sides read this one component in the same frame, so it
+/// may be inserted or removed only during extraction; the uniform's contents may change in
+/// any render set before `RenderSystems::PrepareBindGroups`. nvforever inserts it only on a
+/// device with ray queries whose limits it admitted; Bevy inserts none; without it views are
+/// as upstream's.
+#[derive(Component, Clone)]
+pub struct NvfRtEffectsBindings {
+    pub tlas: Arc<Tlas>,
+    pub uniform: Buffer,
+    pub visibility: TextureView,
+    pub depth: TextureView,
+}
+
+/// NVForever RT effects: how many mesh view bind groups were made with [`NvfRtEffectsBindings`]
+/// in this process (what a run says at its end, nvforever `rtgi_volume.rs`).
+pub static NVF_RT_EFFECTS_VIEW_BIND_GROUPS: AtomicU64 = AtomicU64::new(0);
+
 /// NVForever RTGI volume: how many mesh view bind groups [`prepare_mesh_view_bind_groups`] has
 /// made in this process, and how many of them with [`NvfRtgiVolumeBindings`]: what a run says at
 /// its end (nvforever `rtgi_volume.rs`), counted where it is bound.
 pub static NVF_VIEW_BIND_GROUPS: AtomicU64 = AtomicU64::new(0);
 pub static NVF_RTGI_VIEW_BIND_GROUPS: AtomicU64 = AtomicU64::new(0);
+
+/// NVForever RTGI volume: the pipelines to watch, and the volume texture of the view bind group
+/// bound at the last draw through one of them that was issued ([`NvfRtgiDrawn`]). nvforever's
+/// bounce light on entry inserts it once and fills `readers` only while a volume waits for its
+/// first draw and then while its first seconds of steady frames are followed (nvforever
+/// `rtgi_volume/entry/lost.rs` `SHOWN_SECS`, #8069); without it, or with no pipelines in it, nothing is
+/// watched.
+#[derive(Resource, Default)]
+pub struct NvfRtgiDrawWatch {
+    pub readers: bevy_platform::collections::HashSet<CachedRenderPipelineId>,
+    pub drawn: bevy_platform::sync::Mutex<Option<TextureViewId>>,
+}
+
+impl NvfRtgiDrawWatch {
+    /// An issued draw through `pipeline` with a view bind group made with the volume texture
+    /// `bound` (none: made without the volume's entries): noted where the pipeline is watched.
+    pub fn note(&self, pipeline: CachedRenderPipelineId, bound: Option<TextureViewId>) {
+        if let Some(bound) = bound.filter(|_| self.readers.contains(&pipeline)) {
+            *self.drawn.lock().unwrap_or_else(bevy_platform::sync::PoisonError::into_inner) = Some(bound);
+        }
+    }
+}
+
+/// NVForever RTGI volume: the last command of `DrawMaterial` (material.rs). A tuple of render
+/// commands stops at the first that skips or fails, so this runs only once the others, the
+/// pipeline, the bind groups and `DrawMesh`'s draw, were issued: a watched pipeline's draw leaves
+/// the volume texture its view bind group was made with ([`MeshViewBindGroup::nvf_rtgi_texture`],
+/// what `SetMeshViewBindGroup` bound) in [`NvfRtgiDrawWatch::drawn`].
+pub struct NvfRtgiDrawn;
+
+impl<P: bevy_render::render_phase::CachedRenderPipelinePhaseItem> bevy_render::render_phase::RenderCommand<P> for NvfRtgiDrawn {
+    type Param = Option<bevy_ecs::system::lifetimeless::SRes<NvfRtgiDrawWatch>>;
+    type ViewQuery = Option<bevy_ecs::system::lifetimeless::Read<MeshViewBindGroup>>;
+    type ItemQuery = ();
+
+    #[inline]
+    fn render<'w>(
+        item: &P,
+        group: bevy_ecs::query::ROQueryItem<'w, '_, Self::ViewQuery>,
+        _entity: Option<()>,
+        watch: bevy_ecs::system::SystemParamItem<'w, '_, Self::Param>,
+        _pass: &mut bevy_render::render_phase::TrackedRenderPass<'w>,
+    ) -> bevy_render::render_phase::RenderCommandResult {
+        if let Some(watch) = watch {
+            watch.note(item.cached_pipeline(), group.and_then(|g| g.nvf_rtgi_texture));
+        }
+        bevy_render::render_phase::RenderCommandResult::Success
+    }
+}
 
 /// NVForever skin colour (2026-11-26, engine/vendor/README.md): what a view's mesh view bind
 /// group holds for the game's screen-space skin scattering (nvforever `sss/screen.rs`), at
@@ -358,6 +436,10 @@ impl From<MeshPipelineKey> for MeshPipelineViewLayoutKey {
         if value.contains(MeshPipelineKey::NVF_BEND_SHADOWS) {
             result |= MeshPipelineViewLayoutKey::NVF_BEND_SHADOWS;
         }
+        // NVForever RT effects.
+        if value.contains(MeshPipelineKey::NVF_RT_EFFECTS) {
+            result |= MeshPipelineViewLayoutKey::NVF_RT_EFFECTS;
+        }
         // NVForever Two-Level GI-1.0.
         if value.contains(MeshPipelineKey::NVF_GI_RADIANCE) {
             result |= MeshPipelineViewLayoutKey::NVF_GI_RADIANCE;
@@ -472,6 +554,32 @@ pub fn nvf_rtgi_layout_entries(
             texture_3d(TextureSampleType::Float { filterable: true }),
         ),
         (49, sampler(SamplerBindingType::Filtering)),
+    ]
+}
+
+/// NVForever RT effects: the mesh view layout's entries for [`NvfRtEffectsBindings`] under
+/// `layout_key` (binding, entry): 58-61 with [`MeshPipelineViewLayoutKey::NVF_RT_EFFECTS`],
+/// none without. Fragment stage only: the vertex stage's buffer and structure counts stay
+/// upstream's.
+pub fn nvf_rt_effects_layout_entries(
+    layout_key: MeshPipelineViewLayoutKey,
+) -> Vec<(u32, BindGroupLayoutEntryBuilder)> {
+    if !layout_key.contains(MeshPipelineViewLayoutKey::NVF_RT_EFFECTS) {
+        return Vec::new();
+    }
+    vec![
+        (58, acceleration_structure().visibility(ShaderStages::FRAGMENT)),
+        (59, uniform_buffer_sized(false, None).visibility(ShaderStages::FRAGMENT)),
+        (
+            60,
+            texture_2d(TextureSampleType::Float { filterable: false })
+                .visibility(ShaderStages::FRAGMENT),
+        ),
+        (
+            61,
+            texture_2d(TextureSampleType::Float { filterable: false })
+                .visibility(ShaderStages::FRAGMENT),
+        ),
     ]
 }
 
@@ -791,16 +899,20 @@ fn layout_entries(
             texture_2d(TextureSampleType::Float { filterable: false }),
         ),));
     }
-    // NVForever Two-Level GI-1.0 ([`NvfGiBindings`]).
+    // NVForever RT effects ([`NvfRtEffectsBindings`]).
+    for (binding, entry) in nvf_rt_effects_layout_entries(layout_key) {
+        entries = entries.extend_with_indices(((binding, entry),));
+    }
+    // NVForever Two-Level GI-1.0 ([`NvfGiBindings`], bindings 62-64).
     if layout_key.contains(MeshPipelineViewLayoutKey::NVF_GI_RADIANCE) {
         entries = entries.extend_with_indices((
-            (58, uniform_buffer_sized(false, None)),
+            (62, uniform_buffer_sized(false, None)),
             (
-                59,
+                63,
                 texture_2d(TextureSampleType::Float { filterable: false }),
             ),
             (
-                60,
+                64,
                 texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ));
@@ -1141,6 +1253,8 @@ pub struct MeshViewBindGroup {
     pub main_offsets: ArrayVec<u32, 7>,
     pub binding_array: BindGroup,
     pub empty: BindGroup,
+    /// NVForever RTGI volume: the volume texture `main` was made with ([`NvfRtgiDrawn`]).
+    pub nvf_rtgi_texture: Option<TextureViewId>,
 }
 
 pub fn prepare_mesh_view_bind_groups(
@@ -1187,6 +1301,8 @@ pub fn prepare_mesh_view_bind_groups(
             Option<&NvfBendShadowsBindings>,
             // NVForever Two-Level GI-1.0.
             Option<&NvfGiBindings>,
+            // NVForever RT effects.
+            Option<&NvfRtEffectsBindings>,
         ),
         Has<ExtractedAtmosphere>,
         (
@@ -1273,6 +1389,7 @@ pub fn prepare_mesh_view_bind_groups(
                 nvf_aerial_lut, // NVForever patch (#6073)
                 nvf_bend_shadows,
                 nvf_gi,
+                nvf_rt_effects,
             ),
             has_atmosphere,
             (
@@ -1502,6 +1619,7 @@ pub fn prepare_mesh_view_bind_groups(
             // NVForever RTGI volume: present exactly when `check_views_need_specialization`
             // gave the view's pipelines `MeshPipelineKey::NVF_RTGI_VOLUME`.
             NVF_VIEW_BIND_GROUPS.fetch_add(1, Ordering::Relaxed);
+            let nvf_rtgi_texture = nvf_rtgi_volume.map(|v| v.texture.id());
             if let Some(volume) = nvf_rtgi_volume {
                 NVF_RTGI_VIEW_BIND_GROUPS.fetch_add(1, Ordering::Relaxed);
                 layout_key |= MeshPipelineViewLayoutKey::NVF_RTGI_VOLUME;
@@ -1517,6 +1635,18 @@ pub fn prepare_mesh_view_bind_groups(
             if let Some(skin) = nvf_skin_albedo {
                 layout_key |= MeshPipelineViewLayoutKey::NVF_SKIN_ALBEDO;
                 entries = entries.extend_with_indices(((51, &skin.texture), (52, &skin.spec)));
+            }
+            // NVForever RT effects: present exactly when `check_views_need_specialization`
+            // gave the view's pipelines `MeshPipelineKey::NVF_RT_EFFECTS`.
+            if let Some(rt) = nvf_rt_effects {
+                NVF_RT_EFFECTS_VIEW_BIND_GROUPS.fetch_add(1, Ordering::Relaxed);
+                layout_key |= MeshPipelineViewLayoutKey::NVF_RT_EFFECTS;
+                entries = entries.extend_with_indices((
+                    (58, rt.tlas.as_binding()),
+                    (59, rt.uniform.as_entire_binding()),
+                    (60, &rt.visibility),
+                    (61, &rt.depth),
+                ));
             }
 
             // NVForever patch (#6073), physical aerial perspective LUT: bindings 53-55.
@@ -1542,9 +1672,9 @@ pub fn prepare_mesh_view_bind_groups(
             if let Some(gi) = nvf_gi {
                 layout_key |= MeshPipelineViewLayoutKey::NVF_GI_RADIANCE;
                 entries = entries.extend_with_indices((
-                    (58, gi.uniform.as_entire_binding()),
-                    (59, &gi.texture),
-                    (60, &gi.dir_depth_texture),
+                    (62, gi.uniform.as_entire_binding()),
+                    (63, &gi.texture),
+                    (64, &gi.dir_depth_texture),
                 ));
             }
 
@@ -1814,6 +1944,7 @@ pub fn prepare_mesh_view_bind_groups(
             };
 
             commands.entity(entity).insert((MeshViewBindGroup {
+                nvf_rtgi_texture,
                 main_offsets: offsets,
                 main,
                 binding_array,

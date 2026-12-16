@@ -1,0 +1,16 @@
+[[scenario]]
+name = "coop-difficulty-lock-single-player"
+source = "[design] the difficulty lock counts only in a co-op session; single player is unchanged (engine/nvf-play/src/lobby_settings.rs)"
+areas = ["coop", "settings"]
+paths = ["engine/nvf-play/src/lobby_settings.rs", "engine/nvf-play/src/difficulty.rs", "tools/smoke/fixtures/coop-difficulty-lock-home/"]
+note = "Goodsprings outside, single player (no lobby), with the saved lobby difficulty lock at Hard and an empty home (tools/smoke/fixtures/coop-difficulty-lock-home, not kept, so the game's own level is Normal): the game stays at Normal and nothing is locked"
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/coop-difficulty-lock-home", NVF_COOP_DIFFICULTY_LOCK = "Hard" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 20
+expect = [
+  { re = 'difficulty: playing at Normal \(2\)', label = "the game plays at its own level (Normal, a fresh home's), not the saved lock's Hard" },
+]
+forbid = [
+  { text = "difficulty: locked by the lobby", label = "no lock outside a lobby" },
+  { text = "co-op: hosting", label = "no lobby: single player" },
+]

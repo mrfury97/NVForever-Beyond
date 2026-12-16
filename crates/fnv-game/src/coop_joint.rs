@@ -166,8 +166,8 @@ pub struct ClaimLedger {
     /// axis (0 the one `crate::functions::crime_infamy` moves); replayed with the stages.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reputation: BTreeMap<FormId, [f64; 2]>,
-    /// Map markers this character found in another player's world while sharing quest
-    /// progress : found in its own save at its next load, without the notice.
+    /// Map markers this character found in another player's world: its own save's found
+    /// set gets them when it is written (`nvf-play` `save::guest_engine`), without the notice.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub markers: BTreeSet<FormId>,
 }

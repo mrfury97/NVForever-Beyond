@@ -144,6 +144,30 @@ fn gameplay_fuel_cutoff_and_frame_budget_are_deterministic() {
 }
 
 #[test]
+fn reactivated_guest_keeps_remaining_fuel_until_next_frame() {
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    let wasm = fixture("", "", "", "nop", "");
+    let mut host = host();
+    host.load(&manifest, &wasm).unwrap();
+    host.mods[0].frame_fuel = 500;
+    assert!(host.unload("hello").unwrap());
+    let remaining = host.mods[0].frame_fuel;
+    host.load_impl(
+        &manifest,
+        script_host::Source::wasm(&manifest, &wasm).unwrap(),
+        None,
+        Default::default(),
+        true,
+        |engine| TICKERS.acquire(engine),
+    ).unwrap();
+    assert_eq!(host.mods[0].frame_fuel, remaining);
+    host.begin_frame(GameTime::default());
+    assert_eq!(host.mods[0].frame_fuel, remaining);
+    host.begin_frame(GameTime { frame: 1, ..GameTime::default() });
+    assert_eq!(host.mods[0].frame_fuel, FRAME_FUEL);
+}
+
+#[test]
 #[ignore = "wall-clock epoch calibration on the target machine"]
 fn visual_epoch_timeout_preserves_gameplay_and_guest_memory() {
     let manifest =
@@ -366,7 +390,7 @@ fn precompiled_cache_tracks_bytes_and_rejects_modified_entries() {
     std::fs::write(entry, native).unwrap();
     assert!(!cache.compile(engine, &one).unwrap().1);
     assert!(!cache.compile(engine, &two).unwrap().1);
-    let no_fuel = Engine::new(&engine_config(false)).unwrap();
+    let no_fuel = Engine::new(&engine_config(false, false)).unwrap();
     assert!(!cache.compile(&no_fuel, &one).unwrap().1);
 }
 
@@ -439,7 +463,10 @@ fn cache_rejects_cache_supplied_keys_linked_paths_and_oversize_entries() {
     assert!(host.cache.is_none());
     assert!(
         !host
-            .prepare(&Manifest::parse(MANIFEST).unwrap(), &original)
+            .prepare(
+                &Manifest::parse(MANIFEST).unwrap(),
+                script_host::Source::Wasm(&original),
+            )
             .unwrap()
             .1
             .cache_hit
@@ -480,7 +507,7 @@ fn measure_fuel_and_host_call_cost() {
     )
     .unwrap();
     let run = |fuel, with_host| {
-        let engine = Engine::new(&engine_config(fuel)).unwrap();
+        let engine = Engine::new(&engine_config(fuel, false)).unwrap();
         let component = Component::new(&engine, &wasm).unwrap();
         let mut linker = Linker::new(&engine);
         linker
@@ -709,4 +736,94 @@ fn gameplay_storage_transfer_accepts_full_budget_and_traps_oversized_lift() {
         host.snapshot()["hello"].storage["k"].len(),
         MAX_STORAGE_BYTES - 1
     );
+}
+
+#[test]
+fn raw_wasm_rejects_exceptions_and_gc_while_allowing_ordinary_components() {
+    let exn_wasm = fixture(
+        "",
+        "(tag $e)",
+        "block $catch try_table (catch $e $catch) throw $e end end",
+        "",
+        "",
+    );
+    // Confirm the exception-using component is valid when exceptions are enabled.
+    Component::new(script_host_engine().unwrap(), &exn_wasm).unwrap();
+
+    let v01 = Manifest::parse(MANIFEST).unwrap();
+    let v02 = Manifest::parse(&MANIFEST.replace("api = \"0.1\"", "api = \"0.2\"")).unwrap();
+    for manifest in [&v01, &v02] {
+        let mut h = host();
+        let error = h.load(manifest, &exn_wasm).unwrap_err();
+        assert!(format!("{error:#}").contains("exceptions"), "{error:#}");
+        assert!(!h.gameplay_active("hello"));
+    }
+
+    let exn_dir = tempfile::tempdir().unwrap();
+    std::fs::write(exn_dir.path().join("codemod.toml"), MANIFEST).unwrap();
+    std::fs::write(exn_dir.path().join("mod.wasm"), &exn_wasm).unwrap();
+    let exn_pkg = Package::open(exn_dir.path()).unwrap();
+    let check_err = host().check(&exn_pkg).unwrap_err();
+    assert!(
+        format!("{check_err:#}").contains("exceptions"),
+        "{check_err:#}"
+    );
+
+    let exn_cache_dir = tempfile::tempdir().unwrap();
+    let exn_cache = Cache::open(CacheTrust::ephemeral(exn_cache_dir.path()).unwrap()).unwrap();
+    assert!(exn_cache.compile(engine().unwrap(), &exn_wasm).is_err());
+    assert!(exn_cache
+        .compile(engine().unwrap(), script_host::bundled())
+        .is_err());
+
+    let gc_wasm = fixture("", "(type $s (struct))", "", "", "");
+    let gc_err = host().load(&v01, &gc_wasm).unwrap_err();
+    assert!(format!("{gc_err:#}").contains("gc"), "{gc_err:#}");
+    assert!(Component::new(script_host_engine().unwrap(), &gc_wasm).is_err());
+
+    // Ordinary raw Wasm control (0.1 & 0.2, check, cache miss/hit, gameplay, and visual tick).
+    let ok_wasm = fixture("", "", "", "nop", "");
+    let ok_manifest_str = format!("{MANIFEST}\npermissions = [\"visual.bones\"]");
+    let ok_dir = tempfile::tempdir().unwrap();
+    std::fs::write(ok_dir.path().join("codemod.toml"), &ok_manifest_str).unwrap();
+    std::fs::write(ok_dir.path().join("mod.wasm"), &ok_wasm).unwrap();
+    let ok_pkg = Package::open(ok_dir.path()).unwrap();
+
+    let cache_dir = tempfile::tempdir().unwrap();
+    let mut h1 = Host::new(
+        Some(CacheTrust::ephemeral(cache_dir.path()).unwrap()),
+        777,
+        Duration::from_secs(123),
+    )
+    .unwrap();
+    assert!(!h1.check(&ok_pkg).unwrap().cache_hit);
+    h1.load(&ok_pkg.manifest, &ok_wasm).unwrap();
+    assert!(h1.gameplay_active("hello"));
+    assert!(h1.visual_active("hello"));
+    assert!(h1.ticker.is_some());
+    assert!(h1.config_changed("hello", "x").unwrap().is_some());
+    // Memory/liveness control, not wall-clock time (#7120).
+    h1.visual_epochs = u64::MAX / 2;
+    h1.visual_frame_with_clock(0.016, Duration::from_millis(2), || Duration::ZERO);
+    assert!(h1.visual_active("hello"));
+
+    let ok_v02_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        ok_v02_dir.path().join("codemod.toml"),
+        ok_manifest_str.replace("api = \"0.1\"", "api = \"0.2\""),
+    )
+    .unwrap();
+    std::fs::write(ok_v02_dir.path().join("mod.wasm"), &ok_wasm).unwrap();
+    let ok_v02_pkg = Package::open(ok_v02_dir.path()).unwrap();
+    let mut h2 = Host::new(
+        Some(CacheTrust::ephemeral(cache_dir.path()).unwrap()),
+        777,
+        Duration::from_secs(123),
+    )
+    .unwrap();
+    assert!(h2.check(&ok_v02_pkg).unwrap().cache_hit);
+    h2.load(&ok_v02_pkg.manifest, &ok_wasm).unwrap();
+    assert!(h2.gameplay_active("hello"));
+    assert!(h2.visual_active("hello"));
+    assert!(h2.config_changed("hello", "x").unwrap().is_some());
 }

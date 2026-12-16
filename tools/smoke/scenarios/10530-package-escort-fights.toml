@@ -1,0 +1,13 @@
+[[scenario]]
+name = "package-escort-fights"
+source = "An escort joins its charge's fights (fnv-game provocation.rs escorts_assist; docs/spec-notes/packages.md §3.1)"
+note = "the package-escort setup (a Goodsprings settler 256 units from the player given GomezEscortToAtrium, whose charge is the player); at 7 s Victor (VVictorFaction, neutral to the settler and the player) is put 700 units off and set on the player with StartCombat; the player is in god mode. The settler, which would leave Victor alone, takes up the player's fight against him. VictorREF 0x00103DFE is initially disabled, so it is enabled at 6.5 s: since 315b3c9b6 (PR #5463) a fight with an attacker not in the world is dropped"
+areas = ["ai", "packages", "combat"]
+paths = ["crates/fnv-game/src/provocation.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:GoodspringsSettler01Ref:player:256:0:0,4:call:GoodspringsSettler01Ref:AddScriptPackage:GomezEscortToAtrium,6.5:call:VictorREF:Enable,7:moveto:VictorREF:player:700:0:0,8:call:VictorREF:StartCombat:player" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler01Ref"]
+run_seconds = 40
+expect = [
+  "GoodspringsSettler01Ref: package GomezEscortToAtrium",
+  { re = 'provocation: GoodspringsSettler01Ref 0x00104F03 helps the player against VictorREF 0x00103DFE', label = "the escort takes up the player's fight against Victor" },
+]

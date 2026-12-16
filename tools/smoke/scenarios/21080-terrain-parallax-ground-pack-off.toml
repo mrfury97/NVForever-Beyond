@@ -1,0 +1,39 @@
+[[scenario]]
+name = "terrain-parallax-ground-pack-off"
+source = "[design, #3322] engine/nvforever/src/terrain.rs \"Parallax\", docs/spec-notes/pbr-materials.md \"Terrain layers: parallax\": the generated ground sets mounted (NVF_PLAY_TEST_PBR_GROUND_PACK, engine/nvforever/src/main.rs:1366) and the Terrain parallax switch off: the folded materials hold the height maps (terrain.rs folded_material) but no pipeline carries TERRAIN_PARALLAX and the switch never logs on (terrain.rs sync_parallax), and the readback (NVF_PLAY_TEST_TERRAIN_PARALLAX_AB in hold mode on its own spot, engine/nvforever/src/terrain_parallax_ab.rs) finds the ground at the centre still at the same grazing and head-on poses as terrain-parallax-ground-pack, on ground the march would move, which also shows that what that scenario measures as moved is not the view changing by itself"
+areas = ["renderer", "graphics", "terrain", "textures"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_parallax_ab.rs", "engine/nvforever/src/terrain_parallax_ab/",
+  "engine/nvf-assets/src/pbr_field/ground.rs", "engine/nvf-assets/src/pbr_field/ground/", "engine/nvf-assets/src/texture.rs", "engine/nvf-assets/src/authored.rs",
+  "engine/nvf-assets/src/data.rs", "crates/fnv-pbr/",
+]
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "1", NVFOREVER_HOME = "terrain-parallax-ground-off-home", NVF_PLAY_TEST_SHOT_DIR = "terrain-parallax-ground-pack-off-shots", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PIPELINE_DEFS = "1", NVF_PLAY_TEST_TERRAIN_PARALLAX_AB = "9:grazing:hold,40:head-on:hold" }
+# Authored materials on (so the height maps load), Terrain parallax off, eye adaptation off.
+args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,no-eye-adaptation"]
+run_seconds = 75
+timeout = 240
+expect = [
+  { re = 'pbr ground pack: [1-9]\d* height-only sets for the landscape textures \(\d+ generated files, depth 0\.08\) written under ', count = 1, label = "the generated ground sets are mounted" },
+  "authored materials: on",
+  { re = 'terrain: the first 6 texture layers of a quadrant are folded into its base', label = "the GPU folds the layers (bindless)" },
+  { re = 'terrain: first folded material with authored height maps: [1-6] of [1-6] layers', count = 1, label = "the folded materials hold the generated height maps with the switch off too" },
+  { re = 'pipeline \d+ shader-defs: ', label = "pipelines were logged with their definitions (so the absence of TERRAIN_PARALLAX below means something)" },
+  { re = 'test aid NVF_PLAY_TEST_TERRAIN_PARALLAX_AB: 2 sequences of three shots: 9 s \(hold, grazing\), 40 s \(hold, head-on\)', count = 1 },
+  { re = 'terrain parallax ab: spot \(-?\d+, -?\d+, -?\d+\) for the readback, .*shifted share (0\.9\d|1\.00)', count = 1, label = "the same kind of spot as the switch-on run" },
+  { re = 'terrain parallax ab at 9 s: under the centre: the landscape at .* shifted share (0\.[5-9]\d|1\.00)', count = 1, label = "grazing: the centre is on ground the march would move" },
+  { re = 'terrain parallax ab at 40 s: under the centre: the landscape at .* shifted share (0\.[5-9]\d|1\.00)', count = 1, label = "head-on: likewise" },
+  { re = 'terrain parallax ab at 9 s: shot [abc] with the switch off \(held\)', count = 3, label = "the switch stays off for every shot" },
+  { re = 'terrain parallax ab at 9 s \(hold\): .*; still$', count = 1, label = "grazing, switch off: the ground at the centre does not move" },
+  { re = 'terrain parallax ab at 40 s \(hold\): .*; still$', count = 1, label = "head-on, switch off: still" },
+]
+forbid = [
+  { re = 'shader-defs: .*TERRAIN_PARALLAX', label = "no material takes the parallax pipeline with the switch off, though they hold height maps" },
+  { re = 'terrain: parallax on', label = "the switch is never on" },
+  { re = 'graphics: .*terrain parallax', label = "the switch is off from the start" },
+  { re = 'terrain parallax ab at .*: switch (on|off)$', label = "hold mode never touches the switch" },
+  { re = 'terrain parallax ab at .*; (moved|changed|bare|unclear|unsettled|flat)$', label = "a readback that is not still, or not on ground the march would move" },
+  { re = 'terrain parallax ab.*FAIL', label = "a held sequence that found no spot or could not be measured" },
+  { text = "pbr ground pack: FAIL", label = "the ground pack was not written (switch-off run)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]
+note = "The same start, spot search and poses as terrain-parallax-ground-pack (round 2, 2026-11-22), not yet checked by a run. The shots are saved as terrain-parallax-ground-pack-off-shots/terrain_parallax_ab_<seconds>s_<a|b|c>.png."

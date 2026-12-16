@@ -1,0 +1,12 @@
+[[scenario]]
+name = "aim-pixel-velocity-read"
+source = "second half of the Pixel Velocity Match round trip: a new start in aim-pixel-velocity-write's home loads both stored Pixel Velocity Match toggles from NVForever.ini"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/bindings.rs"]
+env = { NVFOREVER_HOME = "aim-pixel-velocity-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 12
+expect = [
+  # 162 lines: Pixel Velocity Match adds two INI lines (on top of Vanity Camera #6799 and Push to Talk).
+  { re = 'controls: 162 of 162 line\(s\) read from .*NVForever\.ini, 3 changed: Input Device Controller, Mouse Aim Pixel Velocity Match 1, \[Controller\] Stick Aim Pixel Velocity Match 1; input device Controller', label = "both stored Pixel Velocity Match toggles are read back at start" },
+]

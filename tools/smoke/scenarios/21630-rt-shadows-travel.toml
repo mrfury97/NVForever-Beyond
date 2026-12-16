@@ -1,0 +1,36 @@
+[[scenario]]
+name = "rt-shadows-travel"
+source = "[design, #3009 RT look S1a, review item 3] docs/design/rt-shadows.md: the hard shadows (the arm whose NIF main passes take RT pipelines of their own once the view has the bindings) with travels made right after the screen lifts (the console's coc, test aid NVF_PLAY_TEST_CONSOLE), from Doc Mitchell's house into the Prospector Saloon and back, while the view's RT pipelines are still being made: each visit's room is bound for its own view only (every line that binds names the room's visit and the view's, and they agree), an RT pipeline is queued or compiling (not failed) between the first travel and 60 frames after the saloon's view has its structure (said in the travel's line), the destination's own room and probe answer after each travel, no RT pipeline is of a prepass or a shadow pass, and the run is clean. Covers in a run what a unit test cannot without a ray-query device: Bevy's specialization across a travel with RT pipelines pending"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The first travel goes 0.2 s after the screen lifts. The RT pipelines are asked for only once a view has the bindings, so the travel's watch goes on 60 frames past the saloon's binding (render.rs `WATCH_FRAMES`); the loading screen's prewarm makes everything else."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs",
+  "engine/nvforever/src/rtgi_volume/entry/live/render.rs", "engine/nvf-assets/src/nif_material.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "0.2:coc GSProspectorSaloonInterior;0.4:close;8:coc GSDocMitchellHouse;8.2:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  "test aid NVF_PLAY_TEST_CONSOLE: coc GSProspectorSaloonInterior",
+  { re = 'rt shadows: on for the world view: [0-9A-F]{8} visit 1: its room bound at binding 58, the slotted lamps. visibility traced at half resolution \(the view in [0-9A-F]{8} visit 1\)', label = "the saloon's room (visit 1) on its own view (rt-shadows-travel)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit 1: the probe ray met .*the view in [0-9A-F]{8} visit 1\)', label = "the saloon's own probe answered in its own visit (rt-shadows-travel)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit 1: the view.s structure given after a travel with up to [1-9]\d* RT pipelines queued or compiling from the travel to \d+ frames after it, \d+ at the crossing \(.*; the cell its travel asked for: yes\)', label = "an RT pipeline queued or compiling for the saloon's view after the first travel, the visit the saloon the travel asked for (rt-shadows-travel)" },
+  "test aid NVF_PLAY_TEST_CONSOLE: coc GSDocMitchellHouse",
+  { re = 'rt shadows: on for the world view: [0-9A-F]{8} visit 2: its room bound at binding 58, the slotted lamps. visibility traced at half resolution \(the view in [0-9A-F]{8} visit 2\)', label = "the house's room again (visit 2) on the new visit's view (rt-shadows-travel)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit 2: the probe ray met .*the view in [0-9A-F]{8} visit 2\)', label = "the new visit's own probe answered in it (rt-shadows-travel)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit 2: the view.s structure given after a travel with up to \d+ RT pipelines queued or compiling .*; the cell its travel asked for: yes\)', label = "the house the second travel asked for (rt-shadows-travel)" },
+]]
+expect = [
+  { re = 'rt shadows: (?P<v>[0-9A-F]{8} visit \d+): the room bound for the effects \(.*\), a probe ray sent from the eye \(the view in (?P=v)\)', min = 2, label = "a room bound for the effects on each visit after a travel, its own (rt-shadows-travel)" },
+]
+forbid = [
+  { re = 'rt shadows: on for the world view: (?P<r>[0-9A-F]{8} visit \d+): its room bound at binding 58, .*\(the view in (?!(?P=r)\))', label = "a room on another visit's view (rt-shadows-travel)" },
+  { re = 'rt shadows: (?P<r>[0-9A-F]{8} visit \d+): the room bound for the effects .*\(the view in (?!(?P=r)\))', label = "a room bound for the effects in another visit (rt-shadows-travel)" },
+  { text = "the room was not bound for the effects", label = "a binding failed (rt-shadows-travel)" },
+  { re = ' RT main-pass pipelines ready, \d+ failed, [1-9]\d* RT prepass or shadow pipelines', label = "an RT pipeline of a prepass or a shadow pass (never given the bindings) (rt-shadows-travel)" },
+  { re = ' RT main-pass pipelines ready, [1-9]\d* failed,', label = "a failed RT pipeline (rt-shadows-travel)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (rt-shadows-travel)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-travel)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-travel)" },
+]

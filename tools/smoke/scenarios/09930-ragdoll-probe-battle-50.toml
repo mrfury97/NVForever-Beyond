@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ragdoll-probe-battle-50"
+source = "#2083 probe (round 1): in the 50-a-side battle most corpses were held at rest still moving instead of settling by themselves, while a lone test drop settles in about 1.2 s; one `ragdoll probe:` line per ragdoll set at rest says what woke it, the hits it took while awake, its moving bones and what it touched (another corpse, a loose object, the ground) as its settle began and when it was held (engine/nvforever/src/ragdoll.rs probe, fnv_phys PhysWorld::ragdoll_contacts)"
+note = "the profile campaign's battle-50 layout (tools/profile/campaign.toml, tools/stress battle.py layout): 50 NCR troopers west and 50 Legion raiders east of the Goodsprings road spot, the god-mode, unseen player 1,800 units south looking north, the stress launch's aids; a findings probe: the checks show the lines are there, the main session reads them; one check holds #2083's fix (fresh corpses settle by themselves)"
+areas = ["ragdoll", "physics"]
+paths = ["engine/nvforever/src/ragdoll.rs", "crates/fnv-phys/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_STRESS = "1", NVF_PLAY_TEST_RAGDOLL_PROBE = "1", NVF_PLAY_TEST_BATTLE = "5;LvlNCRTrooper:50:-69875:4800;LvlLegionRaiderMelee:50:-66875:4800" }
+args = ["--cell", "Goodsprings", "--pos=-68375,3000,9000", "--heading", "0", "--hour", "12", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 120
+expect = [
+  { re = 'stress battle: 2 groups, (?P<n>\d+) fighters', range = [60, 100], label = "the battle is placed" },
+  { re = 'ragdoll probe: actor [0-9A-F]{8} (slept|held still|held calm after settling|held moving at its time limit|held calm at its time limit|held calm in slow motion) \(', min = 10, label = "a probe line for each ragdoll set at rest" },
+  { re = 'ragdoll probe summary: ', label = "the probe's totals at exit" },
+  { re = 'ragdolls: .* held at their time limit after settling: \d+ still moving, \d+ of them crowded to 3 s, and \d+ calm by then;', label = "the exit report splits the holds at the time limit into still moving and calm by then (#2083)" },
+  { re = 'ragdoll probe: actor [0-9A-F]{8} [^(]+\(fresh[^,]*, [0-2]\.\d s awake of', min = 12, label = "fresh corpses come to rest within 3 s, their joints holding their stored friction (#2083: 1-6 a run before, 18-20 after)" },
+]

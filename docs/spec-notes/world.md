@@ -631,10 +631,9 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
     0 the Mojave's weather never changes by itself, as the unmodded game's is known not
     to]. The roll's random numbers come from a splitmix64 stream seeded by
     `--weather-seed` (a fixed default, so every run rolls alike) and kept in saves.
-  - The change fades over `WEATHER_FADE_HOURS` (0.5 game hours, a placeholder: WTHR DATA
-    "trans delta", whose unit is not known; SetWeather's wiki page says the vanilla
-    transition is at most 30 s) while the game clock runs, and is at once at the start, on
-    a worldspace change and without a clock.
+  - The change fades over the incoming weather's transition (0.01 + 0.24 × Trans Delta ÷
+    255 game hours; "Weather transitions and glare" below) while the game clock runs, and
+    is at once at the start, on a worldspace change and without a clock.
   - A script's weather (SetWeather, ForceWeather) shows until the next roll; with the
     override flag until ReleaseWeatherOverride [documented: GECK wiki
     SetWeather/ForceWeather "the weather will change back in the normal fashion
@@ -1613,11 +1612,40 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
 - **Trans Delta** (WTHR DATA byte 3) [documented: GECK wiki SetWeather, "the transition
   time is effected by the Trans Delta setting of the weather"; SetWeatherTransitionTimeOverride,
   the Trans Delta "effectively limits the transition time to 30 seconds max", real-time
-  seconds]. Values [observed]: every New Vegas weather 255; Fallout 3 leftovers 0 (19),
-  87, 122. As built [hypothesis: the time grows with the byte]: a change to a weather
-  fades over 30 × delta ÷ 255 real seconds (255: the documented 30 s; 0: at once), as
-  game hours at the default TimeScale 30 [documented: GECK wiki TimeScale]. It replaces
-  the placeholder half game hour.
+  seconds]. Values [observed: `fnvtool esm fields` over FalloutNV.esm and the DLCs, #5491]:
+  the vanilla New Vegas load order has 255 ×58, 0 ×29, 15 ×6, 120 ×3, 122 and 87 (not
+  every weather 255, as this note said before); Fallout 3 and its DLCs 255 ×22, 0 ×17,
+  176 ×2, 87 ×2, 122 and 178. 0 is all eight Dead Money weathers, HVDustStorm, The Pitt's,
+  Old World Blues' crystal weather, Lonesome Road's nuke weather and the Fallout 3 / TTW
+  ones; 15 is Lonesome Road's Divide weathers.
+- **Fade length, measured** [observed: capture 2026-12-03, #5491; FalloutNV.exe with xNVSE
+  and JIP LN, Goodsprings, GameHour 12; ForceWeather the start weather, SetWeather the
+  target, both with the override, `GetCurrentWeatherPercent` and `GetCurrentTime` read
+  every 6 frames; real seconds = game hours × 3600 ÷ timescale]:
+
+  | Target (Trans Delta) | Timescale | 0 → 1 | Game hours |
+  |---|---|---|---|
+  | NVUrbanClear (255) | 30 | 30.00 s | 0.2500 |
+  | NVWastelandClear (255) | 120 | 7.50 s | 0.2501 |
+  | NVUrbanClear (255) | 10 | 90.00 s | 0.2500 |
+  | HVDustStorm (0) | 30 | 1.20 s | 0.0100 |
+  | NVDLC01VillaWeather (0) | 30 | 1.20 s | 0.0100 |
+  | NVWastelandClear (255), from HVDustStorm (0) | 30 | 30.00 s | 0.2500 |
+  | NVDLC04DivideWeather (15) | 30 | 2.90 s | 0.0242 |
+  | NVDLC04HRWeatherClear (120) | 30 | 14.75 s | 0.1229 |
+
+  The percent rises linearly from the frame after SetWeather (largest deviation from a
+  straight line 0.003); the fade follows game time (0.25 game hours for 255 at timescale
+  10, 30 and 120); the target weather's Trans Delta sets the length, not the outgoing
+  one's. The walking region change of run15b_w (above, 0.033/s, about 30 s for a 255
+  weather) is the same fade.
+- **As built** (`fnv_world::sky::Weather::transition_hours`, the engine's `advance_fade`):
+  a change to a weather fades over 0.01 + 0.24 × Trans Delta ÷ 255 game hours (0: 0.01,
+  1.2 s at timescale 30; 15: 0.0241; 120: 0.1229; 255: 0.25, 30 s) [observed: the four
+  measured Trans Delta values, each within 0.0001 game hours; hypothesis: a straight line
+  between them, untested at 87, 122, 176 and 178]. `transition_seconds` is the same at
+  timescale 30. SetWeatherTransitionTimeOverride gives real seconds and is turned into game
+  hours at timescale 30, as before.
 - **Sun Glare** (byte 4): every New Vegas weather 54; others 0, 127, 176, 255
   [observed]. The glare's strength was fitted on New Vegas skies, so it is scaled by
   Sun Glare ÷ 54 [hypothesis], blended across a weather fade.
@@ -1676,6 +1704,28 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   - Not checked: the fog clip distance's interplay, Honest Hearts' and the other add-ons'
     worldspaces (Honest Hearts' archive is a lab holdout), the underwater fog (still
     linear, water.md).
+
+### Lamps above the water on the bed seen through it (#4829, 2026-12-13)
+
+Code: `engine/nvforever/src/water.wesl` (`lamps_through_water`, `water_transmission`), CPU
+mirror in `water.rs` (`lamp_transmission`, `lamps_kept`).
+
+- **What was seen** [observed: issue #4829, Boulder Beach, `--graphics vanilla`]: a shot
+  fired from the bank into the shallows brightened the lakebed seen through the water for
+  the muzzle flash's time; with `DisableMuzzleFlashLights 2` it did not.
+- **Why**: the bed behind the surface is the opaque pass's picture, lit there by every
+  lamp as if no water lay between them; the water's body takes the same lamp only at the
+  surface. A close lamp therefore lit the bed more than the water over it.
+- **Now** [design]: in the display-value lighting sum the light a lamp above the surface
+  gives a submerged receiver loses, on its straight path under the surface, what the view
+  ray loses over the same length (the above fog's opacity ramp and, for cell water, the
+  shallow tint). The receiver's colour is scaled by the share of its sum that is left
+  (the bed taken as facing up; no shadows in the estimate). The water's opacity, the
+  fog's transmission of the view ray, the sun and the ambient light are unchanged. The
+  Physical lighting row is left as it was (its ambient is image-based; not estimated).
+- **Not known** [hypothesis]: how strongly the original lights submerged terrain with a
+  lamp above the water. A same-shot comparison in the original (the issue's steps)
+  would settle the strength.
 
 ### Under-water colour (#2916, 2026-11-18)
 
@@ -1754,6 +1804,34 @@ Code: `crates/fnv-world/src/sky.rs` `time_keys`, `NIGHT_KEY_BEYOND`.
   sky colours by the hour against the table above, and the parity lab's
   `L3.frame.goodsprings_dusk` frame (19:06).
 
+### Dawn glow and the climate's sunrise (#5857, 2026-12-11)
+
+Code: `engine/nvforever/src/sky.rs` `dawn_glow_share`, `SkyState::twilight_colours`.
+
+- **The data** [documented: FalloutNV.esm CLMT NVDefaultClimate TNAM, fnvtool esm decode]:
+  sunrise begin 36, end 48, sunset begin 108, end 120 (06:00, 08:00, 18:00, 20:00).
+- **The original** [observed: o35_uw_dawn, the table above]: 45° up over Lake Mead the sky is
+  (5, 6, 11) at night, (9, 10, 17) at 05:32 and (66, 60, 77) at 06:02; at dusk still
+  (59, 51, 59) at 20:06 and night by 20:36. So the dawn sky stays near night until the
+  climate's sunrise, while the dusk sky is lit past sunset end. Nothing was taken at the
+  horizon or between 05:32 and 06:02: observer check 5857-dawn-horizon-before-sunrise.
+- **Ours before** [observed, NVForever, NVWastelandClear, Physical lighting, 1280×720]: the
+  physical sky's twilight glow (a band along the whole horizon in the weather's sunrise
+  colours, `atmo_luts::twilight_glow`) opened with the sun 6.3° under the horizon, about
+  05:39. 45° up over Lake Mead at 05:50 (59, 50, 55), the sky over the eastern hills
+  (107, 89, 88), against (18, 20, 25) at 04:32: the bright band of player report
+  R-R84VRK45 at 05:53. The display-value sky (the default) has no band: 45° up (12, 13, 19)
+  at 04:32, (23, 22, 29) at 05:32, (60, 53, 63) at 06:02, (95, 81, 93) at 06:32, close to
+  the original's rise; at 05:50 outside Goodsprings the volumetric medium on or off changes
+  the horizon by at most 1 per channel.
+- **As built** [hypothesis: no glow before the climate's sunrise]: in the morning the glow's
+  colours are held at 0 until sunrise begin and come in over the next 0.05 h (three game
+  minutes); the evening glow is unchanged. Since the physical horizon colour (the fog's and
+  the volumetric medium's colour under Physical lighting) and the sky's image-based light
+  take the same colours, they follow. Ours after, the same views: 05:50 45° up (39, 33, 35),
+  over the eastern hills (69, 56, 50), what is left the scattering integral's own light
+  with the sun 3° down; 06:02, 06:32 and 20:02 as before.
+
 ### Sunlight Dimmer (Old World Blues comparison F1, 2026-10-23)
 
 - **Where it is** [documented: xEdit wbDefinitionsFNV.pas IMGS DNAM, IMAD]: the twelfth
@@ -1806,6 +1884,60 @@ Code: `crates/fnv-world/src/sky.rs` `time_keys`, `NIGHT_KEY_BEYOND`.
   (the reference would then be the day value 1.21 alone: sunrise × 1.36, night × 0.91).
   The Mojave fit's per-hour sun factors (0.9-1.2 at 07:36 against 0.5 at 09:06) lean that
   way but are noisy; not changed without a check against Mojave sunrise frames.
+
+### Dead Money's East Town weather in the Mojave (#6054, 2026-12-11)
+
+- **The report** [observed: player report, `sky:` lines]: a mod climate `AADNClimate`
+  brought `NVDLC01EastTownWeather` to WastelandNV; by Ringo's gas station at 09:15 the sky
+  was red and the ground black. Its lines read fog 0..30000 power 0.35, brightness 1.21,
+  tint (0.05, 0.03, 0.06) at 0.33. Neither comes from the masters: the record's fog is
+  350..15000 at 0.34 (below), and with NVDefaultExterior's tint (0.98, 0.57, 0.00) at 0.33
+  as the base no adapter tint averages to that colour (the colours average by amount,
+  "Adapter tint" in §6: an adapter at 0.33 or less leaves the amount at 0.33 and the red
+  at 0.98 x 0.33 / (0.33 + 0.33) = 0.49 or more). So a plugin overrode the weather and the base image space or its
+  traits too; the report does not name it [hypothesis].
+- **The records** [observed: `fnvtool esm decode`, DeadMoney.esm]. `NVDLC01EastTownWeather`
+  (0x010124C5): `NVDLC01EastTownIS` (0x010126C6) at all six times; cloud layers 0-2
+  `sky\alpha.dds`, layer 3 `sky\wastelandcloudcloudyupper01.dds`; fog 350..15000, power
+  0.34 day and night; flag Pleasant. Its colours (sunrise, day, sunset, night, high noon,
+  midnight): sky-upper (218, 126, 190) and fog (81, 62, 113) at every time; ambient (117,
+  75, 137) by day, (61, 39, 69) at the other five; sunlight (56, 30, 62) at every time,
+  about a fifth of NVWastelandClear's day sunlight; sun (255, 196, 136); sky-lower (142,
+  51, 101); horizon (239, 190, 198), (235, 175, 186) at sunset. The adapter's time-0 keys
+  (`\x00IAD`..`\x14IAD`, multiply + add): blur radius x4, skin dimmer x0.4, Target LUM x3,
+  Bright Scale x5, Bright Clamp x0.9, LUM Ramp No Tex x0.7, Sunlight Dimmer +0.2,
+  saturation x0.65, track 0x12 x1.7, track 0x13 x1.025 + 0.2, brightness x0.85; tint
+  (0.95, 0.36, 0.45) at 0.57; fade colour (0.48, 0.62, 0.84) at 0.10. Its climate
+  `NVDLC01EastTownClimate` lists the weather alone at 100; sunrise 06:00-08:00, sunset
+  18:00-20:00. `NVDLC01EastTownS` (Salida del Sol South) takes the Mojave's image space,
+  INAM 0x0008809D (NVDefaultExterior).
+- **Ours with the masters** [observed: smoke `dlc-weather-mojave-ground`, the report's
+  place (-74588, 4647, 8770), 09:15, 8 degrees below level; mean colours of the top three
+  tenths and of the rows 55-80 % down, `NVF_PLAY_TEST_SHOT_LEVELS`]: grade saturation
+  0.71, contrast 1.33 around 0.34, brightness 0.85, tint (0.96, 0.44, 0.29) at 0.57, sun
+  x1.07, Target LUM 4.2. Sky (103, 51, 52) and (100, 48, 51), ground (15, 1, 4) facing
+  north and (12, 1, 3) facing south under the canopy. Without the grade (`--no-grade`) the
+  ground is (38, 24, 42) and (33, 22, 37); with the grade and no eye adaptation (8, 0, 1)
+  and (5, 0, 1). Salida del Sol at (0, 0), same weather and hour: ground (32, 7, 12)
+  graded, (67, 40, 69) without the grade. Under NVWastelandClear without the grade the
+  report's place gives (55, 57, 58) and (42, 45, 46), Salida del Sol (99-105, 96-102,
+  94-98). So the weather is read and applied in the Mojave as at East Town; the report's
+  place is about half as bright as Salida del Sol's square under any weather (the
+  canopy's shade, darker ground), and the grade's contrast around 0.34 takes the darker
+  ground to near black: display values under about 0.26 fall towards 0.
+- **Not known**: whether the original draws that place as dark. Its HDR eye adaptation
+  under the adapter's Target LUM x3 may lift the dim picture more than ours (a lift of
+  0.85 EV per EV under the reference, §6 "Eye adaptation"), and the contrast
+  formula on display values is a hypothesis ("Image space" in §6). Observer check
+  6054-dead-money-weather-in-the-mojave asks for the original's frames at the report's
+  place and at Salida del Sol; the eye adaptation or the grade is changed only against
+  them.
+- **The log** (2026-12-11): `sky: sources: climate ... weather ... adapters (...) image
+  space ...` names each record with its form ID and the plugins that carry it, the last
+  one's record being the one read, and the adapter per time of day, whenever the climate,
+  the weather or the worldspace's image space changes outdoors
+  (`fnv_world::imagespace::grade_sources`) [design]. A report like this one then names
+  the plugin that changed the weather or the image space.
 
 ### Live session `IMGS` traits, `SetCellImageSpace`, exterior `WTHR` fog, and GMSTs
 

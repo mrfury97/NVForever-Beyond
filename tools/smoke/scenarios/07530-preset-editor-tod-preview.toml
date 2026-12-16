@@ -1,0 +1,28 @@
+[[scenario]]
+name = "preset-editor-tod-preview"
+source = "[design] #7524 stage 4 slice 4: curated opt-in built-in presets Mojave Clarity and Desert Noir apply live under Physical lighting, and the editor's outdoor Preview Hour scrubs sunset and night live without rolling weather or mutating the game clock, restoring the saved hour on Reset and Esc close"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/tone_presets.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/worldspace.rs", "engine/nvforever/src/preset_editor/"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "6:8", NVF_PLAY_TEST_SETTINGS = "6.5:page,7:bind:Visual Preset Editor=F8", NVF_PLAY_TEST_KEYS = "9.5:f8,17:esc", NVF_PLAY_TEST_PRESET_EDITOR = "10.5:pick=Mojave Clarity,11.5:hour=18.5,12.5:pick=Desert Noir,13.5:hour=23.0,14.5:hour=reset,15.5:hour=6.5" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12.35", "--graphics-only", "physical-pbr,glow,bloom,light-shafts,desert-haze", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 20
+order = [[
+  { re = 'visual preset editor: open \(active .+\)', label = "the binding opens the editor outdoors" },
+  { text = "visual preset editor: active Mojave Clarity", label = "the editor picks built-in Mojave Clarity" },
+  { text = "tonemapping presets: Mojave Clarity (curve agx", label = "Mojave Clarity applies AgX, sharpening, and lighter haze live" },
+  { re = 'visual preset editor: preview hour 18\.50 \(saved 12\.[345]', label = "Preview Hour scrubs to sunset while saving the outdoor game clock" },
+  { text = "visual preset editor: active Desert Noir", label = "the editor picks built-in Desert Noir" },
+  { text = "tonemapping presets: Desert Noir (curve blender_filmic", label = "Desert Noir applies Blender Filmic, grain, vignette, and lighting live" },
+  { re = 'visual preset editor: preview hour 23\.00 \(saved 12\.[345]', label = "Preview Hour scrubs to night while keeping the original saved hour" },
+  { re = 'visual preset editor: preview hour restored \(12\.[345]', label = "Reset Time restores the saved outdoor hour" },
+  { re = 'visual preset editor: preview hour 6\.50 \(saved 12\.[345]', label = "Preview Hour scrubs again to dawn" },
+  { re = 'visual preset editor: preview hour restored \(12\.[345]', label = "Esc close automatically restores the saved outdoor hour" },
+  { re = 'visual preset editor: closed$', label = "Esc closes the editor cleanly" },
+]]
+forbid = [
+  { text = "visual preset editor: not now", label = "the editor refused to open" },
+  { text = "display clip kept", label = "curve override should not be held under Physical lighting" },
+  { re = 'stray entity command.*bevy_egui' },
+  "bevy_egui::render::systems",
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

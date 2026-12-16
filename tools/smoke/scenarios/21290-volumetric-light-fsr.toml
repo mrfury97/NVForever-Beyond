@@ -1,0 +1,33 @@
+[[scenario]]
+name = "volumetric-light-fsr"
+source = "[design, #3032 stage 3] docs/design/volumetric-medium.md (The near grid and the light in the air), engine/nvforever/src/medium_air*.rs and its shaders: the volumetric-light run under FSR Quality at a fixed 1280x720 output (render size 853x480), so the composite works on the reduced main pass (its viewport from MainPassResolutionOverride) with single-sampled depth before the upscaler: the light is wanted, its gate opens, the pipelines compile, the terrain map and the cloud shadow are in use, and the grid pass and the composite draw, without a 'not drawn' reason or a shader, pipeline or rendering error. DLSS needs files a player supplies: no scenario"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/shafts.rs", "engine/nvforever/src/fsr.rs", "engine/nvforever/src/upscaler/**"]
+env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "17.5", "--weather", "NVWastelandClear", "--size", "1280x720", "--fsr", "quality", "--sun-shadows", "--graphics-only", "terrain-shadows,cloud-shadows,volumetric-light"]
+run_seconds = 30
+expect = [
+  "FSR dispatch active: 3.1.4, 853x480 -> 1280x720",
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light under FSR" },
+  { re = 'volumetric medium: light in the air on: grid \d+x\d+x\d+ to \d+ units, ', label = "the gate opens by day outdoors under FSR" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_grid_pipeline', label = "the grid pass compiles under FSR" },
+  { re = 'volumetric medium: light in the air: grid \d+x\d+x\d+ to \d+ units \([\d.]+ MiB in 2 volumes, filter 3x3\)', label = "the volume is made with the filter's second volume under FSR" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_filter_pipeline', label = "the filter pass compiles under FSR" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_compose_pipeline', label = "the composite compiles" },
+  { text = "volumetric medium: light in the air: terrain map in use (", label = "the terrain map is in use under FSR" },
+  { text = "volumetric medium: light in the air: cloud shadow in use (", label = "the cloud shadow is in use under FSR" },
+  { text = "volumetric medium: light in the air: grid pass drawn", label = "the grid pass drew under FSR" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, multisampled depth no)", label = "the light was composed at FSR's render size before the upscaler" },
+]
+forbid = [
+  "FSR dispatch failed",
+  "FSR 3.1 unavailable",
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn under FSR" },
+  { text = "pipeline failed", label = "the grid, filter or composite pipeline failed under FSR" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_', label = "a pipeline of the light failed under FSR" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error with the light under FSR" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the light under FSR" },
+  { text = "failed to process shader", label = "a shader of the light that does not build under FSR" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good under FSR" },
+  { text = "panicked", label = "a panic" },
+]

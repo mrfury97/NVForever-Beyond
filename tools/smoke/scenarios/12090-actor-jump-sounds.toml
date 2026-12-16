@@ -1,0 +1,14 @@
+[[scenario]]
+name = "actor-jump-sounds"
+source = "docs/spec-notes/audio.md §14.2: an actor that steps like a person coming down after 0.4 s or more in the air plays its ground's FST<family>Land, as the player does [hypothesis: by the names; the thresholds design]"
+note = "actor-jumps in play: the player stands by the drop at (-63042, -18384) and Easy Pete, walked by the character controller near him, drops off the ledge link (a step off: no rising take-off, so no Jump sound) and lands about 127 units down"
+areas = ["nav", "actors", "sound"]
+paths = ["engine/nvforever/src/actor_jumps.rs", "engine/nvforever/src/anim_sounds.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-63300,-18600,6800", "--npc-travel", "EasyPeteRef@-63600,-18250,6700=-62800,-18480,6560", "--npc-ledges", "--no-voice", "--no-messages"]
+run_seconds = 70
+expect = [
+  { re = 'nav: EasyPeteRef drops off a ledge', count = 1, label = "Pete drops off the ledge once" },
+  { re = 'anim sounds: actor 00104C80 lands on \w+', label = "his landing plays a landing sound (Easy Pete's own line, review of #1215)" },
+  { re = 'anim sounds: actor 00104C80 jumps on', count = 0, label = "a drop: no jump sound for Pete" },
+]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pipboy-world-map-child-family"
+source = "[observed: run08 captures of MapMenu traits, 2026-11-07] A child using its parent's map shows the whole map family's markers with each worldspace's own ONAM transform (docs/spec-notes/pipboy.md World Map)"
+note = "Freeside's northern worldspace, by --world and a place in it as other Freeside scenarios start; ShowAllMapMarkers and Pip-Boy steps follow pipboy-tmm-discovered. More than 100 shown markers from other worldspaces proves the child is using the family."
+areas = ["pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/read.rs", "engine/nvf-play/src/pipboy/data/model.rs", "docs/spec-notes/pipboy.md", "docs/spec-notes/fast-travel.md"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "4:call:-:ShowAllMapMarkers:1", NVF_PLAY_TEST_PIPBOY = "8:open,9:page=data,10:tab=1,13:close" }
+args = ["--play", "--world", "FreesideNorthWorld", "--pos=2371,-6671,1053", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 20
+order = [[
+  "script: test aid calls ShowAllMapMarkers",
+  { re = 'pipboy data: world map shows (\d+) of \d+ markers', range = [100, 100000], label = "the child displays the family's markers" },
+]]
+expect = [
+  { re = 'pipboy data: world map shows \d+ of (\d+) markers', range = [100, 100000], label = "the total counts the map family" },
+  { re = 'pipboy data: world map shows .*; map family \S+, (\d+) shown from other worldspaces', range = [100, 100000], label = "the child includes more than 100 shown markers from other family worldspaces" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "death-weapon-drop"
+source = "ESM full audit gap 21 (engine/nvf-play/src/combat.rs death_drops): an NPC that dies holding its weapon drops it, with the chance iDeathDropWeaponChance (100 in FalloutNV.esm)"
+note = "Chet is given a .357 and set on the player (GOD) at 3-4 s, then killed by KillActor at 9 s"
+areas = ["combat"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/dropped.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:call:GSChetRef:AddItem:WeapNV357Revolver:1,3.5:call:GSChetRef:EquipItem:WeapNV357Revolver,4:combat:GSChetRef:player,9:call:GSChetRef:KillActor" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'combat: 0x00104C79 died: it drops its .* \(iDeathDropWeaponChance 100\)', label = "Chet drops his revolver as he dies" },
+  { re = 'combat summary: (?P<n>\d+) weapons dropped by actors that died holding them', range = [1, 1], label = "one weapon dropped" },
+  { re = 'collision of dropped 0xFF[0-9A-F]{6} added: .*357revolver.*\(dynamic\)', label = "the dropped revolver gets dynamic collision at once (#1033: it hung in the air)" },
+  { re = 'dropped 0xFF[0-9A-F]{6} came to rest at .*, (?P<n>[\d.]+) below where its collision was added', range = [20, 31], label = "it falls the 30 units it was placed above Chet's feet and lies on the floor" },
+]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "house-camp-securitron-assist"
+source = "#2794: a faction ally of the player with Helps Allies takes up a fight against the player (fnv-game provocation.rs call_allies; docs/design/combat-ai.md section 10.3) [hypothesis: the maintainer's expectation, observer check 217]"
+note = "the Legate's camp scene on the test aids [documented: issue #2794, cited records]: the enable parent VHDLegateCampSecuritronMarker 0x00155DC9 is enabled (it enables the four Securitrons LegateCampSecuritron01REF..04REF 0x00155DC2, C3, C4, C1: VHDSecuritronFaction, PlayerFaction Ally; Unaggressive, Helps Allies), General Oliver (vHDGeneralOliverRef2 0x001483F1) and his five guards (0x001483F5, F4, F6, F8, F7) are enabled, the player is put 500 units from Oliver, then Oliver's greeting (INFO 0x001596C6: unghosts them, Aggression 1, Assistance 2) and the attack choice (INFO 0x0015993C: StartCombat player on Oliver, each Securitron StartCombat on one of guards 1-4, SendAssaultAlarm) run as said lines; god mode. Nobody is given Oliver: a Securitron takes up the player's fight against him by Assistance and fights him. Not run by the writer: whether the camp trigger SCPT 0x001483FA fires on the move and how the guards fall are for the first run to show"
+areas = ["ai", "combat"]
+paths = ["crates/fnv-game/src/provocation.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:enable:0x00155DC9,2.1:enable:0x001483F1,2.2:enable:0x001483F5,2.3:enable:0x001483F4,2.4:enable:0x001483F6,2.5:enable:0x001483F8,2.6:enable:0x001483F7,3:moveto:player:0x001483F1:0:-500:0,10:info:0x001596C6:0x001483F1,12:info:0x0015993C:0x001483F1" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 75
+expect = [
+  { re = 'provocation: \S+ 0x00155DC[1-4] helps the player against \S+ 0x001483F1', label = "a camp Securitron takes up the player's fight against Oliver" },
+  { re = 'npc combat: \S+ 0x00155DC[1-4] fights vHDGeneralOliverRef2 with', label = "a camp Securitron fights Oliver" },
+]

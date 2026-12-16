@@ -18,7 +18,7 @@ from smoke.scenarios import load  # noqa: E402
 class CodeModHello(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.suite = load(HERE / "scenarios.toml")
+        cls.suite = load(HERE / "scenarios")
         cls.scenario = cls.suite.by_name()["codemod-hello"]
 
     def test_launch_passes_package_as_one_arg_and_an_isolated_home(self):

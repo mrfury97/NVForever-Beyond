@@ -187,7 +187,8 @@ pub fn save_given(fos: &Fos, look: &dyn Lookup, plugins: &[String]) -> Result<(V
     }
     if let Some((at, pos, rot)) = p.place {
         match map(at) {
-            Ok(at) => given.push(json!({"kind": "place", "ref": "player", "cell": hex(at), "pos": pos, "rot": rot})),
+            Ok(at) if look.is_place(at, pos) => given.push(json!({"kind": "place", "ref": "player", "cell": hex(at), "pos": pos, "rot": rot})),
+            Ok(_) => skip("place", "no cell there in the load order"),
             Err(why) => skip("place", why),
         }
     }
@@ -396,5 +397,99 @@ mod tests {
         assert_eq!(of("place"), [json!({"kind": "place", "ref": "0x00000041", "cell": "0x00000050", "pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.5]})]);
         assert_eq!(of("faction_reaction"), [json!({"kind": "faction_reaction", "faction": "0x00000060", "other": "0x00000041", "reaction": 3})]);
         assert_eq!(notes["skipped"]["reference: not a placed reference of the load order"], 1);
+    }
+
+    #[test]
+    fn player_place_validates_load_order_cell_before_export_and_replay() {
+        use crate::common::{group, record, sub, tes4, top, z};
+        use fnv_esm::{LoadOrder, Plugin, Schema};
+        use fnv_save::fos::PLAYER_REF;
+        use fnv_script::FunctionTable;
+
+        const VALID_CELL: u32 = 0x50;
+        const NON_PLACE: u32 = 0x70;
+        const REF_ID: u32 = 0x41;
+        const STAT_ID: u32 = 0x42;
+
+        let stat = record(b"STAT", 0, STAT_ID, &[sub(b"EDID", z("ExtSaveStat"))]);
+        let misc = record(b"MISC", 0, NON_PLACE, &[sub(b"EDID", z("ExtSaveNonPlace"))]);
+        let cell = record(b"CELL", 0, VALID_CELL, &[sub(b"EDID", z("ExtSaveCell")), sub(b"DATA", vec![1])]);
+        let refr = record(
+            b"REFR",
+            0,
+            REF_ID,
+            &[sub(b"EDID", z("ExtSaveRef")), sub(b"NAME", STAT_ID.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])],
+        );
+        let cell_grp = [cell, group(VALID_CELL.to_le_bytes(), 6, &group(VALID_CELL.to_le_bytes(), 8, &refr))].concat();
+        let bytes = [tes4(), top(b"STAT", &stat), top(b"MISC", &misc), top(b"CELL", &cell_grp)].concat();
+        let plugins = vec![Plugin::parse(&bytes, "ExtSavePlaceTest.esm".into()).unwrap()];
+        let lo = LoadOrder::new(&plugins).unwrap();
+        let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+        let fp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+        let fj: Value = serde_json::from_str(&std::fs::read_to_string(&fp).unwrap()).unwrap();
+        let table = FunctionTable::load(&fp).unwrap();
+        let forms = FormStore::build(&lo, &schema);
+        let refs = RefTable::build(&lo, &schema);
+        let data = GameData::build(&lo, &schema, table, &fj, &refs);
+        let loaded = Loaded { data: &data, forms: &forms, refs: &refs };
+
+        assert!(!loaded.is_place(NON_PLACE, [12.0, 34.0, 56.0]));
+        assert!(loaded.is_place(VALID_CELL, [12.0, 34.0, 56.0]));
+
+        let make_fos = |cell_idx_1_based: u32, pos: [f32; 3]| {
+            let mut player_data = r(cell_idx_1_based).to_vec();
+            for v in [pos[0], pos[1], pos[2], 0.0, 0.0, 0.5] {
+                player_data.extend(v.to_le_bytes());
+            }
+            player_data.push(BAR);
+
+            let mut ref_data = r(cell_idx_1_based).to_vec();
+            for v in [1.0f32, 2.0, 3.0, 0.0, 0.0, 0.25] {
+                ref_data.extend(v.to_le_bytes());
+            }
+            ref_data.push(BAR);
+
+            Fos {
+                plugins: vec!["ExtSavePlaceTest.esm".into()],
+                form_ids: vec![NON_PLACE, VALID_CELL],
+                changed: vec![
+                    ChangedForm { form: PLAYER_REF, flags: 0, kind: TYPE_ACHR, data: player_data },
+                    ChangedForm { form: REF_ID, flags: 0b10, kind: TYPE_REFR, data: ref_data },
+                ],
+                ..Fos::default()
+            }
+        };
+
+        let replay = |given: Vec<Value>| {
+            let input: crate::runner::Input = serde_json::from_value(json!({
+                "format": crate::runner::ACTIONS_FORMAT,
+                "new_game": true,
+                "given": given,
+                "actions": [],
+                "report": ["player", hex(REF_ID)],
+            }))
+            .unwrap();
+            crate::runner::run(&data, &forms, &refs, &input).unwrap()
+        };
+
+        // 1) Mapped non-place cell (index 1 -> NON_PLACE): both player place and reference place skip cleanly,
+        //    leaving zero given_errors and default player position on replay.
+        let (bad_given, bad_notes) = save_given(&make_fos(1, [12.0, 34.0, 56.0]), &loaded, &["ExtSavePlaceTest.esm".into()]).unwrap();
+        assert_eq!(bad_notes["skipped"]["place: no cell there in the load order"], 1);
+        assert_eq!(bad_notes["skipped"]["reference place: no cell there in the load order"], 1);
+        assert!(bad_given.iter().all(|g| g["kind"] != "place"));
+        let bad_run = replay(bad_given);
+        assert_eq!(bad_run["given_errors"], json!([]));
+        assert_eq!(bad_run["final"]["references"][FormId(PLAYER_REF).to_string()]["pos"], json!([0.0, 0.0, 0.0]));
+
+        // 2) Valid cell (index 2 -> VALID_CELL): both placements export and replay cleanly with zero given_errors.
+        let (good_given, good_notes) = save_given(&make_fos(2, [12.0, 34.0, 56.0]), &loaded, &["ExtSavePlaceTest.esm".into()]).unwrap();
+        assert!(good_notes["skipped"].get("place: no cell there in the load order").is_none());
+        assert!(good_notes["skipped"].get("reference place: no cell there in the load order").is_none());
+        assert_eq!(good_given.iter().filter(|g| g["kind"] == "place").count(), 2);
+        let good_run = replay(good_given);
+        assert_eq!(good_run["given_errors"], json!([]));
+        assert_eq!(good_run["final"]["references"][FormId(PLAYER_REF).to_string()]["pos"], json!([12.0, 34.0, 56.0]));
+        assert_eq!(good_run["final"]["references"][FormId(REF_ID).to_string()]["pos"], json!([1.0, 2.0, 3.0]));
     }
 }

@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-sunshine-boogie"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/sunshine-boogie.actions.json: Sunshine Boogie (NellisSunshineBoogie): after Ant Misbehavin', Loyal's five broken solar arrays repaired by hand (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/sunshine-boogie.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/sunshine-boogie.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: NellisSunshineBoogie started.running", equals = true, label = "sunshine-boogie, milestone: NellisSunshineBoogie started: running = true" },
+  { json = "observations.?label=milestone: NellisSunshineBoogie started.objective.25.displayed", equals = true, label = "sunshine-boogie, milestone: NellisSunshineBoogie started: objective.25.displayed = true" },
+  { json = "observations.?label=milestone: NellisSunshineBoogie started.objective.50.displayed", equals = true, label = "sunshine-boogie, milestone: NellisSunshineBoogie started: objective.50.displayed = true" },
+  { json = "observations.?label=milestone: NellisSunshineBoogie arrays fixed.objective.50.completed", equals = true, label = "sunshine-boogie, milestone: NellisSunshineBoogie arrays fixed: objective.50.completed = true" },
+  { json = "observations.?label=milestone: NellisSunshineBoogie arrays fixed.objective.75.completed", equals = true, label = "sunshine-boogie, milestone: NellisSunshineBoogie arrays fixed: objective.75.completed = true" },
+  { json = "observations.?label=milestone: NellisSunshineBoogie arrays fixed.objective.100.displayed", equals = true, label = "sunshine-boogie, milestone: NellisSunshineBoogie arrays fixed: objective.100.displayed = true" },
+  { json = "observations.?label=final: NellisSunshineBoogie 100.stage", equals = 100, label = "sunshine-boogie, final: NellisSunshineBoogie 100: stage = 100" },
+  { json = "observations.?label=final: NellisSunshineBoogie 100.done.100", equals = true, label = "sunshine-boogie, final: NellisSunshineBoogie 100: done.100 = true" },
+  { json = "observations.?label=final: NellisSunshineBoogie 100.completed", equals = true, label = "sunshine-boogie, final: NellisSunshineBoogie 100: completed = true" },
+  { json = "observations.?label=final: NellisSunshineBoogie 100.objective.100.completed", equals = true, label = "sunshine-boogie, final: NellisSunshineBoogie 100: objective.100.completed = true" },
+  { json = "steps.*.error", count = 0, label = "sunshine-boogie: no step fails" },
+  { json = "given_errors.*", count = 0, label = "sunshine-boogie: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fifth batch's walkthrough report (issue #932)"

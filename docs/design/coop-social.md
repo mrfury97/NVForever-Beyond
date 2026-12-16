@@ -8,7 +8,7 @@ is unchanged. Duels and trade are accepted as described below (same ruling). Eve
 below is NVForever's own [design] unless a line says otherwise.
 
 The players' actions are reliable items of kind `nvf_coop::action::ACTION` (0x40), after
-shared progress's 0x30-0x3F; the protocol is version 141 for them (`nvf_coop::net::VERSION`).
+shared progress's 0x30-0x3F; legacy protocol 141 introduced them.
 
 ## Actions: how the games talk
 
@@ -42,7 +42,7 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 
 | game | rate (burst, per second) | check |
 | --- | --- | --- |
-| 7, the wheel's messages | 24, 12 | The blob reads as a wheel message. Its table is another player's id, not the sender's. An invitation carries the sender's own nonce (its id in the top 4 bits), at most one a second. Every other message names a duel or trade between the sender and that player that the host saw begin (it keeps at most two per inviter, the host's own included, and a new one forgets only that inviter's oldest); a thrown body's names one the sender is in. A duel's countdown is 2 to 7 s, its winner one of its two players or nobody, a thrown body's speed within 1000 units/s on each axis. A trade's items are ones a player can carry; its counts at least 1, its prices 1 to 99,999 caps (0 declines), and a count times its price at most 2,147,483,647. |
+| 7, the wheel's messages | 24, 12 | The blob reads as a wheel message. Its table is another player's id, not the sender's. An invitation carries the sender's own nonce (its id in the top 4 bits), at most one a second. Every other message names a duel or trade between the sender and that player that the host saw begin (it keeps at most two per inviter, the host's own included, and a new one forgets only that inviter's oldest); a thrown body's names one the sender is in. A duel's countdown is 2 to 7 s, its winner one of its two players or nobody, a thrown body's speed within 1000 units/s on each axis. A trade's items are ones a player can carry, their condition 0 to 1 and their mods in slots the item has; its counts at least 1, its prices 1 to 99,999 caps (0 declines), and a count times its price at most 2,147,483,647. A sale's groups of units add up to its count, each in the same bounds (magazine at most 4096, an owner the host knows). |
 | 10, a ping | 4, 1 | The blob reads as a ping, for everyone. Its place is a cell or worldspace of the host's load order. Its point is within 30000 units of where the guest last stood. |
 | 40, the NPC talked to | 4, 2 | Table 0, one reference: 0 (none), or a placed actor of the host's load order within 20000 units of where the guest last stood. |
 
@@ -67,6 +67,33 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     screen.
   - The owner prices each item asked for, and the asker buys for caps.
   - The caps are held until the owner answers, and given back if the owner cannot sell.
+  - An item is asked for, priced and bought by its barter-menu row: a weapon or armour at
+    one condition, with one set of mods. A damaged weapon and a sound one are two rows. What
+    the owner hands over leaves its inventory as it is kept there (condition, mods, the
+    magazine a weapon was put away with, the owner) and arrives the same, as a single-player
+    transfer between inventories does; the buyer holds what arrives to bounds (a condition 0
+    to 1, the weapon's own mod slots). An empty magazine (0 rounds) is a magazine, not no
+    data, in the trade's messages and in a drop alike.
+  - Each buy carries a deal number the buyer makes once; the owner settles a deal once (a
+    resent or replayed buy is ignored, not answered), the buyer takes a sale or a refusal
+    only for the deal it names, and the host passes a buy's deal once. A double press is not
+    a second buy.
+  - The count asked for can go down to 0: nothing moves and nothing is paid. A row asked
+    for (not one bought) is withdrawn, and the owner is told with a request of 0 so its
+    screen stops showing the ask.
+  - The host forgets a session's deals when a session new to it starts under that nonce (a
+    guest that left co-op counts its nonces and deals from the start again); it forgets the
+    oldest deals first. The owner checks a sale as the host's rule does (groups add up, in
+    bounds, mods in the weapon's slots, a known owner) before the units leave, so a sale
+    the host would drop is refused, not half done.
+  - A player's pickup of another's dropped item is the host's to decide: the game's own
+    pickup puts it in the guest's inventory, the guest takes it out again and holds it, and
+    the host's answer (`Loose::Granted` to the one that was first, `Loose::Refused` to any
+    other) puts it back or drops it, so two players grabbing one item leave it with exactly
+    one. The units held go back in when the host does not answer in 30 s or the link goes;
+    a refusal for nothing held takes exactly the units it names, none if there are none; a
+    pickup in the frame the host's word that it took the item arrives is asked of the host
+    like any other. Negotiated games require feature 7761 revision 1 (see coop-net-core.md).
 
 ## One conversation per NPC (`nvf_play::coop_talk`)
 
@@ -127,7 +154,8 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   (`ExplosionFx.own` false) and does not send it on.
 - Limits: a guest's blasts are rate-limited by the host's guard to a burst of 24 and
   12 a second (a volley or a thrown handful, each with a water splash beside it).
-- Known limits: mines', destructibles' stage blasts and gas clouds' blasts stay in their own
+- A placed mine goes off in the host's world alone, so its blast is sent like any other. For a guest's stand-in, the host trusts the guest's own clamped Explosives skill and Light Step flag (`Trap::Skills`, `CoopSkills::clamped`) rather than verifying them as a cheat check, since a guest's character is its own [design].
+- Known limits: destructibles' stage blasts and gas clouds' blasts stay in their own
   game, as they do outside co-op: each game runs the destructible stages its own shots and
   fires cause (nothing replays them), so sharing a stage blast would show it twice. The missile and Meltdown legs are covered by unit tests only.
 - A guest's Meltdown: the guest's stand-in holds no perks, so the guest's state carries
@@ -177,8 +205,8 @@ way: its progression switch (`coop-lobby.ini`) and its emotes (`emote-slots.txt`
 tags stay where they are (the Settings page). The rows that were Settings rows on main (killing in
 conversation, asking before joining) start from their old `[Settings]` line, once.
 - **Extra co-op games** (`extra-coop-games`, off by default): the host's switch for every game NVForever
-  adds that the original does not have. **Nothing reads it yet**: no added game is in this build (a player
-  against player Caravan is planned), so the row has no effect today. The host's choice will count for the party: the host sends it
+  adds that the original does not have (player against player Caravan, arm
+  wrestling, drinking; later table and wheel games). The host's choice counts for the party: the host sends it
   (`Effect::Games`, when it changes and when a guest's stream starts), a guest sees it greyed and its
   own game follows it, and it is back to its own row when the session ends. Each added game gates on
   `nvf_play::extra_games::enabled` or `on`: with it off, its wheel entry, table props and prompts do not

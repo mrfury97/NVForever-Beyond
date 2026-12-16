@@ -137,6 +137,23 @@ fn ordinary_calls_and_editor_compilation_keep_their_previous_emission() {
     assert!(matches!(result, Err(VmError::Expression(ref message)) if message == "2 values left on the stack"), "ordinary editor emission was not broadened: {result:?}");
 }
 
+/// A surplus argument after a one-parameter function is its own operand, as the editor
+/// compiles it, so the condition leaves values behind and the script stops at the `if`:
+/// the statement before it ran, neither arm did (docs/spec-notes/scripts.md §4.2: the
+/// original stops there too). Two forms a large mod list ships: a surplus number on both
+/// sides of an `||` (three values left), and a surplus argument after a comma (two).
+#[test]
+fn surplus_arguments_leave_values_and_stop_the_script_at_the_if() {
+    for (condition, left) in [("GetStage OwnedQuest 30 || GetStage OwnedQuest 40", 3), ("GetStage OwnedQuest, OwnedRef < 0", 2)] {
+        let body = format!("set a to 5\nif {condition}\nset result to 10\nelse\nset result to 20\nendif");
+        let (host, _, result) = run(&body, false, 1.0);
+        let expected = format!("{left} values left on the stack");
+        assert!(matches!(result, Err(VmError::Expression(ref message)) if *message == expected), "{condition}: {result:?}");
+        assert_eq!(host.locals[&1], Value::Num(5.0), "{condition}: the statement before the if ran");
+        assert_eq!(host.locals[&3], Value::Num(-1.0), "{condition}: neither arm ran");
+    }
+}
+
 #[test]
 fn grouping_a_whole_comparison_is_not_a_grouped_function_argument() {
     for condition in ["(GetStage OwnedQuest == 7)", "(GetObjectiveCompleted OwnedQuest 10) == 7"] {

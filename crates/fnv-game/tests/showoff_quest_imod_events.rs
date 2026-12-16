@@ -24,6 +24,7 @@ const QUEST_A: u32 = 0x830;
 const QUEST_B: u32 = 0x831;
 const IMAD_FADE: u32 = 0x840;
 const IMAD_HOLD: u32 = 0x841;
+const IMAD_WHITE: u32 = 0x842;
 const FLST_IMADS: u32 = 0x850;
 
 struct Fixture {
@@ -78,7 +79,12 @@ fn fixture(with_fists: bool) -> Fixture {
     ));
     bytes.extend(top(
         b"IMAD",
-        &[imad_record(IMAD_FADE, "OwnedFadeImad", 1, 0.5), imad_record(IMAD_HOLD, "OwnedHoldImad", 0, 1.0)].concat(),
+        &[
+            imad_record(IMAD_FADE, "OwnedFadeImad", 1, 0.5),
+            imad_record(IMAD_HOLD, "OwnedHoldImad", 0, 1.0),
+            imad_record(IMAD_WHITE, "OwnedWhiteImad", 0, 1.0),
+        ]
+        .concat(),
     ));
     bytes.extend(top(
         b"FLST",
@@ -412,6 +418,39 @@ End) 1::OwnedHoldImad"#,
     assert_eq!(num(&mut g, "imod.apply.calls"), before);
     // Keep `restored` live through the end.
     assert_eq!(restored.image_modifiers.len(), 2);
+}
+
+/// The opening's calls in their order (issue #5603; VCG00/VCG01 stage scripts [observed:
+/// `fnvtool script decompile --form 00102037`, 0x00104C1C stage 0]), with stand-ins:
+/// WhiteImad for WhiteISFX and HoldImad for MQ08AllBlackedOutISFX (neither animatable),
+/// FadeImad for VCG01FadeInFromBlackISFX (animatable). Neither held record ends while the
+/// 3 s timer runs, the stage-90 blackout stacks on stage 0's, and stage 100's one remove
+/// takes both off, leaving the white until VCG01 stage 0 swaps it for the fade-in.
+#[test]
+fn the_opening_keeps_white_and_blackout_until_their_stages_remove_them() {
+    let f = fixture(true);
+    let mut g = game(&f);
+    let on = |g: &Game| g.image_modifiers.iter().map(|m| m.modifier.0).collect::<Vec<_>>();
+    // VCG00 stage 0, then stage 90 (the film between holds the game; scripts and modifiers
+    // stand still under it).
+    query(&mut g, "ApplyImageSpaceModifier OwnedWhiteImad\nApplyImageSpaceModifier OwnedHoldImad");
+    query(&mut g, "ApplyImageSpaceModifier OwnedHoldImad");
+    assert_eq!(on(&g), [IMAD_WHITE, IMAD_HOLD, IMAD_HOLD]);
+    // The 3 s timer, and well past it: records that are not animatable never run out.
+    g.frames(180);
+    assert_eq!(on(&g), [IMAD_WHITE, IMAD_HOLD, IMAD_HOLD]);
+    g.frames(600);
+    assert_eq!(on(&g), [IMAD_WHITE, IMAD_HOLD, IMAD_HOLD]);
+    // VCG00 stage 100: the blackout off, both instances.
+    query(&mut g, "RemoveImageSpaceModifier OwnedHoldImad");
+    assert_eq!(on(&g), [IMAD_WHITE]);
+    assert_eq!(query(&mut g, "SetFunctionValue (IsImageSpaceActive OwnedHoldImad)"), XVal::Num(0.0));
+    // VCG01 stage 0, set by stage 100: the white off, the fade-in on.
+    query(&mut g, "RemoveImageSpaceModifier OwnedWhiteImad\nApplyImageSpaceModifier OwnedFadeImad");
+    assert_eq!(on(&g), [IMAD_FADE]);
+    g.frames(31);
+    assert!(g.image_modifiers.is_empty(), "the fade-in ends by itself");
+    no_errors(&g);
 }
 
 #[test]

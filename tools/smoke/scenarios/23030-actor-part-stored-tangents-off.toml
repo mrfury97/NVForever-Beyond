@@ -1,0 +1,13 @@
+[[scenario]]
+name = "actor-part-stored-tangents-off"
+source = "PR 7486: the test aid NVF_STORED_TANGENTS=0 generates the actor parts' tangents too, as before"
+note = "actor-part-stored-tangents' twin with the aid"
+areas = ["streaming", "actors"]
+paths = ["engine/nvf-assets/src/tangents.rs", "engine/nvf-assets/src/actor.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_STORED_TANGENTS = "0" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "20", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  "test aid NVF_STORED_TANGENTS=0: every model's and actor part's normal-map tangents generated",
+  { re = 'actor parts: normal-map tangents of 0 shapes read from their files .*test aid (?P<n>\d+)\)', range = [1, 1000000], label = "every actor part's tangents generated under the aid" },
+]

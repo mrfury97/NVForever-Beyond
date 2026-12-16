@@ -1,0 +1,21 @@
+[[scenario]]
+name = "seamless-gate-by-hand"
+source = "#5771 (docs/design/seamless-doors.md §3, §5; owner 2026-12-05: worldspace gates go behind black): with the Seamless doors row on, a door into another worldspace (two exteriors, never loaded ahead) travels behind plain black: the black comes up, the destination loads under it and the black clears; no loading screen"
+note = "the greenhouse door 0x0012AEF5 in the Mojave's cell (-4, 19) (GreenhouseDoor01, no script) into GreenhouseWorld01 (0x0012A914) through its partner 0x0012AEF4: a WorldGate link. The player starts 150 units in front of it, facing it, with the row on from the start; the aids count from when the game is fully loaded. The face aid puts the player 100 units in front of it at 0.2 s; E at 1 s; frames: the door at 0.8 s, inside the greenhouse at 8 s"
+areas = ["activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/loading.rs", "crates/fnv-sim/src/refs.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_FACE = "0.2:0012AEF5", NVF_PLAY_TEST_ACTIVATE = "1", NVF_PLAY_TEST_SHOTS = "0.8:seamless_gate_by_hand_door.png,8:seamless_gate_by_hand_inside.png" }
+args = ["--play", "--pos=-13454,80367,4470", "--heading", "257", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 10
+manual = "seamless_gate_by_hand_inside.png: inside the greenhouse, drawn whole, no loading screen and no black left; seamless_gate_by_hand_door.png: the door"
+expect = [
+  { re = 'test aid: ready after [\d.]+ s', label = "the aids start once the game is fully loaded (by hand)" },
+  { re = 'seamless: door 0x0012AEF5 travels behind black \(a worldspace gate\)', label = "E on a worldspace gate sends its travel behind black (by hand)" },
+  { text = "seamless: behind black for worldspace 0012A914", label = "into the greenhouse's worldspace behind black (by hand)" },
+  { re = 'seamless: behind black for [\d.]+ s', label = "the black clears once the greenhouse is in (by hand)" },
+  "Screenshot saved to seamless_gate_by_hand_door.png",
+  "Screenshot saved to seamless_gate_by_hand_inside.png",
+]
+forbid = [
+  { re = 'loading screen up: .* for worldspace 0012A914', label = "a loading screen into the greenhouse (by hand)" },
+]

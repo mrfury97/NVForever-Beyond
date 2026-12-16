@@ -1,0 +1,18 @@
+[[scenario]]
+name = "bilinear-upscaler"
+source = "#2414: the Upscaler row's Bilinear (engine/nvforever/src/upscaler/scale.rs): the scene drawn at FSR's render size for the mode and stretched to the window, no motion vectors or temporal pass, multisampling set aside; started with it, then switched Off and on again at another mode while playing"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/scale.rs", "engine/nvforever/src/upscaler/prep.rs", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:upscaler=Off,13:upscaler=Bilinear,14:upscaler-quality=Quality" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "bilinear", "--upscaler-quality", "performance", "--msaa", "4", "--ambient-occlusion", "--no-voice", "--no-lodgen"]
+run_seconds = 22
+expect = [
+  { text = "upscaler: Bilinear Performance asked for, Bilinear Performance draws", label = "the start's choice draws on any GPU" },
+  { text = "graphics: Bilinear Performance active; no motion vectors or temporal pass, multisampling and TAA off", label = "the camera gets Bilinear, no motion vectors" },
+  { text = "bilinear upscaling active: Performance 640x360 -> 1280x720", label = "the scene stretched from the Performance size" },
+  { text = "upscaler: Off asked for, Off draws", label = "switched Off while playing" },
+  { text = "graphics: multisampling 4x", label = "Off gives the multisampling back" },
+  { text = "bilinear upscaling active: Quality 853x480 -> 1280x720", label = "switched on again at Quality while playing" },
+]
+forbid = ["Shader validation error", "Validation Error", "Caught rendering error", "DeviceLost", "FSR dispatch active", "SGSR 2 dispatch active"]
+note = "Written 2026-12-13 for #2414 in a cloud session without game data: not yet run."

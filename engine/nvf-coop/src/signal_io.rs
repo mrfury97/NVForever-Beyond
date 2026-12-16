@@ -521,7 +521,7 @@ mod tests {
     /// code that does not exist, past the rate limit (10 in 10 s): the ones past it wait the
     /// 429's Retry-After inside [`tries`] and then get their 404.
     #[test]
-    #[ignore]
+    #[ignore = "against the live signalling service, run by hand"]
     fn live_rate_limit_waits() {
         let agent = agent();
         let service = nvf_signal::DEFAULT_SERVICE;
@@ -549,7 +549,7 @@ mod tests {
     /// Against the live service (run by hand: `--ignored --nocapture`): opens the lobby
     /// socket of a code that does not exist ten times and prints how each attempt ended.
     #[test]
-    #[ignore]
+    #[ignore = "against the live signalling service, run by hand"]
     fn live_socket_attempts() {
         for i in 0..10 {
             let r = tungstenite::connect(ws_url(nvf_signal::DEFAULT_SERVICE, "AAAAAA"));
@@ -565,11 +565,11 @@ mod tests {
     /// Against the live service (run by hand): makes a lobby, then opens its socket as the
     /// host and as a guest, five times, printing how each ended.
     #[test]
-    #[ignore]
+    #[ignore = "against the live signalling service, run by hand"]
     fn live_lobby_attempts() {
         let svc = nvf_signal::DEFAULT_SERVICE;
         for i in 0..5 {
-            let body = CreateLobby { wire: 1, protocol: crate::net::VERSION as u32, build: "test".into(), load_order_hash: String::new(), max_players: 6, host_key: "ab".repeat(32), name: "probe".into(), listing: None, origin: None };
+            let body = CreateLobby { wire: 1, protocol: crate::net::FAMILY, build: "test".into(), load_order_hash: String::new(), max_players: 6, host_key: "ab".repeat(32), name: "probe".into(), listing: None, origin: None, edition: None };
             let resp = agent().post(format!("{svc}/v1/lobbies")).header("content-type", "application/json").send(serde_json::to_string(&body).unwrap().as_str());
             let made: LobbyCreated = match answer(resp, "404") {
                 Ok(m) => m,

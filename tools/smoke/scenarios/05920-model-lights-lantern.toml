@@ -1,0 +1,11 @@
+[[scenario]]
+name = "model-lights-lantern"
+source = "docs/spec-notes/model-lights.md §1-§2: the North sewers (OVNorthSewers01, 36 LamplightWarmBrighter lights) take their lantern model's Idle colour keys (lamplightwarm.nif, NiLightColorController); frames 0.3 s apart in target/smoke (model_lights_lantern_N.png)"
+areas = ["effects", "lights"]
+paths = ["engine/nvforever/src/lights.rs", "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/anim_play.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "10:model_lights_lantern_0.png,10.3:model_lights_lantern_1.png,10.6:model_lights_lantern_2.png" }
+args = ["--cell", "OVNorthSewers01", "--play", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'model lights: \d+ following their models, (?P<n>\d+) coloured by a playing clip', range = [20, 200], label = "the sewer lanterns' lights follow their model's keys" },
+]

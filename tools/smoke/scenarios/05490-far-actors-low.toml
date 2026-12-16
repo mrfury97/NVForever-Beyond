@@ -1,0 +1,13 @@
+[[scenario]]
+name = "far-actors-low"
+source = "far-world leftovers 2026-10-12: the Low process level (every 120 s) beyond the cell buffer, docs/design/actor-behaviour.md §5.9"
+areas = ["ai", "residents"]
+paths = ["crates/fnv-ai/src/process.rs", "engine/nvforever/src/cell_buffer.rs"]
+# The camera flies north fast: Goodsprings' cells leave the loaded area and then the
+# 36-cell buffer, so their actors fall to the Low level and get an update every 120 s.
+args = ["--cell", "Goodsprings", "--npc-packages", "all", "--hour", "12", "--auto-fly", "1500"]
+run_seconds = 150
+expect = [
+  { re = 'process summary: .* (?P<n>\d+) fell out of the cell buffer', range = [10, 100000], label = "process summary: ten or more fell out of the cell buffer" },
+  { re = 'process summary: .* (?P<n>\d+) every 120 s \(', range = [10, 1000000], label = "process summary: Low-level updates every 120 s" },
+]

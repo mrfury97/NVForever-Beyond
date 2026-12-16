@@ -1,0 +1,27 @@
+[[scenario]]
+name = "volumetric-light-picture"
+source = "[design, #3032 stage 3] engine/nvforever/src/medium_air_compose.rs and .wesl, medium_air_grid*: the light changes the picture: one still view at Goodsprings at 17:30 under NVWastelandClear (frozen sky, no actors, the solid cores off by their aid, the Sun shafts and both shadow rows off), five screenshots 15 s apart, three with the Volumetric light row off, one with it on and one with it off again (NVF_PLAY_TEST_SETTINGS), each measured against the one before and the one before that (NVF_PLAY_TEST_SHOT_DIFF, nvf-play test_aid.rs). The view has no flag and the first picture is taken after the start's HUD text, which moved the picture more than the light's return could. Over the same 15 s, switching the row moves the picture further than it moves by itself with a margin (the tolerance, which a composite that returned its input, or a slow animation, would stay inside), and over the same 30 s the off picture comes back within the tolerance of two off pictures. What the light looks like is checked in pictures by hand. The glow keeps the view HDR throughout, so the switch changes the light alone"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/shafts.rs", "engine/nvforever/src/solid_cores.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_DEBUG_CLOUD_PHASE = "100", NVF_PLAY_DEBUG_SOLID_CORES = "off", NVF_PLAY_TEST_LOOK = "8:290:5", NVF_PLAY_TEST_SHOT_DIFF = "1", NVF_PLAY_TEST_SHOTS = "45:vl_off_a.png,60:vl_off_b.png,75:vl_off_c.png,90:vl_on_d.png,105:vl_off_e.png", NVF_PLAY_TEST_PAUSE = "76:78,91:93", NVF_PLAY_TEST_SETTINGS = "77:volumetric-light,92:volumetric-light" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--no-actors", "--hour", "17.5", "--weather", "NVWastelandClear", "--still-sky", "--size", "1280x720", "--msaa", "4", "--sun-shadows", "--graphics-only", "anisotropic"]
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aids)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+run_seconds = 111
+expect = [
+  { text = "solid cores: off (debug aid NVF_PLAY_DEBUG_SOLID_CORES)", label = "the solid cores are off, so the switch moves the light alone" },
+  { re = 'vl_on_d\.png: ([\d.]+) levels of 255 from the shot before', above = 'vl_off_b\.png: [\d.]+ levels of 255 from the shot before \(tolerance ([\d.]+)\)', label = "the row on moves the picture past what it moves by itself in the same time" },
+  { re = 'vl_on_d\.png: ([\d.]+) levels of 255 from the shot before', above = 'vl_off_c\.png: [\d.]+ levels of 255 from the shot before \(tolerance ([\d.]+)\)', label = "the same against the second pair with the row off" },
+  { re = 'vl_off_e\.png: ([\d.]+) levels of 255 from the shot before', above = 'vl_off_b\.png: [\d.]+ levels of 255 from the shot before \(tolerance ([\d.]+)\)', label = "the row off moves it back" },
+  { re = 'vl_off_e\.png: ([\d.]+) levels of 255 from the shot before', above = 'vl_off_c\.png: [\d.]+ levels of 255 from the shot before \(tolerance ([\d.]+)\)', label = "past the second pair too" },
+  { re = 'vl_off_c\.png: [\d.]+ levels of 255 from two shots before \(tolerance ([\d.]+)\)', above = 'vl_off_e\.png: ([\d.]+) levels of 255 from two shots before', label = "the last off picture is the one before the switch within two off pictures' own difference over the same 30 s" },
+  { re = 'vl_on_d\.png: ([\d.]+) levels of 255 from the shot before', range = [0.5, 60], label = "by more than rounding" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, ", count = 1, label = "the light was composed between the two" },
+]
+forbid = [
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn for the picture" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error over the pictures" },
+  { text = "Caught rendering error", label = "a rendering (validation) error over the pictures" },
+  { text = "failed to process shader", label = "a shader of the light that does not build for the picture" },
+  { text = "panicked", label = "a panic over the pictures" },
+]

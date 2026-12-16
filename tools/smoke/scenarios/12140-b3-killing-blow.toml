@@ -1,0 +1,24 @@
+[[scenario]]
+name = "b3-killing-blow"
+source = "#1588: Easy Pete is shot once and lives, then KillActor with no cause: GetKillingBlowLimb and GetCauseofDeath read -1 after the death, not the earlier shot's (docs/spec-notes/dismemberment.md §5)"
+note = "the shot must land and leave him alive, or the two -1 would prove nothing; Pete is 65 Health [observed: this run on main, combat: hit ... health 55/65]"
+areas = ["combat", "scripts"]
+paths = ["crates/fnv-game/src/combat.rs", "crates/fnv-game/src/functions/fighting.rs", "crates/fnv-game/src/resurrect.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:20", NVF_PLAY_TEST_SCRIPT = "6:moveto:EasyPeteRef:player:0:300:0,8.8:moveto:EasyPeteRef:player:0:300:0", NVF_PLAY_TEST_CONTROL = "7:weapon,9:aimnpc,9.5:fire", NVF_PLAY_TEST_CONSOLE = "12:EasyPeteRef.getdead;EasyPeteRef.getav health;EasyPeteRef.getkillingblowlimb;EasyPeteRef.getcauseofdeath;EasyPeteRef.killactor;EasyPeteRef.getdead;EasyPeteRef.getkillingblowlimb;EasyPeteRef.getcauseofdeath;13:close" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 17
+order = [[
+  { re = 'combat: hit 0x00104C80 on .*, health [1-9]\d*/\d+' },
+  'console: GetDead on EasyPeteRef >> 0.00',
+  'console: GetKillingBlowLimb on EasyPeteRef >> -1.00',
+  'console: GetCauseofDeath on EasyPeteRef >> -1.00',
+  'console: KillActor on EasyPeteRef',
+  'console: GetDead on EasyPeteRef >> 1.00',
+  'console: GetKillingBlowLimb on EasyPeteRef >> -1.00',
+  'console: GetCauseofDeath on EasyPeteRef >> -1.00',
+]]
+expect = [
+  { re = 'console: GetActorValue on EasyPeteRef >> (-?[\d.]+)', range = [0.01, 64.99], label = "wounded and alive before KillActor" },
+  { re = 'console: GetKillingBlowLimb on EasyPeteRef >> -1\.00', count = 2, label = "-1 before and after the death" },
+  { re = 'console: GetCauseofDeath on EasyPeteRef >> -1\.00', count = 2, label = "-1 before and after the death" },
+]

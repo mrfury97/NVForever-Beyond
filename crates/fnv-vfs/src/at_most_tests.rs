@@ -58,6 +58,44 @@ fn prefixes_follow_the_same_lookup_and_loose_overrides_as_full_reads() {
     assert!(matches!(vfs.read_prefix("Meshes/Missing.NIF", 148), Err(super::VfsError::Io(_, e)) if e.kind() == ErrorKind::NotFound));
 }
 
+/// [`Vfs::read_range`] gives the bytes of that range of the whole read for a loose file, a
+/// stored and a compressed archive entry (names embedded or not), says which kind of source
+/// it read, counts the bytes it read, and refuses a range past the end instead of reading
+/// short.
+#[test]
+fn ranges_are_the_whole_reads_bytes_and_say_their_source() {
+    use super::SourceKind;
+    for embed in [false, true] {
+        let dir = Folder::new(if embed { "range-named" } else { "range-plain" });
+        let contents: Vec<u8> = (0..5000u32).map(|i| (i * 13 % 251) as u8).collect();
+        std::fs::write(dir.0.join("meshes/Loose.NIF"), &contents).unwrap();
+        let name = |n: &str| embed.then(|| format!("meshes\\{n}").into_bytes());
+        let vfs = dir.archive(embed, vec![
+            ("packed.nif", SIZE_COMPRESSION_TOGGLE, encode_block(&contents, true, name("packed.nif").as_deref())),
+            ("flat.nif", 0, encode_block(&contents, false, name("flat.nif").as_deref())),
+        ]);
+        for (path, kind) in [("Meshes/Loose.NIF", SourceKind::Loose), ("meshes/packed.nif", SourceKind::Compressed), ("meshes/flat.nif", SourceKind::Stored)] {
+            assert_eq!(vfs.source_kind(path), Some(kind));
+            let whole = vfs.read(path).unwrap().unwrap();
+            assert_eq!(whole, contents);
+            for (offset, len) in [(0u64, 0usize), (0, 148), (148, 1000), (4000, 1000), (5000, 0)] {
+                let before = super::read_stats();
+                let (bytes, got) = vfs.read_range(path, offset, len).unwrap().unwrap();
+                assert_eq!((bytes.as_slice(), got), (&whole[offset as usize..offset as usize + len], kind), "{path} {offset}+{len}");
+                // Other tests read at the same time: at least this read's bytes are counted.
+                let counted = super::read_stats().since(&before);
+                assert!(counted.files >= 1 && counted.bytes >= len as u64, "{path} {offset}+{len}: {counted:?}");
+            }
+            for (offset, len) in [(0u64, 5001usize), (4999, 2), (5001, 0), (u64::MAX, 1)] {
+                let e = vfs.read_range(path, offset, len).unwrap().unwrap_err();
+                assert_eq!(e.kind(), ErrorKind::InvalidInput, "{path} {offset}+{len}: {e}");
+            }
+        }
+        assert!(vfs.read_range("meshes/none.nif", 0, 1).is_none());
+        assert_eq!(vfs.source_kind("meshes/none.nif"), None);
+    }
+}
+
 fn error(vfs: &Vfs, path: &str, stored: usize, contents: usize) -> (ErrorKind, String) {
     let e = vfs.read_at_most(path, stored, contents).unwrap().unwrap_err();
     (e.kind(), e.to_string())

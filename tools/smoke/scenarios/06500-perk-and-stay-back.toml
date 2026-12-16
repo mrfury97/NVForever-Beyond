@@ -1,0 +1,12 @@
+[[scenario]]
+name = "perk-and-stay-back"
+source = "perk audit 2026-10-23 §3.6, owner 2026-10-24: And Stay Back gives a shotgun's pellets a 10 % knockdown chance each (docs/spec-notes/perk-entry-points.md §11)"
+note = "the Goodsprings dogs set on the player (god mode, no spread); the Hunting Shotgun (WeapNVHuntingShotgun 0008ED0B, 12 gauge rounds 0008ECF5) and the perk NVDLC01AndStayBack from 3 s; aimactor and fire at 10, 11 and 12 s: each pellet that lands rolls 0.10"
+areas = ["combat", "perks"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player,3:perk:NVDLC01AndStayBack", NVF_PLAY_TEST_EQUIP = "0008ED0B", NVF_PLAY_TEST_GIVE = "0008ECF5:30", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimactor,10:fire,10.8:aimactor,11:fire,11.8:aimactor,12:fire" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 18
+expect = [
+  { re = 'combat: Knockdown Chance 0\.10 \(NVDLC01AndStayBack', label = "And Stay Back rolls 10 % on a pellet that lands" },
+]

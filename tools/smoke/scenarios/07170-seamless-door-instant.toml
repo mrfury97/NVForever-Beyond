@@ -1,0 +1,33 @@
+[[scenario]]
+name = "seamless-door-instant"
+source = "#5771 (docs/design/seamless-doors.md §5; the owner, 2026-12-05: everything still grey after a door): with the Seamless doors row on, the first E into a place never drawn in the run holds the screen black until the place is in and drawn (its pipelines made), then clears it; E back out through the door arrived at, and E in again, cut straight there, the next frame drawn showing the place entered whole; no frame on the way is grey, no loading screen"
+note = "the Prospector Saloon's outside door 0x0010636F (Goodsprings) and its inside door 0x0010618E. The player starts 120 units in front of the outside door, facing it, with the row on from the start (NVF_PLAY_TEST_START_SETTINGS), so the saloon is loaded ahead at once; the aids count from when the game is fully loaded (NVF_PLAY_TEST_WAIT_READY: the town drawn and in physics, no pipeline compiling, the saloon loaded and streamed). E at 1 s (the saloon never drawn in the run: black until it is); the face aid puts the player 100 units in front of the inside door at 6 s, E at 7 s (Goodsprings drawn before: a cut); in front of the outside door at 9 s, E at 10 s (the saloon drawn now: a cut). Frames every 0.25 s through the first black and right after each cut, each judged for a flat bright view (NVF_PLAY_TEST_SHOT_FLATNESS: the clear colour, the world not drawn into it)"
+areas = ["activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/test_aid.rs", "engine/nvforever/src/world.rs", "engine/nvforever/src/place_layers.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/pipeline_gate.rs", "engine/nvforever/src/pipeline_prewarm.rs", "crates/fnv-world/src/doorway.rs", "crates/fnv-game/src/game.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_ACTIVATE = "1,7,10", NVF_PLAY_TEST_FACE = "6:0010618E,9:0010636F", NVF_PLAY_TEST_SHOTS = "1.1:seamless_instant_in_01.png,1.35:seamless_instant_in_02.png,1.6:seamless_instant_in_03.png,1.85:seamless_instant_in_04.png,2.1:seamless_instant_in_05.png,2.35:seamless_instant_in_06.png,2.6:seamless_instant_in_07.png,2.85:seamless_instant_in_08.png,3.1:seamless_instant_in_09.png,3.35:seamless_instant_in_10.png,3.6:seamless_instant_in_11.png,3.85:seamless_instant_in_12.png,4.1:seamless_instant_in_13.png,4.35:seamless_instant_in_14.png,4.6:seamless_instant_in_15.png,4.85:seamless_instant_in_16.png,7.02:seamless_instant_out_01.png,7.15:seamless_instant_out_02.png,7.4:seamless_instant_out_03.png,10.02:seamless_instant_again_01.png,10.15:seamless_instant_again_02.png,10.4:seamless_instant_again_03.png" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 12
+manual = "seamless_instant_in_*.png: black, the saloon clearing out of it, or the saloon drawn whole, never grey or half drawn; seamless_instant_out_01.png: Goodsprings in front of the saloon, drawn whole in the first frames after E; seamless_instant_again_01.png: the saloon, drawn whole"
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, the saloon loaded ahead (instant)" },
+  { text = "settings: seamless-doors on", label = "the row is switched on (instant)" },
+  { re = 'seamless: door 0x0010636F holds black into .* \(not drawn before this run: its pipelines to make\)', label = "the first E into the saloon, never drawn, holds black (instant)" },
+  { re = 'seamless: 0x0010636F into .*: faded \(not drawn before this run: its pipelines to make\), black \d+ ms: (?P<n>\d+) ms to the swap, then \d+ ms (?:for pipelines \d+ compiling, cells \d+ streaming|with nothing to wait for)', range = [180, 600000], label = "the swap at full black (the 180 ms fade-out at least), then the black clears once the saloon is drawn, the counts it waited for logged; not bounded in time, which the machine's load decides (instant)" },
+  { re = 'seamless: door 0x0010618E cuts to ', label = "E on the inside door cuts back: Goodsprings was drawn before and stayed loaded (instant)" },
+  { re = 'seamless: 0x0010618E into .*: cut, drawn at once', label = "Goodsprings drawn at once after the cut (instant)" },
+  { re = 'seamless: door 0x0010636F cuts to ', label = "E on the saloon door again cuts: the saloon was drawn by now (instant)" },
+  { re = 'seamless: 0x0010636F into .*: cut, drawn at once', label = "the saloon drawn at once after the cut (instant)" },
+  { re = 'seamless_instant_.*\.png: \d+ % of the view is one colour', count = 22, label = "every frame was judged (instant)" },
+  { re = 'seamless_instant_in_\d+\.png: (?:9[5-9]|100) % of the view is one colour \(level [0-9] of 255\)', min = 1, label = "a frame of the held black: the whole view black, not a dim world (instant)" },
+]
+order = [[
+  { re = 'seamless: 0x0010636F into .*: faded', label = "into the saloon behind black" },
+  { re = 'seamless: 0x0010618E into .*: cut', label = "then back out, a cut" },
+  { re = 'seamless: 0x0010636F into .*: cut', label = "then in again, a cut" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for (interior 00106185|worldspace)', label = "a loading screen into the saloon or back out (instant)" },
+  { re = 'seamless: the cut through 0x', label = "a cut into a place not drawn yet (instant)" },
+  { re = 'seamless_instant_.*\.png: (?P<n>\d+) % of the view is one colour \(level (?:6[4-9]|[7-9]\d|1\d\d|2\d\d) of 255\)', range = [41, 100], label = "a grey frame: the world not drawn into the view (instant)" },
+  { re = 'seamless: behind black', label = "a travel behind black (instant)" },
+]

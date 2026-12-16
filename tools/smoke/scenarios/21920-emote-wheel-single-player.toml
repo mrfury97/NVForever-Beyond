@@ -1,0 +1,24 @@
+[[scenario]]
+name = "emote-wheel-single-player"
+source = "owner decision 2026-11-28 (#4875): nothing in the social layer works in single player; the emote wheel and pings are for co-op sessions only (engine/nvf-play/src/emotes.rs, world_marks.rs)"
+areas = ["coop", "animation"]
+paths = ["engine/nvf-play/src/emotes.rs", "engine/nvf-play/src/world_marks.rs", "engine/nvf-play/src/coop_tables.rs", "engine/nvforever/src/emote_play.rs"]
+note = "Goodsprings outside, single player (no lobby): the steps emote-wheel-hosted plays (a wave, a sit, the wheel opened, slot 3 picked and let go) each do nothing, and no emote starts."
+env = { NVF_PLAY_TEST_EMOTE = "10:1st,12:wave,16:sit:6,20:wheel,20.5:pick=3,21:release,24:cancel" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 30
+expect = [
+  { re = 'emotes: \d+ of \d+ available', label = "the emote list at startup" },
+  { text = "emotes: wave: does nothing, not in a co-op session", label = "a wave does nothing" },
+  { text = "emotes: sit: does nothing, not in a co-op session", label = "a sit does nothing" },
+  { text = "emotes: wheel: does nothing, not in a co-op session", label = "the wheel does not open" },
+  { text = "emotes: pick=3: does nothing, not in a co-op session", label = "no slot is picked" },
+  { text = "emotes: release: does nothing, not in a co-op session", label = "letting go plays nothing" },
+]
+forbid = [
+  { text = "emotes: start ", label = "no emote starts" },
+  { text = "emotes: wheel open", label = "the wheel never opens" },
+  { text = "emotes: wheel: slot", label = "no slot plays" },
+  { text = "co-op: hosting", label = "no lobby: single player" },
+  { text = "panicked", label = "no panic" },
+]

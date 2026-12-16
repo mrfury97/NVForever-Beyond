@@ -1,0 +1,23 @@
+[[scenario]]
+name = "mq-things-that-go-boom-no-boomers"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/things-that-go-boom-no-boomers.actions.json: Things That Go Boom (VMS23), Volare! failed first: Crocker gives up on the Boomers (VMS23 102)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/things-that-go-boom-no-boomers.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/things-that-go-boom-no-boomers.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS23 1.running", equals = true, label = "things-that-go-boom-no-boomers, milestone: VMS23 1: running = true" },
+  { json = "observations.?label=milestone: VMS23 1.stage", equals = 1, label = "things-that-go-boom-no-boomers, milestone: VMS23 1: stage = 1" },
+  { json = "observations.?label=milestone: VMS23 1.done.1", equals = true, label = "things-that-go-boom-no-boomers, milestone: VMS23 1: done.1 = true" },
+  { json = "observations.?label=milestone: VMS15 120.stage", equals = 120, label = "things-that-go-boom-no-boomers, milestone: VMS15 120: stage = 120" },
+  { json = "observations.?label=milestone: VMS15 120.done.120", equals = true, label = "things-that-go-boom-no-boomers, milestone: VMS15 120: done.120 = true" },
+  { json = "observations.?label=milestone: VMS23 5.stage", equals = 5, label = "things-that-go-boom-no-boomers, milestone: VMS23 5: stage = 5" },
+  { json = "observations.?label=milestone: VMS23 5.done.5", equals = true, label = "things-that-go-boom-no-boomers, milestone: VMS23 5: done.5 = true" },
+  { json = "observations.?label=final: VMS23 102.completed", equals = true, label = "things-that-go-boom-no-boomers, final: VMS23 102: completed = true" },
+  { json = "observations.?label=final: VMS23 102.stage", equals = 102, label = "things-that-go-boom-no-boomers, final: VMS23 102: stage = 102" },
+  { json = "observations.?label=final: VMS23 102.done.102", equals = true, label = "things-that-go-boom-no-boomers, final: VMS23 102: done.102 = true" },
+  { json = "observations.?label=final: VMS23 102.var.ToldAboutBoomers", equals = 1, label = "things-that-go-boom-no-boomers, final: VMS23 102: var.ToldAboutBoomers = 1" },
+  { json = "steps.*.error", count = 0, label = "things-that-go-boom-no-boomers: no step fails" },
+  { json = "given_errors.*", count = 0, label = "things-that-go-boom-no-boomers: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #1115, settable stages not walked)"

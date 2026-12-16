@@ -1,0 +1,14 @@
+[[scenario]]
+name = "script-sandbox-stays"
+source = "issue #2012: a Sandbox package has no done state, so a script-added one is not done on arrival and stays until it is removed or replaced (PackageType::has_done_state, Game::package_goal_met)"
+note = "the original's side, captured 2026-11-10 (issue #2012): GSChetRef given DefaultSandboxEditorLocation256 by AddScriptPackage in his store at 10:00 kept it for 1.5 game hours with no OnPackageDone. Here he is given it at 4 s and asked at 30 s and 125 s whether it is still his current package; before the fix it was dropped at the first periodic choice after he arrived"
+areas = ["ai", "packages"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/package.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "4:call:GSChetRef:AddScriptPackage:DefaultSandboxEditorLocation256,30:call:GSChetRef:GetIsCurrentPackage:DefaultSandboxEditorLocation256,125:call:GSChetRef:GetIsCurrentPackage:DefaultSandboxEditorLocation256" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "10", "--no-voice", "--no-messages", "--npc-packages", "GSChetRef"]
+run_seconds = 130
+order = [[
+  { text = "GSChetRef: package DefaultSandboxEditorLocation256", label = "the script package is taken up" },
+  { text = "script: test aid calls GetIsCurrentPackage on GSChetRef = 1", label = "still his package at 30 s" },
+  { text = "script: test aid calls GetIsCurrentPackage on GSChetRef = 1", label = "and at 125 s, two minutes on" },
+]]

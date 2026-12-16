@@ -7,17 +7,30 @@
 // as the sun's did through the pre-integration.
 //
 // The skin's mark (sss/hook.rs `SKIN_MARK_TEXT`): an opaque skin fragment drawn under
-// NVF_SKIN_SPLIT writes alpha = -1 - s, s its specular light's luminance as drawn. The
-// specular light is taken as grey: the diffuse share is the colour less s, it is blurred,
-// and s is added back. Where the blur leaves the light as it was the colour is the same
-// as drawn, whatever the specular light's own tint.
+// NVF_SKIN_SPLIT writes alpha -1 (any alpha below SKIN_MARK is skin) and, as its colour, only
+// its diffuse share, with the post-scatter colour divided out; its full RGB specular light
+// goes apart, to bevy_pbr's binding 52 (sss.wesl `nvf_skin_spec_buf`), read here at
+// binding 4. The diffuse share is blurred and the specular light added back after, tint
+// and all.
 //
-// blur_h: the main texture in, the horizontal blur out (rgb: diffuse light, a: s, or -1
-//   off the skin).
+// blur_h: the main texture in, the horizontal blur out (rgb: diffuse light, a: 0 on the
+//   skin, -1 off it).
 // blur_v: that in, the vertical blur times the skin's post-scatter colour (`albedo`, the
-//   skin's fragments wrote it, sss.wesl `nvf_skin_post_scatter`: its square root; their
-//   diffuse light came with it divided out) drawn over the main texture's skin with alpha 1
-//   (the mark taken out), everything else discarded.
+//   skin's fragments wrote it, sss.wesl `nvf_skin_post_scatter`: its square root, in 8
+//   bits; their diffuse light came with it divided out), plus the specular light (binding
+//   4), times the hairline's shade, drawn over the main texture's skin with alpha 1 (the
+//   mark taken out), everything else discarded. Both shares come fogged (#6854): the
+//   diffuse light is max(fogged whole colour - fogged specular light, 0) over the
+//   post-scatter colour, and binding 4 holds the fogged specular light (sss.wesl
+//   `nvf_skin_split_fogged`). Where the blur leaves the light as drawn the pixel is the
+//   skin's fogged colour, the fog's colour added once, up to the 8-bit post-scatter colour.
+//   Under the blur each tap was fogged before it: the pixel is the fog of the blurred
+//   colour, for any skin, only under a fog affine in the colour (linear light indoors, the
+//   Physical aerial perspective LUT outdoors). Under the fog blended in display values
+//   (outdoors without the LUT) it is darker where the post-scatter colour and
+//   the specular light are the same across the kernel, and darker or brighter where they
+//   change between taps (a mole, the lips; sss.wesl, the worked examples) [design]. The
+//   hairline's shade multiplies the fogged pixel.
 //
 // Each tap is read between pixels along the pass's axis: the two texels either side of its
 // offset, each checked on its own (skin, depth), mixed by the fraction. The step is

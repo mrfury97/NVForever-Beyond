@@ -1,0 +1,13 @@
+[[scenario]]
+name = "gecko-template-walks"
+source = "#1917: the Young Gecko Hunter VERT1GSGeckoRoachHunterREF (0x00168D1C, base VSpawnSpecialTier1GeckoSmallRoachHunter 0x00168D0B) has only the placeholder marker_creature.nif of its own; its model and animations come from its template, so it walks and runs and goes for the Radroach it hunts"
+note = "Wasteland south-southwest of Goodsprings, beside the gecko vs. roach fight, noon"
+areas = ["ai", "creatures"]
+paths = ["engine/nvforever/src/residents.rs"]
+args = ["--world", "WastelandNV", "--pos=-60100,-38300,6000", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'ai \[[0-9:]+\] VERT1GSGeckoRoachHunterREF: runs at VERT1GSRoachHuntedREF', label = "the gecko runs at the roach" },
+  { re = 'npc combat: VERT1GSGeckoRoachHunterREF 0x00168D1C swings at VERT1GSRoachHuntedREF', label = "it crosses the ground and swings at the roach" },
+]
+forbid = [{ re = 'ai: VERT1GSGeckoRoachHunterREF cannot move', label = "it is rooted by its own placeholder model" }]

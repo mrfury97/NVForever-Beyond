@@ -1,0 +1,11 @@
+[[scenario]]
+name = "lip-face-held"
+source = "docs/spec-notes/lipsync.md §5 (test aid NVF_LIP_TEST_HOLD): held head channels nod the head, Look moves the eyes, an expression shows; frames lip_face_rest.png (nothing held, idle face off) and lip_face_held.png in target/smoke, Sunny Smiles from 100 units"
+areas = ["lip"]
+paths = ["engine/nvforever/src/lips.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_FACE = "5:00104E85", NVF_LIP_TEST_HOLD = "HeadPitch=0.17,HeadYaw=0.15,LookLeft=0.5,Anger=0.6", NVF_PLAY_TEST_SHOTS = "9:lip_face_held.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--no-face-idle"]
+run_seconds = 12
+expect = [
+  { re = 'lip test: holding the given weights on \d+ shapes \((?P<n>\d+) morphs\)', range = [20, 400], label = "faces hold the weights" },
+]

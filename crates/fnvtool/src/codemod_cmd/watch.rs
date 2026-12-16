@@ -12,6 +12,7 @@ type Fingerprint = BTreeMap<PathBuf, (u64, SystemTime)>;
 fn fingerprint(folder: &Path) -> Result<Fingerprint> {
     let component = Manifest::read(folder)
         .ok()
+        .filter(|m| m.runtime == fnv_codemod::Runtime::Wasm)
         .map(|m| folder.join(m.component));
     let mut files = BTreeMap::new();
     let mut pending = vec![folder.to_owned()];

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "start-residents-after-screen-aid"
+source = "test aid NVF_START_ACTORS_UNDER_SCREEN=0 draws the start's residents after its loading screen, three a frame, as before they were drawn under it (docs/design/loading-screen.md §1a): the twin of start-residents-under-screen"
+note = "passed on #3081's first revision (99ae69440, its description)"
+areas = ["loading", "ai"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvf-play/src/loading.rs"]
+env = { NVF_START_ACTORS_UNDER_SCREEN = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Novac", "--play", "--hour", "22", "--no-voice", "--no-messages"]
+run_seconds = 6
+expect = [
+  { text = "test aid NVF_START_ACTORS_UNDER_SCREEN=0: the start's residents are drawn after its loading screen", label = "the aid is on" },
+  { re = 'loading screen: start residents: 0 drawn under the screen, (?P<n>\d+) in view left for after it \(test aid', range = [5, 1000], label = "none drawn under the screen, all left for after it" },
+]
+forbid = [
+  { re = 'loading screen phases: .*actors to place', label = "the screen does not wait for them" },
+  { text = "ai: the start's screen waits for", label = "nobody is drawn under it" },
+]

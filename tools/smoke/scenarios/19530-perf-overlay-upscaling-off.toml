@@ -1,0 +1,14 @@
+[[scenario]]
+name = "perf-overlay-upscaling-off"
+source = "[design, #2242] perf_overlay/{readings,mod}.rs, settings.rs: the settings page turns on the Upscaling row (fps-counter-upscaling, off by default); with no upscaler it reads Off and the window's size, logged once and in every NVF_FPS_LOG line"
+areas = ["renderer", "settings"]
+paths = ["engine/nvforever/src/perf_overlay/*", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/settings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_FPS_LOG = "0.5", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:fps-counter-upscaling" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--fps", "--size", "1280x720", "--upscaler", "off"]
+run_seconds = 16
+order = [[
+  { text = "settings: fps-counter-upscaling on", label = "the Upscaling row is turned on" },
+  { text = "fps counter: upscaling Off  1280x720", label = "its first text is logged: nothing upscales, the window's size" },
+  { re = 'fps counter: FPS .*; UPSCALING Off  1280x720$', label = "NVF_FPS_LOG logs it last with the other rows" },
+]]
+forbid = [{ text = "Caught rendering error", label = "a rendering error" }]

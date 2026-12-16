@@ -805,7 +805,8 @@ fn upscaler_reach(world: &World, name: &str) -> Option<String> {
         }
     };
     match crate::settings::upscaler_named(name)? {
-        Upscaler::Off => None,
+        // Bilinear draws on every GPU (`upscaler::resolve`).
+        Upscaler::Off | Upscaler::Bilinear => None,
         Upscaler::Fsr => session.fsr.map(|why| why.words().to_owned()),
         Upscaler::Sgsr2 => session.sgsr2.map(|why| why.words().to_owned()),
         // Where MetalFX can't run, FSR 3.1 draws on a Mac and nothing off one: either way not MetalFX.

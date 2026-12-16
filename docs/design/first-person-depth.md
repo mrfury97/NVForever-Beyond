@@ -110,7 +110,7 @@ world surface could only be there nearer than 5.08 units.
 
 ## 5. Checks
 
-- Smoke scenario `first-person-depth` (tools/smoke/scenarios.toml): the varmint rifle at
+- Smoke scenario `first-person-depth` (tools/smoke/scenarios/): the varmint rifle at
   the saloon's east wall, lowered, then aimed and fired. A build from before the change
   drew only the stock there; with it the whole rifle and the left hand show (frames
   judged 2026-10-27, not committed).

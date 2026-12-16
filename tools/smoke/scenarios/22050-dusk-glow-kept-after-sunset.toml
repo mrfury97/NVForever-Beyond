@@ -1,0 +1,12 @@
+[[scenario]]
+name = "dusk-glow-kept-after-sunset"
+source = "[observed + design] #5857's other side, docs/spec-notes/world.md §6 'Dawn glow and the climate's sunrise' (the original's dusk sky is still lit at 20:06, after sunset end): the dawn hold of engine/nvforever/src/sky.rs dawn_glow_share leaves the evening alone, so under Physical lighting at 20:10 outside Goodsprings the twilight glow is drawn (the sun about 3 degrees down, the hold 1)"
+areas = ["renderer", "sky"]
+paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/atmo_luts.rs"]
+args = ["--explore", "--cell", "Goodsprings", "--pos=-67758,2867,8900", "--heading", "270", "--pitch", "2", "--hour", "20.17", "--weather", "NVWastelandClear", "--graphics-only", "physical-pbr"]
+run_seconds = 16
+expect = [
+  { re = 'sky: 20:1\d  climate NVDefaultClimate  weather NVWastelandClear ', label = "20:1x, the Mojave's climate, clear weather" },
+  { re = 'sky: twilight glow x0\.([1-9]\d) \(gate 0\.[3-9]\d with the sun at -[2-4]\.\d°, dawn hold 1\.00, sunrise begins 06:00\)', label = "the evening glow is drawn after sunset end, not held" },
+]
+forbid = ["Caught rendering error"]

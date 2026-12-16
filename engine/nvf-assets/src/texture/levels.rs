@@ -81,9 +81,14 @@ pub fn read(data: &GameData, from: &ImageSource, drawn: &Drawn, tested: bool) ->
 }
 
 fn read_within(data: &GameData, from: &ImageSource, drawn: &Drawn, tested: bool, most: usize) -> Result<Texture, Lost> {
+    levels(&file_bytes(data, &from.path, most)?, from.usage, drawn, tested)
+}
+
+/// Read once when several drawn views need different levels or samplers of the same file.
+pub fn file_bytes(data: &GameData, path: &str, most: usize) -> Result<Vec<u8>, Lost> {
     // Guarded as the decode is: the test aid's broken files panic in the read.
-    match guarded(|| Ok(data.read_at_most(&from.path, most, most))) {
-        Ok(Some(Ok(bytes))) => levels(&bytes, from.usage, drawn, tested),
+    match guarded(|| Ok(data.read_at_most(path, most, most))) {
+        Ok(Some(Ok(bytes))) => Ok(bytes),
         Ok(Some(Err(e))) => Err(match e.kind() {
             ErrorKind::FileTooLarge => Lost::TooLarge(e.to_string()),
             ErrorKind::NotFound => Lost::Missing,
@@ -105,11 +110,16 @@ fn levels_unguarded(bytes: &[u8], usage: TextureUsage, drawn: &Drawn, tested: bo
     let mips = dds.levels[0].len() as u32;
     colour_shape_ok(&dds, mips).map_err(Lost::Broken)?;
     let (width, height) = (dds.header.width, dds.header.height);
+    // What is drawn is the file from one of its levels on: the texture size setting leaves the
+    // largest one or two out (`skip_levels`, #3780), and texture streaming may start a texture
+    // lower still or reload it at any level (`stream_start_level`, `TextureCache::reload_at`).
+    let first = (0..mips)
+        .find(|k| dds.header.level_dims(*k) == (drawn.width, drawn.height) && mips - k == drawn.mips);
     // The GPU takes blocks only where both sides are multiples of 4 (`dds_image_unguarded`).
-    let blocks = !drawn.format.is_compressed() || (width.is_multiple_of(4) && height.is_multiple_of(4));
-    if (width, height, mips) != (drawn.width, drawn.height, drawn.mips) || !blocks || !drawn_as(dds.format, usage, drawn.format) {
+    let blocks = !drawn.format.is_compressed() || (drawn.width.is_multiple_of(4) && drawn.height.is_multiple_of(4));
+    let Some(first) = first.filter(|_| blocks && drawn_as(dds.format, usage, drawn.format)) else {
         return Err(Lost::Broken(format!("{} {width}x{height}, {mips} levels; drawn for {usage:?} as {drawn:?}", dds.format.name())));
-    }
+    };
     if matches!(dds.format, Format::Bc7 | Format::Bc4U | Format::Bc4S | Format::Bc5U | Format::Bc5S) {
         return Err(Lost::Undecoded(dds.format));
     }
@@ -117,7 +127,7 @@ fn levels_unguarded(bytes: &[u8], usage: TextureUsage, drawn: &Drawn, tested: bo
         let (w, h) = dds.header.level_dims(m);
         [w as usize, h as usize]
     };
-    let sides: Vec<[usize; 2]> = (0..mips).map(dims).collect();
+    let sides: Vec<[usize; 2]> = (first..mips).map(dims).collect();
     let read = nvf_rtgi::levels_read(&sides, tested);
     // All of them before the first is decoded.
     if let Some([w, h]) = read.iter().map(|l| sides[*l]).find(|[w, h]| *w.max(h) > MOST_SIDE) {
@@ -125,7 +135,7 @@ fn levels_unguarded(bytes: &[u8], usage: TextureUsage, drawn: &Drawn, tested: bo
     }
     let level = |l: &usize| -> Result<Level, Lost> {
         let [width, height] = sides[*l];
-        let texels = texels(dds.format, drawn.format.is_compressed(), width, height, dds.levels[0][*l]);
+        let texels = texels(dds.format, drawn.format.is_compressed(), width, height, dds.levels[0][first as usize + *l]);
         Ok(Level { width, height, texels: texels.ok_or_else(|| Lost::Broken(format!("level {l} is not decoded")))? })
     };
     Ok(Texture { levels: read.iter().map(level).collect::<Result<_, _>>()?, srgb: drawn.format.is_srgb(), wrap: drawn.wrap })
@@ -146,7 +156,8 @@ fn drawn_as(file: Format, usage: TextureUsage, drawn: TextureFormat) -> bool {
         (Format::Bc5U, Linear | NormalTwoChannel) => &[Bc5RgUnorm, Rg8Unorm],
         (Format::Bc5S, Linear) => &[Bc5RgSnorm, Rg8Snorm],
         (Format::Bc5S, NormalTwoChannel) => &[Rg8Unorm],
-        (Format::Bc5U | Format::Bc5S, Normal) => &[Rgba8Unorm],
+        (Format::Bc5U, Normal) => &[Bc5RgUnorm, Rgba8Unorm],
+        (Format::Bc5S, Normal) => &[Rgba8Unorm],
         (Format::Bc4U | Format::Bc4S | Format::Bc5U | Format::Bc5S, _) => &[],
         _ => &[Rgba8Unorm],
     };
@@ -204,7 +215,7 @@ impl TextureCache {
             }
         };
         for (clamped, map) in [(false, &self.map), (true, &self.clamped)] {
-            for (key, (handle, _)) in map.iter().filter_map(|(k, h)| Some((k, h.as_ref()?))) {
+            for (key, (handle, _, _)) in map.iter().filter_map(|(k, h)| Some((k, h.as_ref()?))) {
                 add(key, handle.id(), clamped);
             }
         }
@@ -294,6 +305,41 @@ mod tests {
         for (w, h, tested, side) in [(260, 4, true, 260), (260, 4, false, 260), (256, 64, true, 256), (64, 8, true, 64)] {
             let bytes = chain(b"DXT1", w, h, 1);
             assert_eq!(sides(&levels(&bytes, &drawn(&bytes, true), tested).unwrap()), [[side, h as usize]]);
+        }
+    }
+
+    /// A texture the texture size setting left smaller (#3780) is read from the file's level
+    /// it starts at: the levels read have the sides and the texels of the file's own.
+    #[test]
+    fn a_texture_left_smaller_is_read_from_its_first_drawn_level() {
+        let bytes = chain(b"DXT1", 1024, 512, 11);
+        for skip in [1u8, 2] {
+            let image = super::super::dds_image_unguarded(&bytes, TextureUsage::Color, true, false, skip).unwrap().image;
+            let d = Drawn::of(&image).unwrap();
+            assert_eq!((d.width, d.height, d.mips), (1024 >> skip, 512 >> skip, 11 - u32::from(skip)));
+            for tested in [false, true] {
+                let t = levels(&bytes, &d, tested).unwrap();
+                assert!(!t.levels.is_empty());
+                for l in &t.levels {
+                    let m = (1024 / l.width).trailing_zeros();
+                    assert!(m >= u32::from(skip) && (l.width, l.height) == (1024 >> m, 512 >> m), "{skip}: {}x{}", l.width, l.height);
+                    // Five bits as eight.
+                    let red = ((m << 3) | (m >> 2)) as u8;
+                    assert!(l.texels.iter().all(|c| *c == [red, 0, 0, 255]), "{skip}: level {m} holds another level's data");
+                }
+            }
+        }
+        // Texture streaming starts a texture lower than the setting does, or reloads it at any
+        // level: such a texture is read from its own first level too.
+        let image = super::super::dds_image_unguarded(&bytes, TextureUsage::Color, true, false, 2).unwrap().image;
+        let low = Drawn { width: 1024 >> 4, height: 512 >> 4, mips: 11 - 4, ..Drawn::of(&image).unwrap() };
+        let t = levels(&bytes, &low, false).expect("a texture drawn from level 4 is read");
+        assert!(!t.levels.is_empty());
+        for l in &t.levels {
+            let m = (1024 / l.width).trailing_zeros();
+            assert!(m >= 4 && (l.width, l.height) == (1024 >> m, 512 >> m), "{}x{}", l.width, l.height);
+            let red = ((m << 3) | (m >> 2)) as u8;
+            assert!(l.texels.iter().all(|c| *c == [red, 0, 0, 255]), "level {m} holds another level's data");
         }
     }
 
@@ -414,9 +460,9 @@ mod tests {
                 }
             }
         }
-        // BC4 and BC5 on the grid (2 + 2 + 5 + 4) and off it (1 + 1 + 3 + 3), BC7 on it; BC1 to
+        // BC4 and BC5 on the grid (2 + 2 + 6 + 4) and off it (1 + 1 + 3 + 3), BC7 on it; BC1 to
         // BC3 as blocks or decoded, off the grid decoded alone.
-        assert_eq!((undecoded, taken), (13 + 2 * 8 + 4, 3 * 4 * (2 + 1 + 1)));
+        assert_eq!((undecoded, taken), (14 + 2 * 8 + 4, 3 * 4 * (2 + 1 + 1)));
     }
 
     /// Out of the mounted files: the drawn image's own file, one that is gone and one over the
@@ -448,13 +494,15 @@ mod tests {
         let clamped = cache.get_clamped("old.dds", true, &owned.data, &mut images, None).unwrap();
         let worker = worker_texture("signed.dds", TextureUsage::Normal, &owned.data, &TextureSnapshot::new(), &cache.workers, &images.get_handle_provider(), true).unwrap().0;
         // The file holds no cube map, so the key's entry is made by hand.
-        let cube = images.add(Image::default());
-        cache.map.insert((super::super::cube_path(r"textures\old.dds"), TextureUsage::Color), Some((cube.clone(), false)));
+        let placeholder = Image::default();
+        let format = placeholder.texture_descriptor.format;
+        let cube = images.add(placeholder);
+        cache.map.insert((super::super::cube_path(r"textures\old.dds"), TextureUsage::Color), Some((cube.clone(), format, false)));
         let (torn, other) = (images.add(Image::default()), images.add(Image::default()));
         for usage in [TextureUsage::Color, TextureUsage::Linear] {
-            cache.map.insert((r"textures\torn.dds".into(), usage), Some((torn.clone(), false)));
+            cache.map.insert((r"textures\torn.dds".into(), usage), Some((torn.clone(), format, false)));
         }
-        cache.map.insert((r"textures\other.dds".into(), TextureUsage::Color), Some((other, false)));
+        cache.map.insert((r"textures\other.dds".into(), TextureUsage::Color), Some((other, format, false)));
         cache.map.insert((r"textures\gone.dds".into(), TextureUsage::Color), None);
         let wanted = HashSet::from([&plain, &clamped, &worker, &cube, &torn].map(|h| h.id()));
         let at = |path: &str, usage, clamped| Some(ImageSource { path: format!(r"textures\{path}"), usage, clamped });

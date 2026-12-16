@@ -1,0 +1,20 @@
+[[scenario]]
+name = "dialogue-zoom-own-body-third"
+source = "docs/design/dialogue-play.md §8.8 (the player's own body and view): from third person the camera reaching the eye (TALK_CAMERA_CLOSE) used to turn on the body drawn in first person (--first-person-body) in the close-up; it stays hidden there (#6134)"
+note = "As dialogue-zoom-third with --first-person-body. The body is hidden when the camera comes close enough to the eye that the view counts as first person, and given back when it has gone back far enough to be third person again, before the crosshair's line says so (that line comes a frame later). Shots: own_body_third_settled.png has no body, own_body_third_after.png has it again"
+areas = ["dialogue", "camera", "player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/control.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONTROL = "6:view", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_SHOTS = "14:own_body_third_settled.png,38:own_body_third_after.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75", "--first-person-body"]
+run_seconds = 40
+order = [[
+  { text = "crosshair: the third-person camera's line", label = "third person before the conversation" },
+  { text = "player body: the dialogue zoom hides the body drawn in first person", label = "the body drawn in first person stays hidden as the camera reaches the eye" },
+  { re = 'dialogue zoom: in on .*third person: the camera at the eye, no body', label = "in the same close-up, with the body hidden" },
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation with Chet ends" },
+  { text = "player body: the dialogue zoom no longer hides the body drawn in first person", label = "given back as the camera leaves the eye" },
+  { text = "crosshair: the third-person camera's line", label = "third person again" },
+]]
+expect = [
+  { text = "player body: the dialogue zoom hides the body drawn in first person", count = 1, label = "hidden once in the one conversation, without flicker" },
+]

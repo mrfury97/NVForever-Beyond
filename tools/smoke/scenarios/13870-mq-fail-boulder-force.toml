@@ -1,0 +1,21 @@
+[[scenario]]
+name = "mq-fail-boulder-force"
+kind = "tool"
+source = "the headless main-quest branch walkthrough crates/fnv-game/walkthrough/fail-boulder-force.actions.json: Boulder City Showdown ended by force (the six Khans killed: VMS20 100, outcome 4); Jessup's note on his body ends VMQ01 at 100 and starts VMQTops at 10"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-boulder-force.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-boulder-force.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS20 10.done.10", equals = true, label = "fail-boulder-force, milestone: VMS20 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS20 10.stage", equals = 10, label = "fail-boulder-force, milestone: VMS20 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS20 100 by force (outcome 4).failed", equals = false, label = "fail-boulder-force, milestone: VMS20 100 by force (outcome 4): failed = false" },
+  { json = "observations.?label=milestone: VMS20 100 by force (outcome 4).done.100", equals = true, label = "fail-boulder-force, milestone: VMS20 100 by force (outcome 4): done.100 = true" },
+  { json = "observations.?label=milestone: VMS20 100 by force (outcome 4).var.bBoulderCityOutcome", equals = 4.0, label = "fail-boulder-force, milestone: VMS20 100 by force (outcome 4): var.bBoulderCityOutcome = 4.0" },
+  { json = "observations.?label=final: VMQ01 100 (Jessup's note).done.100", equals = true, label = "fail-boulder-force, final: VMQ01 100 (Jessup's note): done.100 = true" },
+  { json = "observations.?label=final: VMQ01 100 (Jessup's note).completed", equals = true, label = "fail-boulder-force, final: VMQ01 100 (Jessup's note): completed = true" },
+  { json = "observations.?label=final: VMQ01 100 (Jessup's note).stage", equals = 100, label = "fail-boulder-force, final: VMQ01 100 (Jessup's note): stage = 100" },
+  { json = "observations.?label=final: VMQTops 10.done.10", equals = true, label = "fail-boulder-force, final: VMQTops 10: done.10 = true" },
+  { json = "observations.?label=final: VMQTops 10.stage", equals = 10, label = "fail-boulder-force, final: VMQTops 10: stage = 10" },
+  { json = "observations.?label=final: VMQTops 10.running", equals = true, label = "fail-boulder-force, final: VMQTops 10: running = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the fail paths, their ways on and the stalls are in the fails report (handoff doc section to be added by the coordinator)"

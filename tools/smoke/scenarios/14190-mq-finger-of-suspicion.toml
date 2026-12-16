@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-finger-of-suspicion"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/finger-of-suspicion.actions.json: The Finger of Suspicion (VMS33): the Omerta thugs talked off Martina (Speech 50), Vulpes pays (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/finger-of-suspicion.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/finger-of-suspicion.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS33 10.running", equals = true, label = "finger-of-suspicion, milestone: VMS33 10: running = true" },
+  { json = "observations.?label=milestone: VMS33 10.stage", equals = 10, label = "finger-of-suspicion, milestone: VMS33 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS33 10.objective.10.displayed", equals = true, label = "finger-of-suspicion, milestone: VMS33 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS33 50.stage", equals = 50, label = "finger-of-suspicion, milestone: VMS33 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS33 50.var.speechsuccess", equals = 1.0, label = "finger-of-suspicion, milestone: VMS33 50: var.speechsuccess = 1.0" },
+  { json = "observations.?label=milestone: VMS33 50.objective.30.displayed", equals = true, label = "finger-of-suspicion, milestone: VMS33 50: objective.30.displayed = true" },
+  { json = "observations.?label=final: VMS33 100.stage", equals = 100, label = "finger-of-suspicion, final: VMS33 100: stage = 100" },
+  { json = "observations.?label=final: VMS33 100.done.100", equals = true, label = "finger-of-suspicion, final: VMS33 100: done.100 = true" },
+  { json = "observations.?label=final: VMS33 100.completed", equals = true, label = "finger-of-suspicion, final: VMS33 100: completed = true" },
+  { json = "observations.?label=final: VMS33 100.objective.30.completed", equals = true, label = "finger-of-suspicion, final: VMS33 100: objective.30.completed = true" },
+  { json = "steps.*.error", count = 0, label = "finger-of-suspicion: no step fails" },
+  { json = "given_errors.*", count = 0, label = "finger-of-suspicion: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

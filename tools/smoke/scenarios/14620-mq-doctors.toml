@@ -1,0 +1,24 @@
+[[scenario]]
+name = "mq-doctors"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/doctors.actions.json: doctors' services (VDoctors 10, 20, 30 at Ada Straus; Doctors 20 at Argyll)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/doctors.actions.json", "crates/fnv-game/src/functions/magic.rs", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/doctors.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VDoctors 10.running", equals = true, label = "doctors, milestone: VDoctors 10: running = true" },
+  { json = "observations.?label=milestone: VDoctors 10.done.10", equals = true, label = "doctors, milestone: VDoctors 10: done.10 = true" },
+  { json = "observations.?label=milestone: VDoctors 20.done.20", equals = true, label = "doctors, milestone: VDoctors 20: done.20 = true" },
+  { json = "observations.?label=jet withdrawal after the cure.value", equals = 0.0, label = "doctors: Ada's cure (VDoctors 20, RemoveSpell with no reference) takes the Jet withdrawal (#1110)" },
+  { json = "observations.?label=final: VDoctors 30.stage", equals = 30, label = "doctors, final: VDoctors 30: stage = 30" },
+  { json = "observations.?label=final: VDoctors 30.done.30", equals = true, label = "doctors, final: VDoctors 30: done.30 = true" },
+  { json = "observations.?label=milestone: Doctors 10.running", equals = true, label = "doctors, milestone: Doctors 10: running = true" },
+  { json = "observations.?label=milestone: Doctors 10.stage", equals = 0, label = "doctors, milestone: Doctors 10: stage = 0" },
+  { json = "observations.?label=milestone: Doctors 10.done.10", equals = false, label = "doctors, milestone: Doctors 10: done.10 = false" },
+  { json = "observations.?label=final: Doctors 20.stage", equals = 20, label = "doctors, final: Doctors 20: stage = 20" },
+  { json = "observations.?label=final: Doctors 20.done.20", equals = true, label = "doctors, final: Doctors 20: done.20 = true" },
+  { json = "observations.?label=jet withdrawal after argyll's cure.value", equals = 0.0, label = "doctors: Argyll's cure (Doctors 20, RemoveSpell with no reference) takes the Jet withdrawal (#1110)" },
+  { json = "steps.*.error", count = 0, label = "doctors: no step fails" },
+  { json = "given_errors.*", count = 0, label = "doctors: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

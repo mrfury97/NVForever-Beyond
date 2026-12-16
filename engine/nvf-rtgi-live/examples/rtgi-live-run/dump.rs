@@ -68,6 +68,9 @@ mod format {
     pub struct Material {
         pub base_color: [f32; 4],
         pub texture: Option<usize>,
+        #[serde(default)]
+        pub emission: [f32; 3],
+        pub glow: Option<usize>,
         pub alpha_mode: String,
         pub cutoff: f32,
         pub alpha_cut: f32,
@@ -222,6 +225,7 @@ impl Dump {
                 .map(|l| Directional { display: V3(l.display), to_source: V3(l.to_source) })
                 .collect(),
             lamps,
+            ..LightState::default()
         })
     }
 
@@ -249,6 +253,8 @@ fn material(m: &format::Material) -> Material {
     Material {
         base: m.base_color,
         texture: m.texture,
+        emission: m.emission,
+        glow: m.glow,
         // The shader's two tests (nif_material.wesl: alpha_cut, then alpha_discard).
         cutoff: if m.alpha_mode == "mask" { m.cutoff.max(m.alpha_cut) } else { m.alpha_cut },
         cull: match m.cull.as_deref() {

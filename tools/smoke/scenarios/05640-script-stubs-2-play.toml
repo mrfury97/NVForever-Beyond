@@ -1,0 +1,16 @@
+[[scenario]]
+name = "script-stubs-2-play"
+source = "docs/design/script-stubs.md §3.2: SetGlobalTimeMultiplier slows the clock and puts it back; ShowAllMapMarkers 1 0 0 (the Explorer perk) puts the markers on the Pip-Boy's world map (the test aid call:)"
+areas = ["scripts", "stubs", "pipboy"]
+paths = ["crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/functions/misc.rs", "engine/nvf-play/src/pipboy/data.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "4:call:-:SetGlobalTimeMultiplier:0.5,8:call:-:SetGlobalTimeMultiplier:1,10:call:-:ShowAllMapMarkers:1:0:0", NVF_PLAY_TEST_PIPBOY = "14:open,15:page=data,16:tab=1,19:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 28
+# Before the call only the few markers flagged Visible are on the map; after it, every one that
+# is enabled (a disabled marker stays off, so "all" is not asserted exactly).
+order = [[
+  "time multiplier: 1 -> 0.5 (SetGlobalTimeMultiplier)",
+  "time multiplier: 0.5 -> 1 (SetGlobalTimeMultiplier)",
+  "script: test aid calls ShowAllMapMarkers",
+  { re = 'pipboy data: world map shows (\d+) of \d+ markers', range = [100, 100000], label = "pipboy data: the world map shows the markers (100 or more)" },
+]]

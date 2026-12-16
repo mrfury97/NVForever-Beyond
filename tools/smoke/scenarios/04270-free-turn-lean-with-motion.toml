@@ -1,0 +1,17 @@
+[[scenario]]
+name = "free-turn-lean-with-motion"
+source = "issue #7657 (engine/nvforever/src/third_motion.rs MAX_TOTAL_LEAN; player_body.rs; docs/design/player-body.md §1.4): with Detached third-person camera, Lean into starts, stops and turns and Third-person body motion all on, the two leans add but the body leans no more than 24 degrees in all (it passed 35 at a start before the fix)"
+note = "free-turn-lean's run (Goodsprings, third person at 3 s, zoom 250, a run to the right from 5 s, a stop at 7 s, the run again from 8.5 s, reversed at 10 s, a stop at 12 s) with Third-person body motion on as well, in a home of its own. Shots: free_turn_lean_both_start.png at 5.25 s, free_turn_lean_both_turn.png at 10.3 s"
+areas = ["player-body", "controls", "settings"]
+paths = ["engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/control.rs"]
+env = { NVFOREVER_HOME = "free-turn-lean-both-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_START_SETTINGS = "detached-camera,detached-camera-lean,third-person-motion", RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_CONTROL = "3:view,3.2:zoom=250", NVF_PLAY_TEST_MOVE = "5:0:1,7:0:0,8.5:0:1,10:0:-1,12:0:0", NVF_PLAY_TEST_SHOTS = "5.25:free_turn_lean_both_start.png,10.3:free_turn_lean_both_turn.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 13.5
+expect = [
+  { re = 'third-person motion summary: (?P<n>\d+) frames', range = [100, 1e9], label = "Third-person body motion ran" },
+  { re = 'detached camera lean summary: .*most lean ahead (?P<n>[\d.]+) degrees', range = [8, 16], label = "the start leans the body forward as with the motion off" },
+  { re = 'detached camera lean summary: .*in all (?P<n>[\d.]+) degrees', range = [8, 24], label = "both leans together stay within the 24 degree most (#7657)" },
+]
+forbid = [
+  { re = 'panicked', label = "nothing panics" },
+]

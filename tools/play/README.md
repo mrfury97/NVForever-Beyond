@@ -17,7 +17,7 @@ They run in Windows PowerShell 5.1 and in PowerShell 7.
 ```
 
 - `-Place` tab-completes. Places with a position come from the smoke scenarios
-  (`tools/smoke/scenarios.toml`) and the playtest notes; the named exterior cells (Primm,
+  (`tools/smoke/scenarios/`) and the playtest notes; the named exterior cells (Primm,
   Novac, Camp McCarran …) start above the cell's centre, so the player may land on a roof.
 - Playing (`--play`) is the default; `-FreeCam` flies the free camera instead. The add-on
   packs' start-up message boxes are answered without opening (`--no-messages`); `-Messages` keeps them.

@@ -26,6 +26,7 @@ fn main() {
         build_ios_input();
     }
     // Official release builds may send player reports to the project's server (reports/mod.rs).
+    // (Read in nvf-build, `nvf_build::OFFICIAL`, which Cargo rebuilds when it changes.)
     println!("cargo:rerun-if-env-changed=NVF_OFFICIAL_BUILD");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();

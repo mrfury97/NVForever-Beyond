@@ -1,0 +1,22 @@
+[[scenario]]
+name = "rtgi-window-lamps-dusk"
+source = "[design, #3009] docs/design/rtgi-volume.md: the overhead lights at the Prospector Saloon change colour as dusk falls. A stationary exterior window picks up the new lamp values and keeps solving in the same scene."
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvf-rtgi-live/src/**"]
+env = { RUST_LOG = "info" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-67200,3000,8600", "--heading", "300", "--pitch", "-5", "--hour", "16", "--time-scale", "0.18", "--weather", "NVWastelandClearNight", "--no-actors", "--no-voice", "--no-messages", "--graphics-only", "rt-bounce-light,rt-bounce-light-outdoors"]
+run_seconds = 37
+order = [[
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: scene 1 around', label = "the daytime scene is installed" },
+  { re = 'rtgi window: scene 1: lamp revision \d+ applied \((?P<lamps>\d+) -> (?P=lamps) lamps, display sum (?P<old>\d+\.\d+) -> (?!(?P=old)\))\d+\.\d+\)', label = "the GPU accepted a changed lamp colour with the same lamp count" },
+  { re = 'rtgi window: \d+ points solved in', label = "the live window keeps solving after the lamp update" },
+]]
+expect = [
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: scene \d+ around', count = 1, label = "the player stays still and keeps one geometry scene" },
+  { re = 'time-lapse .*22:00', label = "the clock reached night" },
+]
+forbid = [
+  { re = 'rtgi window: .*(refused|a panic|not started|fixture lights not refreshed|light not put into the kernel)', label = "a window update failed" },
+  { text = "GPU validation error", label = "a GPU validation error" },
+  { text = "Caught rendering error", label = "a rendering error" },
+]

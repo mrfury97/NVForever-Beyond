@@ -374,7 +374,7 @@ impl TraitSheet {
             .filter(|id| g.perk_def(*id).is_some_and(|p| p.is_trait && p.playable && !p.hidden))
             .collect();
         traits.sort_by_key(|id| (g.perk_def(*id).map(|p| p.name.to_lowercase()).unwrap_or_default(), *id));
-        let chosen = traits.iter().copied().filter(|t| g.player.perks.contains_key(t)).collect();
+        let chosen = traits.iter().copied().filter(|t| g.player.perks.get(t).is_some_and(|&r| r > 0)).collect();
         let max = g.world.setting_f32("iTraitMenuMaxNumTraits").map_or(DEFAULT_MAX_TRAITS, |v| v.max(0.0) as usize);
         // The trait's editor ID [observed: `WildWasteland` in FalloutNV.esm], taken only
         // when it names a trait on offer.
@@ -406,20 +406,42 @@ impl TraitSheet {
         self.chosen.iter().filter(|&&t| Some(t) != self.free).count()
     }
 
-    /// Done: the player has exactly the sheet's traits among those on offer (one rank
-    /// each). What a trait does is its perk's effects, which are not modelled yet.
+    /// Done: the player has exactly the sheet's traits among those on offer, one rank
+    /// each, given and taken through the perk path as AddPerk and RemovePerk do (#6551):
+    /// a trait taken gains its rank with [`crate::perks::gain_rank`] (its Quest + Stage
+    /// effects run) and tells JohnnyGuitar's perk handlers; one given back takes back what
+    /// its abilities' scripts added ([`crate::revision::take_back_trait_mods`]) and tells
+    /// the handlers; the trait's abilities then follow at once
+    /// ([`Game::sync_perk_abilities_of`]), and its entry points apply while it is held. A
+    /// trait kept is left as it is, but a rank above 1 comes down to 1 [design: a trait
+    /// has one rank, "Ranks: 1"].
     pub fn apply(&self, g: &mut Game) {
-        for t in &self.traits {
-            if self.chosen.contains(t) {
-                if !g.player.perks.contains_key(t) {
-                    g.player.perk_order.retain(|&p| p != *t);
-                    g.player.perk_order.push(*t);
+        let mut changed = false;
+        for &t in &self.traits {
+            let held = g.player.perks.get(&t).copied().unwrap_or(0);
+            if self.chosen.contains(&t) {
+                if held == 0 {
+                    let after = crate::perks::gain_rank(g, t);
+                    tracing::info!("chargen: takes the trait {}", g.data.name(t));
+                    g.perk_event(t, true, 0, after);
+                    changed = true;
+                } else if held > 1 {
+                    g.player.perks.insert(t, 1);
+                    changed = true;
                 }
-                g.player.perks.entry(*t).or_insert(1);
-            } else {
-                g.player.perks.remove(t);
-                g.player.perk_order.retain(|&p| p != *t);
+            } else if g.player.perks.contains_key(&t) {
+                crate::revision::take_back_trait_mods(g, t);
+                g.player.perks.remove(&t);
+                g.player.perk_order.retain(|&p| p != t);
+                if held > 0 {
+                    tracing::info!("chargen: gives back the trait {}", g.data.name(t));
+                    g.perk_event(t, false, 0, 0);
+                }
+                changed = true;
             }
+        }
+        if changed {
+            g.sync_perk_abilities_of(FormId::PLAYER_REF);
         }
     }
 }

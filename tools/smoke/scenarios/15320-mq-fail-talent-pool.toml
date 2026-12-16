@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mq-fail-talent-pool"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-talent-pool.actions.json: Talent Pool (VMSTopsTalentPool), the fail: Tommy Torini's talent scouting (stage 10), then the Tops' greeter threatened (the Chairmen hostile, stage 70)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-talent-pool.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-talent-pool.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMSTopsTalentPool 10.stage", equals = 10, label = "fail-talent-pool, milestone: VMSTopsTalentPool 10: stage = 10" },
+  { json = "observations.?label=milestone: VMSTopsTalentPool 10.done.10", equals = true, label = "fail-talent-pool, milestone: VMSTopsTalentPool 10: done.10 = true" },
+  { json = "observations.?label=final: VMSTopsTalentPool 70.stage", equals = 70, label = "fail-talent-pool, final: VMSTopsTalentPool 70: stage = 70" },
+  { json = "observations.?label=final: VMSTopsTalentPool 70.done.70", equals = true, label = "fail-talent-pool, final: VMSTopsTalentPool 70: done.70 = true" },
+  { json = "observations.?label=final: VMSTopsTalentPool 70.completed", equals = true, label = "fail-talent-pool, final: VMSTopsTalentPool 70: completed = true" },
+  { json = "steps.*.error", count = 0, label = "fail-talent-pool: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-talent-pool: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

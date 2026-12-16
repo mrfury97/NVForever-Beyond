@@ -1,0 +1,13 @@
+[[scenario]]
+name = "chet-broom"
+source = "PR #229 (owner-review 'Playtest fixes' C §4, props in idles): Chet sweeps with his broom in the general store"
+areas = ["idles", "residents"]
+paths = ["engine/nvforever/src/anim_objects.rs", "engine/nvforever/src/idles.rs", "crates/fnv-game/src/idles.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 40
+expect = [
+  # 00104C79 is GSChetRef (the barter scenario's "barter menu with 0x00104C79").
+  'anim object: 00104C79 holds meshes\animobjects\aobroom.nif on Bip01 L Hand (aoSweepingBroom',
+  { re = 'anim objects summary: (?P<n>\d+) objects drawn', range = [1, 1000], label = "anim objects summary: one or more drawn" },
+]

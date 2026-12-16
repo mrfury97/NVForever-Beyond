@@ -41,6 +41,19 @@ the layout mods use; details not explicitly stated by public documentation are t
 - Some override folders place `.kf` files directly inside the folder or in named
   non-view subfolders (without a `_male\` or `_1stPerson\` directory prefix).
 
+### 1.1 Folders by plugin and form (#7670)
+
+- kNVSE's own page gives a second layout, with no JSON file: a folder named after a
+  plugin, holding a folder named after a form ID in hex without the plugin's index, with
+  the form's `_male` and `_1stperson` folders in it (its example:
+  `Data\Meshes\AnimGroupOverride\FalloutNV.esm\8ED0B\_1stperson\Mod1`) [documented:
+  kNVSE Animation Plugin Nexus page (mod 71336), read through a web search's copy of the
+  page on 2026-12-14, the page itself not reachable from the session]. The kNVSE README
+  names the forms such files can be for: "a weapon, an actor, a race, a mod's forms or
+  every actor" [documented: kNVSE README on GitHub, 2026-12-14]. §1's survey records
+  only set folders with the mods' own names; whether any of its 25 mods used this layout
+  was not noted [observed].
+
 ## 2. The JSON files [observed]
 
 A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
@@ -83,6 +96,19 @@ A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
   (the broken-files rule). The start-up line `AnimGroupOverride: N entries from M files`
   says what was read. Only loose files are read [hypothesis: mods ship them loose; none
   was seen in an archive].
+- **Folders by plugin and form (§1.1, #7670):** after the JSON files are parsed, each
+  folder directly under `AnimGroupOverride` named as a loaded plugin (`.esm`, `.esp`,
+  `.esl`, any case) is listed, and each folder in it whose name is one to eight hex
+  digits becomes an entry for that form (the plugin's load-order ID, as a JSON entry's
+  `mod`/`form`), with no condition and priority 0, read before the JSON entries so theirs
+  win at the same priority [hypothesis]. A folder a JSON entry names is that entry's
+  alone, so its condition and priority hold [design]. Other names, and folders of
+  plugins not loaded, are left out. Its files are read as any set's (below).
+- **The forms an entry can name:** the actor's reference, its base, its race now
+  (`Game::actor_race`: a script's change and the character creator's choice included)
+  and its equipped weapon [documented: kNVSE README, "a weapon, an actor, a race";
+  hypothesis: the race now, not the record's]. "A mod's forms" (an entry naming a
+  plugin with no form) is still left out, below.
 - **A set's files:** every `.kf` under its `_male` (third person) and `_1stPerson` (first
   person) folders at any depth, plus direct `.kf` files placed in the set's folder or in
   named non-view subfolders when no `_male`/`_1stPerson` prefix is present (applied to
@@ -157,6 +183,13 @@ A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
   the mods' `1hpReloadL v2.14.kf` shows names can differ].
 
 ## 4. Not built (follow-ups)
+
+- "A mod's forms" [documented: kNVSE README]: what an entry naming a plugin and no form,
+  or a plugin folder with `_male`/`_1stperson` directly in it, is for (every form of the
+  plugin? actors whose base, race or weapon comes from it?) is not written anywhere
+  reachable; such entries are still logged and left out.
+- Worn armour as an entry's form: no source reachable says kNVSE matches it, so it is
+  not matched.
 
 - An NPC's draw, holster and level aim clips (`weapons.rs`'s stances, loaded once per
   skeleton and weapon type and shared by every actor) take no replacement yet; its

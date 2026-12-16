@@ -1,0 +1,18 @@
+[[scenario]]
+name = "pipboy-raise-rig-out"
+source = "#6141 (report R-DTPCLD9A): with --menu-pause original the picture stands still under the full Pip-Boy, and the arms' sway and the first-person head bob, switched off there, never faded (their clock was the game's, 0): the raise ended in another place each time, after how the player was turning and moving. They now fade on the Pip-Boy clip's clock (player_body.rs `rig_dt`)"
+note = "First person on the Goodsprings road at noon: W held from 5 s and the view turning (LOOK) while walking; the Pip-Boy opens at 7 s while still walking and turning. Before the fix the 'out' line never came while the Pip-Boy was up"
+areas = ["pipboy"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/view_sway.rs", "engine/nvforever/src/head_bob.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_KEYS = "5:w:3", NVF_PLAY_TEST_LOOK = "5:0:0,5.5:30:10,6:60:-10,6.5:90:10,7:120:-10", NVF_PLAY_TEST_PIPBOY = "7:open,11:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12", "--size", "1280x720", "--menu-pause", "original"]
+run_seconds = 13
+order = [[
+  "pipboy: up, page ITEMS tab Weapons",
+  "menu pause: the picture stands still (--menu-pause original)",
+  "pipboy: the arms' sway and bob are out",
+  "pipboy: down",
+]]
+expect = [
+  { re = 'pipboy: the arms. sway and bob are out (\d+\.\d+) s after it came up', range = [0.0, 2.0], count = 1, label = "the sway and bob fade out under the frozen picture, within 2 s" },
+]

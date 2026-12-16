@@ -1,0 +1,32 @@
+[[scenario]]
+name = "ambient-occlusion-lighting"
+source = "#2897 stage b, docs/design/graphics-enhanced.md §3.1.2: the switch's default placement, the occlusion on the ambient light and on lamps without a shadow inside the lighting, on the multisampled view at Goodsprings at noon: the hook goes in, the main camera takes the bindings once, and every material that reads it (NIF, terrain, grass, trees, Bevy's own) compiles and draws"
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/ssao*", "engine/nvforever/src/ssao_lighting/**", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/vendor/bevy_pbr/src/render/mesh*.rs",
+  "engine/nvforever/src/water.rs", "engine/nvforever/src/grass.rs", "engine/nvforever/src/tree.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-shader-tests/**",
+]
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "ambient-occlusion"]
+run_seconds = 14
+order = [
+  [
+    { re = 'graphics: ambient occlusion, light glow$', label = "the switch is on from the start (Goodsprings, MSAA)" },
+    { text = "ambient occlusion: ground-truth estimate (GTAO), 2 slices x 4 steps a side at half resolution, depth-aware denoise, variant soft+thin, strength 0.92, in the lighting: on the ambient light and on lamps without a shadow by 1, exponent 1", label = "the default: in the lighting, with the player's strength, remedies, lamps and exponent (Goodsprings, MSAA)" },
+  ],
+  [
+    "lights: ambient occlusion hook installed",
+    { text = "ambient occlusion: on the ambient light in the lighting (main camera)", label = "the bindings on the main camera once the hook is in (Goodsprings, MSAA)" },
+  ],
+]
+expect = [
+  { text = "ambient occlusion: on the ambient light in the lighting (main camera)", count = 1, label = "said once: it stays in the lighting (Goodsprings, MSAA)" },
+  { re = 'ambient occlusion: (ground-truth|old) estimate', count = 1, label = "the estimate said once (Goodsprings, MSAA)" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the occlusion in the lighting (Goodsprings, MSAA)" },
+  { text = "Shader validation error", label = "a material shader with NVF_AMBIENT_OCCLUSION (or ssao.wesl's denoise) does not compile (Goodsprings, MSAA)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (Goodsprings, MSAA)" },
+  { text = "hook's anchors not found", label = "the lighting hooks (sun visibility, ambient occlusion) apply (Goodsprings, MSAA)" },
+  { text = "lighting hook is not installed", label = "the occlusion goes into the lighting, not the fallback (Goodsprings, MSAA)" },
+  { text = "ambient occlusion: off the lighting", label = "it stays in the lighting while the switch stays on (Goodsprings, MSAA)" },
+]

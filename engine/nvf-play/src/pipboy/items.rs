@@ -194,19 +194,68 @@ pub fn skill_badge(skill: &str) -> Option<&'static str> {
     })
 }
 
-/// Damage a second of a weapon at `condition`: the damage a shot does at that condition
-/// times its shots a second (the fire rate of an automatic weapon, else its attack shots a
-/// second, else one) [hypothesis: the GECK's DPS calculator uses the damage and an
+/// Shots a second of a weapon: the fire rate of an automatic weapon, else its attack
+/// shots a second, else one [hypothesis: the GECK's DPS calculator uses the damage and an
 /// automatic weapon's fire rate, GECK wiki Weapons].
-pub fn weapon_dps(w: &fnv_combat::data::WeaponStats, condition: f32) -> f32 {
-    let per_second = if w.automatic && w.fire_rate > 0.0 {
+fn shots_per_second(w: &fnv_combat::data::WeaponStats) -> f32 {
+    if w.automatic && w.fire_rate > 0.0 {
         w.fire_rate
     } else if w.attack_shots_per_sec > 0.0 {
         w.attack_shots_per_sec
     } else {
         1.0
-    };
-    w.base_damage.max(0) as f32 * fnv_combat::damage::condition_mult(condition) * per_second
+    }
+}
+
+/// Damage a second of a weapon at `condition` from its record alone: the damage a shot
+/// does at that condition times its shots a second (`shots_per_second`), with no skill
+/// (the weapon wheel and the mod menu's comparison).
+pub fn weapon_dps(w: &fnv_combat::data::WeaponStats, condition: f32) -> f32 {
+    w.base_damage.max(0) as f32 * fnv_combat::damage::condition_mult(condition) * shots_per_second(w)
+}
+
+/// The damage a weapon's card shows (DAM, unrounded): the damage a shot does in combat
+/// before perks, armour and criticals (`fnv_combat::damage::hit`'s base for one
+/// projectile): the base damage times `fDamageWeaponMult`, the condition's share
+/// (`Rules::condition_damage_*`, the tweaks' and `SetConditionDamagePenalty`'s) and,
+/// but for an unarmed weapon, the skill bonus at the player's `skill`. The original's
+/// 9mm Pistol (base 16, health 150) read DAM 9, 9, 8 and 5 at 100, 75, 50 and 10 %
+/// [observed: #7273, capture `o299_hover`]; the skill is how it starts below the
+/// record's 16 [hypothesis: the save's Guns was not read; 13 to 18 fits the column].
+/// The Strength and Unarmed Damage parts of a melee or unarmed hit are left out
+/// [hypothesis].
+pub fn card_damage(r: &fnv_combat::tuning::Rules, w: &fnv_combat::data::WeaponStats, condition: f32, skill: f32) -> f32 {
+    use fnv_combat::damage::{skill_bonus, AttackKind};
+    let base = w.base_damage.max(0) as f32 * w.split_beam_mult.unwrap_or(1.0) * r.damage_weapon_mult;
+    let cond = (1.0 - (r.condition_damage_threshold - condition.clamp(0.0, 1.0)).max(0.0) * r.condition_damage_penalty).max(0.0);
+    match AttackKind::of(w) {
+        AttackKind::Unarmed => base * cond,
+        _ => base * cond * skill_bonus(r, skill),
+    }
+}
+
+/// Damage a second on a weapon's card: [`card_damage`] plus the critical's share
+/// (`crit_chance` percent of the weapon's critical damage times its critical multiplier,
+/// that over the fire rate for an automatic weapon), times its shots a second, as
+/// JohnnyGuitar's `GetCalculatedWeaponDPS` reads (`fnv_game::nvse_gaps`) [observed:
+/// gaps7 and gaps9, that function's figures]. The critical's share does not fall with condition,
+/// which is how the original's 9mm Pistol card kept DPS 22 at 10 % where DAM fell to 5
+/// (34, 34, 29, 22 at 100, 75, 50, 10 %) [observed: #7273; hypothesis: that its card
+/// counts the critical so].
+pub fn card_dps(r: &fnv_combat::tuning::Rules, w: &fnv_combat::data::WeaponStats, condition: f32, skill: f32, crit_chance: f32) -> f32 {
+    let crit_mult = if w.automatic && w.fire_rate > 0.0 && !r.crit_ignores_fire_rate { w.crit_mult / w.fire_rate } else { w.crit_mult };
+    let crit = crit_chance.max(0.0) / 100.0 * w.crit_damage as f32 * crit_mult * r.crit_damage_scale;
+    (card_damage(r, w, condition, skill) + crit) * shots_per_second(w)
+}
+
+/// The DT on an armour's card: its record's DT at its `condition`
+/// (`fnv_combat::condition::armor_mult_with` with `penalty`), the share the heading adds
+/// up and combat uses. The original's card showed DT 10, 8 and 6 for a Leather Armor,
+/// Reinforced (DT 10, health 250) at 125, 62 and 1 health [observed: #7256 and #7272,
+/// capture `o299_hover`], worn and carried alike [hypothesis: the carried one was not
+/// read below half].
+pub fn card_dt(a: &fnv_combat::data::ArmorStats, condition: f32, penalty: f32) -> f32 {
+    a.dt * fnv_combat::condition::armor_mult_with(condition, penalty)
 }
 
 /// One card of the figures, canvas units inside the figures' rectangle.
@@ -320,8 +369,18 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
     // The player's tweaks: one item's figures, and none for quest items and keys [design: docs/design/tweaks.md].
     let n = if tweaks.single_item_figures { 1.0 } else { r.count.max(1) as f32 };
     let hidden = tweaks.hide_quest_item_figures && (r.quest || r.kind == Some(ItemKind::Key));
+    // The weight the player's rules count, as the carried total does
+    // (`WeightRules::counted_unit`): none for ammo outside Hardcore, none under the
+    // weightless tweaks, the perks' changes (#7396).
+    let unit = |w: f32| match r.kind {
+        Some(kind) => {
+            let world = &sim.world;
+            world.weight_rules(FormId::PLAYER_REF).counted_unit(w, kind, r.equipped, world.effective_power_armor(r.item), world.config().hardcore)
+        }
+        None => w,
+    };
     let mut i = Info {
-        weight: r.weight.filter(|_| !hidden).and_then(|w| figure(w * n, true)),
+        weight: r.weight.filter(|_| !hidden).and_then(|w| figure(unit(w) * n, true)),
         value: r.value.filter(|_| !hidden).and_then(|v| figure(v as f32 * n, false)),
         condition: r.condition.filter(|_| matches!(r.kind, Some(ItemKind::Weapon | ItemKind::Armor))),
         ..Info::default()
@@ -339,19 +398,31 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
                 let w = &w;
                 // Binoculars and the like are weapons without damage: no DAM or STR
                 // [hypothesis].
-                i.first = (w.base_damage > 0).then(|| (FirstStat::Damage, built_in_label("sInventoryDamage"), w.base_damage.to_string()));
+                let rules = &combat.expect("weapon stats came from it").rules;
+                // The player's skill for a weapon and Critical Chance, as combat reads them
+                // (`crate::combat::attacker`); the defaults without a script runtime.
+                let d = fnv_combat::damage::Attacker::default();
+                let skill_of = |w: &fnv_combat::data::WeaponStats, script: Option<&mut crate::script::ScriptState>, sim: &mut SimState| {
+                    w.skill.as_deref().and_then(fnv_game::functions::av_by_name).map_or(d.skill, |code| crate::combat::actor_av(script, sim, FormId::PLAYER_REF, code).unwrap_or(d.skill))
+                };
+                let skill = skill_of(w, script.as_deref_mut(), sim);
+                let crit_chance = crate::combat::actor_av(script.as_deref_mut(), sim, FormId::PLAYER_REF, fnv_game::actor_values::CRITICAL_CHANCE).unwrap_or(rules.crit_luck_base + rules.crit_luck_mult * d.luck);
+                let condition = r.condition.unwrap_or(1.0);
+                i.first = (w.base_damage > 0).then(|| (FirstStat::Damage, built_in_label("sInventoryDamage"), format!("{:.0}", card_damage(rules, w, condition, skill))));
                 i.strength = (w.strength_req > 0).then_some(w.strength_req);
                 i.badge = w.skill.as_deref().and_then(skill_badge).map(str::to_string);
                 i.skill_req = i.badge.is_some().then_some(w.skill_req);
                 if w.base_damage > 0 {
-                    i.dps = Some(format!("{:.0}", weapon_dps(w, r.condition.unwrap_or(1.0))));
+                    i.dps = Some(format!("{:.0}", card_dps(rules, w, condition, skill, crit_chance)));
                 }
-                // The player's tweak compares with the weapon in hand, both whole [design: docs/design/tweaks.md].
+                // The player's tweak compares with the weapon in hand, both whole, each at
+                // the player's skill for it [design: docs/design/tweaks.md].
                 if tweaks.compare_weapons && w.base_damage > 0 {
                     let held = sim.world.equipment(FormId::PLAYER_REF).unwrap_or_default().into_iter().find(|&e| sim.forms.item(e).is_some_and(|it| it.kind == ItemKind::Weapon));
                     if let Some(cur) = held.filter(|&e| e != r.item).and_then(|e| cf.and_then(|f| f.weapons.get(&e))) {
-                        let dam = i64::from(w.base_damage) - i64::from(cur.base_damage);
-                        let dps = weapon_dps(w, 1.0) - weapon_dps(cur, 1.0);
+                        let cur_skill = skill_of(cur, script.as_deref_mut(), sim);
+                        let dam = card_damage(rules, w, 1.0, skill).round() as i64 - card_damage(rules, cur, 1.0, cur_skill).round() as i64;
+                        let dps = card_dps(rules, w, 1.0, skill, crit_chance) - card_dps(rules, cur, 1.0, cur_skill, crit_chance);
                         if let Some((_, _, v)) = i.first.as_mut() {
                             *v = format!("{v} ({dam:+})");
                         }
@@ -383,14 +454,25 @@ pub fn info_of(r: &Row, combat: Option<&crate::combat::Combat>, sim: &mut SimSta
         }
         Some(ItemKind::Armor) => {
             if let Some(a) = cf.and_then(|f| f.armor.get(&r.item)) {
-                i.first = Some((FirstStat::Threshold, built_in_label("sInventoryDamageThreshold"), format!("{:.0}", a.dt)));
+                // At its condition, with the penalty combat uses (`SetArmorConditionPenalty`'s,
+                // else the tweak's) (#7256).
+                let penalty = script.as_ref().and_then(|s| s.rt.as_ref()).map_or(fnv_combat::condition::ARMOR_CONDITION_PENALTY, |rt| rt.game.armor_condition_penalty() as f32);
+                let dt = card_dt(a, r.condition.unwrap_or(1.0), penalty);
+                i.first = Some((FirstStat::Threshold, built_in_label("sInventoryDamageThreshold"), format!("{dt:.0}")));
                 // The player's tweak compares with the worn pieces in the same slots, which
-                // it would replace (DR is 0 on New Vegas armour, so DT only) [design: docs/design/tweaks.md].
+                // it would replace, each at its condition (DR is 0 on New Vegas armour, so
+                // DT only) [design: docs/design/tweaks.md].
                 let worn = sim.world.equipment(FormId::PLAYER_REF).unwrap_or_default();
                 if tweaks.compare_armor && a.slots != 0 && !worn.contains(&r.item) {
-                    let replaced: f32 = worn.iter().filter_map(|e| cf.and_then(|f| f.armor.get(e))).filter(|o| o.slots & a.slots != 0).map(|o| o.dt).sum();
+                    let inv = sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref());
+                    let replaced: f32 = worn
+                        .iter()
+                        .filter_map(|e| Some((cf?.armor.get(e)?, inv.and_then(|i| i.condition_in_use(*e)).unwrap_or(1.0))))
+                        .filter(|(o, _)| o.slots & a.slots != 0)
+                        .map(|(o, c)| card_dt(o, c, penalty))
+                        .sum();
                     if let Some((_, _, v)) = i.first.as_mut() {
-                        *v = format!("{v} ({:+.0})", a.dt - replaced);
+                        *v = format!("{v} ({:+.0})", dt - replaced);
                     }
                 }
             }
@@ -869,12 +951,14 @@ pub(crate) fn hp_text(hp: Option<(f64, f64)>) -> String {
 type Heading = (String, String);
 
 /// The heading's HP and DT figures: the STATS page's health, and the damage threshold a hit
-/// on the player meets (worn armour at its condition and the DT actor value,
-/// `crate::combat::target_armor`) [observed: "HP 205/205", "DT 8.0" on the owner's
-/// screenshots; hypothesis: the figure is the one combat uses].
+/// on the player meets (worn armour at its condition and the DT actor value, with the
+/// player's unconditioned Modify Damage Threshold (defender) perk entries such as
+/// Sub-Dermal Armor and Toughness, `crate::combat::shown_dt`, #7385) [observed: "HP
+/// 205/205", "DT 8.0" on the owner's screenshots; hypothesis: the figure is the one combat
+/// uses].
 pub(crate) fn heading(sim: &mut SimState, mut script: Option<&mut crate::script::ScriptState>, combat: Option<&crate::combat::Combat>) -> Heading {
     let hp = super::stats::read::player_hp(sim, script.as_deref_mut());
-    let dt = combat.map(|c| crate::combat::target_armor(c, script, sim, FormId::PLAYER_REF).0);
+    let dt = combat.map(|c| crate::combat::shown_dt(c, script, sim, FormId::PLAYER_REF));
     (hp_text(hp), dt_text(dt))
 }
 
@@ -1109,6 +1193,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_weight_figure_is_what_the_players_rules_count() {
+        use fnv_sim::forms::ItemKind;
+        use fnv_sim::inventory::{WeightRules, WEIGHTLESS_AID, WEIGHTLESS_AMMO};
+        let mut sim = SimState::over_placed([]);
+        let weight = |sim: &mut SimState, kind: ItemKind| {
+            let mut r = row(Some(kind));
+            r.count = 10;
+            r.weight = Some(0.5);
+            info_of(&r, None, sim, None, None).weight
+        };
+        // Outside Hardcore ammo weighs nothing, as in the carried total (#7396).
+        assert_eq!(weight(&mut sim, ItemKind::Ammo), None);
+        assert_eq!(weight(&mut sim, ItemKind::Aid).as_deref(), Some("5.00"));
+        sim.world.set_hardcore(true);
+        assert_eq!(weight(&mut sim, ItemKind::Ammo).as_deref(), Some("5.00"));
+        // The weightless tweaks.
+        sim.world.set_weight_rules(FormId::PLAYER_REF, WeightRules { weightless: WEIGHTLESS_AMMO | WEIGHTLESS_AID, ..Default::default() });
+        assert_eq!(weight(&mut sim, ItemKind::Ammo), None, "ammo weighs nothing under the tweak");
+        assert_eq!(weight(&mut sim, ItemKind::Aid), None);
+        assert_eq!(weight(&mut sim, ItemKind::Misc).as_deref(), Some("5.00"));
+        // A perk's rule (Pack Rat's halving).
+        sim.world.set_weight_rules(FormId::PLAYER_REF, WeightRules { light: Some((2.0, 0.5)), ..Default::default() });
+        assert_eq!(weight(&mut sim, ItemKind::Misc).as_deref(), Some("2.50"));
+    }
+
     fn shown(h: &[Hint]) -> Vec<(String, bool)> {
         h.iter().map(|h| (h.text(), h.dim)).collect()
     }
@@ -1216,6 +1326,49 @@ mod tests {
         assert!(weapon_dps(&semi, 0.5) < weapon_dps(&semi, 1.0));
         let none = fnv_combat::data::WeaponStats { base_damage: 7, ..Default::default() };
         assert!((weapon_dps(&none, 1.0) - 7.0).abs() < 1e-3);
+    }
+
+    /// The original's 9mm Pistol card (base 16, health 150) at 100, 75, 50 and 10 %
+    /// condition: DAM 9, 9, 8, 5 and DPS 34, 34, 29, 22 [observed: #7273, capture
+    /// `o299_hover`]. Guns 17 is a skill the DAM column fits (13 to 18 do) [hypothesis:
+    /// the save's Guns was not read]; the shots a second and the critical's share a shot
+    /// are fitted to the DPS column [hypothesis: the record's rate, critical and the
+    /// player's Critical Chance were not read].
+    #[test]
+    fn the_weapon_card_shows_the_originals_damage_at_condition_and_skill() {
+        let r = fnv_combat::tuning::Rules::defaults();
+        let pistol = fnv_combat::data::WeaponStats { base_damage: 16, health: 150, attack_shots_per_sec: 2.944, crit_damage: 16, crit_mult: 1.0, ..Default::default() };
+        // 2.19 a shot from the critical: 13.7 % of 16.
+        let crit_chance = 2.19 / 16.0 * 100.0;
+        for (condition, dam, dps) in [(1.0, 9, 34), (0.75, 9, 34), (0.5, 8, 29), (0.1, 5, 22)] {
+            assert_eq!(card_damage(&r, &pistol, condition, 17.0).round() as i32, dam, "DAM at {condition}");
+            assert_eq!(card_dps(&r, &pistol, condition, 17.0, crit_chance).round() as i32, dps, "DPS at {condition}");
+        }
+        // Every Guns from 13 to 18 gives the DAM column; 12 and 19 do not.
+        let column = |skill: f32| [1.0, 0.75, 0.5, 0.1].map(|c| card_damage(&r, &pistol, c, skill).round() as i32);
+        assert!((13..=18).all(|g| column(g as f32) == [9, 9, 8, 5]));
+        assert!(column(12.0) != [9, 9, 8, 5] && column(19.0) != [9, 9, 8, 5]);
+        // The record's 16 shows only at Guns 100 and full condition.
+        assert_eq!(card_damage(&r, &pistol, 1.0, 100.0).round() as i32, 16);
+        // An unarmed weapon takes no skill factor, as its hit does.
+        let knuckles = fnv_combat::data::WeaponStats { base_damage: 10, anim_type: Some("Hand to Hand".into()), ..Default::default() };
+        assert_eq!(card_damage(&r, &knuckles, 1.0, 0.0), 10.0);
+    }
+
+    /// The original's card for a Leather Armor, Reinforced (DT 10, health 250) at 250,
+    /// 125, 62 and 1 health: DT 10, 10, 8, 6 [observed: #7256 and #7272, capture
+    /// `o299_hover`], the figure the heading adds up.
+    #[test]
+    fn the_armour_card_shows_dt_at_its_condition() {
+        let leather = fnv_combat::data::ArmorStats { dt: 10.0, health: 250, ..Default::default() };
+        let penalty = fnv_combat::condition::ARMOR_CONDITION_PENALTY;
+        for (health, dt) in [(250.0, 10), (125.0, 10), (62.0, 8), (1.0, 6)] {
+            assert_eq!(card_dt(&leather, health / 250.0, penalty).round() as i32, dt, "DT at {health} health");
+        }
+        // The same share the heading's total and combat use.
+        let mut forms = fnv_combat::data::CombatForms::default();
+        forms.armor.insert(FormId(1), leather.clone());
+        assert_eq!(forms.armor_values_worn(&[(FormId(1), 62.0 / 250.0)]).0, card_dt(&leather, 62.0 / 250.0, penalty));
     }
 
     /// Nine rows of 51 fill the list; one name over two lines (86) pushes the last of

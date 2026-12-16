@@ -1,0 +1,12 @@
+[[scenario]]
+name = "gpu-blocks-remembered"
+source = "#2754: the GPU budget a run reads is kept in the home (cache\\gpu-budget.txt) and the next start chooses the allocator's blocks from it, before the device is made (engine/nvforever/src/memory_budget.rs)"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/memory_budget.rs", "engine/nvforever/src/dlss/mod.rs"]
+# The run after gpu-blocks-small-card in the same home: that run kept the device's own budget, not the test aid's.
+env = { NVFOREVER_HOME = "gpu-blocks-home" }
+args = ["--cell", "GSDocMitchellHouse"]
+run_seconds = 8
+expect = [
+  { re = 'memory budget: GPU memory is taken in (small \(8 to 64 MB\)|large \(128 to 256 MB\)) blocks: the run before read a GPU budget of \d+ MB', label = "the blocks follow the budget the run before read" },
+]

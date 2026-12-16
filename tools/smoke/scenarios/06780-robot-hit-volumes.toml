@@ -1,0 +1,13 @@
+[[scenario]]
+name = "robot-hit-volumes"
+source = "#1536 (owner's playtest 2026-11-04): robots' hit capsules were a human's share of their size, far thinner than their bodies; a part's capsule is now at least as thick as the widest ragdoll shape on its bones (engine/nvforever/src/limbs.rs BoneRadii, nvf-play hitvol part_capsules)"
+note = "VCrTier0CrProtectron (00167ED5) and VCrTier0CrMisterGutsy (00167ED2) placed by the player. Ragdoll widths [observed: their skeleton.nif bodies]: protectron Bip01 Spine 18.0 (share 13.1), Mister Gutsy's body 21.2 (share 14.6); the capsules come from the debug line of nvf_play::hitvol"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/limbs.rs", "engine/nvf-play/src/hitvol.rs"]
+env = { RUST_LOG = "info,nvf_play::hitvol=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "9:player.placeatme 00167ED5 1;9.1:player.placeatme 00167ED2 1;9.3:tdetect;9.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--hour", "12", "--no-voice"]
+run_seconds = 14
+expect = [
+  { re = 'actor FF000000: \d+ part capsules \(size \d+.*radius: 17\.99', label = "the protectron's torso capsule is its ragdoll's 18 units (13.1 before)" },
+  { re = 'actor FF000001: \d+ part capsules \(size \d+.*radius: 21\.2', label = "Mister Gutsy's body capsule is its ragdoll's 21.2 units (14.6 before)" },
+]

@@ -8,14 +8,16 @@
 //! now and then. Every call returns the frames to send ([`Out`]).
 //!
 //! Rate limits (the Worker's 10 code lookups a minute per IP) are left to whatever serves it
-//! [design].
+//! [design]. The stand-in caps what it holds itself: [`Config::max_lobbies`] lobbies and
+//! [`Config::max_sockets_per_lobby`] sockets on one lobby, each answered past the cap with the
+//! JSON 429 `rate_limited` the wire already has (#7910).
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use crate::code::Code;
 use crate::wire::{
-    clean_origin, is_key, key_fingerprint, wire_supported, BrowseAnswer, BrowseQuery, BrowseRow, CreateLobby, ErrorBody, FromService,
+    clean_edition, clean_origin, is_key, key_fingerprint, wire_supported, BrowseAnswer, BrowseQuery, BrowseRow, CreateLobby, ErrorBody, FromService,
     Listing, LobbyCreated, LobbyInfo, PeerNo, Report, ToService,
 };
 
@@ -53,6 +55,18 @@ pub struct Config {
     /// The Worker blocks by the host's IP and key and refuses a blocked IP's socket upgrade;
     /// the stand-in has no IPs, so a join is refused by its key instead.
     pub blocked_keys: Vec<String>,
+    /// Lobbies held at once (1024). A create past it gets 429 `rate_limited`; 0 means no cap.
+    pub max_lobbies: usize,
+    /// Sockets open on one lobby at once, bound or not (16: a host, five guests, and room for
+    /// reconnects racing their old sockets' close). An upgrade past it gets 429
+    /// `rate_limited`; 0 means no cap.
+    pub max_sockets_per_lobby: usize,
+}
+
+/// The JSON body of a 429 from the stand-in's own caps (`docs/design/coop-signal-wire.md`,
+/// "429": the Worker's `rate_limited`).
+pub fn rate_limited(message: &str) -> String {
+    error_body("rate_limited", message)
 }
 
 impl Default for Config {
@@ -65,6 +79,8 @@ impl Default for Config {
             random: None,
             blocked_origins: Vec::new(),
             blocked_keys: Vec::new(),
+            max_lobbies: 1024,
+            max_sockets_per_lobby: 16,
         }
     }
 }
@@ -196,7 +212,11 @@ impl StandIn {
         if self.cfg.blocked_keys.contains(&key_fingerprint(&req.host_key)) {
             return (403, error_body("blocked", BLOCKED));
         }
+        if self.cfg.max_lobbies != 0 && self.lobbies.len() >= self.cfg.max_lobbies {
+            return (429, rate_limited("this service holds as many lobbies as it may; try again later"));
+        }
         req.origin = Some(origin);
+        req.edition = clean_edition(req.edition.as_deref());
         let code = loop {
             let c = Code::from_random(self.random() as u32).compact();
             if !self.lobbies.contains_key(&c) {
@@ -244,6 +264,7 @@ impl StandIn {
             max_players: l.req.max_players,
             full: players >= l.req.max_players,
             locked: l.locked(),
+            edition: l.req.edition.clone(),
         };
         (200, json(&info))
     }
@@ -253,6 +274,10 @@ impl StandIn {
         let Some(c) = Code::parse(code).map(|c| c.compact()).filter(|c| self.lobbies.contains_key(c)) else {
             return Err((404, error_body("not_found", "no lobby with that code")));
         };
+        let cap = self.cfg.max_sockets_per_lobby;
+        if cap != 0 && self.conns.values().filter(|k| k.code == c).count() >= cap {
+            return Err((429, rate_limited("too many sockets on this lobby; try again shortly")));
+        }
         let id = self.next_conn;
         self.next_conn += 1;
         self.conns.insert(id, Conn { code: c, role: Role::Unbound });
@@ -305,7 +330,7 @@ impl StandIn {
                 self.conns.get_mut(&conn).unwrap().role = Role::Host;
                 Self::send(&mut out, conn, &FromService::Hosting { code, peers });
             }
-            (Role::Unbound, ToService::Join { wire, name, key, candidates, password, origin }) => {
+            (Role::Unbound, ToService::Join { wire, name, key, candidates, password, origin, edition }) => {
                 if !wire_supported(wire) {
                     self.fail(&mut out, conn, "wire_version", "this service speaks wire versions 1 to 3", true);
                     return out;
@@ -347,7 +372,7 @@ impl StandIn {
                 lobby.guests.insert(peer, Guest { conn, accepted: false, helper: false });
                 self.conns.get_mut(&conn).unwrap().role = Role::Guest(peer);
                 Self::send(&mut out, conn, &FromService::Waiting { peer });
-                Self::send(&mut out, host, &FromService::Join { peer, name, key, candidates, origin });
+                Self::send(&mut out, host, &FromService::Join { peer, name, key, candidates, origin, edition: clean_edition(edition.as_deref()) });
             }
             (Role::Host, ToService::Accept { peer, candidates }) => {
                 let lobby = self.lobbies.get_mut(&code).unwrap();
@@ -613,5 +638,10 @@ impl StandIn {
     /// Lobbies alive, for tests and a self-hoster's status page.
     pub fn lobbies(&self) -> usize {
         self.lobbies.len()
+    }
+
+    /// Sockets open (from [`StandIn::open`] until [`StandIn::close`] or a closing frame).
+    pub fn sockets(&self) -> usize {
+        self.conns.len()
     }
 }

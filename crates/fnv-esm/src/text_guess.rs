@@ -12,6 +12,8 @@
 //! letters of Polish or Czech text are mostly ASCII as well, so it is still set by hand.
 //! For 936, valid GBK pairs need independent evidence: ordinary Russian bytes can
 //! also decode to Han. See the simplified Chinese heuristic in fonts.md §2.1.
+//! UTF-8 needs repeated three/four-byte characters in several complete, strictly
+//! valid fields; ASCII and ambiguous two-byte-only samples are not enough [design].
 
 use crate::raw::{record_flags, visit_records};
 use crate::Plugin;
@@ -31,6 +33,7 @@ pub struct PluginText {
     /// Of them, the codes 0xC0 to 0xFF.
     pub high: usize,
     gbk: GbkSample,
+    utf8: Utf8Sample,
 }
 
 impl PluginText {
@@ -40,11 +43,42 @@ impl PluginText {
     }
 
     fn candidate(&self) -> Option<CodePage> {
-        if self.gbk.looks_gbk() {
+        if self.utf8.looks_utf8() {
+            Some(CodePage::Utf8)
+        } else if self.gbk.looks_gbk() {
             Some(CodePage::Windows936)
         } else {
             self.looks_cyrillic().then_some(CodePage::Windows1251)
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Utf8Sample {
+    non_ascii: usize,
+    valid_non_ascii: usize,
+    wide: usize,
+    fields: usize,
+}
+
+impl Utf8Sample {
+    fn read(&mut self, text: &[u8]) {
+        let text = text.split(|&b| b == 0).next().unwrap_or_default();
+        let high = text.iter().filter(|b| !b.is_ascii()).count();
+        self.non_ascii += high;
+        let Ok(decoded) = std::str::from_utf8(text) else {
+            return;
+        };
+        self.valid_non_ascii += high;
+        let wide = decoded.chars().filter(|ch| ch.len_utf8() >= 3).count();
+        self.wide += wide;
+        self.fields += usize::from(wide > 0);
+    }
+
+    fn looks_utf8(&self) -> bool {
+        self.wide >= 50
+            && self.fields >= 3
+            && self.valid_non_ascii * 10 >= self.non_ascii * 9
     }
 }
 
@@ -159,6 +193,10 @@ pub fn plugin_text(plugin: &Plugin) -> PluginText {
                 out.high += h;
                 let gbk_len = data.len().min(SAMPLE_BYTES.saturating_sub(read));
                 out.gbk.read(&data[..gbk_len]);
+                // Do not turn a sample cut through a code point into malformed UTF-8.
+                if data.len() <= SAMPLE_BYTES.saturating_sub(read) {
+                    out.utf8.read(data);
+                }
                 read += data.len();
             }
         });
@@ -173,8 +211,15 @@ pub fn guess(plugins: &[Plugin]) -> Guess {
 }
 
 fn decide(plugins: &[PluginText]) -> Option<CodePage> {
+    let (utf8, other) = plugins.iter().fold((0, 0), |(u, o), p| {
+        let valid = if p.utf8.looks_utf8() { p.utf8.valid_non_ascii } else { 0 };
+        (u + valid, o + p.gbk.non_ascii.saturating_sub(valid))
+    });
+    if utf8 > other {
+        return Some(CodePage::Utf8);
+    }
     let (gbk, other) = plugins.iter().fold((0, 0), |(g, o), p| {
-        if p.gbk.looks_gbk() {
+        if p.candidate() == Some(CodePage::Windows936) {
             (g + p.gbk.non_ascii, o)
         } else {
             (g, o + p.gbk.non_ascii)
@@ -202,7 +247,11 @@ mod tests {
         let (letters, high) = count(&bytes);
         let mut gbk = GbkSample::default();
         gbk.read(&bytes);
-        PluginText { plugin: name.into(), letters, high, gbk }
+        let mut utf8 = Utf8Sample::default();
+        for _ in 0..40 {
+            utf8.read(&page.encode(s).unwrap());
+        }
+        PluginText { plugin: name.into(), letters, high, gbk, utf8 }
     }
 
     #[test]
@@ -261,5 +310,69 @@ mod tests {
         assert_eq!(sample.valid_non_ascii, 6);
         assert_eq!(sample.pairs, 2);
         assert!(!sample.looks_gbk());
+    }
+
+    #[test]
+    fn utf8_needs_wide_characters_in_several_valid_fields() {
+        let mut sample = Utf8Sample::default();
+        let field = "한글".repeat(10);
+        sample.read(field.as_bytes());
+        sample.read(field.as_bytes());
+        assert!(!sample.looks_utf8());
+        sample.read(field.as_bytes());
+        assert!(sample.looks_utf8());
+        assert_eq!((sample.wide, sample.fields, sample.valid_non_ascii), (60, 3, 180));
+        sample.read(&[0xe9; 20]);
+        assert!(sample.looks_utf8(), "90% valid non-ASCII bytes is sufficient");
+        sample.read(&[0xe9]);
+        assert!(!sample.looks_utf8());
+
+        let mut one_field = Utf8Sample::default();
+        one_field.read("한글".repeat(100).as_bytes());
+        assert!(!one_field.looks_utf8());
+    }
+
+    #[test]
+    fn utf8_does_not_stitch_fields_or_accept_malformed_sequences() {
+        let mut sample = Utf8Sample::default();
+        for _ in 0..100 {
+            for malformed in [b"\xed\x95".as_slice(), b"\x9c", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80"] {
+                sample.read(malformed);
+            }
+        }
+        assert_eq!((sample.wide, sample.fields, sample.valid_non_ascii), (0, 0, 0));
+        assert!(!sample.looks_utf8());
+        sample.read(b"ASCII only\0\xed\x95\x9c");
+        assert_eq!(sample.wide, 0, "bytes after NUL are not text");
+    }
+
+    #[test]
+    fn utf8_is_chosen_before_legacy_interpretations_of_its_bytes() {
+        use CodePage::*;
+        for line in ["한글 이름과 대사 123", "漢字と日本語", "가 😀", "नमस्ते"] {
+            let sample = text("Unicode.esp", line, Utf8);
+            assert_eq!(sample.candidate(), Some(Utf8));
+            assert_eq!(decide(&[sample]), Some(Utf8), "{line}");
+        }
+        assert_eq!(decide(&[text("ASCII.esp", "An ordinary name", Utf8)]), None);
+        assert_eq!(decide(&[text("Latin.esp", "A café", Utf8)]), None);
+
+        let ambiguous = Windows936.encode("小小").unwrap();
+        assert!(Utf8.decode_strict(&ambiguous).is_some());
+        assert_eq!(decide(&[text("Gbk.esp", "小小", Windows936)]), Some(Windows936));
+    }
+
+    #[test]
+    fn utf8_needs_a_majority_of_load_order_non_ascii_evidence() {
+        use CodePage::*;
+        let utf8 = text("Korean.esp", "한글", Utf8);
+        let western = text("Western.esm", "Le café reste fermé.", Windows1252);
+        assert_eq!(decide(&[western, utf8.clone()]), Some(Utf8));
+        let gbk = text("Chinese.esp", "河岸边", Windows936);
+        assert_eq!(gbk.candidate(), Some(Windows936));
+        assert_eq!(gbk.gbk.non_ascii, utf8.utf8.valid_non_ascii);
+        assert_eq!(decide(&[utf8.clone(), gbk.clone()]), None, "a tie is not evidence");
+        assert_eq!(decide(&[utf8, gbk.clone(), gbk]), Some(Windows936));
+        assert_ne!(decide(&[text("Short.esp", "한", Utf8)]), Some(Utf8));
     }
 }

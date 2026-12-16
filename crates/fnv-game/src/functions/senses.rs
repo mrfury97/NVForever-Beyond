@@ -41,7 +41,8 @@ pub struct Senses {
     /// Actors whose lines always show their subtitle, heard or not
     /// (AlwaysShowActorSubtitles 1).
     pub always_subtitles: BTreeSet<FormId>,
-    /// Look: the reference each actor's head is held on, until StopLook. Not part of the
+    /// Look: the reference each actor's head is held on, until StopLook or the target
+    /// leaves the loaded area (`Game::end_looks_out_of_loaded_area`). Not part of the
     /// saved state yet.
     pub looks: BTreeMap<FormId, Look>,
     /// When ([`Game::time`]) the animating side last told whether each actor has its
@@ -81,6 +82,12 @@ pub struct Senses {
     /// with when ([`Game::time`]) it was told ([`Game::set_camera_sights`]): what
     /// player.GetLineOfSight reads of a body, which the detection pairs leave out.
     pub camera_sees: BTreeMap<FormId, f64>,
+    /// How far the player's look input (mouse, stick) turned the view in the engine's last
+    /// frame, as the engine tells it (GetCameraMovement): the turn about Z, then about X,
+    /// in radians, with the game's signs (Z grows turning right, X grows looking down)
+    /// [hypothesis: the unit and the signs, from how B42 Recoil (Nexus #90536) uses the two values;
+    /// docs/spec-notes/ext-unlisted-rest.md]. Zero while nothing turned it (a headless run).
+    pub camera_movement: [f32; 2],
 }
 
 /// The ray under the crosshair, game space: where it starts (about the player's eye,
@@ -110,7 +117,7 @@ impl Reticle {
 
 impl Default for Senses {
     fn default() -> Senses {
-        Senses { motion: BTreeMap::new(), first_person: true, always_subtitles: BTreeSet::new(), looks: BTreeMap::new(), weapon_told: BTreeMap::new(), open_states: BTreeMap::new(), anim: BTreeMap::new(), reticle: None, crosshair_ref: None, crosshair_far: None, activation_prompt_shown: None, grabbed: None, radiation: Default::default(), rad_zones: Vec::new(), rad_serial: 0, activating: BTreeMap::new(), camera_sees: BTreeMap::new() }
+        Senses { motion: BTreeMap::new(), first_person: true, always_subtitles: BTreeSet::new(), looks: BTreeMap::new(), weapon_told: BTreeMap::new(), open_states: BTreeMap::new(), anim: BTreeMap::new(), reticle: None, crosshair_ref: None, crosshair_far: None, activation_prompt_shown: None, grabbed: None, radiation: Default::default(), rad_zones: Vec::new(), rad_serial: 0, activating: BTreeMap::new(), camera_sees: BTreeMap::new(), camera_movement: [0.0; 2] }
     }
 }
 
@@ -222,6 +229,34 @@ impl Game<'_> {
     /// it runs, the engine's `script_look.rs` the others).
     pub fn body_looks(&self) -> Vec<(FormId, FormId)> {
         self.senses.looks.iter().filter(|(_, l)| l.rotate_body).map(|(a, l)| (*a, l.target)).collect()
+    }
+
+    /// A script's Look ends once its target leaves the loaded area [documented: GECK wiki
+    /// Look, "until StopLook or the target leaves the loaded area"] (#7056): every frame
+    /// ([`Game::tick`]) the looks whose target is not in a loaded cell are let go, as
+    /// StopLook lets one go. A target that is disabled or deleted is let go the same way
+    /// [hypothesis: the wiki line names only leaving the loaded area; a script that
+    /// disables the target and enables it again would have to call Look again]. "In the
+    /// loaded area" is
+    /// [`Game::present_in_loaded_space`] in any space: a target moved from one loaded cell
+    /// to another keeps the look, and a run with no cells loaded (headless) keeps every
+    /// look. The player is always in the loaded area. Checked after the frame's scripts: a
+    /// MoveTo of the player loads its new cells at once (`Game::player_entered`), so a
+    /// target a script moves along with the player is never seen out of them.
+    pub(crate) fn end_looks_out_of_loaded_area(&mut self) {
+        if self.senses.looks.is_empty() {
+            return;
+        }
+        let gone: Vec<FormId> = self
+            .senses
+            .looks
+            .iter()
+            .filter(|(_, l)| l.target != FormId::PLAYER_REF && !self.present_in_loaded_space(l.target, None))
+            .map(|(a, _)| *a)
+            .collect();
+        for a in gone {
+            self.senses.looks.remove(&a);
+        }
     }
 }
 
@@ -458,6 +493,18 @@ impl Game<'_> {
     /// to fight unless its package goes on during combat ("Continue During Combat")
     /// [hypothesis]. A teammate following the player sneaks while the player does
     /// [documented: GECK wiki SetPlayerTeammate].
+    /// Whether the owner of a detection event sneaks, for those who hear it: the player
+    /// by its own sneak state (`player_sneaking`, which [`Game::sneaks`] does not answer),
+    /// any other actor by [`Game::sneaks`] [design, #7363: an NPC's event is measured as
+    /// the player's is].
+    pub fn event_owner_sneaks(&self, owner: FormId, player_sneaking: bool) -> bool {
+        if owner == FormId::PLAYER_REF {
+            player_sneaking
+        } else {
+            self.sneaks(owner)
+        }
+    }
+
     pub fn sneaks(&self, actor: FormId) -> bool {
         if actor == FormId::PLAYER_REF || self.extra.get(&actor).is_some_and(|e| e.dead) {
             return false;

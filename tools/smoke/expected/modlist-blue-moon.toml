@@ -1,6 +1,6 @@
 # The totals `fnvtool ext report {data} --mo2-profile <Blue Moon profile> --schema
 # schemas/fnv` must print for the owner's Blue Moon list (211 plugins, profile
-# "1 - A Blue Moon 2.0"): the smoke scenario modlist-blue-moon (tools/smoke/scenarios.toml)
+# "1 - A Blue Moon 2.0"): the smoke scenario modlist-blue-moon (tools/smoke/scenarios/)
 # expects each value below, by its JSON path, to equal the run's (issue #2275). Counts
 # only; nothing of the mods is kept here.
 #

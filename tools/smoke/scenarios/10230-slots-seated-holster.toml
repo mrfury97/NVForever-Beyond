@@ -1,0 +1,22 @@
+[[scenario]]
+name = "slots-seated-holster"
+source = "Slot machines, part A: The Tops' machine with its stool, the 10mm pistol equipped and drawn in third person before it is activated: sitting puts the weapon away (`furniture::drive_player`), it stays away while seated and after getting up [hypothesis: the original does not draw it again by itself after the player gets up; design: as the standing machines]. Two losing spins, then Exit: a moment on the stool, then the getting-off clip [design]. Screenshots: the gun drawn, seated, after Exit, getting off, up again"
+areas = ["slots", "furniture"]
+paths = ["engine/nvf-play/src/slots.rs", "engine/nvforever/src/slots_seat.rs", "engine/nvforever/src/furniture.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "0016546A", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_CONTROL = "20:view,24:weapon,26:orbit=150:-10,31:release", NVF_PLAY_TEST_SCRIPT = "34:activate:0x0016546A", NVF_PLAY_TEST_SLOTS = "18:chips:200,41:help,42:bet:5,43:reels:1-2-3,43.5:spin,50:reels:2-3-4,50.5:spin,56:exit", NVF_PLAY_TEST_SHOTS = "29:slots_seated_holster_drawn.png,36.5:slots_seated_holster_seated.png,56.5:slots_seated_holster_end_00.png,57.5:slots_seated_holster_end_01.png,59:slots_seated_holster_end_02.png,60.2:slots_seated_holster_end_03.png,61:slots_seated_holster_end_04.png,62:slots_seated_holster_getting_up_00.png,63:slots_seated_holster_getting_up_01.png,64:slots_seated_holster_getting_up_02.png,65:slots_seated_holster_up_00.png,66.5:slots_seated_holster_up_01.png,68:slots_seated_holster_up_02.png" }
+args = ["--cell", "TOPSCasino", "--play", "--no-voice"]
+run_seconds = 70
+order = [[
+  "slots seat: the player sits on stool 0011E62E at machine 0016546A",
+  "furniture: the player is on 0011E62E",
+  "slots seat: seated at machine 0016546A on stool 0011E62E",
+  "slots seat: the weapon is away (sitting put it away)",
+  "slots seat: the player plays Loose",
+  "slots seat: the player plays Loose",
+  "slots: closed (the player left)",
+  "slots seat: the menu closed; the player stays on stool 0011E62E a moment",
+  { re = 'slots seat: the player gets up from stool 0011E62E', label = "then off the stool" },
+  { re = 'furniture: the player got off 0011E62E', label = "the getting-off clip" },
+  { re = 'slots seat: the player is up', label = "up, the weapon still away" },
+]]
+expect = []

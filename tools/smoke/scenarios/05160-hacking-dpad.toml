@@ -1,0 +1,16 @@
+[[scenario]]
+name = "hacking-dpad"
+source = "#5768 (player report R-7YGCGVA3): on a controller the hacking cursor moves left and right with the D-pad, as with the arrow keys, not only up and down"
+note = "The Easy terminal of the hacking scenario (000D74D5 in BisonSteve01, Science 25), worked by the scripted controller (Input Device = Controller from 2 s, its own NVFOREVER_HOME). The first D-pad press shows the cursor on character 0 (the top left); Right then steps off it, Left back, Down a row (12 characters a row). The terminal logs each key step and where the cursor ends."
+areas = ["hacking", "terminal", "controller"]
+paths = ["engine/nvf-play/src/terminal.rs", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/pad/**"]
+env = { NVFOREVER_HOME = "hacking-dpad-home", NVF_PLAY_TEST_PAUSE = "1:4", NVF_PLAY_TEST_SETTINGS = "2:device:Controller", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TERMINAL = "30:science:25,31:open:000D74D5,40:exit", NVF_PLAY_TEST_KEYS = "33:pad-D-Pad Down,34:pad-D-Pad Right,35:pad-D-Pad Right,36:pad-D-Pad Left,37:pad-D-Pad Down" }
+args = ["--cell", "BisonSteve01", "--play", "--no-voice"]
+run_seconds = 42
+expect = [
+  "hacking, Easy (Science 25): 20 words",
+  { text = "terminal: step (0, 1): the cursor on character 0", label = "the first D-pad press shows the cursor where it is" },
+  { re = 'terminal: step \(1, 0\): the cursor on character [1-9]', label = "D-pad Right moves the cursor right" },
+  { re = 'terminal: step \(-1, 0\): the cursor on character', label = "D-pad Left reaches the hacking game" },
+  { re = 'terminal: step \(0, 1\): the cursor on character (1[2-9]|2[0-9]|3[0-5])', label = "D-pad Down a row (rows 1-2: Right may have crossed a word into row 1)" },
+]

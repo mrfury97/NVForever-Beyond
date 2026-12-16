@@ -218,6 +218,7 @@ pub fn set_cell_full_name(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, S
         return Err(format!("{} is not a message", g.data.name(m)));
     }
     g.forms.saved_names.remove(&cell);
+    g.names_changed();
     g.forms.names.insert(cell, m);
     none()
 }

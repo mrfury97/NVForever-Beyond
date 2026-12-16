@@ -743,7 +743,7 @@ impl Plugin for SsaoPlugin {
             // it (Bevy's own SSAO takes the same place).
             .add_systems(Core3d, ao_lighting_pass.after(Core3dSystems::Prepass).before(Core3dSystems::MainPass))
             .add_systems(Core3d, ao_pass.in_set(Core3dSystems::PostProcess).after(tonemapping).before(bevy::anti_alias::fxaa::fxaa).before(bevy::anti_alias::smaa::smaa).before(crate::imagespace::blur_pass))
-            .add_systems(Core3d, ao_before_fsr.in_set(Core3dSystems::EarlyPostProcess).before(crate::fsr::fsr_pass).before(crate::dlss::dlss_pass).before(crate::upscaler::sgsr2::sgsr2_pass));
+            .add_systems(Core3d, ao_before_fsr.in_set(Core3dSystems::EarlyPostProcess).before(crate::fsr::fsr_pass).before(crate::dlss::dlss_pass).before(crate::upscaler::sgsr2::sgsr2_pass).before(crate::upscaler::scale::scale_pass));
     }
 }
 

@@ -1,7 +1,7 @@
 # The totals `fnvtool ext report {data} --mo2-profile <Begin Again profile> --schema
 # schemas/fnv` must print for the owner's Begin Again list (a Tale of Two Wastelands list,
 # 203 plugins, profile "Begin Again"): the smoke scenario modlist-begin-again
-# (tools/smoke/scenarios.toml) expects each value below, by its JSON path, to equal the
+# (tools/smoke/scenarios/) expects each value below, by its JSON path, to equal the
 # run's (issue #2335). Counts only; nothing of the mods is kept here.
 #
 # units_picked: the units the game runs from their source text (they use the extender);

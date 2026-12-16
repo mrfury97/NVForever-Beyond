@@ -1,0 +1,13 @@
+[[scenario]]
+name = "read-pool-one-thread"
+source = "#1732: cell, model and actor reads have their own pool (nvf_assets::read_pool); at one thread on it and one on the async compute pool, as a 4-thread machine has, nothing waits on anything else in its pool"
+note = "The cell-streaming flight at the smallest sizes. A task that waited on another on the same pool would stop the flight's cells here. Only the count is checked: at one thread the flight outruns the read-ahead more often than cell-streaming allows."
+areas = ["renderer"]
+paths = ["engine/nvf-assets/src/read_pool.rs"]
+env = { NVF_PLAY_TEST_READ_THREADS = "1", NVF_PLAY_TEST_ASYNC_THREADS = "1" }
+args = ["--cell", "Goodsprings", "--auto-fly", "3000"]
+run_seconds = 40
+expect = [
+  "read pool threads: 1",
+  { re = 'streaming summary: (\d+) cells loaded', range = [40, 100000], label = "cells streamed in" },
+]

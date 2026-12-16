@@ -1,0 +1,16 @@
+[[scenario]]
+name = "lantern-display-light"
+source = "docs/spec-notes/world.md §8 \"Light on surfaces in display values\": Dead Money's Puesta del Sol wall lantern (light NVDLC01ExtSconceKeyWT) at 22:00; the display-value lighting sum and the clipped display are patched into Bevy's shaders (a Bevy upgrade that moves the patched lines fails here); a frame in target/smoke (lantern_display_light.png) to compare with the original's dm_lamp_front.png"
+areas = ["renderer", "lights"]
+paths = ["engine/nvforever/src/lights.rs", "engine/nvforever/src/fog.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/sky.wesl", "engine/nvf-assets/src/nif_material.wesl", "engine/Cargo.toml"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "8:lantern_display_light.png" }
+args = ["--world", "NVDLC01WestTownN", "--play", "--pos=3177,592,1028", "--heading", "270", "--pitch", "15", "--hour", "22", "--no-voice", "--no-messages"]
+run_seconds = 10
+expect = [
+  { re = 'lights: display-value lighting sum installed', label = "apply_pbr_lighting sums the light in display values" },
+  { re = 'lights: display values shown clipped', label = "the main view clips in Tony McMapface's place" },
+  { re = 'lights: game attenuation and display-value Fresnel installed', label = "lights fall off as the game's, and the lights' highlight takes F = F0 in world views (#2266): one line since the Fresnel edit joined the lighting patch (lights/display_shader.rs lighting_patched, #5386)" },
+  { re = 'light colour lines not found|apply_pbr_lighting not as expected|Tony McMapface not found|atmospheric fog not found', count = 0, label = "no patch missed its Bevy lines (a CRLF checkout once broke them all, #946)" },
+  { re = 'failed to process shader', count = 0, label = "every shader builds (grass.wgsl needs the patched pbr_functions)" },
+  { re = 'pbr_lighting\.wesl: expected anchors not found', count = 0, label = "the attenuation and Fresnel patches found their Bevy lines (#2266; a missed Fresnel line fails the whole patch, #5386)" },
+]

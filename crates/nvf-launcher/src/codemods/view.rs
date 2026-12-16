@@ -1,4 +1,4 @@
-use super::{
+use super::{UNREADABLE, 
     install::{self, Local, Receipt},
     *,
 };
@@ -386,6 +386,18 @@ impl Browser {
                                 ui.separator();
                             });
                         }
+                        for id in catalog
+                            .unreadable
+                            .iter()
+                            .filter(|id| id.contains(&search) && self.state_filter == StatusFilter::All)
+                        {
+                            shown = true;
+                            ui.push_id((&repo.0, id, "unreadable"), |ui| {
+                                ui.add_enabled(false, egui::Label::new(id.as_str()));
+                                ui.colored_label(theme::p().weak, UNREADABLE);
+                                ui.separator();
+                            });
+                        }
                     }
                     if !shown && self.refresh.is_none() {
                         ui.label("No code mods match these filters.");
@@ -717,11 +729,8 @@ fn inspect_release(ui: &mut egui::Ui, release: &Release, local: &Local) {
         release.info.authors.join(", "),
         release.info.license
     ));
-    if !release.compatible() {
-        ui.colored_label(
-            theme::p().bad,
-            format!("Incompatible with NVForever code-mod API {API}."),
-        );
+    if let Some(reason) = release.unsupported() {
+        ui.colored_label(theme::p().bad, reason);
     }
     ui.separator();
     ui.strong("Permissions");
@@ -732,6 +741,9 @@ fn inspect_release(ui: &mut egui::Ui, release: &Release, local: &Local) {
         if release.info.permissions.contains(*permission) {
             ui.label(*words).on_hover_text(*permission);
         }
+    }
+    for permission in release.unknown_permissions() {
+        ui.colored_label(theme::p().bad, format!("Unknown permission: {permission}"));
     }
     if !release.requires.is_empty() {
         ui.strong("Required code mods");

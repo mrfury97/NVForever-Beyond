@@ -1,0 +1,12 @@
+[[scenario]]
+name = "frame-telemetry-bad-aid"
+source = "docs/design/frame-telemetry.md section 1 and issue #1276: invalid capture seconds produce one warning and leave capture off"
+areas = ["renderer", "graphics", "profiling"]
+paths = ["engine/nvforever/src/frame_telemetry/", "engine/nvforever/build.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_FRAME_TELEMETRY = "abc" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = 'frame telemetry: disabled: NVF_PLAY_TEST_FRAME_TELEMETRY: expected finite, nonnegative seconds', count = 1, label = "one invalid-aid warning" },
+  { re = 'frame telemetry: capturing', max = 0, label = "invalid aids start no capture" },
+]

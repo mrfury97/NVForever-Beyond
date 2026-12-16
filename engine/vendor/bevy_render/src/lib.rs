@@ -379,6 +379,27 @@ pub(crate) struct FutureRenderResources(Arc<Mutex<Option<RenderResources>>>);
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, AppLabel, Default)]
 pub struct RenderApp;
 
+/// The startup driver's pipeline-cache key before the render worlds are populated.
+/// `None` means initialization is still pending. `Some(None)` means there is
+/// no compatible driver cache or renderer. This never waits on graphics initialization.
+pub fn startup_pipeline_cache_key(app: &App) -> Option<Option<String>> {
+    let key = |device: &renderer::RenderDevice, info: &RenderAdapterInfo| {
+        device
+            .features()
+            .contains(wgpu::Features::PIPELINE_CACHE)
+            .then(|| wgpu::util::pipeline_cache_key(info))
+            .flatten()
+    };
+    let world = app.world();
+    if let Some(future) = world.get_resource::<FutureRenderResources>() {
+        let resources = future.try_lock().ok()?;
+        let resources = resources.as_ref()?;
+        return Some(key(&resources.0, &resources.2));
+    }
+    Some(world.get_resource::<renderer::RenderDevice>().zip(world.get_resource::<RenderAdapterInfo>())
+        .and_then(|(device, info)| key(device, info)))
+}
+
 impl Plugin for RenderPlugin {
     /// Initializes the renderer, sets up the [`RenderSystems`] and creates the rendering sub-app.
     fn build(&self, app: &mut App) {

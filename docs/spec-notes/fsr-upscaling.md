@@ -26,6 +26,14 @@ Design and measurements: [fsr-upscaling](../design/fsr-upscaling.md).
 - [engineering choice] Water, refraction and blended particles keep their depth and blend
   behaviour. A mask made from the opaque-only and the final HDR colour lowers FSR's
   accumulation where those surfaces change the image.
+- [design, #5440] Native TAA allocates both histories at the post-process destination
+  texture extent. A size change starts a new history. If either history differs from
+  that destination at draw time, TAA skips the pass and keeps the current picture.
+  [design] Only a recorded draw advances ping-pong history and makes it valid. A
+  skipped pass resets accumulation on the next draw, even at the same extent.
+  [hypothesis] The reported resize with FSR active left the viewport at the previous
+  size when native TAA returned, so allocating from the viewport could create a new
+  history larger than the destination even after the old history was retired.
 - [design] An effective temporal upscaler (FSR or DLSS) replaces native TAA, and TAA leaves
   nothing behind when it is turned off while the game runs: no TAA pass runs on a view that no
   longer carries the TAA marker, and the TAA pass state and history on that view are dropped

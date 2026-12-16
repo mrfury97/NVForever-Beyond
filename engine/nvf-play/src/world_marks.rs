@@ -33,7 +33,7 @@ use nvf_assets::GameData;
 use crate::bindings::{Control, ControlInput};
 use crate::coop_social::SocialMates;
 use crate::coop_tables::{game, Tables, R, W};
-use crate::interface::{amber, at, face, plain_font, set_line, u, Face, FONT_FILES};
+use crate::interface::{amber, at, plain_font, set_line, u, Face, FONT_FILES};
 use crate::settings::{add_setting, Setting};
 use crate::sim::SimState;
 use crate::{space, Location, PlayState, PlaySet, PlayerCamera};
@@ -369,7 +369,7 @@ fn ping_input(
     let mut msg = PingMsg { world: loc.world, interior: loc.interior.unwrap_or(0), pos: hit.point, target, clear: false, actor };
     msg.clear = pings.undoes(me, hit.point, now);
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-    let thing = sim.as_deref().filter(|_| target != 0).and_then(|s| s.ref_name(game, target)).map(str::to_string);
+    let thing = sim.as_deref().filter(|_| target != 0).and_then(|s| s.ref_name(game, target)).map(std::borrow::Cow::into_owned);
     if msg.clear {
         info!("world marks: ping taken away");
     } else {
@@ -440,7 +440,7 @@ fn take_pings(real: Res<Time<Real>>, mut pings: ResMut<Pings>, mut tables: ResMu
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     for (from, table, blob) in actions {
         let Some(msg) = PingMsg::decode(&blob).filter(|_| table == EVERYONE) else { continue };
-        let thing = sim.as_deref().filter(|_| msg.target != 0).and_then(|s| s.ref_name(game, msg.target)).map(str::to_string);
+        let thing = sim.as_deref().filter(|_| msg.target != 0).and_then(|s| s.ref_name(game, msg.target)).map(std::borrow::Cow::into_owned);
         let name = tables.name(from);
         if msg.clear {
             info!("world marks: {name} took its ping away");
@@ -473,13 +473,13 @@ fn on_screen(cam: &Camera, t: &GlobalTransform, size: Vec2, p: [f32; 3]) -> Opti
     Some((s, in_front))
 }
 
-/// The name tags' switches: on, and the hidden ones.
-type TagParams<'w> = (Res<'w, NameTags>, Res<'w, HiddenTags>);
+/// The name tags' switches: on, the hidden ones, and the drinking contest's screen and stage.
+type TagParams<'w> = (Res<'w, NameTags>, Res<'w, HiddenTags>, Option<Res<'w, crate::drink_contest::DrinkScreen>>, Option<Res<'w, crate::drink_world::DrinkWorld>>);
 
 #[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
-    (tags, hidden): TagParams,
+    (tags, hidden, drink, stage): TagParams,
     pings: Res<Pings>,
     mates: Res<SocialMates>,
     heads: Res<crate::emotes::MateHeads>,
@@ -492,7 +492,7 @@ fn draw(
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut images: ResMut<Assets<Image>>,
     mut zone: ResMut<crate::safe_zone::SafeZone>,
-    mut kit: Local<Option<Kit>>,
+    mut kit: Local<crate::interface::Kept<Kit>>,
     mut last: Local<Vec<(Shown, Entity)>>,
 ) {
     // Not over a menu: the menus leave `Playing`.
@@ -511,7 +511,10 @@ fn draw(
             let d = Vec2::new((s.x - 0.5) * size.x / size.y.max(1.0), s.y - 0.5);
             d.length_squared() <= FOCUS_RADIUS * FOCUS_RADIUS
         };
-        if tags.on {
+        // Not over the drinking contest's screen (its roster names the drinkers; a tag lay over
+        // its result banner), nor under its win shot, which outlasts the loser's screen a moment.
+        let contest = drink.as_deref().is_some_and(|d| d.0.is_some()) || stage.as_deref().is_some_and(|w| w.stage.is_some());
+        if tags.on && !contest {
             for m in mates.mates.iter().filter(|m| m.here && !m.lost && !hidden.0.contains(&m.reference)) {
                 // Over its drawn head (seated on furniture too); its feet
                 // until its puppet is drawn.
@@ -534,15 +537,18 @@ fn draw(
         }
     }
     let bc = crate::interface::bc_supported(formats.as_deref());
-    if !want.is_empty() && kit.is_none() {
-        let face = face(FONT_FILES[2], plain_font(20.0, 10.0), data.as_deref(), &mut images, bc);
-        *kit = Some(Kit { face });
+    // The Menu Font row changed the letters (`crate::interface::Kept`): the marks on screen
+    // are set out again in the new ones [design, docs/design/sharp-interface.md].
+    let relettered = kit.get().is_some() && kit.stale();
+    if !want.is_empty() {
+        // In the sharp letters while the Menu Font row says Sharp, else the game's font 3.
+        kit.get_or_make(|| Kit { face: crate::interface::screen_face(FONT_FILES[2], plain_font(20.0, 10.0), data.as_deref(), &mut images, bc) });
     }
     // Off the HUD's pieces (`crate::safe_zone`): each mark's box over its point.
     if !want.is_empty() {
         zone.want();
     }
-    if let Some(kit) = kit.as_ref() {
+    if let Some(kit) = kit.get() {
         for (shown, s) in want.iter_mut() {
             let area = mark_box(kit, shown);
             let p = *s * size;
@@ -550,7 +556,7 @@ fn draw(
             *s = (p + d) / size;
         }
     }
-    let same = want.len() == last.len() && want.iter().zip(last.iter()).all(|(a, b)| a.0 == b.0);
+    let same = !relettered && want.len() == last.len() && want.iter().zip(last.iter()).all(|(a, b)| a.0 == b.0);
     if same {
         // Only moved: place the roots again.
         for ((_, s), (_, e)) in want.iter().zip(last.iter()) {
@@ -564,7 +570,7 @@ fn draw(
     if want.is_empty() {
         return;
     }
-    let Some(kit) = kit.as_ref() else { return };
+    let Some(kit) = kit.get() else { return };
     for (shown, s) in &want {
         let alpha = if shown.focus { 1.0 } else { AWAY_ALPHA } * shown.fade.0;
         let color = amber(255.0).with_alpha(alpha);

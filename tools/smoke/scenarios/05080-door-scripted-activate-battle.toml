@@ -1,0 +1,13 @@
+[[scenario]]
+name = "door-scripted-activate-battle"
+source = "#2617: the same elevator during the battle (vHDBattleController.iBattleState 2, the state of the owner's report): the block's battle branch enables six references and sets VHDLegionBattle's respawners once, then its bare Activate still takes the player through"
+note = "iBattleState set by the console at 4 s, the door activated by the script aid at 8 s; VHDLegionPowerPlant01EnableMarker (001465C5) is the first reference the branch enables [observed: fnvtool script decompile SCPT 0014659A, esm decode]"
+areas = ["scripts", "quests"]
+paths = ["engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_events.rs", "engine/nvf-play/src/activate.rs", "crates/fnv-game/src/functions/refs.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:set vHDBattleController.iBattleState to 2;4.3:close", NVF_PLAY_TEST_SCRIPT = "8:activate:VHDODeckElevREF" }
+args = ["--cell", "HooverDamIntODeck", "--play", "--no-voice"]
+run_seconds = 18
+expect = [
+  { text = "script: OnActivate of FalloutNV.esm|SCPT 0x0014659A ran on Some(0x0013151C)", label = "the elevator's OnActivate block runs" },
+  { re = 'script: travel to Some\(1181400\) / None at', label = "its bare Activate sends the player through the load door to HooverDamIntPowerPlant01 (001206D8)" },
+]

@@ -1,0 +1,23 @@
+[[scenario]]
+name = "seamless-door-under-fire"
+source = "#5771 (docs/design/seamless-doors.md §5; the playtest of #6118, item 2; owner 2026-12-06): while a seamless door's black holds the game nobody fights: no NPC opens fire and no shot hits the player between E and the place entered, as behind a loading screen"
+note = "seamless-door-instant's start (in front of the Prospector Saloon's outside door 0x0010636F, the row on from the start, packages on). Three Powder Gangers (base 0x000D7F3C) placed by the console from 0.3 s, moved 700-800 units round the player and set on the player by StartCombat from 3.7 s; god mode. The face aid puts the player in front of the door at 5 s and E is pressed at 7.5 s (the saloon never drawn in the run: a held black). With the row off the loading screen holds the fight; before the fix two shots were fired at the player under the black"
+areas = ["activation", "combat"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/script.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/use_weapon.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_FACE = "5:0010636F", NVF_PLAY_TEST_ACTIVATE = "7.5", NVF_PLAY_TEST_CONSOLE = "0.3:player.placeatme 000D7F3C 1;0.9:player.placeatme 000D7F3C 1;1.5:player.placeatme 000D7F3C 1;2.1:close;2.4:ff000000.moveto player -500 -700 0;2.7:ff000001.moveto player 0 -800 0;3:ff000002.moveto player 500 -700 0;3.4:close;3.7:ff000000.startcombat player;4:ff000001.startcombat player;4.3:ff000002.startcombat player;4.7:close" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 11
+expect = [
+  { re = 'seamless: door 0x0010636F holds black into ', label = "E on the saloon door holds black (under fire)" },
+  { re = 'menu pause: the picture stands still \(a seamless door.s black\)', label = "the game is held under the black (under fire)" },
+  { re = 'seamless: crossed 0x0010636F into .* \(Held, ', label = "into the saloon: a held crossing (under fire)" },
+]
+order = [[
+  { re = 'npc combat: .* opens fire on the player|combat: .* hits the player', label = "the gangers fight the player" },
+  { re = 'seamless: door 0x0010636F holds black', label = "then E holds black" },
+  { re = 'seamless: crossed 0x0010636F into', label = "then the swap" },
+]]
+forbid = [
+  { re = 'npc combat: .* opens fire on the player|combat: .* hits the player', after = 'seamless: door 0x0010636F holds black', label = "a shot at or a hit on the player under the black or after it (under fire)" },
+  { re = 'loading screen up: .* for interior 00106185', label = "a loading screen into the saloon (under fire)" },
+]

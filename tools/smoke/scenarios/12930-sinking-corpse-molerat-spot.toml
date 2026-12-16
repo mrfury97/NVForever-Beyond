@@ -1,0 +1,15 @@
+[[scenario]]
+name = "sinking-corpse-molerat-spot"
+source = "#2753: weapons dropped by dying NPCs and corpses sank through the terrain in exteriors (players' logs, build 0.7.0). The probes: the reported corpses are leveled spawns' invisible nvvoid placeholders laid out dead, whose ragdolls started 3 to 360 units under the terrain and fell through it; a body started under the two-sided terrain mesh is now lifted over it first (engine/nvforever/src/ragdoll.rs out_of_terrain, engine/nvf-play/src/phys/sinking.rs; docs/spec-notes/physics.md §4.3)"
+note = "probe: the player starts 300 units south of the spot (4576, -80356) where the Mole rat spawn 0x00161732's corpse fell through on 7 installs [observed: issue #2753]. A new game lays it out dead where it is placed (an nvvoid placeholder in round 1: its leveled choice; Health 0) and its ragdoll starts when the cell loads"
+areas = ["physics", "ragdoll"]
+paths = ["engine/nvf-play/src/phys/sinking.rs", "engine/nvforever/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--play", "--world", "WastelandNV", "--pos=4576,-80656,30000", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = 'ragdoll: actor 00161732 at rest at', label = "its corpse comes to rest" },
+]
+forbid = [
+  { re = 'ragdoll: actor [0-9A-F]{8} (fell through at|sank:)', label = "no corpse falls through or sinks under the terrain near the Mole rat spot (#2753)" },
+]

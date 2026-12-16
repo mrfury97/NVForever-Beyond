@@ -1,0 +1,38 @@
+[[scenario]]
+name = "mq-cottonwood-cove"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/cottonwood-cove.actions.json: Left My Heart (vCCLeftMyHeart, completed) and Eye for an Eye (vCCEyeforaneye 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/cottonwood-cove.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/cottonwood-cove.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: vCCLeftMyHeart objective 10.running", equals = true, label = "cottonwood-cove, milestone: vCCLeftMyHeart objective 10: running = true" },
+  { json = "observations.?label=milestone: vCCLeftMyHeart objective 10.objective.10.displayed", equals = true, label = "cottonwood-cove, milestone: vCCLeftMyHeart objective 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: vCCLeftMyHeart objective 10.var.iMetFrank", equals = 1.0, label = "cottonwood-cove, milestone: vCCLeftMyHeart objective 10: var.iMetFrank = 1.0" },
+  { json = "observations.?label=milestone: family freed.objective.50.completed", equals = true, label = "cottonwood-cove, milestone: family freed: objective.50.completed = true" },
+  { json = "observations.?label=milestone: family freed.objective.100.displayed", equals = true, label = "cottonwood-cove, milestone: family freed: objective.100.displayed = true" },
+  { json = "observations.?label=milestone: family freed.var.iBuySlaves", equals = 3.0, label = "cottonwood-cove, milestone: family freed: var.iBuySlaves = 3.0" },
+  { json = "observations.?label=final: vCCLeftMyHeart completed.completed", equals = true, label = "cottonwood-cove, final: vCCLeftMyHeart completed: completed = true" },
+  { json = "observations.?label=final: vCCLeftMyHeart completed.objective.100.completed", equals = true, label = "cottonwood-cove, final: vCCLeftMyHeart completed: objective.100.completed = true" },
+  { json = "observations.?label=milestone: vCCEyeforaneye started.running", equals = true, label = "cottonwood-cove, milestone: vCCEyeforaneye started: running = true" },
+  { json = "observations.?label=milestone: vCCEyeforaneye started.objective.10.displayed", equals = true, label = "cottonwood-cove, milestone: vCCEyeforaneye started: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: vCCEyeforaneye started.objective.30.displayed", equals = true, label = "cottonwood-cove, milestone: vCCEyeforaneye started: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: vCCEyeforaneye started.var.iAstorAsked", equals = 2.0, label = "cottonwood-cove, milestone: vCCEyeforaneye started: var.iAstorAsked = 2.0" },
+  { json = "observations.?label=milestone: intel and bug.objective.10.completed", equals = true, label = "cottonwood-cove, milestone: intel and bug: objective.10.completed = true" },
+  { json = "observations.?label=milestone: intel and bug.objective.20.completed", equals = true, label = "cottonwood-cove, milestone: intel and bug: objective.20.completed = true" },
+  { json = "observations.?label=milestone: intel and bug.objective.30.completed", equals = true, label = "cottonwood-cove, milestone: intel and bug: objective.30.completed = true" },
+  { json = "observations.?label=milestone: intel and bug.objective.40.displayed", equals = true, label = "cottonwood-cove, milestone: intel and bug: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: clear the cove.objective.40.completed", equals = true, label = "cottonwood-cove, milestone: clear the cove: objective.40.completed = true" },
+  { json = "observations.?label=milestone: clear the cove.objective.90.displayed", equals = true, label = "cottonwood-cove, milestone: clear the cove: objective.90.displayed = true" },
+  { json = "observations.?label=milestone: cove poisoned.var.iRadiationKill", equals = 1.0, label = "cottonwood-cove, milestone: cove poisoned: var.iRadiationKill = 1.0" },
+  { json = "observations.?label=milestone: cove poisoned.objective.90.completed", equals = true, label = "cottonwood-cove, milestone: cove poisoned: objective.90.completed = true" },
+  { json = "observations.?label=milestone: cove poisoned.objective.95.completed", equals = true, label = "cottonwood-cove, milestone: cove poisoned: objective.95.completed = true" },
+  { json = "observations.?label=milestone: cove poisoned.objective.100.displayed", equals = true, label = "cottonwood-cove, milestone: cove poisoned: objective.100.displayed = true" },
+  { json = "observations.?label=final: vCCEyeforaneye 100.stage", equals = 100, label = "cottonwood-cove, final: vCCEyeforaneye 100: stage = 100" },
+  { json = "observations.?label=final: vCCEyeforaneye 100.done.100", equals = true, label = "cottonwood-cove, final: vCCEyeforaneye 100: done.100 = true" },
+  { json = "observations.?label=final: vCCEyeforaneye 100.completed", equals = true, label = "cottonwood-cove, final: vCCEyeforaneye 100: completed = true" },
+  { json = "observations.?label=final: vCCEyeforaneye 100.objective.100.completed", equals = true, label = "cottonwood-cove, final: vCCEyeforaneye 100: objective.100.completed = true" },
+  { json = "steps.*.error", count = 0, label = "cottonwood-cove: no step fails" },
+  { json = "given_errors.*", count = 0, label = "cottonwood-cove: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

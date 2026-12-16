@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-forlorn-hope-no-medic"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/forlorn-hope-no-medic.actions.json: Restoring Hope (VMS30), the unqualified medic: Dr. Richards told the player is no medic (stage 105), Nelson taken alone, Polatli's thanks (stage 160)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/forlorn-hope-no-medic.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/forlorn-hope-no-medic.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS30 10.stage", equals = 10, label = "forlorn-hope-no-medic, milestone: VMS30 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS30 10.done.10", equals = true, label = "forlorn-hope-no-medic, milestone: VMS30 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS30 40.stage", equals = 40, label = "forlorn-hope-no-medic, milestone: VMS30 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS30 40.done.40", equals = true, label = "forlorn-hope-no-medic, milestone: VMS30 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS30 50.stage", equals = 50, label = "forlorn-hope-no-medic, milestone: VMS30 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS30 50.done.50", equals = true, label = "forlorn-hope-no-medic, milestone: VMS30 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS30 60.stage", equals = 60, label = "forlorn-hope-no-medic, milestone: VMS30 60: stage = 60" },
+  { json = "observations.?label=milestone: VMS30 60.done.60", equals = true, label = "forlorn-hope-no-medic, milestone: VMS30 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS30 80.stage", equals = 80, label = "forlorn-hope-no-medic, milestone: VMS30 80: stage = 80" },
+  { json = "observations.?label=milestone: VMS30 80.done.80", equals = true, label = "forlorn-hope-no-medic, milestone: VMS30 80: done.80 = true" },
+  { json = "observations.?label=milestone: VMS30 105.stage", equals = 105, label = "forlorn-hope-no-medic, milestone: VMS30 105: stage = 105" },
+  { json = "observations.?label=milestone: VMS30 105.done.105", equals = true, label = "forlorn-hope-no-medic, milestone: VMS30 105: done.105 = true" },
+  { json = "observations.?label=final: VMS30 160.stage", equals = 160, label = "forlorn-hope-no-medic, final: VMS30 160: stage = 160" },
+  { json = "observations.?label=final: VMS30 160.done.160", equals = true, label = "forlorn-hope-no-medic, final: VMS30 160: done.160 = true" },
+  { json = "observations.?label=final: VMS30 160.completed", equals = true, label = "forlorn-hope-no-medic, final: VMS30 160: completed = true" },
+  { json = "steps.*.error", count = 0, label = "forlorn-hope-no-medic: no step fails" },
+  { json = "given_errors.*", count = 0, label = "forlorn-hope-no-medic: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

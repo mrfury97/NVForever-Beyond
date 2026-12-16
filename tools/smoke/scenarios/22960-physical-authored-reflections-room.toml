@@ -1,0 +1,38 @@
+[[scenario]]
+name = "physical-authored-reflections-room"
+source = "[design, #6467 slice S0; #5367, #6124, #6108] docs/spec-notes/pbr-materials.md \"Measuring the environment light\": Physical lighting with an authored set in the mount, indoors in Doc Mitchell's house, today's pairing pinned: the physical light loop and its reflection pairing (lights.rs), the sky's image-based light on the world camera (physical_ibl.rs: the cell ambient as a gradient), the analytic room in the synthetic cube (reflection_sky.rs) and no room probe (reflection_sky.rs `produce`, not under Physical lighting); generated sets only (as authored-reflections-room), no game-derived file"
+areas = ["renderer", "textures", "lights", "graphics"]
+paths = ["engine/nvforever/src/physical_ibl.rs", "engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/reflection_sky/", "engine/nvf-assets/src/reflection_room.rs", "engine/nvf-assets/src/reflection_room/", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvf-assets/src/reflection_cube/", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/", "engine/nvf-assets/src/pbr_field/reflect.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvforever/src/rooms.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/scene_cube.rs", "engine/nvforever/src/env_light_log.rs", "engine/nvforever/src/main.rs", "engine/vendor/bevy_pbr/src/light_probe/"]
+env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "physical-reflect-home", NVF_PLAY_TEST_GOD = "1" }
+# Physical lighting, Authored materials and Reflections on authored materials (Sky and room) pinned on (a given switch wins over a saved row in a timed run).
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720", "--graphics-only", "physical-pbr,authored-materials,authored-reflections"]
+run_seconds = 20
+timeout = 180
+expect = [
+  { re = 'pbr mount pack: \d+ generated files written under ', count = 1, label = "the generated sets are in the run's own fresh mount folder" },
+  { text = "physical PBR: on", count = 1, label = "the run's Physical lighting is on" },
+  { text = "authored reflections: on (authored materials reflect the world camera's cube; under Physical lighting every surface keeps the sky's diffuse image-based light and the rest reflect the sky's diffuse cube)", count = 1, label = "the reflections on under Physical lighting, with an `_orm` set in the mount" },
+  { text = "lights: physical PBR linear lighting installed", label = "the physical light loop is in place indoors" },
+  { text = "lights: physical PBR reflection pairing installed (the sky's diffuse light on every surface; the cube's specular on opted-in fragments only, the sky's diffuse cube along the reflection on the rest)", count = 1, label = "the pairing, not the display-value gate (#5367)" },
+  { text = "physical PBR: the sky's image-based light is attached to a world camera", count = 1, label = "the sky's light (indoors the cell ambient's gradient) reaches the world camera" },
+  { re = "reflection sky: first fill of the world camera's cube \\((indoors|outdoors);", count = 1, label = "the first fill (outdoors only if the camera came before the interior)" },
+  { re = 'reflection sky: room fill in interior [0-9A-F]{8}: box from (room marker [0-9A-F]{8}|rays|default) \(\d+ x \d+ x \d+ game units, x y height\), [1-9]\d* lamps, level 0 toward the nearest lamp \[[^\]]+\], filled in [\d.]+ ms on a worker \(main thread: gather [\d.]+ ms, apply [\d.]+ ms\)', count = 1, label = "the first room fill with lamps: the analytic room under Physical lighting too (the lamps in display units, the directional light's physical gain divided out, reflection_sky.rs `directional`)" },
+  { re = 'reflection sky summary: [1-9]\d* fills \(\d+ outdoors, [1-9]\d* indoors\), \d+ checks skipped as unchanged; [1-9]\d* room fills \(\d+ marker, \d+ rays, \d+ default\), \d+ ground-lamp fills, slowest room or lamp fill [\d.]+ ms; refills: \d+ mode, \d+ cell, \d+ room, \d+ box, \d+ moved, \d+ lamps, \d+ light, \d+ profile; main thread slowest gather [\d.]+ ms, slowest apply [\d.]+ ms; \d+ fills for a replaced camera or cube discarded; room probes: 0 fills, at most 0 at once', count = 1, label = "the exit summary: room fills, and no room probe under Physical lighting (reflection_sky.rs `produce`)" },
+]
+order = [["lights: physical PBR reflection pairing installed", "reflection sky: room fill in interior", "reflection sky summary:"]]
+forbid = [
+  { re = 'pbr mount pack: FAIL', label = "the generated sets were written" },
+  { re = 'reflection sky: off', label = "the cube is made in the interior" },
+  { re = 'reflection gate.*(not found|not installed)', label = "the pairing in place, or no room could be paired" },
+  { text = "lights: reflection gate installed (", label = "under Physical lighting the pairing goes in, not the display-value gate" },
+  { re = 'reflection cube: attached to \S+ \(generation \d+, intensity [\d.]+\)$', label = "never the synthetic pair in place of the sky's diffuse light (nvf_assets reflection_cube.rs `attach_one`)" },
+  { re = 'reflection sky: room probes? ', label = "no room probe under Physical lighting: its black diffuse cube would take the sky's light from the surfaces in its box (room_probes.rs)" },
+  { re = 'scene cube: (on|switched on|bound)', label = "no capture indoors under Physical lighting (scene_cube.rs `run_mode`)" },
+  { re = 'env light( log)?: ', label = "the developer aid adds nothing indoors with its variable unset (env_light_log.rs)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error under Physical lighting with a pack" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "not as expected (Bevy changed?)", label = "a physical patch's anchors missing indoors" },
+  { text = "DeviceLost", label = "the GPU device was lost indoors with a pack" },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error', label = "no shader or GPU error indoors" },
+]
+note = "Written 2026-12-11 for #6467 slice S0, first run 2026-12-12 (passes): Physical lighting with the generated sets in the mount in Doc Mitchell's house (25 placed lights, #1619), as authored-reflections-room is for the display-value lighting. Today the world camera's diffuse light is the sky's indoor table (the cell ambient as a gradient, physical_ibl.rs) and its specular, once on the GPU, the synthetic cube's analytic room in display units; no room probe is made under Physical lighting (their black diffuse halves would take the sky's light inside their boxes), so the summary counts none. These lines are what slices S3 and S5 change on purpose. The paired attach line of reflection_cube.rs is not expected (see physical-authored-reflections-sky). Log lines only: nothing in the scene is authored, so no picture changes."

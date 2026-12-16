@@ -253,6 +253,12 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let Some(XVal::Array(id)) = args.get(4) else { return Some(Ok(minus)) };
             let vals: Vec<XVal> = g.ext.array(*id).map(|a| a.entries.iter().map(|(_, v)| v.clone()).collect()).unwrap_or_default();
             let horizontal = num(args, 5, 0.0) != 0.0;
+            if let Some(last_offset) = vals.len().checked_sub(1) {
+                let (start, limit) = if horizontal { (c0 as usize, usize::from(u8::MAX)) } else { (r0 as usize, usize::from(u16::MAX)) };
+                if start.checked_add(last_offset).is_none_or(|end| end > limit) {
+                    return Some(Ok(minus));
+                }
+            }
             let Ok(mut b) = book_for_write(g, &path) else { return Some(Ok(minus)) };
             let cells: Vec<Option<Cell>> = vals
                 .iter()
@@ -266,7 +272,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let s = b.sheet_mut(sheet);
             for (k, c) in cells.into_iter().enumerate() {
                 let at = if horizontal { (r0, c0 + k as u32) } else { (r0 + k as u32, c0) };
-                if let (Some(c), true) = (c, at.0 < 65536 && at.1 < 256) {
+                if let Some(c) = c {
                     s.cells.insert(at, c);
                 }
             }

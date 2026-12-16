@@ -1,0 +1,23 @@
+[[scenario]]
+name = "aim-shoulder-camera"
+source = "owner 2026-12-08, #6536 (engine/nvf-play/src/control.rs place_camera, wanted_spot, ease_spot; player.rs; Gameplay › Camera): with Closer camera while aiming on, aiming a gun in third person brings the camera in close behind the right shoulder (35 right, 5 up, 70 behind) and letting go takes it back over the shoulder (40, -10, the wheel's 170); the crosshair is the camera's line there, so a shot with no spread lands on the man under it; off, the camera stays put while aiming"
+note = "The 9mm pistol at Easy Pete, held 500 units (7 m) north. In a home of its own: the switch on from the start (NVF_PLAY_TEST_START_SETTINGS), off on the settings page at 11.5 s and on again at 16.5 s. Third person at 4 s, drawn at 5 s; aimed at 8 s with a shot at 9.3 s, let go at 10 s; aimed with the switch off 13-14.5 s; aimed again 18-19.5 s. Shots: aim_shoulder_pistol_drawn.png (7.5 s, not aiming), aim_shoulder_pistol_on.png (9 s, the aiming spot), aim_shoulder_pistol_off.png (14 s, aiming as before), aim_shoulder_pistol_on_again.png (19 s)"
+areas = ["controls", "combat", "settings"]
+paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/player.rs"]
+env = { NVFOREVER_HOME = "aim-shoulder-camera-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_START_SETTINGS = "aim-shoulder-camera", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:20", NVF_PLAY_TEST_SCRIPT = "2.5:call:EasyPeteRef:SetRestrained:1,3:moveto:EasyPeteRef:player:0:500:0", NVF_PLAY_TEST_CONTROL = "4:view,5:weapon,6.5:aimnpc,8:aim,8.4:aimnpc,9.3:fire,9.5:fire,10:aim,13:aim,13.4:aimnpc,14.5:aim,18:aim,18.4:aimnpc,19.5:aim", NVF_PLAY_TEST_PAUSE = "11:12.5,16:17.5", NVF_PLAY_TEST_SETTINGS = "11.5:aim-shoulder-camera,16.5:aim-shoulder-camera", NVF_PLAY_TEST_SHOTS = "7.5:aim_shoulder_pistol_drawn.png,9:aim_shoulder_pistol_on.png,14:aim_shoulder_pistol_off.png,19:aim_shoulder_pistol_on_again.png" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--no-messages", "--size", "1920x1080"]
+run_seconds = 21
+order = [[
+  "camera: shoulder eased to aiming (35, 5), 70 behind",
+  { re = "test aid: aiming at actor 00104C80 \\(\\d+ units away, the third-person crosshair's line (?P<n>\\d+) right and 5 up of the pivot\\)", range = [34, 36], label = "the crosshair is built from the aiming spot: its line 35 right and 5 up of the pivot (pistol)" },
+  { re = 'combat: hit 0x00104C80 on ', label = "the shot with no spread lands on the man under the crosshair (pistol)" },
+  "camera: shoulder eased to drawn (40, -10), 170 behind",
+  "settings: aim-shoulder-camera off",
+  { re = "test aid: aiming at actor 00104C80 \\(\\d+ units away, the third-person crosshair's line (?P<n>\\d+) right and -10 up of the pivot\\)", range = [39, 41], label = "with the switch off the camera stays over the shoulder while aiming (pistol)" },
+  "settings: aim-shoulder-camera on",
+  "camera: shoulder eased to aiming (35, 5), 70 behind",
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_SETTINGS: ("|no switch|\S+ is a (list|slider):)', label = "every settings step is understood (pistol)" },
+  { re = 'panicked', label = "nothing panics (pistol)" },
+]

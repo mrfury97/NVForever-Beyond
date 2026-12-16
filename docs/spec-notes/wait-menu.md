@@ -320,8 +320,8 @@ the rules behind them was captured:
   SetPCHasSleepWaitOverride name them]: `sNoWaitInCombat`, `sNoSleepCombat`,
   `sNoWaitHostilActorsNear`, `sNoSleepHostileActorsNear`, `sNoSleepInOwnedBed`,
   `sNoWaitUnderWater`, `sNoWaitWhileAlarmSounding`, `sNoWaitInCell`. Two have records in
-  FalloutNV.esm [observed]: "You cannot wait when enemies are nearby." and "You cannot
-  sleep when enemies are nearby.".
+  FalloutNV.esm [observed]: `sNoWaitHostilActorsNear` and `sNoSleepHostileActorsNear`, the
+  lines about enemies near for waiting and for sleeping.
 - "Hostiles nearby" is the check of `IsHostilesNearby`, "called when Sleep/Wait key is
   pressed", with a distance setting each for outdoors and indoors [documented: GECK wiki
   IsHostilesNearby]; the two settings have no record in the plugin [observed].
@@ -362,7 +362,7 @@ screen instead of the menu, in this order [engineering choice: the order]:
    the world now (radiation markers, irradiated water, explosions' zones: rads a second
    after Rad Resistance above 0, [radiation](radiation.md) §4); rads from aid items do
    not count. Its line is NVForever's.
-5. **A hostile actor near**: the "enemies are nearby" line for waiting or for sleeping
+5. **A hostile actor near**: the enemies-near line for waiting or for sleeping
    (the two texts FalloutNV.esm has). An actor is hostile when it is drawn, alive,
    enabled, not a teammate, not unconscious or restrained, and, by its Aggression:
    Aggressive and the player is an enemy of its factions; Very Aggressive and the
@@ -487,8 +487,8 @@ Unattended runs (`NVF_PLAY_TEST_WAIT`, wait.rs), each expecting exit 0:
   NVF_PLAY_TEST_WAIT=24:hours=3,25:accept` with `--cell NovacPlayersRoom --play --hour
   22 --run-seconds 36`: "script: the player uses furniture 000CEB03 (a script's
   Activate)", "wait menu: the bed 000CEB03 has a script: its OnActivate block ran for
-  this sleep", three "sleep: hour …" lines, then "on screen: You are now Well Rested!"
-  and "1 sleeps told to a bed's script" in the wait summary.
+  this sleep", three "sleep: hour …" lines, then the Well Rested message on screen
+  (`on screen: … [message …]`, AbilityWellRestedStartMsg) and "1 sleeps told to a bed's script" in the wait summary.
 - Someone else's bed: `NVF_PLAY_TEST_NEAR=0010B20D NVF_PLAY_TEST_ACTIVATE=16` with
   `--cell GSHouseInterior02 --play --hour 22 --run-seconds 30`: the player lies down,
   then "wait menu: refused (sleep): the bed belongs to GoodspringsFaction; on screen:

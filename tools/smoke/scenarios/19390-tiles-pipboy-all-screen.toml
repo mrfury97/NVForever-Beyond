@@ -1,0 +1,19 @@
+[[scenario]]
+name = "tiles-pipboy-all-screen"
+source = "[design] ui-tile-tree.md section 6.2, screen-menu.md, issue #1513: tiles-pipboy-all in the screen menu (the Pip-Boy's menus full screen, no arm)"
+note = "As tiles-pipboy-all, frame=screen first. Shots: tiles_all_screen_*.png."
+areas = ["ui", "pipboy", "menus"]
+paths = ["engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/tiles/item_mod_menu.rs", "engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/frame.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu,InventoryMenu,RepairMenu,ItemModMenu,MapMenu,QuantityMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "8:call:player:AddItemHealthPercent:Weap10mmPistol:1:0.4,8.3:call:player:AddItemHealthPercent:Weap10mmPistol:2:0.3,8.6:call:player:AddItem:ModNV10mmPistolExtMags:1,9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "10:frame=screen,12:open,13:page=stats,13.5:tab=0,14.5:tab=1,15.5:tab=2,16.5:tab=3,17.5:tab=4,18.5:page=items,19:tab=0,20:tab=1,21:tab=2,22:tab=3,23:tab=4,24:tab=0,25:mod=open,27:mod=cancel,28:repair=open,30:click=855:148,31.5:page=data,32:tab=0,34:tab=1,36:tab=2,37.5:tab=3,39:tab=4,41:close", NVF_PLAY_TEST_SHOTS = "14:tiles_all_screen_status.png,19.5:tiles_all_screen_weapons.png,26:tiles_all_screen_mod.png,29:tiles_all_screen_repair.png,33:tiles_all_screen_local.png,35:tiles_all_screen_world.png,40:tiles_all_screen_radio.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 44
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=StatsMenu,InventoryMenu,RepairMenu,ItemModMenu,MapMenu,QuantityMenu ', label = "all the Pip-Boy switches on, screen menu run" },
+  "pipboy: frame Screen",
+  { re = 'tiles: StatsMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', min = 1, label = "STATS from its file, in the screen menu" },
+  { re = 'tiles: InventoryMenu page from tiles: ', min = 1, label = "ITEMS from its file, in the screen menu" },
+  { text = "tiles: ItemModMenu ready: drawn from tiles", min = 1, label = "the weapon mod menu from its file, in the screen menu" },
+  { re = 'tiles: RepairMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', min = 1, label = "the repair page from its file, in the screen menu" },
+  { re = 'tiles: MapMenu (local map|world map|quests|misc|radio) frames: [1-9]\d* from tiles, 0 by hand after a failed pass, 0 by hand with nothing prepared', min = 5, label = "each DATA tab's visit in the screen menu: no frame by hand while it is up" },
+  { re = '(StatsMenu|InventoryMenu|RepairMenu|ItemModMenu|MapMenu) drawn by hand', count = 0, label = "no page warned of a fallback in the screen menu" },
+]

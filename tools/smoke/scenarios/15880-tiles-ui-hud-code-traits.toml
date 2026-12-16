@@ -1,0 +1,13 @@
+[[scenario]]
+name = "tiles-ui-hud-code-traits"
+source = "[design] ui-tile-tree.md §6.2 step 3 (T12a): ui-hud-code-traits with [UI] TileMenus=HUDMainMenu: the pieces' places read through GetUIFloat stay the observed 16:10 ones (hud.md §14) while the tree is drawn; the console closes at 10.4 s for a shot of the tile-drawn HUD"
+areas = ["ui", "hud", "scripts", "console"]
+paths = ["crates/fnv-game/src/ui_hud.rs", "crates/fnv-game/src/ui_hud/*", "crates/fnv-ui/src/tree.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/draw.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "10:PrintC \"nvf hud places %g %g %g %g %.1f\", (GetUIFloat \"HUDMainMenu/ActionPoints/x\"), (GetUIFloat \"HUDMainMenu/HitPoints/x\"), (GetUIFloat \"HUDMainMenu/SneakMeter/x\"), (GetUIFloat \"HUDMainMenu/RadiationMeter/x\"), (GetUIFloat \"HUDMainMenu/ReticleCenter/y\");10.4:close", NVF_PLAY_TEST_SHOTS = "14:tiles_ui_hud_code_traits.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--size", "1280x800"]
+run_seconds = 16
+expect = [
+  { re = 'tiles: HUDMainMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\); hand-built HUD hidden\s*$', label = "the whole HUD tree draws" },
+  { re = 'script: print "nvf hud places 1150 40 768 1119 439\.5"', label = "the live tree keeps the observed 16:10 places with the switch on" },
+]
+manual = "tiles_ui_hud_code_traits.png: the HUD drawn from tiles at 1280 x 800: the corners at the bottom, the crosshair in the middle, nothing doubled"

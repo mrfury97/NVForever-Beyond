@@ -1,0 +1,18 @@
+[[scenario]]
+name = "tiles-data-local-interior"
+source = "[design] pipboy.md section 5.3.1: the Local Map drawn from map_menu.xml indoors (Goodsprings' general store): the closer scale, the doors leading out as rows by record, no map marker, the interior's outline given as the runtime picture; a reopening keeps the page drawn from its tiles"
+note = "GSGeneralStore as other scenarios start in it; its door out to Goodsprings is taken to be read as a door leading elsewhere [hypothesis until the first run]. Shot: tiles_data_local_interior.png."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/view.rs", "engine/nvf-play/src/pipboy/data/outline.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=0,18:close,20:open,23:close", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_SHOTS = "17:tiles_data_local_interior.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 25
+expect = [
+  { text = "tiles: MapMenu draws local map from tiles", min = 2, label = "the Local Map indoors drawn from its file, and again after the reopening" },
+  { re = 'pipboy data: local map outline \d+x\d+ samples 28 apart, [1-9]\d* landed \(interior\)', min = 1, label = "the interior's outline, at the closer spacing (the model's)" },
+  { re = 'tiles: MapMenu local map picture given, \d+ x \d+ texels', min = 1, label = "the interior's outline given as the runtime picture" },
+  { re = 'tiles: MapMenu page from tiles: tab local map, [1-9]\d* markers, 0 quest markers, (no )?custom marker, picture \d+ x \d+, ', min = 1, label = "the doors leading out as rows, with the picture" },
+  { re = 'tiles: MapMenu local map frames: [1-9]\d* from tiles, 0 by hand after a failed pass, 0 by hand with nothing prepared, \d+ by hand as the Pip-Boy came up or went down', count = 2, label = "each visit: no frame by hand with the Pip-Boy up (frames as it rises or lowers counted apart)" },
+  { text = "MapMenu drawn by hand", count = 0, label = "no fallback warned of" },
+]
+order = [[{ re = 'tiles: MapMenu local map picture given' }, "pipboy: down", "tiles: MapMenu draws local map from tiles"]]

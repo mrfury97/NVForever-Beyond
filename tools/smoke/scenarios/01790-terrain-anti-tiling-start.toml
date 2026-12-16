@@ -1,0 +1,26 @@
+[[scenario]]
+name = "terrain-anti-tiling-start"
+source = "[design, #2551] engine/nvforever/src/terrain.rs \"Anti-tiling\": started with --graphics-only terrain-anti-tiling, the folded materials are made with it and their TERRAIN_ANTI_TILING pipeline (folded path) compiles and is ready, without a rendering or pipeline error"
+areas = ["renderer", "graphics", "terrain"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvf-assets/src/terrain_sampling.wesl",
+  "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/pipeline_gate.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "terrain-anti-tiling"]
+run_seconds = 14
+expect = [
+  { re = 'terrain: the first 6 texture layers of a quadrant are folded into its base', label = "the GPU folds the layers (bindless)" },
+]
+order = [[
+  { re = 'graphics: light glow, terrain anti-tiling$', label = "the switch is on from the start" },
+  { re = 'terrain: anti-tiling on \(\d+ folded quadrant materials, 0 changed\)', label = "on from the first frame: every material was made with it" },
+  { re = 'terrain anti-tiling pipeline \d+ ready: path=folded height=off', label = "the materials made with it draw with the folded TERRAIN_ANTI_TILING pipeline, which compiled" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the terrain drawn anti-tiled from the start" },
+  { re = 'terrain anti-tiling pipeline \d+ failed', label = "the start's TERRAIN_ANTI_TILING pipeline failed" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (anti-tiled from the start)" },
+  { text = "still being retried after", label = "a pipeline still retried at the cap (anti-tiled from the start)" },
+  { re = 'terrain: anti-tiling on \(\d+ folded quadrant materials, [1-9]', label = "no material made without the setting" },
+]

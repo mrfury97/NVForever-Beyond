@@ -1,0 +1,16 @@
+[[scenario]]
+name = "broken-files"
+source = "owner 2026-10-24: nothing may crash on a missing or bad file from a broken mod (engine/nvf-assets/src/guard.rs). The test aid makes the Bison Steve lobby's furniture models missing (drawn as the game's red error marker, meshes/marker_error.nif, like the original), its clutter models panic while loading (caught: that model is skipped), its architecture textures missing and the male idle clip garbled; the game goes on and exits normally"
+areas = ["crash", "assets"]
+paths = ["engine/nvf-assets/src/guard.rs", "engine/nvf-assets/src/data.rs", "engine/nvforever/src/crash.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_BROKEN_FILES = "missing:meshes/furniture/;panic:meshes/clutter/;missing:textures/architecture/;corrupt:_male/mtidle.kf" }
+args = ["--play", "--cell", "BisonSteve01", "--pos=-1408,-896,0", "--heading", "90", "--no-voice", "--no-messages"]
+run_seconds = 10
+expect = [
+  { re = 'model not loaded: meshes\\furniture\\.*not in any archive', label = "a missing furniture model is logged" },
+  { re = 'a broken file panicked while loading at .*test panic reading meshes\\clutter\\', label = "a clutter model's panic is caught, not a crash" },
+  { re = 'model not loaded: meshes\\clutter\\.*panicked: test panic', label = "the panicking model counts as failed" },
+  { re = 'texture not loaded: textures\\architecture\\', label = "a missing texture is logged" },
+  { re = 'world: 0x[0-9A-F]{8} meshes\\furniture\\.*drawn as the error marker', label = "error markers drawn in place of the missing models" },
+  "run log: the game exited normally",
+]

@@ -212,6 +212,7 @@ fn nvf_fetch_spot_shadow_unfaded(
             frag_coord_xy,
             SPOT_SHADOW_TEXEL_SIZE,
             (*light).soft_shadow_size,
+            true,
         );
     }
 
@@ -221,6 +222,7 @@ fn nvf_fetch_spot_shadow_unfaded(
         array_index,
         frag_coord_xy,
         SPOT_SHADOW_TEXEL_SIZE,
+        true,
     );
 }
 
@@ -331,6 +333,7 @@ fn sample_directional_cascade(
         array_index,
         frag_coord_xy,
         texel_size,
+        false,
     );
 }
 

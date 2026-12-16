@@ -1,0 +1,13 @@
+[[scenario]]
+name = "gomorrah-roof-fire"
+source = "docs/spec-notes/particles.md §5: Gomorrah's roof fires are placed STATs (refs 0013BA36, 00174ECC: effects/nv/nvfiregomorrah01/02.nif) whose own particle system and add-on node 14 (ADDN MPSFireSmall01) now emit; two frames 0.3 s apart at night in target/smoke (gomorrah_fire_N.png): flames behind the main sign and on the side sign"
+areas = ["particles", "effects"]
+paths = ["engine/nvforever/src/world.rs", "engine/nvforever/src/particles.rs", "engine/nvf-assets/src/particles.rs", "engine/nvf-assets/src/model.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "5:340:32", NVF_PLAY_TEST_SHOTS = "7:gomorrah_fire_0.png,7.3:gomorrah_fire_1.png" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=-1100,5400,1030", "--hour", "21", "--no-voice", "--no-messages"]
+run_seconds = 9
+expect = [
+  { re = 'particles: model \S*nvfiregomorrah01\.nif: 1 system', label = "the first roof fire's own flames emit" },
+  { re = 'particles: model \S*nvfiregomorrah02\.nif: 1 system', label = "the second roof fire's own flames emit" },
+  { re = 'particles: add-on node 14 \S+: [1-9]', label = "their add-on fire (MPSFireSmall01) emits" },
+]

@@ -14,7 +14,8 @@
 //! [documented: Vulkan `VkPhysicalDeviceMemoryBudgetPropertiesEXT`]. Budget and use are the
 //! same memory, measured by the driver: what the process holds of it, blocks the allocator
 //! keeps empty included (#898). An integrated GPU's memory is the machine's RAM: it has no
-//! GPU budget here, and the RAM check covers it.
+//! GPU budget on desktop. Android reports device-local heap use and budget or capacity
+//! for unified GPUs, and uses the system RAM check for memory pressure [design, #5128].
 //!
 //! Where the driver does not give the extension (RADV: wgpu leaves it off there), Linux takes
 //! the card's VRAM from amdgpu's sysfs
@@ -62,6 +63,31 @@
 //! [`TELL_SHARE`] of the GPU budget the player gets a corner message that the graphics
 //! memory is almost full, and the log a line.
 //!
+//! **A travel trim** [design, #5439: a worldspace travel ran 6-12 GB cards out of GPU
+//! memory 3-10 s after it, the place left still cached for up to five minutes while the
+//! place entered loaded on top; #7877: the same on 8-16 GB cards with 200+ plugins, the
+//! caches pressed and the "almost full" line only seconds before the stop]: at a travel,
+//! once its cells are despawned (`world::travel`, [`at_travel`]), the last check's use is
+//! planned against what the load may add ([`TravelPlan`]: the most a travel's load added
+//! this run, and no less than what is held). When that peak would pass
+//! [`TRAVEL_PEAK_SHARE`] of the GPU budget (the test aid's cap counting as the budget), the
+//! caches are pressed at once and the release sweep drops every cache entry nothing uses
+//! (`nvf_assets::release::TravelTrim`), behind the loading screen, before the place
+//! entered loads. One line says the plan either way. The load is then watched
+//! ([`TravelWatch`]): checks every [`TRAVEL_CHECK_SECS`] until the loading screen is down
+//! and [`TRAVEL_WATCH_SECS`] have passed, a tight travel's press held all along and its
+//! loading screen no bar to a step of [`next_shed`]; at the end one line says the use, the
+//! load's peak and what it added, which the next travel's plan takes. With no reading of
+//! this process's use (no extension and no amdgpu fdinfo, an integrated GPU), nothing
+//! changes.
+//!
+//! **A byte bound on unused textures** [design]: with a GPU budget known
+//! (read, or the test aid's), the start sets `nvf_assets::release::TextureByteBound` to
+//! [`TEXTURE_IDLE_SHARE`] of it ([`texture_bound_for`]); the release sweep then lets the
+//! longest unused textures go while the unused ones hold more, none unused for less than a
+//! few seconds. With no budget figure there is no bound and the sweep is as before. The
+//! start-up line says which.
+//!
 //! **Giving memory back** [design, #2754: an 8 GB RTX 4060 at 2560x1440 with 4096 shadow
 //! maps held 7,037 MB of a 6,844 MB budget and stalled 1-2 s at a time; #3349: a GTX 1080
 //! at 3840x2160 with 8x multisampling went past its budget and lost the device]. The caches
@@ -73,13 +99,14 @@
 //! `gpu-sheds-over-budget`, 2026-11-25: 4096 to 2048 maps took the use from 1,444 to
 //! 1,204 MB]; smaller ones go back into blocks the allocator keeps (#898) and return
 //! nothing. At 1920x1080 the steps gave back 240 MB (maps), 128 MB (8x to 4x) and 0 MB
-//! (4x to 2x); at 1280x720 the multisampling steps gave back 0-1 MB. The last step is kept
+//! (4x to 2x — measured before the step went to off in #7298; 4x to off gives back more,
+//! unmeasured); at 1280x720 the multisampling steps gave back 0-1 MB. The step is kept
 //! for larger windows (a 4x target at 2560x1440 is past the largest block) [hypothesis]. When this process holds over
 //! [`SHED_SHARE`] of the GPU budget at [`SHED_AFTER_CHECKS`] checks in a row, one step of
 //! [`next_shed`] is taken (shadow maps 4096 to 2048, then multisampling 8x to 4x, then 4x
-//! to 2x), at most one every [`SHED_WAIT_SECS`]; each is logged with the use before, the
-//! next check logs the use after, and the player is told in a corner message what was
-//! lowered. The change is made as the settings page's own rows make it, so the page shows
+//! to off — 2x is not a sample count every device guarantees, #7298), at most one every
+//! [`SHED_WAIT_SECS`]; each is logged with the use before, the next check logs the use
+//! after, and the player is told in a corner message what was lowered. The change is made as the settings page's own rows make it, so the page shows
 //! the lower value; it is kept in `NVForever.ini` only if the player saves the settings
 //! page afterwards [design: on that card the lower value is the one that fits]. Nothing
 //! is raised again in the run.
@@ -101,6 +128,8 @@ pub const FULL_RAM_MB: u64 = 16 * 1024;
 pub const FULL_VRAM_MB: u64 = 8 * 1024;
 /// A share of the GPU budget used: over `.0` presses the caches, under `.1` lets go [design].
 pub const GPU_PRESSURE: (f64, f64) = (0.85, 0.75);
+/// Android's unified heap figures are for sizing and diagnostics. System RAM drives pressure.
+pub const USE_GPU_PRESSURE: bool = !cfg!(target_os = "android");
 /// A share of the RAM in use by the whole machine: over `.0` (under 10 % free) presses the
 /// caches, under `.1` lets go [design: what the machine has free is what paging follows;
 /// the game's own commit (about 5 GB in a soak) on an 8 GB machine leaves about a quarter
@@ -127,12 +156,36 @@ pub const TELL_TEXT: &str = "Graphics memory is almost full. If the game stutter
 /// The share of the GPU budget held over which a step of [`next_shed`] is taken [design:
 /// the same share at which the player is told].
 pub const SHED_SHARE: f64 = TELL_SHARE;
-/// Checks in a row (2 s apart) over [`SHED_SHARE`], with no loading screen up, before a
-/// step is taken [design: a moment's peak, such as a load, does not lower anything].
+/// Checks in a row (2 s apart, [`TRAVEL_CHECK_SECS`] while a travel's load is watched)
+/// over [`SHED_SHARE`], with no loading screen up, before a step is taken [design: a
+/// moment's peak, such as a load, does not lower anything]. A travel whose plan was tight
+/// ([`TravelPlan::tight`]) counts behind its loading screen too [design, #7877: on 6-16 GB
+/// cards the stop came seconds after such a load; a lower detail beats a stop].
 pub const SHED_AFTER_CHECKS: u32 = 2;
 /// The least time between two steps, seconds [design: the memory of the step before is
 /// back by then; checked in `gpu-sheds-over-budget`].
 pub const SHED_WAIT_SECS: f64 = 10.0;
+/// The share of the GPU budget a travel's load is expected to peak at ([`TravelPlan`])
+/// over which the travel lets go first: the caches are pressed and drop at once what the
+/// place left no longer uses (module notes, #5439, #7877) [design: the share that presses
+/// the caches, so the press and the trim come before the load instead of seconds after
+/// it; with no travel measured yet the load is taken to add what is held, so this trims
+/// over 42.5 % held, where #5439's rule trimmed over 50 %].
+pub const TRAVEL_PEAK_SHARE: f64 = GPU_PRESSURE.0;
+/// Seconds between checks while a travel's load is watched ([`TravelWatch`]) [design,
+/// #7877: the crash logs pressed the caches and read "almost full" 3 s before the stop,
+/// a 2 s check comes too late for a load's climb].
+pub const TRAVEL_CHECK_SECS: f64 = 0.5;
+/// Seconds a travel's load is watched at least, and until the loading screen is down
+/// [design, #7877: the place entered keeps streaming in after the screen; the stops came
+/// 3-30 s after a travel].
+pub const TRAVEL_WATCH_SECS: f64 = 10.0;
+/// The share of the GPU budget the texture cache's unused images may hold before the sweep
+/// lets the longest unused go (module notes, `nvf_assets::release::TextureByteBound`)
+/// [design: a quarter of the budget left to textures nothing draws leaves the rest for
+/// what is drawn, the view targets and the allocator's empty blocks (#898); the bound
+/// lets nothing go younger than `BYTE_BOUND_MIN_AGE_SECS`].
+pub const TEXTURE_IDLE_SHARE: f64 = 0.25;
 
 /// A step that gives GPU memory back (module notes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,7 +195,7 @@ pub enum Shed {
     Shadows,
     /// Multisampling from 8x to 4x.
     Msaa8,
-    /// Multisampling from 4x to 2x.
+    /// Multisampling from 4x to off (2x is not a guaranteed sample count, #7298).
     Msaa4,
 }
 
@@ -152,7 +205,7 @@ impl Shed {
         match self {
             Shed::Shadows => "shadow resolution lowered to 2048",
             Shed::Msaa8 => "anti-aliasing lowered to 4x",
-            Shed::Msaa4 => "anti-aliasing lowered to 2x",
+            Shed::Msaa4 => "anti-aliasing lowered to off",
         }
     }
 }
@@ -183,8 +236,13 @@ fn shed_one(world: &mut World) -> Option<Shed> {
     let step = next_shed(side, drawn)?;
     match step {
         Shed::Shadows => graphics::set_shadow_resolution_choice(world, 0),
+        // 8x to 4x, then 4x to off: a half-count step lands on 2x, which is not among the
+        // sample counts every device guarantees (the WebGPU spec guarantees {1, 4}), so
+        // memory_budget's own step must not ask for it — the last multisampling step is off
+        // (#7298). The engine never takes the ladder past 4x; a player who chooses the 2x row
+        // still gets it, as its own graphics.rs concern.
         Shed::Msaa8 | Shed::Msaa4 => {
-            let to = if step == Shed::Msaa8 { Msaa::Sample4 } else { Msaa::Sample2 };
+            let to = if step == Shed::Msaa8 { Msaa::Sample4 } else { Msaa::Off };
             let i = graphics::AA_CHOICES.iter().position(|&(_, a, m)| a == ScreenAa::Off && m == to)?;
             graphics::set_aa_choice(world, i);
         }
@@ -266,7 +324,7 @@ fn remember(budget_mb: u64) {
 /// What was read at the start (MB, test aids applied), and whether the caches are pressed.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct MemoryBudget {
-    /// The GPU budget, `None` when not read (not Vulkan, no extension, an integrated GPU).
+    /// The initial GPU budget or Android device-local heap capacity, if available.
     pub vram_mb: Option<u64>,
     /// The last check's figures, kept for the performance overlay (`perf_overlay`), which
     /// reads nothing a second time: this process's use of the GPU budget and the budget,
@@ -275,6 +333,8 @@ pub struct MemoryBudget {
     /// `None` where not read, and where the driver gives only the card's whole use (amdgpu
     /// sysfs), which is not this process's to compare with the budget.
     pub vram_use_mb: Option<(u64, u64)>,
+    /// Android device-local capacity when the driver exposes no process budget.
+    pub vram_capacity_mb: Option<u64>,
     pub ram_share: Option<f64>,
     /// The test aids' caps (MB), applied again at each check.
     aid_vram: Option<u64>,
@@ -294,6 +354,8 @@ pub struct MemoryBudget {
     pub shed: Vec<Shed>,
     /// The step just taken and the use before it (MB), said with the next check's use.
     shed_before: Option<(Shed, u64)>,
+    /// A travel's load watched, and the most one added (#7877).
+    pub travel: TravelWatch,
 }
 
 pub struct MemoryBudgetPlugin;
@@ -314,6 +376,14 @@ pub fn limits_for(ram_mb: Option<u64>, vram_mb: Option<u64>) -> KeepLimits {
     KeepLimits { secs: (full.secs * s).round().max(MIN_LIMITS.secs), max: ((full.max as f64 * s).round() as usize).max(MIN_LIMITS.max) }
 }
 
+/// The byte bound on the texture cache's unused images for a GPU budget of `vram_mb` (the
+/// test aid's cap applied): [`TEXTURE_IDLE_SHARE`] of it. No budget known (none read, an
+/// integrated GPU), or a budget of 0: no bound, the sweep as before.
+pub fn texture_bound_for(vram_mb: Option<u64>) -> nvf_assets::release::TextureByteBound {
+    let bytes = vram_mb.filter(|&mb| mb > 0).map(|mb| (mb as f64 * TEXTURE_IDLE_SHARE * MB as f64) as u64);
+    nvf_assets::release::TextureByteBound(bytes)
+}
+
 /// Whether the caches are pressed now, from each budget's share used with its
 /// (press, let go) thresholds: over a press threshold presses them, under every let-go
 /// threshold lets go, between keeps `was`.
@@ -324,6 +394,172 @@ pub fn pressed(was: bool, shares: &[(f64, (f64, f64))]) -> bool {
         false
     } else {
         was
+    }
+}
+
+/// What a travel expects of its load (module notes, #7877): this process's use of the
+/// GPU budget at the travel, what the load may add and the peak they come to, MB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TravelPlan {
+    pub used_mb: u64,
+    pub budget_mb: u64,
+    /// What the load may add: the most a travel's load has added this run, and no less
+    /// than what is held (the place entered as large as the one left, #5439).
+    pub growth_mb: u64,
+    /// A travel this run measured more than what is held.
+    pub measured: bool,
+}
+
+impl TravelPlan {
+    pub fn peak_mb(&self) -> u64 {
+        self.used_mb + self.growth_mb
+    }
+
+    /// The expected peak's share of the budget.
+    pub fn share(&self) -> f64 {
+        self.peak_mb() as f64 / self.budget_mb.max(1) as f64
+    }
+
+    /// The peak would pass [`TRAVEL_PEAK_SHARE`]: let go before the load.
+    pub fn tight(&self) -> bool {
+        self.share() > TRAVEL_PEAK_SHARE
+    }
+
+    /// For the log: what is held, what the load may add and the peak.
+    pub fn text(&self) -> String {
+        let why = if self.measured { "the most a travel's load added this run" } else { "taken as what is held" };
+        format!(
+            "this process holds {} of {} MB of the GPU budget; the load may add {} MB ({why}), up to {} MB, {:.0} % of the budget",
+            self.used_mb,
+            self.budget_mb,
+            self.growth_mb,
+            self.peak_mb(),
+            self.share() * 100.0
+        )
+    }
+}
+
+/// The plan for a travel from the last check's (use, budget) in MB
+/// ([`MemoryBudget::vram_use_mb`], the test aid's cap applied) and the most a travel's
+/// load added this run ([`TravelWatch::most_growth_mb`]). No reading: none.
+pub fn travel_plan(vram_use_mb: Option<(u64, u64)>, most_growth_mb: Option<u64>) -> Option<TravelPlan> {
+    let (used_mb, budget_mb) = vram_use_mb?;
+    let most = most_growth_mb.unwrap_or(0);
+    Some(TravelPlan { used_mb, budget_mb, growth_mb: most.max(used_mb), measured: most > used_mb })
+}
+
+/// A travel's load watched (module notes, #7877): from the travel until the loading screen
+/// is down and [`TRAVEL_WATCH_SECS`] have passed, this process's use is read every
+/// [`TRAVEL_CHECK_SECS`] and its peak kept; at the end what the load added (the peak over
+/// the use at the travel) is said and remembered for the next travel's plan.
+#[derive(Clone, Debug, Default)]
+pub struct TravelWatch {
+    /// The most a travel's load added this run, MB.
+    pub most_growth_mb: Option<u64>,
+    at: Option<Watching>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Watching {
+    /// The first check after the travel (real seconds); `None` until it runs.
+    since: Option<f64>,
+    used_mb: u64,
+    peak_mb: u64,
+    tight: bool,
+}
+
+/// What a watched travel's load came to, MB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TravelEnded {
+    pub used_at_travel_mb: u64,
+    pub peak_mb: u64,
+    pub growth_mb: u64,
+    pub most_growth_mb: u64,
+}
+
+impl TravelWatch {
+    /// A travel with `used_mb` held; `tight` from its plan. A travel while one is watched
+    /// starts over from this one.
+    pub fn start(&mut self, used_mb: u64, tight: bool) {
+        self.at = Some(Watching { since: None, used_mb, peak_mb: used_mb, tight });
+    }
+
+    pub fn watching(&self) -> bool {
+        self.at.is_some()
+    }
+
+    /// The travel's plan said its peak would pass [`TRAVEL_PEAK_SHARE`]: the caches stay
+    /// pressed and a loading screen does not hold back a step that gives memory back.
+    pub fn tight(&self) -> bool {
+        self.at.is_some_and(|w| w.tight)
+    }
+
+    /// No check has run since the travel: the next one is due at once.
+    pub fn fresh(&self) -> bool {
+        self.at.is_some_and(|w| w.since.is_none())
+    }
+
+    /// A check at `now` (real seconds) with this process's use (`None`: not read this
+    /// time) and whether a loading screen is up: the end of the watch, when it has come.
+    pub fn check(&mut self, now: f64, used_mb: Option<u64>, loading: bool) -> Option<TravelEnded> {
+        let w = self.at.as_mut()?;
+        let since = *w.since.get_or_insert(now);
+        if let Some(u) = used_mb {
+            w.peak_mb = w.peak_mb.max(u);
+        }
+        if loading || now - since < TRAVEL_WATCH_SECS {
+            return None;
+        }
+        let w = self.at.take()?;
+        let growth_mb = w.peak_mb.saturating_sub(w.used_mb);
+        let most = self.most_growth_mb.unwrap_or(0).max(growth_mb);
+        self.most_growth_mb = Some(most);
+        Some(TravelEnded { used_at_travel_mb: w.used_mb, peak_mb: w.peak_mb, growth_mb, most_growth_mb: most })
+    }
+}
+
+/// `world::travel`, once it has despawned the place left's cells: plan the travel's load
+/// ([`travel_plan`]) and, when its peak would pass [`TRAVEL_PEAK_SHARE`] of the GPU budget,
+/// press the caches ([`PRESSED`]) and ask the release sweep for a travel trim, both before
+/// the place entered loads; then watch the load ([`TravelWatch`]). One line says the plan.
+pub fn at_travel(budget: Option<&mut MemoryBudget>, trim: Option<&mut nvf_assets::release::TravelTrim>, limits: Option<&mut KeepLimits>) {
+    let Some(budget) = budget else { return };
+    if !USE_GPU_PRESSURE {
+        // Where the GPU figures do not drive pressure (Android's unified heap), they do not
+        // press the caches before a travel either.
+        debug!("memory budget: a travel: the GPU figures do not drive pressure here: nothing let go first");
+        return;
+    }
+    let Some(plan) = travel_plan(budget.vram_use_mb, budget.travel.most_growth_mb) else {
+        debug!("memory budget: a travel with no reading of this process's GPU use: nothing let go first");
+        return;
+    };
+    let tight = plan.tight();
+    budget.travel.start(plan.used_mb, tight);
+    if !tight {
+        info!("memory budget: a travel: {}: room enough, nothing let go first", plan.text());
+        return;
+    }
+    info!(
+        "memory budget: a travel: {}: over {:.0} %, so the caches are pressed and trimmed before the place entered loads",
+        plan.text(),
+        TRAVEL_PEAK_SHARE * 100.0
+    );
+    if let Some(trim) = trim {
+        trim.request(format!(
+            "this process held {} of {} MB of the GPU budget and the load may add {} MB, {:.0} % at the peak, over {:.0} %",
+            plan.used_mb,
+            plan.budget_mb,
+            plan.growth_mb,
+            plan.share() * 100.0,
+            TRAVEL_PEAK_SHARE * 100.0
+        ));
+    }
+    if !budget.pressed {
+        budget.pressed = true;
+        if let Some(l) = limits {
+            *l = PRESSED;
+        }
     }
 }
 
@@ -388,6 +624,19 @@ fn read_ram() -> Option<(u64, u64)> {
     meminfo_ram(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
 
+/// Android can size caches and describe the system even without an available-RAM reading.
+#[cfg(target_os = "android")]
+pub(crate) fn read_total_ram_mb() -> Option<u64> {
+    let from_proc = std::fs::read_to_string("/proc/meminfo").ok().and_then(|text| meminfo_mb(&text, "MemTotal:"));
+    from_proc.filter(|&mb| mb > 0).or_else(|| {
+        // SAFETY: both sysconf keys query values without using caller-owned memory.
+        let (pages, page_size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
+        let bytes = u64::try_from(pages).ok()?.checked_mul(u64::try_from(page_size).ok()?)?;
+        let mb = bytes / MB;
+        (mb > 0).then_some(mb)
+    })
+}
+
 /// macOS: the total is `hw.memsize` (bytes) [documented: sysctl(3), `HW_MEMSIZE`]; free now
 /// is `kern.memorystatus_level`, the kernel's percentage of memory available, the figure
 /// `memory_pressure` prints as "System-wide memory free percentage" [observed: macOS 27.2,
@@ -415,14 +664,17 @@ fn sysctl_number<T: Default + Copy>(name: &std::ffi::CStr) -> Option<T> {
 }
 
 /// `MemTotal` and `MemAvailable` from `/proc/meminfo`, kB, as MB: (total, free now).
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn meminfo_ram(text: &str) -> Option<(u64, u64)> {
-    fn kb(text: &str, key: &str) -> Option<u64> {
-        let line = text.lines().find(|l| l.starts_with(key))?;
-        Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? / 1024)
-    }
-    Some((kb(text, "MemTotal:")?, kb(text, "MemAvailable:")?))
+    Some((meminfo_mb(text, "MemTotal:")?, meminfo_mb(text, "MemAvailable:")?))
+}
+
+#[cfg(any(not(windows), test))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn meminfo_mb(text: &str, key: &str) -> Option<u64> {
+    let line = text.lines().find(|l| l.starts_with(key))?;
+    Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? / 1024)
 }
 
 /// The RAM's share in use, a test aid's cap taken as RAM the machine does not have.
@@ -433,8 +685,9 @@ fn ram_share(ram: (u64, u64), aid: Option<u64>) -> f64 {
     1.0 - free as f64 / cap.max(1) as f64
 }
 
-/// The GPU's heaps from `VK_EXT_memory_budget` and whether it is integrated, or why not.
-fn read_heaps(device: &RenderDevice) -> Result<Vec<Heap>, String> {
+/// Vulkan heap figures. The second value says whether the heaps carry an extension
+/// budget and process usage or just capacity and no usage.
+fn read_heaps(device: &RenderDevice, allow_capacity: bool) -> Result<(Vec<Heap>, bool), String> {
     use ash::vk;
     let wgpu_device = device.wgpu_device();
     // SAFETY: only reads through the hal device, which stays alive in the guard.
@@ -442,7 +695,14 @@ fn read_heaps(device: &RenderDevice) -> Result<Vec<Heap>, String> {
         return Err("not the Vulkan backend".into());
     };
     if !hal.enabled_device_extensions().contains(&ash::ext::memory_budget::NAME) {
-        return Err("VK_EXT_memory_budget is not enabled on this device (wgpu leaves it off on Mesa's RADV)".into());
+        if !allow_capacity {
+            return Err("VK_EXT_memory_budget is not enabled on this device (wgpu leaves it off on Mesa's RADV)".into());
+        }
+        let instance = hal.shared_instance().raw_instance();
+        // SAFETY: the physical device belongs to this live instance.
+        let props = unsafe { instance.get_physical_device_memory_properties(hal.raw_physical_device()) };
+        let heaps = props.memory_heaps[..props.memory_heap_count as usize].iter();
+        return Ok((heaps.map(|h| Heap { device_local: h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL), budget: h.size, usage: 0 }).collect(), false));
     }
     let instance = hal.shared_instance().raw_instance();
     let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
@@ -452,7 +712,7 @@ fn read_heaps(device: &RenderDevice) -> Result<Vec<Heap>, String> {
     unsafe { instance.get_physical_device_memory_properties2(hal.raw_physical_device(), &mut props) };
     let n = props.memory_properties.memory_heap_count as usize;
     let heaps = props.memory_properties.memory_heaps[..n].iter().enumerate();
-    Ok(heaps.map(|(i, h)| Heap { device_local: h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL), budget: budget.heap_budget[i], usage: budget.heap_usage[i] }).collect())
+    Ok((heaps.map(|(i, h)| Heap { device_local: h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL), budget: budget.heap_budget[i], usage: budget.heap_usage[i] }).collect(), true))
 }
 
 /// The GPU budget, and this process's use of it when the driver gives that, MB.
@@ -468,12 +728,13 @@ struct Vram {
 }
 
 /// The GPU budget and this process's use of it, MB, or why not.
+#[cfg(not(target_os = "android"))]
 fn read_vram(device: Option<&RenderDevice>, integrated: bool, pci_bus_id: Option<&str>) -> Result<Vram, String> {
     if integrated {
         return Err("an integrated GPU: its memory is the RAM".into());
     }
-    let from_extension = read_heaps(device.ok_or("no render device")?)
-        .and_then(|heaps| device_local(&heaps, false).ok_or_else(|| "no device-local heap budget".to_string()));
+    let from_extension = read_heaps(device.ok_or("no render device")?, false)
+        .and_then(|(heaps, _)| device_local(&heaps, false).ok_or_else(|| "no device-local heap budget".to_string()));
     match from_extension {
         Ok((b, u)) => Ok(Vram {
             budget_mb: b / MB,
@@ -485,9 +746,26 @@ fn read_vram(device: Option<&RenderDevice>, integrated: bool, pci_bus_id: Option
     }
 }
 
+#[cfg(target_os = "android")]
+fn read_vram(device: Option<&RenderDevice>, _integrated: bool, _pci_bus_id: Option<&str>) -> Result<Vram, String> {
+    let (heaps, has_budget) = read_heaps(device.ok_or("no render device")?, true)?;
+    android_vram(&heaps, has_budget).ok_or_else(|| "no device-local heap figures".into())
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_vram(heaps: &[Heap], has_budget: bool) -> Option<Vram> {
+    let (limit, used) = device_local(heaps, false)?;
+    Some(Vram {
+        budget_mb: limit / MB,
+        used_mb: has_budget.then_some(used / MB),
+        source: if has_budget { "VK_EXT_memory_budget, device-local heaps" } else { "Vulkan device-local heap capacity" }.into(),
+        detail: None,
+    })
+}
+
 /// The budget read where the driver does not give the extension's figures: amdgpu's sysfs
 /// (Linux) has the card's VRAM, and its per-client fdinfo has this process's share of it.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 fn vram_beside_the_extension(pci_bus_id: Option<&str>, why: String) -> Result<Vram, String> {
     let id = pci_bus_id.ok_or_else(|| format!("{why}; the adapter has no PCI address"))?;
     let (b, card_used) = sysfs_vram(id).map_err(|e| format!("{why}; {e}"))?;
@@ -513,7 +791,7 @@ fn vram_beside_the_extension(pci_bus_id: Option<&str>, why: String) -> Result<Vr
 /// (`drm-memory-vram`, KiB [documented: `Documentation/gpu/drm-usage-stats.rst`]). A DRM file
 /// belongs to the card it was opened on, so only the files whose render node sits at the
 /// adapter's PCI address count. A `dup()`ed fd shares one `drm-client-id`, so those count once.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 fn process_vram_mb(pci_bus_id: &str) -> Option<u64> {
     let mut texts = Vec::new();
     for entry in std::fs::read_dir("/proc/self/fdinfo").ok()?.flatten() {
@@ -534,7 +812,7 @@ fn process_vram_mb(pci_bus_id: &str) -> Option<u64> {
 /// The VRAM these fdinfo texts report for their clients, MB: one figure per `drm-client-id`,
 /// so a `dup()`ed descriptor is not counted twice [documented: `drm-usage-stats.rst`]. A text
 /// with no client id counts on its own.
-#[cfg(not(windows))]
+#[cfg(all(not(windows), any(not(target_os = "android"), test)))]
 fn vram_by_client<'a>(texts: impl IntoIterator<Item = &'a str>) -> Option<u64> {
     use std::collections::HashMap;
     let mut per_client: HashMap<String, u64> = HashMap::new();
@@ -548,13 +826,13 @@ fn vram_by_client<'a>(texts: impl IntoIterator<Item = &'a str>) -> Option<u64> {
 }
 
 /// `drm-client-id: 2771` as the client's id, which every fd of one open file shares.
-#[cfg(not(windows))]
+#[cfg(all(not(windows), any(not(target_os = "android"), test)))]
 fn fdinfo_client_id(text: &str) -> Option<&str> {
     text.lines().find(|l| l.starts_with("drm-client-id:"))?.split_whitespace().nth(1)
 }
 
 /// The card a `/dev/dri/renderD*` node belongs to, as its PCI address.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 fn drm_node_card(node: &std::path::Path) -> Option<String> {
     let drm = std::path::Path::new("/sys/class/drm").join(node.file_name()?);
     let device = std::fs::canonicalize(drm.join("device")).ok()?;
@@ -564,7 +842,7 @@ fn drm_node_card(node: &std::path::Path) -> Option<String> {
 /// `drm-memory-vram:   607296 KiB` as MB. amdgpu prints this key in KiB [documented:
 /// `Documentation/gpu/drm-usage-stats.rst` allows bytes, `KiB` or `MiB`; observed `KiB` on
 /// this machine's kernel 7.0.0].
-#[cfg(not(windows))]
+#[cfg(all(not(windows), any(not(target_os = "android"), test)))]
 fn fdinfo_vram_mb(text: &str) -> Option<u64> {
     let line = text.lines().find(|l| l.starts_with("drm-memory-vram:"))?;
     Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? / 1024)
@@ -579,7 +857,7 @@ fn vram_beside_the_extension(_pci_bus_id: Option<&str>, why: String) -> Result<V
 /// The card's VRAM from amdgpu's sysfs, MB: (total, used). The adapter's PCI address names
 /// the card, since a machine with two GPUs has a `card*` for each. Both files are in bytes
 /// [documented: `Documentation/gpu/amdgpu/driver-misc.rst`].
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 fn sysfs_vram(id: &str) -> Result<(u64, u64), String> {
     let drm = format!("/sys/bus/pci/devices/{id}/drm");
     let entries = std::fs::read_dir(&drm).map_err(|e| format!("no VRAM figures: {drm}: {e}"))?;
@@ -600,9 +878,18 @@ fn sysfs_vram(id: &str) -> Result<(u64, u64), String> {
 }
 
 /// A sysfs counter in bytes as MB [documented: `Documentation/gpu/amdgpu/driver-misc.rst`].
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 fn read_sysfs_mb(path: &std::path::Path) -> Option<u64> {
     std::fs::read_to_string(path).ok()?.trim().parse::<u64>().ok().map(|b| b / MB)
+}
+
+/// The driver's figure for this process's use of the GPU budget and the budget, MB, as
+/// [`watch_use`] reads them (no test aid applied); `None` where the driver does not give this
+/// process's use. For measuring aids (texture_swap_aid.rs).
+pub(crate) fn driver_use_mb(device: Option<&RenderDevice>, adapter: Option<&RenderAdapterInfo>) -> Option<(u64, u64)> {
+    let pci = adapter.map(|a| a.device_pci_bus_id.as_str());
+    let v = read_vram(device, integrated(adapter), pci).ok()?;
+    Some((v.used_mb?, v.budget_mb))
 }
 
 fn integrated(adapter: Option<&RenderAdapterInfo>) -> bool {
@@ -613,7 +900,10 @@ fn integrated(adapter: Option<&RenderAdapterInfo>) -> bool {
 fn read_budgets(mut commands: Commands, device: Option<Res<RenderDevice>>, adapter: Option<Res<RenderAdapterInfo>>, mut budget: ResMut<MemoryBudget>) {
     let ram = read_ram();
     let aid_ram = aid_mb("NVF_PLAY_TEST_RAM_MB");
-    let ram_mb = capped(ram.map(|r| r.0), aid_ram);
+    let total_ram = ram.map(|r| r.0);
+    #[cfg(target_os = "android")]
+    let total_ram = total_ram.or_else(read_total_ram_mb);
+    let ram_mb = capped(total_ram, aid_ram);
     let vram = read_vram(device.as_deref(), integrated(adapter.as_deref()), adapter.as_deref().map(|a| a.device_pci_bus_id.as_str()));
     let aid_vram = aid_mb("NVF_PLAY_TEST_VRAM_MB");
     let vram_mb = match &vram {
@@ -631,6 +921,7 @@ fn read_budgets(mut commands: Commands, device: Option<Res<RenderDevice>>, adapt
     let ram_text = match (ram, ram_mb) {
         (Some((t, free)), Some(mb)) if mb < t => format!("RAM {mb} MB (test aid; the machine has {t} MB, {free} free)"),
         (Some((t, free)), _) => format!("RAM {t} MB ({free} free)"),
+        (None, Some(mb)) if total_ram.is_some() => format!("RAM {mb} MB (available RAM not read)"),
         (None, Some(mb)) => format!("RAM {mb} MB (test aid; the machine's not read)"),
         (None, None) => "RAM not read".to_string(),
     };
@@ -639,13 +930,17 @@ fn read_budgets(mut commands: Commands, device: Option<Res<RenderDevice>>, adapt
         (_, Some(mb)) => format!("GPU budget {mb} MB ({source})"),
         (_, None) => format!("GPU budget {source}"),
     };
-    info!("memory budget: {ram_text}, {vram_text}; caches keep unused models and textures {:.0} s, at most {} per cache", base.secs, base.max);
+    let bound = texture_bound_for(vram_mb);
+    let bound_text = bound.0.map_or("no byte bound on unused textures".to_string(), |b| format!("unused textures at most {} MB", b / MB));
+    info!("memory budget: {ram_text}, {vram_text}; caches keep unused models and textures {:.0} s, at most {} per cache; {bound_text}", base.secs, base.max);
     if let Ok(v) = &vram {
         if let Some(detail) = &v.detail {
             info!("memory budget: {detail}");
         }
         // The device's own budget, not the test aid's: the next run's blocks follow it.
-        remember(v.budget_mb);
+        if USE_GPU_PRESSURE || v.used_mb.is_some() {
+            remember(v.budget_mb);
+        }
     }
     if let Some((blocks, why)) = BLOCKS_AT_START.get() {
         let size = match blocks {
@@ -655,13 +950,22 @@ fn read_budgets(mut commands: Commands, device: Option<Res<RenderDevice>>, adapt
         info!("memory budget: GPU memory is taken in {size} blocks: {why}");
     }
     let vram_use_mb = vram.as_ref().ok().and_then(|v| v.used_mb.map(|used| (used, vram_mb.unwrap_or(v.budget_mb))));
+    let vram_capacity_mb = vram.as_ref().ok()
+        .filter(|v| cfg!(target_os = "android") && v.used_mb.is_none())
+        .map(|v| v.budget_mb);
     let ram_in_use = ram.map(|r| ram_share(r, aid_ram));
-    *budget = MemoryBudget { vram_mb, vram_use_mb, ram_share: ram_in_use, aid_vram, aid_ram, base, pressed: false, told: false, vram_peak_mb: vram_use_mb.map_or(0, |u| u.0), ..default() };
+    *budget = MemoryBudget { vram_mb, vram_use_mb, vram_capacity_mb, ram_share: ram_in_use, aid_vram, aid_ram, base, pressed: false, told: false, vram_peak_mb: vram_use_mb.map_or(0, |u| u.0), ..default() };
     commands.insert_resource(base);
+    commands.insert_resource(bound);
 }
 
-/// Every 2 s: this process's use of the GPU budget (both read again: other programs change
-/// the budget) and the machine's free RAM; press the caches near either.
+fn gpu_for_pressure(gpu: Option<(u64, u64)>, use_gpu_pressure: bool) -> Option<(u64, u64)> {
+    gpu.filter(|_| use_gpu_pressure)
+}
+
+/// Every 2 s (every [`TRAVEL_CHECK_SECS`] while a travel's load is watched, and at once on
+/// the frame after a travel): this process's use of the GPU budget (both read again: other
+/// programs change the budget) and the machine's free RAM; press the caches near either.
 fn watch_use(
     real: Res<Time<Real>>,
     device: Option<Res<RenderDevice>>,
@@ -672,22 +976,41 @@ fn watch_use(
     mut last: Local<f64>,
 ) {
     let now = real.elapsed_secs_f64();
-    if now - *last < f64::from(nvf_assets::release::SWEEP_SECS) {
+    let every = if budget.travel.watching() { TRAVEL_CHECK_SECS } else { f64::from(nvf_assets::release::SWEEP_SECS) };
+    if now - *last < every && !budget.travel.fresh() {
         return;
     }
     *last = now;
+    // A loading screen's peak (the cells and pipelines coming in) does not count, unless
+    // the travel's plan said its load would pass the press share (#7877).
+    let loading_now = loading.as_deref().is_some_and(nvf_play::loading::Loading::active);
     let gpu = budget.vram_mb.and_then(|_| {
         let pci = adapter.as_deref().map(|a| a.device_pci_bus_id.as_str());
         read_vram(device.as_deref(), integrated(adapter.as_deref()), pci).ok()
     }).and_then(|v| v.used_mb.map(|used| (capped(Some(v.budget_mb), budget.aid_vram).unwrap_or(v.budget_mb), used)));
     let ram = read_ram();
     budget.vram_use_mb = gpu.map(|(b, used)| (used, b));
+    let tight_travel = budget.travel.tight();
+    if let Some(end) = budget.travel.check(now, gpu.map(|(_, used)| used), loading_now) {
+        let b = gpu.map_or(budget.vram_mb.unwrap_or(0), |(b, _)| b);
+        let held = gpu.map_or("?".to_string(), |(_, used)| used.to_string());
+        info!(
+            "memory budget: after a travel this process holds {held} of {b} MB; the load's peak was {} MB ({:.0} %), {} MB over the {} MB held at the travel; the most a travel's load added this run: {} MB",
+            end.peak_mb,
+            end.peak_mb as f64 / b.max(1) as f64 * 100.0,
+            end.growth_mb,
+            end.used_at_travel_mb,
+            end.most_growth_mb
+        );
+    }
     budget.ram_share = ram.map(|r| ram_share(r, budget.aid_ram));
     let mut shares = Vec::new();
-    if let Some((b, used)) = gpu {
+    if let Some((_, used)) = gpu {
+        budget.vram_peak_mb = budget.vram_peak_mb.max(used);
+    }
+    if let Some((b, used)) = gpu_for_pressure(gpu, USE_GPU_PRESSURE) {
         let share = used as f64 / b.max(1) as f64;
         shares.push((share, GPU_PRESSURE));
-        budget.vram_peak_mb = budget.vram_peak_mb.max(used);
         if share > TELL_SHARE && !budget.told {
             budget.told = true;
             warn!("memory budget: the GPU memory is almost full (this process holds {used} of {b} MB); the player is told once");
@@ -699,9 +1022,7 @@ fn watch_use(
         if let Some((step, before)) = budget.shed_before.take() {
             info!("memory budget: after {} this process holds {used} of {b} MB (it held {before} MB)", step.what());
         }
-        // A loading screen's peak (the cells and pipelines coming in) does not count.
-        let loading_now = loading.as_deref().is_some_and(nvf_play::loading::Loading::active);
-        budget.over_checks = if share > SHED_SHARE && !loading_now { budget.over_checks + 1 } else { 0 };
+        budget.over_checks = if share > SHED_SHARE && (!loading_now || tight_travel) { budget.over_checks + 1 } else { 0 };
         if budget.over_checks >= SHED_AFTER_CHECKS && budget.shed_at.is_none_or(|t| now - t >= SHED_WAIT_SECS) {
             budget.shed_at = Some(now);
             commands.queue(move |world: &mut World| {
@@ -719,7 +1040,8 @@ fn watch_use(
     if let Some(r) = ram {
         shares.push((ram_share(r, budget.aid_ram), RAM_PRESSURE));
     }
-    let now_pressed = pressed(budget.pressed, &shares);
+    // A tight travel's load keeps the caches pressed until its watch ends (`at_travel`).
+    let now_pressed = budget.travel.tight() || pressed(budget.pressed, &shares);
     if now_pressed == budget.pressed {
         return;
     }
@@ -741,7 +1063,7 @@ fn watch_use(
 /// `memory budget: held when <why>: ...`: what is resident as a budget is neared, so a
 /// crash report tells what a travel left behind (#5439): the main world's images and their
 /// GPU bytes, its meshes, the cells drawn (and dying or still spawning) and the distant
-/// land.
+/// land; then, on a line of its own, the texture cache's bytes by the GPU ledger.
 fn say_held(world: &mut World, why: &str) {
     let (images, image_bytes) = world.get_resource::<Assets<Image>>().map_or((0, 0), |a| (a.len(), a.iter().map(|(_, i)| nvf_assets::release::image_bytes(i)).sum::<u64>()));
     let meshes = world.get_resource::<Assets<Mesh>>().map_or(0, |a| a.len());
@@ -756,6 +1078,10 @@ fn say_held(world: &mut World, why: &str) {
     });
     let land = world.get_resource::<crate::lod::LodState>().map_or("no distant land".to_string(), crate::lod::LodState::held_text);
     info!("memory budget: held when {why}: {images} images ({:.0} MB), {meshes} meshes; {cells}; {land}", image_bytes as f64 / (1024.0 * 1024.0));
+    // The engine's own count beside the driver's (measurement only; `GpuLedger`).
+    if let Some(l) = world.get_resource::<nvf_assets::release::GpuLedger>() {
+        info!("memory budget: the engine's own count when {why}: {}", l.text());
+    }
 }
 
 /// At the exit: the most of the GPU budget the run held.
@@ -801,13 +1127,14 @@ mod tests {
 
     /// The Linux RAM read: `/proc/meminfo`'s two lines, kB as MB; another key that starts the
     /// same way, or a missing line, does not fool it.
-    #[cfg(not(windows))]
     #[test]
     fn meminfo_gives_the_ram_and_what_of_it_is_available() {
         let sample = "MemTotal:       32143116 kB\nMemFree:         1234567 kB\n\
                       MemAvailable:   20000000 kB\nCached:           800000 kB\n";
         assert_eq!(meminfo_ram(sample), Some((32143116 / 1024, 20000000 / 1024)));
-        assert_eq!(meminfo_ram("MemTotal:       32143116 kB\n"), None, "no MemAvailable");
+        let total_only = "MemTotal:       32143116 kB\n";
+        assert_eq!(meminfo_mb(total_only, "MemTotal:"), Some(32143116 / 1024));
+        assert_eq!(meminfo_ram(total_only), None, "total alone does not yield pressure");
         assert_eq!(meminfo_ram(""), None);
         // MemFree is not MemAvailable: "Mem" alone must not match.
         assert_eq!(meminfo_ram("MemFree: 100 kB\nMemTotal: 200 kB\n"), None);
@@ -839,14 +1166,18 @@ mod tests {
     }
 
     #[test]
-    fn memory_is_given_back_shadows_first_then_samples_down_to_2x() {
+    fn memory_is_given_back_shadows_first_then_samples_to_off() {
         use bevy::render::view::Msaa;
         assert_eq!(next_shed(4096, Some(Msaa::Sample8)), Some(Shed::Shadows));
         assert_eq!(next_shed(2048, Some(Msaa::Sample8)), Some(Shed::Msaa8));
         assert_eq!(next_shed(2048, Some(Msaa::Sample4)), Some(Shed::Msaa4));
+        // The last multisampling step is off, not 2x: a device need not support a 2x count
+        // (#7298), so the ladder's step lands on Msaa::Off in shed_one and stops here.
         assert_eq!(next_shed(2048, Some(Msaa::Sample2)), None);
         assert_eq!(next_shed(2048, None), None, "samples not drawn: nothing to give back");
         assert_eq!(next_shed(4096, None), Some(Shed::Shadows));
+        // Shed::Msaa4 describes dropping 4x to off (what() reads "lowered to off").
+        assert_eq!(Shed::Msaa4.what(), "anti-aliasing lowered to off");
     }
 
     #[test]
@@ -880,6 +1211,33 @@ mod tests {
     }
 
     #[test]
+    fn android_reads_unified_device_local_heaps_and_preserves_desktop_integrated_policy() {
+        let heaps = [
+            Heap { device_local: true, budget: 2048 * MB, usage: 1024 * MB },
+            Heap { device_local: true, budget: 128 * MB, usage: 64 * MB },
+            Heap { device_local: false, budget: 8192 * MB, usage: 4096 * MB },
+        ];
+        let estimate = android_vram(&heaps, true).unwrap();
+        assert_eq!((estimate.budget_mb, estimate.used_mb), (2176, Some(1088)));
+        let capacity = android_vram(&heaps, false).unwrap();
+        assert_eq!((capacity.budget_mb, capacity.used_mb), (2176, None));
+        assert!(android_vram(&heaps[2..], true).is_none());
+        assert!(android_vram(&heaps[2..], false).is_none());
+        assert_eq!(device_local(&heaps, true), None);
+    }
+
+    #[test]
+    fn android_unified_heap_telemetry_does_not_drive_cache_or_graphics_pressure() {
+        let gpu = android_vram(&[Heap { device_local: true, budget: 1024 * MB, usage: 1000 * MB }], true).unwrap();
+        let gpu = gpu.used_mb.map(|used| (gpu.budget_mb, used));
+        assert_eq!(gpu, Some((1024, 1000)));
+        assert_eq!(gpu_for_pressure(gpu, true), gpu);
+        assert_eq!(gpu_for_pressure(gpu, false), None);
+        assert!(!pressed(false, &[(ram_share((8000, 1000), None), RAM_PRESSURE)]));
+        assert!(pressed(false, &[(ram_share((8000, 700), None), RAM_PRESSURE)]));
+    }
+
+    #[test]
     fn the_ram_aid_takes_ram_away_from_whats_free() {
         // 48 GB, 32 GB free: 33 % in use.
         assert!((ram_share((48_000, 32_000), None) - 1.0 / 3.0).abs() < 1e-9);
@@ -895,6 +1253,106 @@ mod tests {
         assert_eq!(capped(Some(1000), Some(2048)), Some(1000));
         assert_eq!(capped(None, Some(2048)), Some(2048));
         assert_eq!(capped(Some(12000), None), Some(12000));
+    }
+
+    /// #5439, #7877: a travel's plan takes the load as adding what is held until a travel
+    /// is measured, then the most one added; it is tight past the press share of the
+    /// budget, and there is none without a reading. The test aid's cap is the budget the
+    /// reading carries (`watch_use`).
+    #[test]
+    fn a_travel_plans_for_the_peak_of_its_load() {
+        assert_eq!(travel_plan(None, Some(4000)), None, "no reading: no plan");
+        let p = travel_plan(Some((2000, 6000)), None).unwrap();
+        assert_eq!((p.growth_mb, p.peak_mb(), p.measured), (2000, 4000, false), "nothing measured: the load adds what is held");
+        assert!(!p.tight(), "two thirds at the peak: room");
+        assert!(travel_plan(Some((3000, 6000)), None).unwrap().tight(), "half held: the peak is the whole budget");
+        assert!(!travel_plan(Some((2550, 6000)), None).unwrap().tight(), "85 % at the peak exactly: not over");
+        assert!(travel_plan(Some((2600, 6000)), None).unwrap().tight());
+        // The RX 9070 XT of #7877: a 15.4 GB budget, 4 GB held, a worldspace travel that
+        // added 10 GB before: tight, where #5439's half-the-budget rule did nothing.
+        let p = travel_plan(Some((4000, 15_400)), Some(10_000)).unwrap();
+        assert_eq!((p.growth_mb, p.peak_mb(), p.measured), (10_000, 14_000, true));
+        assert!(p.tight());
+        assert!(!travel_plan(Some((4000, 15_400)), None).unwrap().tight(), "the same without the measured travel");
+        // A travel that added less than is held does not lower the plan.
+        assert_eq!(travel_plan(Some((3000, 12_000)), Some(500)).unwrap().growth_mb, 3000);
+        assert!(travel_plan(Some((3000, capped(Some(12_000), Some(4096)).unwrap())), None).unwrap().tight(), "the same use under a 4 GB test cap");
+        assert_eq!(
+            travel_plan(Some((4000, 15_400)), Some(10_000)).unwrap().text(),
+            "this process holds 4000 of 15400 MB of the GPU budget; the load may add 10000 MB (the most a travel's load added this run), up to 14000 MB, 91 % of the budget"
+        );
+    }
+
+    /// #7877: a tight travel presses the caches and asks for a trim before the load; a
+    /// travel with room or with no reading changes nothing; both readings start a watch.
+    #[test]
+    fn a_tight_travel_presses_and_trims_before_the_load() {
+        let mut trim = nvf_assets::release::TravelTrim::default();
+        let mut limits = KeepLimits::default();
+        let mut room = MemoryBudget { vram_use_mb: Some((3000, 12_000)), ..default() };
+        at_travel(Some(&mut room), Some(&mut trim), Some(&mut limits));
+        assert!(!trim.busy() && !room.pressed && limits == KeepLimits::default(), "room: nothing let go");
+        assert!(room.travel.watching() && !room.travel.tight(), "but the load is watched");
+        let mut unread = MemoryBudget::default();
+        at_travel(Some(&mut unread), Some(&mut trim), Some(&mut limits));
+        assert!(!trim.busy() && !unread.travel.watching(), "no reading: nothing");
+        let mut tight = MemoryBudget { vram_use_mb: Some((4000, 6000)), ..default() };
+        at_travel(Some(&mut tight), Some(&mut trim), Some(&mut limits));
+        assert!(trim.busy(), "tight: a trim asked");
+        assert!(tight.pressed && limits == PRESSED, "and the caches pressed before the load");
+        assert!(tight.travel.tight() && tight.travel.fresh(), "the watch's first check is due at once");
+        // Measured: the room case's 3 GB held with a 10 GB load before is tight now.
+        let mut trim = nvf_assets::release::TravelTrim::default();
+        room.travel.most_growth_mb = Some(10_000);
+        at_travel(Some(&mut room), Some(&mut trim), None);
+        assert!(trim.busy() && room.pressed);
+    }
+
+    /// #7877: the watch keeps the load's peak through the loading screen and at least
+    /// [`TRAVEL_WATCH_SECS`], then says what the load added and keeps the most.
+    #[test]
+    fn a_travels_watch_keeps_the_peak_and_the_most_a_load_added() {
+        let mut w = TravelWatch::default();
+        assert_eq!(w.check(0.0, Some(1000), false), None, "nothing watched");
+        w.start(3000, true);
+        assert!(w.watching() && w.tight() && w.fresh());
+        assert_eq!(w.check(100.0, Some(2800), true), None, "the trim lowered the use");
+        assert!(!w.fresh());
+        assert_eq!(w.check(101.0, None, true), None, "a check with no reading");
+        assert_eq!(w.check(103.0, Some(5600), true), None, "the load's peak");
+        assert_eq!(w.check(115.0, Some(5200), true), None, "the screen still up: watched on");
+        assert_eq!(w.check(115.5, Some(5000), false), Some(TravelEnded { used_at_travel_mb: 3000, peak_mb: 5600, growth_mb: 2600, most_growth_mb: 2600 }));
+        assert!(!w.watching() && !w.tight());
+        assert_eq!(w.most_growth_mb, Some(2600));
+        // A smaller travel keeps the most; a screen down early waits for the least time.
+        w.start(5000, false);
+        assert_eq!(w.check(200.0, Some(5100), false), None);
+        assert_eq!(w.check(209.5, Some(5300), false), None, "under the least watch");
+        assert_eq!(w.check(210.0, Some(5200), false).map(|e| (e.growth_mb, e.most_growth_mb)), Some((300, 2600)));
+        // The use falling below the travel's (the trim, the allocator giving blocks back)
+        // adds nothing.
+        w.start(4000, false);
+        w.check(300.0, Some(3500), false);
+        assert_eq!(w.check(310.0, Some(3600), false).map(|e| e.growth_mb), Some(0));
+        // A travel while one is watched starts over from the new one.
+        w.start(1000, true);
+        w.check(400.0, Some(1500), true);
+        w.start(1200, false);
+        assert!(!w.tight() && w.fresh());
+        w.check(401.0, Some(1300), false);
+        assert_eq!(w.check(411.0, None, false).map(|e| (e.used_at_travel_mb, e.peak_mb)), Some((1200, 1300)));
+    }
+
+    /// T2.1: the byte bound on unused textures is a quarter of a known GPU budget, and
+    /// none without one.
+    #[test]
+    fn the_texture_byte_bound_follows_a_known_gpu_budget_only() {
+        use nvf_assets::release::TextureByteBound;
+        assert_eq!(texture_bound_for(None), TextureByteBound(None), "no budget: no bound");
+        assert_eq!(texture_bound_for(Some(0)), TextureByteBound(None));
+        assert_eq!(texture_bound_for(Some(8 * 1024)), TextureByteBound(Some(2 * 1024 * MB)));
+        assert_eq!(texture_bound_for(Some(512)), TextureByteBound(Some(128 * MB)), "the test aid's 512 MB cap");
+        assert_eq!(TextureByteBound::default(), TextureByteBound(None), "off unless the budget sets it");
     }
 
     /// macOS: the machine's RAM reads, and what is free is part of the total.

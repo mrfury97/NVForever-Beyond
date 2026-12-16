@@ -1,0 +1,17 @@
+[[scenario]]
+name = "held-weather-worldspace-write"
+source = "[documented: offline GECK wiki ForceWeather / SetWeather / ReleaseWeatherOverride] Override lasts until release. [hypothesis, #1997; observer check 209] It lasts across a worldspace door. [design: sky.rs carry_weather_from; existing strip-crowd-evening and save-weather-write scenarios] Force a hold in Freeside, use the Strip gate, check the shown hold, save for held-weather-worldspace-load."
+note = "[design: strip-crowd-evening] Reuse its gate, start pose and passport test aid. [design: save-weather-write] Reuse its named weather; no command-line weather pin. Run the write and load scenarios together."
+areas = ["sky", "weather", "save"]
+paths = ["engine/nvforever/src/worldspace.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/main.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "held-weather-worldspace-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GIVE = "00119875:1", NVF_PLAY_TEST_TALK = "0:*=leave", NVF_PLAY_TEST_CONSOLE = "6:ForceWeather NVHooverDamWeather 1;6.5:close;24:GetIsCurrentWeather NVHooverDamWeather;25:save smoke-weather-worldspace;26:close", NVF_PLAY_TEST_SCRIPT = "12:activate:FreesideGateToStripREF" }
+args = ["--play", "--world", "FreesideWorld", "--pos=-6850,-10120,1040", "--heading", "220", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 32
+order = [[
+  { re = 'weather: NVHooverDamWeather by a script \(at once, held until released\)', label = "ForceWeather holds the weather before the door" },
+  { re = 'render: worldspace [0-9A-F]{8} -> [0-9A-F]{8} \(TheStripWorldNew\)', label = "the gate switches into the Strip worldspace" },
+  { re = 'weather: NVHooverDamWeather \([0-9A-F]{8}\) held after sky replacement', label = "the replacement sky retains the named hold" },
+  { re = 'console: GetIsCurrentWeather >> 1\.00', label = "the held weather is still shown after the door" },
+  { re = 'save: wrote .*smoke-weather-worldspace\.nvfsave', label = "save the hold after the door" },
+]]
+expect = [{ re = 'weather: the climate takes over', count = 0, label = "the climate never takes over the hold" }]

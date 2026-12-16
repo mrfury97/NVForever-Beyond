@@ -4,7 +4,9 @@
 //! switches between them by its target's distance.
 //!
 //! - **Which arms** (once per creature, [`attach`]): each embedded weapon in its
-//!   inventory (not "Player Only" or "Not Used In Normal Combat") whose stance its
+//!   inventory (not "Player Only" or "Not Used In Normal Combat", and held by its weapon
+//!   list, CREA LNAM: `fnv_game::creature_weapons`, #6656; the golden geckos carry the
+//!   fire gecko's breath without a list, and bite) whose stance its
 //!   skeleton has (`<prefix>aim.kf` or `holster`, at the folder's root or in its
 //!   `specialanims` folder: `weapons::Stance::load`), and its own attack where its folder
 //!   has `h2hattack…` clips (a fire gecko's bite). Creatures with a drawable weapon in
@@ -22,7 +24,8 @@
 //! - **Switching** ([`switch`], the rule: `fnv_combat::body_weapon`): while it fights,
 //!   every [`body_weapon::SWITCH_SECONDS`] at most it takes up the arm the rule chooses
 //!   for its target's distance; the new arm's equip clip plays and it attacks once that
-//!   is drawn. A gun whose projectile explodes suits no target within its blast (the
+//!   is drawn. With ITR's SetPreventWeaponSwitch (`Game::prevent_weapon_switch`) the
+//!   drawn arm stays and a spent gun reloads; the first arm is still chosen. A gun whose projectile explodes suits no target within its blast (the
 //!   rule's `Arm::blast`, `npc_combat` holding fire there), unless the creature's combat
 //!   style has Ignore Damaging Self: a sentry bot keeps its minigun inside its missile
 //!   launcher's 1000 units (#1621). Its first choice in a fight is made at once (the arm drawn before the fight
@@ -40,6 +43,11 @@
 //!   protectron's `ProjectileNode_RHandLaser` in `1hprhandlaser.nif`, hung from
 //!   `Bip01 R Forearm` [observed: `fnvtool nif decode`]), [`place_muzzles`] puts the
 //!   [`Muzzle`] on that drawn node, moved with each switch of arms (#1535).
+//! - **Turns** ([`body_weapon::next_turn`], #2739): a creature that can use more than one
+//!   gun arm gives each a magazine of its Clip Size, reload clip or not; once the one in
+//!   use is spent it takes up the best other gun that suits its target's distance at
+//!   once, instead of reloading (with none, it reloads) [hypothesis: observer check 221,
+//!   a sentry bot fires one missile, then its gun, a turn each].
 //! - Body weapons do not wear (`nvf_play::combat::wear_weapon`) [design], and slow
 //!   nothing (the two-handed run penalty is for weapons in hand). A body gun reloads
 //!   (`npc_combat`) only where its creature's folder has the weapon's reload clip
@@ -231,6 +239,8 @@ struct BodyStats {
     crippled: usize,
     /// Embedded weapons whose stance the skeleton lacks, by "folder prefix".
     no_stance: BTreeMap<String, usize>,
+    /// Embedded weapons left out because the creature's weapon list lacks them, by EDID.
+    unlisted: BTreeMap<String, usize>,
 }
 
 /// The distance the first arm is chosen for, before any fight, units [design: a target
@@ -252,6 +262,7 @@ fn attach(
     mut stats: ResMut<BodyStats>,
     mut own_attacks: Local<Option<std::sync::Arc<OwnAttacks>>>,
     mut stances_asked: Local<HashSet<(String, &'static str)>>,
+    script: Option<Res<ScriptState>>,
     mut fresh: Query<Fresh, Unchecked>,
 ) {
     let (Some(world), Some(combat)) = (world, combat) else { return };
@@ -328,11 +339,25 @@ fn attach(
                 continue;
             }
         }
+        // Its weapon list (CREA LNAM) as scripts left it (`Game::creature_may_fight_with`,
+        // #6656): read once the game is up; with scripts off there is no game, and every
+        // embedded weapon is taken as before [design].
+        let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+        if game.is_none() && script.as_deref().is_some_and(|s| s.off.is_none()) {
+            continue;
+        }
+        let listed = game.and_then(|g| Some((g, sim.base_of(rig.reference)?, sim.pick(g, me))));
         let folder = folder_of(&rig.skeleton);
         let mut arms = Vec::new();
         for (item, count) in inv.iter() {
             let Some(ws) = combat.forms.weapons.get(&item).filter(|w| w.embedded && count > 0) else { continue };
             if ws.flags.iter().any(|f| f == "Player Only" || f == "Not Used In Normal Combat") || arms.iter().any(|a: &BodyArm| a.weapon == Some(item)) {
+                continue;
+            }
+            if listed.as_ref().is_some_and(|(g, base, (seed, at))| !g.creature_may_fight_with(*base, *seed, *at, item)) {
+                let name = ws.edid.clone().unwrap_or_else(|| item.to_string());
+                info!("body weapons: {} {:08X} leaves {name} unused: not in its weapon list", rig.skeleton, rig.reference);
+                *stats.unlisted.entry(name).or_default() += 1;
                 continue;
             }
             let Some(prefix) = ws.anim_type.as_deref().and_then(AnimType::from_name).map(AnimType::prefix) else { continue };
@@ -406,7 +431,7 @@ type Armed<'w> = (Entity, &'w ActorRig, &'w mut BodyArms, &'w mut BlendPlayer, O
 fn switch(
     mut commands: Commands,
     time: Res<Time>,
-    fighters: Res<Fighters>,
+    mut fighters: ResMut<Fighters>,
     mut script: Option<ResMut<ScriptState>>,
     mut sim: ResMut<SimState>,
     mut stats: ResMut<BodyStats>,
@@ -416,22 +441,32 @@ fn switch(
     for (e, rig, mut body, mut player, hold, own) in &mut armed {
         let id = rig.reference;
         let Some(d) = fighters.distance(id) else { continue };
+        // A gun that has spent its magazine hands the turn on at once (module notes).
+        let spent = fighters.take_spent(id);
         // The first choice in a fight at once, later ones apart (module notes).
-        if body.since.is_some_and(|t| now - t < body_weapon::SWITCH_SECONDS) {
+        if !spent && body.since.is_some_and(|t| now - t < body_weapon::SWITCH_SECONDS) {
             continue;
         }
         // Arms on a crippled limb are left out; a blast counts unless its combat style
         // ignores damaging itself; a Ranged Only style leaves the melee arms out while a
         // gun can be used (#2351).
         let limbs: Vec<Option<u16>> = body.arms.iter().map(|a| a.limb).collect();
-        let (usable, ignores_self, ranged_only): (Vec<bool>, bool, bool) = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        let (usable, ignores_self, ranged_only, held_fast): (Vec<bool>, bool, bool, bool) = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             Some(rt) => with_world(rt, &mut sim, |rt| {
                 let usable = limbs.iter().map(|l| l.is_none_or(|code| !rt.game.is_crippled(FormId(id), code))).collect();
                 let style = rt.game.combat_style(FormId(id));
-                (usable, style.as_ref().is_some_and(|s| s.ignore_damaging_self), style.as_ref().is_some_and(|s| s.weapon_restrictions == 2))
+                let held_fast = rt.game.prevent_weapon_switch(FormId(id));
+                (usable, style.as_ref().is_some_and(|s| s.ignore_damaging_self), style.as_ref().is_some_and(|s| s.weapon_restrictions == 2), held_fast)
             }),
-            None => (vec![true; limbs.len()], false, false),
+            None => (vec![true; limbs.len()], false, false, false),
         };
+        // SetPreventWeaponSwitch: the arm it has drawn stays, a spent gun reloads instead
+        // of handing on its turn (`Game::prevent_weapon_switch`, #7379); a creature with
+        // no arm chosen yet still takes up its first.
+        if held_fast && body.current.is_some() {
+            fighters.set_takes_turns(id, false);
+            continue;
+        }
         for (a, u) in body.arms.iter_mut().zip(usable) {
             if a.rule.usable && !u {
                 stats.crippled += 1;
@@ -444,14 +479,16 @@ fn switch(
         if ranged_only {
             body_weapon::restrict_ranged(&mut rules);
         }
-        let to = body_weapon::choose(&rules, d, body.current);
+        fighters.set_takes_turns(id, body_weapon::takes_turns(&rules));
+        let turn = if spent { body_weapon::next_turn(&rules, d, body.current) } else { None };
+        let to = turn.or_else(|| body_weapon::choose(&rules, d, body.current));
         if to == body.current {
             body.since.get_or_insert(now);
             continue;
         }
         let name = |i: Option<usize>| i.and_then(|i| body.arms.get(i)).map_or("nothing".to_string(), |a| a.name.clone());
         let (from_name, to_name) = (name(body.current), name(to));
-        info!("body weapons: {id:08X} switches from {from_name} to {to_name}, its target {d:.0} units away");
+        info!("body weapons: {id:08X} switches from {from_name} to {to_name}, its target {d:.0} units away{}", if turn.is_some() { " (its turn: the magazine is spent)" } else { "" });
         *stats.switches.entry((from_name, to_name)).or_default() += 1;
         let drawn = hold.is_some_and(|h| h.drawn) || own.is_some_and(|s| s.drawn);
         body.since = Some(now);
@@ -488,13 +525,14 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<BodyStats>) {
     }
     let switches: Vec<String> = stats.switches.iter().map(|((a, b), n)| format!("{a} -> {b} x{n}")).collect();
     info!(
-        "body weapons summary: {} creatures armed ({}); {} switches ({}); {} arms lost to crippled limbs; no stance for: {:?}",
+        "body weapons summary: {} creatures armed ({}); {} switches ({}); {} arms lost to crippled limbs; no stance for: {:?}; not in the weapon list: {:?}",
         stats.armed.len(),
         stats.armed.values().cloned().collect::<Vec<_>>().join("; "),
         stats.switches.values().sum::<usize>(),
         switches.join(", "),
         stats.crippled,
         stats.no_stance,
+        stats.unlisted,
     );
 }
 

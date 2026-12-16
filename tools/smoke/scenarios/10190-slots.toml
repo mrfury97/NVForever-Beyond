@@ -1,0 +1,23 @@
+[[scenario]]
+name = "slots"
+source = "docs/spec-notes/slots.md §7: a slot machine at The Tops (TOPSCasino) activated with 200 Tops chips: its script's ShowSlotMachineMenuParams opens the menu (bets 1 to 75) with the help the first time; the payout list shown and hidden; a bet of 5 made to stop on three oranges pays 160 x 5, then a cherry on the left reel pays 2 x 5, then a losing line; screenshots of the help, the payout list, the reels turning and a result"
+areas = ["slots", "menus"]
+paths = ["crates/fnv-game/src/slots.rs", "crates/fnv-game/src/casino.rs", "engine/nvf-play/src/slots*", "engine/nvf-play/src/slots/**", "engine/nvf-play/src/lockpick/help.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "0016546A", NVF_PLAY_TEST_SCRIPT = "34:activate:0x0016546A", NVF_PLAY_TEST_SLOTS = "18:chips:200,41:help,42:bet:5,42.5:payout,44:payout,44.5:reels:6-6-6,45:spin,51:reels:7-1-2,55.5:spin,63:reels:1-2-3,63.5:spin,70.5:exit", NVF_PLAY_TEST_SHOTS = "40.5:slots_help.png,43.5:slots_payouts.png,46:slots_spin.png,50.1:slots_result.png" }
+args = ["--cell", "TOPSCasino", "--play", "--no-voice"]
+run_seconds = 73
+order = [[
+  "slots: the player is given 200 chips",
+  'slots: open The Tops (0x00144C3F): bets 1 to 75, 200 chips carried, earnings 0 of 10000, reel stops [2, 2, 2, 2, 2, 2, 2] (14 a reel), 7 symbol pictures, model terminals\NV_SlotMachine\NV_SlotMachine-Minigame.NIF; help message shown (first use)',
+  "slots: help message closed",
+  "slots: payout list shown",
+  "slots: payout list hidden",
+  "slots: spin: bet 5, 195 chips left; the reels will stop on Orange Orange Orange",
+  "slots: the reels stop on Orange Orange Orange: Three oranges pays 160 x 5 = 800 chips, net 795; earnings 795 of 10000 (level 0)",
+  "slots: the reels stop on Cherry Bell BAR: One cherry pays 2 x 5 = 10 chips, net 5; earnings 800 of 10000 (level 0)",
+  "slots: the reels stop on Bell BAR Seven: nothing, net -5; earnings 795 of 10000 (level 0)",
+  "slots: closed (the player left)",
+]]
+expect = [
+  "slots summary: 1 asked, 1 opened (0 refused); 3 spins, 2 won, 800 chips won, 5 lost; 0 bans",
+]

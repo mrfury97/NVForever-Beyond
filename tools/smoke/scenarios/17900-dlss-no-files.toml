@@ -1,0 +1,21 @@
+# DLSS through NVIDIA Streamline (#2198, docs/design/dlss-upscaling.md). dlss-no-files runs on every
+# machine; the others need NVIDIA's four DLSS files, which NVForever does not ship: set NVF_DLSS_DIR
+# (an absolute path to their folder) in the runner's environment and the game inherits it. Without it
+# they are skipped (`requires`), not failed.
+
+[[scenario]]
+name = "dlss-no-files"
+source = "#2198, docs/design/dlss-upscaling.md: DLSS asked for with a DLSS folder that holds none of its files: the loader says so, the status says DLSS is unavailable and why, Streamline is never initialised and the camera draws natively"
+note = "NVF_DLSS_DIR names the empty fixture folder (tools/smoke/fixtures/dlss-empty) and NVF_DLSS_PRELOAD=0 keeps a preload in the runner's environment out. On Windows the loader finds the four files missing (dlss/win.rs `start`); elsewhere DLSS is Windows only (dlss/mod.rs `start`), so each expectation takes either reason"
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/main.rs"]
+env = { WGPU_BACKEND = "vulkan", NVF_DLSS_DIR = "{repo}/tools/smoke/fixtures/dlss-empty", NVF_DLSS_PRELOAD = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_SHOTS = "8:dlss-no-files.png" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--no-voice", "--no-messages", "--no-lodgen"]
+run_seconds = 10
+expect = [
+  { text = "upscaler: DLSS Quality chosen at start: Streamline loaded before the renderer", label = "DLSS asked for at start loads the DLSS loader" },
+  { re = "DLSS: inactive: (the folder lacks sl\\.interposer\\.dll, sl\\.common\\.dll, sl\\.dlss\\.dll, nvngx_dlss\\.dll; the stock Vulkan path|Windows only \\(Streamline.s libraries are Windows DLLs\\))", label = "the loader says why: the empty folder lacks all four files (Windows), or DLSS is Windows only" },
+  { re = 'upscaler: DLSS Quality asked for, Off draws \((files-missing|not-windows)\)', label = "the status: DLSS unavailable with the reason, the camera drawn natively" },
+  { re = 'test aid: dlss-no-files\.png: (\d+) % of the view is one colour', range = [0, 80], label = "the world is drawn" },
+]
+forbid = [{ text = "DLSS: slInit:", label = "Streamline initialised" }, { text = "DLSS: route:", label = "a Vulkan route through Streamline" }, { text = "DLSS: evaluate active", label = "a DLSS evaluate" }, { re = 'graphics: DLSS \w+ active', label = "DLSS put on the camera" }, { text = "FSR dispatch active", label = "FSR drawing in DLSS's place" }, { text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }]

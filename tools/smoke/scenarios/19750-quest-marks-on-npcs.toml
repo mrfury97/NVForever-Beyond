@@ -1,0 +1,20 @@
+[[scenario]]
+name = "quest-marks-on-npcs"
+source = "issue #2464 (owner): spot-check that compass marks lead to the NPC the objective names. From Camp McCarran's Terminal Building (CampMCTermInt02), VMS08's objectives with actor targets and no conditions [documented: QUST 0x000E790F QSTA/CTDA, fnvtool esm decode]: 10 and 110 Capt. Curtis (CaptainCurtisREF 0x000F6283) and 100 Colonel Hsu (ColonelHsuREF 0x000EEA78), both in this interior, so marked at themselves; 95 Private Crenshaw (PrivateCrenshawREF 0x000F829A) outdoors in WastelandNVmini (0x00148C05), marked at the building's door; Hsu then moved beside the player by MoveTo (a script-moved actor), so his mark follows to his new place; then For the Republic, Part 2 (VMQ05) objective 10, Colonel Moore (VHDColonelMooreREF 0x001206FE) in Hoover Dam's power plant, another worldspace several doors away. A mark placed at an actor itself must stand on that actor's body (engine/nvf-play/src/compass.rs logs the distance)"
+note = "NPCs live by their packages (--play's default), so Curtis and Hsu may walk; the mark follows the body. The player stands beside Curtis as in mccarran-vms08-markers. Curtis sits down at a chair (furniture 0x000FB337) 39 units from where he stands, and a seated actor has no physics character, so his line reads 'itself, no body near the player' and only the mark-on-body range of the others is measured. Moore's way leaves the Terminal Building by the upper floor's door 0x000F627D, which opens straight into WastelandNV (the Mojave), not by the main door 0x000F8476 into WastelandNVmini (McCarran's grounds) [documented: REFR XTEL, fnvtool esm decode]. First run 2026-12-12: every 'its body at' line 0 units off"
+areas = ["hud", "quests"]
+paths = ["engine/nvf-play/src/compass.rs", "crates/fnv-game/src/quest_targets.rs", "engine/nvf-play/src/pipboy/data.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "6:setobjectivedisplayed VMS08 10 1;6.2:setobjectivedisplayed VMS08 95 1;6.4:setobjectivedisplayed VMS08 100 1;6.6:forceactivequest VMS08;7:close;16:startquest VMQ05;16.3:setobjectivedisplayed VMQ05 10 1;16.6:forceactivequest VMQ05;17:close", NVF_PLAY_TEST_SCRIPT = "11:moveto:ColonelHsuREF:player:0:250:0" }
+args = ["--cell", "CampMCTermInt02", "--pos=900,-288,18250", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 24
+expect = [
+  { re = 'quest targets: VMS08 objective 10 target 0x000F6283 CaptainCurtisREF marked', label = "Curtis is marked (objective 10)" },
+  { re = 'quest targets: VMS08 objective 100 target 0x000EEA78 ColonelHsuREF marked', label = "Hsu is marked (objective 100)" },
+  { re = 'quest targets: VMS08 objective 95 target 0x000F829A PrivateCrenshawREF marked', label = "Crenshaw is marked (objective 95)" },
+  { re = 'compass: quest target 0x000F6283 placed at \([-\d]+, [-\d]+, [-\d]+\) itself', label = "Curtis's mark is Curtis himself (same interior)" },
+  { re = 'compass: quest target 0x000EEA78 placed at \([-\d]+, [-\d]+, [-\d]+\) itself, its body at', label = "Hsu's mark is Hsu himself (same interior)" },
+  { re = 'compass: quest target 0x000F829A placed at .* at door 0x000F8476', label = "Crenshaw's mark is the building's door out (McCarranTerm02IntDoorREF)" },
+  { re = 'compass: quest target 0x[0-9A-F]{8} placed at .* itself, its body at .*, (?P<n>\d+) units off', range = [0, 64], all = true, label = "every mark at an actor itself stands on that actor's body" },
+  { re = 'quest targets: VMQ05 objective 10 target 0x001206FE VHDColonelMooreREF marked', label = "Moore is marked from McCarran (another worldspace)" },
+  { re = 'compass: quest target 0x001206FE placed at .* at door 0x000F627D', label = "Moore's mark is the upper floor's door into the Mojave (WastelandNV), the first of the way to Hoover Dam" },
+]

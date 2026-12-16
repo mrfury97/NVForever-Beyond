@@ -16,6 +16,7 @@ import bevy_pbr::{
     render::mesh_functions::get_world_from_local,
 };
 import nvf_assets::tone_input::to_tonemap_input;
+import nvf_assets::tone_input::is_tone_clipped;
 
 // sky.rs SkyLight: daylight on the sky's colours, and the sun.
 struct SkyLight {
@@ -58,11 +59,16 @@ struct SkyLight {
 // image's sampler (repeat): only the outermost bilinear taps differ (sky.rs `SkyDisplay`).
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var atmo_lut_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var atmo_lut_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var<storage, read> smooth_sun: vec4<f32>;
+
+fn live_sun_dir() -> vec3<f32> {
+    return normalize(select(sky.sun_dir.xyz, smooth_sun.xyz, smooth_sun.w > 0.5));
+}
 
 // A texture spread over the angular square of half-size atan(half_tan) around the sun
 // (as on a billboard facing the camera), added as colour × alpha.
 fn sun_texel(t: texture_2d<f32>, s: sampler, dir: vec3<f32>, half_tan: f32, disc: vec3<f32>) -> vec3<f32> {
-    let sd = normalize(sky.sun_dir.xyz);
+    let sd = live_sun_dir();
     let c = dot(dir, sd);
     if c <= 0.0 {
         return vec3(0.0);
@@ -359,7 +365,8 @@ fn night_moon_part(instance_index: u32, own: vec3<f32>, dir: vec3<f32>) -> vec3<
     if sky.night.w <= 0.0 {
         return vec3(0.0);
     }
-    let to_moon = night_centre(instance_index) + sky.moon.xyz - view.world_position.xyz;
+    let moon_offset = select(sky.moon.xyz, -live_sun_dir() * length(sky.moon.xyz), smooth_sun.w > 0.5);
+    let to_moon = night_centre(instance_index) + moon_offset - view.world_position.xyz;
     return night_moon(select(own, vec3(1.0), sky.params.w > 1.5), dir, to_moon);
 }
 
@@ -399,7 +406,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     let dir = normalize(in.world_position.xyz - view.world_position.xyz);
     if clearness > 0.0 {
-        let sd = normalize(sky.sun_dir.xyz);
+        let sd = live_sun_dir();
         let day_vis = smoothstep(-0.04, 0.25, sd.y);
         let phys_weight = smoothstep(0.10, 0.85, clearness);
         var out: FragmentOutput;
@@ -498,12 +505,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if sky.params.y > 0.5 {
         // Moon disc (masser_*.dds): authored with a bright background behind a faint DXT5
         // alpha halo intended for D3D9 sRGB blending (~alpha^2.2 in linear light). Convert
-        // alpha to linear space so the noisy DXT5 halo disappears; under Tony McMapface
-        // (sky.glow.w < 0.5) emit direct HDR lunar radiance so optical Bloom produces a
-        // smooth phase-matched halo without tony_inverse asymptote shifts.
+        // alpha to linear space so the noisy DXT5 halo disappears; under linear-HDR
+        // tonemapping (`!is_tone_clipped(sky.glow.w)`: Tony McMapface, AgX, Blender Filmic)
+        // emit direct HDR lunar radiance so optical Bloom produces a smooth phase-matched
+        // halo without inverse-curve asymptote shifts.
         let a = clamp(c.a, 0.0, 1.0);
-        let moon_exp = select(2.6, 2.2, sky.glow.w > 0.5);
-        let moon_gain = select(4.5, 1.5, sky.glow.w > 0.5);
+        let clipped = is_tone_clipped(sky.glow.w);
+        let moon_exp = select(2.6, 2.2, clipped);
+        let moon_gain = select(4.5, 1.5, clipped);
         let moon_alpha = select(0.0, pow(a, moon_exp), a > 1e-5);
         out.color = vec4(c.rgb * moon_gain, moon_alpha);
     } else {

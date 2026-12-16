@@ -77,8 +77,10 @@ tags as in the charter.
   as it is knocked down (unconscious.md §5.4) [hypothesis]. A paralysed actor that is
   knocked out (essential, fatigue) stays down for the stronger cause, and still until the
   Paralysis effect ends when that outlasts the cause's own time [hypothesis]; a push
-  while it lies throws the body again. "No Knockdowns" and Immobile actors are paralysed all the
-  same [hypothesis: the flag names knockdowns, not paralysis].
+  while it lies throws the body again. An actor flagged "No Knockdowns" and an Immobile
+  creature are **not** laid down: the effect still raises Paralysis, but GetKnockedState
+  stays 0 [observed: #7393's 2026-12-11 capture, unconscious.md §2.3a; this replaces the
+  earlier hypothesis that they were paralysed all the same].
 - **Cure Paralysis** (30): ends the target's Paralysis effects [hypothesis from the name].
 - **Cure Poison** (32): ends the target's effects that come from a spell of type Poison
   [hypothesis from the name; the eight poisons Antivenom dispels are all of that type, §1].
@@ -121,7 +123,7 @@ tags as in the charter.
   `script.rs`); `magic: <poison> on the player ended` (nvf-play `aid.rs`, a poison spell's
   effect on the player ending, run out or dispelled).
 - Unit tests: `crates/fnv-game/tests/magic_archetypes.rs` (built records, no game data).
-- Smoke: `magic-archetypes` in `tools/smoke/scenarios.toml`.
+- Smoke: `magic-archetypes` in `tools/smoke/scenarios/`.
 
 ### Wave 6D-7 Live Observations (2026-11-25)
 - **Poison cure, Paralysis, Turbo, and Rad-X** [observed 2026-11-25, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging, catalog `tools/capture/nvse/catalogs/wave6d7_actors_avs_aid_slots_observed.json`, probes `w6d7_19_antivenom_poison_and_magic_archetypes` and `w6d7p2_19_poison_paralysis_radaway_settled`]: `NVAntivenom` clears `BarkScorpionPoison` (`poi(1->0)|par=1.0|rada(200->200.0)`), `Paralysis` reads `1.0`, `Turbo` reads `1.0`, and `Rad-X` boosts `RadResist` (`poi(0->0)|trb=1.0|par=0.0|radx(8.0->55.0)|rada(200->200.0)`).

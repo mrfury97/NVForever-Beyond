@@ -1,0 +1,12 @@
+[[scenario]]
+name = "restrained-furniture"
+source = "owner's playtest list 7 items 30/34: a restrained actor still picks its package and uses the furniture it is placed by (fnv_ai begin_in_place); a package to a linked furniture reference (goal::package_furniture)"
+note = "Bison Steve hotel: Deputy Beagle's OnLoad restrains him; his Travel package PrimmDeputyCaptured goes to the captive marker (FFCaptiveMarker 000D7F58) he stands 84 units from"
+areas = ["ai", "furniture"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/goal.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "BisonSteve01", "--play", "--npc-packages", "PrimmDeputyRef", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'furniture: 000D7F59 is on 000D7F58', label = "Beagle sits on his captive marker" },
+]

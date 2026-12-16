@@ -1,0 +1,10 @@
+[[scenario]]
+name = "fsr-foliage"
+source = "docs/design/fsr-upscaling.md revision 3 and after revision 4: the reactive mask's opaque reference includes the terrain's blended texture layers and the sky's blended parts, so FSR keeps history on the ground under grass, bushes and trees, and against the sky"
+areas = ["graphics", "world"]
+paths = ["engine/nvforever/src/fsr*", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/terrain.rs", "engine/nvforever/src/sky.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvforever/src/grass*", "engine/nvforever/src/tree*"]
+env = { WGPU_BACKEND = "vulkan" }
+args = ["--cell", "Goodsprings", "--heading", "0", "--pitch=-8", "--hour", "12", "--size", "1280x720", "--fsr", "native-aa", "--no-voice", "--no-lodgen"]
+run_seconds = 16
+expect = ["FSR dispatch active: 3.1.4, 1280x720 -> 1280x720", { re = 'FSR reactive reference: (\d+) terrain layer draws over the opaque copy', range = [1, 100000], label = "terrain layers drawn into the reactive reference" }, { re = 'FSR reactive reference: (\d+) sky draws over the opaque copy', range = [1, 1000], label = "the sky's blended parts drawn into the reactive reference" }]
+forbid = ["FSR reactive reference: terrain layers not drawn", "FSR reactive reference: sky parts not drawn", "FSR dispatch failed", "FSR 3.1 unavailable", "Shader validation error", "Validation Error"]

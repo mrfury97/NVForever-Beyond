@@ -1,0 +1,5 @@
+package nvforever:api@0.3.0;
+
+world rust-sdk-v03 {
+    include code-mod-v03;
+}

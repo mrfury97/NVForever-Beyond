@@ -1,0 +1,17 @@
+[[scenario]]
+name = "tiles-data-world-missing-template"
+source = "[design] pipboy.md section 5.3.1: a file short of a World Map template keeps the World Map's whole hand-built page, says why once, and Place Marker works there; the other tabs are still drawn from the file"
+note = "NVF_PLAY_TEST_MAP_TILE_CUT takes MapMarkerTemplate as missing for the run (a World Map template only), so no changed game file is needed."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=1,14:point=527:350,15:placemarker,16:key=use,18:tab=2,20:close", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_MAP_TILE_CUT = "MapMarkerTemplate" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 23
+expect = [
+  { text = "MapMenu drawn by hand: MapMarkerTemplate missing", count = 1, label = "the template cut, by hand: the reason, once" },
+  { text = "tiles: MapMenu leaves world map hand-built: MapMarkerTemplate missing", min = 1, label = "the draw state's line" },
+  { re = 'pipboy map: custom marker placed at \(-?\d+, -?\d+\)', count = 1, label = "Place Marker works on the hand-built page" },
+  { text = "question box over the tiles", count = 0, label = "the box is the hand-built page's" },
+  { text = "tiles: MapMenu draws quests from tiles", min = 1, label = "Quests needs none of the World Map's templates" },
+]
+order = [["tiles: MapMenu leaves world map hand-built: MapMarkerTemplate missing", "pipboy map: custom marker placed at", "tiles: MapMenu draws quests from tiles"]]

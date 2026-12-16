@@ -1,0 +1,25 @@
+[[scenario]]
+name = "seamless-door-npc-schedule"
+source = "#5771 (docs/design/seamless-doors.md §4, §5; the owner, 2026-12-06: \"does NPC behaviour still work the same when using doors?\"): with the Seamless doors row on, an NPC whose package takes it through a door into the place staged behind it goes there as through a load door: its body leaves this place and hangs in the staged one, never in both, and the player following finds it there, drawn by one body"
+note = "npc-door-fade's gas station with the row on from the start, the player staying inside: the face aid puts the player in front of the inside door 0x0010903F at 0.2 s (Goodsprings is staged behind it), the outside door 0x00109040 is unlocked at 1 s (npc-door-fade's note: the --cell start skips the Goodsprings trigger that unlocks it) and INFO 0x00105D09 at 2 s, as in npc-door-fade, has Ringo (0x00104C7D) leave by that door on his package; E at 14 s (Goodsprings never drawn in the run: a held crossing). The body watch counts Ringo's bodies under each place's root"
+areas = ["ai", "doors", "activation"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvforever/src/residents.rs", "engine/nvforever/src/nav.rs", "engine/nvforever/src/door_fade.rs", "engine/nvforever/src/world.rs", "engine/nvforever/src/body_watch.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_BODY_WATCH = "00104C7D", NVF_PLAY_TEST_FACE = "0.2:0010903F", NVF_PLAY_TEST_SCRIPT = "1:call:0x00109040:Unlock,2:info:0x00105D09", NVF_PLAY_TEST_ACTIVATE = "14" }
+args = ["--cell", "GSGasStation", "--play", "--hour", "10", "--npc-packages", "all,RingoRef", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'test aid: ready after [\d.]+ s', label = "the aids start once the game is fully loaded (schedule)" },
+  { re = 'seamless: crossed 0x0010903F into .* \(Held, ', label = "the player follows: a held crossing (schedule)" },
+  { re = 'actor bodies summary: 0 references drawn by more than one body', label = "nobody drawn twice at the exit (schedule)" },
+]
+order = [[
+  { re = 'body watch: Actor 00104C7D \S*: 1 in the current place', label = "Ringo drawn in the gas station" },
+  { re = 'RingoRef: used door', label = "then out through its door on his package" },
+  { re = 'body watch: Actor 00104C7D \S*: 0 in the current place, 1 in the staged place', label = "then drawn in the staged Goodsprings only" },
+  { re = 'seamless: crossed 0x0010903F into', label = "then the player follows" },
+  { re = 'body watch: Actor 00104C7D \S*: 1 in the current place \(\d+ units from the player\), 0 in the staged place', label = "and finds him there, drawn by one body" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for worldspace', label = "a loading screen out into Goodsprings (schedule)" },
+  { re = 'body watch: .*: (?:[2-9]|\d{2,}) in the current place|body watch: .*, (?:[2-9]|\d{2,}) in the staged place|body watch: .*: [1-9]\d* in the current place.*, [1-9]\d* in the staged place', label = "Ringo drawn twice, or in both places (schedule)" },
+]

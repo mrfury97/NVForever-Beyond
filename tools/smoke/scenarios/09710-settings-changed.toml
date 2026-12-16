@@ -1,0 +1,32 @@
+[[scenario]]
+name = "settings-changed"
+source = "#1953 point 6: the Changed list shows every row set away from what Defaults puts back, of every tab, under where each lives; Defaults there puts back exactly those rows and the list empties (engine/nvf-play/src/settings.rs changed_rows)"
+note = "a clean run changes no row by itself: the three set by the aid are the only ones listed"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/bindings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:god-mode,12:difficulty=0.75,13:crosshair-style=Arrows,14:changed", NVF_PLAY_TEST_PAUSE_MENU = "15:inspect,16:defaults,17:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { text = "pause menu: changed defaults; keys", count = 1, label = "one Defaults on the list" },
+]
+order = [[
+  "settings: god-mode on",
+  "settings: difficulty Hard",
+  "settings: crosshair-style Arrows",
+  { text = "pause menu: list Changed; selected difficulty", label = "the Changed list opens on its first row" },
+  { text = "pause menu: changed 3 row(s); keys difficulty,crosshair-style,god-mode", label = "exactly the three rows set, in the page's order" },
+  "pause menu: inspect: Changed, keys on the rows, selected difficulty, lines 1-8 of 8",
+  { text = "pause menu: inspect: shown [Gameplay > Game], difficulty, , [Display > Crosshair], crosshair-style, , [Debug], god-mode", label = "each under where it lives, an empty line between places (crosshair-style under Display > Crosshair since #6663)" },
+  { text = "pause menu: changed defaults; keys difficulty,crosshair-style,god-mode", label = "Defaults on the list puts back those rows" },
+  "settings: difficulty Normal",
+  "settings: crosshair-style Cross",
+  "settings: god-mode off",
+  { text = "pause menu: changed 0 row(s); keys", label = "the list empties" },
+  "pause menu: inspect: Changed, keys on the rows, selected none, lines 0-0 of 0",
+  { re = 'pause menu: inspect: words .*\| No changed settings\.$', label = "and says so" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+  { text = "pause menu: settings back to their defaults", label = "the Changed list's Defaults is not the page's global one" },
+]

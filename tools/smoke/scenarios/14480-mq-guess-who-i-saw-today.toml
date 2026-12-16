@@ -1,0 +1,33 @@
+[[scenario]]
+name = "mq-guess-who-i-saw-today"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/guess-who-i-saw-today.actions.json: Guess Who I Saw Today (VMS41): Doctor Henry's experiment on Lily, Keene talked down (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/guess-who-i-saw-today.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/guess-who-i-saw-today.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS41 10.running", equals = true, label = "guess-who-i-saw-today, milestone: VMS41 10: running = true" },
+  { json = "observations.?label=milestone: VMS41 10.stage", equals = 10, label = "guess-who-i-saw-today, milestone: VMS41 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS41 10.done.10", equals = true, label = "guess-who-i-saw-today, milestone: VMS41 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS41 20.stage", equals = 20, label = "guess-who-i-saw-today, milestone: VMS41 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS41 20.done.20", equals = true, label = "guess-who-i-saw-today, milestone: VMS41 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS41 30.stage", equals = 30, label = "guess-who-i-saw-today, milestone: VMS41 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS41 30.done.30", equals = true, label = "guess-who-i-saw-today, milestone: VMS41 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS41 40.stage", equals = 40, label = "guess-who-i-saw-today, milestone: VMS41 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS41 40.done.40", equals = true, label = "guess-who-i-saw-today, milestone: VMS41 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS41 50.stage", equals = 50, label = "guess-who-i-saw-today, milestone: VMS41 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS41 50.done.50", equals = true, label = "guess-who-i-saw-today, milestone: VMS41 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS41 60.stage", equals = 60, label = "guess-who-i-saw-today, milestone: VMS41 60: stage = 60" },
+  { json = "observations.?label=milestone: VMS41 60.done.60", equals = true, label = "guess-who-i-saw-today, milestone: VMS41 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMS41 60.var.ExperimentInProgress", equals = 0.0, label = "guess-who-i-saw-today, milestone: VMS41 60: var.ExperimentInProgress = 0.0" },
+  { json = "observations.?label=milestone: VMS41 70.stage", equals = 70, label = "guess-who-i-saw-today, milestone: VMS41 70: stage = 70" },
+  { json = "observations.?label=milestone: VMS41 70.done.70", equals = true, label = "guess-who-i-saw-today, milestone: VMS41 70: done.70 = true" },
+  { json = "observations.?label=milestone: VMS41 70.var.NightkinResolution", equals = 3.0, label = "guess-who-i-saw-today, milestone: VMS41 70: var.NightkinResolution = 3.0" },
+  { json = "observations.?label=final: VMS41 100.stage", equals = 100, label = "guess-who-i-saw-today, final: VMS41 100: stage = 100" },
+  { json = "observations.?label=final: VMS41 100.done.80", equals = true, label = "guess-who-i-saw-today, final: VMS41 100: done.80 = true" },
+  { json = "observations.?label=final: VMS41 100.done.100", equals = true, label = "guess-who-i-saw-today, final: VMS41 100: done.100 = true" },
+  { json = "observations.?label=final: VMS41 100.completed", equals = true, label = "guess-who-i-saw-today, final: VMS41 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "guess-who-i-saw-today: no step fails" },
+  { json = "given_errors.*", count = 0, label = "guess-who-i-saw-today: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

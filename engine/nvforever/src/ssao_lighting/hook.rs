@@ -117,7 +117,8 @@ pub const ENV_LIGHT_LINE: &str = "    let environment_light = environment_map::e
 /// `lighting_input.diffuse_color` is zeroed (`lights/display_shader.rs`), so `kD == 0` in
 /// `environment_map.wesl` and `.diffuse` holds only multi-scatter specular energy
 /// (`FmsEms * irradiance`); scaling both terms by `nvf_ao_spec` matches the lamp highlights'
-/// specular AO treatment.
+/// specular AO treatment. The factor on `.specular` is also kept for the thin surface buffer's
+/// writer (ssao_lighting.wesl `nvf_cube_spec_ao`, #6151), whose weight W must take the same.
 pub const ENV_LIGHT_HOOKED: &str = "    @if(!NVF_AMBIENT_OCCLUSION)
     let environment_light = environment_map::environment_map_light(
         environment_map_lighting_input,
@@ -137,6 +138,7 @@ pub const ENV_LIGHT_HOOKED: &str = "    @if(!NVF_AMBIENT_OCCLUSION)
     if nvf_display {
         environment_light.diffuse *= nvf_ao_spec;
         environment_light.specular *= nvf_ao_spec;
+        nvf_cube_spec_ao = nvf_ao_spec;
     }
 ";
 
@@ -183,6 +185,7 @@ pub const HOOK_EDITS: [(&str, &str, Place); 7] = [
         "import bevy_render::maths::{E, powsafe};\n",
         "// NVForever ambient occlusion (nvforever ssao_lighting.rs).
 @if(NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::{nvf_ambient_visibility, nvf_ao_debug, nvf_ao_multibounce_display, nvf_ao_multibounce_linear, nvf_lamp_visibility, nvf_shadowed_lamp_visibility, nvf_specular_visibility};
+@if(NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::nvf_cube_spec_ao;
 ",
         Place::After,
     ),
@@ -272,7 +275,9 @@ pub const PHYSICAL_IBL_AO_ANCHOR: &str = "    let nvf_ibl_diff_ao = diffuse_occl
 /// The sky's light on a surface takes the local occlusion with the multi-bounce fit times
 /// the sky visibility's factor (`mix(0.28, 1, sky)`: a fully hidden sky leaves 28 % [design,
 /// tuned by eye on #3828's branch]), and its reflection Lagarde and de Rousiers' specular
-/// occlusion of the same (lights/display_shader.rs `nvf_specular_ao`).
+/// occlusion of the same (lights/display_shader.rs `nvf_specular_ao`), whose factor beside the
+/// specular occlusion is also kept for the thin surface buffer's writer (ssao_lighting.wesl
+/// `nvf_cube_spec_ao`, #6151), whose weight W must take the same.
 pub const PHYSICAL_IBL_AO_HOOKED: &str = "    @if(!NVF_AMBIENT_OCCLUSION)
     let nvf_ibl_diff_ao = diffuse_occlusion; // nvf_physical_ibl_diff_ao
     @if(!NVF_AMBIENT_OCCLUSION)
@@ -283,7 +288,9 @@ pub const PHYSICAL_IBL_AO_HOOKED: &str = "    @if(!NVF_AMBIENT_OCCLUSION)
     @if(NVF_AMBIENT_OCCLUSION)
     let nvf_ibl_diff_ao = diffuse_occlusion * nvf_ao_multibounce_linear(nvf_ao_ambient * nvf_ibl_sky_factor, diffuse_color);
     @if(NVF_AMBIENT_OCCLUSION)
-    let nvf_ibl_spec_ao = specular_occlusion * nvf_specular_ao(NdotV, nvf_ao_ambient * nvf_ibl_sky_factor, roughness);
+    nvf_cube_spec_ao = nvf_specular_ao(NdotV, nvf_ao_ambient * nvf_ibl_sky_factor, roughness);
+    @if(NVF_AMBIENT_OCCLUSION)
+    let nvf_ibl_spec_ao = specular_occlusion * nvf_cube_spec_ao;
 ";
 
 /// The fallback linear ambient line of lights/display_shader.rs `PHYSICAL_EDITS` (a view
@@ -339,6 +346,7 @@ pub const PHYSICAL_HOOK_EDITS: [(&str, &str, Place); 9] = [
         "import bevy_render::maths::{E, powsafe};\n",
         "// NVForever ambient occlusion (nvforever ssao_lighting.rs).
 @if(NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::{nvf_ambient_visibility, nvf_ao_debug, nvf_ao_multibounce_linear, nvf_lamp_visibility, nvf_physical_bent_normal, nvf_physical_occlusion, nvf_shadowed_lamp_visibility};
+@if(NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::nvf_cube_spec_ao;
 ",
         Place::After,
     ),

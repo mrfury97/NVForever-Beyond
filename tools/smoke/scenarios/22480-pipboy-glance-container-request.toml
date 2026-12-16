@@ -1,0 +1,16 @@
+[[scenario]]
+name = "pipboy-glance-container-request"
+source = "[design, #5198: a menu the world asks for is not dropped under the live Pip-Boy] engine/nvf-play/src/menu.rs `open_menus`: a container (or barter) request that arrives while the glance is up puts the glance down and opens the menu; barter is covered by the unit test `a_container_or_barter_request_puts_the_live_pipboy_down_and_opens`."
+note = "A house in Goodsprings (GSHouseInterior03), first person. The settings aid binds the glance to G during a pause from 2 to 4 s; G at 6 s raises it; the menu test aid opens the refrigerator (a container request) at 9 s, with the glance up."
+areas = ["pipboy", "menus"]
+paths = ["engine/nvf-play/src/menu.rs", "engine/nvf-play/src/pipboy/glance.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "2.5:PipBoyGlance,3:bind:Pip-Boy Glance=G", NVF_PLAY_TEST_KEYS = "6:g", NVF_PLAY_TEST_MENU = "00105658", NVF_PLAY_TEST_DELAY = "9" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'pipboy glance: up', label = "the glance comes up" },
+  { text = "menu: the live Pip-Boy goes down for the requested menu", label = "the container request puts the glance down" },
+  { re = 'menu: open Container\(', label = "the container opens over the glance" },
+]
+order = [["pipboy glance: up", "menu: the live Pip-Boy goes down for the requested menu", "menu: open Container("]]
+forbid = ["menu request ignored", "Caught rendering error"]

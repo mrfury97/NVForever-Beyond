@@ -1,0 +1,14 @@
+[[scenario]]
+name = "advanced-movement-parts"
+source = "owner 2026-11-15 (engine/nvf-play/src/player.rs, engine/nvforever/src/settings.rs; docs/design/player-body.md §1.4a.3): each switch of Advanced Movement acts alone: Camera Motion off on the settings page leaves Movement Inertia's glide and eased crouch, and the view no longer bobs"
+areas = ["player-body", "settings"]
+paths = ["engine/nvf-play/src/inertia.rs", "engine/nvf-play/src/player.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/head_bob.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "3:5", NVF_PLAY_TEST_SETTINGS = "4:camera-motion", NVF_PLAY_TEST_MOVE = "7:1:0,10:0:0", NVF_PLAY_TEST_CONTROL = "12:sneak" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 15
+expect = [
+  { text = "settings: camera-motion off", label = "Camera Motion is turned off on the page" },
+  { re = 'movement inertia: glided (?P<n>[\d.]+) units', range = [25, 50], label = "the glide stays: Movement Inertia is its own switch" },
+  { text = "player view: crouched (eased crouch)", label = "and so does its eased crouch" },
+  { re = 'player body summary: head bob off, deepest first-person dip (?P<n>[\d.]+) units', range = [0, 0.05], label = "the view no longer bobs" },
+]

@@ -79,11 +79,26 @@ pub struct PerformanceShadows(pub bool);
 /// written while the row was an on/off switch (`1`/`0`) reads back as Quality or Off.
 pub const SUN_SHADOW_CHOICES: [&str; 3] = ["Off", "Performance", "Quality"];
 
-/// The Sun shadows row's choice now (an index into [`SUN_SHADOW_CHOICES`]).
+/// The adaptive quality governor's hold on the mode (quality_governor.rs): `Some(chosen)`
+/// while it keeps Performance in force, `chosen` being whether the player's Sun shadows row
+/// says Performance. The row reads and writes the player's choice through it, so the page and
+/// `NVForever.ini` never take the governor's Performance for the player's; [`PerformanceShadows`]
+/// stays what is in force, which every consumer reads as before.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct GovernedShadows(pub Option<bool>);
+
+/// Whether the player's row says Performance: the governor's record of it while it holds the
+/// mode ([`GovernedShadows`]), else the mode in force.
+fn chosen_performance(world: &World) -> bool {
+    world.get_resource::<GovernedShadows>().and_then(|g| g.0).unwrap_or_else(|| world.resource::<PerformanceShadows>().0)
+}
+
+/// The Sun shadows row's choice now (an index into [`SUN_SHADOW_CHOICES`]): the player's,
+/// not a mode the adaptive quality governor holds in force.
 pub fn sun_shadow_choice(world: &World) -> usize {
     if !world.resource::<SkyState>().shadows {
         0
-    } else if world.resource::<PerformanceShadows>().0 {
+    } else if chosen_performance(world) {
         1
     } else {
         2
@@ -91,16 +106,55 @@ pub fn sun_shadow_choice(world: &World) -> usize {
 }
 
 /// Set the Sun shadows row's choice: Off turns the sun's shadows off and leaves the mode
-/// as it was; Performance and Quality set the mode, then turn the shadows on.
+/// as it was; Performance and Quality set the mode, then turn the shadows on. While the
+/// adaptive quality governor holds Performance in force, the choice is kept as the player's
+/// and takes effect when it lets go ([`govern_performance`]).
 pub fn set_sun_shadow_choice(world: &mut World, choice: usize) {
     if choice > 0 {
         let performance = choice == 1;
-        if world.resource::<PerformanceShadows>().0 != performance {
+        let governed = world.get_resource::<GovernedShadows>().is_some_and(|g| g.0.is_some());
+        if governed {
+            world.resource_mut::<GovernedShadows>().0 = Some(performance);
+            // Held while the shadows were off: Performance comes in force as they come on.
+            if !world.resource::<PerformanceShadows>().0 {
+                set_performance(world, true);
+            }
+        } else if world.resource::<PerformanceShadows>().0 != performance {
             set_performance(world, performance);
         }
     }
     if world.resource::<SkyState>().shadows != (choice > 0) {
         crate::sky::set_shadows(world, choice > 0);
+    }
+}
+
+/// The adaptive quality governor (quality_governor.rs) puts Performance in force (`on`) or lets
+/// go of it, the way the Sun shadows row switches the mode live ([`set_performance`]), without
+/// touching the player's choice: letting go gives back Quality only where the player's row
+/// says Quality. Nothing happens without the shadow resources (a run without sun shadows).
+/// With the sun's shadows off the hold is only recorded: the mode, its log line and the far
+/// trees stay as they are, and Performance comes in force if the row turns them on while it
+/// holds ([`set_sun_shadow_choice`]).
+pub fn govern_performance(world: &mut World, on: bool) {
+    if !world.contains_resource::<PerformanceShadows>() || !world.contains_resource::<SkyState>() {
+        return;
+    }
+    let held = world.get_resource::<GovernedShadows>().and_then(|g| g.0);
+    match (on, held) {
+        (true, None) => {
+            let chosen = world.resource::<PerformanceShadows>().0;
+            world.get_resource_or_init::<GovernedShadows>().0 = Some(chosen);
+            if !chosen && world.resource::<SkyState>().shadows {
+                set_performance(world, true);
+            }
+        }
+        (false, Some(chosen)) => {
+            world.resource_mut::<GovernedShadows>().0 = None;
+            if !chosen && world.resource::<PerformanceShadows>().0 {
+                set_performance(world, false);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -286,25 +340,79 @@ fn staggered() -> bool {
 /// frame gave it the cascades of the frame its shadows went off, read against maps drawn
 /// before then, or, with a new shadow texture, drawn with those stale matrices.)
 /// The main camera and the water mirror while the mirror shares the main camera's shadow
-/// maps this frame ([`hold_cascades`]), for [`share_mirror_casters`].
+/// maps this frame ([`hold_cascades`]), for `sky::sun_casters_over_slice` and
+/// [`share_mirror_casters`].
 #[derive(Resource, Default)]
 pub(crate) struct MirrorShadowShare(pub Option<(Entity, Entity)>);
 
-/// The mirror draws the main camera's casters too. The same matrices are not enough for
-/// the same maps: after the light's visibility pass each view's caster lists are cut down
-/// by that view's own outline (`sky::sun_casters_over_slice`) and eye
-/// (`player_body::near_shade_casters`), so the mirror drew other casters into the shared
-/// layers than the main camera draws over them, and a held frame would have shown the
-/// reflection the main camera's set where a drawn frame showed the mirror's. Runs after
-/// both cuts.
-pub(crate) fn share_mirror_casters(share: Res<MirrorShadowShare>, mut lights: Query<&mut bevy::camera::visibility::CascadesVisibleEntities, With<DirectionalLight>>) {
-    let Some((main, mirror)) = share.0 else { return };
-    for mut visible in &mut lights {
-        if !visible.entities.contains_key(&mirror) {
-            continue;
+/// The main camera and all secondary cameras (water mirror and B42 Optics extra cameras)
+/// sharing the main camera's directional shadow maps this frame ([`hold_cascades`]), for
+/// [`share_mirror_casters`].
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SharedShadowTargets {
+    pub donor: Option<Entity>,
+    pub targets: [Option<Entity>; 4],
+}
+
+impl SharedShadowTargets {
+    pub(crate) fn clear(&mut self) {
+        self.donor = None;
+        self.targets = [None; 4];
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.donor.is_none() || self.targets.iter().all(Option::is_none)
+    }
+
+    pub(crate) fn contains_target(&self, view: Entity) -> bool {
+        self.targets.contains(&Some(view))
+    }
+
+    pub(crate) fn push_target(&mut self, view: Entity) {
+        if self.contains_target(view) {
+            return;
         }
-        if let Some(lists) = visible.entities.get(&main).cloned() {
-            visible.entities.insert(mirror, lists);
+        if let Some(slot) = self.targets.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(view);
+        }
+    }
+
+    pub(crate) fn targets_iter(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.targets.iter().flatten().copied()
+    }
+}
+
+/// Secondary cameras sharing the main camera's directional shadow maps draw the main
+/// camera's casters too. The same matrices are not enough for the same maps: after the
+/// light's visibility pass each view's caster lists are cut down by that view's own outline
+/// (`sky::sun_casters_over_slice`) and eye (`player_body::near_shade_casters`), so a
+/// secondary camera would draw other casters into the shared layers than the main camera
+/// expects. Runs after both cuts.
+pub(crate) fn share_mirror_casters(
+    share: Res<MirrorShadowShare>,
+    extra_shares: Option<Res<SharedShadowTargets>>,
+    mut lights: Query<&mut bevy::camera::visibility::CascadesVisibleEntities, With<DirectionalLight>>,
+) {
+    let extra = extra_shares.as_deref().filter(|s| !s.is_empty());
+    if share.0.is_none() && extra.is_none() {
+        return;
+    }
+    for mut visible in &mut lights {
+        if let Some(extra) = extra {
+            let Some(main) = extra.donor else { continue };
+            let Some(lists) = visible.entities.get(&main).cloned() else { continue };
+            for target in extra.targets_iter() {
+                if visible.entities.contains_key(&target) {
+                    visible.entities.insert(target, lists.clone());
+                }
+            }
+        } else if let Some((main, mirror)) = share.0 {
+            if !visible.entities.contains_key(&mirror) {
+                continue;
+            }
+            if let Some(lists) = visible.entities.get(&main).cloned() {
+                visible.entities.insert(mirror, lists);
+            }
         }
     }
 }
@@ -314,9 +422,22 @@ pub(crate) fn hold_cascades(
     on: Res<PerformanceShadows>,
     map: Option<Res<DirectionalLightShadowMap>>,
     mut hold: ResMut<HoldDirectionalShadowMaps>,
+    mut reuse: Option<ResMut<bevy::pbr::NvfReuseDirectionalShadowMaps>>,
     mut share: Option<ResMut<MirrorShadowShare>>,
+    mut extra_shares: Option<ResMut<SharedShadowTargets>>,
+    mut skip_view: Option<ResMut<bevy::light::NvfSkipDirLightShadowView>>,
     mut all_lights: Query<(Entity, &DirectionalLight, &mut Cascades, Option<&CascadeShadowConfig>, Option<&RenderLayers>)>,
-    views: Query<(Entity, &Camera, Option<&RenderLayers>, Has<FlyCam>, Has<crate::reflection::ReflectionCamera>), With<Camera3d>>,
+    views: Query<
+        (
+            Entity,
+            &Camera,
+            Option<&RenderLayers>,
+            Has<FlyCam>,
+            Has<crate::reflection::ReflectionCamera>,
+            Has<crate::extra_camera::ExtraCameraTag>,
+        ),
+        With<Camera3d>,
+    >,
     mut kept: Local<EntityHashMap<Kept>>,
     mut frame: Local<u64>,
     mut said: Local<Option<bool>>,
@@ -325,6 +446,16 @@ pub(crate) fn hold_cascades(
     if let Some(share) = share.as_mut().filter(|s| s.0.is_some()) {
         share.0 = None;
     }
+    if let Some(extra) = extra_shares.as_mut().filter(|s| !s.is_empty()) {
+        extra.clear();
+    }
+    if let Some(reuse) = reuse.as_mut().filter(|r| r.donor_view.is_some() || r.has_skips()) {
+        reuse.clear();
+    }
+    if let Some(skip) = skip_view.as_mut().filter(|s| s.any_views() || s.held_mask != 0) {
+        skip.clear_views();
+        skip.held_mask = 0;
+    }
     let schedule: &[(u32, u32)] = if on.0 {
         &PERFORMANCE_SCHEDULE
     } else if staggered() {
@@ -332,32 +463,54 @@ pub(crate) fn hold_cascades(
     } else {
         &[]
     };
-    // The water mirror shares the main camera's maps (module notes) when it has the same
-    // shadowed lights: then the renderer gives each light the same layers in both views.
-    let mut world_views = views.iter().filter(|(_, c, _, fly, mirror)| c.is_active && *fly && !*mirror);
+    // Secondary views (water mirror and B42 Optics extra cameras) share the main camera's
+    // directional shadow maps when their directional lights match. An unmatched
+    // light can shift or overwrite the shared texture layers [design].
+    let mut world_views = views.iter().filter(|(_, c, _, fly, mirror, extra)| c.is_active && *fly && !*mirror && !*extra);
     let main = world_views.next().filter(|_| world_views.next().is_none());
-    let mirror = views.iter().find(|(_, c, _, _, mirror)| c.is_active && *mirror);
-    let shared = match (main, mirror) {
-        (Some((main, _, main_layers, _, _)), Some((mirror, _, mirror_layers, _, _))) if !schedule.is_empty() => {
-            let same = all_lights.iter().filter(|(_, l, _, _, _)| l.shadow_maps_enabled).all(|(_, _, cascades, _, layers)| {
-                let layers = layers.unwrap_or_default();
-                let lit = layers.intersects(mirror_layers.unwrap_or_default());
-                lit == layers.intersects(main_layers.unwrap_or_default()) && (!lit || cascades.cascades.contains_key(&main))
-            });
-            same.then_some((main, mirror))
+    let mut shared_targets: Vec<(Entity, isize, bool)> = Vec::new();
+    if let Some((main_e, _, main_layers, _, _, _)) = main {
+        if !schedule.is_empty() {
+            let main_layers = main_layers.unwrap_or_default();
+            for (entity, cam, sec_layers, _, is_mirror, is_extra) in &views {
+                if !cam.is_active || (!is_mirror && !is_extra) || shared_targets.len() >= 4 {
+                    continue;
+                }
+                let sec_layers = sec_layers.unwrap_or_default();
+                let mut has_shared_shadows = false;
+                let compatible = all_lights.iter().all(|(_, light, cascades, _, layers)| {
+                    let layers = layers.unwrap_or_default();
+                    let lit = layers.intersects(sec_layers);
+                    if lit != layers.intersects(main_layers) {
+                        return false;
+                    }
+                    if lit && light.shadow_maps_enabled {
+                        has_shared_shadows = true;
+                        return cascades.cascades.get(&main_e).zip(cascades.cascades.get(&entity))
+                            .is_some_and(|(main, secondary)| !main.is_empty() && main.len() == secondary.len());
+                    }
+                    true
+                });
+                let eligible = compatible && has_shared_shadows;
+                if eligible {
+                    shared_targets.push((entity, cam.order, is_mirror));
+                }
+            }
         }
-        _ => None,
-    };
+    }
     // Directional shadow array layers are view-local: each camera redraws the
-    // same layers before consuming them. With multiple shadowed views, the last
+    // same layers before consuming them. With multiple non-shared shadowed views, the last
     // camera's maps cannot stand in for another camera next frame. Count the
-    // union across lights, excluding inactive/disjoint cameras, empty lists and a
-    // mirror that shares the main camera's maps.
-    let mut shadowed_views = views.iter().filter(|(entity, camera, layers, _, _)| {
-        camera.is_active && shared.is_none_or(|(_, mirror)| mirror != *entity) && all_lights.iter().any(|(_, light, cascades, _, light_layers)| {
-            light.shadow_maps_enabled && light_layers.unwrap_or_default().intersects(layers.unwrap_or_default())
-                && cascades.cascades.get(entity).is_some_and(|c| !c.is_empty())
-        })
+    // union across lights, excluding inactive/disjoint cameras, empty lists and secondary
+    // cameras that share the main camera's maps.
+    let mut shadowed_views = views.iter().filter(|(entity, camera, layers, _, _, _)| {
+        camera.is_active
+            && !shared_targets.iter().any(|&(t, _, _)| t == *entity)
+            && all_lights.iter().any(|(_, light, cascades, _, light_layers)| {
+                light.shadow_maps_enabled
+                    && light_layers.unwrap_or_default().intersects(layers.unwrap_or_default())
+                    && cascades.cascades.get(entity).is_some_and(|c| !c.is_empty())
+            })
     });
     if shadowed_views.nth(1).is_some() {
         // Forget matrices as well as the hold mask. On return to one view, draw
@@ -401,18 +554,54 @@ pub(crate) fn hold_cascades(
             }
         }
     }
-    // Every frame, drawn or held, so the reflection's shadows do not change fit with the
-    // schedule: the mirror draws (on drawn frames) and reads the main camera's maps.
-    if let Some((main, mirror)) = shared {
+    // Every frame, drawn or held, so shared secondary cameras' shadows do not change fit
+    // with the schedule: the earliest-order sharing view draws (on drawn frames) and all
+    // other sharing views (including main) reuse its maps.
+    if let (Some((main_e, main_cam, _, _, _, _)), false) = (main, shared_targets.is_empty()) {
         if let Some(share) = share.as_mut() {
-            share.0 = shared;
+            share.0 = shared_targets
+                .iter()
+                .find(|&&(_, _, is_mirror)| is_mirror)
+                .map(|&(mirror, _, _)| (main_e, mirror));
         }
-        for (_, directional, mut cascades, _, _) in &mut all_lights {
-            if directional.shadow_maps_enabled && cascades.cascades.contains_key(&mirror) {
-                if let Some(list) = cascades.cascades.get(&main).cloned() {
-                    cascades.cascades.insert(mirror, list);
+        if let Some(extra) = extra_shares.as_mut() {
+            extra.donor = Some(main_e);
+            for &(t, _, _) in &shared_targets {
+                extra.push_target(t);
+            }
+        }
+        if let Some(skip) = skip_view.as_mut() {
+            for &(t, _, _) in &shared_targets {
+                skip.push_view(t);
+            }
+        }
+        if let Some(reuse) = reuse.as_mut() {
+            let mut participants: Vec<(Entity, isize)> = Vec::with_capacity(shared_targets.len() + 1);
+            participants.push((main_e, main_cam.order));
+            participants.extend(shared_targets.iter().map(|&(e, order, _)| (e, order)));
+            participants.sort_by_key(|&(e, order)| (order, e));
+            if let Some(&(earliest, _)) = participants.first() {
+                reuse.donor_view = Some(earliest);
+                for &(other, _) in &participants[1..] {
+                    reuse.push_skip(other);
                 }
             }
+        }
+        for (_, directional, mut cascades, _, _) in &mut all_lights {
+            if !directional.shadow_maps_enabled {
+                continue;
+            }
+            let Some(list) = cascades.cascades.get(&main_e).cloned() else { continue };
+            for &(t, _, _) in &shared_targets {
+                if cascades.cascades.contains_key(&t) {
+                    cascades.cascades.insert(t, list.clone());
+                }
+            }
+        }
+    }
+    if let Some(skip) = skip_view.as_mut() {
+        if skip.held_mask != mask {
+            skip.held_mask = mask;
         }
     }
     // Once for each schedule that comes into use (the switch on, or the staggered one with
@@ -443,9 +632,16 @@ impl Plugin for ShadowRatePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(PerformanceShadows(self.performance))
             .insert_resource(CascadesBeforePerformance(self.performance.then_some(CascadeLayout::Quality)))
+            .init_resource::<GovernedShadows>()
             .init_resource::<HoldDirectionalShadowMaps>()
+            .init_resource::<bevy::pbr::NvfReuseDirectionalShadowMaps>()
             .init_resource::<MirrorShadowShare>()
-            .add_plugins(ExtractResourcePlugin::<HoldDirectionalShadowMaps>::default())
+            .init_resource::<SharedShadowTargets>()
+            .init_resource::<bevy::light::NvfSkipDirLightShadowView>()
+            .add_plugins((
+                ExtractResourcePlugin::<HoldDirectionalShadowMaps>::default(),
+                ExtractResourcePlugin::<bevy::pbr::NvfReuseDirectionalShadowMaps>::default(),
+            ))
             // `hold_cascades` runs with the other edits of the cascades, in their order
             // (shadow_anchor.rs `cascade_edits`).
             .add_systems(Update, far_trees_cast_no_shadow);
@@ -694,6 +890,43 @@ mod tests {
         world.insert_resource(MirrorShadowShare(Some((main, mirror))));
         schedule.run(&mut world);
         assert_eq!((lists(&world, mirror), lists(&world, main), lists(&world, other)), (vec![a], vec![a], vec![b]));
+    }
+
+    /// Compatible extra cameras share the main camera's sun cascades. A light visible
+    /// only to the main camera forces both views to draw their own layouts [design].
+    #[test]
+    fn extra_camera_shares_main_sun_cascades_and_keeps_staggered_hold() {
+        let mut world = World::new();
+        world.insert_resource(PerformanceShadows(true));
+        world.init_resource::<HoldDirectionalShadowMaps>();
+        world.init_resource::<bevy::pbr::NvfReuseDirectionalShadowMaps>();
+        world.init_resource::<MirrorShadowShare>();
+        world.init_resource::<SharedShadowTargets>();
+        world.init_resource::<bevy::light::NvfSkipDirLightShadowView>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(hold_cascades);
+        let fly = FlyCam { yaw: 0.0, pitch: 0.0, speed: 0.0 };
+        let main = world.spawn((Camera3d::default(), Camera { order: 0, ..default() }, fly, RenderLayers::from_layers(&[0, 2]))).id();
+        let extra = world.spawn((Camera3d::default(), Camera { order: -10, ..default() }, crate::extra_camera::ExtraCameraTag, RenderLayers::layer(0))).id();
+        let sun = world.spawn((DirectionalLight { shadow_maps_enabled: true, ..default() }, RenderLayers::layer(0))).id();
+        for k in 1..=3u32 {
+            let mut sun_c = Cascades::default();
+            sun_c.cascades.insert(main, vec![Cascade { texel_size: k as f32, ..default() }; 2]);
+            sun_c.cascades.insert(extra, vec![Cascade { texel_size: 100.0 + k as f32, ..default() }; 2]);
+            world.entity_mut(sun).insert(sun_c);
+            schedule.run(&mut world);
+            let reuse = *world.resource::<bevy::pbr::NvfReuseDirectionalShadowMaps>();
+            assert_eq!(reuse.donor_view, Some(extra), "earliest-order ExtraCamera draws shared sun cascades");
+            assert!(reuse.skips(main), "main reuses ExtraCamera's drawn sun cascades");
+            assert!(world.resource::<bevy::light::NvfSkipDirLightShadowView>().skips(extra), "extra skips redundant CPU culling");
+            assert!(world.resource::<SharedShadowTargets>().contains_target(extra), "extra is registered for caster sharing");
+        }
+        assert_eq!(world.resource::<HoldDirectionalShadowMaps>().0, 0b11);
+        world.spawn((DirectionalLight { shadow_maps_enabled: true, ..default() }, RenderLayers::layer(2), cascades(main, 1)));
+        schedule.run(&mut world);
+        assert_eq!(world.resource::<HoldDirectionalShadowMaps>().0, 0);
+        assert!(world.resource::<SharedShadowTargets>().is_empty());
+        assert!(!world.resource::<bevy::pbr::NvfReuseDirectionalShadowMaps>().has_skips());
     }
 
     /// The water mirror is given the main camera's cascades, held ones included, every

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "nav-obstacles"
+source = "ESM full audit gap 22 (docs/spec-notes/navmesh.md §4c): objects flagged Obstacle that can be enabled or disabled cut the navmesh while enabled"
+note = "000F3EF2 is a BoxCar placed Initially Disabled near the rail yard north of Camp McCarran (-31162, 63842); enabled by the console at 9 s, disabled at 14 s. The switch is applied to the whole graph, loaded cells or not. If the box car stands on no navmesh triangle it is not in the graph and the switch lines do not come: then pick another of the 149 (navmesh.md §4c)"
+areas = ["ai", "nav"]
+paths = ["crates/fnv-nav/src/obstacles.rs", "crates/fnv-nav/src/graph.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/nav.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "9:000F3EF2.enable 0;9.3:close;14:000F3EF2.disable;14.3:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 18
+expect = [
+  { re = 'nav: (\d+) obstacles that can be enabled or disabled stand on the navmesh', range = [20, 1000], label = "the obstacles that come and go are learnt (149 placed in FalloutNV.esm)" },
+]
+order = [[
+  { re = 'nav: obstacles switched \[000F3EF2 on\]; [1-9]\d* triangles cut now', label = "the box car enabled cuts the navmesh" },
+  { re = 'nav: obstacles switched \[000F3EF2 off\]; \d+ triangles cut now', label = "disabled, it frees it" },
+]]

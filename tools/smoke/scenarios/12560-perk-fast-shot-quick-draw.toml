@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-fast-shot-quick-draw"
+source = "perk audit 2026-10-23 §3.2, owner 2026-10-24: Fast Shot fires 20 % faster with guns, Quick Draw draws and holsters 50 % faster; the body's clips play at the same rates (docs/spec-notes/perk-entry-points.md §10)"
+note = "a .357 (WeapNV357Revolver 0008F216) in Goodsprings; FastShot and QuickDraw given by the console at 12 s, the weapon drawn at 14 s and fired at 16 and 17 s"
+areas = ["combat", "perks", "animation"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvforever/src/player_body.rs", "crates/fnv-combat/src/attack.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONSOLE = "12:player.addperk FastShot;12.3:player.addperk QuickDraw;12.6:close", NVF_PLAY_TEST_CONTROL = "14:weapon,16:fire,17:fire" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'combat: draws and holsters at x1\.50 \(QuickDraw\)', label = "Quick Draw: draws and holsters 1.5 x as fast" },
+  { re = 'combat: attacks at x0\.84 \(WeapNV357Revolver; perks x1\.20: FastShot\)', label = "Fast Shot: the .357's attack 1.2 x as fast (its own multipliers 0.7: 0.84)" },
+]

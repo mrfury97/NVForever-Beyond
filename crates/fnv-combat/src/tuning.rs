@@ -31,6 +31,13 @@ pub struct Rules {
     pub crit_ignores_fire_rate: bool,
     #[serde(skip)]
     pub crit_damage_scale: f32,
+    /// The most health a piece of armour can lose to one hit, as a share of its base
+    /// health: 1 (no cap) until a script sets JIP's SetDamageToArmorMaxPercent
+    /// (`fnv_game::Game`'s `damage_to_armor_max`), set by the engine each frame and left
+    /// out of the dumps [documented: GECK wiki SetDamageToArmorMaxPercent; observed: 1
+    /// until set, docs/spec-notes/jip-records-7.md §5].
+    #[serde(skip)]
+    pub damage_to_armor_max: f32,
     pub damage_skill_base: f32,
     pub damage_skill_mult: f32,
     pub melee_damage_strength_mult: f32,
@@ -315,6 +322,7 @@ impl Rules {
             condition_damage_threshold: crate::damage::CONDITION_DAMAGE_THRESHOLD,
             crit_ignores_fire_rate: false,
             crit_damage_scale: 1.0,
+            damage_to_armor_max: 1.0,
             defaulted,
         }
     }

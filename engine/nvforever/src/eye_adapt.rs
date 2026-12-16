@@ -257,6 +257,16 @@ pub fn auto_exposure(eye: &EyeCurve) -> AutoExposure {
     }
 }
 
+#[derive(Default)]
+struct AdaptLogState {
+    logged: bool,
+    base_step: f32,
+    speed: f32,
+    base_speed: f32,
+    preset_step: f32,
+    preset_active: bool,
+}
+
 /// Keep the curve on the image space's Target LUM and the modifiers' change to it, and
 /// the cameras' speed on its Eye Adapt Speed (modifiers included). The cameras get the
 /// adaptation with the HDR view (graphics.rs `apply`), in the same command, so no frame
@@ -270,25 +280,36 @@ fn follow_target_lum(
     mut eye: ResMut<EyeCurve>,
     mut curves: ResMut<Assets<AutoExposureCompensationCurve>>,
     mut cameras: Query<&mut AutoExposure>,
-    mut told: Local<(bool, f32, f32, f32)>,
+    mut told: Local<AdaptLogState>,
 ) {
     let hdr = screen.as_deref().and_then(|s| s.graded_hdr()).or_else(|| sky.as_deref().map(|s| s.cinematic().hdr));
     let physical = nvf_assets::authored::physical_pbr();
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
-    let adapt_preset = presets.as_deref().map_or(crate::tone_presets::AdaptationPreset::default(), |t| t.effective_values(in_studio).adaptation);
+    let (interior, sun_elev) = sky.as_deref().map_or((false, 0.0), |s| (s.interior.is_some(), s.sun_elevation()));
+    let adapt_preset = presets.as_deref().map_or(
+        crate::tone_presets::AdaptationSlot::default(),
+        |t| t.effective_adaptation(in_studio, interior, sun_elev),
+    );
     let mut target = sky.as_deref().map_or(BASE_TARGET_LUM, |s| s.cinematic().hdr.v[HDR_TARGET_LUM]);
-    if physical && sky.as_deref().is_some_and(|s| s.interior.is_some()) && target > 0.0 {
+    if physical && interior && target > 0.0 {
         target = target.min(BASE_TARGET_LUM);
     }
     let base_extra = modifier_ev(screen.as_deref().map_or(1.0, |s| s.hdr_ratio(HDR_TARGET_LUM)));
-    let extra = if adapt_preset.ev_bias == 0.0 { base_extra } else { base_extra + adapt_preset.ev_bias };
-    if (eye.target - target).abs() > 1e-3 || (eye.extra - extra).abs() > 1e-3 || eye.physical != physical || !told.0 {
-        // A modifier's change is logged in quarter-EV steps, not every frame; preset EV bias
-        // changes only on preset selection/reload and is logged separately when non-zero.
+    let preset_active = adapt_preset.ev_bias != 0.0;
+    let extra = if !preset_active { base_extra } else { base_extra + adapt_preset.ev_bias };
+    if (eye.target - target).abs() > 1e-3
+        || (eye.extra - extra).abs() > 1e-3
+        || eye.physical != physical
+        || preset_active != told.preset_active
+        || !told.logged
+    {
+        // Modifier and per-period preset EV changes are logged in quarter-EV steps (and on
+        // exact zero transitions), not every frame of a twilight blend.
         let base_step = (base_extra * 4.0).round() / 4.0;
-        let preset_changed = (adapt_preset.ev_bias - told.3).abs() > 1e-3;
-        if (eye.target - target).abs() > 1e-3 || !told.0 || base_step != told.1 || preset_changed {
-            if adapt_preset.ev_bias == 0.0 {
+        let preset_step = (adapt_preset.ev_bias * 4.0).round() / 4.0;
+        let preset_changed = preset_step != told.preset_step || preset_active != told.preset_active;
+        if (eye.target - target).abs() > 1e-3 || !told.logged || base_step != told.base_step || preset_changed {
+            if !preset_active {
                 info!("eye adaptation: Target LUM {target:.2}, brightens pictures averaging under {:.1} EV, modifiers {base_step:+.2} EV", reference_ev(target));
             } else {
                 info!(
@@ -298,9 +319,10 @@ fn follow_target_lum(
                 );
             }
         }
-        told.0 = true;
-        told.1 = base_step;
-        told.3 = adapt_preset.ev_bias;
+        told.logged = true;
+        told.base_step = base_step;
+        told.preset_step = preset_step;
+        told.preset_active = preset_active;
         eye.target = target;
         eye.extra = extra;
         eye.physical = physical;
@@ -321,9 +343,17 @@ fn follow_target_lum(
     } else {
         (base_speed * adapt_preset.speed).clamp(SLOWEST_ADAPT_SPEED, INSTANT_ADAPT_SPEED)
     };
-    if (told.2 - speed).abs() > 1e-3 {
+    // Throttle continuous twilight speed blends to 0.25 EV/s log steps while always logging
+    // IMGS base-speed changes and exact transitions to/from base or instant speed.
+    let speed_logged = told.speed <= 0.0
+        || (told.speed - speed).abs() >= 0.25
+        || (told.base_speed - base_speed).abs() > 1e-3
+        || (told.speed == told.base_speed) != (speed == base_speed)
+        || (told.speed >= INSTANT_ADAPT_SPEED) != (speed >= INSTANT_ADAPT_SPEED);
+    if speed_logged {
         info!("eye adaptation: speed {speed:.2} EV/s (Eye Adapt Speed {eye_speed:.2})");
-        told.2 = speed;
+        told.speed = speed;
+        told.base_speed = base_speed;
     }
     for mut a in &mut cameras {
         if a.speed_brighten != speed || a.speed_darken != speed {

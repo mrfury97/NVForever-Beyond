@@ -1,0 +1,14 @@
+[[scenario]]
+name = "korean-font-fallback"
+source = "[design] docs/spec-notes/fonts.md §§2.3 and 3: Hangul, jamo and adjacent digits/brackets use the shared CJK fallback in Original and Sharp modes."
+note = "After UTF-8 support is merged, set NVF_CJK_SMOKE_HOME to a disposable home whose [Interface] CjkFontPath points to a font covering Hangul and jamo (e.g. Noto Sans CJK KR). Keep screenshots outside the checkout. The language file is authored test text."
+areas = ["settings", "ui"]
+paths = ["crates/fnv-font/", "engine/nvf-play/src/cjk_font.rs", "engine/nvf-play/src/loading_look.rs", "engine/nvf-play/src/pause.rs", "tools/smoke/fixtures/korean-lang/"]
+requires = ["NVF_CJK_SMOKE_HOME"]
+env = { NVFOREVER_HOME = "{env:NVF_CJK_SMOKE_HOME}", NVF_CODE_PAGE = "65001", NVF_LANG_DIR = "{repo}/tools/smoke/fixtures/korean-lang", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "10.5:menu-font=Sharp,11:menu-font=Original,12:language=한국어,15:menu-font=Sharp", NVF_PLAY_TEST_SHOTS = "14:korean-original.png,17:korean-sharp.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [{ text = "interface: CJK fallback font ", count = 1, label = "the configured Korean font is reused across menu modes" }]
+order = [["setup: game text read as UTF-8 (65001)", "settings: menu-font Original", "language: ko", "settings: menu-font Sharp"]]
+forbid = ["interface: CjkFontPath cannot be read as a font:"]
+manual = "korean-original.png and korean-sharp.png: 'Aa 한글1 (퀘스트2) ㄱ가' is visible with digits and brackets separated from Hangul and no missing-glyph placeholders"

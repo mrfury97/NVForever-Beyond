@@ -1,0 +1,10 @@
+[[scenario]]
+name = "fsr-resize"
+source = "docs/design/fsr-upscaling.md: window resize and Ultra Performance recreate histories and output-sized resources"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/fsr*", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/window_mode.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "fsr-resize-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:21", NVF_PLAY_TEST_SETTINGS = "11:resolution=1600x900,15:fsr-upscaling=Ultra Performance,17:fsr-upscaling=Quality", NVF_PLAY_TEST_PAUSE_MENU = "13:keep" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--fsr", "quality", "--no-voice", "--no-lodgen"]
+run_seconds = 23
+expect = ["FSR 3.1.4: Quality, 853x480 -> 1280x720", "FSR 3.1.4: Quality, 1066x600 -> 1600x900", "FSR 3.1.4: UltraPerformance, 533x300 -> 1600x900", "FSR dispatch active: 3.1.4"]
+forbid = ["FSR dispatch failed", "FSR 3.1 unavailable", "Shader validation error", "Validation Error"]

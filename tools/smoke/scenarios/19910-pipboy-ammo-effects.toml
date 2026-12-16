@@ -1,0 +1,24 @@
+[[scenario]]
+name = "pipboy-ammo-effects"
+source = "[design, #2502] docs/spec-notes/pipboy.md, Ammo effect card lines: the hand-built ITEMS > Ammo card shows each RCIL effect below WG/VAL and clears them when a round without effects is selected. [documented: #2502 round-w2 writer brief, fnvtool esm decode, FalloutNV.esm, main session 2026-11-14] Ammo357MagnumHollowPoint has Damage Bonus Multiply 1.75 and Dam. Thresh. Increase Multiply 3.0; Ammo357Magnum has no RCIL."
+note = "[design / file refs] As perk-jury-rigging, RemoveAllItems at 11 s clears the starting kit before AddItem. menu/model.rs::sort_rows puts .357 Magnum Round before .357 Magnum, Hollow Point; Down selects the latter, Up returns. pipboy/items.rs::draw logs Info with an escaped newline. [hypothesis] Timing follows neighbouring Pip-Boy scenarios, pending runtime smoke."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/pipboy/items.rs", "engine/nvf-play/src/pipboy.rs", "crates/fnv-combat/src/data.rs", "docs/spec-notes/pipboy.md"]
+env = { NVFOREVER_HOME = "", NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "11:call:player:RemoveAllItems,11.3:call:player:AddItem:Ammo357MagnumHollowPoint:24,11.6:call:player:AddItem:Ammo357Magnum:24", NVF_PLAY_TEST_PIPBOY = "15:open,16:page=items,17:tab=4,18:key=down,20:key=up,22:close", NVF_PLAY_TEST_SHOTS = "19:pipboy_ammo_effects.png,21:pipboy_ammo_no_effects.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 25
+expect = [
+  "pipboy: ITEMS Ammo",
+  { re = 'pipboy items: \.357 Magnum, Hollow Point selected: .*effects: Some\("Damage Bonus x1\.75\\nDam\. Thresh\. Increase x3\.00"\), ammo_effects: true', label = "hollow point: both FULL labels, exact multipliers and RCIL order" },
+  { re = 'pipboy items: \.357 Magnum Round selected: .*effects: None, ammo_effects: true', label = "ordinary round: no effect lines" },
+  { re = 'tiles: InventoryMenu page from tiles:', count = 0, label = "the hand-built card path is exercised" },
+  { re = 'pipboy items: \.357 Magnum Round selected: .*effects: Some', count = 0, label = "ordinary round never retains the hollow-point effects" },
+]
+order = [[
+  "pipboy: ITEMS Ammo",
+  { re = 'pipboy items: \.357 Magnum Round selected: .*effects: None, ammo_effects: true' },
+  "test aid: pipboy Key(Down)",
+  { re = 'pipboy items: \.357 Magnum, Hollow Point selected: .*effects: Some\("Damage Bonus x1\.75\\nDam\. Thresh\. Increase x3\.00"\)' },
+  "test aid: pipboy Key(Up)",
+  { re = 'pipboy items: \.357 Magnum Round selected: .*effects: None, ammo_effects: true' },
+]]

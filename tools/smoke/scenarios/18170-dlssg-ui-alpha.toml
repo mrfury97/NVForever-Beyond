@@ -1,0 +1,14 @@
+[[scenario]]
+name = "dlssg-ui-alpha"
+source = "#2317, docs/design/dlss-frame-generation.md \"Per frame\" item 3: NVF_FG_UI_LAYER=0 keeps the UI alpha (R16Float, 1 where the frame differs from its HUD-less copy) tagged with the HUD-less copy and user interface recomposition on, for side-by-side checks against dlssg-ui"
+note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on."
+manual = "Against dlssg-ui: watch the HUD while the view turns (13 to 14 s into play); the scene behind see-through HUD parts stands still in generated frames here. Screenshots cannot show it: they take the real frame, never a generated one."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/fg_ui_layer.rs"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-ui-alpha-home", NVF_FG_UI_LAYER = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "13:220:-6.4,13.2:235:-6.4,13.4:250:-6.4,13.6:265:-6.4" }
+args = ["--cell", "Goodsprings", "--pos=-69814,774,8451", "--heading", "205.5", "--pitch=-6.4", "--play", "--hour", "12", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--no-voice", "--no-lodgen"]
+run_seconds = 22
+expect = [{ re = 'DLSS-G: UI buffer: 1280x720 R16Float UI alpha \(1 where the frame differs from its HUD-less copy, 0 elsewhere\), tagged eValidUntilPresent with the HUD-less copy; user interface recomposition on', label = "the UI alpha tagged" }, { re = 'DLSS-G: options: mode On, .*user interface recomposition on: eOk', label = "recomposition asked for" }, { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok" }]
+forbid = [{ re = '\]\[streamline\]\[error\]', label = "an error from Streamline with the UI alpha" }, { text = "Validation Error", label = "a Vulkan validation error" }, { re = 'DLSS-G: UI buffer \(frame \d+\): ', label = "the UI alpha refused or not drawn" }, { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk" }]

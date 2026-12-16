@@ -1,0 +1,20 @@
+# ------------------------------------------------------------------ script stubs
+
+[[scenario]]
+name = "player-source-commands"
+source = "#2271: authored runtime source calls reach the existing player attribute, fractional reputation and level/menu consumers (docs/spec-notes/player-source-commands.md). Native GECK encoding and original-game parity are unmeasured."
+note = "Passed at tested source 23388a32d on QA image b1f63e37: fnv-game/nvf-play/nvforever opt-level 0/debug 0, default features, 16 MiB stack reserve. Six strict state/sentinel/completion oracles and returned row 73 passed; normal exit 0. Native, optimized-release/performance, profile and whole-mod acceptance remain unmeasured."
+areas = ["scripts"]
+paths = ["crates/fnv-game/src/functions/player_source.rs", "crates/fnv-game/src/functions/reputation.rs", "crates/fnv-game/src/game.rs", "tools/smoke/fixtures/player-source-commands.steps.json"]
+env = { NVF_PLAY_TEST_QUERIES = "{repo}/tools/smoke/fixtures/player-source-commands.steps.json", NVF_PLAY_TEST_QUERIES_AT = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+ends = "run log: the game exited normally"
+expect = [
+  { text = 'script: print "nvf player source attribute delta 1"', count = 1 },
+  { text = 'script: print "nvf player source infamy 3.25"', count = 1 },
+  { text = 'script: print "nvf player source fame 11.5"', count = 1 },
+  { text = 'script: print "nvf player source level delta 1"', count = 1 },
+  { text = 'script: print "nvf player source sentinel 73"', count = 1 },
+  { text = "query job: player-source-commands: 1 steps, 1 rows, 0 errors, written to ", count = 1 },
+]

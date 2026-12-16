@@ -1,0 +1,15 @@
+[[scenario]]
+name = "crouched-npc-weapon"
+source = "docs/outstanding.md §2 Animation (2026-10-20): a sneaking NPC with a weapon out uses the weapon type's crouched equip, aim and unequip clips (sneak1hpaim.kf …); the standing aim's upright legs (priority 25) outranked the crouched idle's (20) (docs/spec-notes/actors.md §9.4, engine/nvforever/src/weapons.rs WeaponHold::set_crouched)"
+note = "in Goodsprings at noon every NPC's weapon is out (--actor-weapons drawn); Ringo (GSRingo, 9mm pistol: 1hp) is brought 300 units north of the player at 3 s, forced to sneak at 5 s (SetForceSneak 1) and let up at 15 s (SetForceSneak 0). The 1hp stance has all three crouched clips [observed: the base meshes archive], so his aim is sneak1hpaim.kf while he sneaks"
+areas = ["actors"]
+paths = ["engine/nvforever/src/weapons.rs", "engine/nvforever/src/sneaking.rs", "crates/fnv-actor/src/weapon.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:RingoRef:player:0:300:0,5:call:RingoRef:SetForceSneak:1,15:call:RingoRef:SetForceSneak:0" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--actor-weapons", "drawn"]
+run_seconds = 22
+expect = [
+  { re = 'actor weapons: .* 1hp: clips \[[^]]*\], crouched \[Equip, Aim, Unequip\]', label = "the pistol stance's crouched clips are loaded with it" },
+  { re = 'sneaking: RingoRef \S+ crouches and sneaks', label = "Ringo crouches (SetForceSneak)" },
+  { re = 'crouched weapon: Actor 00104C7D .* 1hp Aim plays .*\\sneak1hpaim\.kf', label = "crouched, Ringo holds his pistol with the crouched aim" },
+  { re = 'sneaking: RingoRef \S+ stands up', label = "Ringo stands up again" },
+]

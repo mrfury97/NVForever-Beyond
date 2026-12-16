@@ -1,0 +1,11 @@
+[[scenario]]
+name = "goodbye-after-caravan"
+kind = "tool"
+source = "owner playtest list 4 item 22: Johnson Nash's topic list ends with a Goodbye; a Goodbye line with an end script (CaravanOffer) does not hold the generic GOODBYE back (fnv-game dialogue.rs build_choices)"
+areas = ["dialogue"]
+paths = ["crates/fnv-game/src/dialogue.rs"]
+commands = [["dialogue", "talk", "--schema", "schemas/fnv", "--actions", "tools/smoke/actions/nash-goodbye.actions.json", "{data}", "FalloutNV.esm"]]
+expect = [
+  { json = "events.?kind=choices_offered.choices.*.topic_edid", equals = "CaravanOffer" },
+  { json = "events.?kind=choices_offered.choices.*.topic_edid", equals = "GOODBYE" },
+]

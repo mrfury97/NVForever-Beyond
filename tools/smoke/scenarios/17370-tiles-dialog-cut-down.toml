@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-dialog-cut-down"
+source = "[design] docs/spec-notes/dialogue-menu.md §6.5: a tree that lacks a tile the model needs gives the hand-built menu, a warning once, and a later conversation that builds the whole file is drawn from it again"
+note = "the script aid unloads the line's tile from the built menu at 24 s, as the console does not open during a conversation, standing in for a mod's cut-down file: a smoke run has no such mod folder. A file missing altogether or a template lacking a piece is the unit tests'"
+areas = ["ui", "dialogue"]
+paths = ["engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/dialogue_menu.rs", "engine/nvf-play/src/tiles/draw.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "DialogMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave;55:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "22", NVF_PLAY_TEST_SCRIPT = "24:call:-:UnloadUIComponent:\"DialogMenu/NOGLOW_BRANCH/DM_SpeakerText\"", NVF_PLAY_TEST_SHOTS = "26:tiles_dialog_by_hand.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 85
+expect = [
+  { re = 'script: test aid calls UnloadUIComponent', label = "the tile goes" },
+  { text = "DialogMenu drawn by hand: DialogMenu/NOGLOW_BRANCH/DM_SpeakerText missing", count = 1, label = "said once" },
+  { text = "dialogue menu: [Tab] Goodbye shown at the left of the choices", min = 1, label = "the hand-built menu takes over" },
+  { re = 'tiles: DialogMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', min = 2, label = "before it, and in the next conversation from a new tree" },
+]

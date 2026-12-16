@@ -1,0 +1,29 @@
+[[scenario]]
+name = "volumetric-clouds-taa-turn"
+source = "[design, #3032] engine/nvforever/src/medium.rs, medium_trace.wesl, medium_resolve.wesl: the volumetric medium's default mode under native TAA at a fixed 1280x720, with the view turning at 60 degrees a second (NVF_PLAY_DEBUG_MEDIUM_TURN) so the reprojection, the clamp and the cut test run, at the level High: the buffer at two fifths (512x288) and its 171x96 trace target are made, both passes' pipelines compile, the trace pass draws, and the flat layers give way only after the proxy's pipeline is ready, without a shader, pipeline or rendering error. The look of the turn is checked in pictures by hand"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium*", "engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/cloud_noise.rs", "engine/nvforever/src/taa.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_DEBUG_MEDIUM_TURN = "60" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--size", "1280x720", "--graphics-only", "volumetric-clouds-high,taa"]
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid)."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+run_seconds = 20
+expect = [
+  { text = "debug switch NVF_PLAY_DEBUG_MEDIUM_TURN: the view turns 60.0 degrees a second", label = "the turn aid is on" },
+  { text = "volumetric clouds: level High (far buffer scale 2.5, probe spacing x1)", count = 1, label = "the level named is in force" },
+  { text = "volumetric medium: far buffer 512x288 (two fifths of the main pass's render size), one ray in nine a frame into 171x96", label = "two fifths of 1280x720, one ray per 3x3 tile" },
+  { text = "volumetric medium: trace pass drawn (512x288 buffer, render size 1280x720, one ray in nine into 171x96, reconstructed; view: 1 samples, jittered)", label = "both passes drew, at two fifths of the render size, on a single-sampled jittered view" },
+  { re = 'graphics: light glow, temporal anti-aliasing, volumetric clouds$', label = "TAA is the anti-aliasing in force (not the multisampling)" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_resolve_pipeline', label = "the reconstruction compiles" },
+]
+order = [[
+  { re = 'pipeline \d+ ready after \d+ ms: volumetric_clouds_pipeline', label = "the proxy's own pipeline is ready" },
+  { text = "volumetric medium: far buffer 512x288 written whole and volumetric_clouds_pipeline ready, the clouds drawn from it", label = "before the flat layers give way" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the medium under TAA" },
+  { re = 'pipeline \d+ failed after \d+ ms: (medium_|volumetric_clouds_pipeline)', label = "a pipeline of the medium or the proxy failed under TAA" },
+  { text = "volumetric medium: hand-back to the flat layers", label = "the volume handed back to the flat layers while turning under TAA (a false hand-back)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good under TAA" },
+  { text = "failed to process shader", label = "a shader that does not build under TAA" },
+]

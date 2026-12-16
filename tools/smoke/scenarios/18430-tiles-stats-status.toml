@@ -1,0 +1,27 @@
+[[scenario]]
+name = "tiles-stats-status"
+source = "[design] pipboy.md section 5.1.3, issue 1513: with [UI] TileMenus=StatsMenu the Status tab is drawn from stats_menu.xml: the limbs' meters and pictures, the hints' lines, the sub-pages through their tiles; a Stimpak by its hint and by a limb's bar [owner 2026-10-23], the Doctor's Bag by its hint"
+note = "the console gives a Stimpak's and a bag's worth, hurts the left arm to 40 and takes 50 health; the points are canvas units [the original's places, not clicked in its capture: hints at 860, sub-pages at 92, the left arm's bar in its 565.88, 194, 256 x 38]. E at 39.5 s on the bag with no limb hurt: refused once. Shots: compare tiles_status_* with tiles_status_off_* at the same times."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "22:player.AddItem 15169 3;22.3:player.AddItem CB05C 1;22.6:player.DamageAV LeftAttackCondition 60;22.9:player.DamageAV Health 50;23.5:close", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=0,29:click=860:146,31:click=650:213,33:click=860:250,35:click=92:188,37:click=92:240,39:click=92:136,41:close", NVF_PLAY_TEST_KEYS = "39.5:e", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_SHOTS = "28:tiles_status_cnd.png,36:tiles_status_rad.png,38:tiles_status_eff.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 44
+expect = [
+  { re = 'tiles: StatsMenu Status CND from tiles: 0 rows, .*limbs 1 1 0\.4 1 1 1, hints \(\d+\) Stimpak \[S\] lit and \(\d+\) .*\[E\] lit, rads \d+, hardcore off, device$', min = 1, label = "the meters as fractions, each hint a count, the record's name and the key" },
+  { text = "StatsMenu drawn by hand", count = 0, label = "the file has every name Status needs" },
+  { text = "tiles: StatsMenu Hint(0) on its tiles", count = 1, label = "the Stimpak's hint, through its tile" },
+  { re = 'pipboy stats: used Stimpak on the body \(\d+ left\)', label = "used on the body" },
+  { re = 'tiles: pointer over StatsMenu/\S*stats_player_leftarm_pct ', min = 1, label = "the point is on the bar's own tile, not the container under it" },
+  { text = "tiles: StatsMenu Limb(2) on its tiles", count = 1, label = "the left arm's bar, through its tile [owner 2026-10-23]" },
+  { re = 'pipboy stats: used Stimpak on the left arm \(\d+ left\)', label = "a Stimpak on that limb" },
+  { text = "tiles: StatsMenu Hint(1) on its tiles", count = 1, label = "the bag's hint, through its tile" },
+  { re = '''pipboy stats: used Doctor's Bag on the body''', label = "the bag used" },
+  { re = '''pipboy stats: Doctor's Bag not used: no limb is hurt''', count = 1, label = "E acted once: the file's binding of it does not use the bag a second time" },
+  { text = "tiles: StatsMenu Sub(1) on its tiles", count = 1, label = "RAD's button" },
+  { re = 'tiles: StatsMenu Status RAD from tiles: .*hints (\(\d+\) )?RadAway \[A\] dim and (\(\d+\) )?Rad-X \[X\] dim,', min = 1, label = "RAD's own hints, a count only when some are carried; not used from here, so dim" },
+  { text = "tiles: StatsMenu Sub(2) on its tiles", count = 1, label = "EFF's button" },
+  { re = 'tiles: StatsMenu Status EFF from tiles: ', min = 1, label = "EFF drawn from tiles" },
+  { text = "tiles: StatsMenu Sub(0) on its tiles", count = 1, label = "back on CND" },
+]
+order = [[{ text = "tiles: StatsMenu Hint(0) on its tiles" }, { text = "tiles: StatsMenu Limb(2) on its tiles" }, { text = "tiles: StatsMenu Hint(1) on its tiles" }, { text = "tiles: StatsMenu Sub(1) on its tiles" }, { text = "tiles: StatsMenu Sub(2) on its tiles" }, { text = "tiles: StatsMenu Sub(0) on its tiles" }, "pipboy: down"]]

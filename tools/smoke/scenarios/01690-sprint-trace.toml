@@ -1,0 +1,18 @@
+[[scenario]]
+name = "sprint-trace"
+source = "#3000 (engine/nvforever/src/player_body.rs MotionTrace, engine/nvforever/src/sprint_view.rs; docs/design/player-body.md §1.4a.4): a frame-by-frame trace of the first-person view and gun through a sprint with the 10mm pistol out (the sprint pose easing in, the bigger bob), Crouch/Sneak pressed mid-sprint (eased out), standing up and sprinting again until the AP runs out, and the out-of-breath breathing standing still after it, for finding steps and pops (tools/smoke/motion_trace.py reads it)"
+note = "NVF_SPRINT_AP_PER_SECOND=15 so the second sprint runs out of AP within the run. Sprint has no key by default (#3000, the maintainer's decision on #3002): the pause menu's Controls tab binds it to G at 3 s"
+areas = ["player-body"]
+paths = ["engine/nvf-play/src/sprint.rs", "engine/nvforever/src/sprint_view.rs", "engine/nvforever/src/head_bob.rs", "engine/nvforever/src/view_sway.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_SPRINT_AP_PER_SECOND = "15", NVF_PLAY_TEST_PAUSE = "2:4", NVF_PLAY_TEST_SETTINGS = "3:bind:Sprint=G", NVF_PLAY_TEST_MOTION_TRACE = "sprint-trace.csv", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "4:weapon,11:sneak,13:sneak", NVF_PLAY_TEST_MOVE = "7:1:0,21:0:0", NVF_PLAY_TEST_KEYS = "8:g:12" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--sprint", "--movement-inertia", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 30
+expect = [
+  { text = "motion trace: writing", label = "the trace is written" },
+  { text = "controls: Sprint bound to G (was None)", label = "the run binds Sprint (no key by default, #3000: the maintainer's decision on #3002) on the Controls tab" },
+  { re = 'sprint: started', label = "the sprint starts" },
+  { re = 'sprint: ended \(sneaking\)', label = "Crouch/Sneak ends it" },
+  { re = 'sprint: ended \(out of AP\)', label = "the second sprint runs out of AP" },
+  { re = 'sprint: out of breath, strength', label = "and leaves the player out of breath" },
+  { re = 'player body summary: weapon sway on', label = "the run reached its end" },
+]

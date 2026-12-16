@@ -1,0 +1,12 @@
+[[scenario]]
+name = "bison-steve-rubble-dip-walk-out"
+source = "issue #7876 (docs/spec-notes/physics.md §6.9.5): the same dip in the Bison Steve Hotel's rubble, walking"
+areas = ["physics", "controls"]
+paths = ["crates/fnv-phys/src/character.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "7:1071:-3130:580", NVF_PLAY_TEST_LOOK = "7:0:0", NVF_PLAY_TEST_MOVE = "8:1:0:walk,11:0:0" }
+args = ["--cell", "BisonSteve02", "--play", "--pos=1071,-3130,580", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'test aid: movement keys forward 1 right 0 walking, feet at \(10[67]\d, -31[23]\d, 55\d\)', label = "the player starts in the dip under the slab" },
+  { re = 'test aid: movement keys forward 0 right 0, feet at \(10\d\d, -(2\d{3}|30[0-4]\d), 54\d\)', label = "walking north, over the chunk and out to the hallway floor (y past -3050, z 544)" },
+]

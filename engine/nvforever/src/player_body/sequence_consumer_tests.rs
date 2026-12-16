@@ -182,7 +182,7 @@ fn authored_rig(world: &mut World, view: View, root_x: f32) -> OwnedRig {
         holstered_weapon: None,
         furniture_logged: None, idle_weapon_logged: None,
         attached: None,
-        weapon_model: None,
+        weapon_model: None, weapon_root: Transform::IDENTITY,
         weapon_emitter: None,
         weapon_materials: None,
         weapon_parts: vec![],

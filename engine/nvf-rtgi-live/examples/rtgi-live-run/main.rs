@@ -70,7 +70,7 @@ fn arguments(mut rest: impl Iterator<Item = OsString>) -> Result<Args> {
     let gather = GatherConfig { threads, limits, ..GatherConfig::default() };
     // A sparse room can need a much larger atlas than its reached set. Cap the packed atlas at 256 MiB.
     let config = SolveConfig { gather, atlas_bytes: 256 << 20, ..SolveConfig::default() };
-    let live = Config { emission: gather.emission, ..Config::default() };
+    let live = Config { emission: gather.emission, emission_gain: gather.emission_gain, ..Config::default() };
     let mut args = Args {
         folders: Vec::new(),
         reach: false,

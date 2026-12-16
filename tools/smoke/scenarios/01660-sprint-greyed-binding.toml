@@ -1,0 +1,15 @@
+[[scenario]]
+name = "sprint-greyed-binding"
+source = "#3000 (engine/nvf-play/src/stance.rs binding_greyed, engine/nvf-play/src/pause.rs; docs/settings-reference.md Controls): with Sprint off (the default) its binding on the Controls tab is greyed and cannot be rebound; a control of the game's still rebinds"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/stance.rs", "engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/pause.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "5:10", NVF_PLAY_TEST_SETTINGS = "6:controls,7:bind:Sprint=K,8:bind:Jump=J" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 11
+expect = [
+  { text = "controls: Sprint not changed: greyed (Turn on Sprint in NVF Features > Advanced Movement first.)", label = "the greyed Sprint binding is not rebound" },
+  { text = "controls: Jump bound to J (was Space)", label = "a game control still rebinds" },
+]
+forbid = [
+  { text = "controls: Sprint bound to", label = "nothing binds a greyed control" },
+]

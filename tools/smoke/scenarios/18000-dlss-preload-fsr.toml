@@ -1,0 +1,22 @@
+[[scenario]]
+name = "dlss-preload-fsr"
+source = "#2198, docs/design/dlss-upscaling.md: NVF_DLSS_PRELOAD=1 loads Streamline with FSR chosen; FSR Quality and FSR's frame generation then run with the device made through Streamline's interposer, and DLSS never evaluates"
+note = "needs NVF_DLSS_DIR (NVIDIA's files)"
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/fsr*", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/fg_presenter.rs", "engine/vendor/wgpu-ffx/**"]
+requires = ["NVF_DLSS_DIR"]
+env = { WGPU_BACKEND = "vulkan", NVF_DLSS_PRELOAD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MOVE = "4:0:1,9:0.5:-1" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--fsr", "quality", "--frame-generation", "--no-voice", "--no-lodgen"]
+run_seconds = 20
+expect = [
+  "upscaler: FSR 3.1 Quality chosen at start; NVF_DLSS_PRELOAD=1: Streamline loaded before the renderer all the same",
+  "DLSS: route: interposer (the Vulkan instance was made through sl.interposer.dll)",
+  "upscaler: FSR 3.1 Quality asked for, FSR 3.1 Quality draws",
+  "FSR 3.1.4: Quality, 853x480 -> 1280x720, frame generation on",
+  "FSR dispatch active: 3.1.4, 853x480 -> 1280x720",
+  "frame generation active: 1280x720, generated frame presented first, the real frame second",
+  { re = 'frame generation: [1-9]\d* real frames and [1-9]\d* generated in ', label = "generated frames presented through the interposer's device" },
+  { text = "DLSS: evaluates: 0 ok, 0 failed", label = "DLSS never evaluated" },
+  "DLSS: shutdown done: Streamline down before the Vulkan device and instance were released",
+]
+forbid = [{ text = "DLSS: evaluate active", label = "a DLSS evaluate with FSR chosen" }, { re = 'graphics: DLSS \w+ active', label = "DLSS put on the camera" }, { text = "frame generation: on but not running", label = "frame generation held off" }, { text = "FSR dispatch failed", label = "FSR failing" }, { text = "FSR 3.1 unavailable", label = "FSR unavailable through the interposer" }, { text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }]

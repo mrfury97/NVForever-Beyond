@@ -772,6 +772,9 @@ fn terrain_parallax_composes_with_every_folded_variant_and_is_absent_without_its
         let on = compose(&modules, entry, &terrain_defs(bindless, false, height, anti, true));
         assert!(!off.contains("parallax_shift") && !off.contains("layer_height"), "bindless={bindless} height={height} anti={anti}: no march without the def");
         assert!(on.contains("parallax_shift") && on.contains("layer_height"), "bindless={bindless} height={height} anti={anti}: the march with it");
+        // #7343: under anti-tiling the march is the one over the frozen taps, and only there.
+        assert_eq!(on.contains("parallax_shift_taps"), anti, "bindless={bindless} height={height} anti={anti}: the march over the taps with anti-tiling only");
+        assert!(!off.contains("parallax_shift_taps"));
         assert!(declaration_difference(&declarations(&on), &declarations(&off)).is_some());
         if !bindless {
             // Without bindless every texture is its own binding: the height maps are read
@@ -787,16 +790,83 @@ fn terrain_parallax_composes_with_every_folded_variant_and_is_absent_without_its
             compose(&modules, entry, &defs);
         }
         // #6075: Physical lighting adds the parallax self-shadow wherever the def composes
-        // (the game never asks for the def with anti-tiling: terrain.rs `parallax_def`), and
-        // display-value mode holds none of it.
+        // (with anti-tiling too since #7343, from the moved taps: terrain.rs
+        // `the_anti_tiled_march_is_the_plain_march_over_the_frozen_taps`), and display-value
+        // mode holds none of it, anti-tiled or not.
         assert!(!on.contains("parallax_self_shadow"), "bindless={bindless} height={height} anti={anti}: no POM self-shadow in display-value mode");
         let mut phys_defs = terrain_defs(bindless, false, height, anti, true);
         phys_defs.push("NVF_PHYSICAL_PBR".into());
         let phys_on = compose(&modules, entry, &phys_defs);
         assert!(phys_on.contains("parallax_self_shadow"), "bindless={bindless} height={height} anti={anti}: POM self-shadow under Physical lighting");
+        // #7403: the contrast curve and its uniform read compose with the march under both
+        // lightings (the self-shadow takes its heights from the same reader), and are absent
+        // without the def.
+        for f in ["parallax_contrast_height", "parallax_contrast("] {
+            assert!(!off.contains(f), "bindless={bindless} height={height} anti={anti}: no {f} without the def");
+            assert!(on.contains(f) && phys_on.contains(f), "bindless={bindless} height={height} anti={anti}: {f} under Display and Physical lighting");
+        }
     }}
     // A bake copy never takes the def (terrain.rs `parallax_def`), but the variant composes.
     compose(&modules, entry, &terrain_defs(true, true, false, false, true));
+}
+
+/// #7343 ("with anti-tiling off, exactly as before"; "with Terrain parallax off nothing
+/// changes"): terrain.wesl as it was before the march over the anti-tiling taps is rebuilt
+/// from today's file by taking that change's code back out (each piece found once: the march
+/// `parallax_shift_taps`, the anti-tiled path's march and re-reads, its taps' `var`, and the
+/// plain march's `!TERRAIN_ANTI_TILING` fence), and every variant without both
+/// TERRAIN_PARALLAX and TERRAIN_ANTI_TILING composes to the same declarations from either,
+/// each verbatim, bindless or not, with and without height blending, under Display and
+/// Physical lighting. With both defs they differ: today's marches over the taps.
+///
+/// What it does not prove, as `nif_forward_composes_with_the_authored_debug_defs_and_is_unchanged_without_them`
+/// says of its own reference: the rebuilt file is made from today's, so an unconditional edit
+/// would be in both; the change's other lines are comments (git history holds the old file).
+#[test]
+fn terrain_without_both_parallax_and_anti_tiling_composes_as_before_the_tap_march() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let now = std::fs::read_to_string(manifest.join("src/terrain.wesl")).unwrap().replace("\r\n", "\n");
+    let cut = |text: &str, from: &str, to: &str| -> String {
+        assert_eq!(text.matches(from).count(), 1, "`{from}` once");
+        let start = text.find(from).unwrap();
+        let end = start + text[start..].find(to).unwrap_or_else(|| panic!("`{to}` after `{from}`"));
+        format!("{}{}", &text[..start], &text[end..])
+    };
+    let swap = |text: &str, from: &str, to: &str| -> String {
+        assert_eq!(text.matches(from).count(), 1, "`{from}` once");
+        text.replace(from, to)
+    };
+    let mut before = cut(&now, "// The march under anti-tiling (#7343): ", "// 5-step Tatarchuk");
+    before = cut(&before, "            // #7343: parallax over the frozen taps.", "            // Colour and normal with the same weights; a normal map read only where its");
+    before = swap(&before, "            @if(!TERRAIN_PARALLAX) let taps = terrain_taps(fp.uv);\n            @if(TERRAIN_PARALLAX) var taps = terrain_taps(fp.uv);\n", "            let taps = terrain_taps(fp.uv);\n");
+    before = swap(&before, "    @if(TERRAIN_PARALLAX && !TERRAIN_ANTI_TILING && VERTEX_UVS_A && VERTEX_TANGENTS) {\n", "    @if(TERRAIN_PARALLAX && VERTEX_UVS_A && VERTEX_TANGENTS) {\n");
+    for gone in ["parallax_shift_taps(", "anti_shift", "pom_shadow_taps = taps;", "var taps"] {
+        assert!(!before.contains(gone), "`{gone}` taken out");
+    }
+    let entry = "embedded://nvforever/terrain.wesl";
+    let with = |source: &str| -> Vec<(String, String)> {
+        let mut modules = terrain_modules();
+        modules.iter_mut().find(|(p, _)| p == entry).expect("terrain.wesl").1 = source.to_string();
+        modules
+    };
+    let (today, old) = (with(&now), with(&before));
+    for bindless in [false, true] { for height in [false, true] { for physical in [false, true] {
+        for (anti, parallax) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut defs = terrain_defs(bindless, false, height, anti, parallax);
+            if physical {
+                defs.push("NVF_PHYSICAL_PBR".into());
+            }
+            let key = format!("bindless={bindless} height={height} physical={physical} anti={anti} parallax={parallax}");
+            let (a, b) = (compose(&today, entry, &defs), compose(&old, entry, &defs));
+            let difference = declaration_difference(&declarations(&a), &declarations(&b));
+            if anti && parallax {
+                assert!(difference.is_some(), "{key}: both defs march over the taps now");
+                assert!(a.contains("parallax_shift_taps") && !b.contains("parallax_shift_taps"), "{key}");
+            } else if let Some(d) = difference {
+                panic!("{key}: not the shader before #7343; {d}");
+            }
+        }
+    }}}
 }
 
 fn capture_source(colours: bool, uvs: bool) -> String {

@@ -1,0 +1,10 @@
+[[scenario]]
+name = "softlock-hh-daniel-side-save"
+source = "issue #7008: the first half of a round trip; softlock-hh-daniel-side-load loads the save made during the 30 s wait after Daniel's line, so run them together"
+note = "the console plays Daniel's line's end script at 3 s with the timer's 30 s and saves at 6 s, the controls off; NVFOREVER_HOME keeps the run off the real saves"
+areas = ["quests", "save"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/functions/ai_state.rs", "crates/fnv-game/src/functions/actor.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVFOREVER_HOME = "hh-daniel-side-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "3:startquest NVDLC02MQ05Timer;set NVDLC02MQ05Timer.ftimer to 30;set NVDLC02MQ05Timer.bruntimer to 1;disableplayercontrols;startquest NVDLC02MQ05;setstage NVDLC02MQ05 10;6:save hh-daniel-side;7:close" }
+args = ["--play", "--world", "NVDLC02ZionCanyon", "--pos=27700,-29000,5100", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 10
+expect = [{ re = 'save: wrote .*hh-daniel-side\.nvfsave \(manual, ', label = "the save made during the wait is written" }]

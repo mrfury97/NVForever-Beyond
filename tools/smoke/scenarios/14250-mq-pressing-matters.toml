@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-pressing-matters"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/pressing-matters.actions.json: Pressing Matters (VMS51): the bottle cap press disabled, Alice pays (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/pressing-matters.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/pressing-matters.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS51 10.running", equals = true, label = "pressing-matters, milestone: VMS51 10: running = true" },
+  { json = "observations.?label=milestone: VMS51 10.stage", equals = 10, label = "pressing-matters, milestone: VMS51 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS51 10.objective.10.displayed", equals = true, label = "pressing-matters, milestone: VMS51 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS51 20.stage", equals = 20, label = "pressing-matters, milestone: VMS51 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS51 20.objective.20.displayed", equals = true, label = "pressing-matters, milestone: VMS51 20: objective.20.displayed = true" },
+  { json = "observations.?label=final: VMS51 100.stage", equals = 100, label = "pressing-matters, final: VMS51 100: stage = 100" },
+  { json = "observations.?label=final: VMS51 100.done.100", equals = true, label = "pressing-matters, final: VMS51 100: done.100 = true" },
+  { json = "observations.?label=final: VMS51 100.completed", equals = true, label = "pressing-matters, final: VMS51 100: completed = true" },
+  { json = "steps.*.error", count = 0, label = "pressing-matters: no step fails" },
+  { json = "given_errors.*", count = 0, label = "pressing-matters: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

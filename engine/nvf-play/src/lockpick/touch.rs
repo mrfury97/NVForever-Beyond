@@ -66,7 +66,7 @@ const SIZE_NAMES: [&str; 4] = ["75%", "100%", "125%", "150%"];
 pub fn active(screen: &LockpickScreen, options: &Options) -> bool {
     options.scheme != Scheme::Off && picking(screen)
 }
-fn picking(screen: &LockpickScreen) -> bool {
+pub(super) fn picking(screen: &LockpickScreen) -> bool {
     screen.0.as_ref().is_some_and(|s| {
         s.help.is_none()
             && s.leaving.is_none()

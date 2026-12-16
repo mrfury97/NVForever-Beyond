@@ -1,0 +1,15 @@
+[[scenario]]
+name = "combat-crouch"
+launch = "ncr-fiends"
+source = "owner request 2026-10-16: NPCs crouch to fire at a distance and stand for close-combat enemies, not predictably (docs/design/combat-ai.md §14.2)"
+note = "the crouch decision is a roll every 1.5-4 s by temperament and distance, so who crouches and how often varies"
+areas = ["combat", "combat-groups"]
+paths = ["engine/nvforever/src/combat_stance.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/combat_tactics.rs", "engine/nvforever/src/attack_anims.rs", "crates/fnv-game/src/functions/senses.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000F36F5:player:-400:600:0,3:moveto:0x000F36F6:player:-200:650:0,3:moveto:0x0015CE0A:player:0:600:0,3:moveto:0x0015CE08:player:200:650:0,3:moveto:0x000FCEB1:player:400:600:0,3:moveto:0x000FD572:player:600:550:0" }
+args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 120
+expect = [
+  { re = 'npc combat: .* crouches (to fire at|behind low cover from) .*\((?P<n>\d+) units away\)', range = [600, 100000], label = "a gunman crouches, never within 600 units" },
+  { re = 'sneaking: .* crouches and sneaks', label = "the crouch reaches the locomotion" },
+  { re = 'npc stance summary: crouched (?P<n>\d+) times', range = [1, 100000], label = "crouches in the stance summary" },
+]

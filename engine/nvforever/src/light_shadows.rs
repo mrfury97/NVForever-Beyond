@@ -85,11 +85,27 @@
 //!   the first-person arms do not. A light of a seamless doors place in slot B or C casts
 //!   from that place's layer instead of 0 and goes back to it when it stops casting
 //!   ([`set_casting`], `place_layers.rs`) [design, #5771].
+//! - **Not the player's body while scripts hold the view** ([`body_casts`],
+//!   [`watch_body_casting`], #6596). With the POV control off (`DisablePlayerControls`'
+//!   fourth flag: "a third-person view is forced into first person", docs/spec-notes/controls.md
+//!   §5.1) the body's shapes (`sky::SHADOW_LAYER`, `sky::BODY_LAYER`) are taken out of every
+//!   casting light's maps, and every light draws again in full when the lock comes and
+//!   goes. The add-ons' slide rooms light their screen from a lamp right behind the
+//!   viewer's head: Old World Blues' `NVDLC03SlideShowLight` (0x0100C6E6, radius 300) stands
+//!   at (2796, 156, 10237), 96 units behind the slideshow trigger's `XMarkerHeading` (2804,
+//!   252, floor 10112) where the player stands facing the screen at y 370 [documented:
+//!   OldWorldBlues.esm, `fnvtool world refs --cell NVDLC03Slideshow`], so the head and
+//!   shoulders threw a shadow twice their size over the middle of the slide [observed:
+//!   smoke `owb-intro-slides-view` with ALCS on, before the fix]. The original casts no
+//!   placed light's shadow at all (above) and draws no body in first person.
 //! - **Light fixtures cast none** ([`LightFixture`], [`skip_fixtures`]): the shapes of a
 //!   model named as a lamp, and of a light's own model, are taken out of every casting
 //!   light's maps, as is a small shape a light sits in or against. The game hangs its
 //!   lights under their lamps, so a lamp's housing threw its shadow, larger than the lamp,
-//!   onto the ceiling over it ([design, #3074]). The sun's shadows keep them.
+//!   onto the ceiling over it ([design, #3074]). The sun's shadows keep them. So is a flat
+//!   shape of any size the light hangs edge-on beside, within its thickness
+//!   ([`edge_on_slab`]): the Lucky 38's ceiling ring blacked out the wall its kicker lights
+//!   (#6060).
 //! - **Near plane** [`NEAR_Z`]: what lies nearer the light than that casts nothing from it,
 //!   so the bulb, shade or flames a light sits in do not black out the room
 //!   [engineering choice; `NVF_LIGHT_SHADOW_NEAR` overrides it for a run].
@@ -417,6 +433,54 @@ pub const FIXTURE_MARGIN: f32 = 16.0;
 /// wall, floor, ceiling or room piece next to a light is never one [engineering choice: the
 /// interior kits' pieces are 256 units and more].
 pub const FIXTURE_RADIUS: f32 = 128.0;
+
+/// A shape of any size is a slab for [`edge_on_slab`] when its thinnest side is no more
+/// than this (game units, about 0.9 m) [engineering choice: the Lucky 38's ceiling ring,
+/// `nvlucky38centerpiecering.nif`, is 55 units thick and 1,380 across (#6060)].
+pub const SLAB_THICKNESS: f32 = 64.0;
+
+/// And no more than this share of its longest side [engineering choice: a slab is flat;
+/// a post or a crate is not].
+pub const SLAB_SHARE: f32 = 0.25;
+
+/// A light beside a slab's edge, at its height, lies no further than this outside the
+/// slab's box (game units, about 46 cm) [engineering choice: the Lucky 38's kicker
+/// 0011DA0E hangs 28 units off the ceiling ring's rim (#6060)].
+pub const SLAB_MARGIN: f32 = 32.0;
+
+/// Whether `light` hangs edge-on beside (or inside) a flat shape: the box `aabb` placed by
+/// `to_world` is a slab ([`SLAB_THICKNESS`], [`SLAB_SHARE`]), the light lies within the
+/// slab's thickness and no more than [`SLAB_MARGIN`] outside its box along its broad sides.
+/// From there the slab's rim, a few units off, takes every ray that runs near the slab's
+/// plane, and a slab as broad as a room shades everything at the light's height: the
+/// Lucky 38's red kicker by the ceiling ring left the elevator wall it lights black but for
+/// one patch where its light found a gap in the ring (#6060, the report's "two lights on
+/// the wall are not casting correctly"). The game casts no shadows of placed lights
+/// (module notes), and a light laid out at a slab's own height was not laid out to be
+/// shaded by it, so the slab is taken out of that light's maps as a fixture is
+/// [engineering choice]. A wall, floor or ceiling the light faces (the light outside its
+/// thickness) keeps casting: only the rays near its plane are the slab's, and from beyond
+/// its face those are all of them.
+pub fn edge_on_slab(light: Vec3, to_world: &bevy::math::Affine3A, aabb: &Aabb) -> bool {
+    let m = to_world.matrix3;
+    let scale = Vec3::new(m.x_axis.length(), m.y_axis.length(), m.z_axis.length());
+    let half = Vec3::from(aabb.half_extents) * scale;
+    let thin = if half.x <= half.y && half.x <= half.z { 0 } else if half.y <= half.z { 1 } else { 2 };
+    if 2.0 * half[thin] > SLAB_THICKNESS || half[thin] > SLAB_SHARE * half.max_element() {
+        return false;
+    }
+    // Far from its sphere: no need for the box.
+    if Vec3::from(to_world.transform_point3a(aabb.center)).distance(light) - half.length() > SLAB_MARGIN {
+        return false;
+    }
+    let local = Vec3::from(to_world.inverse().transform_point3a(light.into()) - aabb.center) * scale;
+    let mut outside = (local.abs() - half).max(Vec3::ZERO);
+    if outside[thin] > 0.0 {
+        return false;
+    }
+    outside[thin] = 0.0;
+    outside.length() <= SLAB_MARGIN
+}
 
 /// The faces of a point light's cube (bit `i` for face `i`).
 const ALL_FACES: u8 = 0b11_1111;
@@ -891,6 +955,9 @@ pub struct Pass {
     pub put_back: u64,
     /// Shapes that moved after they were in the static caches and became dynamic.
     pub promoted: u64,
+    /// Moving casters with no bounds yet left out of faces drawn into the static cache
+    /// ([`moving_caster`]), each once for each such face.
+    pub unbounded: u64,
     /// Faces drawn into the cache quietly (not copied out; composited next).
     pub quiet: u64,
     /// Lights told to draw that the camera lost sight of in the same frame: marked again.
@@ -985,6 +1052,7 @@ impl Plugin for LightShadowsPlugin {
             .add_plugins(ExtractResourcePlugin::<HoldLightShadowMaps>::default())
             .add_systems(PostUpdate, watch_map_textures.before(shadow_lights).run_if(live))
             .add_systems(PostUpdate, classify_casters.before(shadow_lights).run_if(live))
+            .add_systems(PostUpdate, watch_body_casting.before(shadow_lights).run_if(live))
             .add_systems(
                 PostUpdate,
                 // Before Bevy resets this frame's view visibility, so the lights' and the
@@ -1327,7 +1395,7 @@ pub fn pass_summary(p: &Pass, frames: u64) -> String {
     let on = |b: bool| if b { "on" } else { "OFF" };
     let [served, candidates, filed, everywhere] = p.grid;
     format!(
-        "light shadows: performance pass over {frames} frames: lights at steps near/mid/far {:.1}/{:.1}/{:.1} a frame; small-caster cut-off ({}) casters cut {:.1} a frame, marks skipped {:.2} a frame, redraws for a finer step {}; caster grid ({}) {:.2} lamps served a frame, {:.0} candidates each, {filed} meshes filed ({everywhere} for every light); distance fade ({}) {:.1} lights fading a frame; face culling ({}) {:.2} marked faces held out of view a frame; static cache ({}) {:.2} static redraws (faces) a frame, {:.2} dynamic recomposites a frame, {:.2} layer copies a frame, {} faces put back after a static redraw, {} of them drawn quietly, {} shapes became dynamic, {} draws lost out of view; {:.2} marked lights waited a frame for a draw, the longest {} frames; {} redraws for casters not ready ({} views drawn with casters missing, {} while a pipeline was built); {} lights changed cube texture; loading-screen pre-draw ({}) {} lights",
+        "light shadows: performance pass over {frames} frames: lights at steps near/mid/far {:.1}/{:.1}/{:.1} a frame; small-caster cut-off ({}) casters cut {:.1} a frame, marks skipped {:.2} a frame, redraws for a finer step {}; caster grid ({}) {:.2} lamps served a frame, {:.0} candidates each, {filed} meshes filed ({everywhere} for every light); distance fade ({}) {:.1} lights fading a frame; face culling ({}) {:.2} marked faces held out of view a frame; static cache ({}) {:.2} static redraws (faces) a frame, {:.2} dynamic recomposites a frame, {:.2} layer copies a frame, {} faces put back after a static redraw, {} of them drawn quietly, {} shapes became dynamic, {} moving casters without bounds kept out of the cache, {} draws lost out of view; {:.2} marked lights waited a frame for a draw, the longest {} frames; {} redraws for casters not ready ({} views drawn with casters missing, {} while a pipeline was built); {} lights changed cube texture; loading-screen pre-draw ({}) {} lights",
         per(p.steps[0]),
         per(p.steps[1]),
         per(p.steps[2]),
@@ -1350,6 +1418,7 @@ pub fn pass_summary(p: &Pass, frames: u64) -> String {
         p.put_back,
         p.quiet,
         p.promoted,
+        p.unbounded,
         p.lost,
         per(p.waited),
         p.waited_longest,
@@ -1843,6 +1912,32 @@ fn body_layers() -> RenderLayers {
     RenderLayers::from_layers(&[crate::sky::SHADOW_LAYER, crate::sky::BODY_LAYER])
 }
 
+/// Whether the player's body casts the placed lights' shadows: not while scripts have the
+/// POV control off, which holds the view in first person (#6596; module docs, "Not the
+/// player's body while scripts hold the view").
+pub fn body_casts(locks: Option<&nvf_play::control::ControlLocks>) -> bool {
+    !locks.is_some_and(|l| l.pov)
+}
+
+/// When [`body_casts`] changes, every light's maps are drawn again in full: they hold the
+/// body, or lack it, as they were last drawn ([`skip_fixtures`] takes it out of the lists).
+fn watch_body_casting(locks: Option<Res<nvf_play::control::ControlLocks>>, mut state: ResMut<LampShadowState>, mut was: Local<Option<bool>>) {
+    let now = body_casts(locks.as_deref());
+    let before = was.replace(now);
+    if before.is_none_or(|b| b == now) {
+        return;
+    }
+    for lamp in state.lamps.values_mut() {
+        lamp.dirty_all_maps();
+    }
+    let n = state.lamps.len();
+    if now {
+        info!("light shadows: the player's body casts the lights' shadows again ({n} lights drawn again)");
+    } else {
+        info!("light shadows: the player's body casts no light's shadow while scripts hold the view (POV control off; {n} lights drawn again)");
+    }
+}
+
 /// Mark the shapes that move as [`ShadowDynamic`] from the start: skinned shapes, the
 /// player's body's (its layers), and every shape under an actor's or creature's rig (its
 /// weapons, hat, eyes: they follow the skeleton), found from a new shape up its ancestors
@@ -1904,6 +1999,16 @@ struct Lamp {
     map_scale: f32,
 }
 
+/// What the sweep of every caster reads: the meshes removed, every caster, the layered places,
+/// the staged place's hold, and the lamps the RT effects hold slots for (none without them).
+type Sweep<'w, 's> = (
+    RemovedComponents<'w, 's, Mesh3d>,
+    Query<'w, 's, EveryCaster<'static>, EveryCasterFilter>,
+    Query<'w, 's, &'static PlaceLayered>,
+    crate::world::StagedHold<'w, 's>,
+    Option<Res<'w, crate::rt_shadows::RtSlottedLamps>>,
+);
+
 /// What [`shadow_lights`] hands on: the renderer's hold, the loading screen's wait, the
 /// lights shown to Bevy's culling and the idle frames ([`live`]); and the textures' inputs.
 type Outputs<'w> = (
@@ -1950,7 +2055,7 @@ fn shadow_lights(
     skinned: Query<Skinned, Without<NotShadowCaster>>,
     names: Query<&Name>,
     joints: Query<Ref<GlobalTransform>>,
-    (mut removed, every, twins, staged): (RemovedComponents<Mesh3d>, Query<EveryCaster, EveryCasterFilter>, Query<&PlaceLayered>, crate::world::StagedHold),
+    (mut removed, every, twins, staged, rt_slotted): Sweep,
     mut logged: Local<Option<Logged>>,
 ) {
     let _timed = Timed::start(0);
@@ -2005,7 +2110,10 @@ fn shadow_lights(
                     if in_view(view, place.translation(), range) {
                         quick.push((e, r));
                     }
-                } else {
+                } else if !rt_slotted.as_deref().is_some_and(|s| s.contains(e)) {
+                    // A lamp the RT shadows trace (rt_shadows.rs, their hard arm, behind its aid)
+                    // casts no ALC map: its shadow is the traced one; it fades out as any light
+                    // no longer chosen.
                     placed.push((e, r));
                 }
             }
@@ -2915,7 +3023,22 @@ type CasterLists<'a> = (
     Option<&'a SpotLight>,
 );
 
-type Shapes<'a> = (&'a GlobalTransform, &'a Aabb, Has<LightFixture>, Option<&'a nvf_play::RefVisual>, Has<ShadowDynamic>, Has<SkinnedMesh>);
+type Shapes<'a> = (&'a GlobalTransform, Option<&'a Aabb>, Has<LightFixture>, Option<&'a nvf_play::RefVisual>, Has<ShadowDynamic>, Has<SkinnedMesh>, Option<&'a RenderLayers>);
+
+/// Whether a caster in a light's list is a moving one ([`keeps_caster`]): marked
+/// [`ShadowDynamic`] or skinned. A shape with no bounds yet (`NoFrustumCulling` from its
+/// first frame: the meshes spawned under a loading screen, `pipeline_prewarm.rs`, and the
+/// player's body on its first-person layers, `gpu_occlusion.rs`, so Bevy's
+/// `calculate_bounds` gives it no `Aabb` until the mark comes off) is told the same way.
+/// Until #6597 such a shape was kept in every list, the static cache's too [observed
+/// 2026-12-09: smoke `light-shadows-travel-body` counts about 23,000 such entries under the
+/// start's screen and 145 under the travel into the Atomic Wrangler]. That is taken to be
+/// how a player's unposed shadow, arms out, stayed on a wall after a travel with an armour
+/// change until the light's next full redraw (player report on #6597) [hypothesis: the
+/// smoke run's frames did not show the copy on main].
+pub fn moving_caster(dynamic: bool, skinned: bool) -> bool {
+    dynamic || skinned
+}
 
 /// Take the light fixtures out of the shapes Bevy found for each casting light's maps this
 /// frame: every shape marked [`LightFixture`], and a small shape the light sits in or
@@ -2930,9 +3053,13 @@ fn skip_fixtures(
     shown: Res<NvfShadowLightsShown>,
     mut state: ResMut<LampShadowState>,
     mut logged: Local<bevy::ecs::entity::EntityHashSet>,
+    locks: Option<Res<nvf_play::control::ControlLocks>>,
 ) {
     let _timed = Timed::start(1);
     let log = log_fixtures();
+    // While scripts hold the view, the player's body is left out ([`body_casts`]).
+    let body_out = !body_casts(locks.as_deref());
+    let body = body_layers();
     let state = &mut *state;
     for (light, t, seen, cube, spot, point_light, spot_light) in &mut lights {
         if !point_light.is_some_and(|p| p.shadow_maps_enabled) && !spot_light.is_some_and(|s| s.shadow_maps_enabled) {
@@ -2965,6 +3092,7 @@ fn skip_fixtures(
         let (to_static, composite) = state.lamps.get(&light).map_or((0, 0), |s| (s.to_static, s.composite));
         let mut dynamic_in = 0u8;
         let mut cuts = 0u64;
+        let mut unbounded = 0u64;
         let at = t.translation();
         let mut lists: Vec<&mut Vec<Entity>> = Vec::with_capacity(6);
         if let Some(cube) = cube {
@@ -2980,9 +3108,34 @@ fn skip_fixtures(
             let bit = 1u8 << face.min(7);
             let (into_cache, over_cache) = (to_static & bit != 0, composite & bit != 0);
             list.retain(|e| {
-                let Ok((st, aabb, marked, _, dynamic, skinned)) = shapes.get(*e) else { return true };
-                let gap = if marked { None } else { fixture_gap(at, &st.affine(), aabb) };
-                let skip = marked || gap.is_some_and(|g| g <= FIXTURE_MARGIN);
+                let Ok((st, aabb, marked, _, dynamic, skinned, layers)) = shapes.get(*e) else { return true };
+                // The body test comes first: it needs no bounds, and the body's first-person
+                // layers carry `NoFrustumCulling` (no `Aabb`) under occlusion culling and a
+                // loading screen.
+                if body_out && layers.is_some_and(|l| l.intersects(&body)) {
+                    return false;
+                }
+                let dynamic = moving_caster(dynamic, skinned);
+                // A marked fixture is out whether it has bounds or not: a lamp's own model
+                // built under a loading screen has none yet, and would otherwise go into the
+                // lamp's static cache in the pre-draw. Only the gap test needs bounds.
+                if marked {
+                    if log && !skipped.contains(e) {
+                        skipped.push(*e);
+                    }
+                    return false;
+                }
+                // No bounds yet: no gap test and no cut-off, but a moving one is kept out of
+                // the static cache all the same.
+                let Some(aabb) = aabb else {
+                    if dynamic {
+                        dynamic_in |= bit;
+                        unbounded += u64::from(into_cache);
+                    }
+                    return keeps_caster(into_cache, over_cache, dynamic);
+                };
+                let gap = fixture_gap(at, &st.affine(), aabb);
+                let skip = gap.is_some_and(|g| g <= FIXTURE_MARGIN) || edge_on_slab(at, &st.affine(), aabb);
                 if log {
                     if skip && !skipped.contains(e) {
                         skipped.push(*e);
@@ -3001,13 +3154,13 @@ fn skip_fixtures(
                 if small {
                     return false;
                 }
-                let dynamic = dynamic || skinned;
                 if dynamic {
                     dynamic_in |= bit;
                 }
                 keeps_caster(into_cache, over_cache, dynamic)
             });
         }
+        state.pass.unbounded += unbounded;
         if cuts > 0 {
             state.pass.cut_casters += cuts;
             if let Some(s) = state.lamps.get_mut(&light) {
@@ -3027,10 +3180,12 @@ fn skip_fixtures(
                 let all: Vec<String> = v
                     .iter()
                     .filter_map(|e| shapes.get(*e).ok())
-                    .map(|(st, aabb, marked, r, ..)| {
+                    .filter_map(|(st, aabb, marked, r, ..)| aabb.map(|aabb| (st, aabb, marked, r)))
+                    .map(|(st, aabb, marked, r)| {
                         let size = Vec3::from(aabb.half_extents) * 2.0 * st.compute_transform().scale.abs();
                         let gap = fixture_gap(at, &st.affine(), aabb).map_or("large".to_string(), |g| format!("{g:.0}"));
-                        format!("{:08X}{} {:.0}x{:.0}x{:.0} gap {gap}", r.map_or(0, |r| r.0), if marked { " fixture" } else { "" }, size.x, size.y, size.z)
+                        let slab = if edge_on_slab(at, &st.affine(), aabb) { " slab edge-on" } else { "" };
+                        format!("{:08X}{} {:.0}x{:.0}x{:.0} gap {gap}{slab}", r.map_or(0, |r| r.0), if marked { " fixture" } else { "" }, size.x, size.y, size.z)
                     })
                     .collect();
                 if all.is_empty() { "none".to_string() } else { all.join(", ") }
@@ -3807,6 +3962,7 @@ mod tests {
             composited: 40,
             put_back: 5,
             promoted: 2,
+            unbounded: 8,
             quiet: 4,
             lost: 1,
             waited: 25,
@@ -3823,7 +3979,7 @@ mod tests {
         assert!(s.contains("distance fade (on) 2.5 lights fading a frame"), "{s}");
         assert!(s.contains("face culling (on) 0.30 marked faces held out of view a frame;"), "{s}");
         assert!(
-            s.contains("static cache (on) 0.12 static redraws (faces) a frame, 0.40 dynamic recomposites a frame, 0.52 layer copies a frame, 5 faces put back after a static redraw, 4 of them drawn quietly, 2 shapes became dynamic, 1 draws lost out of view; 0.25 marked lights waited a frame for a draw, the longest 3 frames; 6 redraws for casters not ready (9 views drawn with casters missing, 2 while a pipeline was built); 5 lights changed cube texture;"),
+            s.contains("static cache (on) 0.12 static redraws (faces) a frame, 0.40 dynamic recomposites a frame, 0.52 layer copies a frame, 5 faces put back after a static redraw, 4 of them drawn quietly, 2 shapes became dynamic, 8 moving casters without bounds kept out of the cache, 1 draws lost out of view; 0.25 marked lights waited a frame for a draw, the longest 3 frames; 6 redraws for casters not ready (9 views drawn with casters missing, 2 while a pipeline was built); 5 lights changed cube texture;"),
             "{s}"
         );
         assert!(s.ends_with("loading-screen pre-draw (on) 7 lights"), "{s}");
@@ -3877,6 +4033,54 @@ mod tests {
         // face composited with no dynamic caster left is the cache copied back, done.
         assert_eq!(put_back(0b0011, 0b0110), 0b0010);
         assert_eq!(put_back(0, ALL_FACES), 0, "composites are not put back");
+    }
+
+    /// #6597: a moving caster with no bounds yet (spawned with `NoFrustumCulling` under a
+    /// loading screen) stays out of a face drawn into the static cache, and is drawn over it;
+    /// a lamp's fixture model with no bounds yet is out of both (#7101 review).
+    #[test]
+    fn a_moving_caster_without_bounds_stays_out_of_the_static_cache() {
+        assert!(moving_caster(true, false) && moving_caster(false, true) && !moving_caster(false, false));
+        // Into the cache (`into` true), then composited over it.
+        for into in [true, false] {
+            let mut app = App::new();
+            app.init_resource::<NvfShadowLightsShown>().init_resource::<LampShadowState>().add_systems(Update, skip_fixtures);
+            let skin = SkinnedMesh { inverse_bindposes: Handle::default(), joints: Vec::new() };
+            let world = app.world_mut();
+            let at = GlobalTransform::from_translation(Vec3::new(0.0, 0.0, -200.0));
+            // The player's body built under the screen: skinned, no Aabb.
+            let body = world.spawn((at, skin)).id();
+            // One of its rigid parts, marked dynamic, no Aabb.
+            let hat = world.spawn((at, ShadowDynamic)).id();
+            // A static shape of the cell, no Aabb: the cache keeps it.
+            let wall = world.spawn(at).id();
+            // The lamp's own fixture model built under the screen, no Aabb: out of every
+            // face, the cache's and the composite's.
+            let fixture = world.spawn((at, LightFixture)).id();
+            let light = world
+                .spawn((
+                    GlobalTransform::IDENTITY,
+                    ViewVisibility::VISIBLE,
+                    VisibleMeshEntities { entities: vec![body, hat, wall, fixture] },
+                    SpotLight { shadow_maps_enabled: true, ..default() },
+                    CastingLight,
+                ))
+                .id();
+            let mut lamp = test_state(false, 1);
+            (lamp.to_static, lamp.composite) = if into { (1, 0) } else { (0, 1) };
+            world.resource_mut::<LampShadowState>().lamps.insert(light, lamp);
+            app.update();
+            let kept = &app.world().get::<VisibleMeshEntities>(light).unwrap().entities;
+            let state = app.world().resource::<LampShadowState>();
+            if into {
+                assert_eq!(kept, &vec![wall], "only the static shape goes into the cache");
+                assert_eq!(state.pass.unbounded, 2);
+                assert_eq!(state.lamps[&light].dynamic_faces, 1, "the face is composited next, the body put back");
+            } else {
+                assert_eq!(kept, &vec![body, hat], "the moving ones are drawn over the cache");
+                assert_eq!(state.pass.unbounded, 0);
+            }
+        }
     }
 
     #[test]
@@ -4076,6 +4280,37 @@ mod tests {
         assert!(!is_fixture(Vec3::new(0.0, 12.0, 0.0), &Affine3A::IDENTITY, &wall));
     }
 
+    /// #6060: the Lucky 38's kicker 0011DA0E hangs 28 units off the rim of the casino's
+    /// ceiling ring (1,380 across, 55 thick), at the ring's height; the ring took every ray
+    /// to the elevator wall it lights. A slab the light sits edge-on beside is out of its
+    /// maps; one the light faces is not.
+    #[test]
+    fn a_slab_the_light_hangs_edge_on_beside_casts_none_of_its_shadow() {
+        use bevy::math::{Affine3A, Quat};
+        // Bevy's y is up: the ring's box, 0 to 55 units high, as its OBND.
+        let ring = Aabb::from_min_max(Vec3::new(-690.0, 0.0, -691.0), Vec3::new(690.0, 55.0, 691.0));
+        let id = Affine3A::IDENTITY;
+        assert!(edge_on_slab(Vec3::new(6.0, 33.0, 719.0), &id, &ring), "the kicker, 28 units off the rim at its height");
+        assert!(edge_on_slab(Vec3::new(6.0, 33.0, 600.0), &id, &ring), "inside the ring's box");
+        assert!(!edge_on_slab(Vec3::new(6.0, 33.0, 760.0), &id, &ring), "69 units off: the ring keeps its shadow");
+        assert!(!edge_on_slab(Vec3::new(6.0, 95.0, 600.0), &id, &ring), "40 units over it: the light faces it");
+        assert!(!edge_on_slab(Vec3::new(6.0, -20.0, 719.0), &id, &ring), "under its height");
+        // The same ring turned a quarter about up and scaled 0.5: 27.5 thick, 690 across.
+        let placed = Affine3A::from_scale_rotation_translation(Vec3::splat(0.5), Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), Vec3::new(100.0, 200.0, 0.0));
+        assert!(edge_on_slab(Vec3::new(100.0 + 345.0 + 20.0, 210.0, 0.0), &placed, &ring), "turned and scaled, 20 off its rim");
+        assert!(!edge_on_slab(Vec3::new(100.0 + 345.0 + 20.0, 240.0, 0.0), &placed, &ring), "over its scaled height");
+        // A wall piece 256 x 256 x 16: a light 4 units off its face faces it and keeps its
+        // shadow; one beside its end, within its thickness, is edge-on.
+        let wall = Aabb::from_min_max(Vec3::new(-128.0, -128.0, -8.0), Vec3::new(128.0, 128.0, 8.0));
+        assert!(!edge_on_slab(Vec3::new(0.0, 0.0, 12.0), &id, &wall), "off its face");
+        assert!(edge_on_slab(Vec3::new(140.0, 0.0, 2.0), &id, &wall), "beside its end");
+        // Not slabs: a crate (no side thin against the others) and a room piece 100 thick.
+        let crate_box = Aabb::from_min_max(Vec3::splat(-32.0), Vec3::splat(32.0));
+        assert!(!edge_on_slab(Vec3::new(40.0, 0.0, 0.0), &id, &crate_box));
+        let thick = Aabb::from_min_max(Vec3::new(-256.0, -50.0, -256.0), Vec3::new(256.0, 50.0, 256.0));
+        assert!(!edge_on_slab(Vec3::new(270.0, 0.0, 0.0), &id, &thick));
+    }
+
     /// #5771: the lights of the place staged behind a seamless door take none of the lamp
     /// shadows' budget: nobody sees that place, and at its own coordinates its lamps can
     /// stand nearer the camera than the current place's (the Bison Steve hotel's two floors
@@ -4102,5 +4337,87 @@ mod tests {
         let lamps = &app.world().resource::<LampShadowState>().lamps;
         assert!(lamps.contains_key(&here), "the current place's lamp casts");
         assert!(!lamps.contains_key(&there), "the staged place's, nearer, does not");
+    }
+
+    /// #6596: with the POV control off (the Old World Blues intro's DisablePlayerControls
+    /// 1 1 1 1 1 1 1) the player's body casts no placed light's shadow; with it on, or with
+    /// no locks at all, it does.
+    #[test]
+    fn the_body_casts_no_light_shadow_while_scripts_hold_the_view() {
+        use nvf_play::control::ControlLocks;
+        assert!(body_casts(None));
+        assert!(body_casts(Some(&ControlLocks::default())));
+        assert!(body_casts(Some(&ControlLocks { movement: true, looking: true, ..Default::default() })));
+        assert!(!body_casts(Some(&ControlLocks { pov: true, ..Default::default() })));
+        assert!(!body_casts(Some(&ControlLocks::ALL)));
+    }
+
+    /// #6596 with #6597: while the POV control is off, `skip_fixtures` leaves the body's
+    /// shapes out of a light's list whether they have bounds or not (with the Occlusion
+    /// culling row on, or under a loading screen, the body's first-person meshes carry
+    /// `NoFrustumCulling` and no `Aabb`); with the control on they are kept, and other
+    /// shapes are kept either way.
+    #[test]
+    fn skip_fixtures_leaves_the_body_out_with_or_without_bounds() {
+        use nvf_play::control::ControlLocks;
+        for pov in [true, false] {
+            let mut app = App::new();
+            app.init_resource::<NvfShadowLightsShown>()
+                .init_resource::<LampShadowState>()
+                .insert_resource(ControlLocks { pov, ..Default::default() })
+                .add_systems(Update, skip_fixtures);
+            let world = app.world_mut();
+            let at = GlobalTransform::from_translation(Vec3::new(0.0, 0.0, -200.0));
+            // Large enough to be no fixture, so the gap test keeps it.
+            let large = Aabb::from_min_max(Vec3::splat(-200.0), Vec3::splat(200.0));
+            let body = RenderLayers::layer(crate::sky::BODY_LAYER);
+            let body_bounded = world.spawn((at, large, body.clone())).id();
+            let body_unbounded = world.spawn((at, body)).id();
+            let shadow_unbounded = world.spawn((at, RenderLayers::layer(crate::sky::SHADOW_LAYER))).id();
+            let wall = world.spawn((at, large)).id();
+            let wall_unbounded = world.spawn(at).id();
+            let all = vec![body_bounded, body_unbounded, shadow_unbounded, wall, wall_unbounded];
+            let light = world
+                .spawn((
+                    GlobalTransform::IDENTITY,
+                    ViewVisibility::VISIBLE,
+                    VisibleMeshEntities { entities: all.clone() },
+                    SpotLight { shadow_maps_enabled: true, ..default() },
+                    CastingLight,
+                ))
+                .id();
+            world.resource_mut::<LampShadowState>().lamps.insert(light, test_state(false, 1));
+            app.update();
+            let kept = &app.world().get::<VisibleMeshEntities>(light).unwrap().entities;
+            if pov {
+                assert_eq!(kept, &vec![wall, wall_unbounded], "locked: the body is out, bounds or not");
+            } else {
+                assert_eq!(kept, &all, "unlocked: the body casts");
+            }
+        }
+    }
+
+    /// The lock coming and going draws every light's maps again in full (they hold the body,
+    /// or lack it, as last drawn); frames with no change mark nothing.
+    #[test]
+    fn the_pov_lock_coming_and_going_draws_every_light_again() {
+        use nvf_play::control::ControlLocks;
+        let mut app = App::new();
+        app.init_resource::<LampShadowState>().init_resource::<ControlLocks>().add_systems(Update, watch_body_casting);
+        let lamp = Entity::from_raw_u32(7).unwrap();
+        app.world_mut().resource_mut::<LampShadowState>().lamps.insert(lamp, test_state(false, 0));
+        let dirty = |app: &App| app.world().resource::<LampShadowState>().lamps[&lamp].dirty;
+        let clean = |app: &mut App| app.world_mut().resource_mut::<LampShadowState>().lamps.get_mut(&lamp).unwrap().dirty = 0;
+        app.update();
+        assert_eq!(dirty(&app), 0, "the first frame only notes the state");
+        app.world_mut().resource_mut::<ControlLocks>().pov = true;
+        app.update();
+        assert_eq!(dirty(&app), ALL_FACES, "locked: drawn again without the body");
+        clean(&mut app);
+        app.update();
+        assert_eq!(dirty(&app), 0, "still locked: nothing new");
+        app.world_mut().resource_mut::<ControlLocks>().pov = false;
+        app.update();
+        assert_eq!(dirty(&app), ALL_FACES, "unlocked: drawn again with the body");
     }
 }

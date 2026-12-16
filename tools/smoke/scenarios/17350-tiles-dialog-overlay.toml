@@ -1,0 +1,20 @@
+[[scenario]]
+name = "tiles-dialog-overlay"
+source = "[design] docs/spec-notes/dialogue-menu.md §6.3: a two-button message box over the conversation keeps the input through its closing frame: Enter answers it and a press in that second is not also a choice; a later press on the list is accepted"
+note = "the script aid opens the box, as the console does not open during a conversation; two buttons, as --no-messages closes a box that asks nothing. NVF_PLAY_TEST_SCRIPT_MENUS is far later than Enter. The key and the pointer fire on the first frame at or after 28 s on the aids' clocks, so the same frame is what is meant, not proved by the log; the delay keeps the aid from choosing"
+areas = ["ui", "dialogue"]
+paths = ["engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/script_hud.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "DialogMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "30", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "90", NVF_PLAY_TEST_SCRIPT = "25:call:-:MessageBoxEx:\"nvf over|Yes|No\"", NVF_PLAY_TEST_KEYS = "28:enter", NVF_PLAY_TEST_POINTER = "26:853:744:click,27:853:744,28:853:744:click,29:off,32:853:744:click,33:off" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 45
+expect = [
+  { re = 'script: test aid calls MessageBoxEx', label = "the box opens over the conversation" },
+  { re = 'dialogue: choose Some\(\d+\) by tile click', count = 1, label = "of the three presses only the one after the box closed" },
+  { re = 'dialogue: choose Some\(\d+\) by (Enter|click)', count = 0, label = "Enter answered the box, not the list" },
+]
+order = [[
+  { re = 'script: test aid calls MessageBoxEx' },
+  { re = 'script: menu 1001 .*answered' },
+  { re = 'tiles: DialogMenu painted: band 1, name 1, line 0, rows [1-9]' },
+  { re = 'dialogue: choose Some\(\d+\) by tile click' },
+]]

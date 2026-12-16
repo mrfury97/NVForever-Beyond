@@ -1,0 +1,10 @@
+[[scenario]]
+name = "hdr-sdr-fallback"
+source = "docs/design/hdr-output.md: HDR asked for (NVF_HDR=1) on a surface with no Rgba16Float (forced by the test aid NVF_PLAY_TEST_SDR_SURFACE=1, so on any machine) stays SDR: the window says so, the corner text and log line say the screen offers no HDR, and no HDR surface is made"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/hdr.rs", "engine/nvforever/src/hdr_calibrate.rs", "engine/nvforever/src/hdr_expand.wesl", "engine/vendor/bevy_render/src/view/window/**", "engine/vendor/bevy_core_pipeline/src/blit/**", "engine/vendor/bevy_core_pipeline/src/upscaling/**"]
+env = { NVF_HDR = "1", NVF_PLAY_TEST_SDR_SURFACE = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 12
+expect = ["hdr: this surface offers no Rgba16Float; staying SDR", { re = 'hdr: HDR asked for, but (this screen|an X11 window) offers no HDR', label = "the corner text says HDR was asked for and the screen offers none (its reason by window system, #6667)" }]
+forbid = ["hdr: window surface Rgba16Float (scRGB)", "hdr: output on (scRGB)", "Caught rendering error"]

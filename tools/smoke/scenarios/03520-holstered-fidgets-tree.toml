@@ -1,0 +1,15 @@
+[[scenario]]
+name = "holstered-fidgets-tree"
+kind = "tool"
+source = "#2026, docs/spec-notes/idles.md §11.4: the IDLE tree's fidgets with the weapon away, headless (FidgetKind::WeaponAway): an NPC in GeneralIdleFaction and SmokerFaction smokes (NPCSmokingIdle, random < 30) and, when that roll fails, plays the general fidgets (NPCGeneralIdles, random < 1); a Goodsprings settler in neither faction and the player get none. The original (AI observer 2026-11-10): the same NCR trooper base smoked, bit its nails and picked its nose; the settler played nothing"
+note = "SpawnOVSewerNCRTrooper1Gun's placed reference (0012CB7B), GoodspringsSettler01Ref (GSSettlerAAM) and the player, the weapon left away, the tree asked 2,000 times each without replay delays: about 30% smoking, about 0.7% general (70% x 1%)"
+areas = ["idles"]
+paths = ["crates/fnv-game/src/idles.rs", "crates/fnv-game/src/data.rs", "crates/fnvtool/src/actor_fidgets.rs"]
+commands = [
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "SpawnOVSewerNCRTrooper1Gun", "--actor", "GoodspringsSettler01Ref", "--actor", "player", "--weapon-away", "--checks", "2000"],
+]
+expect = [
+  { json = "actors.*.by_idle.NPCSmokingIdle", schema = "fnv.actor.fidgets/1", range = [450, 750], count = 1, label = "the trooper (SmokerFaction) smokes at about 30% of checks" },
+  { json = "actors.*.by_parent.NPCGeneralIdles", schema = "fnv.actor.fidgets/1", range = [3, 40], count = 1, label = "the trooper (GeneralIdleFaction) plays the general fidgets now and then (about 14 of 2,000)" },
+  { json = "actors.*.fidgets", schema = "fnv.actor.fidgets/1", equals = 0, count = 2, label = "the settler (neither faction) and the player: none" },
+]

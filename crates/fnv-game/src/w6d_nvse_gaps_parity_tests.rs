@@ -97,6 +97,36 @@ fn cripple_limb_covers_indices_0_through_6_including_brain_condition() {
     assert_eq!(qn(&mut g, "player.GetActorValue BrainCondition"), 0.0);
 }
 
+/// #7045: TogglePipBoyLight and the engine's light (its flashlight, which detection counts)
+/// are one light. A script's on or off reaches the engine once; the player's switch
+/// reaches the scripts; a script's off still reads 1 in its frame and 0 from the next
+/// [observed: gaps2], the engine's light already off.
+#[test]
+fn toggle_pipboy_light_and_the_engines_light_are_one() {
+    let bytes = [tes4(), top(b"NPC_", &record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]))].concat();
+    let f = build_fixture(&bytes, "PipLight7045.esm");
+    let mut g = game(&f);
+    assert_eq!(g.sync_pipboy_light(false), None, "nothing asked");
+    // A script's on: read at once; the engine's light is switched on, once.
+    q(&mut g, "TogglePipBoyLight 1");
+    assert_eq!(qn(&mut g, "TogglePipBoyLight"), 1.0);
+    assert_eq!(g.sync_pipboy_light(false), Some(true));
+    assert_eq!(g.sync_pipboy_light(true), None, "taken once");
+    // A script's off: the engine's light off at once, the scripts' from the next frame.
+    q(&mut g, "TogglePipBoyLight 0");
+    assert_eq!(g.sync_pipboy_light(true), Some(false));
+    assert_eq!(qn(&mut g, "TogglePipBoyLight"), 1.0, "still on in its frame");
+    assert_eq!(g.sync_pipboy_light(false), None);
+    assert_eq!(qn(&mut g, "TogglePipBoyLight"), 1.0, "the engine's off does not cut the frame short");
+    g.time += 1.0 / 60.0;
+    assert_eq!(qn(&mut g, "TogglePipBoyLight"), 0.0, "off from the next frame");
+    // The player switches the engine's light: the scripts read it.
+    assert_eq!(g.sync_pipboy_light(true), None);
+    assert_eq!(qn(&mut g, "TogglePipBoyLight"), 1.0);
+    assert_eq!(g.sync_pipboy_light(false), None);
+    assert_eq!(qn(&mut g, "TogglePipBoyLight"), 0.0);
+}
+
 fn calc_weapon_fixture() -> Fixture {
     let calc_data = [100i32.to_le_bytes().to_vec(), 100i32.to_le_bytes().to_vec(), f32b(2.0), 20i16.to_le_bytes().to_vec(), vec![10]].concat();
     let mut calc_dnam = vec![0u8; 204];

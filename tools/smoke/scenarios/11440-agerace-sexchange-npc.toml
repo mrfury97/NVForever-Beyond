@@ -1,0 +1,22 @@
+[[scenario]]
+name = "agerace-sexchange-npc"
+source = "outstanding.md §1 row 11 (docs/spec-notes/appearance-changes.md): AgeRace moves an NPC along its race's age links and SexChange changes an NPC's sex; GetIsRace and GetIsSex read the change and the NPC is drawn anew"
+note = "Doc Mitchell is CaucasianOld (RACE 000042C3, younger link Caucasian): AgeRace -1 makes him Caucasian, SexChange without a sex makes him female"
+areas = ["scripts", "console", "actors"]
+paths = ["crates/fnv-game/src/appearance.rs", "crates/fnv-game/src/functions/actor.rs", "crates/fnv-actor/src/resolve.rs", "engine/nvforever/src/appearance.rs", "engine/nvforever/src/actors.rs", "engine/nvforever/src/resurrect.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "14:prid DocMitchellREF;14.3:agerace -1;14.6:getisrace Caucasian;15:sexchange;15.3:getissex female;16:close", NVF_PLAY_TEST_SHOTS = "18:agerace_doc.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  "console: > agerace -1",
+  "appearance: … (DocMitchell) is now Caucasian male: drawn anew",
+  "console: > sexchange",
+  "appearance: … (DocMitchell) is now Caucasian female: drawn anew",
+]]
+expect = [
+  { text = "console: GetIsRace on DocMitchellREF >> 1.00", label = "GetIsRace reads AgeRace's younger race" },
+  { text = "console: GetIsSex on DocMitchellREF >> 1.00", label = "GetIsSex reads SexChange's sex" },
+  { re = 'appearance: 0x[0-9A-F]{8} \(DocMitchell\) is now Caucasian male: drawn anew', label = "Doc is drawn anew after AgeRace (adult, still a man)" },
+  { re = 'appearance: 0x[0-9A-F]{8} \(DocMitchell\) is now Caucasian female: drawn anew', label = "Doc is drawn anew as a woman" },
+]
+manual = "agerace_doc.png: Doc Mitchell drawn with the adult Caucasian head and a woman's body"

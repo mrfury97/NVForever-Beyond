@@ -8,7 +8,7 @@ REPO=Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(REPO/'tools/smoke'))
 sys.path.insert(0,str(REPO/'tools/smoke/fixtures/attach-model-owned'))
 from smoke import runner,cli
-from smoke.scenarios import load_text
+from smoke.scenarios import load
 from smoke.plan import plan
 import prepare
 HOME='NVF_PLAY_TEST_ATTACH_MODEL_HOME'
@@ -20,7 +20,7 @@ class AttachOwnedInputs(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory(prefix='nvf owned attach with spaces ');self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
         self.manifest=prepare.create(self.root/'owned view');self.mf=self.root/'owned view/OWNED-ASSET-VIEW.json';self.digest=prepare.sha(self.mf)
         self.data=Path(self.manifest['data']);self.home=Path(self.manifest['home']);self.out=self.root/'out';self.out.mkdir()
-        self.suite=load_text((REPO/'tools/smoke/scenarios.toml').read_text(encoding='utf-8'), (REPO/'tools/smoke/scenarios.toml').parent)
+        self.suite=load(REPO/'tools/smoke/scenarios')
         selected=[s for s in self.suite.scenarios if s.name==NAME];self.assertEqual(len(selected),1,'register exact reviewed table before this test runs')
         self.launch=plan(self.suite,selected)[0]
         child=self.root/'record.py';child.write_text("""import json,os,sys,hashlib

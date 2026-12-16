@@ -239,6 +239,9 @@ fn extract_water_probe(source: Extract<Res<WaterProbe>>, mut probe: ResMut<Water
 /// buffer for readback after the render graph. Never reset the asset itself: the
 /// materials keep the same GPU buffer bound across frames.
 fn reset_water_pixels(probe: Res<WaterProbe>, buffers: Res<RenderAssets<GpuShaderBuffer>>, queue: Res<RenderQueue>) {
+    if !crate::water::water_seen_buffer_enabled() {
+        return;
+    }
     if let Some(buffer) = probe.buffer.and_then(|id| buffers.get(id)).filter(|_| probe.target.is_some()) {
         queue.write_buffer(&buffer.buffer, 0, &probe.sample(0).bytes());
     }
@@ -346,8 +349,22 @@ impl WaterPixels {
     }
 }
 
+/// Resolve GPU visibility state for `update_reflection`. When the fragment
+/// `water_seen` storage write is omitted (Android Early-Z path, `#7983`), GPU readback
+/// cannot observe drawn water pixels, so fall back to [`GpuWater::Unavailable`] and rely
+/// on CPU frustum visibility (`seen`) rather than suppressing reflections with a zero count.
+fn gpu_visibility_state(pixels: &WaterPixels, now: f32, readback_written_by_shader: bool) -> GpuWater {
+    if !readback_written_by_shader {
+        return GpuWater::Unavailable;
+    }
+    pixels.state(now)
+}
+
 /// Follow the shared counter asset. Old observers cannot deliver into a new probe.
 fn read_water_pixels(mut commands: Commands, cache: Res<WaterCache>, mut px: ResMut<WaterPixels>) {
+    if !crate::water::water_seen_buffer_enabled() {
+        return;
+    }
     #[cfg(target_os = "android")]
     {
         if let Some(counter) = cache.seen_counter() {
@@ -645,6 +662,49 @@ fn no_reflection() -> bool {
 fn update_reflection(
     world: Res<WorldData>,
     streamer: Res<Streamer>,
+    dw: ResMut<DistantWater>,
+    main: Query<(&Camera, &GlobalTransform, &Projection, &DistanceFog), crate::fly::WorldCamera>,
+    refl: Query<
+        (&mut Camera, &mut Transform, &mut GlobalTransform, &mut Projection, &mut DistanceFog),
+        With<ReflectionCamera>,
+    >,
+    cache: Res<WaterCache>,
+    materials: ResMut<Assets<WaterMaterial>>,
+    graphics: Option<Res<crate::graphics::Graphics>>,
+    placed: PlacedWater,
+    pool: Option<Res<crate::benchmark::Pool>>,
+    time: Res<Time<Real>>,
+    hidden: Option<Res<crate::console_toggles::Hidden>>,
+    probe: ResMut<WaterProbe>,
+    pixels: ResMut<WaterPixels>,
+    gate: ResMut<ReflectionGate>,
+    submerged: Option<Res<crate::underwater::CameraSubmerged>>,
+) {
+    update_reflection_with_readback(
+        world,
+        streamer,
+        dw,
+        main,
+        refl,
+        cache,
+        materials,
+        graphics,
+        placed,
+        pool,
+        time,
+        hidden,
+        probe,
+        pixels,
+        gate,
+        submerged,
+        crate::water::water_seen_buffer_enabled(),
+    );
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn update_reflection_with_readback(
+    world: Res<WorldData>,
+    streamer: Res<Streamer>,
     mut dw: ResMut<DistantWater>,
     main: Query<(&Camera, &GlobalTransform, &Projection, &DistanceFog), crate::fly::WorldCamera>,
     mut refl: Query<
@@ -662,6 +722,7 @@ fn update_reflection(
     mut pixels: ResMut<WaterPixels>,
     mut gate: ResMut<ReflectionGate>,
     submerged: Option<Res<crate::underwater::CameraSubmerged>>,
+    readback_written_by_shader: bool,
 ) {
     let Ok((mut camera, mut t, mut gt, mut proj, mut fog)) = refl.single_mut() else { return };
     let main = main.single().ok().filter(|(camera, ..)| camera.is_active);
@@ -713,7 +774,7 @@ fn update_reflection(
     if seen.is_some() {
         gate.last_in_view = Some(now);
     }
-    let gpu = pixels.state(now);
+    let gpu = gpu_visibility_state(&pixels, now, readback_written_by_shader);
     let keep_active = camera.is_active
         && same_plane
         && gate.last_in_view.is_some_and(|last| now - last <= KEEP_UNSEEN)
@@ -1405,6 +1466,108 @@ mod tests {
         let _ = probe_sample(&app, 0);
         tick(&mut app, READBACK_WAIT);
         assert_reflection(&mut app, true);
+    }
+
+    #[test]
+    fn android_manual_water_mirror_is_not_suppressed_by_omitted_seen_buffer() {
+        let mut px = WaterPixels::default();
+        let probe = WaterProbe { target: Some((1, 100.0)), buffer: None, generation: 1, frame: 1, time: 0.0 };
+        for i in 0..=SAMPLE_PHASES {
+            let t = i as f32 * 0.5;
+            px.read(WaterSample { count: 0, generation: 1, frame: i + 1, time: t }, &probe, t);
+        }
+        let check_time = SAMPLE_PHASES as f32 * 0.5;
+        assert_eq!(gpu_visibility_state(&px, check_time, true), GpuWater::Hidden);
+        assert_eq!(
+            gpu_visibility_state(&px, check_time, false),
+            GpuWater::Unavailable,
+            "omitted shader visibility counter must never suppress reflection via GpuWater::Hidden"
+        );
+
+        let (mut app, main, _data) = reflection_fixture();
+        let mut graphics = crate::graphics::Graphics::preset(crate::graphics::Preset::Enhanced);
+        graphics.water_mirror = true;
+        graphics.water_reflections = true;
+        app.add_message::<WindowResized>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<crate::console_toggles::Hidden>()
+            .init_resource::<WaterPixels>()
+            .init_resource::<WaterProbe>()
+            .init_resource::<ReflectionGate>()
+            .insert_resource(graphics)
+            .add_systems(Startup, setup_reflection)
+            .add_systems(Update, crate::water::distant_water)
+            .add_systems(
+                PostUpdate,
+                |world: Res<WorldData>,
+                 streamer: Res<Streamer>,
+                 dw: ResMut<DistantWater>,
+                 main: Query<(&Camera, &GlobalTransform, &Projection, &DistanceFog), crate::fly::WorldCamera>,
+                 refl: Query<(&mut Camera, &mut Transform, &mut GlobalTransform, &mut Projection, &mut DistanceFog), With<ReflectionCamera>>,
+                 cache: Res<WaterCache>,
+                 materials: ResMut<Assets<WaterMaterial>>,
+                 graphics: Option<Res<crate::graphics::Graphics>>,
+                 placed: PlacedWater,
+                 pool: Option<Res<crate::benchmark::Pool>>,
+                 time: Res<Time<Real>>,
+                 hidden: Option<Res<crate::console_toggles::Hidden>>,
+                 probe: ResMut<WaterProbe>,
+                 pixels: ResMut<WaterPixels>,
+                 gate: ResMut<ReflectionGate>,
+                 submerged: Option<Res<crate::underwater::CameraSubmerged>>| {
+                    update_reflection_with_readback(
+                        world,
+                        streamer,
+                        dw,
+                        main,
+                        refl,
+                        cache,
+                        materials,
+                        graphics,
+                        placed,
+                        pool,
+                        time,
+                        hidden,
+                        probe,
+                        pixels,
+                        gate,
+                        submerged,
+                        false,
+                    );
+                },
+            );
+
+        for _ in 0..6 {
+            app.update();
+            if app.world().resource::<DistantWater>().plane_cells().count() == 3 {
+                break;
+            }
+        }
+        assert_eq!(app.world().resource::<DistantWater>().plane_cells().count(), 3);
+
+        // Even with zero-count readback samples injected, manual water_mirror stays active
+        // whenever frustum-visible water exists and turns off cleanly when looking away.
+        tick(&mut app, 0.25);
+        assert_reflection(&mut app, true);
+
+        let probe_now = *app.world().resource::<WaterProbe>();
+        for i in 0..=SAMPLE_PHASES {
+            let t = 0.5 + i as f32 * 0.5;
+            app.world_mut().resource_mut::<WaterPixels>().read(
+                WaterSample { count: 0, generation: probe_now.generation, frame: i + 1, time: t },
+                &probe_now,
+                t,
+            );
+            tick(&mut app, 0.5);
+            assert_reflection(&mut app, true);
+        }
+
+        let look_away = Quat::from_rotation_x(80f32.to_radians());
+        app.world_mut().get_mut::<Transform>(main).unwrap().rotation = look_away;
+        tick(&mut app, 0.25);
+        assert_reflection(&mut app, true);
+        tick(&mut app, KEEP_UNSEEN + 0.1);
+        assert_reflection(&mut app, false);
     }
 
     #[test]

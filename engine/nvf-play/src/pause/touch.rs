@@ -93,7 +93,8 @@ impl Input<'_, '_> {
 
     pub(super) fn read(&mut self, view: &PauseView, page: Page, rows: &[ViewEntry], keep: Option<usize>, listening: bool) -> Action {
         let mut result = Action::default();
-        let settings_scale = self.scale();
+        // The page is drawn at the view's scale (`PauseView::page_scale`, #7674): read it at the same.
+        let settings_scale = view.page_scale(self.scale());
         let Some(state) = self.state.as_deref_mut() else { return result };
         let Some((drawn, frame)) = view.drawn.as_ref().zip(state.frame.take()).filter(|(d, frame)| {
             if !d.touch || !matches!(page, Page::Settings { .. }) || !matches!(d.page, Page::Settings { .. })
@@ -104,7 +105,7 @@ impl Input<'_, '_> {
             {
                 return false;
             }
-            let _units = settings_units(settings_scale);
+            let _units = settings_units(settings_scale, view.advanced());
             let expected_w = (960.0 * frame.size.x / frame.size.y * crate::interface::menu_room()).round() as u32;
             d.view_w == expected_w
         }) else {
@@ -119,11 +120,11 @@ impl Input<'_, '_> {
         let first = view.dropdown.map_or(view.scroll, |o| o.first);
         let last = match modal {
             Modal::Choices(row) => drawn.list(row).map_or(0, |(n, _)| n.len().saturating_sub(DROP_ROWS)),
-            Modal::Page => rows.len().saturating_sub(view.lines()),
+            Modal::Page => view.window_last(rows.len()),
             _ => 0,
         };
         let unit_scale = crate::interface::menu_scale() * settings_scale;
-        let row_units = if matches!(modal, Modal::Choices(_)) { DROP_ITEM } else { OPTION_ROW };
+        let row_units = if matches!(modal, Modal::Choices(_)) { DROP_ITEM } else { row_step(view.advanced()) };
         let step_px = (row_units * (frame.size.y / 960.0) * unit_scale).max(16.0);
         let bounds = Rect::from_corners(Vec2::ZERO, frame.size);
         if frame.neutral || state.contact.as_ref().is_some_and(|c| c.scope != view.scope || c.modal != modal

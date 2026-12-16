@@ -439,15 +439,7 @@ fn a_reset_that_keeps_the_pick_keeps_the_script_instance() {
 }
 
 fn data_dir() -> Option<PathBuf> {
-    let Some(dir) = std::env::var_os("FNVLAB_DATA_DIR").map(PathBuf::from) else {
-        eprintln!("skipped: FNVLAB_DATA_DIR is not set (no game data)");
-        return None;
-    };
-    if !dir.join("FalloutNV.esm").is_file() {
-        eprintln!("skipped: FalloutNV.esm is not in {}", dir.display());
-        return None;
-    }
-    Some(dir)
+    nvf_test_data::data_dir()
 }
 
 /// The masters: the Camp Golf herd of #3228 (0x00168D44–0x00168D51, bighorner and

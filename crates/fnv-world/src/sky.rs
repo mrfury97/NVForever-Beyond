@@ -181,6 +181,13 @@ impl WeatherSoundKind {
 /// same view some seconds apart (docs/owner-review.md)].
 pub const CLOUD_SCROLL_PER_UNIT: f32 = 1.0 / 25_600.0;
 
+/// Game hours a change to a weather of Trans Delta 0 takes [observed: #5491, HVDustStorm
+/// and NVDLC01VillaWeather, 1.20 s at TimeScale 30].
+pub const TRANSITION_HOURS_MIN: f32 = 0.01;
+/// Game hours each step of Trans Delta adds: (0.25 − 0.01) ÷ 255 [observed: #5491, 255
+/// takes 0.25 game hours; hypothesis: linear between 0 and 255].
+pub const TRANSITION_HOURS_PER_DELTA: f32 = 0.24 / 255.0;
+
 impl Weather {
     /// Texture repeats per real second that cloud layer `layer` (0-3) scrolls by: its ONAM
     /// speed times [`CLOUD_SCROLL_PER_UNIT`] [hypothesis: linear in the byte, 0 still].
@@ -194,11 +201,21 @@ impl Weather {
         (secs * f64::from(self.cloud_scroll(layer))).rem_euclid(1.0) as f32
     }
 
-    /// Real seconds a change to this weather takes: 30 × Trans Delta ÷ 255, at most the
-    /// documented 30 s; 0 is at once [hypothesis: the time grows with the byte;
-    /// docs/spec-notes/world.md §6 "Weather transitions and glare"].
+    /// Game hours a change to this weather takes: 0.01 + 0.24 × Trans Delta ÷ 255, so 0
+    /// takes 0.01 (1.2 real seconds at TimeScale 30) and 255 takes 0.25 (30 s)
+    /// [observed: #5491's capture, 0 → 0.0100, 15 → 0.0242, 120 → 0.1229, 255 → 0.2500
+    /// game hours; hypothesis: a straight line between them, which fits all four within
+    /// 0.0001; docs/spec-notes/world.md §6 "Weather transitions and glare"].
+    pub fn transition_hours(&self) -> f32 {
+        TRANSITION_HOURS_MIN + TRANSITION_HOURS_PER_DELTA * f32::from(self.trans_delta.unwrap_or(255))
+    }
+
+    /// Real seconds a change to this weather takes at the default TimeScale 30
+    /// [documented: GECK wiki TimeScale]: [`Self::transition_hours`] × 120. The fade
+    /// follows game time, so another TimeScale stretches it [observed: #5491, 255 takes
+    /// 90 s at TimeScale 10 and 7.5 s at 120].
     pub fn transition_seconds(&self) -> f32 {
-        30.0 * f32::from(self.trans_delta.unwrap_or(255)) / 255.0
+        self.transition_hours() * 3600.0 / 30.0
     }
 
     /// The sun glare's strength against a New Vegas weather's (Sun Glare 54, the one the
@@ -977,14 +994,27 @@ mod tests {
     #[test]
     fn transition_and_glare_from_the_record() {
         let nv = Weather { trans_delta: Some(255), sun_glare: Some(54), ..Default::default() };
-        assert_eq!(nv.transition_seconds(), 30.0);
+        assert!((nv.transition_seconds() - 30.0).abs() < 1e-4);
         assert_eq!(nv.glare_scale(), 1.0);
-        let at_once = Weather { trans_delta: Some(0), sun_glare: Some(0), ..Default::default() };
-        assert_eq!(at_once.transition_seconds(), 0.0);
-        assert_eq!(at_once.glare_scale(), 0.0);
+        let quick = Weather { trans_delta: Some(0), sun_glare: Some(0), ..Default::default() };
+        // Trans Delta 0 is not at once: 1.2 s at TimeScale 30 (#5491).
+        assert!((quick.transition_seconds() - 1.2).abs() < 1e-4);
+        assert_eq!(quick.glare_scale(), 0.0);
         // No DATA: as a New Vegas weather.
-        assert_eq!(Weather::default().transition_seconds(), 30.0);
+        assert!((Weather::default().transition_hours() - 0.25).abs() < 1e-6);
         assert_eq!(Weather::default().glare_scale(), 1.0);
+    }
+
+    /// The fade lengths measured in the original (#5491, TimeScale 30): game hours and
+    /// real seconds, each within the issue's precision (0.0005 game hours, 0.01 s
+    /// rounded: the 15 and 120 rows are pinned to 0.06 s, the hours' half step).
+    #[test]
+    fn transition_matches_the_measured_fades() {
+        for (delta, hours, secs) in [(0u8, 0.0100f32, 1.20f32), (15, 0.0242, 2.90), (120, 0.1229, 14.75), (255, 0.2500, 30.00)] {
+            let w = Weather { trans_delta: Some(delta), ..Default::default() };
+            assert!((w.transition_hours() - hours).abs() <= 0.0005, "TD {delta}: {} h, measured {hours}", w.transition_hours());
+            assert!((w.transition_seconds() - secs).abs() <= 0.06, "TD {delta}: {} s, measured {secs}", w.transition_seconds());
+        }
     }
 
     #[test]

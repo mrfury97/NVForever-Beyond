@@ -1,0 +1,12 @@
+[[scenario]]
+name = "cazador-poison"
+source = "owner's playtest 2026-10-16: cazador stings poison (EITM CazadorPoison on the creature, animation Any: on the player 5 health a second for 30 s and 25 Action Points, by the record's own conditions; docs/spec-notes/hit-effects.md §2)"
+note = "the player, health raised to 5000 by the console at 8 s, is put in front of the cazador VERT3NovacCazador01REF 00168CC2 near Novac at 9 s, which is set on the player at 14 s"
+areas = ["combat", "effects"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/combat/**", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/aid.rs", "crates/fnv-game/src/data.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "8:player.setav health 5000;8.5:close", NVF_PLAY_TEST_FACE = "9:00168CC2", NVF_PLAY_TEST_SCRIPT = "14:call:0x00168CC2:StartCombat:player" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 45
+expect = [
+  { re = 'hit effect: CazadorPoison on the player by \S+: Poison -4\.0 Health/s for 30 s, ReduceActionPoints -25\.0 Action Points for 30 s', label = "a cazador's sting poisons the player: the player's lines of CazadorPoison, 5 health a second less its 20 % Poison Resistance (Endurance 5) for 30 s, and 25 AP" },
+]

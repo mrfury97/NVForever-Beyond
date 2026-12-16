@@ -1,0 +1,11 @@
+id = "dynamic-weather"
+name = "Dynamic Wasteland Weather"
+version = "0.2.0"
+api = "0.2"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever Contributors"]
+license = "MIT OR Apache-2.0"
+description = "Zero-ESP Wasteland dust storm and rad-lightning cycle demonstrating Code Mods 0.2 weather, VFX, and spatial audio."
+permissions = ["events", "config", "game.write", "weather.write", "vfx.draw", "audio.play"]
+function-prefix = "DynWeather_"

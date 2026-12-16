@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mq-lonesome-road-launch-ncr"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/lonesome-road-launch-ncr.actions.json (LonesomeRoad.esm): the main chain to the Temple of the Union, the missiles launched at the NCR only, the end slides and the completion (NVDLC04MQ04 100), NVDLC04BearSlayerPerk (NVDLC04GenericPerkQUEST 70)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/lonesome-road-launch-ncr.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs", "crates/fnv-game/src/perks.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "LonesomeRoad.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/lonesome-road-launch-ncr.actions.json"]]
+expect = [
+  { json = "observations.?label=MQ03b 255, target 1.var.nMissileTarget", equals = 1.0, label = "lonesome-road-launch-ncr MQ03b 255, target 1: var.nMissileTarget = 1.0" },
+  { json = "observations.?label=final: MQ04 100 (Lonesome Road complete, missiles launched at the NCR).completed", equals = true, label = "lonesome-road-launch-ncr final: MQ04 100: completed = true" },
+  { json = "observations.?label=NVDLC04BearSlayerPerk.value", equals = 1.0, label = "lonesome-road-launch-ncr NVDLC04BearSlayerPerk: value = 1.0" },
+  { json = "observations.?label=milestone: GenericPerkQUEST 70 (the target's perk).stage", equals = 70, label = "lonesome-road-launch-ncr milestone: GenericPerkQUEST 70: stage = 70" },
+  { json = "steps.*.error", count = 0, label = "lonesome-road-launch-ncr: no step fails" },
+  { json = "given_errors.*", count = 0, label = "lonesome-road-launch-ncr: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the stage-coverage report of issue #940 (w6-scan)"

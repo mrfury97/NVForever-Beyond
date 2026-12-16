@@ -1,0 +1,12 @@
+[[scenario]]
+name = "perk-teammate-attack-speed"
+source = "perk audit 2026-10-23 §3.2, owner 2026-10-24 (the rest of the perks): Old Vaquero, a teammate perk, makes Raul attack faster with the weapons of OldVaqueroWeapons (docs/spec-notes/perk-entry-points.md §12)"
+note = "Raul (RaulREF, ACHR 000E6105) where he is placed, in BlackMountainPrison; at 3 s made a teammate and the player given OldVaquero for teammates (player.addperk OldVaquero 1), his own revolver (WeapNV44RevolverRaul 00176E57, not in OldVaqueroWeapons: a first run fought with it at its own speed, rightly) swapped for the .44 Revolver (WeapNV44Revolver 0008F215, in the list; the same rounds); at 5 s set on the player (god mode): its shot cycle at x1.33. A first try brought Raul to Goodsprings with MoveTo: an actor moved out of an interior cell was not drawn there, so did not fight"
+areas = ["combat", "perks", "followers"]
+paths = ["engine/nvforever/src/npc_combat.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NEAR = "000E6105", NVF_PLAY_TEST_CONSOLE = "3:RaulREF.setplayerteammate 1;3.3:player.addperk OldVaquero 1;3.6:RaulREF.removeitem 00176E57 1;3.9:RaulREF.additem 0008F215 1;4.2:RaulREF.equipitem 0008F215;4.5:close", NVF_PLAY_TEST_SCRIPT = "5:combat:RaulREF:player" }
+args = ["--cell", "BlackMountainPrison", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "RaulREF"]
+run_seconds = 20
+expect = [
+  { re = 'npc combat: .*\(the teammate perks\)', label = "Raul attacks faster through Old Vaquero" },
+]

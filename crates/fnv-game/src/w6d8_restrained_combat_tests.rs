@@ -60,3 +60,23 @@ fn restrained_actor_ignores_startcombat_until_unrestrained() {
     q(&mut g, "GuardRef.StartCombat Player");
     assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.IsInCombat)"), XVal::Num(1.0));
 }
+
+/// #7362 [observed: captures run15b_t1 and run15b_t2]: SetRestrained 1 on a combatant
+/// ends its combat by the next settling, its StartCombat order with it, with no detection
+/// round between; unrestrained, it does not fight again until told.
+#[test]
+fn restraining_a_fighter_ends_its_combat() {
+    let (data, forms, refs) = game_fixture();
+    let world = World::new(&forms, &refs, SimConfig::default());
+    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    q(&mut g, "GuardRef.StartCombat Player");
+    g.settle_awareness();
+    assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.IsInCombat)"), XVal::Num(1.0));
+    q(&mut g, "GuardRef.SetRestrained 1");
+    g.settle_awareness();
+    assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.IsInCombat)"), XVal::Num(0.0));
+    assert!(g.awareness.forced.is_empty(), "its StartCombat order went too");
+    q(&mut g, "GuardRef.SetRestrained 0");
+    g.settle_awareness();
+    assert_eq!(q(&mut g, "SetFunctionValue (GuardRef.IsInCombat)"), XVal::Num(0.0));
+}

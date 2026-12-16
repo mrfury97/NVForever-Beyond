@@ -1,5 +1,11 @@
 # Spec note: a Mod Organizer 2 instance and profile
 
+> **Sources** (maintainer decision 2026-12-10, #7251; `LEGAL.md`, "Sources we use"). The
+> `[documented: MO2 …]` citations in this note name Mod Organizer 2's GPL-3.0 source code,
+> read as documentation for how MO2 lays out its instance and profile files (no code
+> copied). Each claim taken from MO2's source cites the MO2 file or function, alongside
+> MO2's public documentation and `[observed]` checks.
+
 Clean-room description in plain language of the files NVForever reads when it merges a Mod
 Organizer 2 profile itself (#1526). Confidence tags: **[documented]** cites a public source,
 **[observed]** was checked on this host, **[hypothesis]** needs verification.

@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-debt-collector"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/debt-collector.actions.json: Debt Collector (VFSDebtCollector): Grecks, Santiago and Lady Jane's debts, McCaffery's hat (CompleteQuest)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/debt-collector.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/debt-collector.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VFSDebtCollector started.running", equals = true, label = "debt-collector, milestone: VFSDebtCollector started: running = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector started.objective.10.displayed", equals = true, label = "debt-collector, milestone: VFSDebtCollector started: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector started.objective.20.displayed", equals = true, label = "debt-collector, milestone: VFSDebtCollector started: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector started.objective.30.displayed", equals = true, label = "debt-collector, milestone: VFSDebtCollector started: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector debts collected.objective.10.completed", equals = true, label = "debt-collector, milestone: VFSDebtCollector debts collected: objective.10.completed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector debts collected.objective.20.completed", equals = true, label = "debt-collector, milestone: VFSDebtCollector debts collected: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector debts collected.objective.30.completed", equals = true, label = "debt-collector, milestone: VFSDebtCollector debts collected: objective.30.completed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector debts collected.objective.50.displayed", equals = true, label = "debt-collector, milestone: VFSDebtCollector debts collected: objective.50.displayed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector paid.objective.50.completed", equals = true, label = "debt-collector, milestone: VFSDebtCollector paid: objective.50.completed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector paid.objective.60.displayed", equals = true, label = "debt-collector, milestone: VFSDebtCollector paid: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector McCaffery dead.objective.60.completed", equals = true, label = "debt-collector, milestone: VFSDebtCollector McCaffery dead: objective.60.completed = true" },
+  { json = "observations.?label=milestone: VFSDebtCollector McCaffery dead.objective.80.displayed", equals = true, label = "debt-collector, milestone: VFSDebtCollector McCaffery dead: objective.80.displayed = true" },
+  { json = "observations.?label=final: VFSDebtCollector completed.completed", equals = true, label = "debt-collector, final: VFSDebtCollector completed: completed = true" },
+  { json = "observations.?label=final: VFSDebtCollector completed.objective.80.completed", equals = true, label = "debt-collector, final: VFSDebtCollector completed: objective.80.completed = true" },
+  { json = "observations.?label=room key.count", equals = 1, label = "debt-collector, room key: count = 1" },
+  { json = "steps.*.error", count = 0, label = "debt-collector: no step fails" },
+  { json = "given_errors.*", count = 0, label = "debt-collector: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

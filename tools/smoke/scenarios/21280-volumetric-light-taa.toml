@@ -1,0 +1,31 @@
+[[scenario]]
+name = "volumetric-light-taa"
+source = "[design, #3032 stage 3] docs/design/volumetric-medium.md (The near grid and the light in the air), engine/nvforever/src/medium_air*.rs and its shaders: the volumetric-light run under native TAA at a fixed 1280x720, so the depth is single-sampled and the composite's single-sampled variant is the one asked for: the light is wanted, its gate opens, the pipelines compile, the terrain map and the cloud shadow are in use, and the grid pass and the composite draw, without a 'not drawn' reason or a shader, pipeline or rendering error"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/shafts.rs", "engine/nvforever/src/taa.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "17.5", "--weather", "NVWastelandClear", "--size", "1280x720", "--sun-shadows", "--graphics-only", "terrain-shadows,cloud-shadows,volumetric-light,taa"]
+run_seconds = 30
+expect = [
+  { re = 'graphics: light glow, temporal anti-aliasing, cloud shadows, terrain shadows, volumetric light$', label = "TAA is the anti-aliasing in force (not the multisampling)" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light under TAA" },
+  { re = 'volumetric medium: light in the air on: grid \d+x\d+x\d+ to \d+ units, ', label = "the gate opens by day outdoors under TAA" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_grid_pipeline', label = "the grid pass compiles under TAA" },
+  { re = 'volumetric medium: light in the air: grid \d+x\d+x\d+ to \d+ units \([\d.]+ MiB in 2 volumes, filter 3x3\)', label = "the volume is made with the filter's second volume under TAA" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_filter_pipeline', label = "the filter pass compiles under TAA" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_compose_pipeline', label = "the composite's single-sampled variant compiles" },
+  { text = "volumetric medium: light in the air: terrain map in use (", label = "the terrain map is in use under TAA" },
+  { text = "volumetric medium: light in the air: cloud shadow in use (", label = "the cloud shadow is in use under TAA" },
+  { text = "volumetric medium: light in the air: grid pass drawn", label = "the grid pass drew under TAA" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, multisampled depth no)", label = "the light was composed on single-sampled depth under TAA" },
+]
+forbid = [
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn under TAA" },
+  { text = "pipeline failed", label = "the grid, filter or composite pipeline failed under TAA" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_', label = "a pipeline of the light failed under TAA" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error with the light under TAA" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the light under TAA" },
+  { text = "failed to process shader", label = "a shader of the light that does not build under TAA" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good under TAA" },
+  { text = "panicked", label = "a panic" },
+]

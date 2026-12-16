@@ -1,0 +1,15 @@
+[[scenario]]
+name = "body-weapons-golden-gecko-list"
+source = "#6656 (player report R-FGQMHEH5): young golden geckos breathed fire. They carry the fire geckos' breath (WeapNVFireGeckoYoungFlame) but have no weapon list (CREA LNAM); a creature now fights only with the weapons its list holds (crates/fnv-game/src/creature_weapons.rs, docs/spec-notes/creature-weapon-list.md)"
+note = "a Young Golden Gecko (VCrTier2GoldenGeckoSmall 0x0014F479, the first created reference 0xFF000000) and a Young Fire Gecko (VCrTier3FireGeckoSmall 0x0014F477, LNAM NVFireGeckoWeapons; 0xFF000001) placed at the player in Goodsprings at 3 s, the coyotes nearby (VERGSCoyote1-6REF) disabled first; god mode. The golden gecko leaves the breath out and bites; the fire gecko keeps it"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/body_weapons.rs", "crates/fnv-game/src/creature_weapons.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:call:VERGSCoyote1REF:Disable,2.1:call:VERGSCoyote2REF:Disable,2.2:call:VERGSCoyote3REF:Disable,2.3:call:VERGSCoyote4REF:Disable,2.4:call:VERGSCoyote5REF:Disable,2.5:call:VERGSCoyote6REF:Disable,3:call:player:PlaceAtMe:VCrTier2GoldenGeckoSmall:1,3.2:call:player:PlaceAtMe:VCrTier3FireGeckoSmall:1" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 25
+expect = [
+  { re = 'body weapons: \S+ FF000000 leaves WeapNVFireGeckoYoungFlame unused: not in its weapon list', label = "the young golden gecko leaves the breath out" },
+  { re = 'body weapons: \S+ FF000001 fights with WeapNVFireGeckoYoungFlame', label = "the young fire gecko keeps its breath" },
+  { re = "body weapons summary: .*not in the weapon list: \\{.*\"WeapNVFireGeckoYoungFlame\": 1", label = "one breath left out, the golden gecko's" },
+]
+forbid = [{ re = 'body weapons: \S+ FF000000 fights with', label = "the golden gecko takes up no body weapon" }]

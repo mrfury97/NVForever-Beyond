@@ -1,0 +1,32 @@
+[[scenario]]
+name = "split-screen-p2-picks-and-stays"
+source = "[design] docs/design/split-screen.md (player 2's saves, input): with two stand-in controllers, split screen gives player 2 one of its own and relays its buttons to player 2's game; player 2 picks the first save on its Load Game page (a premade), its game restarts into that save and joins the lobby again, and stays in the game (#5497, #5600: picking no longer ends split screen) until player 1's game quits and tells it to"
+note = "Player 1's log only (player 2's console is in the home's split/p2-console.txt). Both pads are pressed: only player 2's is relayed, the other is player 1's. The pick is player 2's own pause-menu aid, passed as NVF_SPLIT_TEST_P2_PAUSE_MENU. Windows only. The look of the halves and a real second controller are checked by hand (docs/handoff/split-screen-release-check.md)"
+areas = ["coop", "split"]
+paths = ["engine/nvforever/src/split.rs", "engine/nvforever/src/split/**", "engine/nvf-play/src/split_screen.rs", "engine/nvf-coop/src/seam.rs", "engine/nvforever/src/handoff.rs", "crates/fnv-game/src/split_premade.rs"]
+platforms = ["windows"]
+env = { NVFOREVER_HOME = "split-screen-pick-home", NVF_PLAY_TEST_SPLIT_PADS = "2,30:0:South,30.5:1:South,32:0:LeftStickY=1:1,32:1:LeftStickY=1:1", NVF_SPLIT_TEST_P2_PAUSE_MENU = "12:pick" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--split"]
+run_seconds = 90
+expect = [
+  { text = "split: split screen on", label = "--split starts split screen" },
+  { re = 'split: controllers assigned \(2 connected, .*player 2 has Test controller [12] ', label = "player 2 gets a stand-in controller of its own (the first when player 1 plays on the keyboard and mouse, the second when player 1 plays on a controller, as the kept home may say)" },
+  { re = '''split: player 2's game started \(pid \d+\) to pick from''', label = "player 2's game starts on its picker with the premades" },
+  { text = "co-op: Player 2 joined", min = 2, label = "player 2 joins, then joins again from the premade it picked" },
+  { re = '''split: player 2's game \(pid \d+\) ended \(exit code: 0\)''', label = "the pick hands player 2's game over to a new run on the save (a clean end)" },
+  { re = '''split: player 2's controller pressed South: relayed to player 2's game''', label = "player 2's button goes to player 2's game, not player 1's" },
+  { text = "split: the game quits: player 2's game is told to quit", label = "the exit tells player 2's game to quit" },
+]
+order = [[
+  { re = '''split: player 2's game \(pid \d+\) ended \(exit code: 0\)''', label = "player 2 picks and its game hands over" },
+  { text = "co-op: Player 2 joined", label = "the new run joins" },
+  { text = "split: the game quits: player 2's game is told to quit", label = "then the exit tells it to quit" },
+]]
+forbid = [
+  { text = "panicked", label = "no panic in player 1's game" },
+  { text = "split: no lobby for player 2", label = "the loopback lobby opens for the pick" },
+  { text = "split: player 2 left", label = "player 2 stays after picking (#5497)" },
+  { text = "split: split screen ended", label = "split screen is not ended before the exit" },
+  { re = '''split: player 2's game \(pid \d+\) ended \((?!exit code: 0\))''', label = "player 2's game does not die (only clean handovers)" },
+  { re = '''split: player 2's game \(pid \d+\) did not quit in''', label = "player 2's game quits when told" },
+]

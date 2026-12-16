@@ -1,0 +1,31 @@
+[[scenario]]
+name = "vats-kill-cam"
+source = "ESM full audit gap 10 (2026-10-24): the masters' camera paths and shots (CPTH, CAMS) play as VATS mode's kill cameras (docs/design/vats-mode.md §19); owner's playtest requests #1034 (the HUD hidden while it plays) and #1036 (the player's input held)"
+note = "vats-mode-miss' setup (a .357 among the Goodsprings dogs on their packages, god mode) with both dogs left at 1 health (set_av) and every roll forced to hit: one mark, E; Violet, her two Fiends and the other dog are killed at 3 s (they fight the player, and the camera plays only for the last enemy, #1035); the shot kills the dog, the camera path tree picks a path whose hit shots play (each its Max Time in real seconds at its Global time multiplier), then the view is the player's again. Which path and shots is the tree's choice (GetRandomPercent varies it), so only their form is checked; a shot whose model fails to load would leave the view where it is. While it plays the HUD is hidden and comes back after it; W held from 10.4 s and a look at 10.45 s (test aids standing in for the keys and the mouse) are held by it. The world aids' clock runs at the world's speed, which VATS mode and the kill camera slow (FirstPersonCam: 0.12), so the aids sit just after the shot (10.36 s) to land within the camera whatever shot the tree picks; at 10.8/10.9 they came after a slowed 3 s camera had ended (#1666). V is at 7 s since 2026-11-11 (it was 10 s): the camera's last shot is held 3 s longer now, and at 10 s Gun Runners' Arsenal's message box, some 12.7 game seconds in, opened under a 10.5 s camera and ended it"
+areas = ["combat", "vats", "hud"]
+paths = ["engine/nvf-play/src/kill_cam.rs", "crates/fnv-game/src/camera_paths.rs", "engine/nvf-assets/src/camera_shot.rs", "engine/nvf-play/src/vats_mode.rs", "crates/fnv-game/src/vats.rs", "engine/nvf-play/src/hud.rs", "engine/nvf-play/src/bindings.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_VATS_ROLL = "hit", NVF_PLAY_TEST_SCRIPT = "3:set_av:0x000F573F:Health:1,3:set_av:0x0013E5BB:Health:1,3:kill:0x000F570B,3:kill:0x000F573C,3:kill:0x000F5741,3:kill:0x0013E5BB", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,7.3:aimvats", NVF_PLAY_TEST_KEYS = "7:v,7.32:mouse-left,7.36:e", NVF_PLAY_TEST_MOVE = "7.4:1:0,10:0:0", NVF_PLAY_TEST_LOOK = "7.45:90:0", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 28
+order = [
+  [
+    { re = 'vats mode: marked .* mark 1; ', label = "one mark" },
+    { re = 'vats mode: shot 1 of 1 at .*, 26 AP spent; \d+% to hit: hit', label = "the roll hits (forced)" },
+    { re = 'kill camera: .* killed by the last mark: path \S+ \(0x[0-9A-F]{8}\), shots \S', label = "the dog dies and the tree picks a path with shots" },
+    { re = 'kill camera: shot 1 of \d+ \S+: ', label = "the first shot plays" },
+    { re = 'kill camera: done \([\d.]+ s\)', label = "the kill camera ends by itself" },
+  ],
+  [
+    { text = "hud: hidden: the VATS attacks play", label = "the HUD goes as the marks are fired, and stays gone under the kill camera (#1034; from the shot on since 2026-11-10)" },
+    { re = 'kill camera: .* killed by the last mark: path ', label = "the kill camera starts" },
+    { re = 'test aid: look heading 90\.0 pitch 0\.0 ignored: the kill camera has the view', label = "the look is held (#1036)" },
+    { re = 'kill camera: done \([\d.]+ s\), input held [1-9]\d* frames', label = "the held W is struck from the frames it plays (#1036)" },
+    { text = "hud: back after the kill camera", label = "the HUD comes back after it (#1034)" },
+  ],
+]
+expect = [{ re = 'kill camera summary: 1 shown, 0 skipped, 0 off', label = "one kill camera shown" }]
+forbid = [
+  { text = "no camera path chosen", label = "the tree gave no path for a VATS kill" },
+  { text = "not loaded, the view stays", label = "a shot's camera model did not load" },
+  { text = "kill camera: skipped", label = "another enemy still fights the player" },
+]

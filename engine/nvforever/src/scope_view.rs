@@ -10,7 +10,8 @@
 //!   additive glare/filters) and composited over the post-graded zoomed world before the HUD
 //!   (`scope_composite_pass`, `scope_composite.wesl`) [design]. Black bars stand beyond the
 //!   mask's sides on wider screens, sized to the model's horizontal mask extent [design]. The
-//!   materials are the model's own (additive shapes use linear add on the off-screen target).
+//!   materials are the model's own (additive shapes use linear add on the off-screen target;
+//!   lit shapes take no highlight from the cameras' ambient light, [`without_highlight`], #6517).
 //! - **The picture's memory** (#4781): the picture does not change while the scope is up
 //!   (the sway turns the main view), so its cameras render it once and are then despawned
 //!   with the shapes they drew: they stay on until the render world has drawn every shape
@@ -683,6 +684,55 @@ fn spawn_scope_camera(commands: &mut Commands, name: &'static str, order: isize,
         .id()
 }
 
+/// Whether a lit scope shape's material is changed so that it takes no highlight on the
+/// scope's own cameras (#6517): no reflectance and no metallic, so its F0 is 0. Returns
+/// false for an unlit shape and for one that has neither already.
+///
+/// The scope's cameras are lit by an ambient light of our own and nothing else (no lamp
+/// or sun shares their layers), there for the lit shapes' diffuse term: texture × (that
+/// ambient + the emissive colour). Bevy also adds a highlight for its ambient light, F0 ×
+/// A + B of its split-sum fit times `saturate(F0 · 16.5)`, which does not scale with the
+/// surface colour: on a black texel it is all there is. The NIF shader takes it back out,
+/// but not under Physical lighting, where it is kept as the sky's image-based light; a
+/// HUD picture has no sky. So `mildotscope.nif`'s lit `keepAdditive03:0`
+/// (BSShaderPPLightingProperty, `MilDot_o.dds` black and opaque in its corners, alpha
+/// blended over the black mask) drew its corners grey: a grey rectangle round the circle,
+/// where the unlit mask and side bars stayed black [observed: the issue's screenshot,
+/// corners (60, 59, 59) beside a (0, 0, 0) letterbox; hypothesis: the highlight is
+/// what lifted them, as the issue's reading of the shaders says]. The game's lit
+/// colour is texture × (ambient + emissive), with highlights from lights only (nif.md §6
+/// "Specular": the ambient is a flat colour term) [hypothesis], so with F0 at 0 the
+/// shape keeps its diffuse and emissive light and its texture, alpha, blend and vertex
+/// colours as they are, and black stays black in every lighting mode
+/// (`saturate(0 · 16.5)` = 0 also gates the reflection gate's sky term).
+fn without_highlight(base: &mut StandardMaterial) -> bool {
+    if base.unlit || (base.reflectance == 0.0 && base.metallic == 0.0) {
+        return false;
+    }
+    base.reflectance = 0.0;
+    base.metallic = 0.0;
+    true
+}
+
+/// The material a scope shape is drawn with on its pass's camera: the model's own, or a
+/// private copy (the model's materials may be shared) when [`without_highlight`] changes a
+/// lit shape, or when an additive shape needs linear add. Off-screen scope cameras have no
+/// view transmission texture; linear add writes the shape's colour directly into the
+/// black-cleared additive target (as `dialogue_pipboy.rs` does) [design, #3225].
+fn overlay_material(materials: &mut Assets<NifMaterial>, material: &Handle<NifMaterial>, pass: ScopePass) -> Handle<NifMaterial> {
+    let Some(mut copy) = materials.get(material).cloned() else {
+        return material.clone();
+    };
+    let lit = without_highlight(&mut copy.base);
+    let add = pass == ScopePass::Add && !copy.extension.add_linear;
+    copy.extension.add_linear |= add;
+    if lit || add {
+        materials.add(copy)
+    } else {
+        material.clone()
+    }
+}
+
 /// Spawn the off-screen cameras, shapes and side bars of a full-screen scope overlay,
 /// partitioned by blend mode (`Over`, `Multiply`, `Add`) [design, #3225].
 fn spawn_scope_overlay(
@@ -726,30 +776,21 @@ fn spawn_scope_overlay(
         let name = s.name.as_deref().unwrap_or("");
         let mode = materials.get(&s.material).map_or(AlphaMode::Opaque, |m| m.base.alpha_mode);
         let pass = classify_alpha_mode(mode);
-        let (layer, mat) = match pass {
+        let layer = match pass {
             ScopePass::Over => {
                 counts.over += 1;
-                (over_layer.clone(), s.material.clone())
+                over_layer.clone()
             }
             ScopePass::Multiply => {
                 counts.multiply += 1;
-                (mul_layer.clone(), s.material.clone())
+                mul_layer.clone()
             }
             ScopePass::Add => {
                 counts.add += 1;
-                // Off-screen scope cameras have no view transmission texture; linear add
-                // writes the shape's colour directly into the black-cleared additive target
-                // (as `dialogue_pipboy.rs` does) [design, #3225].
-                let mat = match materials.get(&s.material).cloned() {
-                    Some(mut copy) if !copy.extension.add_linear => {
-                        copy.extension.add_linear = true;
-                        materials.add(copy)
-                    }
-                    _ => s.material.clone(),
-                };
-                (add_layer.clone(), mat)
+                add_layer.clone()
             }
         };
+        let mat = overlay_material(materials, &s.material, pass);
         let material = mat.id().untyped();
         let e = commands.spawn((Name::new(format!("Scope {name}")), Mesh3d(s.mesh.clone()), MeshMaterial3d(mat), Transform::from_matrix(Mat4::from(world)), layer)).id();
         by_pass.push((pass, MainEntity::from(e), s.mesh.id(), material));
@@ -941,7 +982,9 @@ fn draw_lens(commands: &mut Commands, model: &nvf_assets::model::PreparedModel, 
             continue;
         }
         let world = place * model.root * s.transform;
-        entities.push(commands.spawn((Name::new(format!("Scope lens reticle {name}")), Mesh3d(s.mesh.clone()), MeshMaterial3d(s.material.clone()), Transform::from_matrix(Mat4::from(world)), layer.clone())).id());
+        // Lit by the reticle camera's own ambient light, as the 2D picture is (#6517).
+        let material = overlay_material(&mut models.materials, &s.material, ScopePass::Over);
+        entities.push(commands.spawn((Name::new(format!("Scope lens reticle {name}")), Mesh3d(s.mesh.clone()), MeshMaterial3d(material), Transform::from_matrix(Mat4::from(world)), layer.clone())).id());
     }
     let to = |p: Vec3| place.transform_point3(p);
     entities.push(
@@ -1495,6 +1538,135 @@ mod tests {
         assert!(overlay.images.is_empty(), "0-shape scope NIF allocates no render targets");
         assert!(overlay.targets.over.is_none() && overlay.targets.multiply.is_none() && overlay.targets.add.is_none());
         assert_eq!(overlay.counts, ScopePassCounts::default());
+    }
+
+    /// A lit shape as the loader makes one from a BSShaderPPLightingProperty without a
+    /// normal map (nif_spawn `specular`: reflectance 0.3), blended, emissive near white,
+    /// with a texture and vertex colours [synthetic: no game data].
+    fn lit_reticle(mode: AlphaMode, images: &mut Assets<Image>, materials: &mut Assets<NifMaterial>) -> Handle<NifMaterial> {
+        let texture = images.add(Image::default());
+        let base = StandardMaterial {
+            base_color_texture: Some(texture),
+            alpha_mode: mode,
+            emissive: LinearRgba::rgb(0.988, 0.988, 0.988),
+            reflectance: 0.3,
+            perceptual_roughness: 0.6,
+            unlit: false,
+            ..default()
+        };
+        materials.add(nvf_assets::nif_material::nif_material(base))
+    }
+
+    /// Bevy's ambient highlight (bevy_pbr `pbr_ambient.wesl` `ambient_light`, its specular
+    /// half, with `EnvBRDFApprox` and `F_AB` of `pbr_lighting.wesl`) for a grey F0 and a
+    /// white ambient light of 1: what it adds whatever the surface colour.
+    fn ambient_highlight(f0: f32, roughness: f32, n_dot_v: f32) -> f32 {
+        let (c0, c1) = ([-1.0f32, -0.0275, -0.572, 0.022], [1.0f32, 0.0425, 1.04, -0.04]);
+        let r: [f32; 4] = std::array::from_fn(|i| roughness * c0[i] + c1[i]);
+        let a004 = (r[0] * r[0]).min((-9.28 * n_dot_v).exp2()) * r[0] + r[1];
+        let ab = [-1.04 * a004 + r[2], 1.04 * a004 + r[3]];
+        let occlusion = (f0 * 3.0 * 50.0 * 0.33).clamp(0.0, 1.0);
+        (f0 * ab[0] + ab[1]) * occlusion
+    }
+
+    #[test]
+    fn lit_scope_shapes_take_no_ambient_highlight() {
+        // F0 of the loader's 0.3 reflectance: 0.16 × 0.3². Its highlight lifts a black
+        // texel, most where the quad's normal turns from the camera (Bevy clamps N·V to
+        // 0.0001); with F0 at 0 it adds nothing at any angle or roughness.
+        let f0 = 0.16 * 0.3f32 * 0.3;
+        assert!(ambient_highlight(f0, 0.6, 0.0001) > 0.02, "{}", ambient_highlight(f0, 0.6, 0.0001));
+        for n_dot_v in [0.0001, 0.3, 1.0] {
+            for roughness in [0.0, 0.5, 1.0] {
+                assert_eq!(ambient_highlight(0.0, roughness, n_dot_v), 0.0);
+            }
+        }
+
+        let mut images = Assets::<Image>::default();
+        let mut materials = Assets::<NifMaterial>::default();
+        let lit = lit_reticle(AlphaMode::Blend, &mut images, &mut materials);
+        let drawn = overlay_material(&mut materials, &lit, ScopePass::Over);
+        assert_ne!(drawn, lit, "a private copy: the model's material may be shared");
+        let (source, copy) = (materials.get(&lit).unwrap().clone(), materials.get(&drawn).unwrap().clone());
+        assert_eq!((source.base.reflectance, source.base.metallic), (0.3, 0.0), "the model's own material is left as it was");
+        assert_eq!((copy.base.reflectance, copy.base.metallic), (0.0, 0.0));
+        // Everything else is the NIF's: lit, texture, alpha, blend, emissive, vertex colours.
+        assert!(!copy.base.unlit);
+        assert_eq!(copy.base.base_color_texture, source.base.base_color_texture);
+        assert_eq!(copy.base.alpha_mode, AlphaMode::Blend);
+        assert_eq!(copy.base.emissive, source.base.emissive);
+        assert_eq!(copy.base.base_color, source.base.base_color);
+        assert_eq!(copy.base.perceptual_roughness, source.base.perceptual_roughness);
+        assert_eq!(copy.extension.add_linear, source.extension.add_linear);
+
+        // A metallic lit shape: its F0 would be its colour; both go.
+        let metal = materials.add(nvf_assets::nif_material::nif_material(StandardMaterial { metallic: 0.4, reflectance: 0.0, ..default() }));
+        let drawn = overlay_material(&mut materials, &metal, ScopePass::Over);
+        assert_eq!(materials.get(&drawn).map(|m| (m.base.reflectance, m.base.metallic)), Some((0.0, 0.0)));
+
+        // An additive lit shape: one copy, linear add and no highlight.
+        let added = lit_reticle(AlphaMode::Add, &mut images, &mut materials);
+        let drawn = overlay_material(&mut materials, &added, ScopePass::Add);
+        let copy = materials.get(&drawn).unwrap();
+        assert!(copy.extension.add_linear && copy.base.reflectance == 0.0);
+
+        // Unlit shapes (the mask, `scope01.nif`'s shapes) and lit ones with F0 already 0
+        // are drawn with the model's own material.
+        let unlit = materials.add(nvf_assets::nif_material::nif_material(StandardMaterial { unlit: true, reflectance: 0.5, ..default() }));
+        assert_eq!(overlay_material(&mut materials, &unlit, ScopePass::Over), unlit);
+        assert_eq!(materials.get(&unlit).unwrap().base.reflectance, 0.5);
+        let matte = materials.add(nvf_assets::nif_material::nif_material(StandardMaterial { reflectance: 0.0, ..default() }));
+        assert_eq!(overlay_material(&mut materials, &matte, ScopePass::Multiply), matte);
+    }
+
+    #[test]
+    fn mildot_layout_draws_its_lit_reticle_without_highlight() {
+        // The four shapes of `mildotscope.nif` (weapon-scopes.md §3), with a lit, blended
+        // `keepAdditive03:0` as the file has [synthetic materials].
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<NifMaterial>::default();
+        let mut images = Assets::<Image>::default();
+        let mut plain = Assets::<StandardMaterial>::default();
+        let mut reticle = test_shape("keepAdditive03:0", AlphaMode::Blend, &mut meshes, &mut materials);
+        reticle.material = lit_reticle(AlphaMode::Blend, &mut images, &mut materials);
+        let model = PreparedModel {
+            shapes: vec![
+                reticle,
+                test_shape("keepScope01:0", AlphaMode::Opaque, &mut meshes, &mut materials),
+                test_shape("TintRing:0", AlphaMode::Add, &mut meshes, &mut materials),
+                test_shape("Additive01:5", AlphaMode::Add, &mut meshes, &mut materials),
+            ],
+            ..default()
+        };
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let overlay = {
+            let mut commands = Commands::new(&mut queue, &world);
+            spawn_scope_overlay(&mut commands, &model, &mut materials, &mut meshes, &mut images, &mut plain, UVec2::new(1280, 720))
+        };
+        queue.apply(&mut world);
+        let mut seen = 0;
+        for &e in &overlay.entities {
+            let er = world.entity(e);
+            let Some(handle) = er.get::<MeshMaterial3d<NifMaterial>>() else { continue };
+            let m = materials.get(&handle.0).expect("material");
+            let name = er.get::<Name>().map(Name::as_str).unwrap_or("");
+            if name == "Scope keepAdditive03:0" {
+                assert_eq!(er.get::<RenderLayers>(), Some(&RenderLayers::layer(SCOPE_LAYER)));
+                assert!(!m.base.unlit && m.base.reflectance == 0.0 && m.base.metallic == 0.0);
+                assert_eq!(m.base.alpha_mode, AlphaMode::Blend);
+                seen += 1;
+            }
+            if name == "Scope keepScope01:0" {
+                assert_eq!(handle.0, model.shapes[1].material, "the unlit mask keeps its own material");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 2);
+        // The picture check is against the material drawn.
+        let reticle_entity = overlay.entities[0];
+        let drawn = world.entity(reticle_entity).get::<MeshMaterial3d<NifMaterial>>().map(|m| m.id().untyped());
+        assert!(overlay.shapes.iter().any(|(_, e, _, material)| e.id() == reticle_entity && Some(*material) == drawn));
     }
 
     #[test]

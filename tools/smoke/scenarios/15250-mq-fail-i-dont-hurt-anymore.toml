@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-i-dont-hurt-anymore"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-i-dont-hurt-anymore.actions.json: I Don't Hurt Anymore (VMS56), the fail: VMS56 10 as in i-dont-hurt-anymore, then Sergeant Bitter-Root killed (VMS56 110)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-i-dont-hurt-anymore.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-i-dont-hurt-anymore.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS56 10.stage", equals = 10, label = "fail-i-dont-hurt-anymore, milestone: VMS56 10: stage = 10" },
+  { json = "observations.?label=final: VMS56 110.stage", equals = 110, label = "fail-i-dont-hurt-anymore, final: VMS56 110: stage = 110" },
+  { json = "observations.?label=final: VMS56 110.done.110", equals = true, label = "fail-i-dont-hurt-anymore, final: VMS56 110: done.110 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-i-dont-hurt-anymore: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-i-dont-hurt-anymore: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

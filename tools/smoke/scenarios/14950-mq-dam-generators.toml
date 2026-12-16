@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-dam-generators"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/dam-generators.actions.json: branch of No Gods, No Masters (VHDIndependentBattle): no Securitron army at the Fort, so the dam's generators are to be blown (stage 25)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/dam-generators.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/dam-generators.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQYesMan03 100.completed", equals = true, label = "dam-generators, milestone: VMQYesMan03 100: completed = true" },
+  { json = "observations.?label=milestone: VMQYesMan03 100.stage", equals = 100, label = "dam-generators, milestone: VMQYesMan03 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQYesMan03 100.done.100", equals = true, label = "dam-generators, milestone: VMQYesMan03 100: done.100 = true" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 10.stage", equals = 10, label = "dam-generators, milestone: VHDIndependentBattle 10: stage = 10" },
+  { json = "observations.?label=milestone: VHDIndependentBattle 10.done.10", equals = true, label = "dam-generators, milestone: VHDIndependentBattle 10: done.10 = true" },
+  { json = "observations.?label=final: VHDIndependentBattle 25 (destroy the generators).stage", equals = 25, label = "dam-generators, final: VHDIndependentBattle 25 (destroy the generators): stage = 25" },
+  { json = "observations.?label=final: VHDIndependentBattle 25 (destroy the generators).done.25", equals = true, label = "dam-generators, final: VHDIndependentBattle 25 (destroy the generators): done.25 = true" },
+  { json = "observations.?label=final: VHDIndependentBattle 25 (destroy the generators).done.20", equals = false, label = "dam-generators, final: VHDIndependentBattle 25 (destroy the generators): done.20 = false" },
+  { json = "steps.*.error", count = 0, label = "dam-generators: no step fails" },
+  { json = "given_errors.*", count = 0, label = "dam-generators: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

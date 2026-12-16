@@ -1,0 +1,28 @@
+[[scenario]]
+name = "benchmark-quality-low"
+source = "[design, #5085] docs/design/benchmark-mode.md (Quality presets): --benchmark-quality applies the game folder's quality preset over the look in every scene process, with no INI read or written, and records it"
+note = "The presets are the made-up files of tools/smoke/fixtures/quality-presets (NVF_PLAY_TEST_QUALITY_PRESETS in the driver's environment; the driver hands the folder to the scene process, whose environment has no test aid). Low sets the file's nine rows and Smooth terrain Off, as in settings-quality-presets"
+areas = ["benchmark", "settings"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/quality.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "tools/smoke/fixtures/quality-presets/"]
+env = { NVF_PLAY_TEST_QUALITY_PRESETS = "{repo}/tools/smoke/fixtures/quality-presets" }
+args = ["--benchmark", "saloon-interior", "--benchmark-quality", "low", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { re = '^benchmark: quality preset Low from .*quality-presets$', count = 1, label = "the driver names the preset and the folder it found" },
+  { re = 'quality presets: Low from .*quality-presets: 10 row\(s\) set', count = 1, label = "the scene process sets Low's ten rows: the file's nine and Smooth terrain" },
+  { text = "quality presets: Low: Smooth terrain Off, for this run", label = "Smooth terrain Off in this run, not from the next start" },
+  { re = 'benchmark: quality preset Low: 10 rows: .*\bsun-shadows=Off(,|$)', label = "the rows as drawn are logged: Sun shadows off" },
+  { re = 'benchmark: quality preset Low: 10 rows: .*\bsmooth-terrain=off(,|$)', label = "and Smooth terrain off" },
+  { re = 'terrain: mode=stored subdiv=1 bound=0 land-shift=0; drawing, collision and queries use this surface \(smoothing off', count = 1, label = "the run draws the landscape unsmoothed, said once" },
+  { text = "benchmark saloon-interior: multisampling 4x, settings from the command line, quality preset Low (10 rows)", label = "the scene names the preset; anti-aliasing is not a preset's row" },
+  { re = '^\| vanilla \| saloon-interior \| [1-9][0-9]* \|', label = "report contains measured frames" },
+  { re = '^Quality: Low \(', label = "the summary names the preset" },
+]
+order = [["quality presets: Low from", "terrain: mode=stored", "benchmark saloon-interior: load"]]
+forbid = [
+  { re = 'settings: \d+ of \d+ switch\(es\) read from', label = "an INI was read" },
+  { text = "kept from the command line", label = "no switch of a preset row was given" },
+  { re = 'settings: (anti-aliasing|upscaler|ambient-occlusion|bloom) ', label = "a preset touches no anti-aliasing, upscaler or effect" },
+  { text = "panicked", label = "a panic" },
+]

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "controller-rumble"
+source = "controller rumble (docs/design/controller.md §4, engine/nvf-play/src/rumble.rs): with Controller chosen the pad rumbles when the player fires, by the weapon's weight; compass-reticle's firing at the bighorner pen with the varmint rifle"
+note = "the strengths are [design]; a run without a pad connected still sends and logs the rumble (on 0 controllers)"
+areas = ["combat"]
+paths = ["engine/nvf-play/src/rumble.rs", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_PAUSE = "4:7", NVF_PLAY_TEST_SETTINGS = "5:device:Controller,6:rumble:1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "10:weapon,13:aimactor,15:fire,15.6:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-69850,5700,8650", "--hour", "12", "--size", "1280x720"]
+run_seconds = 19
+expect = [
+  { text = "controls: input device Controller", label = "the controller works the controls" },
+  { re = 'rumble: first shot \(strong 0\.[0-9]{2}, weak 0\.[0-9]{2}, 0\.[0-9]{2} s\) on \d+ controller\(s\)', label = "the shot rumbles the pad" },
+]
+order = [["controls: input device Controller", { re = 'rumble: first shot' }]]

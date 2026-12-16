@@ -1,0 +1,15 @@
+[[scenario]]
+name = "terrain-smoothing-2x2"
+source = "[design, #2676] the Smooth terrain row's 2 x 2 (engine/nvf-play/src/smooth_terrain.rs Smoothing): each landscape square cut 2 x 2, drawn and collided at that level everywhere"
+note = "--smooth-terrain 2x2 with the default recipe: the start names subdiv 2, every drawn cell is smoothed with it, the player is placed and does not fall through the collision"
+areas = ["rendering", "terrain"]
+paths = ["crates/fnv-world/src/land_surface.rs", "engine/nvf-play/src/smooth_terrain.rs", "engine/nvforever/src/terrain.rs", "engine/nvforever/src/settings.rs"]
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--smooth-terrain", "2x2"]
+run_seconds = 20
+expect = [
+  { text = "terrain: mode=detail(2:6) subdiv=2 bound=8 land-shift=4; drawing, collision and queries use this surface", count = 1, label = "the start names 2 x 2, once" },
+  { re = 'terrain summary: (\d+) cells drawn smoothed, \d+ on the stored triangles \(mode=detail\(2:6\) subdiv=2 bound=8 land-shift=4\)', range = [9, 100000], label = "the loaded cells are drawn 2 x 2" },
+  { re = 'terrain summary: \d+ cells drawn smoothed, (\d+) on the stored triangles', range = [0, 0], label = "none on the stored triangles (2 x 2)" },
+  { re = 'player placed: feet \(', label = "the player is placed on the 2 x 2 ground" },
+]
+forbid = [{ text = "terrain levels:", label = "no redraws by distance at 2 x 2" }, { text = "player fell through", label = "the collision is where the ground is" }, { text = "panicked", label = "no panic" }, { text = "Caught rendering error", label = "no rendering (validation) error" }]

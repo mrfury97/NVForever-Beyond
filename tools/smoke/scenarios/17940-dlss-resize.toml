@@ -1,0 +1,21 @@
+[[scenario]]
+name = "dlss-resize"
+source = "#2198, docs/design/dlss-upscaling.md: the window resized to 1600x900 with DLSS on, then Ultra Performance and back to Quality: DLSS's options set again for each output size and mode after the GPU is drained, as fsr-resize does for FSR"
+note = "needs NVF_DLSS_DIR (NVIDIA's files)."
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/window_mode.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+requires = ["NVF_DLSS_DIR"]
+env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:21", NVF_PLAY_TEST_SETTINGS = "11:resolution=1600x900,15:fsr-upscaling=DLSS Ultra Performance,17:fsr-upscaling=DLSS Quality", NVF_PLAY_TEST_PAUSE_MENU = "13:keep" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--no-voice", "--no-lodgen"]
+run_seconds = 23
+expect = [{ re = 'DLSS: output observed: .*, generation 1, mean RGB', label = "DLSS's output seen after the black pre-clear, so NGX wrote it (dlss/evaluate.rs output proof)" }, { re = 'DLSS: output observed: .*, generation [2-9]\d*, mean RGB', label = "and again after the options were set again" }, 
+  { re = 'DLSS: evaluate active: Quality \(MaxQuality\), 1280x720 output, HDR on, 853x480 -> 1280x720', label = "Quality at 1280x720" },
+  { re = 'DLSS: recreate: .* -> Quality \(MaxQuality\), 1600x900 output, HDR on: GPU drained, slFreeResources\(DLSS, viewport 0\) eOk', label = "the new output size: drained and freed before the options are set again" },
+  { re = 'DLSS: evaluate active: Quality \(MaxQuality\), 1600x900 output, HDR on, \d+x\d+ -> 1600x900', label = "Quality at 1600x900" },
+  { re = 'DLSS: recreate: .* -> Ultra Performance \(UltraPerformance\), 1600x900 output, HDR on: GPU drained, slFreeResources\(DLSS, viewport 0\) eOk', label = "to Ultra Performance at 1600x900" },
+  { re = 'DLSS: evaluate active: Ultra Performance \(UltraPerformance\), 1600x900 output, HDR on, \d+x\d+ -> 1600x900', label = "Ultra Performance in DLSS's own mode, no fallback" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok, none failed" },
+  "DLSS: shutdown: slFreeResources(DLSS, viewport 0) eOk",
+]
+order = [[{ re = 'DLSS: output observed: Quality \(MaxQuality\), 1280x720 output, HDR on, generation 1,' }, { re = 'DLSS: output observed: Quality \(MaxQuality\), 1600x900 output, HDR on, generation 2,' }, { re = 'DLSS: output observed: Ultra Performance \(UltraPerformance\), 1600x900 output, HDR on, generation 3,' }, { re = 'DLSS: output observed: Quality \(MaxQuality\), 1600x900 output, HDR on, generation 4,' }]]
+forbid = [{ re = 'DLSS: output not (observed|valid)' }, "DLSS: NGX reported an evaluate error", "dlss_output_proof", { text = "FSR dispatch active", label = "FSR drawing in a DLSS session" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "frames running without DLSS's output", label = "DLSS given up on" }, { re = 'DLSS: render size .* outside the range DLSS reports', label = "a render size DLSS does not take" }, { text = "Shader validation error", label = "a shader validation error" }, { text = "Validation Error", label = "a Vulkan validation error" }]

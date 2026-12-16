@@ -39,8 +39,9 @@
 //! when it is done, for the smoke check that the variant compiled [design, #2550]. One
 //! with terrain anti-tiling (`TERRAIN_ANTI_TILING`, terrain.rs "Anti-tiling") logs
 //! `terrain anti-tiling pipeline <n> ready|failed: path=folded|separate height=on|off
-//! blend=on|off`, read from its own fragment definitions and colour
-//! targets (blend on: an alpha-blended layer draw) [design, #2551]. The distant lights'
+//! blend=on|off parallax=on|off`, read from its own fragment definitions and colour
+//! targets (blend on: an alpha-blended layer draw; parallax on: the march over the
+//! anti-tiling taps, #7343) [design, #2551]. The distant lights'
 //! glows (`distant_lights::DISTANT_LIGHTS_DEF`) log `distant lights pipeline <n> ready|failed`
 //! [design, #3013].
 //!
@@ -372,8 +373,10 @@ fn height_blend_variant(descriptor: &PipelineDescriptor) -> bool {
 
 /// For a terrain anti-tiling pipeline (its fragment stage has `TERRAIN_ANTI_TILING`,
 /// nvf_assets `terrain_sampling::anti_tiling_defs`), which one it is, from the same
-/// definitions: `path=folded|separate height=on|off`, and from its colour
-/// targets `blend=on|off` (on: a blended draw, a landscape layer over what lies under it).
+/// definitions: `path=folded|separate height=on|off`, from its colour
+/// targets `blend=on|off` (on: a blended draw, a landscape layer over what lies under it), and
+/// `parallax=on|off` from `TERRAIN_PARALLAX` (on: the march over the anti-tiling taps,
+/// terrain.rs `parallax_def`, #7343).
 fn anti_tiling_variant(descriptor: &PipelineDescriptor) -> Option<String> {
     let PipelineDescriptor::RenderPipelineDescriptor(d) = descriptor else { return None };
     let has = |want: &str| d.fragment.iter().flat_map(|f| f.shader_defs.iter()).any(|s| matches!(s, ShaderDefVal::Bool(name, true) if name == want));
@@ -382,10 +385,11 @@ fn anti_tiling_variant(descriptor: &PipelineDescriptor) -> Option<String> {
     }
     let blend = d.fragment.iter().flat_map(|f| f.targets.iter().flatten()).any(|t| t.blend.is_some());
     Some(format!(
-        "path={} height={} blend={}",
+        "path={} height={} blend={} parallax={}",
         if has("TERRAIN_SEPARATE") { "separate" } else { "folded" },
         if has("TERRAIN_HEIGHT_BLEND") { "on" } else { "off" },
-        if blend { "on" } else { "off" }
+        if blend { "on" } else { "off" },
+        if has("TERRAIN_PARALLAX") { "on" } else { "off" }
     ))
 }
 
@@ -498,9 +502,9 @@ mod tests {
         };
         assert_eq!(anti_tiling_variant(&main(&["VERTEX_UVS_A"])), None);
         assert_eq!(anti_tiling_variant(&main(&["TERRAIN_HEIGHT_BLEND"])), None);
-        assert_eq!(anti_tiling_variant(&main(&["VERTEX_UVS_A", "TERRAIN_ANTI_TILING"])).as_deref(), Some("path=folded height=off blend=off"));
-        assert_eq!(anti_tiling_variant(&main(&["TERRAIN_HEIGHT_BLEND", "TERRAIN_ANTI_TILING"])).as_deref(), Some("path=folded height=on blend=off"));
-        assert_eq!(anti_tiling_variant(&main(&["TERRAIN_ANTI_TILING", "TERRAIN_SEPARATE"])).as_deref(), Some("path=separate height=off blend=off"));
+        assert_eq!(anti_tiling_variant(&main(&["VERTEX_UVS_A", "TERRAIN_ANTI_TILING"])).as_deref(), Some("path=folded height=off blend=off parallax=off"));
+        assert_eq!(anti_tiling_variant(&main(&["TERRAIN_HEIGHT_BLEND", "TERRAIN_ANTI_TILING"])).as_deref(), Some("path=folded height=on blend=off parallax=off"));
+        assert_eq!(anti_tiling_variant(&main(&["TERRAIN_ANTI_TILING", "TERRAIN_SEPARATE"])).as_deref(), Some("path=separate height=off blend=off parallax=off"));
         // A blended layer draw says so (its colour target blends).
         let blended = PipelineDescriptor::RenderPipelineDescriptor(Box::new(bevy::render::render_resource::RenderPipelineDescriptor {
             label: Some("alpha_blend_mesh_pipeline".into()),
@@ -515,7 +519,11 @@ mod tests {
             }),
             ..default()
         }));
-        assert_eq!(anti_tiling_variant(&blended).as_deref(), Some("path=separate height=off blend=on"));
+        assert_eq!(anti_tiling_variant(&blended).as_deref(), Some("path=separate height=off blend=on parallax=off"));
+        // #7343: the folded march over the anti-tiling taps says so.
+        assert_eq!(anti_tiling_variant(&main(&["VERTEX_UVS_A", "TERRAIN_ANTI_TILING", "TERRAIN_PARALLAX"])).as_deref(), Some("path=folded height=off blend=off parallax=on"));
+        assert_eq!(anti_tiling_variant(&main(&["TERRAIN_HEIGHT_BLEND", "TERRAIN_ANTI_TILING", "TERRAIN_PARALLAX"])).as_deref(), Some("path=folded height=on blend=off parallax=on"));
+        assert_eq!(anti_tiling_variant(&main(&["TERRAIN_PARALLAX"])), None, "the plain march alone is not an anti-tiling variant");
         // Both on in one folded pipeline is also a height blending variant.
         assert!(height_blend_variant(&main(&["TERRAIN_HEIGHT_BLEND", "TERRAIN_ANTI_TILING"])));
         // In the vertex stage only: not one.

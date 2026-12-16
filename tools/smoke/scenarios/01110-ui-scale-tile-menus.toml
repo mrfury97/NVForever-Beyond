@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ui-scale-tile-menus"
+source = "issue #1631: at 70% a tile-drawn menu ([UI] TileMenus=SleepWaitMenu) is drawn seven tenths of its size in the middle of the view and a real pointer press on its drawn slider page area is read as one on its tiles (tiles/input.rs to_menu_units), as tiles-sleep-wait's aid press at 1100:457 units is"
+note = "Runs after ui-scale-write in its home. 1100:457 units is 825:342.75 pixels of the 1280 x 720 view at 100%; at 70% in the middle that is 769.5:347.93, the window's 0.6012:0.4832 (the UI scale row is a list of 50-100% in tens since the menu overhaul, owner 2026-11-15; 70% was the slider's)"
+areas = ["menus", "tiles", "wait"]
+paths = ["engine/nvf-play/src/interface.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/wait_menu.rs"]
+env = { NVFOREVER_HOME = "ui-scale-home", NVF_PLAY_TEST_TILE_MENUS = "SleepWaitMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_WAIT = "10:open,11:point=0.6012:0.4832,11.5:press,12:release", NVF_PLAY_TEST_SHOTS = "13:ui_scale_70_tiles_wait.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 16
+expect = [
+  { text = "interface: UI scale 70% (the HUD drawn at 70%, the menus at 70% of the original's size)", label = "the run draws the menus at 70%" },
+  { re = 'tiles: SleepWaitMenu drawn from tiles \(\d+ file tiles, 0 code tiles\)', label = "the menu's tree draws" },
+  { text = "tiles: SleepWaitMenu Step(6) on its tiles", count = 1, label = "the real press on the drawn page area pages the slider" },
+]
+manual = "ui_scale_70_tiles_wait.png: the tile-drawn wait menu seven tenths of the size of tiles_sleep_wait.png, in the middle of the view, the slider at 7 hours"

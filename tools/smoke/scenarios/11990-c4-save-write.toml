@@ -1,0 +1,11 @@
+[[scenario]]
+name = "c4-save-write"
+source = "#1986: a thrown C-4 charge that comes to rest is a reference of its cell (as a thrown mine), so a save keeps it; c4-save-load sets it off after the load, so run them together"
+note = "God mode, in Goodsprings, the player is given two C-4 Plastic Explosive (WeapNVC4PlasticExplosive 0x001221C1, projectile C4Projectile 0x00130043), throws one and saves"
+areas = ["combat", "save"]
+paths = ["engine/nvf-play/src/mines.rs", "crates/fnv-combat/src/projectile.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "c4-save-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "001221C1:2", NVF_PLAY_TEST_EQUIP = "001221C1", NVF_PLAY_TEST_CONTROL = "14:weapon,17:fire", NVF_PLAY_TEST_CONSOLE = "24:save smoke-c4;25:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 28
+order = [[{ re = 'explosives: 0x00000014 put down charge 0xFF[0-9A-F]{6} \(0x00130043\) at .*waiting for its detonator', label = "the thrown charge comes to rest as a reference" }, { re = 'save: wrote .*smoke-c4\.nvfsave', label = "the save is written" }]]
+forbid = [{ re = 'combat: explosion C4Explosion', label = "the charge goes off by itself" }]

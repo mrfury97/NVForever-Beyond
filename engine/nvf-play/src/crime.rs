@@ -130,7 +130,7 @@ fn report_deeds(
         if committed.contains(&id) {
             continue;
         }
-        let item = matches!(sim.forms.get(s.base).map(|b| &b.data), Some(BaseData::Item(_)));
+        let item = matches!(sim.forms.get(s.base).as_deref().map(|b| &b.data), Some(BaseData::Item(_)));
         // Gone into the player's inventory, not removed by a script.
         let carried = sim.world.peek(FormId::PLAYER_REF).and_then(|p| p.inventory.as_ref()).is_some_and(|inv| inv.count(s.base) > 0);
         if item && s.deleted() && carried && stats.picked.insert(id) {
@@ -277,6 +277,11 @@ fn show_notes(
             Note::Trespassing { cell, owner, now } => {
                 let what = if now { "trespasses in" } else { "left" };
                 info!("crime: the player {what} {} (owned by {})", g.data.name(cell), g.data.name(owner));
+            }
+            Note::TakeBack { actor, item } => info!("crime: {} tries to take {} back before attacking", name(g, actor), g.data.name(item)),
+            Note::TakeBackEnded { actor, given_back, attacked } => {
+                let how = if given_back { "the player gave the item up" } else if attacked { "it turned on the player" } else { "it can no longer try" };
+                info!("crime: {}'s take-back ended: {how}", name(g, actor));
             }
             Note::NoAlarm { door, cell } => info!("crime: the player came through {door}, a No Alarm door, into {}: no trespass alarm there", g.data.name(cell)),
         }

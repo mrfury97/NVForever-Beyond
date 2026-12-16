@@ -1,0 +1,20 @@
+[[scenario]]
+name = "stalkers-past-midnight"
+source = "issue #3041 (0.9.2 player reports: 3,347 path failures on 609 installs): a player who spends long enough in Doc Mitchell's character creation passes midnight before VCG01 200 sets the clock to 08:00 (report session a500e200: 23:00 to 00:28); the south night stalkers are on their 23:00 raid (VSpecialWBStalkerHuntersRaidMWF3) by then, and VERStalkersSouth01's day branch moves them to their holding interior one at a time, clearing StalkersOn only after the last, so the raid's condition still passed for each moved stalker and it kept the raid at 08:00 with no way out of the room"
+note = "a new game; SetStage VCG01 200 at 160 s, after the clock has passed midnight (the stalkers start the raid at about 23:50). Before the fix: 'cannot reach the place of VSpecialIvanpahStalkerHuntersRaidMWF3 … no door at all joins the two places' at 08:11"
+areas = ["ai", "schedule"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/package.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "160:call:-:SetStage:VCG01:200" }
+args = ["--play", "--new-game", "--no-voice", "--no-messages"]
+run_seconds = 220
+expect = [
+  "new game: VCG00 started at stage 0",
+]
+order = [[
+  { re = 'ai \[23:\d\d\] VERT2NightStalkerSmallWalkingBox01REF: put at .+ by a script \(MoveTo\)', label = "the night branch puts the stalkers out at 23:00" },
+  { re = 'ai \[2[3]:\d\d\] VERT2NightStalkerSmallWalkingBox01REF: runs to .+ \(patrol point VERT3StalkerWalkingBoxRoute', label = "the stalkers set off on their 23:00 raid" },
+  { re = 'ai \[08:00\] the clock was set from 00:\d\d to 08:00 by a script: packages chosen again', label = "the clock is set to 08:00 after midnight" },
+  { re = 'ai \[08:\d\d\] VERT2NightStalkerSmallWalkingBox01REF: put at .+ in 2EOCasHiHotelLobby01 by a script', label = "the day branch moves the stalker, on its raid, to the holding interior" },
+  { re = 'ai summary at 08:[23]\d: .* 0 unreachable', label = "past midnight too, nobody has failed to reach a place half an hour into the morning" },
+]]
+forbid = [{ re = 'cannot reach the place of VSpecial\w*StalkerHunters', label = "a night stalker keeps a raid route it cannot reach" }]

@@ -238,14 +238,11 @@ pub fn level_up_due(g: &Game) -> bool {
 /// (Combat) or searching for them (Alert, Lost: the sneak word's [CAUTION]) with the
 /// player among their targets or an alarm the player raised [owner, 2026-10-16: "the
 /// level up screen should not show up until the player is out of combat and not in a
-/// cautious state (enemies are looking for the player)"].
+/// cautious state (enemies are looking for the player)"]. Who counts is the sneak word's
+/// rule ([`Game::hunts_player`]): not a disabled actor, one with its AI off, nor one
+/// searching for a player it would not attack (#3139).
 pub fn hunters(g: &Game) -> usize {
-    let me = FormId::PLAYER_REF;
-    g.awareness
-        .actors
-        .iter()
-        .filter(|(id, a)| a.state.in_combat() && !g.is_dead(**id) && (a.targets.contains_key(&me) || a.alarms.iter().any(|x| x.owner == me)))
-        .count()
+    g.awareness.actors.keys().filter(|&&id| g.hunts_player(id)).count()
 }
 
 /// The player takes the level earned: the level goes up by one and the level-up menu

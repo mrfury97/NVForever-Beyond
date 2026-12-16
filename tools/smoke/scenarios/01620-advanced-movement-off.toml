@@ -1,0 +1,14 @@
+[[scenario]]
+name = "advanced-movement-off"
+source = "owner 2026-11-15 (engine/nvf-play/src/inertia.rs MovementInertia::advanced; docs/design/player-body.md §1.4a.3): with the Advanced movement main switch off (--no-advanced-movement) none of its parts acts: no glide, no eased crouch, no weapon dip on a jump, as the original"
+areas = ["player-body"]
+paths = ["engine/nvf-play/src/inertia.rs", "engine/nvf-play/src/player.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/view_sway.rs", "engine/nvforever/src/head_bob.rs"]
+env = { NVF_PLAY_TEST_MOVE = "5:1:0,8:0:0", NVF_PLAY_TEST_CONTROL = "10:sneak,12:sneak,14:jump" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--no-advanced-movement", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 17
+expect = [
+  { re = 'player body summary: weapon sway on', label = "the run reached its end (the sway's own switch stays on)" },
+  { re = 'movement inertia: (up to|glided)', count = 0, label = "no start or glide under inertia" },
+  { re = 'eased crouch', count = 0, label = "the crouch follows the clips" },
+  { re = 'player body summary: weapon sway on, .*deepest jump or landing dip (?P<n>[\d.]+) units', range = [0, 0.05], label = "the weapon does not dip: the sway does not act under the main switch" },
+]

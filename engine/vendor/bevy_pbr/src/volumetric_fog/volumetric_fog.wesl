@@ -511,7 +511,8 @@ fn fetch_spot_shadow_without_normal(light_id: u32, frag_position: vec4<f32>, fra
         // NVForever held light shadow maps: the light's layer from its flags, else Bevy's.
         nvf_spot_shadow_layer(light_id),
         frag_coord_xy,
-        SPOT_SHADOW_TEXEL_SIZE
+        SPOT_SHADOW_TEXEL_SIZE,
+        true,
     );
 }
 

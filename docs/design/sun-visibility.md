@@ -25,7 +25,7 @@ Producers write the main-world resource `SunVisibility` (`engine/nvforever/src/s
 | `cloud_enabled` | `bool` | Cloud shadows is switched on: the views take the cloud variant whether or not `cloud` is set; without `cloud` the cloud is neutral (K = 1) |
 | `cloud` | `Option<CloudVisibility { image, uv_scale, uv_offset, plane_height, strength }>` | K: a transmittance texture (red, 1 clear, 0 opaque) on a horizontal plane `plane_height` up, looked up where the ray from the receiver towards the light meets it, at uv = hit.xz × `uv_scale` + `uv_offset` (repeating); K = 1 − `strength` × (1 − texel) |
 | `terrain_enabled` | `bool` | Terrain shadows is switched on: the views take the terrain variant whether or not `terrain` is set; without `terrain` it is neutral (T = 1, Vsolid = C) |
-| `terrain` | `Option<TerrainVisibility { image, uv_scale, uv_offset, texel, side }>` | T: the shadow-height map over world xz (#2671, terrain_shadows.rs; `Rgba32Float`, R S, G caster distance, B relief), read at uv = xz × `uv_scale` + `uv_offset` |
+| `terrain` | `Option<TerrainVisibility { image, uv_scale, uv_offset, texel, side, far_offset }>` | T: the shadow-height map over world xz (#2671, terrain_shadows.rs; `Rgba32Float`, R S, G caster distance, B relief), read at uv = xz × `uv_scale` + `uv_offset`; with `far_offset` the far map in rows `side..2·side` of the same image ([far-shadows.md](far-shadows.md)) |
 | `debug` | `DebugMode` (`Off`, `Cloud`, `Terrain`, `Combined`) | the debug view |
 
 Axes are Bevy's world axes (y up), units game units. In the shader
@@ -35,7 +35,7 @@ Axes are Bevy's world axes (y up), units game units. In the shader
   gives V; `nvf_sun_visibility_parts` gives K, T, Vsolid and V together.
 - The resources sit in the mesh view bind group at bindings 39 (uniform
   `NvfSunVisibility`: cloud uv transform, plane height, strength, horizon fade; terrain uv
-  transform, two unused words (0), texel size, side; feature mask, debug mode), 40 (cloud texture,
+  transform, two words (the far map's uv offset, docs/design/far-shadows.md; 0 without it), texel size, side; feature mask (bit 64 the far map), debug mode), 40 (cloud texture,
   filterable), 41 (terrain map, declared unfilterable and read with `textureLoad` only; a
   one-texel stand-in that casts nothing until a map is uploaded, and while it stands in the
   written uniform's terrain bit is cleared, `usable_uniform`, so T = 1 and Vsolid = C
@@ -230,7 +230,7 @@ pipeline; the cost, on and off.
 - The producer drops compositions from before a worldspace or weather change and clears
   its output on world travel; the wind's displacement is accumulated, so a direction
   change turns the drift and never moves the pattern (cloud_shadows.rs module notes).
-- Smoke: `cloud-shadows` (tools/smoke/scenarios.toml).
+- Smoke: `cloud-shadows` (tools/smoke/scenarios/).
 - The label says "(experimental)", after the existing parenthesised suffix of "3D scopes
   (test)" (settings.rs; translated in each lang file), and the note says the look is still
   being tuned: the relative rule (§7a) and the calibration (§8) are first values.

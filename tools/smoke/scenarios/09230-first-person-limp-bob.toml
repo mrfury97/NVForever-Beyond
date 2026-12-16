@@ -1,0 +1,16 @@
+[[scenario]]
+name = "first-person-limp-bob"
+source = "issue #4940: a crippled leg stopped the first-person weapon's bob; the original keeps bobbing it. The owner's decision of 2026-11-30 (#4954, #4682): the clips stay as they are and Weapon Inertia, on by default, gives the bob (engine/nvforever/src/main.rs, view_sway.rs). #5117: with a weapon drawn the player does not limp, so the weapon's own clips play"
+note = "the issue's repro with no switch given, so Weapon Inertia is on by default: the pistol 000E3778 equipped from the start and drawn at 4 s, the console crippling the player's left leg at 3 s, then the player walking at 9 s, running at 16 s and stopping at 20 s. With the weapon drawn the player does not limp (#5117): the arms play the weapon's own 1hpforward and 1hpfastforward clips, and the leg still slows the walk. The check below keeps Weapon Inertia's bob in the weapon-sway band on the crippled leg (at least 0.3 units, within the 0.9 unit dip). Never loosen it to make a run pass: mark the expectation known_failing with the reason instead"
+areas = ["player-body", "combat"]
+paths = ["engine/nvforever/src/view_sway.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/locomotion.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_CONTROL = "4:weapon", NVF_PLAY_TEST_CONSOLE = "3:player.damageav LeftMobilityCondition 100;3.3:close", NVF_PLAY_TEST_MOVE = "9:1:0:walk,16:1:0,20:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 23
+expect = [
+  "combat: player's left leg crippled",
+  { re = "movement: the player's legs allow 85% of the speed", label = "the player slows on a crippled leg before the walk" },
+  { re = 'player First rig: Move\(Stand, \w+, false, Forward, Some\("1hp"\), false, false\) plays meshes.characters._1stperson.locomotion.1hpforward\.kf', label = "the arms walk on the pistol's own forward clip, with the leg crippled and no limp while it is drawn (#5117)" },
+  { re = 'player First rig: Move\(Stand, \w+, true, Forward, Some\("1hp"\), false, false\) plays meshes.characters._1stperson.locomotion.1hpfastforward\.kf', label = "... and run on its fast forward clip" },
+  { re = 'player body summary: weapon sway on, .*deepest bob (?P<n>[\d.]+) units', range = [0.3, 0.91], label = "Weapon Inertia, on by default, bobs the arms, within the 0.9 unit dip" },
+]

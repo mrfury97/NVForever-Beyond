@@ -1,0 +1,29 @@
+[[scenario]]
+name = "vats-classic-queue"
+source = "fork owner 2026-11-09: the original's VATS flow as the default style, the world stopped while targets are chosen (docs/design/vats-classic.md §2 to §7)"
+note = "vats-mode-two-marks's setup in the classic style at its default, a full stop: the player turns to a dog at 9.8 s, V at 10 s finds the targets and stops the clock (speed 0; the aids' clock then counts real time, so the later keys still come); S moves to another part, the left button queues two attacks on it, E plays them at half speed while the player takes fVATSPlayerDamageMult of a hit. 2 x 26 = 52 AP"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/vats_classic.rs", "crates/fnv-combat/src/vats.rs", "crates/fnv-game/src/vats.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:s,11.5:mouse-left,12:mouse-left,12.5:e", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 20
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver, 26 AP a shot, 6 rounds loaded', label = "V enters VATS mode with the .357" },
+  { re = 'vats mode: classic: \d+ targets, [0-9A-F]{8} selected; the clock at 0\.00', label = "the targets are found and the clock stops" },
+  { re = 'dialogue zoom: in on .* a VATS target, framed whole', label = "the view narrows onto the selected target, in real time with the clock stopped" },
+  { re = 'vats mode: classic: part ', label = "S moves to another part" },
+  { re = 'vats mode: marked .* mark 1; 26 AP reserved', label = "the first queued attack reserves 26 AP" },
+  { re = 'vats mode: marked .* mark 2; 52 AP reserved', label = "the second reserves 52 AP" },
+  "vats mode: firing 2 marked shots",
+  { re = 'vats mode: classic: while the attacks play the player takes 75% of a hit', label = "the playback damage share is on" },
+  { re = 'vats camera: attack 1 on .*, Shoot: angle [a-z ,]+; path \w+ \(0x[0-9A-F]{8}\), shots ', label = "the first attack's camera stands at one of the angles, its clocks chosen from the game's camera paths" },
+  { re = 'vats mode: shot 1 of 2 at .*, 26 AP spent', label = "the first shot leaves in its camera" },
+  { re = 'vats camera: attack 2 on .*, Shoot: angle [a-z ,]+; path ', label = "the second attack's camera" },
+  { re = 'vats mode: shot 2 of 2 at .*, 26 AP spent', label = "both shots are fired" },
+  { re = 'vats mode: off \(2 shots fired, 52 AP spent; all shots fired\)', label = "the mode ends after both shots" },
+]]
+expect = [
+  { re = 'vats mode summary: entered 1 times, 2 marks, 2 shots, 52 AP spent', label = "the summary: two queued, two fired, 52 AP" },
+  { text = "vats camera summary: 2 attack cameras shown", label = "an attack camera for each queued attack" },
+  { re = 'vats: style Classic \(NVF_PLAY_TEST_VATS_STYLE\)', label = "the style comes from the test aid" },
+]

@@ -1,0 +1,19 @@
+[[scenario]]
+name = "physical-no-pack-write"
+source = "[design, #7711 undone] docs/design/graphics-enhanced.md §3.25 (engine/nvforever/src/settings.rs `physical_pbr_start`): the first half of the no-pack round trip (physical-no-pack-read starts in the same home): Physical lighting asked on the command line on data without a material pack is on and the start says there is no pack; a switch changed on the page writes every row, so the home's NVForever.ini keeps Physical lighting on"
+note = "The same paths as physical-no-pack-read, so a change that selects that one selects this one, which writes the INI it reads. Needs a Data folder with no file under textures\\pbr\\ (the game's own data). Changed on purpose when Physical lighting stopped needing a pack: the line was 'on (asked on the command line; no material pack under textures\\pbr\\)'. The page step expected 'settings: glow on', which never matched: the home is emptied each run and --graphics-only starts from the vanilla look, where light glow is on, so the flip turns it off (LootJunkieAzza/NVForever#7926)."
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs", "engine/nvf-assets/src/data.rs"]
+env = { NVFOREVER_HOME = "physical-no-pack-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:page,13:glow" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "physical-pbr"]
+run_seconds = 17
+expect = [
+  { text = "physical PBR: on (no material pack: the game's own textures)", count = 1, label = "on without a pack, and the start says there is none" },
+  { text = "lights: physical PBR linear lighting installed", label = "the physical light loop is in place without a pack" },
+  { text = "graphics: light glow…physical PBR lighting", count = 1, label = "the start the page step flips from: light glow on (the vanilla look --graphics-only builds on, graphics.rs `Graphics::only`) with Physical lighting" },
+  { text = "settings: glow off", after = "test aid NVF_PLAY_TEST_SETTINGS: glow", count = 1, label = "a row changed on the page (light glow, on at the start, goes off): every row is written, Physical lighting's on with them" },
+]
+forbid = [
+  { text = "material pack under textures\\pbr\\)", label = "the start claims a pack the game's own data does not have" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

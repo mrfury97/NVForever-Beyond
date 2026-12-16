@@ -1,0 +1,20 @@
+[[scenario]]
+name = "editor-delete-undo"
+source = "owner 2026-11-01 (local editor design): editor mode deletes a reference (disabled in the run, Initially Disabled when saved), and Ctrl+Z / editor undo puts a move and a delete back"
+areas = ["editor"]
+paths = ["engine/nvf-play/src/editor.rs", "crates/fnv-esm/src/edit.rs"]
+# 0x0010A206 (VCG02SunnyPatrolTrigger) has no enable parent: Disable and Enable act on it
+# itself, unlike the bottle 0x0010A202, which follows a disabled parent.
+env = { NVFOREVER_HOME = "editor-home-delete", NVF_PLAY_TEST_EDITOR = "1", NVF_PLAY_TEST_EDITOR_REPLACE = "1", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "16:editor;17:editor select 0010A206;17.5:editor move 64 0 0;18:editor undo;18.5:0010A206.getpos x;19:editor delete;19.5:0010A206.getdisabled;20:editor undo;20.5:0010A206.getdisabled;21:editor delete;21.5:editor save EditGone;22:editor;22.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 25
+expect = [
+  "editor: undid the move of 0x0010A206",
+  { re = 'console: GetPos on VCG02SunnyPatrolTriggerREF >> -68299\.2', label = "the move is put back" },
+  "editor: deleted 0x0010A206",
+  { re = 'console: GetDisabled on VCG02SunnyPatrolTriggerREF >> 1\.00', label = "deleted: disabled in the run" },
+  "editor: undid the delete of 0x0010A206",
+  { re = 'console: GetDisabled on VCG02SunnyPatrolTriggerREF >> 0\.00', label = "the delete is put back" },
+  { re = 'editor: saved 1 references and 0 new \(\) into .*EditGone\.esp', label = "the delete is saved" },
+  { re = 'editor: off; 0 reference\(s\) moved, 1 deleted, 0 placed this session', label = "counted as deleted" },
+]

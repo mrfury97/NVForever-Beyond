@@ -1,0 +1,15 @@
+[[scenario]]
+name = "fp-sights-reinforced-leather-pads-body"
+source = "#5839 (player report), as fp-sights-reinforced-leather-pads with the body in first person on (--first-person-body): the third-person body keeps Armor:0's shoulder pads and torso, its right sleeve (partition 5) goes to the arms rig, so no sleeve of the body's own aiming arm comes up in front of the eye"
+note = "the player wears Leather Armor, Reinforced (0x001264FE) in Goodsprings with the 9mm Pistol (0x000E3778) down its sights from 6 s, the body in first person on; frames at 9 and 10 s: the same as with the body off, the gloved hands under the rear sight and nothing of the body's shoulders or arms"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "001264FE,000E3778", NVF_PLAY_TEST_CONTROL = "3:weapon,6:aim", NVF_PLAY_TEST_SHOTS = "9:fp_sights_reinforced_leather_body.png,10:fp_sights_reinforced_leather_body_b.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "--first-person-body"]
+run_seconds = 11
+expect = [
+  { text = "first-person body: on", label = "the log says the body in first person is on" },
+  { re = 'player body: armour drawn \[[^\]]*"ArmorLeatherReinforced"', label = "the reinforced leather armour is worn" },
+  { re = '(?i)player First rig part \S+ \S*mark2leather\.nif: Armor:0 keeps a sleeve beside other pieces: its arm partition\(s\) \[5\] alone are drawn', label = "of Armor:0 the arms draw the right sleeve alone" },
+  { text = "true iron sights: the sights are on the eye", label = "the pistol is down its sights for the frames" },
+]

@@ -1,0 +1,9 @@
+[[scenario]]
+name = "lip-face-rest"
+source = "the rest frame for lip-face-held: the same view with nothing held (lip_face_rest.png)"
+areas = ["lip"]
+paths = ["engine/nvforever/src/lips.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_FACE = "5:00104E85", NVF_PLAY_TEST_SHOTS = "9:lip_face_rest.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--no-face-idle"]
+run_seconds = 12
+expect = ["face idle: off (--no-face-idle)"]

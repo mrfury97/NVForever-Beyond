@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-stats-skills-off"
+source = "[design] pipboy.md section 5.1.2: without the switch the Skills tab is the hand-built one: nothing of the tile page runs, and its keys, pointer, wheel, tabs and log lines work as before"
+note = "the same steps and times as tiles-stats-skills, at the hand-built places. Shots to compare with it."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_KEYS = "29:s,35:wheel-down", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=stats,27:tab=2,30.5:point=250:240,31.3:point=250:292,32:click=250:344,33.5:point=off,34:click=51:570,36:click=645:652,38:tab=2,39:close", NVF_PLAY_TEST_SHOTS = "28:tiles_skills_off_device.png,31:tiles_skills_off_device_row.png,35.5:tiles_skills_off_device_scrolled.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 44
+expect = [
+  { re = 'tiles: StatsMenu|StatsMenu drawn by hand', count = 0, label = "switch off: nothing of the tile page runs without its switch" },
+  { re = 'pipboy stats: Skills: Energy Weapons \d+\S* ?\S* ?selected', label = "switch off: a key selects, the page's own keys and log line" },
+  { re = 'pipboy stats: Skills: Explosives \d+\S* ?\S* ?selected', label = "switch off: the pointer moved onto row 2 selects it" },
+  { re = 'pipboy stats: Skills: Lockpick \d+\S* ?\S* ?selected', label = "switch off: a click on row 4 selects it" },
+  { text = "pipboy: STATS Perks", min = 1, label = "switch off: a click on the tab line goes to the next tab" },
+]

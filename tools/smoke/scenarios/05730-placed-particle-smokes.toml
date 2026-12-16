@@ -1,0 +1,15 @@
+[[scenario]]
+name = "placed-particle-smokes"
+source = "docs/spec-notes/particles.md §7 (queue item 21, playtest list 4 item 16): placed models' own particle systems are each reference's own, not one pool shared by every reference of the file; Gomorrah's casino floor (Gomorrah00) has 43 wall sconces (neoclassicalsconcefire01.nif, two flame systems each) whose systems were one pool shared by all of them before (a vertex count of particles for the whole floor); the exit line counts the placed references whose particles were born; one frame in target/smoke (placed_particles.png)"
+areas = ["particles", "effects"]
+paths = ["engine/nvforever/src/particles.rs", "engine/nvforever/src/world.rs", "engine/nvf-assets/src/particles.rs", "engine/nvf-play/src/script_draw.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "6:placed_particles.png" }
+args = ["--play", "--cell", "Gomorrah00", "--pos=5300,1660,6440", "--heading", "270", "--hour", "21", "--no-voice", "--no-messages"]
+run_seconds = 8
+expect = [
+  { re = 'particles: model \S*neoclassicalsconcefire01\.nif: 2 system', label = "the sconces' own flames are read" },
+  { re = 'particles: model \S*neoclassicalsconcefire01\.nif: .*not read', count = 0, label = "every particle block of the sconce read" },
+  { re = 'particles: born in \S*neoclassicalsconcefire01\.nif: .* [1-9]', label = "the sconces' flames are born" },
+  { re = 'particles: placed references emitting: (?P<n>\d+) of', range = [30, 1000], label = "most of the 45 placed particle models of the floor emit" },
+  { re = 'particles: placed references emitting: .* at most (?P<n>\d+) placed model instances', range = [30, 1000], label = "each sconce has its own systems" },
+]

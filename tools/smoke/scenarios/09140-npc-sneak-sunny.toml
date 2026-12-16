@@ -1,0 +1,14 @@
+[[scenario]]
+name = "npc-sneak-sunny"
+source = "playtest list 5 items 34-37 (engine/nvforever/src/sneaking.rs, alert.rs; fnv_game::Game::sneaks): Sunny's VCG02 packages: Weapon Drawn on the run to the wells, Always Sneak on the walk to the geckos"
+note = "the sunny-wells run (Sunny takes the player to the wells), then at 115 s VCG02's two geckos go for the player (StartCombat, as when the player opens fire), who stands by Sunny; she and Cheyenne join in as the geckos come up (the geckos, Very Aggressive, would attack them too)"
+areas = ["ai", "sneaking"]
+paths = ["engine/nvforever/src/sneaking.rs", "engine/nvforever/src/alert.rs", "engine/nvforever/src/locomotion.rs", "crates/fnv-game/src/functions/senses.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/provocation.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "14:activate:ProspectorSaloonDoor,1@VCG02=10:stage:VCG02:25,20@VCG02=10:activate:0x0010618E,115:call:0x0010A1FE:StartCombat:player,115:call:0x0010A1FD:StartCombat:player", NVF_PLAY_TEST_TALK = "0:*=VFreeformGoodspringsGSSunnySmilesTopic019", NVF_PLAY_TEST_GOTO = "90:-67150:-9100:7650", NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "10"]
+run_seconds = 180
+expect = [
+  { re = 'alert: (SunnyRef|GSSunnySmiles) \S+ draws its weapon \(its package.s flags\)', label = "Sunny draws her weapon for VCG02SunnyTravelToWell1 (Weapon Drawn)" },
+  { re = 'sneaking: (SunnyRef|GSSunnySmiles) \S+ crouches and sneaks', label = "Sunny sneaks on VCG02SunnySneakCloserToWell (Always Sneak)" },
+  { re = 'npc combat: SunnyRef \S+ fights VCG02Gecko', label = "Sunny fights the geckos that went for the player" },
+]

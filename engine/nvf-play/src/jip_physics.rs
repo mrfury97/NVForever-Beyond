@@ -1,5 +1,7 @@
-//! JIP's physics functions on the engine's side (`fnv_game::nvse_jip13`): each frame the
-//! references the scripts asked about are told as the physics has them (their bodies,
+//! JIP's physics functions on the engine's side (`fnv_game::nvse_jip13`): a script's first
+//! question about a reference is answered at once ([`PhysAnswer`], lent for the script
+//! tick, #7900), and each frame the references the scripts asked about are told as the
+//! physics has them (their bodies,
 //! contacts, whether the player could grab them, an actor's ground), and what the
 //! scripts asked is done (velocities, layers, properties, collision on and off, the
 //! gravity, shoves along the ground).
@@ -24,6 +26,20 @@ const GRAB_MAX_MASS: f32 = 100.0;
 
 /// How far below an actor's feet its ground is looked for, game units.
 const GROUND_REACH: f32 = 24.0;
+
+/// The physics world answering the scripts' first question about a reference during a
+/// script tick (`fnv_game::phys_ask`, lent by `crate::script`): the view [`apply`] tells
+/// every frame after, now (#7900).
+pub(crate) struct PhysAnswer<'a, 'b>(pub(crate) &'a std::cell::RefCell<&'b mut PhysState>);
+
+impl fnv_game::phys_ask::PhysAsk for PhysAnswer<'_, '_> {
+    fn view(&self, r: FormId) -> Option<PhysView> {
+        // Taken while a ray cast holds it: unanswered then, told from the next frame.
+        let mut p = self.0.try_borrow_mut().ok()?;
+        p.world.update_queries_no_hitvol();
+        view_of(&mut p, r)
+    }
+}
 
 pub struct JipPhysicsPlugin;
 
@@ -81,7 +97,7 @@ fn apply(script: Option<ResMut<ScriptState>>, phys: Option<ResMut<PhysState>>, m
 }
 
 /// A reference's physics as the scripts see it; `None` when it has none.
-fn view_of(p: &mut PhysState, r: FormId) -> Option<PhysView> {
+pub(crate) fn view_of(p: &mut PhysState, r: FormId) -> Option<PhysView> {
     let ch = if r == FormId::PLAYER_REF { p.player.as_ref() } else { p.npcs.get(&r.0).map(|n| &n.ch) };
     let ground = ch.and_then(|c| {
         if !c.grounded {

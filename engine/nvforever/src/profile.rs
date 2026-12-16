@@ -12,7 +12,8 @@
 //! name), the schedules, the render graph's nodes and the render app's systems. They exist
 //! only in a build with Bevy's `trace` feature (`cargo build --release --features
 //! profile`); without it the lines say no spans were seen. The layer is installed only
-//! when the variable is set.
+//! when the variable is set. rapier's own inner spans are filtered out of that build
+//! ([`SOLVER_SPAN_DIRECTIVES`], #2871); `NVF_PLAY_TEST_PROFILE_SOLVER_SPANS=1` keeps them.
 //!
 //! A frame of 100 ms or more ([`HITCH_MS`], real time from one frame's report to the
 //! next; `NVF_PLAY_TEST_PROFILE_HITCH_MS=<ms>` sets another threshold, to see what the
@@ -164,8 +165,56 @@ pub fn ai_lock_serial(serial: u64) {
     }
 }
 
-/// Time per span key in the current window: (seconds, entries).
-static TOTALS: Mutex<Option<HashMap<String, (f64, u64)>>> = Mutex::new(None);
+/// Time per span key: (seconds, entries), in the current window (`totals`) and since the
+/// last frame's report (`frame`). One lock for both, taken once per span exit (#2871).
+struct Sums {
+    totals: Option<HashMap<String, (f64, u64)>>,
+    frame: Option<HashMap<String, (f64, u64)>>,
+}
+
+static SUMS: Mutex<Sums> = Mutex::new(Sums { totals: None, frame: None });
+
+/// Adds one exit of `key` to a map, allocating the key only the first time it is seen.
+fn add_exit(map: &mut Option<HashMap<String, (f64, u64)>>, key: &str, secs: f64) {
+    let map = map.get_or_insert_with(HashMap::new);
+    let e = match map.get_mut(key) {
+        Some(e) => e,
+        None => map.entry(key.to_string()).or_default(),
+    };
+    e.0 += secs;
+    e.1 += 1;
+}
+
+/// The filter directives the `profile` build adds to the log filter: rapier's own spans
+/// (its `#[profiling::function]`s, at INFO level, which Bevy's `trace` feature turns into
+/// spans through `bevy_render`'s `profiling/profile-with-tracing`) are left out, so the
+/// solver's tens of thousands of inner calls a frame in a battle do not each pay the span
+/// layers' cost (#2871: [observed] `battle-50` 36 ms a frame in the profile build against
+/// 19 ms in release). Their warnings and errors stay. `phys::world_step` and the other
+/// `phys::*` spans around the step, and the solver timers (`fnv-phys/solver-timers`),
+/// stay. `NVF_PLAY_TEST_PROFILE_SOLVER_SPANS=1` keeps rapier's spans, for profiling the
+/// solver itself. A `RUST_LOG` variable replaces the whole filter, these directives too.
+pub const SOLVER_SPAN_DIRECTIVES: &str = "rapier3d=warn,parry3d=warn";
+
+/// [`SOLVER_SPAN_DIRECTIVES`] when they apply: in a `profile` build, unless `keep`
+/// (`NVF_PLAY_TEST_PROFILE_SOLVER_SPANS`) asks for the spans.
+fn solver_span_directives(profile_build: bool, keep: Option<&str>) -> Option<&'static str> {
+    let keep = keep.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0");
+    (profile_build && !keep).then_some(SOLVER_SPAN_DIRECTIVES)
+}
+
+/// The log filter with the profile build's directives added (`filter`: the one it starts from).
+pub fn log_filter(filter: String) -> String {
+    let keep = std::env::var("NVF_PLAY_TEST_PROFILE_SOLVER_SPANS").ok();
+    log_filter_from(filter, cfg!(feature = "profile"), keep.as_deref())
+}
+
+fn log_filter_from(filter: String, profile_build: bool, keep: Option<&str>) -> String {
+    match solver_span_directives(profile_build, keep) {
+        Some(d) => format!("{},{d}", filter.trim_end_matches(',')),
+        None => filter,
+    }
+}
 
 /// NPC outfit work in this report window. Callers accumulate locally, then add once
 /// per system call; no per-actor locks and no timings when profiling is disabled.
@@ -209,8 +258,6 @@ static PHASE_SHADOW_BINS: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 static PHASE_TRANS_ITEMS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static PROBE_SPAN_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Time per span key since the last frame's report: (seconds, entries).
-static FRAME: Mutex<Option<HashMap<String, (f64, u64)>>> = Mutex::new(None);
 /// Per-frame span accumulator for the standalone Performance Probe (`deep_probe`).
 static PROBE_FRAME: Mutex<Option<HashMap<String, (f64, u64)>>> = Mutex::new(None);
 
@@ -375,15 +422,9 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for SpanTimes {
         let Some(at) = t.entered.take() else { return };
         let secs = at.elapsed().as_secs_f64();
         if prof_on {
-            let mut totals = TOTALS.lock().unwrap_or_else(|e| e.into_inner());
-            let e = totals.get_or_insert_with(HashMap::new).entry(t.key.clone()).or_default();
-            e.0 += secs;
-            e.1 += 1;
-            drop(totals);
-            let mut frame = FRAME.lock().unwrap_or_else(|e| e.into_inner());
-            let e = frame.get_or_insert_with(HashMap::new).entry(t.key.clone()).or_default();
-            e.0 += secs;
-            e.1 += 1;
+            let mut sums = SUMS.lock().unwrap_or_else(|e| e.into_inner());
+            add_exit(&mut sums.totals, &t.key, secs);
+            add_exit(&mut sums.frame, &t.key, secs);
         }
         if probe_on {
             let mut pf = PROBE_FRAME.lock().unwrap_or_else(|e| e.into_inner());
@@ -457,6 +498,25 @@ impl Plugin for ProfilePlugin {
         );
         // The particle builds count into it when it is there (`profile particles:`).
         app.insert_resource(ParticleCull { every, ..default() }).add_systems(Last, report_particles);
+        // #7559: the actor pose, material and animation-request counters.
+        crate::anim_probe::enable();
+        app.insert_resource(AnimWindow { every, ..default() }).add_systems(Last, report_anims);
+        // #7562: the Code Mods presentation counters.
+        crate::codemod_probe::enable();
+        app.insert_resource(CodemodWindow { every, ..default() }).add_systems(Last, (count_text_changes, report_codemods).chain());
+        // #7558: the lamp, room probe and ray-traced shadow setup counters.
+        crate::lamp_probe::enable();
+        app.insert_resource(LampWindow { every, ..default() }).add_systems(Last, report_lamps);
+        // #7561: the HUD text and UI cache counters.
+        nvf_play::hud_probe::enable();
+        fnv_game::ui_cache::probe::enable();
+        app.insert_resource(HudWindow { every, ..default() }).add_systems(Last, report_hud);
+        // #7560: the ambient audio counters.
+        nvf_play::audio_probe::enable();
+        app.insert_resource(AudioWindow { every, ..default() }).add_systems(Last, report_audio);
+        // #7557: the streaming and planning counters of nvf_play::perf_probe.
+        nvf_play::perf_probe::enable();
+        app.insert_resource(StreamingWindow { every, ..default() }).add_systems(Last, report_streaming);
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render.add_systems(bevy::render::Render, pipeline_counts.in_set(bevy::render::RenderSystems::Render));
             render.add_systems(bevy::render::Render, (move |mut last: Local<Option<Instant>>, shadow: Res<ViewBinnedRenderPhases<bevy::pbr::Shadow>>, opaque: Res<ViewBinnedRenderPhases<Opaque3d>>, mask: Res<ViewBinnedRenderPhases<AlphaMask3d>>, prepass: Res<ViewBinnedRenderPhases<Opaque3dPrepass>>, mask_prepass: Res<ViewBinnedRenderPhases<AlphaMask3dPrepass>>, transparent: Res<bevy::render::render_phase::ViewSortedRenderPhases<bevy::core_pipeline::core_3d::Transparent3d>>| {
@@ -659,6 +719,237 @@ fn report_particles(time: Res<Time<Real>>, mut c: ResMut<ParticleCull>) {
     }
     info!("{}", particles_line(c.frames, c.published, c.culled));
     *c = ParticleCull { every: c.every, ..default() };
+}
+
+/// The window of `profile streaming:` (#7557).
+#[derive(Resource, Default)]
+struct StreamingWindow {
+    every: f32,
+    since: f32,
+    frames: u32,
+}
+
+/// `profile streaming:` every `NVF_PLAY_TEST_PROFILE` real seconds: per frame, the
+/// terrain planner (plans, empty plans, ms, quadrants looked at, jobs), the physics model
+/// cache (lookups, keys made, new slots, lock µs), ground queries (queries, triangles
+/// tested, triangles in the height window, hits), physics cell plans (plans, non-empty),
+/// the draw-distance pass (passes, full passes, meshes, inserts) and the terrain wireframe
+/// (syncs, shown cells, cells outlined again).
+fn report_streaming(time: Res<Time<Real>>, mut w: ResMut<StreamingWindow>) {
+    w.since += time.delta_secs();
+    w.frames += 1;
+    if w.since < w.every {
+        return;
+    }
+    let c = nvf_play::perf_probe::take();
+    let per = |n: u64| n as f64 / f64::from(w.frames.max(1));
+    info!(
+        "profile streaming: {} frames; per frame: terrain {:.2} plans ({:.2} empty), {:.4} ms, {:.1} quadrants, {:.2} jobs; model cache {:.2} lookups, {:.2} keys, {:.3} new, {:.2} us locked; ground {:.2} queries, {:.1} triangles, {:.1} in window, {:.2} hits; physics plans {:.2} ({:.3} non-empty); draw distance {:.3} passes ({:.3} full), {:.1} meshes, {:.2} inserts; wireframe {:.2} syncs, {:.1} cells, {:.2} redrawn",
+        w.frames,
+        per(c[0]),
+        per(c[1]),
+        per(c[2]) / 1e6,
+        per(c[3]),
+        per(c[4]),
+        per(c[5]),
+        per(c[6]),
+        per(c[7]),
+        per(c[8]) / 1e3,
+        per(c[9]),
+        per(c[10]),
+        per(c[11]),
+        per(c[12]),
+        per(c[13]),
+        per(c[14]),
+        per(c[15]),
+        per(c[16]),
+        per(c[17]),
+        per(c[18]),
+        per(c[19]),
+        per(c[20]),
+        per(c[21])
+    );
+    *w = StreamingWindow { every: w.every, ..default() };
+}
+
+/// The window of `profile audio:` (#7560).
+#[derive(Resource, Default)]
+struct AudioWindow {
+    every: f32,
+    since: f32,
+    frames: u32,
+}
+
+/// `profile audio:` every `NVF_PLAY_TEST_PROFILE` real seconds, per frame (the counters
+/// of `nvf_play::audio_probe::K`, in its order; the queue's most is the window's largest).
+fn report_audio(time: Res<Time<Real>>, mut w: ResMut<AudioWindow>) {
+    w.since += time.delta_secs();
+    w.frames += 1;
+    if w.since < w.every {
+        return;
+    }
+    let c = nvf_play::audio_probe::take();
+    let p = |i: usize| c[i] as f64 / f64::from(w.frames.max(1));
+    info!(
+        "profile audio: {} frames; per frame: ambient {:.3} passes, {:.2} loops, {:.2} sounding, {:.2} compares, {:.5} ms, {:.4} stops; grid {:.3} queries, {:.2} buckets, {:.2} out, sort {:.5} ms; split {:.3} merges, {:.2} theirs, {:.5} ms; cover {:.3} scans, {:.2} notes, {:.3} expired, {:.5} ms, {:.3} noted; queue {:.3} drains, {:.3} requests, {:.4} full, most {}",
+        w.frames,
+        p(0), p(1), p(2), p(3), p(4) / 1e6, p(5),
+        p(6), p(7), p(8), p(9) / 1e6,
+        p(10), p(11), p(12) / 1e6,
+        p(13), p(14), p(15), p(16) / 1e6, p(21),
+        p(17), p(18), p(19), c[20]
+    );
+    *w = AudioWindow { every: w.every, ..default() };
+}
+
+/// The window of `profile hud:` (#7561).
+#[derive(Resource, Default)]
+struct HudWindow {
+    every: f32,
+    since: f32,
+    frames: u32,
+}
+
+/// `profile hud:` every `NVF_PLAY_TEST_PROFILE` real seconds, per frame (the counters of
+/// `nvf_play::hud_probe::K`, in its order, then `fnv_game::ui_cache::probe`'s; the cache's
+/// most is the window's largest).
+fn report_hud(time: Res<Time<Real>>, mut w: ResMut<HudWindow>) {
+    w.since += time.delta_secs();
+    w.frames += 1;
+    if w.since < w.every {
+        return;
+    }
+    let c = nvf_play::hud_probe::take();
+    let r = fnv_game::ui_cache::probe::take();
+    let f = f64::from(w.frames.max(1));
+    let p = |i: usize| c[i] as f64 / f;
+    let q = |i: usize| r[i] as f64 / f;
+    info!(
+        "profile hud: {} frames; per frame: subtitles {:.3} builds ({:.3} redraw check, {:.3} tiles), {:.2} lines, {:.2} heard, {:.2} strings, {:.1} bytes, {:.5} ms, {:.4} changed; needs {:.3} passes, {:.2} strings, {:.1} bytes, {:.5} ms, {:.4} changed; choices {:.3} passes, {:.2} labels, {:.1} bytes, {:.5} ms, {:.4} changed; ui cache {:.4} ranges, {:.2} scanned, {:.2} own, {:.2} out, {:.5} ms, most {}",
+        w.frames,
+        p(0), p(1), p(2), p(3), p(4), p(5), p(6), p(7) / 1e6, p(8),
+        p(9), p(10), p(11), p(12) / 1e6, p(13),
+        p(14), p(15), p(16), p(17) / 1e6, p(18),
+        q(0), q(1), q(2), q(3), q(4) / 1e6, r[5]
+    );
+    *w = HudWindow { every: w.every, ..default() };
+}
+
+/// The window of `profile lamps:` (#7558).
+#[derive(Resource, Default)]
+struct LampWindow {
+    every: f32,
+    since: f32,
+    frames: u32,
+}
+
+/// `profile lamps:` every `NVF_PLAY_TEST_PROFILE` real seconds, per frame: the fixture
+/// search (`soften` runs on Quality, runs after new fixtures, lamps, searches, fixtures
+/// visited, matches, fixtures present, ms), the room probes (input passes, refills, discards,
+/// lamps looked at, reach ms, inputs ms), the room split (classifications, runs in and out,
+/// merge ms) and the shadow slot list (rebuilds, changes, slots).
+fn report_lamps(time: Res<Time<Real>>, mut w: ResMut<LampWindow>) {
+    w.since += time.delta_secs();
+    w.frames += 1;
+    if w.since < w.every {
+        return;
+    }
+    let c = crate::lamp_probe::take();
+    let per = |n: u64| n as f64 / f64::from(w.frames.max(1));
+    info!(
+        "profile lamps: {} frames; per frame: fixtures {:.3} runs ({:.3} after new fixtures), {:.2} lamps, {:.3} searches, {:.1} visits, {:.3} matched, {:.1} present, {:.4} ms; room probes {:.3} passes, {:.3} refills, {:.3} discarded, {:.1} lamps, reach {:.5} ms, inputs {:.5} ms; split {:.4} classes, {:.1} runs in, {:.1} out, {:.5} ms; slots {:.2} rebuilds, {:.4} changes, {:.2} lamps",
+        w.frames,
+        per(c[0]),
+        per(c[1]),
+        per(c[2]),
+        per(c[3]),
+        per(c[4]),
+        per(c[5]),
+        per(c[6]),
+        per(c[7]) / 1e6,
+        per(c[8]),
+        per(c[9]),
+        per(c[10]),
+        per(c[11]),
+        per(c[12]) / 1e6,
+        per(c[13]) / 1e6,
+        per(c[14]),
+        per(c[15]),
+        per(c[16]),
+        per(c[17]) / 1e6,
+        per(c[18]),
+        per(c[19]),
+        per(c[20])
+    );
+    *w = LampWindow { every: w.every, ..default() };
+}
+
+/// The window of `profile anims:` (#7559).
+#[derive(Resource, Default)]
+struct AnimWindow {
+    every: f32,
+    since: f32,
+    frames: u32,
+}
+
+/// `profile anims:` every `NVF_PLAY_TEST_PROFILE` real seconds, per frame (the counters of
+/// `anim_probe::K`, in its order).
+fn report_anims(time: Res<Time<Real>>, mut w: ResMut<AnimWindow>) {
+    w.since += time.delta_secs();
+    w.frames += 1;
+    if w.since < w.every {
+        return;
+    }
+    let c = crate::anim_probe::take();
+    let p = |i: usize| c[i] as f64 / f64::from(w.frames.max(1));
+    info!(
+        "profile anims: {} frames; per frame: materials {:.2} poses, {:.2} names ({:.1} bytes), {:.2} searches, {:.1} nodes, {:.2} misses, {:.3} look-again; jumps {:.2} updates, {:.1} tracked, {:.4} events; paths {:.3} runs, {:.1} actors, {:.2} overridden, {:.1} bytes copied, {:.4} changed; state {:.1} paths ({:.0} bytes), {:.1} hits; poses {:.2} publishes, {:.1} rigs, {:.0} bytes, {:.5} ms; groups {:.3} asked, {:.3} named ({:.1} bytes), {:.3} repeats, {:.3} keys ({:.1} bytes), {:.3} hits, {:.3} already",
+        w.frames,
+        p(0), p(1), p(2), p(3), p(4), p(5), p(6),
+        p(7), p(8), p(9),
+        p(10), p(11), p(12), p(13), p(14),
+        p(15), p(16), p(17),
+        p(18), p(19), p(20), p(21) / 1e6,
+        p(22), p(23), p(24), p(25), p(26), p(27), p(28), p(29)
+    );
+    *w = AnimWindow { every: w.every, ..default() };
+}
+
+/// The window of `profile codemods:` (#7562).
+#[derive(Resource, Default)]
+struct CodemodWindow {
+    every: f32,
+    since: f32,
+    frames: u32,
+}
+
+/// UI text entities marked changed since this system last ran (#7562).
+fn count_text_changes(changed: Query<(), Changed<Text>>) {
+    crate::codemod_probe::add(crate::codemod_probe::K::TextChanged, changed.iter().count() as u64);
+}
+
+/// `profile codemods:` every `NVF_PLAY_TEST_PROFILE` real seconds, per frame (the counters
+/// of `crate::codemod_probe::K`, in its order).
+fn report_codemods(time: Res<Time<Real>>, mut w: ResMut<CodemodWindow>) {
+    w.since += time.delta_secs();
+    w.frames += 1;
+    if w.since < w.every {
+        return;
+    }
+    let c = crate::codemod_probe::take();
+    let p = |i: usize| c[i] as f64 / f64::from(w.frames.max(1));
+    info!(
+        "profile codemods: {} frames; per frame: weather {:.3} passes, {:.2} layers, {:.3} override, {:.4} refresh, {:.4} phase-only, {:.5} ms; sky {:.3} passes, {:.4} changed, {:.5} ms; anim {:.3} passes, {:.2} handles; props {:.3} passes, {:.2} handles; rigs {:.3} resolves, {:.2} compared, {:.2} live, {:.4} misses, {:.5} ms; binds {:.4}, reuse {:.3}, anim {:.5} ms; bars {:.3} updates, {:.3} label writes, {:.3} same, {:.4} spawned, {:.4} removed; texts {:.3} updates, {:.3} same; ui text changed {:.3}",
+        w.frames,
+        p(0), p(1), p(2), p(3), p(4), p(5) / 1e6,
+        p(6), p(7), p(8) / 1e6,
+        p(9), p(10), p(11), p(12),
+        p(13), p(14), p(15), p(16), p(17) / 1e6,
+        p(18), p(19), p(20) / 1e6,
+        p(21), p(22), p(23), p(24), p(25),
+        p(26), p(27), p(28)
+    );
+    *w = CodemodWindow { every: w.every, ..default() };
 }
 
 /// The changed (modified) meshes and game materials of a window, by the source holding
@@ -951,7 +1242,7 @@ fn report(
     *pipelines_before = pipelines;
     // A slow frame's own spans: those ended since the last report, whatever the thread.
     let now = Instant::now();
-    let frame = FRAME.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+    let frame = SUMS.lock().unwrap_or_else(|e| e.into_inner()).frame.take().unwrap_or_default();
     if let Some(at) = last.replace(now) {
         let ms = now.duration_since(at).as_secs_f64() * 1000.0;
         if ms >= hitch_ms() {
@@ -975,7 +1266,7 @@ fn report(
     if w.since < w.every {
         return;
     }
-    let totals = TOTALS.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+    let totals = SUMS.lock().unwrap_or_else(|e| e.into_inner()).totals.take().unwrap_or_default();
     let frames = w.frames.max(1) as f64;
     let cpu = process_cpu_secs();
     let cpu_ms = cpu.zip(w.cpu_at).map(|(now, at)| (now - at) * 1000.0 / frames);
@@ -1217,7 +1508,12 @@ pub(crate) fn process_cpu_secs() -> Option<f64> {
     (ok != 0).then(|| secs(&t[2]) + secs(&t[3]))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+pub(crate) fn process_cpu_secs() -> Option<f64> {
+    cpu_clock_secs(libc::CLOCK_PROCESS_CPUTIME_ID)
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 pub(crate) fn process_cpu_secs() -> Option<f64> {
     None
 }
@@ -1236,14 +1532,333 @@ pub(crate) fn thread_cpu_secs() -> Option<f64> {
     (ok != 0).then(|| secs(&t[2]) + secs(&t[3]))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+pub(crate) fn thread_cpu_secs() -> Option<f64> {
+    cpu_clock_secs(libc::CLOCK_THREAD_CPUTIME_ID)
+}
+
+#[cfg(target_os = "android")]
+fn cpu_clock_secs(clock: libc::clockid_t) -> Option<f64> {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: time is a live timespec, and both callers use a CPU clock ID.
+    let status = unsafe { libc::clock_gettime(clock, &mut time) };
+    (status == 0).then_some(time.tv_sec as f64 + time.tv_nsec as f64 / 1e9)
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 pub(crate) fn thread_cpu_secs() -> Option<f64> {
     None
+}
+
+/// One thread of the process and the processor time it has used so far, user and kernel
+/// ([`threads_cpu`]; the frame-time log's `cpu time by thread:` line, graphics.rs).
+#[cfg_attr(not(any(windows, target_os = "linux", target_os = "android")), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ThreadCpu {
+    /// The OS's thread id (Windows' thread id, Linux's tid).
+    pub id: u64,
+    /// The thread's name as the OS holds it (Windows' thread description, Linux's `comm`,
+    /// which keeps the first 15 bytes); empty when it has none.
+    pub name: String,
+    pub secs: f64,
+    /// The process's first thread (Windows: the earliest created; Linux: tid = pid).
+    pub main: bool,
+}
+
+/// The groups of the `cpu time by thread:` line, in its order; `true`: listed even when
+/// the window gave it nothing, so lines of different runs line up.
+const THREAD_GROUPS: [(&str, bool); 14] = [
+    ("main", true),
+    ("render", true),
+    ("read pool", true),
+    ("compute", true),
+    ("async compute", true),
+    ("io", true),
+    ("pipelines", true),
+    ("terrain bake", false),
+    ("clouds", false),
+    ("physics", false),
+    ("scripts", false),
+    ("audio", false),
+    ("present", false),
+    ("other", true),
+];
+
+/// Thread name prefixes and their group, the first match winning. Each prefix is at most 15
+/// bytes, so Linux's cut names (`comm`, 15 bytes) match too. Where the names come from:
+/// - `Render thread`: Bevy's pipelined rendering (vendor/bevy_render pipelined_rendering.rs);
+/// - `NVF Read Pool (<i>)`: nvf-assets read_pool.rs;
+/// - `Async Compute Task Pool (<i>)`, `Compute Task Pool (<i>)`, `IO Task Pool (<i>)`:
+///   bevy_app's task_pool_plugin.rs (bevy_tasks names a pool's threads `<name> (<i>)`);
+///   the async one is tried first, as `Compute` alone would also start it after a cut;
+/// - `Pipeline Compile Pool`, `Pipeline List Pool`: vendor/bevy_render pipeline_cache.rs;
+/// - `lodgen <i>` (generated terrain LOD, lodgen.rs), `sun heightfield <i>`
+///   (sun_heightfield.rs): terrain bake;
+/// - `nvf-cloud-bake` (cloud_archetypes.rs), `cloud ground` (cloud_shadows.rs),
+///   `cloud-noise` (volumetric_clouds.rs): clouds;
+/// - `nvf-phys-loader`, `nvf-phys-release` (nvf-play phys): physics; `nvf-scripts`
+///   (nvf-play script.rs): scripts; `audio output` (nvf-play audio_out.rs): audio;
+/// - `nvf-deferred-present` (deferred_present.rs), `nvf-frame-gen-present`
+///   (fg_presenter.rs): present.
+///
+/// Anything else (the rayon pool, the OS's, drivers' and audio libraries' unnamed threads,
+/// the small helpers) is `other`.
+const THREAD_PREFIXES: [(&str, &str); 16] = [
+    ("Render thread", "render"),
+    ("NVF Read Pool", "read pool"),
+    ("Async Compute", "async compute"),
+    ("Compute Task", "compute"),
+    ("IO Task Pool", "io"),
+    ("Pipeline ", "pipelines"),
+    ("lodgen ", "terrain bake"),
+    ("sun heightfield", "terrain bake"),
+    ("nvf-cloud-bake", "clouds"),
+    ("cloud ground", "clouds"),
+    ("cloud-noise", "clouds"),
+    ("nvf-phys-", "physics"),
+    ("nvf-scripts", "scripts"),
+    ("audio output", "audio"),
+    ("nvf-deferred-p", "present"),
+    ("nvf-frame-gen-p", "present"),
+];
+
+/// The group of a thread named `name` ([`THREAD_PREFIXES`]); the process's first thread is
+/// `main` whatever its name.
+fn thread_group(name: &str, main: bool) -> &'static str {
+    if main {
+        return "main";
+    }
+    THREAD_PREFIXES.iter().find(|(prefix, _)| name.starts_with(*prefix)).map_or("other", |(_, group)| *group)
+}
+
+/// What the threads used between two samples, per group of [`THREAD_GROUPS`] (seconds), and
+/// (threads in `after`, threads new since `before`, threads gone). A new thread counts all
+/// its time (it started in the window); a gone thread's time since `before` is lost (its
+/// times went with it). A thread id the OS gave again to a new thread shows as less time
+/// than before: it counts as new.
+fn thread_group_secs(before: &[ThreadCpu], after: &[ThreadCpu]) -> ([f64; THREAD_GROUPS.len()], (usize, usize, usize)) {
+    let earlier: HashMap<u64, f64> = before.iter().map(|t| (t.id, t.secs)).collect();
+    let mut secs = [0.0; THREAD_GROUPS.len()];
+    let mut new = 0;
+    for t in after {
+        let used = match earlier.get(&t.id) {
+            Some(&b) if b <= t.secs => t.secs - b,
+            _ => {
+                new += 1;
+                t.secs
+            }
+        };
+        let group = thread_group(&t.name, t.main);
+        if let Some(i) = THREAD_GROUPS.iter().position(|(g, _)| *g == group) {
+            secs[i] += used;
+        }
+    }
+    let now: std::collections::HashSet<u64> = after.iter().map(|t| t.id).collect();
+    let gone = before.iter().filter(|t| !now.contains(&t.id)).count();
+    (secs, (after.len(), new, gone))
+}
+
+/// The `cpu time by thread:` line: each group's processor time between the two samples, ms
+/// a frame over `frames`, then the thread count (and the threads that started and ended).
+pub(crate) fn threads_line(before: &[ThreadCpu], after: &[ThreadCpu], frames: u32) -> String {
+    let (secs, (threads, new, gone)) = thread_group_secs(before, after);
+    let per = f64::from(frames.max(1));
+    let groups: Vec<String> = THREAD_GROUPS
+        .iter()
+        .zip(secs)
+        .filter(|((_, always), s)| *always || s * 1e3 / per >= 0.005)
+        .map(|((g, _), s)| format!("{g} {:.2}", s * 1e3 / per))
+        .collect();
+    let changed = if new > 0 || gone > 0 { format!("; {new} new, {gone} gone") } else { String::new() };
+    format!("cpu time by thread: {} ms a frame ({threads} threads{changed})", groups.join(", "))
+}
+
+/// Every thread of the process with its name and processor time so far: a Toolhelp
+/// snapshot of the threads, then each one opened for `GetThreadTimes` and
+/// `GetThreadDescription` (which std's `thread::Builder::name` sets) and closed. A thread
+/// that ended between the snapshot and its opening is left out. Costs a snapshot of the
+/// machine's threads, so it is only called by the frame-time aid, once a window.
+#[cfg(windows)]
+pub(crate) fn threads_cpu() -> Option<Vec<ThreadCpu>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetThreadDescription, GetThreadTimes, OpenThread, THREAD_QUERY_LIMITED_INFORMATION};
+
+    /// `THREADENTRY32` of tlhelp32.h [documented: Microsoft Learn, "THREADENTRY32
+    /// structure"]; the OS fills it, only the two ids are read.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct ThreadEntry32 {
+        size: u32,
+        usage: u32,
+        thread_id: u32,
+        owner_process_id: u32,
+        base_priority: i32,
+        delta_priority: i32,
+        flags: u32,
+    }
+    /// `TH32CS_SNAPTHREAD` [documented: Microsoft Learn, "CreateToolhelp32Snapshot"].
+    const TH32CS_SNAPTHREAD: u32 = 0x0000_0004;
+    // Toolhelp is kernel32's, which is linked anyway; windows-sys has it only under its
+    // feature `Win32_System_Diagnostics_ToolHelp`, which this crate does not turn on, so
+    // the three functions are declared here.
+    #[link(name = "kernel32")]
+    #[allow(non_snake_case)]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> HANDLE;
+        fn Thread32First(snapshot: HANDLE, entry: *mut ThreadEntry32) -> i32;
+        fn Thread32Next(snapshot: HANDLE, entry: *mut ThreadEntry32) -> i32;
+    }
+
+    // SAFETY: no arguments; it cannot fail.
+    let pid = unsafe { GetCurrentProcessId() };
+    // SAFETY: a plain call; the handle it gives is closed below, on every path.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let mut entry = ThreadEntry32 { size: std::mem::size_of::<ThreadEntry32>() as u32, usage: 0, thread_id: 0, owner_process_id: 0, base_priority: 0, delta_priority: 0, flags: 0 };
+    let mut ids = Vec::new();
+    // SAFETY: `snapshot` is the live snapshot; `entry` is a live THREADENTRY32 whose size
+    // field is set, as both calls ask.
+    let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+    while more {
+        if entry.owner_process_id == pid {
+            ids.push(entry.thread_id);
+        }
+        // SAFETY: as for Thread32First.
+        more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: the snapshot is open and not used after this.
+    unsafe { CloseHandle(snapshot) };
+
+    let secs = |f: &FILETIME| ((u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime)) as f64 * 1e-7;
+    let mut threads = Vec::with_capacity(ids.len());
+    let mut first: Option<(u64, usize)> = None;
+    for id in ids {
+        // SAFETY: a plain call; a null handle (the thread ended) is skipped, any other is
+        // closed below.
+        let handle = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, id) };
+        if handle.is_null() {
+            continue;
+        }
+        let mut t = [FILETIME::default(); 4];
+        // SAFETY: `handle` is open with the query right GetThreadTimes needs; the four out
+        // pointers are to live FILETIMEs.
+        let timed = unsafe { GetThreadTimes(handle, &mut t[0], &mut t[1], &mut t[2], &mut t[3]) } != 0;
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: `handle` is open with the query right GetThreadDescription needs; `text`
+        // is a live out pointer.
+        let described = unsafe { GetThreadDescription(handle, &mut text) } >= 0;
+        let mut name = String::new();
+        if described && !text.is_null() {
+            let mut len = 0;
+            // SAFETY: on success the description is a nul-terminated UTF-16 string the OS
+            // allocated: every unit up to the nul is readable, then the units are copied
+            // out and the string freed with LocalFree, as the documentation asks, once.
+            unsafe {
+                while *text.add(len) != 0 {
+                    len += 1;
+                }
+                name = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+                LocalFree(text.cast());
+            }
+        }
+        // SAFETY: the handle is open and not used after this.
+        unsafe { CloseHandle(handle) };
+        if timed {
+            let created = (u64::from(t[0].dwHighDateTime) << 32) | u64::from(t[0].dwLowDateTime);
+            if first.is_none_or(|(c, _)| created < c) {
+                first = Some((created, threads.len()));
+            }
+            threads.push(ThreadCpu { id: u64::from(id), name, secs: secs(&t[2]) + secs(&t[3]), main: false });
+        }
+    }
+    if let Some((_, i)) = first {
+        threads[i].main = true;
+    }
+    Some(threads)
+}
+
+/// Every thread of the process with its name and processor time so far, from
+/// `/proc/self/task/<tid>/stat` [documented: proc(5)]. A thread that ended between the
+/// listing and its read is left out.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn threads_cpu() -> Option<Vec<ThreadCpu>> {
+    let pid = u64::from(std::process::id());
+    let mut threads = Vec::new();
+    for entry in std::fs::read_dir("/proc/self/task").ok()?.flatten() {
+        let Some(id) = entry.file_name().to_str().and_then(|s| s.parse::<u64>().ok()) else { continue };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
+        if let Some((name, secs)) = task_stat(&stat) {
+            threads.push(ThreadCpu { id, name, secs, main: id == pid });
+        }
+    }
+    Some(threads)
+}
+
+/// No reading of the threads here: no `cpu time by thread:` line.
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+pub(crate) fn threads_cpu() -> Option<Vec<ThreadCpu>> {
+    None
+}
+
+/// A thread's name and processor seconds from its `/proc/<pid>/task/<tid>/stat`: the name
+/// is `comm`, between the first `(` and the last `)` (it may hold spaces and brackets);
+/// utime and stime are fields 14 and 15, in clock ticks of 100 a second on the x86-64 and
+/// ARM kernels this runs on [documented: proc(5), time(7); perf_overlay/usage.rs's
+/// `USER_HZ`].
+#[cfg(any(test, target_os = "linux", target_os = "android"))]
+fn task_stat(stat: &str) -> Option<(String, f64)> {
+    const USER_HZ: f64 = 100.0;
+    let open = stat.find('(')?;
+    let close = stat.rfind(')')?;
+    let name = stat.get(open + 1..close)?.to_string();
+    let after_comm: Vec<&str> = stat[close + 1..].split_whitespace().collect();
+    // Field 3 (state) is the first here, so field 14 is index 11.
+    let utime: u64 = after_comm.get(11)?.parse().ok()?;
+    let stime: u64 = after_comm.get(12)?.parse().ok()?;
+    Some((name, (utime + stime) as f64 / USER_HZ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solver_spans_are_left_out_of_the_profile_build_only() {
+        assert_eq!(solver_span_directives(true, None), Some(SOLVER_SPAN_DIRECTIVES));
+        assert_eq!(solver_span_directives(true, Some("0")), Some(SOLVER_SPAN_DIRECTIVES));
+        assert_eq!(solver_span_directives(true, Some("1")), None);
+        assert_eq!(solver_span_directives(false, None), None);
+    }
+
+    #[test]
+    fn solver_span_filter_drops_rapier_spans_and_keeps_the_rest() {
+        use bevy::log::tracing::{self, Level};
+        use bevy::log::tracing_subscriber::{layer::SubscriberExt, EnvFilter, Registry};
+        // As the LogPlugin builds it: its level (INFO), then the filter.
+        let filter = format!("info,{}", log_filter_from(bevy::log::DEFAULT_FILTER.to_string(), true, None));
+        let subscriber = Registry::default().with(EnvFilter::try_new(&filter).expect("the directives parse"));
+        tracing::subscriber::with_default(subscriber, || {
+            // rapier's `#[profiling::function]` spans: INFO, under the rapier3d target.
+            assert!(tracing::span!(target: "rapier3d::dynamics::solver", Level::INFO, "solve").is_disabled());
+            assert!(tracing::span!(target: "parry3d::query", Level::INFO, "cast").is_disabled());
+            assert!(tracing::enabled!(target: "rapier3d::dynamics", Level::WARN));
+            // The engine's own spans around the step stay.
+            assert!(!tracing::span!(target: "nvf_play::player", Level::INFO, "phys::world_step").is_disabled());
+        });
+    }
+
+    #[test]
+    fn exits_add_up_under_their_key() {
+        let mut map = None;
+        add_exit(&mut map, "phys::world_step", 0.5);
+        add_exit(&mut map, "phys::world_step", 0.25);
+        add_exit(&mut map, "other", 1.0);
+        let map = map.unwrap();
+        assert_eq!(map["phys::world_step"], (0.75, 2));
+        assert_eq!(map["other"], (1.0, 1));
+    }
 
     #[test]
     fn particles_line_gives_per_frame_counts() {
@@ -1360,5 +1975,72 @@ mod tests {
         let l = hitch_line(612.4, &t, LISTED_HITCH);
         assert!(l.starts_with("profile hitch: 612 ms; spans ms: b 500.0 (3), a 10.0 (1)"), "{l}");
         assert!(hitch_line(150.0, &HashMap::new(), LISTED_HITCH).contains("no spans seen"));
+    }
+
+    fn thread(id: u64, name: &str, secs: f64) -> ThreadCpu {
+        ThreadCpu { id, name: name.to_string(), secs, main: false }
+    }
+
+    #[test]
+    fn threads_group_by_name_whole_or_cut_to_linux_15_bytes() {
+        assert_eq!(thread_group("Render thread", false), "render");
+        assert_eq!(thread_group("NVF Read Pool (3)", false), "read pool");
+        assert_eq!(thread_group("NVF Read Pool (", false), "read pool");
+        assert_eq!(thread_group("Compute Task Pool (0)", false), "compute");
+        assert_eq!(thread_group("Compute Task Po", false), "compute");
+        assert_eq!(thread_group("Async Compute Task Pool (1)", false), "async compute");
+        assert_eq!(thread_group("Async Compute T", false), "async compute");
+        assert_eq!(thread_group("IO Task Pool (0)", false), "io");
+        assert_eq!(thread_group("Pipeline Compile Pool (2)", false), "pipelines");
+        assert_eq!(thread_group("Pipeline List Pool (0)", false), "pipelines");
+        assert_eq!(thread_group("lodgen 1", false), "terrain bake");
+        assert_eq!(thread_group("sun heightfield 0", false), "terrain bake");
+        assert_eq!(thread_group("audio output", false), "audio");
+        assert_eq!(thread_group("nvf-rayon-3", false), "other");
+        assert_eq!(thread_group("", false), "other");
+        assert_eq!(thread_group("", true), "main");
+        assert_eq!(thread_group("Render thread", true), "main");
+        for (prefix, group) in THREAD_PREFIXES {
+            assert!(prefix.len() <= 15, "{prefix}");
+            assert!(THREAD_GROUPS.iter().any(|(g, _)| *g == group), "{group}");
+        }
+    }
+
+    #[test]
+    fn thread_line_gives_each_groups_time_between_samples_per_frame() {
+        let mut main = thread(1, "", 10.0);
+        main.main = true;
+        let before = vec![main.clone(), thread(2, "Render thread", 5.0), thread(3, "Compute Task Pool (0)", 1.0), thread(4, "Compute Task Pool (1)", 2.0), thread(9, "cloud-noise", 3.0)];
+        main.secs = 10.5;
+        let after = vec![main, thread(2, "Render thread", 5.31), thread(3, "Compute Task Pool (0)", 1.1), thread(4, "Compute Task Pool (1)", 2.09), thread(5, "lodgen 0", 0.02)];
+        assert_eq!(
+            threads_line(&before, &after, 100),
+            "cpu time by thread: main 5.00, render 3.10, read pool 0.00, compute 1.90, async compute 0.00, io 0.00, pipelines 0.00, terrain bake 0.20, other 0.00 ms a frame (5 threads; 1 new, 1 gone)"
+        );
+        assert_eq!(
+            threads_line(&before, &before, 0),
+            "cpu time by thread: main 0.00, render 0.00, read pool 0.00, compute 0.00, async compute 0.00, io 0.00, pipelines 0.00, other 0.00 ms a frame (5 threads)"
+        );
+    }
+
+    #[test]
+    fn a_thread_id_given_again_counts_as_new() {
+        let before = vec![thread(7, "IO Task Pool (0)", 4.0)];
+        let after = vec![thread(7, "nvf-scripts", 0.5)];
+        let (secs, counts) = thread_group_secs(&before, &after);
+        let at = |g: &str| secs[THREAD_GROUPS.iter().position(|(n, _)| *n == g).unwrap()];
+        assert_eq!((at("scripts"), at("io")), (0.5, 0.0));
+        assert_eq!(counts, (1, 1, 0));
+        assert_eq!(thread_group_secs(&[], &[]).1, (0, 0, 0));
+    }
+
+    #[test]
+    fn task_stat_reads_comm_and_cpu_seconds() {
+        let stat = "4242 (Compute Task Po) S 1 4242 4242 0 -1 4194368 1 0 0 0 250 75 0 0 20 0 30 0 100 0 0";
+        assert_eq!(task_stat(stat), Some(("Compute Task Po".to_string(), 3.25)));
+        let odd = "7 (a) b (c)) R 1 1 1 0 -1 0 0 0 0 0 10 0 0 0 20 0 1 0 1 0 0";
+        assert_eq!(task_stat(odd), Some(("a) b (c)".to_string(), 0.1)));
+        assert_eq!(task_stat("7 (short) R 1"), None);
+        assert_eq!(task_stat(""), None);
     }
 }

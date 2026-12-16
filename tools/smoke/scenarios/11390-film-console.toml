@@ -1,0 +1,22 @@
+[[scenario]]
+name = "film-console"
+source = "PlayBink (docs/spec-notes/bink-films.md) from the console: a film not in Data\\Video is skipped and the game goes on at once (the opening's fnvlogo1.bik is not in the owner's install); a film that is there plays stretched over the window with the music paused, the game held under it, then the game goes on"
+areas = ["film", "scripts"]
+paths = ["engine/nvf-play/src/intro.rs", "engine/nvf-play/src/music.rs", "engine/nvf-play/src/ambient.rs", "crates/fnv-game/src/functions/misc.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_FILMS = "1", NVF_PLAY_TEST_CONSOLE = '14:playbink "fnvlogo1.bik" 0 0 0 1;14.3:playbink "fnvintro.bik" 0 1 1 0;14.6:close', NVF_PLAY_TEST_INTRO_SHOT = "2", NVF_PLAY_TEST_INTRO_SKIP = "4", NVF_PLAY_TEST_SHOTS = "22:film_after.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 26
+order = [[
+  "film: video\\fnvlogo1.bik: not a loose file in the game's Data folder; the game goes on",
+  { re = 'film: playing video\\fnvintro\.bik \(1280x720, \d+ frames, PlayBink, music paused, stretched\)$', label = "the console's film plays with no Esc mention (not interruptible), music paused, stretched" },
+  { re = 'ambient: world sounds held \(a film, PlayBink muteAudio 1, \d+ loops\)', label = "muteAudio 1 holds the world's sounds under the film" },
+  "film: screenshot film.png at 2 s",
+  { re = 'film: skipped at 4\.\d s \(test aid NVF_PLAY_TEST_INTRO_SKIP\)' },
+  "film: the game goes on",
+  "ambient: world sounds go on (",
+]]
+expect = [
+  { re = 'sfx declicks: .*; \d+ holotape stops, (?P<n>\d+) film stops', range = [1, 1], label = "#2217: the skipped film's sound fades out, not cut (the missing fnvlogo1.bik made none)" },
+  { re = 'sfx hard stops: .*, 0 film stops', label = "#2217: no film sound cut mid-waveform" },
+]
+manual = "film.png: the intro film stretched over the whole window (no black bars); film_after.png: Doc Mitchell's house again, nothing of the film left"

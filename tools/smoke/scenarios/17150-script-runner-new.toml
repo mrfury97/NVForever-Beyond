@@ -1,0 +1,17 @@
+[[scenario]]
+name = "script-runner-new"
+source = "issue #1460, docs/spec-notes/ext-script-runner.md §2: a run without a save runs the gr_ files, then the gn_/ln_ files; a file that does not compile is skipped with its line; then a save for script-runner-load"
+note = 'The mods layer of the fixture home: gr_nvfsmoke.txt sets the Luck of the player to 3 and registers optional\gl_nvfsmoke_late.txt, ln_nvfsmoke.txt adds 2'
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-game/src/script_runner.rs", "engine/nvf-play/src/script.rs", "tools/smoke/fixtures/script-runner-home/"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/script-runner-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "9:player.getav luck;10:save nvfsmoke-script-runner;11:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 14
+expect = [
+  { text = "script runner: gr_nvfsmoke.txt ran (game restart)", count = 1 },
+  { re = 'script runner: gr_nvfsmoke_broken\.txt skipped \(game restart\): line 2: ', count = 1, label = "the broken file is skipped with its line" },
+  { text = "script runner: ln_nvfsmoke.txt ran (new game)", count = 1 },
+  { re = 'console: GetActorValue on player >> 5\.00', label = "Luck 3 from gr_, then 2 more from ln_" },
+]
+order = [["script runner: gr_nvfsmoke.txt ran", "script runner: ln_nvfsmoke.txt ran", "console: GetActorValue on player"]]
+forbid = [{ text = "gl_nvfsmoke_late.txt ran", label = "the registered gl_ file waits for a load" }]

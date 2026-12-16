@@ -1,0 +1,22 @@
+[[scenario]]
+name = "tiles-trait-fallback-reopen"
+source = "chargen.md §4.1, review of #1519's first round: a menu closed after falling back to hand-built, then opened again: it is drawn from a new tree's tiles from the top, nothing of how the last was left in it"
+note = "the aid's pick of the last row leaves the list at its end, 3 of 3; the cut is one tile of the first tree, and a new tree has it"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/tiles/selection_menu.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "TraitMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:menu:1084,32:menu:1084", NVF_PLAY_TEST_TRAIT_TILES = "25:cut:TM_DescriptionText", NVF_PLAY_TEST_CHARGEN = "23:pick:Wild Wasteland,27:done,35:done" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 38
+expect = [
+  { text = "chargen: trait menu open", count = 2 },
+  { re = 'ui: built TraitMenu', count = 2, label = "each opening builds its file" },
+  { re = 'TraitMenu drawn by hand: .*TM_DescriptionText missing', count = 1, label = "the first falls back" },
+  { re = 'tiles: TraitMenu drawn from tiles \(', count = 2, label = "each is drawn from tiles" },
+  { text = "chargen: done, traits: Wild Wasteland", count = 2, label = "the sheet carries on" },
+]
+order = [[
+  { re = 'tiles: TraitMenu list scrolled to 3 of 3', label = "the first opening's list at its end" },
+  { re = 'TraitMenu drawn by hand', label = "falls back" },
+  { text = "chargen: done, traits: Wild Wasteland", label = "closed by hand" },
+  { re = 'tiles: TraitMenu list scrolled to 0 of 3, text scrolled to 0 of', label = "the next opens at the top" },
+]]

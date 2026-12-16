@@ -1,0 +1,31 @@
+[[scenario]]
+name = "volumetric-light-night"
+source = "[design, #3032 stage 3] docs/design/volumetric-medium.md (The near grid and the light in the air), engine/nvforever/src/medium_air.rs (gate, air_source) and medium_air_light.rs (the source from SkyState::sun_elevation_at(sun_light_hour()) and the climate's moon): the volumetric-light run at 01:00, where the Sun entity's light is the weather's night light from the moon's direction: the light is wanted, the gate opens by the moon, the pipelines compile, the terrain map and the cloud shadow are in use, and the grid pass and the composite draw, without a 'not drawn' reason or a shader, pipeline or rendering error. A climate without a moon (the gate closed) is a unit test's. The look is checked in pictures by hand"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/shafts.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "1", "--weather", "NVWastelandClear", "--msaa", "4", "--sun-shadows", "--graphics-only", "terrain-shadows,cloud-shadows,volumetric-light"]
+run_seconds = 30
+note = "Made the moonlight's check on 2026-11-25 (before it the gate closed at night); run on 2026-11-25 (passed)."
+expect = [
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light" },
+  { re = 'volumetric medium: light in the air on: grid \d+x\d+x\d+ to \d+ units, lit by the moon, .*, moonlit share (0\.(0[1-9]|[1-9]\d)|1\.00), strength ', label = "the gate opens by the moon, with a share of its light" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_grid_pipeline', label = "the grid pass compiles" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_filter_pipeline', label = "the filter pass compiles" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_compose_pipeline', label = "the composite compiles" },
+  { text = "volumetric medium: light in the air: terrain map in use (", label = "the terrain map is produced for the moon's direction and valid for it" },
+  { text = "volumetric medium: light in the air: cloud shadow in use (", label = "the Cloud shadows image is published at night and read as K" },
+  { text = "volumetric medium: light in the air: grid pass drawn", label = "the grid pass drew by the moon" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, multisampled depth yes)", label = "the moonlight was composed" },
+]
+forbid = [
+  { text = "volumetric medium: light in the air off: night", label = "the gate closed at night in a climate with a moon" },
+  { text = " units, lit by the sun, ", label = "the sun named as the source at 01:00" },
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn at night" },
+  { text = "pipeline failed", label = "the grid or filter pipeline failed at night" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_', label = "a pipeline of the light failed at night" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error with the light at night" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the light at night" },
+  { text = "failed to process shader", label = "a shader of the light that does not build" },
+  { text = "panicked", label = "a panic" },
+]

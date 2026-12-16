@@ -1,0 +1,24 @@
+[[scenario]]
+name = "mq-fail-house-killed"
+kind = "tool"
+source = "the headless main-quest branch walkthrough crates/fnv-game/walkthrough/fail-house-killed.actions.json: Mr. House killed at his chamber during The House Always Wins II (VMQHouse2 110, VMQHouseFail 1 and 5); Yes Man's plan still starts VMQYesMan01 and 02 (the Wild Card failsafe)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-house-killed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-house-killed.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: House neutralized.value", equals = 1.0, label = "fail-house-killed, milestone: House neutralized: value = 1.0" },
+  { json = "observations.?label=fail: VMQHouseFail 5 (House's line has gone bust).failed", equals = true, label = "fail-house-killed, fail: VMQHouseFail 5 (House's line has gone bust): failed = true" },
+  { json = "observations.?label=fail: VMQHouseFail 5 (House's line has gone bust).done.1", equals = true, label = "fail-house-killed, fail: VMQHouseFail 5 (House's line has gone bust): done.1 = true" },
+  { json = "observations.?label=fail: VMQHouseFail 5 (House's line has gone bust).done.5", equals = true, label = "fail-house-killed, fail: VMQHouseFail 5 (House's line has gone bust): done.5 = true" },
+  { json = "observations.?label=fail: VMQHouse2 110.failed", equals = true, label = "fail-house-killed, fail: VMQHouse2 110: failed = true" },
+  { json = "observations.?label=fail: VMQHouse2 110.done.110", equals = true, label = "fail-house-killed, fail: VMQHouse2 110: done.110 = true" },
+  { json = "observations.?label=fail: VMQHouse2 110.stage", equals = 110, label = "fail-house-killed, fail: VMQHouse2 110: stage = 110" },
+  { json = "observations.?label=milestone: Wild Card failsafe running.done.1", equals = true, label = "fail-house-killed, milestone: Wild Card failsafe running: done.1 = true" },
+  { json = "observations.?label=milestone: Wild Card failsafe running.stage", equals = 1, label = "fail-house-killed, milestone: Wild Card failsafe running: stage = 1" },
+  { json = "observations.?label=milestone: VMQYesMan02 started.running", equals = true, label = "fail-house-killed, milestone: VMQYesMan02 started: running = true" },
+  { json = "observations.?label=milestone: VMQYesMan02 started.objective.20.displayed", equals = true, label = "fail-house-killed, milestone: VMQYesMan02 started: objective.20.displayed = true" },
+  { json = "observations.?label=final: VMQYesMan01 started with House already dead.stage", equals = 0, label = "fail-house-killed, final: VMQYesMan01 started with House already dead: stage = 0" },
+  { json = "observations.?label=final: VMQYesMan01 started with House already dead.running", equals = true, label = "fail-house-killed, final: VMQYesMan01 started with House already dead: running = true" },
+  { json = "observations.?label=final: VMQYesMan01 started with House already dead.objective.50.displayed", equals = false, label = "fail-house-killed, final: VMQYesMan01 started with House already dead: objective.50.displayed = false" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the fail paths, their ways on and the stalls are in the fails report (handoff doc section to be added by the coordinator)"

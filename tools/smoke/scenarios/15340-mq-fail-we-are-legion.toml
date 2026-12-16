@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-we-are-legion"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-we-are-legion.actions.json: We Are Legion (VDeadSea), the fail: VDeadSea 10 as in we-are-legion, then Dead Sea killed (VDeadSea 66)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-we-are-legion.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-we-are-legion.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VDeadSea 10.stage", equals = 10, label = "fail-we-are-legion, milestone: VDeadSea 10: stage = 10" },
+  { json = "observations.?label=final: VDeadSea 66.stage", equals = 66, label = "fail-we-are-legion, final: VDeadSea 66: stage = 66" },
+  { json = "observations.?label=final: VDeadSea 66.done.66", equals = true, label = "fail-we-are-legion, final: VDeadSea 66: done.66 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-we-are-legion: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-we-are-legion: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

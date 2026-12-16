@@ -1,0 +1,26 @@
+[[scenario]]
+name = "settings-resume-pipelines"
+source = "[design] #1820 pipeline portion: graphics-enhanced.md section 3; resume 0.5 seconds after AA/AO edits, keeping the pause menu until fresh pipeline samples settle (loading-pipelines-start covers the start's gate)"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvf-play/src/graphics_resume.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/pipeline_gate.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:11.5", NVF_PLAY_TEST_SETTINGS = "11:anti-aliasing=1,11:ambient-occlusion=Quality" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics", "vanilla", "--msaa", "1", "--sun-shadows"]
+run_seconds = 32
+order = [[
+  "pause menu: open",
+  "settings: anti-aliasing TAA",
+  "settings: ambient-occlusion Quality",
+  "test aid NVF_PLAY_TEST_PAUSE: Esc (resume)",
+  { re = 'pause menu: resume after graphics change: pipelines waited [\d.]+ s, pending 0, capped false$', known_failing = "#4773: fails on the first run of a new build: an unattended run keeps no pipeline cache and the driver's is cold, so the start's pipelines outlast the loading screen's 15 s cap on the 2-thread compile pool and the TAA and AO pipelines queue behind them (16 pending at the cap); a second run passes (4.75 s, pending 0)" },
+  { re = 'pause menu: resume$' },
+]]
+expect = [
+  { re = 'pause menu: resume after graphics change:', count = 1, label = "one pipeline wait completion" },
+  { re = 'pause menu: resume$', count = 1, label = "one actual release" },
+]
+forbid = [
+  { text = "capped true", label = "the graphics-resume cap", known_failing = "#4773: the same cap, reached on the first run of a new build (cold pipeline caches)" },
+  { text = "Caught rendering error", label = "a rendering validation error" },
+  { text = "failed and will not be tried again", label = "a failed pipeline" },
+  { text = "and no longer waited for", label = "a pipeline over its retry cap" },
+]

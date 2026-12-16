@@ -644,9 +644,10 @@ impl Stack {
 
     /// A guest's stack for joining by online `code`, with the lobby's password (empty:
     /// none): the session joins [`ONLINE_HOST`].
-    pub fn join_online(service: &str, code: nvf_signal::code::Code, name: &str, load_order_hash: &str, password: &str, me: Identity) -> io::Result<(Self, Control)> {
+    /// `edition`: this game's store edition ([`crate::online::HostInfo::edition`]).
+    pub fn join_online(service: &str, code: nvf_signal::code::Code, name: &str, load_order_hash: &str, edition: &str, password: &str, me: Identity) -> io::Result<(Self, Control)> {
         let (mut s, c) = Inner::new(Sockets::guest_anywhere()?, me, false, Some(0));
-        s.online = Some(Online::guest(service, code, name, load_order_hash, s.local_candidates(), password));
+        s.online = Some(Online::guest(service, code, name, load_order_hash, edition, s.local_candidates(), password));
         Ok((Self(s.into()), c))
     }
 
@@ -724,10 +725,19 @@ impl seam::Transport for Stack {
     fn local_addr(&self) -> io::Result<SocketAddr> {
         self.0.borrow().socks.local_addr()
     }
+
+    /// The matchmaking side is let go without its `bye`: the service sees the socket close
+    /// and keeps a host's lobby for its grace, for the new run to take back with the lobby's
+    /// secret; a `bye` would end it at once (`host_left`) for every guest, one that rejoined
+    /// the old run a moment before included (#7517). The router's port is not released.
+    fn part_quietly(&mut self) {
+        self.0.get_mut().online = None;
+    }
 }
 
 impl Drop for Stack {
-    /// Leaving: the service is told, and the router's port closed.
+    /// Leaving: the service is told, and the router's port closed (not after
+    /// [`seam::Transport::part_quietly`], which let the service go already).
     fn drop(&mut self) {
         let s = self.0.get_mut();
         if let Some((to, b)) = s.online.as_mut().and_then(Online::bye) {
@@ -773,6 +783,68 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         (he, ge)
+    }
+
+    /// A host's lobby on the matchmaking service (the stand-in on loopback): its link, and
+    /// the code and secret once the service gave them.
+    fn online_host(service: &str, again: Option<(&str, &str)>) -> (crate::net::Link, String, String) {
+        let socks = Sockets::host(0, Scope::Loopback).unwrap();
+        let (mut stack, ctl) = Stack::host(socks, Identity::generate(), None);
+        match again {
+            Some((code, secret)) => stack.go_online_again(service, code, secret),
+            None => {
+                let info = HostInfo { name: "Host".into(), ..HostInfo::default() };
+                stack.go_online(service, info);
+            }
+        }
+        let adm = stack.admission();
+        let link = crate::net::Link::new(Session::host_on(Box::new(stack), Box::new(adm))).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            for e in ctl.events() {
+                match e {
+                    OnlineEvent::Code { code, secret } => return (link, code, secret),
+                    OnlineEvent::Failed(why) => panic!("the service refused the host: {why}"),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("no code from the service");
+    }
+
+    fn lobbies_after(server: &nvf_signal_server::Server, wait: Duration, want: usize) -> usize {
+        let until = Instant::now() + wait;
+        while Instant::now() < until && server.lobbies() != want {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        server.lobbies()
+    }
+
+    /// A host whose game restarts for a load lets its link go without a goodbye
+    /// ([`crate::net::Link::abandon`]): the service keeps the lobby for the new run, which takes
+    /// it back with the secret. Before #7517 the stack still told the service `bye`, which
+    /// ended the lobby (`host_left`) for every guest, one the old run had just let in included.
+    /// A host that really leaves still ends it at once.
+    #[test]
+    #[cfg_attr(windows, ignore = "opens a TCP listener on Windows")]
+    fn a_host_restarting_for_a_load_keeps_its_online_lobby() {
+        let cfg = nvf_signal_server::deployment_config(crate::net::FAMILY, Vec::new());
+        let server = nvf_signal_server::Server::start(SocketAddr::from(([127, 0, 0, 1], 0)), cfg).unwrap();
+        let service = format!("http://{}", server.addr);
+
+        let (old_run, code, secret) = online_host(&service, None);
+        assert_eq!(server.lobbies(), 1);
+        old_run.abandon();
+        assert_eq!(lobbies_after(&server, Duration::from_millis(500), 0), 1, "a load's restart does not end the lobby");
+
+        let compact: String = code.chars().filter(|c| *c != '-').collect();
+        let (new_run, again, _) = online_host(&service, Some((&compact, &secret)));
+        assert_eq!(again, code, "the new run has the lobby's code back");
+        assert_eq!(server.lobbies(), 1);
+
+        drop(new_run);
+        assert_eq!(lobbies_after(&server, Duration::from_secs(5), 0), 0, "a host leaving ends the lobby");
     }
 
     #[test]
@@ -828,7 +900,7 @@ mod tests {
         let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         // A plaintext Hello of the game's protocol: never opened, never passed up.
         let mut hello = crate::net::MAGIC.to_vec();
-        hello.extend_from_slice(&[crate::net::VERSION, 1]);
+        hello.extend_from_slice(&[1]);
         hello.extend_from_slice(&[0; 24]);
         raw.send_to(&hello, at).unwrap();
         std::thread::sleep(Duration::from_millis(50));

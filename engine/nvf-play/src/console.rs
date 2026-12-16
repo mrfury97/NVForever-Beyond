@@ -2260,7 +2260,7 @@ fn replies(
             match q {
                 ConsoleRequest::Select(id) => select(&mut c, id.0, &play.0, &sim, st.rt.as_mut()),
                 ConsoleRequest::Travel { world, interior, feet, heading_deg, label } => {
-                    info!("console: travelling to {label}");
+                    info!("console: travelling to {label}{}", interior.map_or(String::new(), |i| format!(" (interior {:08X})", i.0)));
                     travel.write(crate::loading::TravelRequest(Travel { world: world.map(|w| w.0), interior: interior.map(|i| i.0), feet, heading_deg, pitch_deg: None }));
                 }
                 ConsoleRequest::Quit => {
@@ -2433,8 +2433,9 @@ pub fn describe(id: u32, d: &PlayData, sim: &SimState, rt: Option<&mut Runtime>)
     out
 }
 
-/// Where `coc <cell>` goes: the cell's COC spot (interiors and exterior cells alike).
-fn coc(sim: &SimState, name: &str) -> Result<(Travel, String), String> {
+/// Where `coc <cell>` goes: the cell's COC spot (interiors and exterior cells alike). Public for test
+/// aids that travel as the console would (nvforever's rtgi live updates).
+pub fn coc(sim: &SimState, name: &str) -> Result<(Travel, String), String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("coc <cell>".into());

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "seamless-door-quickload"
+source = "#5771 (docs/design/seamless-doors.md §4, save-load.md; review of #6118, S7): the second half of seamless-door-quicksave's round trip: the save made with a place loaded ahead starts where the player stood, outside the door, and the place behind it is loaded ahead again in the world built fresh"
+note = "--load the quicksave seamless-door-quicksave wrote (NVFOREVER_HOME seamless-save-home), the row on from the start; the player's y read by the console at 0.3 s (the save was made at -67766, 3498); the face aid puts the player in front of the saloon's door 0x0010636F at 1 s and E is pressed at 1.3 s"
+areas = ["save", "activation"]
+paths = ["engine/nvf-play/src/save.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvforever/src/world.rs"]
+env = { NVFOREVER_HOME = "seamless-save-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_CONSOLE = "0.3:player.getpos y;0.6:close", NVF_PLAY_TEST_FACE = "1:0010636F", NVF_PLAY_TEST_ACTIVATE = "1.3" }
+args = ["--play", "--load", "quicksave", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 7
+expect = [
+  { re = 'load: restored .*quicksave\.nvfsave: \d+ changed references', label = "the quicksave made with the saloon loaded ahead is restored (quickload)" },
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the saloon is loaded ahead again in the world built fresh (quickload)" },
+  { re = 'console: GetPos on player >> 3[45]\d\d\.', label = "the player stands outside the saloon, where the save was made (quickload)" },
+  { re = 'seamless: crossed 0x0010636F into .* \(Held, ', label = "E on the door goes in: a held crossing (quickload)" },
+]
+forbid = [
+  { re = 'loading screen up: .* for interior 00106185', label = "a loading screen into the saloon (quickload)" },
+]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "victor-talk-glow"
+source = "#1081 (docs/spec-notes/lipsync.md §6.1): a Securitron's Talking sequence (talking.kf) plays while it says a line, its time from the line's .lip, so Victor's chest light ##VoiceBox_talk:0 (nvsecuritronvoicebox.nif), dark under his idle, lights and flickers with his words"
+note = "Goodsprings' Victor (GSVictorRef 0x001073E8; VictorREF 0x00103DFE is not drawn yet at the start) is put 200 units in front of the player at 3 s, the player faces him at 5 s and talks to him at 7 s (his greeting is voiced); frames at 9 to 9.4 s (lit while he speaks, flickering) and at 21 s, faced again after his lines (dark under the idle) in target/smoke"
+areas = ["dialogue", "actors", "effects"]
+paths = ["engine/nvforever/src/talk_clips.rs", "engine/nvforever/src/actor_materials.rs", "engine/nvf-assets/src/material_anim.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x001073E8:player:200:0:0", NVF_PLAY_TEST_FACE = "5:001073E8,20:001073E8", NVF_PLAY_TEST_TALK = "7:0x001073E8=leave", NVF_PLAY_TEST_TALK_DELAY = "6", NVF_PLAY_TEST_SHOTS = "9:victor_talking.png,9.2:victor_talking_2.png,9.4:victor_talking_3.png,21:victor_quiet.png" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 24
+expect = [
+  { re = 'talk clip: meshes.creatures.nvsecuritron.talking[.]kf [(]Talking, 0[.]17 s[)]: \d+ material tracks on .*##voicebox_talk:0', label = "the Securitron's Talking sequence drives the chest light" },
+  "actor materials: reference 001073E8 shape ##voicebox_talk:0 driven by its clips",
+  { re = 'talk clip: .*001073E8 says .*robotvictor.*: Talking from its [.]lip [(]\d+ frames[)]', label = "Victor's line drives his Talking sequence from its .lip" },
+  { re = 'talk clip: .*001073E8 line over: \d+ frames, level mean 0[.](1\d|[2-9]\d), peak (0[.][5-9]\d|1[.]00)', label = "the chest's level moves with the words (mean above 0.1, peak above 0.5)" },
+  { re = 'test aid: screenshot .*victor_talking[.]png', label = "the frames are saved" },
+]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "difficulty-custom-write"
+source = "#3569: the Custom difficulty and its sliders are saved: the first half of the round trip, difficulty-custom-read starts with what this run keeps in its home"
+note = "the home's INI may hold any level and values from an earlier run: Normal, then Custom, its sliders to 100% (part 0.2), then to 150% (part 0.4), 75% (part 0.1) and 250% (part 0.8), so each is a change logged"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/difficulty.rs", "crates/fnv-game/src/difficulty.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVFOREVER_HOME = "difficulty-custom-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "10.3:difficulty=Normal,10.6:difficulty=Custom,10.9:difficulty-player-damage=0.2,11.2:difficulty-npc-damage=0.2,11.5:difficulty-kill-xp=0.2,11.9:difficulty-player-damage=0.4,12.3:difficulty-npc-damage=0.1,12.7:difficulty-kill-xp=0.8", NVF_PLAY_TEST_PAUSE_MENU = "13.5:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 17
+expect = [
+  { text = "difficulty: Custom: damage by the player x1.50, to the player x0.75, kill XP x2.50", label = "the game takes the three" },
+  { text = "settings: difficulty Custom", label = "Custom chosen" },
+  { text = "settings: difficulty-player-damage 150%", label = "Player Damage set" },
+  { text = "settings: difficulty-npc-damage 75%", label = "NPC Damage set" },
+  { text = "settings: difficulty-kill-xp 250%", label = "Kill XP set" },
+  { re = 'pause menu: inspect: shown \[Gameplay > Game\], difficulty, difficulty-player-damage, difficulty-npc-damage, difficulty-kill-xp, hardcore,', label = "the three rows are shown under the list" },
+]

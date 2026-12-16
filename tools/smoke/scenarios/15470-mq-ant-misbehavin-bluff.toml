@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-ant-misbehavin-bluff"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/ant-misbehavin-bluff.actions.json: Ant Misbehavin', the power restored and the ants claimed dead (VNellisInfestation 22)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/ant-misbehavin-bluff.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/ant-misbehavin-bluff.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VNellisInfestation started.running", equals = true, label = "ant-misbehavin-bluff, milestone: VNellisInfestation started: running = true" },
+  { json = "observations.?label=milestone: VNellisInfestation started.objective.15.displayed", equals = true, label = "ant-misbehavin-bluff, milestone: VNellisInfestation started: objective.15.displayed = true" },
+  { json = "observations.?label=milestone: VNellisInfestation started.objective.20.displayed", equals = true, label = "ant-misbehavin-bluff, milestone: VNellisInfestation started: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VNellisInfestation started.objective.35.displayed", equals = true, label = "ant-misbehavin-bluff, milestone: VNellisInfestation started: objective.35.displayed = true" },
+  { json = "observations.?label=milestone: VNellisInfestation power on.objective.15.completed", equals = true, label = "ant-misbehavin-bluff, milestone: VNellisInfestation power on: objective.15.completed = true" },
+  { json = "observations.?label=milestone: VNellisInfestation power on.objective.45.displayed", equals = false, label = "ant-misbehavin-bluff, milestone: VNellisInfestation power on: objective.45.displayed = false" },
+  { json = "observations.?label=final: VNellisInfestation 22.stage", equals = 22, label = "ant-misbehavin-bluff, final: VNellisInfestation 22: stage = 22" },
+  { json = "observations.?label=final: VNellisInfestation 22.done.22", equals = true, label = "ant-misbehavin-bluff, final: VNellisInfestation 22: done.22 = true" },
+  { json = "observations.?label=final: VNellisInfestation 22.completed", equals = true, label = "ant-misbehavin-bluff, final: VNellisInfestation 22: completed = true" },
+  { json = "observations.?label=final: VNellisInfestation 22.objective.20.completed", equals = false, label = "ant-misbehavin-bluff, final: VNellisInfestation 22: objective.20.completed = false" },
+  { json = "steps.*.error", count = 0, label = "ant-misbehavin-bluff: no step fails" },
+  { json = "given_errors.*", count = 0, label = "ant-misbehavin-bluff: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

@@ -23,7 +23,7 @@
 //!   is on (`crate::dialogue` reads the clicks).
 
 use crate::dialogue::{ChoiceButton, ListId};
-use crate::interface::{amber, at, bc_supported, face, plain_font, set_line, Face, Picture, Pictures};
+use crate::interface::{amber, at, bc_supported, plain_font, set_line, Face, Picture, Pictures};
 use bevy::image::CompressedImageFormatSupport;
 use bevy::prelude::*;
 use crate::ui_pointer::Button;
@@ -76,6 +76,25 @@ const MARKER_X: f32 = 12.0;
 /// safe zone's top (with the safe zone counted twice, as the file does).
 const NAME_RIGHT: f32 = 50.0;
 const NAME_TOP: f32 = 170.0;
+/// While Sharp: the speaker's name and the Goodbye hint stand this far over the box's top
+/// line (their letters' foot), the name from the box's left end, the hint to its right end
+/// [design: "align the NPC name to the start of the box and a small space
+/// above it", "align the tab good bye prompt to the top end of the box - same spacing as the
+/// NPC name"], and one line of their own text higher still ([`sharp_layout`]). The game's
+/// font keeps upstream's places ([`original_layout`]).
+const OVER_BOX: f32 = 12.0;
+/// While Sharp: the box's lines, as the vector brackets draw them (`crate::vector_menu::LINE`).
+const SHARP_LINE: f32 = crate::vector_menu::LINE;
+/// While Sharp: the room between the selected choice's frame and the box's lines, the same on
+/// all four sides, over the first choice and under the last one too [design:
+/// "You can see that the padding is different around the highlight box - smaller
+/// on top"]: the room the box leaves beside the choices across (its width less its two lines
+/// and the choices'), shared equally left and right. The game's font keeps upstream's places
+/// ([`original_layout`]).
+const SHARP_GAP: f32 = (LIST_WIDTH - 2.0 * SHARP_LINE - CHOICE_WIDTH) / 2.0;
+/// A choice's frame is this much shorter than its row (the drawing's `ch - 1.0`, upstream's
+/// [documented: the list's highlight box]).
+const FRAME_SHORT: f32 = 1.0;
 /// The thickness of every line [documented: menus\globals.xml, on a PC].
 const THICK: f32 = 2.0;
 
@@ -113,7 +132,7 @@ pub const GOODBYE_HINT: &str = "[Tab] Goodbye";
 /// does ("[B] Goodbye", `crate::pad::menu_buttons`) [design, #1662].
 pub fn goodbye_hint() -> String {
     let at = crate::pad::at_menu(fnv_game::game::menus::DIALOGUE);
-    format!("{} Goodbye", crate::pad::hint_bracketed(&[KeyCode::Tab], at))
+    format!("{} {}", crate::pad::hint_bracketed(&[KeyCode::Tab], at), fnv_util::words::tr("Goodbye"))
 }
 /// The hint's backing (the band's shade, flush against the band's left edge) reaches this
 /// far left of the words and this far above and below their ink (the pictures of their
@@ -247,6 +266,26 @@ fn centred(height: f32, extra: f32) -> f32 {
     (inside * CENTRE - height / 2.0).min(inside - height - BOTTOM_ROOM - extra)
 }
 
+/// While the spoken line is shown, the least reach kept on the view past its block, above and
+/// below: the list's band past its brackets as upstream sets it (the line's own band reaches
+/// less); the name over the line reaches further ([`sharp_layout`]).
+const BAND_ABOVE: f32 = BRACKET_ABOVE + LIST_BAND_UP;
+const BAND_BELOW: f32 = BRACKET_BELOW + LIST_BAND_DOWN;
+
+/// While Sharp, where a block `height` high starts, at the Subtitle Position row's `place`
+/// (`crate::interface::subtitle_top_at`, a part of the view's height up from its foot) and the
+/// menus' `scale`: its middle there, and all of it on the view with what stands `above` it
+/// (the band, the name, the Goodbye hint) and `below` it. The game's font keeps upstream's
+/// place ([`centred`]).
+fn centred_at(place: f32, height: f32, above: f32, below: f32, scale: f32) -> f32 {
+    let anchor = crate::interface::BOTTOM_MIDDLE.y;
+    // The highest and lowest it may stand: what stands above it at the view's top, its foot
+    // with what stands below it at the view's foot.
+    let highest = crate::interface::subtitle_top_at(1.0, height, anchor, scale) + above;
+    let lowest = crate::interface::subtitle_top_at(0.0, height + below, anchor, scale);
+    crate::interface::subtitle_top_at(place, height, anchor, scale).min(lowest).max(highest)
+}
+
 /// One past the last of the whole choices from `from` that fit in `room`, at least one.
 fn fitting(from: usize, heights: &[f32], room: f32) -> usize {
     let mut sum = 0.0;
@@ -357,9 +396,22 @@ fn hint_place(line: Line, words: f32, ink: (f32, f32), width: f32, band_x: f32, 
     (Placed { x, base, line }, None)
 }
 
-/// `hint`: whether the "Goodbye hint" switch is on.
+/// The menu set out for the letters drawn now: [`sharp_layout`] while the Menu Font row says
+/// Sharp (`crate::vector_font::sharp`), else upstream's [`original_layout`]. `hint`: whether
+/// the "Goodbye hint" switch is on.
 #[allow(clippy::too_many_arguments)]
 pub fn layout(view: &MenuView, first: usize, selected: usize, width: f32, hint: bool, body: &Font, name_font: &Font, glyphs: &crate::pad::PadGlyphs) -> Layout {
+    if crate::vector_font::sharp() {
+        sharp_layout(view, first, selected, width, hint, body, name_font, glyphs)
+    } else {
+        original_layout(view, first, selected, width, hint, body, name_font, glyphs)
+    }
+}
+
+/// The menu as upstream sets it out, for the game's font (Menu Font Original). `hint`:
+/// whether the "Goodbye hint" switch is on.
+#[allow(clippy::too_many_arguments)]
+pub fn original_layout(view: &MenuView, first: usize, selected: usize, width: f32, hint: bool, body: &Font, name_font: &Font, glyphs: &crate::pad::PadGlyphs) -> Layout {
     let band_x = (width - BAND_WIDTH) / 2.0;
     let name = Some(view.speaker.trim()).filter(|s| !s.is_empty()).map(|s| {
         let line = name_font.lines(s, None).remove(0);
@@ -424,6 +476,130 @@ pub fn layout(view: &MenuView, first: usize, selected: usize, width: f32, hint: 
     out
 }
 
+/// The menu while the Menu Font row says Sharp: its block where the Subtitle Position row
+/// puts it, the spoken line centred with the name centred over it, the name and the Goodbye
+/// hint over the box's ends, the selected choice's frame [`SHARP_GAP`] inside the box's lines
+/// on every side [design, docs/design/sharp-interface.md]. The game's font keeps
+/// upstream's places ([`original_layout`]). `hint`: whether the "Goodbye hint" switch is on.
+#[allow(clippy::too_many_arguments)]
+pub fn sharp_layout(view: &MenuView, first: usize, selected: usize, width: f32, hint: bool, body: &Font, name_font: &Font, glyphs: &crate::pad::PadGlyphs) -> Layout {
+    let (place, scale) = (crate::interface::subtitle_place(), crate::interface::menu_scale());
+    sharp_layout_at(place, scale, view, first, selected, width, hint, body, name_font, glyphs)
+}
+
+/// [`sharp_layout`] at the Subtitle Position row's `place` and the menus' `scale`.
+#[allow(clippy::too_many_arguments)]
+fn sharp_layout_at(place: f32, scale: f32, view: &MenuView, first: usize, selected: usize, width: f32, hint: bool, body: &Font, name_font: &Font, glyphs: &crate::pad::PadGlyphs) -> Layout {
+    let band_x = (width - BAND_WIDTH) / 2.0;
+    let name_line = Some(view.speaker.trim()).filter(|s| !s.is_empty()).map(|s| name_font.lines(s, None).remove(0));
+    // One line of the name's own text (font 7's line pitch; the line's and the choices' is
+    // font 6's, [`LINE`]).
+    let name_pitch = crate::tiles::draw::line_pitch(7, name_font);
+    let mut out = Layout { name: None, band: None, text: Vec::new(), list: None, hint: None, hint_back: None, first: 0 };
+    if view.choices.is_empty() {
+        let Some(text) = view.line.as_deref().map(str::trim).filter(|t| !t.is_empty()) else { return out };
+        let lines = body.lines(text, Some(BAND_WIDTH - 2.0 * TEXT_IN));
+        let height = text_height(lines.len());
+        // The name centred over the line, as the line is, with one empty line between them:
+        // its letters' foot a line of the text and one of its own over the first line's
+        // [design: "Move the NPC name to the middle (both name and
+        // subtitles should be mid aligned) and add one empty line under it so it is not pressed
+        // directly on the subtitles"]. Its letters' foot from the line's top; kept on the view
+        // with the line.
+        let name_base = TEXT_BASE - LINE - name_pitch;
+        let above = name_line.as_ref().map_or(BAND_ABOVE, |_| BAND_ABOVE.max(reach(name_font) - name_base));
+        let top = centred_at(place, height, above, BAND_BELOW, scale);
+        out.band = Some([band_x, top - TEXT_BAND_UP, BAND_WIDTH, height + TEXT_BAND_MORE]);
+        // Each line centred on the band, as the HUD's subtitles are [design:
+        // "make sure subtitles are always centered"].
+        let middle = band_x + BAND_WIDTH / 2.0;
+        out.text = lines.into_iter().enumerate().map(|(i, line)| Placed { x: middle - line.width / 2.0, base: top + TEXT_BASE + LINE * i as f32, line }).collect();
+        out.name = name_line.map(|line| Placed { x: middle - line.width / 2.0, base: top + name_base, line });
+        return out;
+    }
+
+    let list_x = band_x + LIST_IN;
+    let box_x = list_x + BRACKET_IN;
+    // The choices in the middle of the box across, SHARP_GAP inside its lines on both sides.
+    let choice_x = box_x + SHARP_LINE + SHARP_GAP;
+    let lines = choice_lines(view, body);
+    let heights = choice_heights(&lines);
+    let (first, end) = window(first, selected, &heights);
+    let room = list_room(&heights);
+    // A list that never scrolls is as high as its choices, so the last one's frame stands as
+    // far over the bottom line as the first one's under the top line; one that scrolls keeps
+    // its least height for the scroll bar (a later window's room under its last whole choice
+    // stays empty, [`list_room`]).
+    let height = if end - first < view.choices.len() { room.max(MIN_LIST) } else { room };
+    // The hint's words; they stand over the box (no room under it).
+    let hint_text = hint_shown(view, hint).then(goodbye_hint);
+    let hint_line = hint_text.as_deref().map(|t| body.lines(t, None).remove(0));
+    let words = hint_text.as_deref().map_or(0.0, |t| crate::pad::hint_width_font(body, t, glyphs));
+    // The box's lines from the choices' first top and last foot: the top line's inner edge
+    // SHARP_GAP over the first choice's frame; the bottom one's (drawn up from `bottom_line +
+    // THICK`, as the vector brackets are) SHARP_GAP under the last choice's frame, which is
+    // FRAME_SHORT short of its row. The choices start at the list's top (no LIFT).
+    let line_above = SHARP_GAP + SHARP_LINE;
+    let line_below = SHARP_GAP - FRAME_SHORT + SHARP_LINE - THICK;
+    // The name's and the hint's letters' foot, from the list's top: a line of their own text
+    // over where they stood (OVER_BOX over the top line), one empty line between them and the
+    // box [design: "Add a one empty line between the NPC
+    // name/Goodbye prompt and the conversation box"].
+    let name_base = -(line_above + OVER_BOX + name_pitch);
+    let hint_base = -(line_above + OVER_BOX + LINE);
+    // All of it kept on the view: the band, the name and the hint over the box.
+    let name_reach = name_line.as_ref().map_or(0.0, |_| reach(name_font) - name_base);
+    let hint_reach = hint_line.as_ref().map_or(0.0, |_| reach(body) - hint_base);
+    let above = (line_above + LIST_BAND_UP).max(name_reach).max(hint_reach);
+    let top = centred_at(place, height, above, line_below + LIST_BAND_DOWN, scale);
+    let mut y = top;
+    let mut choices = Vec::new();
+    for (i, ls) in lines.iter().enumerate().take(end).skip(first) {
+        let placed = ls
+            .iter()
+            .enumerate()
+            .map(|(j, l)| Placed { line: l.clone(), x: choice_x + CHOICE_TEXT.x, base: y + CHOICE_TEXT.y + TEXT_BASE + LINE * j as f32 })
+            .collect();
+        choices.push(ChoicePlace { index: i, area: [choice_x, y, CHOICE_WIDTH, heights[i]], lines: placed });
+        y += heights[i];
+    }
+    let bottom = top + height;
+    let scroll = (end - first < view.choices.len()).then(|| {
+        let (track_top, track_bottom) = (top + TRACK_TOP, bottom - TRACK_BOTTOM);
+        let hidden = view.choices.len() - (end - first);
+        let along = (track_bottom - track_top - MARKER).max(0.0) * first as f32 / hidden as f32;
+        ScrollBar {
+            up: [list_x, top + UP_MIDDLE - ARROW.y / 2.0, ARROW.x, ARROW.y],
+            down: [list_x, bottom - DOWN_MIDDLE - ARROW.y / 2.0, ARROW.x, ARROW.y],
+            marker: [list_x + MARKER_X, track_top + along, MARKER_WIDTH, MARKER],
+        }
+    });
+    let top_line = top - line_above;
+    let bottom_line = bottom + line_below;
+    out.band = Some([band_x, top_line - LIST_BAND_UP, BAND_WIDTH, bottom_line - top_line + LIST_BAND_UP + LIST_BAND_DOWN]);
+    out.list = Some(ListPlace { area: [list_x, top, LIST_WIDTH, height], top_line, bottom_line, bracket_x: box_x, bracket_width: LIST_WIDTH, choices, scroll });
+    out.first = first;
+    // The name from the box's left end, its letters' start on it; the hint's words ending on
+    // the box's right end, on the name's line.
+    out.name = name_line.map(|line| Placed { x: box_x - lead(&line, name_font), base: top + name_base, line });
+    if let Some(line) = hint_line {
+        out.hint = Some(Placed { x: box_x + LIST_WIDTH - words, base: top + hint_base, line });
+    }
+    out
+}
+
+/// How far a line's first picture starts after its place (the game font's room before it);
+/// nothing for a font without pictures.
+fn lead(line: &Line, font: &Font) -> f32 {
+    line.glyphs.first().map_or(0.0, |p| font.bitmap_glyph(p).before)
+}
+
+/// How far a font's letters reach over their line at most: its tallest letter, at least three
+/// quarters of its size (as `crate::interface::line_base`).
+fn reach(font: &Font) -> f32 {
+    font.glyphs.iter().skip(0x20).take(0x5F).filter(|g| g.drawn()).map(|g| g.ascent).fold(0.0, f32::max).max(font.size * 0.75)
+}
+
 // ---- the game's fonts and pictures ---------------------------------------------------
 
 /// Font 6 (the line and the choices) and font 7 (the name) [documented: the interface
@@ -453,14 +629,36 @@ pub(crate) fn load_kit(data: Option<&GameData>, images: &mut Assets<Image>, bc: 
     let arrow_down = picture("interface\\shared\\scrollbar\\arrow_down.dds");
     let marker = picture("interface\\shared\\scrollbar\\vert_marker.dds");
     Kit {
-        body: face(BODY_FONT, plain_font(34.0, 17.0), data, images, bc),
-        name: face(NAME_FONT, plain_font(36.0, 16.0), data, images, bc),
+        body: crate::interface::screen_face(BODY_FONT, plain_font(34.0, 17.0), data, images, bc),
+        // Bold while the letters are sharp; the game's font as it is ([`bold_name`]).
+        name: bold_name(crate::interface::screen_face(NAME_FONT, plain_font(36.0, 16.0), data, images, bc)),
         band,
         fade_down,
         fade_up,
         arrow_up,
         arrow_down,
         marker,
+    }
+}
+
+/// The speaker's name's face: font 7's as the screens draw it
+/// (`crate::interface::screen_face`); while the letters are sharp its bold
+/// (`crate::vector_font::BOLD`) at the same size, measured as bold, so the name is centred over
+/// the spoken line and starts on the box's left end by the bold letters' width and ink, its
+/// letters standing where the regular's do (`VectorFace::shift`); "[Tab] Goodbye", the line
+/// and the choices stay regular ([`Kit::body`]) [design: "make the
+/// npc title bold when above subtitles/conversation box"]. The game's font (Menu Font
+/// Original) is returned as it is.
+fn bold_name(face: Face) -> Face {
+    match (&face.vector, crate::vector_font::metrics()) {
+        (Some(v), Some(m)) => {
+            let mut bold = crate::vector_font::face_with(m, v.font.clone(), v.em, crate::vector_font::BOLD, face.font.size, v.caps);
+            if let Some(b) = bold.vector.as_mut() {
+                b.shift = v.shift;
+            }
+            bold
+        }
+        _ => face,
     }
 }
 
@@ -511,17 +709,25 @@ fn image(p: Option<&Picture>, color: Color) -> Option<ImageNode> {
     p.map(|(image, rect)| ImageNode { rect: *rect, color, image_mode: NodeImageMode::Stretch, ..ImageNode::new(image.clone()) })
 }
 
-fn spawn_menu(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs) {
-    spawn_menu_on(commands, view, l, kit, selected, on_screen, glyphs, false, None, None);
+#[allow(clippy::too_many_arguments)]
+fn spawn_menu(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, images: &mut Assets<Image>) {
+    spawn_menu_on(commands, view, l, kit, selected, on_screen, glyphs, false, None, None, Some(images));
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_touch_menu(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, confirm: Option<(&str,f32)>, camera: Entity) {
-    spawn_menu_on(commands, view, l, kit, selected, on_screen, glyphs, true, confirm, Some(camera));
+    spawn_menu_on(commands, view, l, kit, selected, on_screen, glyphs, true, confirm, Some(camera), None);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, touch: bool, confirm: Option<(&str,f32)>, camera: Option<Entity>) {
+fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, touch: bool, confirm: Option<(&str,f32)>, camera: Option<Entity>, mut images: Option<&mut Assets<Image>>) {
+    // While the Menu Font row says Sharp: the branch's drawing (below). Otherwise upstream's,
+    // word for word: the 0.87 band and the hint's backing from the game's picture, the lines
+    // from `at` (the game's font keeps upstream's look).
+    let sharp = crate::vector_font::sharp();
+    // The lines and marks in vector while the Menu Font row says Sharp (`crate::vector_menu`;
+    // the touch screen's own drawing keeps the pictures).
+    let vector = crate::vector_menu::on() && images.is_some();
     let screen = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     // At the UI scale the menu keeps to the view's bottom, in its middle (#1631).
     let screen = if touch { screen } else { crate::interface::framed_root(screen, crate::interface::BOTTOM_MIDDLE) };
@@ -530,16 +736,31 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
     if touch {root.insert((TouchNativeRoot,crate::dialogue_touch::PaletteRoot));} else {root.insert(MenuRoot);}
     if let Some(camera)=camera {root.insert(UiTargetCamera(camera));}
     root.with_children(|s| {
-        if let Some([x, y, w, h]) = l.band {
-            let shade = Color::srgba(0.0, 0.0, 0.0, SHADE);
-            match image(kit.band.as_ref(), shade) {
-                Some(i) => s.spawn((at(x, y, w, h), i)),
-                None => s.spawn((at(x, y, w, h), BackgroundColor(shade))),
-            };
+        // While Sharp: a backing only behind the choices, inside their brackets' lines, plain
+        // and sharp-edged as Quick Loot's at the Box Background row's darkness; none behind
+        // the line being said (subtitles), nor the Goodbye hint [design: "the
+        // conversation box goes outside the line limit - fix it and remove the box for the
+        // tab goodbye prompt", "remove the box from subtitles - box should be only behind the
+        // interaction boxes that have lines around their edges"].
+        // (Drawn with the brackets below: in vector baked with their lines, so it ends where
+        // they end.)
+        if !sharp {
+            if let Some([x, y, w, h]) = l.band {
+                let shade = Color::srgba(0.0, 0.0, 0.0, SHADE);
+                match image(kit.band.as_ref(), shade) {
+                    Some(i) => s.spawn((at(x, y, w, h), i)),
+                    None => s.spawn((at(x, y, w, h), BackgroundColor(shade))),
+                };
+            }
         }
+        // The sharp lines' start shift (`VectorFace::shift`) taken back where words are set by
+        // their ink: the name's start on the box's, the hint's end on it, the spoken line centred
+        // (0 for the game's font, which has no vector face).
+        let shift = |f: &Face| f.vector.as_ref().map_or(0.0, |v| v.shift);
         if let Some(n) = &l.name {
-            set_line(s, &kit.name, &n.line, n.x, n.base, bright);
+            set_line(s, &kit.name, &n.line, n.x - shift(&kit.name), n.base, bright);
         }
+        // Set by upstream's layout only ([`original_layout`]).
         if let Some([x, y, w, h]) = l.hint_back {
             let shade = Color::srgba(0.0, 0.0, 0.0, SHADE);
             match image(kit.band.as_ref(), shade) {
@@ -548,10 +769,10 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
             };
         }
         if let Some(hint) = &l.hint {
-            crate::pad::set_hint(s, &kit.body, &goodbye_hint(), hint.x, hint.base, bright, glyphs);
+            crate::pad::set_hint(s, &kit.body, &goodbye_hint(), hint.x - shift(&kit.body), hint.base, bright, glyphs);
         }
         for t in &l.text {
-            set_line(s, &kit.body, &t.line, t.x, t.base, bright);
+            set_line(s, &kit.body, &t.line, t.x - shift(&kit.body), t.base, bright);
         }
         if touch && view.choices.is_empty() {
             if let Some([x,y,w,h]) = l.band {
@@ -562,6 +783,27 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
         // The brackets: a line with an upright at each end that fades out, down from the
         // top one and up from the bottom one.
         let (bx, bw) = (list.bracket_x, list.bracket_width);
+        if let (true, Some(images)) = (vector, images.as_deref_mut()) {
+            // One drawing: the two brackets' lines and their uprights, square-ended and
+            // joined, with the scroll bar's arrows and marker (`crate::vector_menu`).
+            let (x0, y0) = (bx, list.top_line);
+            let h = list.bottom_line + THICK - y0;
+            let d = crate::vector_menu::Drawing::new(bw, h).bracket_down(0.0, bw, 0.0).bracket_up(0.0, bw, h).fill(0.0, 0.0, bw, h);
+            crate::vector_menu::spawn(s, &d, x0, y0, bright, images);
+            // The scroll bar a drawing of its own: it stands left of the brackets, outside
+            // their drawing's box, which cut its arrows [design: "part of the arrow is
+            // cut out"].
+            if let Some(bar) = &list.scroll {
+                let [ux, uy, uw, _] = bar.up;
+                let [_, dy, _, dh] = bar.down;
+                let [_, my, _, mh] = bar.marker;
+                let sb = crate::vector_menu::scrollbar(uw, dy + dh - uy, Some((my - uy - crate::vector_menu::scroll_arrow(uw).1, mh)));
+                crate::vector_menu::spawn(s, &sb, ux, uy, bright, images);
+            }
+        } else {
+        if sharp {
+            crate::vector_menu::backing(s, bx, list.top_line, bw, list.bottom_line + THICK - list.top_line);
+        }
         for (y, fade, ends_y) in [(list.top_line, &kit.fade_down, list.top_line), (list.bottom_line, &kit.fade_up, list.bottom_line + THICK - BRACKET_ENDS)] {
             s.spawn((at(bx, y, bw, THICK), BackgroundColor(bright)));
             for x in [bx, bx + bw - THICK] {
@@ -578,6 +820,7 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
                     None => s.spawn((at(x + w / 2.0 - THICK, y, 2.0 * THICK, h), BackgroundColor(bright))),
                 };
             }
+        }
         }
         if let Some((caption,minimum)) = confirm {
             let [x,_,w,_] = list.area;
@@ -612,14 +855,31 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
                     let h = ch - 1.0;
                     let (line, fill) = if row.short { (short_line(), Color::srgba_u8(62, 0, 0, 82)) } else { (amber(200.0), amber(128.0).with_alpha(0.1)) };
                     let shown = if c.index == selected { Visibility::Inherited } else { Visibility::Hidden };
-                    r.spawn((Frame(c.index), at(0.0, 0.0, cw, h), shown, BackgroundColor(fill))).with_children(|f| {
-                        for fy in [0.0, h - THICK] {
-                            f.spawn((at(0.0, fy, cw, THICK), BackgroundColor(line)));
+                    // While Sharp: its lines whole pixels thick, each from its own edge, so all
+                    // four match (`crate::message_menu::box_lines`); in vector with their glow.
+                    // The game's font keeps upstream's lines.
+                    let mut frame = r.spawn((Frame(c.index), at(0.0, 0.0, cw, h), shown, BackgroundColor(fill)));
+                    match (vector, images.as_deref_mut()) {
+                        (true, Some(images)) => {
+                            let d = crate::vector_menu::Drawing::new(cw, h).frame(0.0, 0.0, cw, h);
+                            frame.with_children(|f| {
+                                crate::vector_menu::spawn(f, &d, 0.0, 0.0, line, images);
+                            });
                         }
-                        for fx in [0.0, cw - THICK] {
-                            f.spawn((at(fx, THICK, THICK, h - 2.0 * THICK), BackgroundColor(line)));
+                        _ if sharp => {
+                            frame.with_children(|f| crate::message_menu::box_lines(f, line));
                         }
-                    });
+                        _ => {
+                            frame.with_children(|f| {
+                                for fy in [0.0, h - THICK] {
+                                    f.spawn((at(0.0, fy, cw, THICK), BackgroundColor(line)));
+                                }
+                                for fx in [0.0, cw - THICK] {
+                                    f.spawn((at(fx, THICK, THICK, h - 2.0 * THICK), BackgroundColor(line)));
+                                }
+                            });
+                        }
+                    }
                     // Said before: as bright as the interface's disabled text (128 of 255).
                     let color = if row.darkened { amber(128.0) } else { bright };
                     for t in &c.lines {
@@ -634,10 +894,16 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
 
 /// What the drawn menu was made from: the menu's view, the first choice shown, the width
 /// in units, the "Goodbye hint" switch, the button labels and the current font revision.
-type MenuKey = (MenuView, usize, u32, bool, crate::pad::Labels, u32);
+type MenuKey = (MenuView, usize, u32, bool, crate::pad::Labels, u32, [u32; 5]);
 
 fn menu_key(view: Option<&MenuView>, creating: bool, first: usize, width: f32, hint: bool) -> Option<MenuKey> {
-    view.filter(|_| !creating).map(|v| (v.clone(), first, width.round() as u32, hint, crate::pad::labels(), crate::cjk_font::revision()))
+    // The letters (the Menu Font row), the box's darkness and the subtitles' place too, and
+    // the view's physical pixels (`crate::interface::view_px`): the width in units is its
+    // aspect alone, and a new resolution at the same aspect left the vector pictures baked
+    // and the whole-pixel lines (`crate::interface::line`) at the old one's pixels.
+    let (px, sf) = crate::interface::view_px();
+    let look = [crate::vector_font::letters(), (crate::interface::box_backing() * 100.0).round() as u32, (crate::interface::subtitle_place() * 1000.0).round() as u32, px.to_bits(), sf.to_bits()];
+    view.filter(|_| !creating).map(|v| (v.clone(), first, width.round() as u32, hint, crate::pad::labels(), crate::cjk_font::revision(), look))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -650,7 +916,7 @@ fn draw(
     formats: Option<Res<CompressedImageFormatSupport>>,
     roots: Query<Entity, With<MenuRoot>>,
     mut frames: Query<(&Frame, &mut Visibility)>,
-    mut kit: Local<Option<Kit>>,
+    mut kit: Local<crate::interface::Kept<Kit>>,
     mut shown: Local<Option<MenuKey>>,
     creator: Option<Res<crate::creator::CreatorMenu>>,
     tiles: Option<Res<crate::tiles::dialog_menu::DialogTiles>>,
@@ -674,7 +940,7 @@ fn draw(
     }
     let width = windows.single().map_or(960.0 * 16.0 / 9.0, |w| 960.0 * w.width() / w.height().max(1.0));
     let selected = menu.selected;
-    let kit = kit.get_or_insert_with(|| load_kit(data.as_deref(), &mut images, bc_supported(formats.as_deref())));
+    let kit = kit.get_or_make(|| load_kit(data.as_deref(), &mut images, bc_supported(formats.as_deref())));
     // Where the list starts follows the selection: the menu is rebuilt when it scrolls.
     let first = match &menu.view {
         Some(v) if !v.choices.is_empty() => window(menu.first, selected, &choice_heights(&choice_lines(v, &kit.body.font))).0,
@@ -691,7 +957,7 @@ fn draw(
         for e in &roots {
             commands.entity(e).despawn();
         }
-        if let Some((view, first, _, hint_on, _, _)) = &key {
+        if let Some((view, first, _, hint_on, _, _, _)) = &key {
             let l = layout(view, *first, selected, width, *hint_on, &kit.body.font, &kit.name.font, &glyphs);
             // One line when the hint appears, or when the switch holds it back.
             let was = shown.as_ref().and_then(|s| s.0.goodbye.then_some(s.3));
@@ -700,7 +966,7 @@ fn draw(
                 (Some(false), was) if was != Some(false) => info!("dialogue menu: {} hidden by the Goodbye hint setting", goodbye_hint()),
                 _ => {}
             }
-            spawn_menu(&mut commands, view, &l, kit, selected, menu.list.as_ref(), &glyphs);
+            spawn_menu(&mut commands, view, &l, kit, selected, menu.list.as_ref(), &glyphs, &mut images);
         }
         *shown = key;
         return;
@@ -715,6 +981,10 @@ fn draw(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "dialogue_menu_selection_tests.rs"]
+mod selection_tests;
 
 #[cfg(test)]
 mod tests {
@@ -732,7 +1002,7 @@ mod tests {
     }
 
     fn lay(v: &MenuView, width: f32, hint: bool) -> Layout {
-        layout(v, 0, 0, width, hint, &font(34.0), &font(36.0), &no_glyphs())
+        original_layout(v, 0, 0, width, hint, &font(34.0), &font(36.0), &no_glyphs())
     }
 
     /// No glyph pictures: the test's hints name no PlayStation button, so the width is the
@@ -758,7 +1028,7 @@ mod tests {
     }
 
     fn lay_with(v: &MenuView, width: f32, hint: bool, body: &Font) -> Layout {
-        layout(v, 0, 0, width, hint, body, &font(36.0), &no_glyphs())
+        original_layout(v, 0, 0, width, hint, body, &font(36.0), &no_glyphs())
     }
 
     /// The hint's ink: left, top, right, bottom, from the numbers `up` above and `down`
@@ -852,7 +1122,7 @@ mod tests {
         for (body, up, down) in [(pictured(), 40.0, 12.0), (font(34.0), 17.0, 0.0)] {
             for width in [1200.0, 1280.0, 1440.0, 1707.0, 2560.0] {
                 for selected in [0, 5] {
-                    let l = layout(&v, 0, selected, width, true, &body, &font(36.0), &no_glyphs());
+                    let l = original_layout(&v, 0, selected, width, true, &body, &font(36.0), &no_glyphs());
                     let hint = l.hint.expect("the hint");
                     let ink = ink_box(&hint, up, down);
                     let (band, list) = (l.band.unwrap(), l.list.unwrap());
@@ -926,7 +1196,7 @@ mod tests {
         let text = format!("{} {}", "a".repeat(55), "b".repeat(5));
         let v = MenuView { speaker: "Bruce Isaac".into(), line: Some(text), choices: Vec::new(), goodbye: false };
         let width = 960.0 * 16.0 / 9.0;
-        let l = layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs());
+        let l = original_layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs());
         assert_eq!(l.text.len(), 2);
         // The text's top at 706, its first line standing 23.3 under it, the next 38 lower.
         assert!((l.text[0].base - 729.3).abs() < 1e-3);
@@ -949,7 +1219,7 @@ mod tests {
         // screenshot of Trudy; a fourth that does not fit.
         let long = "abcde ".repeat(12);
         let v = choices(&[&long, &long, "Do you know the robot?", &long]);
-        let l = layout(&v, 0, 1, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+        let l = original_layout(&v, 0, 1, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
         let list = l.list.unwrap();
         assert_eq!(list.choices.len(), 3);
         // The list is 250 high, its top at 619 and the brackets' lines 20 above and 10
@@ -975,7 +1245,7 @@ mod tests {
 
     #[test]
     fn a_short_list_keeps_its_least_height() {
-        let l = layout(&choices(&["Goodbye."]), 0, 0, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+        let l = original_layout(&choices(&["Goodbye."]), 0, 0, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
         let list = l.list.unwrap();
         assert_eq!(list.area[3], 110.0);
         assert!(list.scroll.is_none());
@@ -1016,8 +1286,8 @@ mod tests {
         // In the layout the list and the band are the same at both scrolls.
         let two = "abcde ".repeat(12);
         let v = choices(&[&two, "Do you know the robot?", &two, "Short.", "Short.", "Goodbye."]);
-        let a = layout(&v, 0, 1, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
-        let b = layout(&v, 0, 3, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+        let a = original_layout(&v, 0, 1, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+        let b = original_layout(&v, 0, 3, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
         let (la, lb) = (a.list.unwrap(), b.list.unwrap());
         assert_eq!(la.area, lb.area);
         assert_eq!(a.band, b.band);
@@ -1027,5 +1297,297 @@ mod tests {
         // second ends 38 above the list's foot.
         let last = &lb.choices[2];
         assert!((la.area[1] + la.area[3]) - (last.area[1] + last.area[3]) > 30.0);
+    }
+
+    #[test]
+    fn the_game_font_takes_upstreams_layout() {
+        // Menu Font Original (no test turns Sharp on): `layout` is upstream's, which reads
+        // neither the Box Background nor the Subtitle Position row.
+        assert!(!crate::vector_font::sharp());
+        for v in [goodbye(&["What happened here?", "Goodbye."]), MenuView { speaker: "Bruce Isaac".into(), line: Some("Hello.".into()), choices: Vec::new(), goodbye: false }] {
+            for width in [1280.0, 1707.0] {
+                assert_eq!(layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs()), lay(&v, width, true));
+            }
+        }
+    }
+
+    // ---- while the Menu Font row says Sharp ([`sharp_layout`]) ----
+
+    fn lay_sharp(v: &MenuView, width: f32, hint: bool) -> Layout {
+        sharp_layout(v, 0, 0, width, hint, &font(34.0), &font(36.0), &no_glyphs())
+    }
+
+    #[test]
+    fn sharp_the_name_and_the_hint_stand_over_the_box_at_its_ends() {
+        let v = goodbye(&["What happened here?", "Goodbye."]);
+        for width in [1280.0, 1707.0] {
+            let l = lay_sharp(&v, width, true);
+            let list = l.list.as_ref().unwrap();
+            let (name, hint) = (l.name.as_ref().unwrap(), l.hint.as_ref().unwrap());
+            // Both a line of their own text (38, fonts 6 and 7) higher than OVER_BOX over the
+            // top line: one empty line between them and the box. The name from the box's left
+            // end, the hint's words ending on its right end; no backing for the hint.
+            assert_eq!(crate::tiles::draw::line_pitch(7, &font(36.0)), LINE);
+            let over = list.top_line - OVER_BOX - LINE;
+            assert_eq!((name.base, hint.base), (over, over));
+            assert_eq!(name.x, list.bracket_x);
+            let words = crate::pad::hint_width_font(&font(34.0), &goodbye_hint(), &no_glyphs());
+            assert!((hint.x + words - (list.bracket_x + list.bracket_width)).abs() < 1e-3);
+            assert!(l.hint_back.is_none());
+            // The switch off: the words go, nothing else moves.
+            let off = lay_sharp(&v, width, false);
+            assert!(off.hint.is_none());
+            assert_eq!((off.list.as_ref(), off.name.as_ref()), (l.list.as_ref(), l.name.as_ref()));
+        }
+    }
+
+    #[test]
+    fn sharp_the_spoken_line_is_centred_with_the_name_over_it() {
+        let text = format!("{} {}", "a".repeat(55), "b".repeat(5));
+        let v = MenuView { speaker: "Bruce Isaac".into(), line: Some(text), choices: Vec::new(), goodbye: false };
+        let width = 960.0 * 16.0 / 9.0;
+        let l = sharp_layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs());
+        let middle = width / 2.0;
+        for t in &l.text {
+            assert!((t.x + t.line.width / 2.0 - middle).abs() < 1e-3, "every line centred");
+        }
+        // The name centred on the same middle, its letters' foot two lines (one of the text's,
+        // one of its own: one empty line between) over the first line's.
+        let name = l.name.unwrap();
+        assert!((name.x + name.line.width / 2.0 - middle).abs() < 1e-3, "the name centred");
+        assert!((l.text[0].base - name.base - 2.0 * LINE).abs() < 1e-3);
+        // A short name and a one-line text: the same.
+        let v = MenuView { speaker: "Pete".into(), line: Some("Hello.".into()), choices: Vec::new(), goodbye: false };
+        let l = sharp_layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs());
+        let name = l.name.unwrap();
+        assert!((name.x + name.line.width / 2.0 - middle).abs() < 1e-3);
+        assert!((l.text[0].x + l.text[0].line.width / 2.0 - middle).abs() < 1e-3);
+        assert!((l.text[0].base - name.base - 2.0 * LINE).abs() < 1e-3);
+    }
+
+    /// [design] "make the npc title bold when above subtitles/conversation
+    /// box": with the sharp letters the name's face is the bold of font 7's sharp face, as large,
+    /// its letters standing where the regular's do; it is measured bold, so the name stands
+    /// centred over the spoken line and on the box's left end by the bold width. The game's
+    /// font is left as it is.
+    #[test]
+    fn sharp_the_name_is_bold_and_placed_by_its_bold_width() {
+        let raster = Face { font: font(36.0), image: None, vector: None };
+        assert!(bold_name(raster.clone()).vector.is_none() && bold_name(raster).font.size == 36.0, "the game's font as it is");
+        let Some(m) = crate::vector_font::metrics() else { return };
+        let mut regular = crate::vector_font::face(m, Handle::default(), 30.0, crate::vector_font::REGULAR, 36.0);
+        regular.vector.as_mut().unwrap().shift = 4.5;
+        let bold = bold_name(regular.clone());
+        let (r, b) = (regular.vector.as_ref().unwrap(), bold.vector.as_ref().unwrap());
+        assert_eq!((b.weight, b.em, b.shift, b.caps, bold.font.size), (crate::vector_font::BOLD, r.em, r.shift, r.caps, regular.font.size));
+        let width = |f: &Face, s: &str| f.font.lines(s, None).remove(0).width;
+        let bold_table = crate::vector_font::metric_table(m, 30.0, 36.0, crate::vector_font::BOLD);
+        assert!((width(&bold, "Easy Pete") - bold_table.width("Easy Pete")).abs() < 1e-3, "measured bold");
+        assert_ne!(width(&bold, "Easy Pete"), width(&regular, "Easy Pete"));
+        let w = 960.0 * 16.0 / 9.0;
+        let line = MenuView { speaker: "Chet".into(), line: Some("I've got plenty of supplies for sale.".into()), choices: Vec::new(), goodbye: false };
+        let l = sharp_layout(&line, 0, 0, w, true, &font(34.0), &bold.font, &no_glyphs());
+        let name = l.name.unwrap();
+        assert!((name.line.width - width(&bold, "Chet")).abs() < 1e-3);
+        assert!((name.x + name.line.width / 2.0 - w / 2.0).abs() < 1e-3, "centred by the bold width");
+        let list = goodbye(&["What happened here?", "Goodbye."]);
+        let l = sharp_layout(&list, 0, 0, w, true, &font(34.0), &bold.font, &no_glyphs());
+        let (name, box_x) = (l.name.unwrap(), l.list.unwrap().bracket_x);
+        assert_eq!(name.x, box_x, "its letters' start on the box's left end");
+    }
+
+    /// The room between a choice's frame (its row less FRAME_SHORT at the foot) and the box's
+    /// lines as the vector brackets draw them (SHARP_LINE thick, the top one down from
+    /// `top_line`, the bottom one up from `bottom_line + THICK`): left, right, top, bottom.
+    fn frame_room(list: &ListPlace, c: &ChoicePlace) -> [f32; 4] {
+        let [x, y, w, h] = c.area;
+        [
+            x - (list.bracket_x + SHARP_LINE),
+            list.bracket_x + list.bracket_width - SHARP_LINE - (x + w),
+            y - (list.top_line + SHARP_LINE),
+            list.bottom_line + THICK - SHARP_LINE - (y + h - FRAME_SHORT),
+        ]
+    }
+
+    #[test]
+    fn sharp_the_selected_frame_has_the_same_room_on_every_side() {
+        // As seen in play: Easy Pete's four one-line choices at 16:9, the first and the last
+        // selected; one choice alone (shorter than the list's least height upstream); a
+        // two-line choice last; six two-line choices that scroll, at both ends of the list.
+        let long = "Tell me everything you know about the people who attacked the town last night";
+        let pete = ["Do you know anything about the people who attacked me?", "Why are you called Easy Pete?", "Do you know anything about Victor?", "Goodbye."];
+        assert_eq!(SHARP_GAP, 15.5);
+        let cases: [(&[&str], usize); 6] = [(&pete, 0), (&pete, 3), (&["Goodbye."], 0), (&["Hello.", long], 1), (&[long; 6], 0), (&[long; 6], 5)];
+        for width in [1280.0, 960.0 * 16.0 / 9.0] {
+            for (labels, selected) in cases {
+                let v = goodbye(labels);
+                let l = sharp_layout(&v, 0, selected, width, true, &font(34.0), &font(36.0), &no_glyphs());
+                let list = l.list.unwrap();
+                let shown: Vec<usize> = list.choices.iter().map(|c| c.index).collect();
+                for c in &list.choices {
+                    let [left, right, top, bottom] = frame_room(&list, c);
+                    assert!((left - SHARP_GAP).abs() < 1e-3 && (right - SHARP_GAP).abs() < 1e-3, "{labels:?} choice {}: {left} left, {right} right", c.index);
+                    // The first shown under the top line, the last shown over the bottom one.
+                    if c.index == shown[0] {
+                        assert!((top - SHARP_GAP).abs() < 1e-3, "{labels:?} choice {}: {top} on top", c.index);
+                    }
+                    if c.index == *shown.last().unwrap() {
+                        assert!((bottom - SHARP_GAP).abs() < 1e-3, "{labels:?} choice {}: {bottom} under", c.index);
+                    }
+                }
+                assert!(shown.contains(&selected));
+            }
+        }
+    }
+
+    #[test]
+    fn sharp_the_choices_text_keeps_its_place_in_its_frame() {
+        // The text stands in its row as upstream's does (centred in the frame by eye on a
+        // screenshot), whatever moved around the rows.
+        let long = "abcde ".repeat(12);
+        let v = goodbye(&[&long, "Why are you called Easy Pete?", &long, "Goodbye."]);
+        for selected in 0..4 {
+            let s = sharp_layout(&v, 0, selected, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+            let o = original_layout(&v, 0, selected, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+            let (s, o) = (s.list.unwrap(), o.list.unwrap());
+            assert_eq!(s.choices.len(), o.choices.len());
+            for (a, b) in s.choices.iter().zip(&o.choices) {
+                assert_eq!((a.index, a.area[2], a.area[3]), (b.index, b.area[2], b.area[3]));
+                for (p, q) in a.lines.iter().zip(&b.lines) {
+                    assert!((p.x - a.area[0] - (q.x - b.area[0])).abs() < 1e-3 && (p.base - a.area[1] - (q.base - b.area[1])).abs() < 1e-3);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sharp_the_subtitle_position_moves_the_name_and_the_box_together() {
+        // The list (name, hint, box, choices) and the spoken line (name, line) at every place
+        // of the row, at 100% and 50% menu scale: all of it moves by the same, and the name's
+        // and the hint's letters (27 and 25.5 over their foot in these fonts) and the band stay
+        // SUBTITLE_EDGE inside the view.
+        let edge = crate::interface::SUBTITLE_EDGE;
+        let list = goodbye(&["Do you know anything about Victor?", "Goodbye."]);
+        let line = MenuView { speaker: "Easy Pete".into(), line: Some("Keep your gun handy.".into()), choices: Vec::new(), goodbye: false };
+        for scale in [1.0, 0.5] {
+            // The view's top and foot in the menu's frame (kept at the view's bottom middle).
+            let (view_top, view_foot) = ((0.0 - (1.0 - scale)) * 960.0 / scale, 960.0);
+            let lay = |v: &MenuView, place: f32| sharp_layout_at(place, scale, v, 0, 0, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+            for v in [&list, &line] {
+                let at = |place: f32| {
+                    let l = lay(v, place);
+                    let mut marks = vec![l.name.as_ref().unwrap().base];
+                    marks.extend(l.text.iter().map(|t| t.base));
+                    if let Some(list) = &l.list {
+                        marks.extend([list.top_line, list.bottom_line, list.choices[0].area[1], l.hint.as_ref().unwrap().base]);
+                    }
+                    (l, marks)
+                };
+                let (_, middle) = at(0.5);
+                for place in [0.0, 0.2, 0.5, 0.8, 1.0] {
+                    let (l, marks) = at(place);
+                    let d = marks[0] - middle[0];
+                    assert!(marks.iter().zip(&middle).all(|(a, b)| (a - b - d).abs() < 1e-3), "place {place}: one block");
+                    let name = l.name.as_ref().unwrap();
+                    assert!(name.base - 27.0 >= view_top + edge - 1e-3, "place {place} scale {scale}: the name on the view");
+                    if let Some(h) = &l.hint {
+                        assert!(h.base - 25.5 >= view_top + edge - 1e-3, "place {place} scale {scale}: the hint on the view");
+                    }
+                    let band = l.band.unwrap();
+                    assert!(band[1] + band[3] <= view_foot - edge + 1e-3, "place {place} scale {scale}: the band on the view");
+                }
+                // At the top the name's letters reach the view's edge room; at the foot the
+                // list's band does.
+                let top = lay(v, 1.0);
+                assert!((top.name.unwrap().base - 27.0 - (view_top + edge)).abs() < 1e-3);
+                if !v.choices.is_empty() {
+                    let band = lay(v, 0.0).band.unwrap();
+                    assert!((band[1] + band[3] - (view_foot - edge)).abs() < 1e-3);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sharp_the_subtitle_position_puts_the_block_anywhere_on_the_view() {
+        use crate::interface::subtitle_top_at as top;
+        // At 100%: a quarter up puts the middle 720 down; the middle at 480; the ends keep 15
+        // from the view's edges.
+        assert_eq!(top(0.25, 76.0, 1.0, 1.0), 720.0 - 38.0);
+        assert_eq!(top(0.5, 76.0, 1.0, 1.0), 480.0 - 38.0);
+        assert_eq!(top(0.0, 76.0, 1.0, 1.0), 960.0 - 15.0 - 76.0);
+        assert_eq!(top(1.0, 76.0, 1.0, 1.0), 15.0);
+        // At 50%, the menu's frame is the view's lower half: the view's middle is its top, and
+        // its top half above it.
+        assert_eq!(top(0.5, 76.0, 1.0, 0.5), -38.0);
+        assert_eq!(top(1.0, 76.0, 1.0, 0.5), -960.0 + 15.0);
+    }
+
+    #[test]
+    fn sharp_the_line_is_centred_on_its_band() {
+        // Two lines on a 16:9 screen, as the owner's screenshot of Bruce Isaac.
+        let text = format!("{} {}", "a".repeat(55), "b".repeat(5));
+        let v = MenuView { speaker: "Bruce Isaac".into(), line: Some(text), choices: Vec::new(), goodbye: false };
+        let width = 960.0 * 16.0 / 9.0;
+        let l = sharp_layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs());
+        assert_eq!(l.text.len(), 2);
+        // The text's top at 730 (its middle a fifth up the view, the Subtitle Position row's
+        // default), its first line standing 23.3 under it, the next 38 lower.
+        assert!((l.text[0].base - 753.3).abs() < 1e-3);
+        assert!((l.text[1].base - 791.3).abs() < 1e-3);
+        // The band 1080 wide and centred; each line centred on it.
+        let band = l.band.unwrap();
+        assert!((band[0] - (width - 1080.0) / 2.0).abs() < 1e-3);
+        assert!((l.text[0].x + l.text[0].line.width / 2.0 - width / 2.0).abs() < 1e-3);
+        assert_eq!((band[1], band[3]), (685.0, 156.0));
+        assert!(l.list.is_none());
+    }
+
+    #[test]
+    fn sharp_the_choices_stand_between_the_brackets() {
+        // Three choices on a 4:3 screen, two of two lines and one of one, as the owner's
+        // screenshot of Trudy; a fourth that does not fit.
+        let long = "abcde ".repeat(12);
+        let v = choices(&[&long, &long, "Do you know the robot?", &long]);
+        let l = sharp_layout(&v, 0, 1, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+        let list = l.list.unwrap();
+        assert_eq!(list.choices.len(), 3);
+        // The list is 250 high, its top at 643 (its middle a fifth up the view, the Subtitle
+        // Position row's default); the top line 18.5 above it (15.5 of room and its 3 of line),
+        // the bottom one 15.5 below it (its line drawn up from 2 lower, the last frame a unit
+        // short of its row).
+        assert_eq!(list.area, [120.0, 643.0, 1010.0, 250.0]);
+        assert_eq!((list.top_line, list.bottom_line, list.bracket_x, list.bracket_width), (624.5, 908.5, 135.0, 1010.0));
+        // The rows: 96, 96 and 58 high, from the list's top, 15.5 inside the box's left line.
+        let tops: Vec<f32> = list.choices.iter().map(|c| c.area[1]).collect();
+        assert_eq!(tops, [643.0, 739.0, 835.0]);
+        assert_eq!(list.choices[0].area[0], 153.5);
+        assert_eq!(list.choices[0].area[2], 973.0);
+        let first = &list.choices[0].lines;
+        assert!((first[0].base - (643.0 + 15.0 + 23.3)).abs() < 1e-3);
+        assert_eq!(first[0].x, 178.5);
+        // The scroll bar shows because the fourth choice does not fit.
+        let bar = list.scroll.unwrap();
+        assert_eq!(bar.up[0], 120.0);
+        assert!((bar.up[1] + 8.0 - 674.0).abs() < 1e-3);
+        // The band: 30 above and below the brackets.
+        assert_eq!(l.band.unwrap(), [100.0, 594.5, 1080.0, 344.0]);
+    }
+
+    #[test]
+    fn sharp_a_list_that_never_scrolls_is_as_high_as_its_choices() {
+        // Upstream keeps a list 110 high at least; while Sharp a list that does not scroll is
+        // its choices' height, so the last one's frame stands as far over the bottom line.
+        let l = lay_sharp(&choices(&["Goodbye."]), 1280.0, true);
+        let list = l.list.unwrap();
+        assert_eq!(list.area[3], 58.0);
+        assert!(list.scroll.is_none());
+        // One that scrolls keeps the least height for its scroll bar: a choice of 7 lines (286)
+        // after a short one (58) do not fit 290 together, and the room is the short one's.
+        let tall = "abcde ".repeat(60);
+        let l = sharp_layout(&choices(&["Hi.", &tall]), 0, 0, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
+        let list = l.list.unwrap();
+        assert!(list.scroll.is_some());
+        assert_eq!(list.area[3], MIN_LIST);
     }
 }

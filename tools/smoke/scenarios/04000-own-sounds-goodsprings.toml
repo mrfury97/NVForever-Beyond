@@ -1,0 +1,15 @@
+[[scenario]]
+name = "own-sounds-goodsprings"
+source = "ESM audit group 5 (docs/spec-notes/audio.md §15): placed objects' own sounds, water, projectiles, weapons' and magic effects' sounds in Goodsprings"
+areas = ["audio", "own-sounds"]
+paths = ["engine/nvf-play/src/world_sounds.rs", "engine/nvf-play/src/effect_sounds.rs", "engine/nvforever/src/own_sounds.rs", "engine/nvf-play/src/ambient.rs", "engine/nvf-play/src/sfx.rs"]
+args = ["--cell", "Goodsprings", "--play", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'world sounds: \d+ placed objects with a sound of their own', label = "placed objects with a sound of their own found" },
+  { re = '''world sounds summary:.*objects' own sounds in reach \(.*statics \d+''', label = "statics' own sounds in reach" },
+  { re = '''world sounds summary:.*objects' own sounds in reach \(.*moveable statics \d+''', label = "moveable statics' own sounds in reach (3 seen 2026-10-22)" },
+  { re = 'ambient summary:.*things that sound \([^)]*\): (?P<n>\d+) heard, \d+ loops started, (?P<r>\d+) random sounds played', range = [3, 200], label = "several sources heard (8 seen 2026-10-22, 17 random sounds)" },
+  { re = "own sounds summary:", label = "the own sounds summary" },
+  { re = "effect sounds summary:", label = "the effect sounds summary" },
+]

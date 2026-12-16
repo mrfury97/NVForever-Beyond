@@ -36,6 +36,7 @@
 //! with the look.
 
 pub mod model;
+pub mod presets;
 pub mod view;
 
 use crate::pause::AidTime;
@@ -44,6 +45,7 @@ use crate::sim::SimState;
 use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
 use crate::PlaySet;
 use bevy::image::CompressedImageFormatSupport;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
@@ -124,13 +126,15 @@ pub struct CreatorMenu {
     camera_button: Option<MouseButton>,
     /// Active touch interaction on the character creator (panel controls + 3D preview).
     touch: CreatorTouch,
-    kit: Option<view::Kit>,
+    kit: crate::interface::Kept<view::Kit>,
     /// The layout the panel was last drawn for (viewport size, safe insets, menu scale).
     drawn_layout: Option<view::Layout>,
     /// The look last written into the game.
     written: Option<fnv_actor::Look>,
     /// Opened by the gene projector: drawn in a studio (`Game::race_menu_studio`).
     studio: bool,
+    /// Optional test override for the `EngineHome` root (avoids touching user `NVFOREVER_HOME`).
+    home_root_override: Option<std::path::PathBuf>,
 }
 
 impl CreatorMenu {
@@ -141,6 +145,11 @@ impl CreatorMenu {
     }
     pub fn is_open(&self) -> bool {
         self.model.is_some()
+    }
+
+    /// Whether a text field inside the character creator currently owns keyboard input.
+    pub fn is_typing(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.name_focused)
     }
 
     /// Open and drawn in a studio instead of the room (docs/spec-notes/
@@ -227,6 +236,14 @@ enum Op {
     Pan(f32, f32),
     Zoom(f32),
     ViewReset,
+    FocusPresetName(usize, bool),
+    PresetNameType(String),
+    PresetNameBackspace,
+    SaveCustomPreset(usize),
+    LoadCustomPreset(usize),
+    ArmDeleteCustomPreset(usize),
+    ConfirmDeleteCustomPreset(usize),
+    CancelDeleteCustomPreset,
 }
 
 #[derive(Resource, Default)]
@@ -308,7 +325,11 @@ fn say_data(data: Option<Res<CreatorData>>) {
 /// The label a row is found by (the test aid): the view's label, or a slider's file label.
 fn row_label(m: &Model, r: Row) -> Vec<String> {
     let mut out = vec![match m.view(r) {
-        RowView::Choice { label, .. } | RowView::Slider { label, .. } | RowView::Swatches { label, .. } => label,
+        RowView::Choice { label, .. }
+        | RowView::Slider { label, .. }
+        | RowView::Swatches { label, .. }
+        | RowView::CustomPreset { label, .. }
+        | RowView::SavePreset { label, .. } => label,
     }];
     if let Row::Slider(i) = r {
         if let Some(s) = m.sliders().get(i) {
@@ -318,7 +339,14 @@ fn row_label(m: &Model, r: Row) -> Vec<String> {
     out
 }
 
-fn sync(mut st: ResMut<CreatorMenu>, data: Option<Res<CreatorData>>, script: Option<Res<ScriptState>>, mut control: ResMut<crate::control::PlayerControl>, tweaks: Option<Res<crate::tweaks::TweakSettings>>) {
+fn sync(
+    mut st: ResMut<CreatorMenu>,
+    data: Option<Res<CreatorData>>,
+    script: Option<Res<ScriptState>>,
+    mut control: ResMut<crate::control::PlayerControl>,
+    tweaks: Option<Res<crate::tweaks::TweakSettings>>,
+    world: Option<Res<crate::PlayWorld>>,
+) {
     let open = script.as_deref().and_then(crate::chargen::open_code) == Some(menus::RACE) && data.is_some();
     if open == st.model.is_some() {
         return;
@@ -352,6 +380,9 @@ fn sync(mut st: ResMut<CreatorMenu>, data: Option<Res<CreatorData>>, script: Opt
     let mut m = Model::of_kind(data.0.clone(), start, kind);
     // The player's tweak: facial hair for a woman too [design: docs/design/tweaks.md].
     m.female_beards = tweaks.as_ref().is_some_and(|t| t.female_facial_hair);
+    let plugins = world.as_deref().map(|w| w.lo.plugins.iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
+    let home_root = st.home_root_override.clone().or_else(fnv_install::EngineHome::default_root);
+    m.attach_presets(home_root, plugins);
     if let Some(p) = &data.0.ctl_problem {
         warn!("creator: {p}; no sliders");
     }
@@ -406,6 +437,7 @@ fn input(
     time: AidTime,
     real: Res<Time<Real>>,
     keys: crate::pad::ActionButtons<KeyCode>,
+    (mut typed, switching): (MessageReader<KeyboardInput>, Option<Res<crate::pad::SwitchingInput>>),
     mouse: crate::pad::ActionButtons<MouseButton>,
     motion: Res<AccumulatedMouseMotion>,
     mut wheel: MessageReader<MouseWheel>,
@@ -417,6 +449,7 @@ fn input(
     mut sounds: MessageWriter<UiSound>,
 ) {
     let keys = keys.snapshot();
+    let typed: Vec<KeyboardInput> = typed.read().filter(|e| switching.as_ref().is_none_or(|s| s.allows(e))).cloned().collect();
     let mouse = mouse.snapshot();
     let wheel: f32 = wheel.read().map(|w| if w.unit == MouseScrollUnit::Line { w.y } else { w.y / 40.0 }).sum();
     let touch_events: Vec<TouchInput> = touches.read().copied().collect();
@@ -434,38 +467,93 @@ fn input(
     }
     use KeyCode::*;
     let shift = keys.any_pressed([ShiftLeft, ShiftRight]);
-    for (k, op) in [
-        ([KeyQ, PageUp], Op::StepTab(-1)),
-        ([KeyE, PageDown], Op::StepTab(1)),
-        ([Tab, Tab], Op::StepTab(if shift { -1 } else { 1 })),
-        ([ArrowUp, KeyW], Op::StepRow(-1)),
-        ([ArrowDown, KeyS], Op::StepRow(1)),
-        ([ArrowLeft, KeyA], Op::Adjust(-1, shift)),
-        ([ArrowRight, KeyD], Op::Adjust(1, shift)),
-        ([Space, Space], Op::Act(Action::Randomise)),
-        ([KeyZ, KeyZ], Op::Act(Action::Undo)),
-        ([KeyR, KeyR], Op::Act(Action::Reset)),
-        ([Enter, NumpadEnter], Op::Enter),
-        ([KeyC, Home], Op::ViewReset),
-    ] {
-        if keys.any_just_pressed(k) {
-            ops.push((op, "key"));
-        }
-    }
-    // Held Left / Right keep moving a slider [design: after a third of a second].
-    let held = |k: [KeyCode; 2]| keys.any_pressed(k) && !keys.any_just_pressed(k);
     let st_ref = &mut *st;
     let m = st_ref.model.as_mut().expect("open");
-    let on_slider = matches!(m.chosen_row(), Some(Row::Slider(_)) | Some(Row::HairTone(_)));
-    if on_slider && (held([ArrowLeft, KeyA]) || held([ArrowRight, KeyD])) {
-        let by = if keys.any_pressed([ArrowLeft, KeyA]) { -1 } else { 1 };
-        // Every frame, scaled to about 30 steps a second.
-        if real.delta_secs() > 0.0 && (real.elapsed_secs() * 30.0) as i64 != ((real.elapsed_secs() - real.delta_secs()) * 30.0) as i64 {
-            ops.push((Op::Adjust(by, shift), "key held"));
+    if m.name_focused {
+        let row_i = m.row();
+        for k in typed.iter().filter(|k| k.state.is_pressed()) {
+            match &k.logical_key {
+                Key::Escape | Key::Tab => ops.push((Op::FocusPresetName(row_i, false), "key")),
+                Key::ArrowUp => {
+                    ops.push((Op::FocusPresetName(row_i, false), "key"));
+                    ops.push((Op::StepRow(-1), "key"));
+                }
+                Key::ArrowDown => {
+                    ops.push((Op::FocusPresetName(row_i, false), "key"));
+                    ops.push((Op::StepRow(1), "key"));
+                }
+                Key::Backspace => ops.push((Op::PresetNameBackspace, "key")),
+                Key::Enter => ops.push((Op::SaveCustomPreset(row_i), "Enter")),
+                _ => {
+                    let text = k.text.as_deref().or(match &k.logical_key {
+                        Key::Character(c) => Some(c.as_str()),
+                        Key::Space => Some(" "),
+                        _ => None,
+                    });
+                    if let Some(t) = text.filter(|t| !t.is_empty() && t.chars().all(|c| !c.is_control()) && fnv_util::text::encodable(t)) {
+                        ops.push((Op::PresetNameType(t.to_string()), "key"));
+                    }
+                }
+            }
+        }
+    } else {
+        for (k, op) in [
+            ([KeyQ, PageUp], Op::StepTab(-1)),
+            ([KeyE, PageDown], Op::StepTab(1)),
+            ([Tab, Tab], Op::StepTab(if shift { -1 } else { 1 })),
+            ([ArrowUp, KeyW], Op::StepRow(-1)),
+            ([ArrowDown, KeyS], Op::StepRow(1)),
+            ([ArrowLeft, KeyA], Op::Adjust(-1, shift)),
+            ([ArrowRight, KeyD], Op::Adjust(1, shift)),
+            ([Space, Space], Op::Act(Action::Randomise)),
+            ([KeyZ, KeyZ], Op::Act(Action::Undo)),
+            ([KeyR, KeyR], Op::Act(Action::Reset)),
+            ([Enter, NumpadEnter], Op::Enter),
+            ([KeyC, Home], Op::ViewReset),
+        ] {
+            if keys.any_just_pressed(k) {
+                ops.push((op, "key"));
+            }
+        }
+        if keys.any_just_pressed([Escape]) && m.is_confirming_delete() {
+            ops.push((Op::CancelDeleteCustomPreset, "key"));
+        }
+        if keys.any_just_pressed([KeyCode::Delete]) && m.chosen_row() == Some(Row::CustomPreset) && !m.custom_presets.is_empty() {
+            let op = if m.is_confirming_delete() {
+                Op::ConfirmDeleteCustomPreset(m.row())
+            } else {
+                Op::ArmDeleteCustomPreset(m.row())
+            };
+            ops.push((op, "key"));
+        }
+        // Held Left / Right keep moving a slider [design: after a third of a second].
+        let held = |k: [KeyCode; 2]| keys.any_pressed(k) && !keys.any_just_pressed(k);
+        let on_slider = matches!(m.chosen_row(), Some(Row::Slider(_)) | Some(Row::HairTone(_)));
+        if on_slider && (held([ArrowLeft, KeyA]) || held([ArrowRight, KeyD])) {
+            let by = if keys.any_pressed([ArrowLeft, KeyA]) { -1 } else { 1 };
+            // Every frame, scaled to about 30 steps a second.
+            if real.delta_secs() > 0.0 && (real.elapsed_secs() * 30.0) as i64 != ((real.elapsed_secs() - real.delta_secs()) * 30.0) as i64 {
+                ops.push((Op::Adjust(by, shift), "key held"));
+            }
         }
     }
     // The controller's own buttons [design].
     for g in pads.iter() {
+        if !m.name_focused && m.chosen_row() == Some(Row::CustomPreset) && !m.custom_presets.is_empty() {
+            if m.is_confirming_delete() {
+                if g.just_pressed(GamepadButton::East) && !keys.any_just_pressed([Escape]) {
+                    ops.push((Op::CancelDeleteCustomPreset, "controller"));
+                } else if g.just_pressed(GamepadButton::LeftThumb)
+                    || (g.just_pressed(GamepadButton::South) && !keys.any_just_pressed([Enter, NumpadEnter]))
+                {
+                    ops.push((Op::ConfirmDeleteCustomPreset(m.row()), "controller"));
+                }
+            } else if g.just_pressed(GamepadButton::LeftThumb) {
+                ops.push((Op::ArmDeleteCustomPreset(m.row()), "controller"));
+            } else if g.just_pressed(GamepadButton::South) && !keys.any_just_pressed([Enter, NumpadEnter]) {
+                ops.push((Op::LoadCustomPreset(m.row()), "controller"));
+            }
+        }
         for (b, op) in [
             (GamepadButton::West, Op::Act(Action::Randomise)),
             (GamepadButton::North, Op::Act(Action::Undo)),
@@ -536,8 +624,19 @@ fn input(
         if (moved || st_ref.hover_after_scroll) && !dragging {
             st_ref.hover_after_scroll = false;
             match under {
-                Some(HitWhat::Row(i) | HitWhat::Arrow(i, _) | HitWhat::Track(i) | HitWhat::Swatch(i, _)) if m.on_actions.is_some() || m.row() != i => ops.push((Op::Select(i), "hover")),
-                Some(HitWhat::Action(i)) if m.on_actions != Some(i) => ops.push((Op::HoverAction(i), "hover")),
+                Some(
+                    HitWhat::Row(i)
+                    | HitWhat::Arrow(i, _)
+                    | HitWhat::Track(i)
+                    | HitWhat::Swatch(i, _)
+                    | HitWhat::LoadCustomPreset(i)
+                    | HitWhat::DeleteCustomPreset(i)
+                    | HitWhat::ConfirmDeleteCustomPreset(i)
+                    | HitWhat::CancelDeleteCustomPreset(i)
+                    | HitWhat::PresetNameInput(i)
+                    | HitWhat::SaveCustomPreset(i),
+                ) if (m.on_actions.is_some() || m.row() != i) && !m.name_focused => ops.push((Op::Select(i), "hover")),
+                Some(HitWhat::Action(i)) if m.on_actions != Some(i) && !m.name_focused => ops.push((Op::HoverAction(i), "hover")),
                 _ => {}
             }
         }
@@ -554,9 +653,19 @@ fn input(
                     ops.push((Op::Select(i), "click"));
                     ops.push((Op::Swatch(k), "click"));
                 }
+                Some(HitWhat::LoadCustomPreset(i)) => ops.push((Op::LoadCustomPreset(i), "click")),
+                Some(HitWhat::DeleteCustomPreset(i)) => ops.push((Op::ArmDeleteCustomPreset(i), "click")),
+                Some(HitWhat::ConfirmDeleteCustomPreset(i)) => ops.push((Op::ConfirmDeleteCustomPreset(i), "click")),
+                Some(HitWhat::CancelDeleteCustomPreset(_i)) => ops.push((Op::CancelDeleteCustomPreset, "click")),
+                Some(HitWhat::PresetNameInput(i)) => ops.push((Op::FocusPresetName(i, true), "click")),
+                Some(HitWhat::SaveCustomPreset(i)) => ops.push((Op::SaveCustomPreset(i), "click")),
                 Some(HitWhat::Row(i)) => ops.push((Op::Select(i), "click")),
                 Some(HitWhat::Action(i)) => ops.push((Op::Act(ACTIONS[i]), "click")),
-                _ => {}
+                Some(HitWhat::Panel | HitWhat::RowsArea) | None => {
+                    if m.name_focused {
+                        ops.push((Op::FocusPresetName(m.row(), false), "click"));
+                    }
+                }
             }
         }
         if st_ref.scroll_drag {
@@ -708,9 +817,19 @@ fn input(
                                 ops.push((Op::Select(i), "touch"));
                                 ops.push((Op::Swatch(k), "touch"));
                             }
+                            Some(HitWhat::LoadCustomPreset(i)) => ops.push((Op::LoadCustomPreset(i), "touch")),
+                            Some(HitWhat::DeleteCustomPreset(i)) => ops.push((Op::ArmDeleteCustomPreset(i), "touch")),
+                            Some(HitWhat::ConfirmDeleteCustomPreset(i)) => ops.push((Op::ConfirmDeleteCustomPreset(i), "touch")),
+                            Some(HitWhat::CancelDeleteCustomPreset(_i)) => ops.push((Op::CancelDeleteCustomPreset, "touch")),
+                            Some(HitWhat::PresetNameInput(i)) => ops.push((Op::FocusPresetName(i, true), "touch")),
+                            Some(HitWhat::SaveCustomPreset(i)) => ops.push((Op::SaveCustomPreset(i), "touch")),
                             Some(HitWhat::Row(i)) => ops.push((Op::Select(i), "touch")),
                             Some(HitWhat::Action(i)) => ops.push((Op::Act(ACTIONS[i]), "touch")),
-                            _ => {}
+                            _ => {
+                                if m.name_focused {
+                                    ops.push((Op::FocusPresetName(m.row(), false), "touch"));
+                                }
+                            }
                         }
                     }
                 }
@@ -782,6 +901,7 @@ fn apply(st: &mut CreatorMenu, script: &mut Option<ResMut<ScriptState>>, sim: &m
         }
         Op::HoverAction(i) => {
             m.on_actions = Some(i.min(ACTIONS.len() - 1));
+            m.confirm_delete = None;
         }
         Op::Scroll(_) | Op::ScrollTo(_) => {
             let heights = view::heights(m);
@@ -835,8 +955,100 @@ fn apply(st: &mut CreatorMenu, script: &mut Option<ResMut<ScriptState>>, sim: &m
         }
         Op::Enter => match m.on_actions {
             Some(a) => return apply(st, script, sim, Op::Act(ACTIONS[a]), how, rows_room),
-            None => m.on_actions = Some(ACTIONS.len() - 1),
+            None => match m.chosen_row() {
+                Some(Row::CustomPreset) if !m.custom_presets.is_empty() => {
+                    let row = m.row();
+                    if m.is_confirming_delete() {
+                        return apply(st, script, sim, Op::ConfirmDeleteCustomPreset(row), how, rows_room);
+                    }
+                    return apply(st, script, sim, Op::LoadCustomPreset(row), how, rows_room);
+                }
+                Some(Row::SavePreset) => {
+                    let row = m.row();
+                    return apply(st, script, sim, Op::FocusPresetName(row, true), how, rows_room);
+                }
+                _ => {
+                    m.on_actions = Some(ACTIONS.len() - 1);
+                    m.confirm_delete = None;
+                }
+            },
         },
+        Op::FocusPresetName(i, focused) => {
+            if focused {
+                m.select_row(i);
+                m.confirm_delete = None;
+            }
+            m.name_focused = focused;
+            event = Some(UiEvent::Focus);
+        }
+        Op::PresetNameType(text) => {
+            if m.type_preset_name(&text) {
+                event = Some(UiEvent::Focus);
+            }
+        }
+        Op::PresetNameBackspace => {
+            if m.backspace_preset_name() {
+                event = Some(UiEvent::Focus);
+            }
+        }
+        Op::SaveCustomPreset(i) => {
+            m.select_row(i);
+            match m.save_custom_preset() {
+                Ok(overwrote) => {
+                    info!("creator: {} preset {:?} ({how})", if overwrote { "overwrote" } else { "saved" }, m.preset_name);
+                    event = Some(UiEvent::Picked);
+                }
+                Err(why) => {
+                    warn!("creator: save preset refused ({how}): {why}");
+                    event = Some(UiEvent::Refused);
+                }
+            }
+        }
+        Op::LoadCustomPreset(i) => {
+            m.select_row(i);
+            match m.load_selected_custom_preset() {
+                Ok(warnings) => {
+                    info!("creator: loaded preset {:?} ({how}, {} notice(s)): {}", m.preset_name, warnings.len(), describe(m));
+                    event = Some(UiEvent::Picked);
+                }
+                Err(why) => {
+                    warn!("creator: load preset refused ({how}): {why}");
+                    event = Some(UiEvent::Refused);
+                }
+            }
+        }
+        Op::ArmDeleteCustomPreset(i) => {
+            m.select_row(i);
+            if m.arm_delete_selected_custom_preset() {
+                info!("creator: armed delete preset {:?} ({how})", m.confirm_delete);
+                event = Some(UiEvent::Focus);
+            } else {
+                event = Some(UiEvent::Refused);
+            }
+        }
+        Op::CancelDeleteCustomPreset => {
+            if m.cancel_delete_custom_preset() {
+                info!("creator: cancelled delete preset ({how})");
+                event = Some(UiEvent::Focus);
+            }
+        }
+        Op::ConfirmDeleteCustomPreset(i) => {
+            m.select_row(i);
+            if !m.is_confirming_delete() {
+                event = Some(UiEvent::Refused);
+            } else {
+                match m.delete_selected_custom_preset() {
+                    Ok(name) => {
+                        info!("creator: deleted preset {name:?} ({how})");
+                        event = Some(UiEvent::Reset);
+                    }
+                    Err(why) => {
+                        warn!("creator: delete preset refused ({how}): {why}");
+                        event = Some(UiEvent::Refused);
+                    }
+                }
+            }
+        }
         Op::Act(Action::Randomise) => {
             let mut rng = <rand_chacha::ChaCha8Rng as rand_core::SeedableRng>::seed_from_u64(fastrand_seed());
             m.randomise(&mut rng);
@@ -909,6 +1121,8 @@ fn apply(st: &mut CreatorMenu, script: &mut Option<ResMut<ScriptState>>, sim: &m
                 RowView::Choice { label, value, .. } => format!("{label} {value}"),
                 RowView::Slider { label, value, .. } => format!("{label} {value}"),
                 RowView::Swatches { label, .. } => format!("{label} {:?}", m.look.hair_color),
+                RowView::CustomPreset { label, value, .. } => format!("{label} {value}"),
+                RowView::SavePreset { label, name, .. } => format!("{label} {name}"),
             };
             if how != "drag" && how != "key held" {
                 info!("creator: {shown} ({how})");
@@ -997,16 +1211,21 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     (windows, safe): (Query<&Window, With<PrimaryWindow>>, Option<Res<crate::touch_safe_area::SafeInsets>>),
-    mut font_revision: Local<u32>,
+    (mut font_revision, mut drawn_px): (Local<u32>, Local<(f32, f32)>),
 ) {
     let layout = current_layout(windows.single().ok(), safe.as_deref().copied().unwrap_or_default());
     let revision = crate::cjk_font::revision();
-    if !st.dirty && st.drawn_layout == Some(layout) && *font_revision == revision {
+    // The view's pixels too: on a desktop the layout follows the view's shape alone, and the
+    // whole-pixel lines (`crate::interface::line`) and the Sharp drawings are made for the
+    // pixels the view had.
+    let px = crate::interface::view_px();
+    if !st.dirty && st.drawn_layout == Some(layout) && *font_revision == revision && *drawn_px == px {
         return;
     }
     st.dirty = false;
     st.drawn_layout = Some(layout);
     *font_revision = revision;
+    *drawn_px = px;
     for e in &roots {
         commands.entity(e).despawn();
     }
@@ -1016,7 +1235,7 @@ fn draw(
         return;
     };
     let bc = crate::interface::bc_supported(formats.as_deref());
-    let kit = st.kit.get_or_insert_with(|| view::Kit::load(data.as_deref(), &mut images, bc));
+    let kit = st.kit.get_or_make(|| view::Kit::load(data.as_deref(), &mut images, bc));
     let root = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     let mut hits = Vec::new();
     let _units = (!layout.use_menu_frame).then(|| crate::interface::units_at(layout.draw_scale));
@@ -1353,5 +1572,304 @@ mod tests {
             app.update();
             assert_eq!(app.world().resource::<CreatorMenu>().model.as_ref().unwrap().look.facegen.fggs[0], before, "RESET action button works via touch @ {menu_scale}");
         }
+    }
+
+    #[test]
+    fn live_creator_typing_saving_loading_and_deleting_presets_updates_look() {
+        use bevy::input::{keyboard::{Key, KeyboardInput}, ButtonState};
+        let dir = tempfile::tempdir().unwrap();
+        let plugins = vec!["FalloutNV.esm".into()];
+        let (mut app, window) = touch_creator_scene();
+
+        // Populate extra hair & race options so load applies a visibly distinct Look.
+        {
+            let mut st = app.world_mut().resource_mut::<CreatorMenu>();
+            let m = st.model.as_mut().unwrap();
+            let mut cat = m.data.catalogue.clone();
+            cat.races[0].hairs[0].push(fnv_actor::creator::Choice { id: fnv_sim::FormId(0x0000_0111), name: "Pompadour".into() });
+            cat.races.push(fnv_actor::creator::RaceChoice {
+                id: fnv_sim::FormId(0x0000_38E5),
+                name: "Hispanic".into(),
+                edid: "Hispanic".into(),
+                hairs: [vec![fnv_actor::creator::Choice { id: fnv_sim::FormId(0x0000_0112), name: "Shaggy".into() }], Vec::new()],
+                eyes: [vec![fnv_actor::creator::Choice { id: fnv_sim::FormId(0x0000_0312), name: "Green".into() }], Vec::new()],
+                default_hair: [Some(fnv_sim::FormId(0x0000_0112)), None],
+                older: None,
+                facegen: [None, None],
+            });
+            m.data = Arc::new(Creator { catalogue: cat, ..(*m.data).clone() });
+            m.attach_presets(Some(dir.path().to_path_buf()), plugins);
+            m.look.race = fnv_sim::FormId(0x0000_38E5);
+            m.look.hair = Some(fnv_sim::FormId(0x0000_0112));
+            m.look.hair_color = Some([220, 190, 90]);
+            m.look.eyes = Some(fnv_sim::FormId(0x0000_0312));
+            m.look.facegen.fggs[0] = 0.85;
+            st.dirty = true;
+        }
+        app.update();
+        app.update();
+
+        // Focus preset name input via click/touch, then type a name containing creator hotkeys ('w','a','s','d','q','e','r','z','c',' ').
+        let input_row = app.world().resource::<CreatorMenu>().model.as_ref().unwrap().rows().iter().position(|r| *r == Row::SavePreset).unwrap();
+        let input_px = hit_center_px(&app, HitWhat::PresetNameInput(input_row));
+        send_touch(&mut app, window, 20, TouchPhase::Started, input_px);
+        send_touch(&mut app, window, 20, TouchPhase::Ended, input_px);
+        app.update();
+        assert!(app.world().resource::<CreatorMenu>().is_typing());
+
+        let send_char = |app: &mut App, code: KeyCode, ch: &str| {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: code,
+                logical_key: if ch == " " { Key::Space } else { Key::Character(ch.into()) },
+                state: ButtonState::Pressed,
+                text: Some(ch.into()),
+                repeat: false,
+                window,
+            });
+        };
+        for (code, ch) in [(KeyCode::KeyW, "W"), (KeyCode::KeyA, "a"), (KeyCode::KeyS, "s"), (KeyCode::KeyD, "d"), (KeyCode::Space, " "), (KeyCode::KeyQ, "q"), (KeyCode::KeyE, "e"), (KeyCode::KeyR, "r"), (KeyCode::KeyZ, "z"), (KeyCode::KeyC, "c")] {
+            send_char(&mut app, code, ch);
+        }
+        app.update();
+        {
+            let m = app.world().resource::<CreatorMenu>().model.as_ref().unwrap();
+            assert_eq!(m.tab, Tab::Basics, "typing Q/E must not switch tabs while name field is focused");
+            assert_eq!(m.preset_name, "Wasd qerzc");
+            assert!((m.look.facegen.fggs[0] - 0.85).abs() < 1e-6);
+        }
+
+        // Press Enter to save preset and exit typing mode.
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Enter,
+            logical_key: Key::Enter,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        app.update();
+        assert!(!app.world().resource::<CreatorMenu>().is_typing());
+        assert_eq!(app.world().resource::<CreatorMenu>().model.as_ref().unwrap().custom_presets.len(), 1);
+
+        // Mutate look back to race 0x19 with zeroed FaceGen.
+        {
+            let mut st = app.world_mut().resource_mut::<CreatorMenu>();
+            let m = st.model.as_mut().unwrap();
+            m.look.race = fnv_sim::FormId(0x0000_0019);
+            m.look.hair = None;
+            m.look.hair_color = None;
+            m.look.eyes = None;
+            m.look.facegen.fggs[0] = 0.0;
+            st.dirty = true;
+        }
+        app.update();
+
+        // Tap LOAD button on CustomPreset row and verify live Look updates cleanly.
+        let custom_row = app.world().resource::<CreatorMenu>().model.as_ref().unwrap().rows().iter().position(|r| *r == Row::CustomPreset).unwrap();
+        let load_px = hit_center_px(&app, HitWhat::LoadCustomPreset(custom_row));
+        send_touch(&mut app, window, 21, TouchPhase::Started, load_px);
+        send_touch(&mut app, window, 21, TouchPhase::Ended, load_px);
+        app.update();
+        {
+            let m = app.world().resource::<CreatorMenu>().model.as_ref().unwrap();
+            assert_eq!(m.look.race, fnv_sim::FormId(0x0000_38E5));
+            assert_eq!(m.look.hair, Some(fnv_sim::FormId(0x0000_0112)));
+            assert_eq!(m.look.hair_color, Some([220, 190, 90]));
+            assert_eq!(m.look.eyes, Some(fnv_sim::FormId(0x0000_0312)));
+            assert!((m.look.facegen.fggs[0] - 0.85).abs() < 1e-6);
+        }
+
+        // First tap on DELETE arms 2-step confirmation without deleting yet.
+        let del_px = hit_center_px(&app, HitWhat::DeleteCustomPreset(custom_row));
+        send_touch(&mut app, window, 22, TouchPhase::Started, del_px);
+        send_touch(&mut app, window, 22, TouchPhase::Ended, del_px);
+        app.update();
+        {
+            let m = app.world().resource::<CreatorMenu>().model.as_ref().unwrap();
+            assert_eq!(m.custom_presets.len(), 1);
+            assert!(m.is_confirming_delete());
+        }
+
+        // Tap CONFIRM to execute deletion.
+        let confirm_px = hit_center_px(&app, HitWhat::ConfirmDeleteCustomPreset(custom_row));
+        send_touch(&mut app, window, 23, TouchPhase::Started, confirm_px);
+        send_touch(&mut app, window, 23, TouchPhase::Ended, confirm_px);
+        app.update();
+        assert!(app.world().resource::<CreatorMenu>().model.as_ref().unwrap().custom_presets.is_empty());
+    }
+
+    #[test]
+    fn keyboard_and_controller_load_and_delete_custom_presets() {
+        use bevy::input::{
+            gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent},
+            keyboard::{Key, KeyboardInput},
+            ButtonState,
+        };
+        let home = tempfile::tempdir().unwrap();
+        let dir = presets::presets_dir(home.path());
+        let plugins = vec!["FalloutNV.esm".into()];
+        let (mut app, window) = touch_creator_scene();
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+
+        let send_key = |app: &mut App, key_code: KeyCode, logical_key: Key| {
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: logical_key.clone(),
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            });
+            app.update();
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: logical_key.clone(),
+                state: ButtonState::Released,
+                text: None,
+                repeat: false,
+                window,
+            });
+            app.update();
+        };
+        let press_pad = |app: &mut App, button: GamepadButton| {
+            app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, button, 1.0)));
+            app.update();
+            app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, button, 0.0)));
+            app.update();
+        };
+
+        // Save two distinct presets directly into the isolated home dir.
+        let mut look_a = game_look(&app.world().resource::<CreatorMenu>().model.as_ref().unwrap().look);
+        look_a.fggs[0] = 0.65;
+        let mut look_b = look_a.clone();
+        look_b.fggs[0] = -0.45;
+        presets::save_preset_in(home.path(), &dir, "Alpha", &look_a, &plugins).unwrap();
+        presets::save_preset_in(home.path(), &dir, "Beta", &look_b, &plugins).unwrap();
+
+        {
+            let mut st = app.world_mut().resource_mut::<CreatorMenu>();
+            let m = st.model.as_mut().unwrap();
+            m.attach_presets(Some(home.path().to_path_buf()), plugins);
+            let custom_row = m.rows().iter().position(|r| *r == Row::CustomPreset).unwrap();
+            m.select_row(custom_row);
+            st.dirty = true;
+        }
+        app.update();
+
+        // Controller South loads selected preset ("Alpha").
+        press_pad(&mut app, GamepadButton::South);
+        assert!((app.world().resource::<CreatorMenu>().model.as_ref().unwrap().look.facegen.fggs[0] - 0.65).abs() < 1e-6);
+
+        // Controller East (B) must NEVER delete a preset when not confirming.
+        press_pad(&mut app, GamepadButton::East);
+        {
+            let m = app.world().resource::<CreatorMenu>().model.as_ref().unwrap();
+            assert_eq!(m.custom_presets.len(), 2);
+            assert!(!m.is_confirming_delete());
+        }
+
+        // Controller LeftThumb (LS) arms delete confirmation without deleting yet.
+        press_pad(&mut app, GamepadButton::LeftThumb);
+        {
+            let m = app.world().resource::<CreatorMenu>().model.as_ref().unwrap();
+            assert_eq!(m.custom_presets.len(), 2);
+            assert!(m.is_confirming_delete());
+        }
+
+        // Controller East (B) cancels confirmation without deleting or closing creator.
+        press_pad(&mut app, GamepadButton::East);
+        {
+            let st = app.world().resource::<CreatorMenu>();
+            assert!(!st.answered);
+            let m = st.model.as_ref().unwrap();
+            assert_eq!(m.custom_presets.len(), 2);
+            assert!(!m.is_confirming_delete());
+        }
+
+        // Re-arm with LeftThumb, then confirm with South (A) to delete "Alpha", leaving "Beta".
+        press_pad(&mut app, GamepadButton::LeftThumb);
+        press_pad(&mut app, GamepadButton::South);
+        {
+            let m = app.world().resource::<CreatorMenu>().model.as_ref().unwrap();
+            assert_eq!(m.custom_presets.len(), 1);
+            assert_eq!(m.custom_presets[0].name, "Beta");
+            assert!(!m.is_confirming_delete());
+        }
+
+        // Keyboard Enter loads remaining preset ("Beta").
+        send_key(&mut app, KeyCode::Enter, Key::Enter);
+        assert!((app.world().resource::<CreatorMenu>().model.as_ref().unwrap().look.facegen.fggs[0] - (-0.45)).abs() < 1e-6);
+
+        // Keyboard Delete arms confirmation without deleting yet; Escape cancels leaving "Beta" intact.
+        send_key(&mut app, KeyCode::Delete, Key::Delete);
+        {
+            let m = app.world().resource::<CreatorMenu>().model.as_ref().unwrap();
+            assert_eq!(m.custom_presets.len(), 1);
+            assert!(m.is_confirming_delete());
+        }
+        send_key(&mut app, KeyCode::Escape, Key::Escape);
+        {
+            let st = app.world().resource::<CreatorMenu>();
+            assert!(!st.answered);
+            let m = st.model.as_ref().unwrap();
+            assert_eq!(m.custom_presets.len(), 1);
+            assert!(!m.is_confirming_delete());
+        }
+
+        // Re-arm with Delete, then confirm with Enter to remove "Beta".
+        send_key(&mut app, KeyCode::Delete, Key::Delete);
+        send_key(&mut app, KeyCode::Enter, Key::Enter);
+        assert!(app.world().resource::<CreatorMenu>().model.as_ref().unwrap().custom_presets.is_empty());
+    }
+
+    #[test]
+    fn hovering_action_button_clears_armed_preset_delete_confirmation() {
+        use bevy::input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState,
+        };
+        let home = tempfile::tempdir().unwrap();
+        let dir = presets::presets_dir(home.path());
+        let plugins = vec!["FalloutNV.esm".into()];
+        let (mut app, window) = touch_creator_scene();
+
+        let look_a = game_look(&app.world().resource::<CreatorMenu>().model.as_ref().unwrap().look);
+        presets::save_preset_in(home.path(), &dir, "Alpha", &look_a, &plugins).unwrap();
+
+        {
+            let mut st = app.world_mut().resource_mut::<CreatorMenu>();
+            let m = st.model.as_mut().unwrap();
+            m.attach_presets(Some(home.path().to_path_buf()), plugins);
+            let custom_row = m.rows().iter().position(|r| *r == Row::CustomPreset).unwrap();
+            m.select_row(custom_row);
+            st.dirty = true;
+        }
+        // Seed initial pointer position so moving onto an action button triggers hover.
+        app.world_mut().entity_mut(window).get_mut::<Window>().unwrap().set_cursor_position(Some(Vec2::ZERO));
+        app.update();
+
+        // Arm deletion on Row::CustomPreset.
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Delete,
+            logical_key: Key::Delete,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        assert!(app.world().resource::<CreatorMenu>().model.as_ref().unwrap().is_confirming_delete());
+
+        // Hover over an action button (e.g. Randomise / Action(0)): focus shifts off the row
+        // and armed delete confirmation clears cleanly without deleting the preset.
+        let action_px = hit_center_px(&app, HitWhat::Action(0));
+        app.world_mut().entity_mut(window).get_mut::<Window>().unwrap().set_cursor_position(Some(action_px));
+        app.update();
+
+        let m = app.world().resource::<CreatorMenu>().model.as_ref().unwrap();
+        assert_eq!(m.on_actions, Some(0));
+        assert!(!m.is_confirming_delete());
+        assert_eq!(m.custom_presets.len(), 1);
     }
 }

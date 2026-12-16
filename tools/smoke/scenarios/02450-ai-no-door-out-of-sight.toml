@@ -1,0 +1,18 @@
+[[scenario]]
+name = "ai-no-door-out-of-sight"
+kind = "tool"
+source = "docs/spec-notes/packages.md §11 (#2405): out of sight, an actor whose package's place no door at all leads to (Gomez in the NCR safehouse's side room, a two-triangle navmesh island, sent to GomezDoor by SafehouseNCRRangerLeave) is put there instead of reporting it unreachable every hour; a creature that cannot open doors (Rey, following Old Lady Gibson out of her shack) stays without a path failure"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-nav/src/path.rs", "crates/fnvtool/src/ai_run.rs"]
+commands = [
+  ["ai", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--hours", "3", "--start-hour", "12", "--actor", "GomezREF", "--quest-var", "vSafehouse:10=1", "--out-of-sight"],
+  ["ai", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--hours", "3", "--start-hour", "12", "--actor", "GibsonDogReyRef", "--actor", "OldLadyGibsonRef"],
+]
+expect = [
+  { json = "actors.?actor=GomezREF.event_counts.put_there", schema = "fnv.ai.run/1", equals = 1, label = "Gomez is put at GomezDoor once, out of sight" },
+  { json = "actors.?actor=GomezREF.event_counts.arrived", schema = "fnv.ai.run/1", equals = 1, label = "and has arrived there" },
+  { json = "actors.?actor=GomezREF.event_counts.unreachable", schema = "fnv.ai.run/1", count = 0, label = "no hourly 'cannot reach' for Gomez" },
+  { json = "actors.?actor=GibsonDogReyRef.event_counts.doors_closed_to_it", schema = "fnv.ai.run/1", range = [1, 10], label = "Rey stays when Old Lady Gibson goes out of her door" },
+  { json = "actors.?actor=GibsonDogReyRef.event_counts.unreachable", schema = "fnv.ai.run/1", count = 0, label = "no path failure for Rey" },
+  { json = "actors.?actor=OldLadyGibsonRef.event_counts.door", schema = "fnv.ai.run/1", range = [1, 10], label = "she does go out (the case is met)" },
+]

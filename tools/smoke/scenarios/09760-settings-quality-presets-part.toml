@@ -1,0 +1,17 @@
+[[scenario]]
+name = "settings-quality-presets-part"
+source = "#1966: a missing preset file leaves that preset out of the list, said once in the log; the others still work (engine/nvforever/src/quality.rs)"
+note = "tools/smoke/fixtures/quality-presets-part holds only the made-up low.ini and high.ini"
+areas = ["settings"]
+paths = ["engine/nvforever/src/quality.rs", "tools/smoke/fixtures/quality-presets-part/"]
+env = { NVF_PLAY_TEST_QUALITY_PRESETS = "{repo}/tools/smoke/fixtures/quality-presets-part", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:17", NVF_PLAY_TEST_SETTINGS = "11:quality=Medium,12:quality=Low,14:quality=High" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 19
+expect = [
+  { re = 'quality presets: Medium is not offered: medium\.ini not found in .*quality-presets-part', count = 1, label = "Medium's file is missing, said once" },
+  { re = 'quality presets: Very High is not offered: VeryHigh\.ini not found in .*quality-presets-part', count = 1, label = "Very High's too" },
+  { re = 'quality presets: Low, High, Steam Deck from .*quality-presets-part; ', count = 1, label = "the two found are offered, and Steam Deck with High (#3909)" },
+  { text = "settings: quality has no such choice", count = 1, label = "Medium cannot be taken" },
+]
+order = [["settings: quality Low", "quality presets: the Quality row reads Low", "settings: quality High", "quality presets: the Quality row reads High"]]
+forbid = [{ text = "settings: quality Medium", label = "Medium is not taken" }]

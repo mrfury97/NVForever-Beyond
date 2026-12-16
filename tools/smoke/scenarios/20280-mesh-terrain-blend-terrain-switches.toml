@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mesh-terrain-blend-terrain-switches"
+source = "[design] #2661 with #2550 and #2551: the mesh terrain blend on with Terrain height blending and Terrain anti-tiling on from the command line keeps its layer detail (the detail composes as the near draw does with both switches, graphics-enhanced.md §3.14 \"Height blending and anti-tiling\"), and turning both rows off on the settings page re-reads the detail and bakes and publishes again (engine/nvf-assets/src/nif_surface_bindings.wesl mesh_terrain_detail; engine/nvforever/src/terrain_surface.rs ResolvedDetail::from_materials, refresh_captures, bake_root; terrain_capture.wesl; terrain.rs sync_height_blend, sync_anti_tiling)"
+note = "the three switches start on; height blending is flipped off at 11 s and anti-tiling at 11.5 s on the settings page"
+areas = ["rendering", "terrain", "graphics"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/terrain_surface.*", "engine/nvforever/src/terrain.*", "engine/nvforever/src/terrain_capture.wesl", "engine/nvforever/src/terrain_weights.wesl", "engine/nvf-assets/src/terrain_sampling.*", "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvf-assets/src/nif_surface_bindings.wesl", "engine/nvf-assets/src/nif_material.wesl"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:13", NVF_PLAY_TEST_SETTINGS = "11:terrain-height-blend,11.5:terrain-anti-tiling" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages", "--graphics-only", "mesh-terrain-blend,terrain-height-blend,terrain-anti-tiling"]
+run_seconds = 24
+manual = "[design] At a road shoulder or rock foot, with both terrain switches on: the blended band shows the same stones and the same broken-up repeat as the ground beside it; then the same view with both off. No golden updates."
+expect = [
+  { re = 'graphics: .*meshes blended into the ground.*terrain height blending, terrain anti-tiling', label = "the three switches are on" },
+  { re = 'mesh terrain blend: start .* detail=layers', count = 1, label = "the landscape's own layers are sampled near the camera (a bindless device)" },
+  { re = 'mesh terrain blend: ready .* detail=layers detail-quadrants=[1-9][0-9]*', label = "with both terrain switches on the publication still supplies layer detail" },
+  { re = 'terrain: height blending off ', count = 1, label = "the height blending row turned off once" },
+  { re = 'terrain: anti-tiling off ', count = 1, label = "the anti-tiling row turned off once" },
+  { re = 'mesh terrain blend: publication ', min = 2, label = "the switched materials bake and publish again" },
+  { re = 'mesh terrain blend: publication .*colour-quadrants=\[[^\]]*:(anti-tiling-repeat|unresolved-materials|overflow-material)', max = 0, label = "no quadrant falls back for the switches" },
+  { re = 'mesh terrain blend: rejected', max = 0, label = "nothing refused with the terrain switches" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors" },
+]
+order = [[
+  { re = 'mesh terrain blend: ready .* detail=layers detail-quadrants=[1-9][0-9]*', label = "layer detail is ready with both terrain switches on" },
+  { re = 'terrain: height blending off ', label = "then the height blending row turns off" },
+  { re = 'terrain: anti-tiling off ', label = "then the anti-tiling row turns off" },
+  { re = 'mesh terrain blend: publication .* detail=layers .*detail-quadrants=[1-9][0-9]*', label = "then the switched materials bake and publish again with layer detail" },
+]]

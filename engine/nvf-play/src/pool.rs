@@ -2283,4 +2283,62 @@ mod tests {
             assert_eq!((owner.balls[i].on, owner.balls[i].pos), (w.balls[i].on, w.balls[i].pos), "ball {i}");
         }
     }
+
+    #[test]
+    fn pool_view_decode_rejects_out_of_range_multi_winner_and_preserves_valid_boundaries() {
+        for mode in pool::Mode::ALL {
+            let players_n = mode.players() as u8;
+            let players: Vec<u8> = (1..=players_n).collect();
+            let multi = MultiGame::new(mode);
+            let expected_multi = multi.encode();
+            let view = PoolView {
+                owner: 1,
+                foe: 2,
+                stake: 0,
+                playing: true,
+                turn: 0,
+                shots_left: 1,
+                groups: [0, 0],
+                winner: None,
+                in_hand: false,
+                break_shot: false,
+                notice: Notice::Scratch,
+                seq: 1,
+                balls: [None; 16],
+                shot: None,
+                aim: None,
+                players,
+                multi: Some(multi),
+                lobby: None,
+                bets: None,
+            };
+            let encoded = view.encode();
+            let multi_start = encoded.windows(pool::MULTI_BYTES).position(|w| w == expected_multi).expect("encoded MultiGame bytes");
+
+            let mut none_blob = encoded.clone();
+            none_blob[multi_start + 4] = 0xFF;
+            let decoded_none = PoolView::decode(&none_blob).expect("0xFF winner valid");
+            assert_eq!(decoded_none.multi.as_ref().and_then(|m| m.winner), None);
+            assert!(crate::coop_tables::matches::view_reads(crate::coop_tables::game::POOL, &none_blob));
+
+            let mut last_seat_blob = encoded.clone();
+            last_seat_blob[multi_start + 4] = players_n - 1;
+            let decoded_seat = PoolView::decode(&last_seat_blob).expect("last seat valid");
+            assert_eq!(decoded_seat.multi.as_ref().and_then(|m| m.winner), Some(pool::Winner::Seat(players_n - 1)));
+            assert!(crate::coop_tables::matches::view_reads(crate::coop_tables::game::POOL, &last_seat_blob));
+
+            let mut team_one_blob = encoded.clone();
+            team_one_blob[multi_start + 4] = 0x81;
+            let decoded_team = PoolView::decode(&team_one_blob).expect("team 1 valid");
+            assert_eq!(decoded_team.multi.as_ref().and_then(|m| m.winner), Some(pool::Winner::Team(1)));
+            assert!(crate::coop_tables::matches::view_reads(crate::coop_tables::game::POOL, &team_one_blob));
+
+            for bad in [players_n, 99, 0x85] {
+                let mut bad_blob = encoded.clone();
+                bad_blob[multi_start + 4] = bad;
+                assert_eq!(PoolView::decode(&bad_blob), None, "{mode:?} byte4={bad:#04x}");
+                assert!(!crate::coop_tables::matches::view_reads(crate::coop_tables::game::POOL, &bad_blob));
+            }
+        }
+    }
 }

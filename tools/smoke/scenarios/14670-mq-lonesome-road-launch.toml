@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-lonesome-road-launch"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/lonesome-road-launch.actions.json (LonesomeRoad.esm): the Lonesome Road chain to the Temple of the Union, then the missiles launched at both (the launch terminal's message boxes), the temple exit, the end slides and the completion trigger at the Canyon Wreckage: NVDLC04MQ04 100 and Dead Man's Burden"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/lonesome-road-launch.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/voice.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "LonesomeRoad.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/lonesome-road-launch.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: MQ03a done (The Courier).completed", equals = true, label = "lonesome-road-launch milestone: MQ03a done: completed = true" },
+  { json = "observations.?label=MQ04 10 (missiles launched at both).stage", equals = 10, label = "lonesome-road-launch MQ04 10: stage = 10" },
+  { json = "observations.?label=MQ03b 255, target 3.var.nMissileTarget", equals = 3, label = "lonesome-road-launch MQ03b 255: var.nMissileTarget = 3" },
+  { json = "observations.?label=milestone: end slides said, player back at the Canyon Wreckage.frames", min = 1, label = "lonesome-road-launch end slides said: the call passed" },
+  { json = "observations.?label=final: MQ04 100 (Lonesome Road complete, missiles launched at both).stage", equals = 100, label = "lonesome-road-launch final: MQ04 100: stage = 100" },
+  { json = "observations.?label=final: MQ04 100 (Lonesome Road complete, missiles launched at both).completed", equals = true, label = "lonesome-road-launch final: MQ04 100: completed = true" },
+  { json = "observations.?label=Dead Man's Burden.value", equals = 1, label = "lonesome-road-launch Dead Man's Burden: value = 1" },
+  { json = "steps.*.error", count = 0, label = "lonesome-road-launch: no step fails" },
+  { json = "given_errors.*", count = 0, label = "lonesome-road-launch: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the add-ons group report of issue #932 (walk5-addons)"

@@ -96,13 +96,16 @@
 //!   [`CoverInput`]: the relative texels are the same either way), written to a second image
 //!   published as [`CloudCoverPublished`] with the same projection, with each layer's visible
 //!   share (its alpha times what the layers in front of it on the dome let through) for the
-//!   volume's colour weights and noise drift. A weather with an active layer whose texture
-//!   cannot give plain 2D alpha (no alpha channel, a cube map or volume, a cut-off or
-//!   unsupported file, none in the archives: [`volume_alpha_ok`]) gets no absolute cover, whole,
-//!   also while it is one side of a fade, so the volume shows it the flat way
-//!   ([`CloudCoverRefused`] says why; the mod rule: never a wrong sky). The
-//!   shadows' own use of such a texture is unchanged, and no texture is decoded whole to learn
-//!   it: the header says. With Cloud shadows off the relative image is neither made nor published, so nothing
+//!   volume's colour weights and noise drift. An active layer whose texture cannot give plain
+//!   2D alpha (no alpha channel, a cube map or volume, a cut-off or unsupported file, none in
+//!   the archives: [`volume_alpha_ok`]) is left out of the cover as a backdrop when its own
+//!   weather has a layer in front of it that the volume can read (the night weather's starfield
+//!   on layer 0, in no archive; Lonesome Road's opaque overcast on layer 0): the flat sky keeps
+//!   drawing it, behind the volume ([`CloudCoverOutput::left_out`], [`cover_verdict`]). Any
+//!   other such layer gives its weather no absolute cover, whole, also while it is one side of
+//!   a fade, so the volume shows it the flat way ([`CloudCoverRefused`] says why; the mod rule:
+//!   never a wrong sky). The shadows' own use of such a texture is unchanged (a backdrop is
+//!   still drawn on the sky), and no texture is decoded whole to learn it: the header says. With Cloud shadows off the relative image is neither made nor published, so nothing
 //!   of the shadow path switches on; with the volume off nothing of this is made.
 //!
 //! It applies outdoors only, day and night alike (at night the directional light is the
@@ -335,6 +338,10 @@ pub struct CloudCoverOutput {
     pub weathers: [Option<WeatherCover>; 2],
     /// Incoming/outgoing IDs while the first cover measurement of a fade is in flight.
     pub settling: Option<(u32, u32)>,
+    /// The live layers' textures the cover leaves out as backdrops ([`cover_verdict`]): the flat
+    /// layers showing them stay in the main view, behind the volume (volumetric_clouds.rs
+    /// `hide_flat_layers`).
+    pub left_out: Vec<String>,
 }
 
 // The old endpoint can differ from the exact blend by at most this share of its
@@ -550,10 +557,44 @@ pub fn alpha_format(f: fnv_dds::Format) -> bool {
     matches!(f, Dxt1 | Dxt3 | Dxt5 | A8R8G8B8 | A4R4G4B4 | A8B8G8R8 | A1R5G5B5 | A8L8)
 }
 
-/// The volume's word on a weather's cover ([`volume_alpha_ok`]): the first active layer's
-/// texture it cannot read, if any; then the whole weather is shown the flat way.
-pub fn refused_texture<'a>(textures: impl IntoIterator<Item = &'a str>, unreadable: &HashSet<String>) -> Option<&'a str> {
-    textures.into_iter().find(|t| unreadable.contains(*t))
+/// The volume's word on the live layers' textures ([`cover_verdict`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CoverVerdict<'a> {
+    /// The backdrops left out of the cover (each once, in the layers' order): textures without
+    /// plain 2D alpha, each on layers that all have a layer of their own weather in front of them
+    /// whose texture the volume can read. The flat sky keeps drawing them, behind the volume.
+    pub left_out: Vec<&'a str>,
+    /// The first texture without plain 2D alpha on a layer with no such layer in front of it: the
+    /// whole weather is shown the flat way (nothing is left out then).
+    pub refused: Option<&'a str>,
+}
+
+/// The volume's word on a weather's cover ([`volume_alpha_ok`]) from the active layers, each its
+/// (set, WTHR layer) ([`active_slots`]) and texture, in [`active_layers`]' order. A texture the
+/// volume cannot read is left out of the cover as a backdrop when every layer naming it has a
+/// layer of its own weather in front (a higher WTHR layer, drawn over it on the dome) whose
+/// texture the volume can read: the night's starfield on layer 0 under the near-transparent
+/// placeholders, Lonesome Road's opaque overcast on layer 0 under its clouds. Any other refuses
+/// the whole cover, on either side of a fade: a weather whose only layers the volume cannot read
+/// (nothing of its own left in front), or a layer drawn over its weather's clouds, which the
+/// volume would put behind them. A texture still being read counts as readable; no cover is
+/// composed before every one is read.
+pub fn cover_verdict<'a>(layers: &[((usize, usize), &'a str)], unreadable: &HashSet<String>) -> CoverVerdict<'a> {
+    let readable = |t: &str| !unreadable.contains(t);
+    let mut out = CoverVerdict::default();
+    for &((set, layer), texture) in layers {
+        if readable(texture) {
+            continue;
+        }
+        let backdrop = layers.iter().any(|&((s, l), t)| s == set && l > layer && readable(t));
+        if !backdrop {
+            return CoverVerdict { left_out: Vec::new(), refused: Some(texture) };
+        }
+        if !out.left_out.contains(&texture) {
+            out.left_out.push(texture);
+        }
+    }
+    out
 }
 
 /// Whether the shown absolute cover was composed for other weathers (by set) than the sky
@@ -607,7 +648,8 @@ pub fn live_covers(known: &[WeatherCover], live: [(Option<u32>, f32); 2]) -> [Op
 }
 
 /// Why the volume gets no cover though the producer runs: an active layer's texture it cannot
-/// read as plain 2D alpha (its path), for its log line. `None` otherwise.
+/// read as plain 2D alpha and may not leave out as a backdrop ([`cover_verdict`]; its path), for
+/// its log line. `None` otherwise.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloudCoverRefused(pub Option<String>);
 
@@ -659,6 +701,7 @@ pub fn publish_cloud_cover(
                 layer_weathers: work.layer_weathers,
                 weathers,
                 settling,
+                left_out: work.cover_left_out.clone(),
             })
         }
         _ => None,
@@ -674,6 +717,7 @@ pub fn publish_cloud_cover(
                 || p.layer_weathers != w.layer_weathers
                 || p.settling != w.settling
                 || p.weathers != w.weathers
+                || p.left_out != w.left_out
                 || moved >= PUBLISH_OFFSET_STEP
         }
         _ => true,
@@ -1306,8 +1350,9 @@ pub struct Absolute {
     pub sets: [(f32, Vec<f32>); 2],
 }
 
-/// What the volume's cover is composed from: the shadows' layers (a weather with a texture
-/// the volume cannot read gets none: [`volume_alpha_ok`]), each layer's draw rank on the dome
+/// What the volume's cover is composed from: the shadows' layers (a backdrop the volume cannot
+/// read without its alpha, a weather with any other such texture none: [`cover_verdict`]), each
+/// layer's draw rank on the dome
 /// (`2 × layer + set`, [`active_slots`]; higher in front) and its set.
 #[derive(Clone, Debug)]
 pub struct CoverInput {
@@ -1685,6 +1730,8 @@ pub struct CloudShadowWork {
     unreadable: HashSet<String>,
     /// The active layer's texture that keeps the volume's cover back ([`CloudCoverRefused`]).
     cover_refused: Option<String>,
+    /// The active layers' textures the volume's cover leaves out as backdrops ([`cover_verdict`]).
+    cover_left_out: Vec<String>,
     /// There is no cloud layer to compose the volume's cover from ([`CloudCoverEmpty`]).
     cover_empty: bool,
     /// The weathers' own covers composed so far, at most the last job's
@@ -1936,6 +1983,7 @@ impl CloudShadowWork {
             self.alpha_means.clear();
             self.unreadable.clear();
             self.cover_refused = None;
+            self.cover_left_out.clear();
             self.cover_pending = false;
             self.pending_reads.clear();
         }
@@ -2137,9 +2185,17 @@ pub fn produce_cloud_shadows(
     } else if !work.pending_reads.is_empty() {
         work.pending_reads.clear();
     }
-    // The volume's word on this weather, both sides of a fade (once every texture is read).
+    // The volume's word on this weather, both sides of a fade (once every texture is read): the
+    // backdrops it leaves out, or the texture that shows the weather flat.
     // (None of the volume's bookkeeping while its cover is not wanted.)
-    let refused = if cover_on { refused_texture(layers.iter().map(|l| l.texture.as_str()), &work.unreadable).map(str::to_string) } else { None };
+    let slots = active_slots(&sky.weather, sky.prev.as_ref(), sky.fade, drawn);
+    let (refused, left_out): (Option<String>, Vec<String>) = if cover_on {
+        let named: Vec<((usize, usize), &str)> = slots.iter().copied().zip(layers.iter().map(|l| l.texture.as_str())).collect();
+        let verdict = cover_verdict(&named, &work.unreadable);
+        (verdict.refused.map(str::to_string), verdict.left_out.into_iter().map(str::to_string).collect())
+    } else {
+        (None, Vec::new())
+    };
     // Only a finished job with every active layer validated can install a weather's
     // own measurement. Publication may briefly hold the outgoing endpoint while a fade starts.
     let pending = cover_on && layers.iter().any(|l| !matches!(work.alphas.get(&l.texture), Some(Alpha::Ready(_))));
@@ -2148,9 +2204,15 @@ pub fn produce_cloud_shadows(
     }
     if refused != work.cover_refused {
         if let Some(path) = &refused {
-            info!("cloud shadows: {path}: no plain 2D alpha for the volume: no absolute cover, the weather is shown flat");
+            info!("cloud shadows: {path}: no plain 2D alpha for the volume and no backdrop (no layer of its weather in front of it that the volume can read): no absolute cover, the weather is shown flat");
         }
         work.cover_refused = refused;
+    }
+    if left_out != work.cover_left_out {
+        if !left_out.is_empty() {
+            info!("cloud shadows: {}: no plain 2D alpha for the volume: left out of its cover as the weather's backdrop (the flat sky keeps it, behind the clouds)", left_out.join(", "));
+        }
+        work.cover_left_out = left_out;
     }
     let Some((_, ground)) = work.ground else { return };
     work.follow_deck(&layers, ground + cal.plane_above_ground, shadows_on, loading);
@@ -2254,9 +2316,17 @@ pub fn produce_cloud_shadows(
         let due = open && (work.cover_shown.as_ref().is_none_or(|s| s.cover_differs(&want)) || uncomposed || missing || stale);
         let urgent = uncomposed || missing || work.cover_shown.is_none();
         if due && !pending && work.cover_job.is_none() && (urgent || now_real - work.composed_at_real >= MIN_RECOMPOSE_SECS) {
-            let input: Vec<ComposeLayer> =
-                layers.iter().zip(&want.layers).map(|(l, w)| ComposeLayer { alpha: alpha_of(&work.alphas, &l.texture), weight: l.weight, shift: w.shift }).collect();
-            let slots = active_slots(&sky.weather, sky.prev.as_ref(), sky.fade, drawn);
+            // A backdrop left out ([`cover_verdict`]; the cover is composed only with no refusal)
+            // gives it nothing, as a layer without alpha.
+            let input: Vec<ComposeLayer> = layers
+                .iter()
+                .zip(&want.layers)
+                .map(|(l, w)| ComposeLayer {
+                    alpha: alpha_of(&work.alphas, &l.texture).filter(|_| !work.unreadable.contains(&l.texture)),
+                    weight: l.weight,
+                    shift: w.shift,
+                })
+                .collect();
             let weathers = [Some(sky.weather.form_id), sky.prev.as_ref().map(|p| p.form_id)];
             let cover = CoverInput {
                 ranks: slots.iter().map(|&(set, layer)| (2 * layer + set) as u8).collect(),
@@ -2377,6 +2447,7 @@ pub fn release_cloud_shadows(
     if !volume {
         work.cover_empty = false;
         work.cover_refused = None;
+        work.cover_left_out.clear();
         work.cover_pending = false;
         work.pending_reads.clear();
         work.drift_phase = None;
@@ -3126,8 +3197,8 @@ mod tests {
 
     /// #3032, the mod rule (replacing the prototype's "an RGB texture covers fully"):
     /// a texture without plain 2D alpha gives the volume nothing, and a weather with one among
-    /// its active layers, on either side of a fade, gets no absolute cover at all (shown
-    /// flat). Told from the header alone: an RGB file, an alpha cube map, a cut-off file and
+    /// its active layers that is no backdrop ([`cover_verdict`]), on either side of a fade, gets
+    /// no absolute cover at all (shown flat). Told from the header alone: an RGB file, an alpha cube map, a cut-off file and
     /// garbage are refused; a whole 2D file with alpha is taken.
     #[test]
     fn cloud_textures_the_volume_cannot_read_leave_the_weather_flat() {
@@ -3171,12 +3242,52 @@ mod tests {
         for f in [fnv_dds::Format::R8G8B8, fnv_dds::Format::X8R8G8B8, fnv_dds::Format::L8, fnv_dds::Format::Bc5U] {
             assert!(!alpha_format(f), "{f:?}");
         }
-        // Mixed layers (a fade from a weather with readable layers to one with an RGB layer):
-        // the whole cover is refused, whichever side the bad one is on.
+        // Mixed layers (a fade from a weather with readable layers to one whose only layer is
+        // RGB): the whole cover is refused, whichever side the bad one is on.
         let bad: HashSet<String> = ["sky/rgb.dds".to_string()].into_iter().collect();
-        assert_eq!(refused_texture(["sky/a.dds", "sky/rgb.dds", "sky/b.dds"], &bad), Some("sky/rgb.dds"));
-        assert_eq!(refused_texture(["sky/a.dds", "sky/b.dds"], &bad), None);
-        assert_eq!(refused_texture(Vec::<&str>::new(), &bad), None);
+        let refused = |layers: &[((usize, usize), &'static str)]| cover_verdict(layers, &bad).refused;
+        assert_eq!(refused(&[((0, 0), "sky/a.dds"), ((1, 3), "sky/rgb.dds"), ((1, 0), "sky/b.dds")]), Some("sky/rgb.dds"));
+        assert_eq!(refused(&[((0, 0), "sky/a.dds"), ((1, 0), "sky/rgb.dds")]), Some("sky/rgb.dds"));
+        assert_eq!(refused(&[((0, 3), "sky/rgb.dds"), ((1, 0), "sky/a.dds")]), Some("sky/rgb.dds"));
+        assert_eq!(refused(&[((0, 0), "sky/a.dds"), ((1, 0), "sky/b.dds")]), None);
+        assert_eq!(cover_verdict(&[], &bad), CoverVerdict::default());
+    }
+
+    /// A layer the volume cannot read under a layer of its own weather it can (a backdrop: the
+    /// night weather's starfield on layer 0, in no archive, under the near-transparent placeholders;
+    /// Lonesome Road's opaque overcast on layer 0 under its clouds on layer 3) is left out of the
+    /// cover and the rest is composed; the weather is shown flat only when such a layer has
+    /// nothing of its own weather in front of it, on either side of a fade.
+    #[test]
+    fn a_backdrop_the_volume_cannot_read_is_left_out_of_the_cover() {
+        let star = "sky\\NVWastelandStarfieldSky.dds";
+        let (placeholder, clouds) = ("sky\\alpha.dds", "sky\\NVCloudlight.dds");
+        let bad: HashSet<String> = [star.to_string()].into_iter().collect();
+        let night = [((0, 0), star), ((0, 1), placeholder), ((0, 2), placeholder), ((0, 3), placeholder)];
+        assert_eq!(cover_verdict(&night, &bad), CoverVerdict { left_out: vec![star], refused: None }, "the clear night: the starfield left out");
+        // The night fading in over the day (set 0 the night) and the day fading in over the night
+        // (set 1 the night): the starfield is behind its own weather's layers either way, whatever
+        // the other weather's ranks.
+        let day = [placeholder, placeholder, placeholder, clouds];
+        for night_set in [0, 1] {
+            let fade: Vec<((usize, usize), &str)> = (0..2)
+                .flat_map(|set| night.iter().zip(day).enumerate().map(move |(layer, (n, d))| ((set, layer), if set == night_set { n.1 } else { d })))
+                .collect();
+            assert_eq!(cover_verdict(&fade, &bad), CoverVerdict { left_out: vec![star], refused: None }, "a fade, the night in set {night_set}");
+        }
+        // Every one of its weather's layers unreadable: flat, as before, also during a fade.
+        assert_eq!(cover_verdict(&[((0, 0), star)], &bad).refused, Some(star));
+        assert_eq!(cover_verdict(&[((0, 0), star), ((1, 3), clouds)], &bad).refused, Some(star), "the night alone has nothing in front of its starfield");
+        // Drawn in front of a readable layer of its own weather: the volume would put it behind
+        // those clouds, so the weather is flat.
+        assert_eq!(cover_verdict(&[((0, 0), clouds), ((0, 3), star)], &bad), CoverVerdict { left_out: Vec::new(), refused: Some(star) });
+        // A texture named twice: left out only if every layer naming it is a backdrop.
+        assert_eq!(cover_verdict(&[((0, 0), star), ((0, 2), clouds), ((1, 0), star), ((1, 1), clouds)], &bad).left_out, vec![star]);
+        assert_eq!(cover_verdict(&[((0, 0), star), ((0, 2), clouds), ((1, 3), star), ((1, 1), clouds)], &bad).refused, Some(star));
+        // Two backdrops, each named once in the list; a texture still being read counts as readable.
+        let both: HashSet<String> = [star.to_string(), "lr/overcast.dds".to_string()].into_iter().collect();
+        let lr = [((0, 0), "lr/overcast.dds"), ((0, 1), placeholder), ((0, 3), clouds), ((1, 0), star), ((1, 1), placeholder)];
+        assert_eq!(cover_verdict(&lr, &both), CoverVerdict { left_out: vec!["lr/overcast.dds", star], refused: None });
     }
 
     /// #2991: a layer hidden by an opaque layer in front of it on the dome tints nothing:
@@ -3673,6 +3784,45 @@ mod tests {
         assert!(update_until(&mut app, |app| app.world().resource::<CloudCoverPublished>().0.is_some()), "the cover comes back in the pause");
         let cover = app.world().resource::<CloudCoverPublished>().0.clone().expect("published");
         assert!(cover.weathers.iter().all(Option::is_some) && cover.mean_cover > 0.0, "{:?}", cover.weathers);
+    }
+
+    /// The producer with a backdrop the volume cannot read (layer 0, opaque alpha read for the
+    /// shadows) under a cloud layer it can (layer 3): the cover is composed from the cloud layer
+    /// alone, published with the backdrop named, and no refusal is said. With the cloud layer gone
+    /// too, the weather is refused, as before.
+    #[test]
+    fn a_backdrop_is_left_out_of_the_published_cover() {
+        let mut app = fade_app("backdrop");
+        app.init_resource::<CloudCoverRefused>();
+        {
+            let mut sky = app.world_mut().resource_mut::<crate::sky::SkyState>();
+            sky.weather.cloud_textures = [Some("sky/star.dds".into()), None, None, Some("sky/a.dds".into())];
+            sky.prev = None;
+            sky.fade = 1.0;
+        }
+        app.world_mut().spawn(crate::sky::CloudLayer::for_test(3));
+        {
+            let mut work = app.world_mut().resource_mut::<CloudShadowWork>();
+            work.alphas.insert("sky/star.dds".into(), Alpha::Ready(constant(255)));
+            work.unreadable.insert("sky/star.dds".into());
+            work.weather_set = Some((1, None));
+        }
+        assert!(update_until(&mut app, |app| app.world().resource::<CloudCoverPublished>().0.is_some()), "a cover without the backdrop");
+        let cover = app.world().resource::<CloudCoverPublished>().0.clone().expect("published");
+        assert_eq!(cover.left_out, ["sky/star.dds".to_string()]);
+        assert!((cover.mean_cover - 120.0 / 255.0).abs() < 0.01, "sky/a.dds alone (the opaque backdrop would make it 1): {}", cover.mean_cover);
+        assert_eq!(cover.layer_cover[0][0], 0.0, "the backdrop tints nothing");
+        assert!(cover.layer_cover[0][3] > 0.4);
+        assert!(app.world().resource::<CloudCoverRefused>().0.is_none());
+        assert!(app.world().resource::<CloudShadowWork>().cover_refused.is_none());
+        // The shadows keep the backdrop's alpha, as before (it is still drawn on the sky).
+        assert!(alpha_of(&app.world().resource::<CloudShadowWork>().alphas, "sky/star.dds").is_some());
+        // The cloud layer gone: nothing of the weather's own in front of the backdrop, flat.
+        app.world_mut().resource_mut::<crate::sky::SkyState>().weather.cloud_textures[3] = None;
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<CloudCoverRefused>().0.as_deref(), Some("sky/star.dds"));
+        assert!(app.world().resource::<CloudCoverPublished>().0.is_none());
     }
 
     /// A place outdoors whose weather has no cloud layer: the producer publishes that there is

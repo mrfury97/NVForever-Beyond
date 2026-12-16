@@ -1,0 +1,13 @@
+[[scenario]]
+name = "player-short-weapon-wide-creature"
+source = "[design, #2535] Player ground melee uses the published scaled BBX blocking radius as its target margin, with the ordinary 24-unit minimum; obstruction rays remain required. See combat-rules.md section 10 and physics.md section 6.8"
+note = "[design, #2535] Synthetic placement using the supplied Giant Radscorpion (VCrTier3GiantRadscorpionMed) BBX half-width 70.56, scaled by 1.25 to 88.2. A restrained creature is placed 110.2 units north, the player radius 22 plus that block. The player draws WeapKnife (existing use-weapon-melee fixture), looks level and swings once. The 53.5-unit weapon plus player radius reaches 75.5; the old fixed 24-unit fallback missed at this distance. Main session must validate the placement and hit log in play. `fire` toggles Use (press, then let go): a swing starts on the release, so the two toggles must land in different frames; at 0.1 s apart they fell in one frame at the 5.5 frames/s of a smoke run (2026-11-17 r1/r1b logs: both toggles logged at the same instant, 0 swings). 0.35 s apart stays below the 0.4 s power hold (`CombatTuning::power_hold`), so one plain swing"
+areas = ["combat", "creatures", "physics"]
+paths = ["crates/fnv-combat/src/projectile.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/hitvol.rs", "engine/nvf-play/src/blocking.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_EQUIP = "00004334", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:VCrTier3GiantRadscorpionMed:1,3.2:call:0xFF000000:SetScale:1.25,3.3:call:0xFF000000:SetRestrained:1,4:moveto:0xFF000000:player:0:110.2:0", NVF_PLAY_TEST_CONTROL = "5:weapon,7:aimflat,7.1:fire,7.45:fire" }
+args = ["--cell", "Goodsprings", "--pos=39511,-116487,6180", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { re = 'combat: swing reaches 1 actors .*1 of them out of the fan of rays at eye height', label = "the level knife swing reaches the low creature through the ground fallback" },
+  { re = 'combat: .*, 1 swings \(0 chained, 0 power, 1 hits\)', label = "the short weapon hits once at the widened blocking stop" },
+]

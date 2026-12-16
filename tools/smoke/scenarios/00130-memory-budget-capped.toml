@@ -1,0 +1,14 @@
+[[scenario]]
+name = "memory-budget-capped"
+source = "#1170: the asset caches' keep limits follow the machine's RAM and the GPU's memory budget (VK_EXT_memory_budget); with the test aids capping the GPU budget at 512 MB, the limits go to their least (30 s, 128 per cache) and the flight over Goodsprings uses over 85 % of it (this process's use of the device-local heaps, VK_EXT_memory_budget), which presses the caches (they keep the least, 30 s and 128)"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/memory_budget.rs", "engine/nvf-assets/src/release.rs", "engine/nvforever/src/lod.rs"]
+env = { NVF_PLAY_TEST_VRAM_MB = "512" }
+args = ["--cell", "Goodsprings", "--auto-fly", "4000"]
+run_seconds = 40
+expect = [
+  { re = 'memory budget: RAM \d+ MB .*GPU budget 512 MB \(test aid; the device.s \d+ MB, VK_EXT_memory_budget, device-local heaps; this process uses \d+ MB', label = "the GPU budget read, then capped by the test aid", known_failing = { linux = "Linux 2026-11-10: wgpu-hal 30 leaves VK_EXT_memory_budget off on Mesa's RADV, so the line names amdgpu sysfs and this process's use from fdinfo instead of the extension" } },
+  "caches keep unused models and textures 30 s, at most 128 per cache",
+  { re = 'memory budget: near a budget, caches pressed \(GPU: this process uses \d+ of 512 MB', label = "the flight's use of the device-local heaps near the 512 MB budget presses the caches" },
+  { re = 'memory budget: held when caches pressed: \d+ images \(\d+ MB\), \d+ meshes; \d+ cells drawn \(\d+ dying, \d+ spawning, outdoors\); land of wastelandnv: \d+ terrain chunks', label = "with it, what is held: images, meshes, cells and the distant land (#5439)" },
+]

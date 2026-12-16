@@ -1,0 +1,18 @@
+[[scenario]]
+name = "goo-pile-roach"
+source = "#2030 (ash-piles.md §3): a plasma rifle's critical kill outdoors applies PlasmaEffect (00092C48), whose PlasmaGooificationEffectScript calls AttachAshPile 2: a goo pile (DefaultAshPile2, GooPile01.NIF) replaces the Radroach's body on open ground. The pile passes through the ragdoll it came from, so it drops to the ground where the body lay and stays there"
+note = "the Wasteland south-southwest of Goodsprings, beside the gecko vs. roach fight at noon; the hit aid kills the Radroach VERT1GSRoachHuntedREF with a critical plasma rifle hit at 8 s; the pile's pose is logged 1, 3 and 10 s after its collision is added. The script aid kills the gecko VERT1GSGeckoRoachHunterREF (00168D1C) at 3 s: some runs it killed the Radroach first (4.5 s), so no plasma kill and no pile came"
+areas = ["combat", "effects", "physics"]
+paths = ["crates/fnv-game/src/ash_piles.rs", "crates/fnv-phys/src/ragdoll.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/dropped.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:kill:0x00168D1C", NVF_PLAY_TEST_HIT = "8:VERT1GSRoachHuntedREF:500:WeapPlasmaRifle:crit" }
+args = ["--world", "WastelandNV", "--pos=-60100,-38300,6000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 26
+expect = [
+  { re = 'ash pile: \S+ \(DefaultAshPile2\) replaces the body of 0x00168D1A', count = 1, label = "one goo pile replaces the Radroach's body" },
+  { re = 'collision of dropped 0x[0-9A-F]{8} not added: an ash or goo pile stays where it is made', count = 1, label = "the pile is static: no body, no collision, where the body lay (#5909)" },
+  { re = 'ash pile 0x[0-9A-F]{8} put on the ground under it', count = 1, label = "the pile is put on the ground under it, once (#7150)" },
+]
+forbid = [
+  { re = 'dropped 0x[0-9A-F]{8} fell through the world', label = "the pile does not fall through the ground" },
+  { re = 'collision of dropped 0x[0-9A-F]{8} added: .*goopile01\.nif', label = "the pile gets no body (#5909)" },
+]

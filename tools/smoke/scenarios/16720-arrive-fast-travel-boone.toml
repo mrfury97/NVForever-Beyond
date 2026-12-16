@@ -1,0 +1,18 @@
+[[scenario]]
+name = "arrive-fast-travel-boone"
+source = "issue #1208 (owner): fast travelling to Novac, Boone is already at his post on arrival, not walking there from his motel room (docs/spec-notes/packages.md §8)"
+note = "Goodsprings at 12:00; Novac's marker 0x0009289B made a travel target by ShowMap; the 9.6 h trip lands at about 21:40, when Boone's NovacBoonePatrolToNest (21:00) is current: out of his room (behind the motel's door), through the gift shop, to the sniper marker 0x000CB0EF (25415, -32822) in the dinosaur's mouth. He is put there behind the loading screen and uses no door in sight. Manny Vargas, whose day shift ended, is put in his room"
+areas = ["ai", "residents", "fast-travel"]
+paths = ["crates/fnv-ai/src/arrive.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:call:-:ShowMap:0x0009289B:1", NVF_PLAY_TEST_PIPBOY = "12:open,14:page=data,15:tab=1,16:travel=0009289B,17:key=use" }
+args = ["--cell", "Goodsprings", "--play", "--npc-packages", "all,CraigBooneREF,MannyVargasREF", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 60
+order = [[
+  { re = 'fast travel: 9\.\d\d hours passed', label = "the trip to Novac passes the evening" },
+  "trip behind a loading screen",
+  { re = 'CraigBooneREF: put at its package.s place on arrival \(NovacBoonePatrolToNest\): \(254\d\d, -328\d\d, \d+\) in WastelandNV, .*3 walk\(s\) skipped', label = "Boone is at the sniper marker in the dinosaur's mouth on arrival" },
+]]
+expect = [
+  { text = "CraigBooneREF: used door", count = 0, label = "Boone walks through no door in sight" },
+  { re = 'MannyVargasREF: put at its package.s place on arrival \(NovacVargasPatrolToHome\): .* in NovacVargasRoom', label = "Manny Vargas is home" },
+]

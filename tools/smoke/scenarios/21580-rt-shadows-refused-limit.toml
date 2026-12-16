@@ -1,0 +1,25 @@
+[[scenario]]
+name = "rt-shadows-refused-limit"
+source = "[design, #3009 RT look S1a, plan R1.2.3] docs/design/rt-shadows.md: the capability refused as if a limit were short (test aid NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE=limit), the spike arm: one reason line, the view without the RT bindings, nothing traced"
+note = "needs NVF_SMOKE_DEV_AIDS; any GPU."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs"]
+env = { NVF_PLAY_DEBUG_RT_SHADOWS = "spike", NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE = "limit", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+order = [[
+  "rt shadows: the device refuses the RT bindings: a limit is short: test aid NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE",
+  "rt shadows: off for the world view: a limit is short: test aid NVF_PLAY_DEBUG_RT_SHADOWS_REFUSE; the ALC shadows and the reflection cube act as chosen",
+  "loading screen down after",
+]]
+expect = [
+  { text = "rt shadows: off for the world view:", count = 1, label = "one reason line (rt-shadows-refused-limit)" },
+  { re = 'rt effects: view bind groups with RT entries 0$', label = "no view bind group with the RT entries (rt-shadows-refused-limit)" },
+]
+forbid = [
+  { text = "rt shadows: on for the world view", label = "the view given the bindings (rt-shadows-refused-limit)" },
+  { text = "rt shadows: spike: a one-triangle structure built", label = "a structure built on a refused device (rt-shadows-refused-limit)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-refused-limit)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-refused-limit)" },
+]

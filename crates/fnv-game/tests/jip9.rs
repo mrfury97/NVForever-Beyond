@@ -380,6 +380,8 @@ fn nif_block_materials_and_places() {
     assert_eq!(place(&mut g, "GetNifRotAlt \"Scene Root\" fX fY fZ 0\nlet fR := DoorRef.GetNifBlockRotationAlt \"Missing\" fX fY fZ 0"), "0 89.00 83.10 80.70");
 }
 
+// Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
+// contested-rule: angles-between-points-heading [observed: w6_t1_01_angles_between_points]
 #[test]
 fn get_angles_between_points_and_get_angle_ex_match_observed_jip() {
     let f = fixture();

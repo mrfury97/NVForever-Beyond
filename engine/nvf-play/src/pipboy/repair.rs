@@ -49,7 +49,7 @@ use bevy::prelude::*;
 use fnv_game::repair::{gain_percent, hint, kit_condition, merged_condition, repairs_with, Gear, MergeSettings, SHOWN_FULL};
 use fnv_sim::forms::{BaseData, FormStore, ItemKind};
 use fnv_sim::inventory::{Extra, Pick};
-use fnv_sim::FormId;
+use fnv_sim::{FormId, World};
 
 /// The list and its rows [documented: `RM_RepairList`, the template].
 const LIST: Rect = Rect { min: Vec2::new(-15.0, 75.0), max: Vec2::new(415.0, 543.0) };
@@ -97,7 +97,7 @@ pub enum RepairInput {
 
 /// A row of the repair list under the pointer.
 #[derive(Component, Clone, Copy)]
-struct RepairRow(usize);
+pub(crate) struct RepairRow(pub usize);
 
 /// "Cancel E)" under the pointer.
 #[derive(Component, Clone, Copy)]
@@ -212,7 +212,7 @@ impl Offer {
 }
 
 fn gear_of(forms: &FormStore, item: FormId) -> Option<(Gear, Option<String>)> {
-    match forms.get(item).map(|b| &b.data) {
+    match forms.get(item).as_deref().map(|b| &b.data) {
         Some(BaseData::Item(it)) if it.health.is_some_and(|h| h > 0) => match it.kind {
             ItemKind::Weapon => Some((Gear::Weapon, it.icon.clone())),
             ItemKind::Armor if !it.non_playable => Some((Gear::Armor, it.icon.clone())),
@@ -225,7 +225,8 @@ fn gear_of(forms: &FormStore, item: FormId) -> Option<(Gear, Option<String>)> {
 /// What the row of `item` whose units `pick` names (their condition and mods, as the ITEMS
 /// model has them) offers: the unit (the equipped one first when `equipped`) and the parts
 /// for it.
-pub fn offer(groups: &[(FormId, Extra, i32)], forms: &FormStore, repair_list: &[FormId], item: FormId, pick: Pick, equipped: bool) -> Option<Offer> {
+pub fn offer(groups: &[(FormId, Extra, i32)], world: &World<'_>, repair_list: &[FormId], item: FormId, pick: Pick, equipped: bool) -> Option<Offer> {
+    let forms = world.forms;
     let (gear, icon) = gear_of(forms, item)?;
     let mine = groups.iter().filter(|g| g.0 == item && g.1.picked(pick)).max_by_key(|g| g.1.equipped == equipped)?;
     let (target, condition) = (mine.1, mine.1.condition_or_whole());
@@ -237,37 +238,37 @@ pub fn offer(groups: &[(FormId, Extra, i32)], forms: &FormStore, repair_list: &[
         if spare <= 0 || extra.equipped || extra.condition_or_whole() >= SHOWN_FULL || gear_of(forms, i).is_none() || !repairs_with(item, i, repair_list) {
             continue;
         }
-        let name = crate::menu::model::modded_name(crate::menu::model::display_name(forms, i), extra.mods);
+        let name = crate::menu::model::modded_name(crate::menu::model::display_name(world, i), extra.mods);
         parts.push(Part { item: i, extra, name: if spare > 1 { format!("{name} ({spare})") } else { name }, condition: extra.condition_or_whole(), kit: false });
     }
     parts.sort_by(|a, b| a.name.cmp(&b.name).then(b.condition.total_cmp(&a.condition)));
-    Some(Offer { item, extra: target, name: crate::menu::model::display_name(forms, item), gear, condition, icon, parts })
+    Some(Offer { item, extra: target, name: crate::menu::model::display_name(world, item), gear, condition, icon, parts })
 }
 
 /// The repair list after a repair raised the item to `to`: the same unit with what can
 /// still go into it, or `None` when the list closes: the item is at full condition or
 /// nothing is left to repair it with [owner's rule, playtest list 7 item 16: the list
 /// stays open for repeated repairs of the item; it also closes on Cancel].
-pub fn after_repair(groups: &[(FormId, Extra, i32)], forms: &FormStore, repair_list: &[FormId], o: &Offer, to: f32) -> Option<Offer> {
+pub fn after_repair(groups: &[(FormId, Extra, i32)], world: &World<'_>, repair_list: &[FormId], o: &Offer, to: f32) -> Option<Offer> {
     if to >= SHOWN_FULL {
         return None;
     }
-    after_repair_with(groups, forms, repair_list, o, to, &|_| false)
+    after_repair_with(groups, world, repair_list, o, to, &|_| false)
 }
 
 /// [`after_repair`] with the weapon repair kits `kit` names among the parts ([`with_kits`]).
-pub fn after_repair_with(groups: &[(FormId, Extra, i32)], forms: &FormStore, repair_list: &[FormId], o: &Offer, to: f32, kit: &dyn Fn(FormId) -> bool) -> Option<Offer> {
+pub fn after_repair_with(groups: &[(FormId, Extra, i32)], world: &World<'_>, repair_list: &[FormId], o: &Offer, to: f32, kit: &dyn Fn(FormId) -> bool) -> Option<Offer> {
     if to >= SHOWN_FULL {
         return None;
     }
-    let n = offer(groups, forms, repair_list, o.item, Pick::row(Some(to), o.extra.mods), o.extra.equipped);
-    n.map(|n| with_kits(n, groups, forms, kit)).filter(Offer::usable)
+    let n = offer(groups, world, repair_list, o.item, Pick::row(Some(to), o.extra.mods), o.extra.equipped);
+    n.map(|n| with_kits(n, groups, world, kit)).filter(Offer::usable)
 }
 
 /// The player's Repair Kits in the Repair List tweak [design: docs/design/tweaks.md]: a
 /// weapon's offer gets a part for each kind of weapon repair kit carried (`kit` says which
 /// items are), after the others.
-pub fn with_kits(mut o: Offer, groups: &[(FormId, Extra, i32)], forms: &FormStore, kit: &dyn Fn(FormId) -> bool) -> Offer {
+pub fn with_kits(mut o: Offer, groups: &[(FormId, Extra, i32)], world: &World<'_>, kit: &dyn Fn(FormId) -> bool) -> Offer {
     if o.gear != Gear::Weapon {
         return o;
     }
@@ -279,7 +280,7 @@ pub fn with_kits(mut o: Offer, groups: &[(FormId, Extra, i32)], forms: &FormStor
         }
     }
     for (i, count) in kits {
-        let name = crate::menu::model::display_name(forms, i);
+        let name = crate::menu::model::display_name(world, i);
         o.parts.push(Part { item: i, extra: Extra::default(), name: if count > 1 { format!("{name} ({count})") } else { name }, condition: 1.0, kit: true });
     }
     o
@@ -307,14 +308,13 @@ pub fn tweak_order(o: Option<Offer>, script: Option<&ScriptState>) -> Option<Off
 pub fn current(active: &ActiveMenu, sim: &mut SimState, script: Option<&ScriptState>) -> Option<Offer> {
     let m = active.0.as_ref().filter(|m| m.mode == Mode::Inventory)?;
     let r = m.list(Side::Player).rows.get(m.selected[Side::Player as usize])?;
-    let forms = sim.forms;
     let groups: Vec<(FormId, Extra, i32)> = sim.world.inventory_mut(FormId::PLAYER_REF).map(|i| i.groups().collect()).unwrap_or_default();
     // The item's repair list, and with Jury Rigging the like items carried
     // (`fnv_game::Game::player_repair_list`, perk-entry-points.md §9).
     let list = script.and_then(|s| s.rt.as_ref()).map(|rt| rt.game.player_repair_list(r.item, groups.iter().map(|g| g.0))).unwrap_or_default();
     let kits = script.and_then(|s| s.rt.as_ref()).filter(|rt| rt.game.tweaks.repair_kits_in_list);
-    let o = offer(&groups, forms, &list, r.item, r.pick(), r.equipped).map(|o| match kits {
-        Some(rt) => with_kits(o, &groups, forms, &|i| rt.game.is_weapon_repair_kit(i)),
+    let o = offer(&groups, &sim.world, &list, r.item, r.pick(), r.equipped).map(|o| match kits {
+        Some(rt) => with_kits(o, &groups, &sim.world, &|i| rt.game.is_weapon_repair_kit(i)),
         None => o,
     });
     let o = tweak_order(o, script);
@@ -548,7 +548,7 @@ pub fn keys(
                     let list = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.player_repair_list(o.item, groups.iter().map(|g| g.0))).unwrap_or_default();
                     let kits = script.as_deref().and_then(|s| s.rt.as_ref()).filter(|rt| rt.game.tweaks.repair_kits_in_list);
                     let kit = |i: FormId| kits.is_some_and(|rt| rt.game.is_weapon_repair_kit(i));
-                    let after = tweak_order(after_repair_with(&groups, sim.forms, &list, o, to, &kit), script.as_deref());
+                    let after = tweak_order(after_repair_with(&groups, &sim.world, &list, o, to, &kit), script.as_deref());
                     match &after {
                         Some(n) => info!("pipboy repair: stays open: {} at {}%, {} part(s) left", n.name, fnv_combat::condition::percent(n.condition), n.parts.len()),
                         None if to >= SHOWN_FULL => info!("pipboy repair: closed: {} is at full condition", o.name),
@@ -562,6 +562,7 @@ pub fn keys(
                 match next {
                     Some(n) => {
                         s.selected = s.selected.min(n.parts.len());
+                        s.first = s.first.min(n.parts.len());
                         s.offer = n;
                     }
                     None => repair.0 = None,
@@ -626,7 +627,7 @@ pub fn draw_list(p: &mut ChildSpawnerCommands, c: &mut Ctx, s: &Session, combat:
     let rows: Vec<(&str, f32, bool)> = std::iter::once((o.name.as_str(), o.condition, o.extra.equipped)).chain(o.parts.iter().map(|q| (q.name.as_str(), q.condition, q.extra.equipped))).collect();
     let x0 = MAIN.min.x + LIST.min.x + ROW_X;
     let mut y = MAIN.min.y + LIST.min.y;
-    let first = s.first;
+    let first = s.first.min(rows.len().saturating_sub(1));
     for (i, (name, cond, worn)) in rows.iter().enumerate().skip(first) {
         let lines = c.lines(2, name, Some(WRAP));
         let h = ROW_H + LINE_PITCH * lines.len().saturating_sub(1) as f32;
@@ -691,6 +692,11 @@ mod tests {
         f
     }
 
+    /// A world over `forms` (leaked: a test's world lives as long).
+    fn world_of(forms: FormStore) -> World<'static> {
+        World::new(Box::leak(Box::new(forms)), Box::leak(Box::default()), fnv_sim::SimConfig::default())
+    }
+
     fn at(c: f32) -> Extra {
         Extra { condition: Some(c), ..Extra::default() }
     }
@@ -715,7 +721,7 @@ mod tests {
         inv.add_extra(item, 1, target);
         inv.add_extra(item, parts, at(0.3));
         let groups: Vec<_> = inv.groups().collect();
-        let offer = offer(&groups, forms, &[], item, Pick::at(Some(condition)), worn).unwrap();
+        let offer = offer(&groups, &world, &[], item, Pick::at(Some(condition)), worn).unwrap();
         let mut model = crate::menu::model::MenuModel::open_inventory(&mut world).unwrap();
         model.apply(&mut world, crate::menu::model::Command::SetCategory(Side::Player, super::super::items::TABS[0]));
         model.selected[Side::Player as usize] = model.list(Side::Player).rows.iter().position(|r| r.condition == Some(condition)).unwrap();
@@ -855,7 +861,7 @@ mod tests {
     #[test]
     fn the_parts_are_like_items_below_full_condition() {
         let (a, b, c, misc) = (FormId(1), FormId(2), FormId(3), FormId(4));
-        let forms = store(&[(1, ItemKind::Armor), (2, ItemKind::Armor), (3, ItemKind::Armor), (4, ItemKind::Misc)]);
+        let forms = world_of(store(&[(1, ItemKind::Armor), (2, ItemKind::Armor), (3, ItemKind::Armor), (4, ItemKind::Misc)]));
         let worn = Extra { equipped: true, ..at(0.5) };
         let groups = vec![(a, worn, 1), (a, at(0.3), 1), (b, at(0.4), 1), (b, Extra::default(), 1), (c, at(0.2), 1), (misc, Extra::default(), 3)];
         // Item 1 repaired by itself and item 2 (its list); item 3 is not on the list, and
@@ -882,7 +888,7 @@ mod tests {
     #[test]
     fn repair_kits_are_parts_of_a_weapon_only() {
         let (gun, coat, kit) = (FormId(1), FormId(2), FormId(3));
-        let forms = store(&[(1, ItemKind::Weapon), (2, ItemKind::Armor), (3, ItemKind::Misc)]);
+        let forms = world_of(store(&[(1, ItemKind::Weapon), (2, ItemKind::Armor), (3, ItemKind::Misc)]));
         let groups = vec![(gun, at(0.4), 1), (coat, at(0.4), 1), (kit, Extra::default(), 2)];
         let is_kit = |i: FormId| i == kit;
         let o = with_kits(offer(&groups, &forms, &[], gun, Pick::at(Some(0.4)), false).unwrap(), &groups, &forms, &is_kit);
@@ -902,7 +908,7 @@ mod tests {
     #[test]
     fn the_list_stays_open_until_full_or_out_of_parts() {
         let (a, b) = (FormId(1), FormId(2));
-        let forms = store(&[(1, ItemKind::Armor), (2, ItemKind::Armor)]);
+        let forms = world_of(store(&[(1, ItemKind::Armor), (2, ItemKind::Armor)]));
         let worn = Extra { equipped: true, ..at(0.5) };
         let o = offer(&[(a, worn, 1), (b, at(0.4), 2)], &forms, &[b], a, Pick::at(Some(0.5)), true).unwrap();
         // One of the two parts used, the item now at 0.7: one part left, the list stays.
@@ -924,7 +930,7 @@ mod tests {
     #[test]
     fn an_item_shown_as_full_is_not_repaired() {
         let (a, b) = (FormId(1), FormId(2));
-        let forms = store(&[(1, ItemKind::Armor), (2, ItemKind::Armor)]);
+        let forms = world_of(store(&[(1, ItemKind::Armor), (2, ItemKind::Armor)]));
         // AddItem's 99.9 %, with a worn part to hand: full, R does nothing.
         let added = offer(&[(a, at(ADDED), 1), (b, at(0.5), 1)], &forms, &[b], a, Pick::at(Some(ADDED)), false).unwrap();
         assert_eq!(added.parts.len(), 1);
@@ -937,7 +943,7 @@ mod tests {
     #[test]
     fn an_item_shown_as_full_is_not_a_part() {
         let (a, b, c) = (FormId(1), FormId(2), FormId(3));
-        let forms = store(&[(1, ItemKind::Armor), (2, ItemKind::Armor), (3, ItemKind::Armor)]);
+        let forms = world_of(store(&[(1, ItemKind::Armor), (2, ItemKind::Armor), (3, ItemKind::Armor)]));
         let groups = vec![(a, at(0.5), 1), (b, at(ADDED), 1), (b, at(SHOWN_FULL), 1), (c, at(JUST_BELOW), 1)];
         let o = offer(&groups, &forms, &[b, c], a, Pick::at(Some(0.5)), false).unwrap();
         assert_eq!(o.parts.iter().map(|p| (p.item, p.condition)).collect::<Vec<_>>(), vec![(c, JUST_BELOW)]);
@@ -950,7 +956,7 @@ mod tests {
     #[test]
     fn the_list_closes_on_reaching_what_shows_as_full() {
         let (a, b) = (FormId(1), FormId(2));
-        let forms = store(&[(1, ItemKind::Armor), (2, ItemKind::Armor)]);
+        let forms = world_of(store(&[(1, ItemKind::Armor), (2, ItemKind::Armor)]));
         let o = offer(&[(a, at(0.5), 1), (b, at(0.4), 3)], &forms, &[b], a, Pick::at(Some(0.5)), false).unwrap();
         // Parts are left in both: only the item's condition closes the list.
         let below = vec![(a, at(JUST_BELOW), 1), (b, at(0.4), 2)];
@@ -986,8 +992,8 @@ mod tests {
         world.add_item(FormId::PLAYER_REF, gun, 1).unwrap();
         world.add_item(FormId::PLAYER_REF, kit, 2).unwrap();
         let groups: Vec<_> = world.inventory_mut(FormId::PLAYER_REF).unwrap().groups().collect();
-        let base = offer(&groups, forms, &[], gun, Pick::at(Some(1.0)), false).unwrap();
-        let with_kit = with_kits(base, &groups, forms, &|id| id == kit);
+        let base = offer(&groups, &world, &[], gun, Pick::at(Some(1.0)), false).unwrap();
+        let with_kit = with_kits(base, &groups, &world, &|id| id == kit);
         assert_eq!(with_kit.parts.len(), 1);
         assert!(with_kit.parts[0].kit);
         assert!(!with_kit.usable(), "full-condition weapon is not normally repairable");

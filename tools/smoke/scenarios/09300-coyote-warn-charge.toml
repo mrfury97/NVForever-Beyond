@@ -1,0 +1,18 @@
+[[scenario]]
+name = "coyote-warn-charge"
+source = "issue #1073: a coyote warns the player head down (its h2h stance drawn while it warns), then charges on its h2h run, and never moves with no movement clip; a blow begun on the run shows on its head and neck over the run (docs/spec-notes/actors.md §8.10)"
+note = "VERGSCoyote6REF 0x00157B38 at the coyote-warning spot (as crippled-limp-creature, not crippled and with no test aid starting the fight): it warns twice and attacks about 15 s after its first warning (observer campaign warnings2). God mode: the coyote is Aggressive. Base game only, so no add-on start-up box holds the clock"
+areas = ["actors", "combat"]
+paths = ["engine/nvforever/src/creature_stance.rs", "engine/nvforever/src/attack_anims.rs", "engine/nvforever/src/locomotion.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--play", "--plugins", "FalloutNV.esm", "--pos=-59300,-753,9100", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+expect = [
+  { re = 'creature stance: .*00157B38 draws \(warning the player\)', label = "the coyote draws its stance to warn (head down)" },
+  { re = 'creature stance: .*00157B38 Drawn', label = "... and holds it drawn" },
+  { re = 'creature pace: VSpawnTier1CoyoteMed 0x00157B38 takes its alert stance', label = "it charges on its h2h set" },
+  { gap = ["00157B38 draws (warning the player)", "0x00157B38 takes its alert stance"], range = [1, 60], label = "the warning comes before the charge" },
+  { re = 'attack anims: 00157B38 plays', label = "it bites" },
+  { re = 'actor moves with no movement clip: .*00157B38', count = 0, label = "the coyote never moves with no movement clip showing (logged once per actor at its first such frame)" },
+  { re = '(?P<n>\d+) actor frames of a creature.s blow on its head and neck over its run', range = [1, 100000000], label = "its blows on the run show on its head and neck over the run (on main the whole clip, legs standing in the bite, while it ran on)" },
+]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "lod-night-diffuse"
+source = "#3096 (player report R-ZXT6AC4J): north of Goodsprings (-67758, 2867) at night the distant hills to the north and east were drawn flat white (the player wrote that they turned right on coming closer). A game terrain chunk is spawned only once no diffuse it draws is still loading, and a missing diffuse is drawn with a neutral fallback colour, never white, logged as 'drawn with the fallback colour (shape i bound to …): <path>: <error>' (engine/nvforever/src/lod.rs, world.md §7). On stock data no shape is drawn without its diffuse and no chunk takes the fallback"
+note = "UNRUN when written (2026-11-21). The report's cause is not confirmed: a fallback line here on stock data would name the texture and its error"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/lod.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_LOOK = "4:30:2,12:80:2", NVF_PLAY_TEST_SHOTS = "11:lod_night_north.png,19:lod_night_east.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67758,2867,8900", "--hour", "23"]
+run_seconds = 21
+expect = [
+  { re = 'distant LOD at the end: LOD chunks (\d+) ', range = [10, 100000], label = "the game's terrain chunks are drawn out to the reach" },
+  { re = 'distant LOD terrain surfaces: (\d+) chunks drawn with the fallback colour', range = [0, 0], label = "stock data: every chunk's diffuse loads, none takes the fallback colour" },
+  { re = 'distant LOD terrain surfaces: .*, (\d+) shapes drawn without a diffuse texture', range = [0, 0], label = "no distant terrain shape is drawn while its diffuse is still loading" },
+]
+forbid = ["drawn without its diffuse texture", { re = 'drawn with the fallback colour \(shape ', label = "no chunk drawn with the fallback colour on stock data" }]
+manual = "lod_night_north/east: the distant hills are as dark as the near ground at night, textured, never flat white"

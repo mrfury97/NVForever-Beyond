@@ -1,0 +1,26 @@
+[[scenario]]
+name = "seamless-door-chase"
+source = "#5771 (docs/design/seamless-doors.md §4, §5; the owner, 2026-12-06: \"does NPC behaviour still work the same when using doors?\"): with the Seamless doors row on, a hostile fighting the player stays behind a seamless door the player goes through, as at a load door (its fight and its search stay in its own place: fnv-ai alert.rs), and from the place left, staged behind the door, nobody detects, fights or hits the player, though the Bison Steve hotel's two floors share their coordinates"
+note = "seamless-door-interior's start (BisonSteve01, 100 units in front of the door 0x000D6FB0 to BisonSteve02, facing it), the row on from the start, packages on. At 0.2 s every Powder Ganger of both floors is killed but 0x000E375E (BisonSteve01, about 770 units away), whom StartCombat sets on the player at 0.5 s; god mode. The face aid puts the player back in front of the door at 4.7 s and E is pressed at 5 s (BisonSteve02 never drawn in the run: a held crossing). The body watch counts the ganger's bodies under each place's root"
+areas = ["combat", "ai", "activation"]
+paths = ["engine/nvforever/src/detection.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/use_weapon.rs", "engine/nvforever/src/anim_sounds.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/world.rs", "engine/nvforever/src/body_watch.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "crates/fnv-ai/src/alert.rs", "crates/fnv-game/src/combat_group.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_BODY_WATCH = "000E375E", NVF_PLAY_TEST_SCRIPT = "0.2:kill:0x000D7F3B,0.2:kill:0x000D7F3D,0.2:kill:0x000D7F54,0.2:kill:0x000E375C,0.2:kill:0x000E375D,0.2:kill:0x00172D3F,0.2:kill:0x000DA10B,0.2:kill:0x000DA10E,0.2:kill:0x000DA72A,0.2:kill:0x00176937,0.2:kill:0x00176938,0.2:kill:0x00176939,0.5:call:0x000E375E:StartCombat:player", NVF_PLAY_TEST_FACE = "4.7:000D6FB0", NVF_PLAY_TEST_ACTIVATE = "5" }
+args = ["--play", "--cell", "BisonSteve01", "--pos=-869,-2816,400", "--heading", "90", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'test aid: ready after [\d.]+ s', label = "the aids start once the game is fully loaded (chase)" },
+  { re = 'seamless: crossed 0x000D6FB0 into .* \(Held, ', label = "through the door: a held crossing (chase)" },
+  { re = 'body watch: Actor 000E375E \S*: 0 in the current place, 1 in the staged place', after = 'seamless: crossed 0x000D6FB0', label = "the ganger stays on the floor left, drawn there (chase)" },
+  { re = 'actor bodies summary: 0 references drawn by more than one body', label = "nobody drawn twice at the exit (chase)" },
+]
+order = [[
+  { re = 'npc combat: .*000E375E', label = "the ganger fights the player" },
+  { re = 'seamless: crossed 0x000D6FB0 into', label = "then the player goes through the door" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for interior 000D6FA8', label = "a loading screen into the floor beyond (chase)" },
+  { re = '000E375E.*: used door', label = "the ganger follows the player through the door (chase)" },
+  { re = 'combat: .* hits the player', after = 'seamless: crossed 0x000D6FB0', label = "a hit on the player from the floor left (chase)" },
+  { re = 'detection: (?:\S+ )?000E375E → the player', after = 'seamless: crossed 0x000D6FB0', label = "the ganger left behind measures the player (chase)" },
+  { re = 'alert: (?:\S+ )?000E375E \w+ → Combat', after = 'seamless: crossed 0x000D6FB0', label = "the ganger left behind takes up the fight again (chase)" },
+]

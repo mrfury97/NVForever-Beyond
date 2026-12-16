@@ -664,6 +664,110 @@ pub(crate) mod tests {
         }
     }
 
+    /// A controller game with the right stick's look (`crate::player::mouse_look`) after the
+    /// controls, for Toggle View's stick zoom (#8014).
+    fn stick_zoom_app() -> (App, Entity) {
+        use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+        let (mut app, pad) = playing_app(InputDevice::Controller);
+        app.init_resource::<crate::control::ControlLocks>()
+            .init_resource::<crate::furniture::PlayerSeat>()
+            .insert_resource(crate::player::Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .add_systems(Update, crate::player::mouse_look.after(crate::control::read_controls));
+        app.world_mut().spawn((PrimaryWindow, CursorOptions { grab_mode: CursorGrabMode::Confined, ..default() }));
+        app.update();
+        (app, pad)
+    }
+
+    fn right_stick(app: &mut App, pad: Entity, v: Vec2) {
+        let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+        g.analog_mut().set(GamepadAxis::RightStickX, v.x);
+        g.analog_mut().set(GamepadAxis::RightStickY, v.y);
+    }
+
+    fn pov_state(app: &App) -> (crate::control::Pov, f32, crate::control::Orbit, f32) {
+        let c = app.world().resource::<crate::control::PlayerControl>();
+        (c.pov, c.distance, c.orbit, app.world().resource::<crate::player::Player>().heading)
+    }
+
+    #[test]
+    fn toggle_view_tap_still_switches_the_view_on_a_controller() {
+        use crate::{bindings::Control, control::Pov};
+        let (mut app, pad) = stick_zoom_app();
+        for after in [Pov::Third, Pov::First] {
+            control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, true);
+            app.update();
+            app.update();
+            let (pov, _, orbit, _) = pov_state(&app);
+            assert!(orbit.held && !orbit.zooming && pov != after, "held, not yet switched");
+            control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, false);
+            app.update();
+            assert_eq!(pov_state(&app).0, after, "a tap switches the view");
+        }
+    }
+
+    #[test]
+    fn toggle_view_held_with_the_stick_zooms_and_letting_go_switches_nothing() {
+        use crate::{bindings::Control, control::{Pov, MAX_DISTANCE, MIN_DISTANCE}};
+        let (mut app, pad) = stick_zoom_app();
+        app.world_mut().resource_mut::<crate::control::PlayerControl>().pov = Pov::Third;
+        let (_, start, _, heading) = pov_state(&app);
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, true);
+        app.update();
+        // Back: farther out, the view and the player's heading untouched.
+        right_stick(&mut app, pad, Vec2::new(0.1, -1.0));
+        app.update();
+        app.update();
+        let (pov, d, orbit, h) = pov_state(&app);
+        assert!(orbit.zooming && !orbit.moved && d > start && pov == Pov::Third, "{orbit:?} {d}");
+        assert_eq!(h, heading, "the stick zooms instead of turning the player");
+        assert_eq!((orbit.yaw, orbit.pitch), (0.0, 0.0), "nor circling the camera");
+        for _ in 0..100 {
+            app.update();
+        }
+        assert_eq!(pov_state(&app).1, MAX_DISTANCE, "out to the usual maximum");
+        // A push to the side later in the same hold still zooms nothing and turns nothing.
+        right_stick(&mut app, pad, Vec2::new(1.0, 0.0));
+        app.update();
+        let (_, d, orbit, h) = pov_state(&app);
+        assert!(orbit.zooming && !orbit.moved && orbit.yaw == 0.0 && h == heading && d == MAX_DISTANCE);
+        right_stick(&mut app, pad, Vec2::ZERO);
+        app.update();
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, false);
+        app.update();
+        let (pov, d, orbit, _) = pov_state(&app);
+        assert!(pov == Pov::Third && d == MAX_DISTANCE && !orbit.held && !orbit.zooming, "letting go after a zoom does not toggle");
+        // Forward: closer, and on to first person at the near end; letting go keeps it.
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, true);
+        app.update();
+        right_stick(&mut app, pad, Vec2::new(0.0, 1.0));
+        for _ in 0..100 {
+            app.update();
+        }
+        let (pov, d, _, h) = pov_state(&app);
+        assert!(pov == Pov::First && d == MIN_DISTANCE && h == heading, "{pov:?} {d}");
+        right_stick(&mut app, pad, Vec2::ZERO);
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, false);
+        app.update();
+        assert_eq!(pov_state(&app).0, Pov::First, "letting go after zooming into first person does not toggle");
+    }
+
+    #[test]
+    fn toggle_view_held_with_the_stick_to_the_side_still_circles_the_camera() {
+        use crate::{bindings::Control, control::Pov};
+        let (mut app, pad) = stick_zoom_app();
+        app.world_mut().resource_mut::<crate::control::PlayerControl>().pov = Pov::Third;
+        let (_, start, _, heading) = pov_state(&app);
+        control_button(&mut app, pad, InputDevice::Controller, Control::TogglePov, true);
+        app.update();
+        right_stick(&mut app, pad, Vec2::new(1.0, 0.2));
+        app.update();
+        // Then forward in the same hold: the stick keeps circling, it does not zoom.
+        right_stick(&mut app, pad, Vec2::new(0.0, 1.0));
+        app.update();
+        let (_, d, orbit, h) = pov_state(&app);
+        assert!(orbit.moved && !orbit.zooming && orbit.yaw != 0.0 && d == start && h == heading, "{orbit:?}");
+    }
+
     #[test]
     fn manual_switching_cancels_ready_item_without_reloading_or_holstering() {
         use crate::{bindings::Control, control::PlayerControl};
@@ -760,7 +864,8 @@ pub(crate) mod tests {
         crate::bindings::set_device(app.world_mut(), InputDevice::Controller);
         assert_eq!(*app.world().resource::<PlayerControl>(), PlayerControl {
             orbit: Orbit { held: false, moved: false, ..before.orbit },
-            ready_held: None, aiming: false, trigger: false, ..before
+            // A toggled aim drops too, and waits for Block to be let go (#5952).
+            ready_held: None, aiming: false, aim_held: true, trigger: false, ..before
         });
     }
 

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "vats-classic-engine-screen"
+source = "fork owner 2026-11-10: the engine-drawn target screen stays as the fallback (docs/design/vats-classic.md §11)"
+note = "the same spot with the menu file switched off by its test aid (as [UI] VatsMenuFile=0): V finds the targets, the left button queues an attack, the right button takes it back and a second press leaves; the file is never built"
+areas = ["combat", "vats", "ui"]
+paths = ["engine/nvf-play/src/tiles/vats_menu.rs", "engine/nvf-play/src/vats_mode.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:mouse-left,12:mouse-right,12.5:mouse-right", NVF_PLAY_TEST_VATS_STYLE = "classic", NVF_PLAY_TEST_VATS_MENU_FILE = "0" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 16
+order = [[
+  { text = "tiles: VATSMenu not drawn from its file (test aid NVF_PLAY_TEST_VATS_MENU_FILE)", label = "the switch is off" },
+  { re = 'vats mode: classic: \d+ targets, [0-9A-F]{8} selected', label = "the targets are found" },
+  { re = 'vats mode: marked .* mark 1; 26 AP reserved', label = "the left button queues an attack" },
+  { re = 'vats mode: unmarked .*, 0 marks left', label = "the right button takes it back" },
+  { re = 'vats mode: off \(0 shots fired, 0 AP spent; right click with no marks\)', label = "and with none queued it leaves" },
+]]
+forbid = [{ text = "ui: built VATSMenu", label = "the menu file was built" }]

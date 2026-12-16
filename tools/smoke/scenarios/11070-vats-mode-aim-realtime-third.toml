@@ -1,0 +1,15 @@
+[[scenario]]
+name = "vats-mode-aim-realtime-third"
+source = "#6873 (owner): while VATS mode marks, the player's own aim down the sights runs on real time, the aim clips in third person too (docs/design/vats-mode.md §4, §11.5)"
+note = "vats-mode-aim-realtime in third person (view at 3.2 s), where the body's aim clips cross over to the sights clips: V at 10 s, the right button held from 10.25 for 0.1 s of game time (2 s real) while marking, V at 10.4 leaves. On the slowed clock the cross-over took 20 times its usual time"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvforever/src/player_body.rs", "engine/nvf-assets/src/anim_blend.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,3.2:view,4.5:reload", NVF_PLAY_TEST_KEYS = "10:v,10.25:mouse-right:0.1,10.4:v", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 22
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver', label = "V enters VATS mode in third person" },
+  { re = 'vats mode: sights up while marking in (?P<n>[\d.]+) s real time \(\S+ s game time, third person\)', range = [0, 1.5], label = "the body's aim clips cross over at their usual pace in real time while marking" },
+  { re = 'vats mode: off \(0 shots fired', label = "V leaves without firing" },
+]]
+forbid = [{ re = 'vats mode: unmarked', label = "a held right click is no unmark" }]

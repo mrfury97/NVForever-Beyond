@@ -1,0 +1,10 @@
+[[scenario]]
+name = "c4-save-load"
+source = "#1986: the C-4 charge saved at rest by c4-save-write is there after the load and goes off when its owner detonates placed explosives"
+note = "DetonatePlacedExplosives through the console (the detonator's OnFire script calls the same function)"
+areas = ["combat", "save"]
+paths = ["engine/nvf-play/src/mines.rs", "crates/fnv-combat/src/projectile.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "c4-save-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "12:player.detonateplacedexplosives;13:close" }
+args = ["--play", "--load", "smoke-c4", "--no-voice", "--no-messages"]
+run_seconds = 18
+order = [[{ re = 'load: restored .*smoke-c4\.nvfsave', label = "the save is restored" }, { re = 'combat: 0x00000014 detonates placed explosives: 1', label = "the saved charge is set off" }, { re = 'combat: explosion C4Explosion at', label = "it explodes" }]]

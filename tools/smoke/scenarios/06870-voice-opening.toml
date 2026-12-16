@@ -1,0 +1,14 @@
+# ------------------------------------------------------------------ playtest list 4: dialogue and message boxes
+
+[[scenario]]
+name = "voice-opening"
+source = "owner playtest list 4 item 1: Doc Mitchell's opening lines are voiced (docs/spec-notes/voice.md; nvf-play voice.rs speaker_place)"
+areas = ["voice", "dialogue"]
+paths = ["engine/nvf-play/src/voice.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--play", "--new-game"]
+run_seconds = 30
+expect = [
+  { re = 'voice: playing \S+vcg01_vcg01intro_00104bee_1\.ogg \([\d.]+ s\) DocMitchellREF line 0x00104BEE response 1 at \d+ units, gain [\d.]+$', label = "Doc Mitchell's first opening line heard where he stands" },
+  { re = 'voice summary: \d+ responses started with a file, \d+ without one, 0 started out of the player.s hearing' },
+]

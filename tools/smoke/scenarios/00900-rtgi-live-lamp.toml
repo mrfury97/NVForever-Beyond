@@ -1,0 +1,40 @@
+[[scenario]]
+name = "rtgi-live-lamp"
+source = "[design, #3009] docs/design/rtgi-live.md: with the entry's switch on (live updates with it), Doc Mitchell's house from a start, the lamp nearest the camera put out of sight 10 s after the visit is shown lit and back at 18 s (test aid NVF_PLAY_DEBUG_RTGI_LIVE_LAMP): each a light accepted at once and one round of every point; each round read back (test aid NVF_PLAY_DEBUG_RTGI_LIVE_CHECK) and passed, the second giving the entry's volume again"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. Times and batch counts are said, not judged."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/rtgi_collect/assemble.rs", "engine/nvf-rtgi-live/src/**",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_CHECK = "1", NVF_PLAY_DEBUG_RTGI_LIVE_LAMP = "10:18", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  "rtgi live: the device: admitted",
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the house lit at its entry" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_LAMP: [0-9A-F]{8} visit 0: lamp \S+ out of sight', label = "the lamp goes" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: light 1 accepted in frame \d+: a lamp came or went', label = "its light accepted at once" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: round 1: light 1 .*, \d+ points in \d+ batches', label = "one round of every point" },
+  { re = 'rtgi live: check: [0-9A-F]{8} visit 0 round 1: PASS', label = "the round written whole" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_LAMP: [0-9A-F]{8} visit 0: lamp \S+ back', label = "the lamp comes back" },
+  { re = "rtgi live: [0-9A-F]{8} visit 0: light 2 accepted in frame \\d+: a lamp came or went, \\d+ lamps, the entry's light again", label = "the entry's light again" },
+  { re = "rtgi live: [0-9A-F]{8} visit 0: round 2: light 2 \\(the entry's\\)", label = "its round" },
+  { re = "rtgi live: check: [0-9A-F]{8} visit 0 round 2: PASS: .*the entry's light: within .*: yes", label = "the entry's volume again, within the gates" },
+]]
+expect = [
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: ready', count = 1, label = "the points made beside the texture, once" },
+  { re = 'rtgi live: check: [0-9A-F]{8} visit 0 round 1: PASS: \d+ points, 0 skipped, 0 not written, 0 stray texels, 0 fixed channels wrong, 0 not finite; (?P<n>\d+) changed', range = [1, 65536], label = "the lamp's going changed points" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: round \d+: ', count = 2, label = "a round for each change, and no other" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: light \d+ accepted', count = 2, label = "two lights accepted, no other" },
+  { re = 'rtgi live: in this run \d+ lights accepted, \d+ rounds, \d+ batches, (?P<n>\d+) readbacks', range = [2, 1000], label = "the exit's line" },
+]
+forbid = [
+  { re = 'rtgi live: check: .*(FAIL|INCOMPLETE)', label = "a round not written whole, or not read back" },
+  { re = 'rtgi live: .*refused', label = "live updates refused" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the house falls back to the stock light" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (live lamp)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the live updates' work (live lamp)" },
+  { text = "GPU validation error", label = "a validation error with the live updates' work (live lamp)" },
+]

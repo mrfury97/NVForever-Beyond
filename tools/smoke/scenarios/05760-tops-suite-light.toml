@@ -1,0 +1,14 @@
+[[scenario]]
+name = "tops-suite-light"
+source = "docs/spec-notes/world.md §8 \"Interior XCLW is not water\" (issue #1078): 2ETopsPresidentialSuite, XCLW 14,095.9 above all its references; from the lift door (1990, 1216, 8040) looking east at 21:00, as the original's frame tops_suite_door_east (2026-11-06, private)"
+areas = ["rendering", "water"]
+paths = ["engine/nvforever/src/underwater.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "8:tops_suite_east.png" }
+args = ["--play", "--cell", "2ETopsPresidentialSuite", "--pos=1990,1216,8040", "--heading", "90", "--hour", "21", "--no-voice", "--no-messages"]
+run_seconds = 10
+manual = "tops_suite_east.png against the original's tops_suite_door_east frame: bar, pillars, the far wall's bands and posters, the sofa and rug all readable; a little darker than the original is fine (interior brightness, owner 2026-10-27)"
+expect = [
+  { text = "interior lighting: fog 64..6500 power 0.80", label = "the suite's fog (template near/far, own power)" },
+  { re = 'test aid: screenshot .*tops_suite_east\.png', label = "the suite frame is saved" },
+]
+forbid = [{ text = "underwater: the camera is under water", label = "the cell's XCLW taken for water over the camera" }]

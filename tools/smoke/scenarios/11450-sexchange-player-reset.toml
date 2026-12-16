@@ -1,0 +1,15 @@
+[[scenario]]
+name = "sexchange-player-reset"
+source = "outstanding.md §1 row 11: the opening's SexChange with reset (VCG01) gives the player the race's first starting face for the new sex; AgeRace -1 then 1 (VCG00 stage 5) leaves the player's race as it was (docs/spec-notes/appearance-changes.md)"
+areas = ["scripts", "console", "chargen"]
+paths = ["crates/fnv-game/src/appearance.rs", "engine/nvforever/src/appearance.rs", "engine/nvforever/src/player_body.rs", "engine/nvf-play/src/creator.rs", "engine/nvf-play/src/creator/model.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "14:player.sexchange female 1;14.5:getpcissex female;15:player.agerace -1;15.3:player.agerace 1;15.6:player.getisrace Caucasian;16:close", NVF_PLAY_TEST_SHOTS = "18:sexchange_player.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = "appearance: the player's face reset to the first starting face of .* female", label = "reset gives the race's first female starting face" },
+  { re = 'appearance: the player is now .* female; the body is rebuilt', label = "the player's body is rebuilt as a woman" },
+  { re = 'GetPCIsSex.*>> 1\.00', label = "GetPCIsSex reads the new sex" },
+  { re = 'GetIsRace.*>> 1\.00', label = "younger then older comes back to the same race" },
+]
+manual = "sexchange_player.png: the player's hands and body are a woman's (first person)"

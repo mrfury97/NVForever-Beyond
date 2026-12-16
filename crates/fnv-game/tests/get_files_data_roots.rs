@@ -87,6 +87,29 @@ fn with_game(f: impl FnOnce(&mut Game<'_>)) {
     f(&mut game);
 }
 
+/// Two games over the same data and the same process-wide roots.
+fn with_two_games(f: impl FnOnce(&mut Game<'_>, &mut Game<'_>)) {
+    let bytes = tes4();
+    let plugins = [Plugin::parse(&bytes, "OwnedFileQuery.esm".into()).unwrap()];
+    let order = LoadOrder::new(&plugins).unwrap();
+    let schemas = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let schema = Schema::load_dir(schemas.join("fnv")).unwrap();
+    let functions = schemas.join("script/functions.json");
+    let catalogue = serde_json::from_slice(&std::fs::read(&functions).unwrap()).unwrap();
+    let forms = FormStore::build(&order, &schema);
+    let refs = RefTable::build(&order, &schema);
+    let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
+    let mut a = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    let mut b = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    f(&mut a, &mut b);
+}
+
+/// A function body's value (`SetFunctionValue`), `array_var a` declared.
+fn run(game: &mut Game<'_>, body: &str) -> XVal {
+    let source = format!("array_var a\nBegin Function {{}}\n{body}\nEnd\n");
+    game.run_query(&source, Default::default()).unwrap_or_else(|error| panic!("{source}: {error}"))
+}
+
 fn query(game: &mut Game<'_>, call: &str, result: &str) -> XVal {
     let source = format!("array_var a\nBegin Function {{}}\nlet a := {call}\nSetFunctionValue ({result})\nEnd\n");
     game.run_query(&source, Default::default()).unwrap_or_else(|error| panic!("{source}: {error}"))
@@ -181,6 +204,12 @@ fn model_queries_keep_file_fallback_until_a_reference_tree_is_published() {
         assert_eq!(has(game, "OwnedModel", ""), XVal::Num(0.0));
         assert_eq!(has(game, "OwnedRefA", ""), XVal::Num(0.0));
         assert_eq!(reads.lock().unwrap().len(), before_empty + 2, "base and cold empty queries retain their existing file consumer");
+        // A name already asked of the same file is answered without reading it again
+        // [observed: 2026-12-12, the script profiler, ModelHasBlock 120 µs a call].
+        let before_repeat = reads.lock().unwrap().len();
+        assert_eq!(has(game, "OwnedModel", "FileBlock"), XVal::Num(1.0));
+        assert_eq!(has(game, "OwnedRefA", "Absent"), XVal::Num(0.0));
+        assert_eq!(reads.lock().unwrap().len(), before_repeat, "repeated names reuse the file's answer");
         let before = reads.lock().unwrap().len();
         game.scene.set_tree(FIRST, tree("SceneBlock"));
         assert_eq!(has(game, "OwnedRefA", "SceneBlock"), XVal::Num(1.0));
@@ -193,6 +222,67 @@ fn model_queries_keep_file_fallback_until_a_reference_tree_is_published() {
         game.world.set_deleted(FIRST, true).unwrap();
         assert_eq!(has(game, "OwnedRefA", "FileBlock"), XVal::Num(1.0), "retain the previous deleted-reference file lookup");
         assert_eq!(has(game, "57005", "FileBlock"), XVal::Num(0.0));
+        // New read roots: the file is asked again and its new names answer.
+        mod_files::update_roots(|roots| roots.reader = Some(std::sync::Arc::new(|path: &str| {
+            let name = b"SwappedBlock";
+            (path == "meshes\\Owned/base.nif").then(|| [(name.len() as u32).to_le_bytes().as_slice(), name].concat())
+        })));
+        assert_eq!(has(game, "OwnedModel", "FileBlock"), XVal::Num(0.0), "the old roots' answer is not kept");
+        assert_eq!(has(game, "OwnedModel", "SwappedBlock"), XVal::Num(1.0));
+    });
+    files.unchanged();
+}
+
+/// The file questions keep what they saw on disk (`mod_files::DiskIndex`) and the INI
+/// readers the texts they read (`ModFiles::read_ini`) [observed: 2026-12-12, the script
+/// profiler: FileExists 650 µs, GetFilesInFolder 380 µs, GetINIFloat 80–220 µs a call].
+/// Asked again, they answer the same; after a write into NVForever's layer, by another
+/// game whose session writes the first does not hold, they answer from the new files.
+#[test]
+fn kept_file_answers_repeat_and_follow_a_write_into_the_layer() {
+    let files = Files::new();
+    let layer = files.root.join("layer");
+    std::fs::create_dir_all(files.root.join("game/Data/Config")).unwrap();
+    std::fs::write(files.root.join("game/Data/Config/OwnedCache.ini"), "[Main]\r\nfValue=3\r\nsName=Before\r\n[Other]\r\nfX=1\r\n").unwrap();
+    mod_files::update_roots(|r| r.write = Some(layer.clone()));
+    with_two_games(|reader, writer| {
+        // Twice each: the second answer comes from what the first kept.
+        for _ in 0..2 {
+            assert_eq!(run(reader, r#"SetFunctionValue (GetINIFloat "Main:fValue" "OwnedCache.ini")"#), XVal::Num(3.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (GetINIString "Main:sName" "OwnedCache.ini")"#), XVal::Str("Before".into()));
+            assert_eq!(run(reader, r#"let a := GetINISectionNames "OwnedCache.ini"
+SetFunctionValue (ar_Size a)"#), XVal::Num(2.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (GetModINISetting "OwnedCache/Main/fValue")"#), XVal::Num(3.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (GetINIFloat "Main:fValue" "OwnedMissing.ini")"#), XVal::Num(0.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (FileExists "root.ini")"#), XVal::Num(1.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (FileExists "OwnedTop.txt")"#), XVal::Num(0.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (FileExists "allowed/VALID.ini")"#), XVal::Num(1.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (FileExists "Allowed/OwnedNew.txt")"#), XVal::Num(0.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (FileExists "Allowed/Nested" 1)"#), XVal::Num(1.0));
+            assert_eq!(run(reader, r#"SetFunctionValue (FileExists "Allowed/OwnedFolder" 1)"#), XVal::Num(0.0));
+            assert_eq!(query(reader, "GetFilesInFolder \"Allowed\"", "ar_Size a"), XVal::Num(5.0));
+            assert_eq!(query(reader, "GetFoldersInFolder \"Allowed\"", "ar_Size a"), XVal::Num(3.0));
+        }
+
+        // The other game writes into NVForever's layer (the write root, read first).
+        run(writer, r#"SetINIFloat "Main:fValue" 7 "OwnedCache.ini""#);
+        run(writer, r#"let a := ar_List "x"
+pWriteFileAlt "OwnedTop.txt" a
+pWriteFileAlt "Allowed/OwnedNew.txt" a
+pWriteFileAlt "Allowed/OwnedFolder/inside.txt" a"#);
+        assert!(layer.join("Config").join("OwnedCache.ini").is_file());
+        assert!(layer.join("Allowed").join("OwnedNew.txt").is_file());
+
+        assert_eq!(run(reader, r#"SetFunctionValue (GetINIFloat "Main:fValue" "OwnedCache.ini")"#), XVal::Num(7.0));
+        assert_eq!(run(reader, r#"SetFunctionValue (GetModINISetting "OwnedCache/Main/fValue")"#), XVal::Num(7.0));
+        assert_eq!(run(reader, r#"SetFunctionValue (FileExists "OwnedTop.txt")"#), XVal::Num(1.0));
+        assert_eq!(run(reader, r#"SetFunctionValue (FileExists "Allowed/OwnedNew.txt")"#), XVal::Num(1.0));
+        assert_eq!(run(reader, r#"SetFunctionValue (FileExists "Allowed/OwnedFolder" 1)"#), XVal::Num(1.0));
+        assert_eq!(query(reader, "GetFilesInFolder \"Allowed\"", "ar_Size a"), XVal::Num(6.0));
+        assert_eq!(query(reader, "GetFoldersInFolder \"Allowed\"", "ar_Size a"), XVal::Num(4.0));
+
+        // The writing game reads its own write back too.
+        assert_eq!(run(writer, r#"SetFunctionValue (GetINIFloat "Main:fValue" "OwnedCache.ini")"#), XVal::Num(7.0));
     });
     files.unchanged();
 }

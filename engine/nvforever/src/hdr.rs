@@ -1,8 +1,9 @@
 //! HDR output on an HDR screen (docs/design/hdr-output.md): the Display page's HDR rows (switched
 //! live, with no restart; the calibration rows too), or `NVF_HDR=1` for a run.
 //!
-//! - The window's surface is `Rgba16Float`, which wgpu's `SurfaceColorSpace::Auto` makes
-//!   scRGB (vendored bevy_render `view/window/mod.rs`).
+//! - The window's surface is `Rgba16Float` in scRGB (extended linear sRGB), asked for by name;
+//!   a surface that offers fp16 in no scRGB stays SDR, as one with no fp16 (vendored
+//!   bevy_render `view/window/mod.rs` `nvf_hdr_color_space`, #6256).
 //! - The main view stays fp16 (graphics.rs) and keeps light above 1: the tonemapping pass
 //!   leaves out the SDR clip (lights.rs `GAME_HDR`) and the grade carries that light
 //!   (imagespace.wesl).
@@ -471,6 +472,31 @@ fn bytemuck_bytes(v: &[f32; 8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only scRGB makes an HDR surface (vendored bevy_render `view/window/mod.rs`
+    /// `nvf_hdr_color_space`, #6256): fp16 offered in sRGB only (what `Auto` would fall back
+    /// to, clipping above 1.0), only in PQ or HLG (no PQ encode here), or not at all stays SDR.
+    #[test]
+    fn only_an_scrgb_surface_counts_as_hdr() {
+        use bevy::render::view::window::nvf_hdr_color_space as hdr;
+        use wgpu::{SurfaceColorSpace as S, SurfaceColorSpaces as Set};
+        assert_eq!(hdr(Set::SRGB | Set::EXTENDED_SRGB_LINEAR), Some(S::ExtendedSrgbLinear));
+        assert_eq!(hdr(Set::EXTENDED_SRGB_LINEAR | Set::BT2100_PQ), Some(S::ExtendedSrgbLinear));
+        assert_eq!(hdr(Set::SRGB), None);
+        assert_eq!(hdr(Set::BT2100_PQ), None);
+        assert_eq!(hdr(Set::SRGB | Set::EXTENDED_SRGB | Set::BT2100_HLG), None);
+        assert_eq!(hdr(Set::empty()), None);
+    }
+
+    /// The fp16 surface names scRGB, never `Auto`, so it cannot become sRGB unseen (#6256);
+    /// the SDR formats keep `Auto` (sRGB).
+    #[test]
+    fn the_hdr_surface_asks_for_scrgb_by_name() {
+        use bevy::render::view::window::nvf_color_space;
+        assert_eq!(nvf_color_space(TextureFormat::Rgba16Float), wgpu::SurfaceColorSpace::ExtendedSrgbLinear);
+        assert_eq!(nvf_color_space(TextureFormat::Bgra8UnormSrgb), wgpu::SurfaceColorSpace::Auto);
+        assert_eq!(nvf_color_space(TextureFormat::Rgba8UnormSrgb), wgpu::SurfaceColorSpace::Auto);
+    }
 
     /// CPU mirror of hdr_expand.wesl's highlight expansion and light-source shoulder (no hue
     /// restore), in units of the picture's white: `peak` over paper white, `amount` the

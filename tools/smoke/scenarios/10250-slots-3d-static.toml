@@ -1,0 +1,15 @@
+[[scenario]]
+name = "slots-3d-static"
+source = "Slot machines, part B (engine/nvforever/src/slots_view.rs): an Atomic Wrangler slot machine of the static model Slot_Machine02.nif (vWranglerSlot02, has no reel nodes: the drums stand at the vanilla cabinet's reel places; a win of three bells and a loss; screenshots. Activated at 30.5 s: since part A the player first sits on the machine's stool (about 3 s), and the menu must be open before the help is closed at 36 s, or the help stays up and no spin is made"
+areas = ["slots", "menus"]
+paths = ["engine/nvforever/src/slots_view.rs", "engine/nvf-play/src/slots/machines.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00119EC0", NVF_PLAY_TEST_SCRIPT = "30.5:activate:0x00119EC0", NVF_PLAY_TEST_SLOTS = "18:chips:200:144C42,36:help,37:bet:5,39.5:reels:1-1-1,40:spin,46:reels:2-3-4,49:spin,55.5:exit", NVF_PLAY_TEST_SHOTS = "37:slots3d_static_reels.png,41.2:slots3d_static_spin.png,44.95:slots3d_static_win.png,50.3:slots3d_static_spin2.png,54.1:slots3d_static_loss.png" }
+args = ["--cell", "FreesideAtomicWrangler", "--play", "--no-voice"]
+run_seconds = 59
+order = [[
+  "slots: the machine is 00119EC0",
+  "slots view: drums on 00119EC0 (the cabinet's reel places (static model)",
+  "slots: the reels stop on Bell Bell Bell: Three bells pays 10 x 5 = 50 chips",
+  "slots: the reels stop on BAR Seven Lemon: nothing",
+  "slots: closed (the player left)",
+]]

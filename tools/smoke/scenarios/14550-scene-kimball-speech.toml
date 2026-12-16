@@ -1,0 +1,33 @@
+[[scenario]]
+name = "scene-kimball-speech"
+source = "You'll Know It When It Happens (VMQ03a) in play: Kimball's visit and speech at Hoover Dam, which the headless walkthrough crates/fnv-game/walkthrough/ncr.actions.json stands in with package events (soft stalls 4 and 5 of docs/handoff/mq-walkthrough-2026-10-27.md)"
+note = "stand-ins by the aid, each a line the chain says too: Moore's send-off 0x00136DCE (VMQ05 60, VMQ03a 10, the speech quest started), Graham's goodbye 0x001446A7 (VMQ03aTimer: the night passes, Moore is moved to the pad marker) and Graham's go line 0x0014469F (VMQ03a 20, the vertibird called in). The player waits at the pad (VHDMooreVertibirdMarkerREF). By the game's own means: the vertibird lands and Kimball steps out; Moore walks her patrol (VHDColonelMooreGotoPodiumPackage) out of the deck and along the dam to VHDKimballSpeechMarkerREF with Kimball following; the marker's patrol script adds VHDMooreSpeechPackage, whose OnPackageDone starts her introduction (SayTo); her SayToDone gives Kimball VHDKimballSpeechPackage, his speech runs line by line to its last line 0x00140A32, then he walks back to the vertibird and its take-off sets VMQ03a 100. Only Kimball and Moore run packages; the Legion roof sniper the speech enables (VHDLegionSniperREF) is killed by the console at 165 s (no killer: the player's kill would be judged a murder by the NCR guards, see the report of 2026-10-28), after it is enabled and before the speech line that starts the assassination (0x00140A28 sets AssassinAttack 1, which keeps Kimball off VHDKimballGotoVertibirdPackage): the fight as kill, as in the chain. Before the fix in fnv-nav obstacles.rs (2026-10-28) the sandbag 0x00168F64 cut the deck between patrol points 0x001377C5 and 0x001377C6 and Moore went back to her office"
+areas = ["quests", "scripts", "dialogue", "ai", "nav"]
+paths = ["crates/fnv-nav/src/obstacles.rs", "crates/fnv-nav/src/graph.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-game/src/ai.rs", "crates/fnv-game/src/dialogue.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/object_anims.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:info:0x00136DCE:VHDColonelMooreREF,6:info:0x001446A7:VHDCaptainGrahamREF,20:info:0x0014469F:VHDCaptainGrahamREF", NVF_PLAY_TEST_CONSOLE = "165:0012FCEE.kill;165.3:close" }
+args = ["--play", "--world", "WastelandNV", "--pos=67236,19116,5101", "--npc-packages", "VHDKimballREF,VHDColonelMooreREF", "--hour", "9", "--no-voice", "--no-messages"]
+run_seconds = 620
+order = [[
+  { text = "script: VMQ03a stage 20 set", label = "Graham's go line sets VMQ03a 20 and calls the vertibird in" },
+  { text = "script: VHDKimballREF enabled", label = "the vertibird lands and Kimball steps out" },
+  { text = "VHDColonelMooreREF: package VHDColonelMooreGotoPodiumPackage", label = "Moore sets off on her patrol to the podium" },
+  { text = "VHDKimballREF: package VHDKimballFollowMoorePackage", label = "Kimball follows her" },
+  { re = 'VHDColonelMooreREF: walks to .* \(patrol point 0x001377C6\)', label = "she gets past the sandbag 0x00168F64 on the deck" },
+  { re = 'VHDColonelMooreREF: waits \d+s at patrol point VHDKimballSpeechMarkerREF', label = "and reaches the speech marker" },
+  { text = "script: VHDColonelMooreREF says 0x00145EB3", label = "Moore's introduction (her speech package's OnPackageDone, logged after the block's SayTo)" },
+  { text = "script: VHDColonelMooreREF says 0x00145EB4", label = "its last line" },
+  { text = "VHDKimballREF: package VHDKimballSpeechPackage", label = "Kimball goes to the podium" },
+  { text = "script: VHDKimballREF says 0x00130C6E", label = "his speech starts" },
+  { text = "console: > 0012FCEE.kill", label = "the roof sniper is killed (stand-in for the fight)" },
+  { text = "script: VHDKimballREF says 0x00140A32", label = "and runs to its last line" },
+  { text = "VHDKimballREF: package VHDKimballGotoVertibirdPackage", label = "he walks back to the vertibird" },
+  { text = "script: VMQ03a stage 100 set", label = "the take-off sets VMQ03a 100" },
+]]
+expect = [
+  { text = "script: OnPackageDone of FalloutNV.esm|SCPT 0x00145EC2 ran on Some(0x001206FE)", label = "the marker's speech package done: her introduction starts" },
+]
+forbid = [
+  { re = 'VHDColonelMooreREF: cannot reach', label = "Moore finds no way to the podium" },
+  { re = 'script: VMQ03a stage (110|120|200) set', label = "the visit fails or is cancelled" },
+  { re = 'combat group: .* alarms VHDKimballREF 0x0012FCD2 about the player', label = "the NCR turn on the player" },
+]

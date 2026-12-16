@@ -749,7 +749,10 @@ impl SpecializedMeshPipeline for Wireframe3dPipeline {
         key: Self::Key,
         layout: &MeshVertexBufferLayoutRef,
     ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
-        let mut descriptor = self.mesh_pipeline.specialize(key.mesh_key, layout)?;
+        // NVForever surface buffer (engine/vendor/README.md): the wireframe pass attaches the
+        // main target alone, so its pipelines never take the buffer's targets.
+        let mesh_key = key.mesh_key - MeshPipelineKey::NVF_SURFACE_BUFFER;
+        let mut descriptor = self.mesh_pipeline.specialize(mesh_key, layout)?;
 
         if key.xray_mode {
             descriptor.primitive.cull_mode = None;

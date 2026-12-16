@@ -321,13 +321,48 @@ impl Game<'_> {
     }
 }
 
+/// How a non-serialized Code Mods 0.2 actor-value override layer combines with the
+/// accumulated value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AvLayerMode {
+    Add,
+    Multiply,
+    Override,
+}
+
+/// One active non-serialized Code Mods 0.2 actor-value override layer on `Game`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AvLayer {
+    pub priority: i32,
+    pub load_ordinal: usize,
+    pub mod_id: String,
+    pub name: String,
+    pub weight: f32,
+    pub mode: AvLayerMode,
+    pub value: f32,
+}
+
+/// Fold ordered non-serialized actor-value layers onto `base` and clamp into `0.0..=max_val`.
+pub fn fold_av_layers(base: f64, layers: &[AvLayer], max_val: f32) -> f64 {
+    let mut cur = base as f32;
+    for layer in layers {
+        cur = match layer.mode {
+            AvLayerMode::Add => cur + layer.weight * layer.value,
+            AvLayerMode::Multiply => cur * (1.0 + layer.weight * (layer.value - 1.0)),
+            AvLayerMode::Override => cur + layer.weight * (layer.value - cur),
+        };
+    }
+    f64::from(cur.round().clamp(0.0, max_val))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::combat_style_session_tests::{fixture, game};
     use crate::game::{menus, GameSnapshot};
-    use fnv_sim::World;
-
+    use crate::GameData;
+    use fnv_esm::{LoadOrder, Plugin, Schema};
+    use fnv_sim::{FormStore, RefTable, World};
     #[test]
     fn message_box_save_restore_keeps_the_pipboy_and_any_vanilla_box() {
         let fixture = fixture();
@@ -409,5 +444,318 @@ mod tests {
         assert_eq!(state.reserve_box(33, 103), Some(3));
         assert_eq!(state.purge_instance(33), [103]);
         assert_eq!(state.unanswered_boxes, 0);
+    }
+
+    struct ActorFixture {
+        data: GameData,
+        forms: FormStore,
+        refs: RefTable,
+    }
+
+    const LAYER_NPC_BASE: FormId = FormId(0x200);
+    const LAYER_BOONE_BASE: FormId = FormId(0x201);
+    const LAYER_CELL: FormId = FormId(0x300);
+    const LAYER_NPC_REF: FormId = FormId(0x400);
+    const LAYER_BOONE_REF: FormId = FormId(0x401);
+
+    fn actor_fixture() -> ActorFixture {
+        use crate::common::{group, record, sub, tes4, top, z};
+
+        let aidt = |agg: u8, conf: u8| {
+            let mut d = vec![agg, conf, 50, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            d.extend(0i32.to_le_bytes());
+            sub(b"AIDT", d)
+        };
+        let npcs = [
+            record(
+                b"NPC_",
+                0,
+                0x7,
+                &[sub(b"EDID", z("Player")), aidt(0, 2)],
+            ),
+            record(
+                b"NPC_",
+                0,
+                LAYER_NPC_BASE.0,
+                &[sub(b"EDID", z("LayerTestNpc")), aidt(1, 2)],
+            ),
+            record(
+                b"NPC_",
+                0,
+                LAYER_BOONE_BASE.0,
+                &[sub(b"EDID", z("BooneTestNpc")), aidt(1, 3)],
+            ),
+        ]
+        .concat();
+        let cell = record(
+            b"CELL",
+            0,
+            LAYER_CELL.0,
+            &[sub(b"EDID", z("LayerTestCell"))],
+        );
+        let placed = |fid: FormId, base: FormId| {
+            record(
+                b"ACHR",
+                0,
+                fid.0,
+                &[
+                    sub(b"NAME", base.0.to_le_bytes().to_vec()),
+                    sub(b"DATA", vec![0; 24]),
+                ],
+            )
+        };
+        let refs = [
+            placed(LAYER_NPC_REF, LAYER_NPC_BASE),
+            placed(LAYER_BOONE_REF, LAYER_BOONE_BASE),
+        ]
+        .concat();
+        let children = group(
+            LAYER_CELL.0.to_le_bytes(),
+            6,
+            &group(LAYER_CELL.0.to_le_bytes(), 9, &refs),
+        );
+        let bytes = [
+            tes4(),
+            top(b"NPC_", &npcs),
+            top(
+                b"CELL",
+                &group(
+                    0i32.to_le_bytes(),
+                    2,
+                    &group(0i32.to_le_bytes(), 3, &[cell, children].concat()),
+                ),
+            ),
+        ]
+        .concat();
+
+        let plugins = [Plugin::parse(&bytes, "CodeModActorLayers.esm".into()).unwrap()];
+        let lo = LoadOrder::new(&plugins).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+        let schema = Schema::load_dir(root.join("fnv")).unwrap();
+        let path = root.join("script/functions.json");
+        let catalogue = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let forms = FormStore::build(&lo, &schema);
+        let refs = RefTable::build(&lo, &schema);
+        let data = GameData::build(
+            &lo,
+            &schema,
+            fnv_script::FunctionTable::load(&path).unwrap(),
+            &catalogue,
+            &refs,
+        );
+        ActorFixture { data, forms, refs }
+    }
+
+    #[test]
+    fn nonpersistent_av_layers_preserve_vanilla_base_and_later_vanilla_edits_across_save_restore() {
+        use crate::actor_values::{AGGRESSION, CONFIDENCE};
+        use crate::functions::actor::{
+            actor_value, inspect_actor_value, inspect_actor_value_base,
+        };
+        use crate::game::{GameConfig, RunCtx};
+
+        let f = actor_fixture();
+        let mut g = Game::new(
+            &f.data,
+            World::new(&f.forms, &f.refs, fnv_sim::SimConfig::default()),
+            GameConfig {
+                strict: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(inspect_actor_value(&g, LAYER_NPC_REF, AGGRESSION).unwrap(), 1.0);
+        assert_eq!(inspect_actor_value(&g, LAYER_NPC_REF, CONFIDENCE).unwrap(), 2.0);
+        assert_eq!(g.aggression_of(LAYER_NPC_REF), 1.0);
+
+        // Stack two overlapping Aggression layers (`Override 3` + `Add -1` -> 2) and a Confidence layer.
+        g.set_codemod_av_layers(
+            LAYER_NPC_REF,
+            AGGRESSION,
+            vec![
+                AvLayer {
+                    priority: 0,
+                    load_ordinal: 0,
+                    mod_id: "mod-a".into(),
+                    name: "base_override".into(),
+                    weight: 1.0,
+                    mode: AvLayerMode::Override,
+                    value: 3.0,
+                },
+                AvLayer {
+                    priority: 1,
+                    load_ordinal: 1,
+                    mod_id: "mod-b".into(),
+                    name: "calm".into(),
+                    weight: 1.0,
+                    mode: AvLayerMode::Add,
+                    value: -1.0,
+                },
+            ],
+        );
+        g.set_codemod_av_layers(
+            LAYER_NPC_REF,
+            CONFIDENCE,
+            vec![AvLayer {
+                priority: 0,
+                load_ordinal: 0,
+                mod_id: "mod-a".into(),
+                name: "brave".into(),
+                weight: 1.0,
+                mode: AvLayerMode::Override,
+                value: 4.0,
+            }],
+        );
+        assert_eq!(inspect_actor_value(&g, LAYER_NPC_REF, AGGRESSION).unwrap(), 2.0);
+        assert_eq!(actor_value(&mut g, LAYER_NPC_REF, AGGRESSION).unwrap(), 2.0);
+        assert_eq!(g.aggression_of(LAYER_NPC_REF), 2.0);
+        assert_eq!(inspect_actor_value(&g, LAYER_NPC_REF, CONFIDENCE).unwrap(), 4.0);
+        // Vanilla base AV and RefExtra remain untouched.
+        assert_eq!(inspect_actor_value_base(&g, LAYER_NPC_REF, AGGRESSION).unwrap(), 1.0);
+        assert_eq!(inspect_actor_value_base(&g, LAYER_NPC_REF, CONFIDENCE).unwrap(), 2.0);
+        assert!(g
+            .extra
+            .get(&LAYER_NPC_REF)
+            .and_then(|e| e.actor_values.get(&AGGRESSION))
+            .is_none());
+
+        // A vanilla ForceAV writes against the native current value under both overlays.
+        g.run_query(
+            "Begin Function { }\nForceActorValue Aggression 3\nForceActorValue Confidence 3\nEnd\n",
+            RunCtx { self_ref: Some(LAYER_NPC_REF), ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(inspect_actor_value(&g, LAYER_NPC_REF, AGGRESSION).unwrap(), 2.0);
+        assert_eq!(inspect_actor_value(&g, LAYER_NPC_REF, CONFIDENCE).unwrap(), 4.0);
+        let forced = g.checked_snapshot().unwrap();
+        let world = World::restore(&f.forms, &f.refs, &forced.sim).unwrap();
+        let mut restored = Game::restore(&f.data, world, g.cfg, &forced).unwrap();
+        assert_eq!(actor_value(&mut restored, LAYER_NPC_REF, AGGRESSION).unwrap(), 3.0);
+        assert_eq!(actor_value(&mut restored, LAYER_NPC_REF, CONFIDENCE).unwrap(), 3.0);
+
+        // Switch to an additive layer, then let a vanilla script run SetActorValue Aggression 0.
+        g.set_codemod_av_layers(
+            LAYER_NPC_REF,
+            AGGRESSION,
+            vec![AvLayer {
+                priority: 0,
+                load_ordinal: 0,
+                mod_id: "mod-b".into(),
+                name: "bump".into(),
+                weight: 1.0,
+                mode: AvLayerMode::Add,
+                value: 1.0,
+            }],
+        );
+        let ctx = RunCtx {
+            self_ref: Some(LAYER_NPC_REF),
+            ..Default::default()
+        };
+        g.run_query(
+            "Begin Function { }\nSetActorValue Aggression 0\nEnd\n",
+            ctx,
+        )
+        .unwrap();
+        assert_eq!(inspect_actor_value_base(&g, LAYER_NPC_REF, AGGRESSION).unwrap(), 0.0);
+        assert_eq!(inspect_actor_value(&g, LAYER_NPC_REF, AGGRESSION).unwrap(), 3.0);
+
+        // Save and restore without re-attaching any code mods: mod layers disappear, vanilla edit survives.
+        let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
+        let snapshot: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+        let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
+        let mut restored = Game::restore(&f.data, world, g.cfg, &snapshot).unwrap();
+        assert_eq!(
+            inspect_actor_value(&restored, LAYER_NPC_REF, AGGRESSION).unwrap(),
+            2.0
+        );
+        assert_eq!(
+            actor_value(&mut restored, LAYER_NPC_REF, CONFIDENCE).unwrap(),
+            3.0
+        );
+        assert_eq!(restored.aggression_of(LAYER_NPC_REF), 2.0);
+    }
+
+    #[test]
+    fn mod_companion_preserves_vanilla_companion_and_never_persists_mod_recruit() {
+        use crate::companion_wheel::{Command, Outcome};
+        use crate::game::{GameConfig, RunCtx};
+        use fnv_script::vm::XVal;
+
+        let f = actor_fixture();
+        let mut g = Game::new(
+            &f.data,
+            World::new(&f.forms, &f.refs, fnv_sim::SimConfig::default()),
+            GameConfig {
+                strict: true,
+                ..Default::default()
+            },
+        );
+
+        // Boone starts as a persistent vanilla companion.
+        g.extra.entry(LAYER_BOONE_REF).or_default().teammate = true;
+        assert!(g.is_teammate(LAYER_BOONE_REF));
+        assert!(!g.is_teammate(LAYER_NPC_REF));
+
+        // Mod registers both Boone and a mod-only NPC recruit.
+        g.set_mod_companion(LAYER_BOONE_REF, true);
+        g.set_mod_companion(LAYER_NPC_REF, true);
+        assert!(g.is_teammate(LAYER_BOONE_REF));
+        assert!(g.is_teammate(LAYER_NPC_REF));
+        assert!(g.has_teammate_flag(LAYER_NPC_REF));
+        assert_eq!(g.teammates(), vec![LAYER_NPC_REF, LAYER_BOONE_REF]);
+        assert!(g.has_companion_wheel(LAYER_NPC_REF));
+        assert!(g.has_companion_wheel(LAYER_BOONE_REF));
+
+        let npc_ctx = RunCtx {
+            self_ref: Some(LAYER_NPC_REF),
+            ..Default::default()
+        };
+        assert_eq!(
+            g.run_query(
+                "Begin Function { }\nSetFunctionValue (GetPlayerTeammate)\nEnd\n",
+                npc_ctx,
+            )
+            .unwrap(),
+            XVal::Num(1.0)
+        );
+        assert_eq!(
+            g.run_query(
+                "Begin Function { }\nSetFunctionValue (GetPlayerTeammateCount)\nEnd\n",
+                RunCtx::default(),
+            )
+            .unwrap(),
+            XVal::Num(2.0)
+        );
+
+        // Mod-only recruit uses the synthetic mod wheel, while vanilla Boone keeps authored topics.
+        g.wheel_command_on(LAYER_NPC_REF, Command::StayFollow).unwrap();
+        assert!(g.companions.mod_companions[&LAYER_NPC_REF].waiting);
+        assert!(!g.extra.get(&LAYER_NPC_REF).is_some_and(|e| e.teammate));
+        assert_eq!(g.wheel_command_on(LAYER_BOONE_REF, Command::StayFollow), Ok(Outcome::Refused));
+        assert!(!g.companions.mod_companions[&LAYER_BOONE_REF].waiting);
+
+        // Unregistering must restore mod-only NPC to non-companion and leave Boone as vanilla companion.
+        g.set_mod_companion(LAYER_BOONE_REF, false);
+        g.set_mod_companion(LAYER_NPC_REF, false);
+        assert!(g.is_teammate(LAYER_BOONE_REF));
+        assert!(g.extra[&LAYER_BOONE_REF].teammate);
+        assert!(!g.is_teammate(LAYER_NPC_REF));
+        assert_eq!(g.teammates(), vec![LAYER_BOONE_REF]);
+
+        // Re-enable mod companion before save; restore without mod must NOT persist teammate on NPC.
+        g.set_mod_companion(LAYER_NPC_REF, true);
+        let bytes = serde_json::to_vec(&g.checked_snapshot().unwrap()).unwrap();
+        let snapshot: GameSnapshot = serde_json::from_slice(&bytes).unwrap();
+        let world = World::restore(&f.forms, &f.refs, &snapshot.sim).unwrap();
+        let restored = Game::restore(&f.data, world, g.cfg, &snapshot).unwrap();
+        assert!(restored.is_teammate(LAYER_BOONE_REF));
+        assert!(!restored.is_teammate(LAYER_NPC_REF));
+        assert!(!restored.has_teammate_flag(LAYER_NPC_REF));
+        assert!(restored.companions.mod_companions.is_empty());
+
+        // Death clears mod-companion status immediately.
+        assert!(g.kill(LAYER_NPC_REF, None));
+        assert!(g.is_dead(LAYER_NPC_REF));
+        assert!(!g.companions.mod_companions.contains_key(&LAYER_NPC_REF));
+        assert!(!g.is_teammate(LAYER_NPC_REF));
     }
 }

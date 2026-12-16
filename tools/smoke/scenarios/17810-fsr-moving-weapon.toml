@@ -1,0 +1,10 @@
+[[scenario]]
+name = "fsr-moving-weapon"
+source = "docs/design/fsr-upscaling.md revision 2: moving camera, animated first-person weapon and NPC rigs exercise real temporal inputs after correcting the motion-buffer binding"
+areas = ["graphics", "player-body", "animation"]
+paths = ["engine/vendor/wgpu-ffx/wgpu-ffx/src/pass.rs", "engine/nvf-assets/src/nif_prepass.wesl", "engine/nvforever/src/fsr*", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "fsr-moving-weapon-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "8:weapon,11:fire,13:reload,17:view,19:fire", NVF_PLAY_TEST_LOOK = "9:0:-10,9.1:5:-10,9.2:10:-10,9.3:15:-10,9.4:20:-10,9.5:25:-10,9.6:30:-10", NVF_PLAY_TEST_MOVE = "10:0:1,12:0:0", NVF_PLAY_TEST_SHOTS = "14:fsr-moving-weapon.png" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--no-messages", "--no-lodgen", "--actor-weapons", "drawn", "--fsr", "quality", "--size", "1280x720"]
+run_seconds = 24
+expect = ["FSR dispatch active: 3.1.4, 853x480 -> 1280x720", "graphics: FSR Quality active; native anti-aliasing off", { re = 'player First rig: .*1hpreloadl\.kf moves the weapon.s \[.*"##nmClip", "##nmClip"' }]
+forbid = ["FSR dispatch failed", "FSR 3.1 unavailable", "Shader validation error", "Validation Error"]

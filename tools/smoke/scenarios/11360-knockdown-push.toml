@@ -1,0 +1,25 @@
+[[scenario]]
+name = "knockdown-push"
+source = "playthrough blocker row 1 (docs/outstanding.md): PushActorAway knocks a live actor down as a ragdoll thrown from the source, GetKnockedState reads 0 for it, and it gets up again (docs/spec-notes/unconscious.md §5)"
+note = "in Goodsprings, Easy Pete is brought 300 units north of the player at 14 s (once the scripts run); at 16 s the console pushes him with force 10 from the player and reads his GetKnockedState (0 for a pushed actor, the wiki's note); he lies 2.4 s of game time (KNOCKDOWN_DOWN, observed in the original: RingoRef's get-up began 2.38 s after four of five pushes, AI observer campaign knockdown_look 2026-10-19, unconscious.md section 5.5), plays his get-up clip and is up"
+areas = ["combat", "knockouts", "scripts"]
+paths = ["crates/fnv-game/src/unconscious.rs", "crates/fnv-game/src/functions/fighting.rs", "engine/nvf-play/src/knockouts.rs", "engine/nvforever/src/knockouts.rs", "engine/nvforever/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:moveto:EasyPeteRef:player:0:300:0", NVF_PLAY_TEST_CONSOLE = "16:player.pushactoraway EasyPeteRef 10;16.3:EasyPeteRef.getknockedstate;16.6:close" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  "console: > player.pushactoraway EasyPeteRef 10",
+  "knockout: Easy Pete … knocked down (pushed)",
+  "knockout: Easy Pete … gets up (pushed knockout over)",
+]]
+expect = [
+  { re = 'knockout: Easy Pete \S+ knocked down \(pushed\)', label = "Easy Pete is knocked down by the push" },
+  { re = 'knockout: [0-9A-F]{8} thrown at \(-?\d+, -?\d+, \d+\) units/s', label = "his body is thrown" },
+  { re = 'knockout: [0-9A-F]{8} falls \(ragdoll\)', label = "he drops as a ragdoll" },
+  { re = 'console: GetKnockedState on EasyPeteRef >> 0\.00\b', label = "GetKnockedState reads 0 for a pushed actor" },
+  { re = 'knockout: Easy Pete \S+ gets up \(pushed knockout over\)', label = "he gets up after his time down" },
+  { gap = ["knockout: Easy Pete … knocked down (pushed)", "knockout: Easy Pete … gets up (pushed knockout over)"], range = [2.0, 3.2], label = "he lies about 2.4 s (the original's 2.38 s)" },
+  { re = 'knockout: [0-9A-F]{8} is up: it may move again', label = "his get-up clip ends" },
+  { re = 'knockout: Easy Pete \S+ knocked out', count = 0, label = "a knockdown is no knock-out" },
+  { re = 'corner message: .*\[setting sNoTalkUnConscious\]$', count = 0, label = "no corner message for a knockdown" },
+]

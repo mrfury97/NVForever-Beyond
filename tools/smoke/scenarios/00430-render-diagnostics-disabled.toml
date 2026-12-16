@@ -1,0 +1,14 @@
+[[scenario]]
+name = "render-diagnostics-disabled"
+source = "docs/design/frame-rate-audit.md §1 (profiling options together) and issue #1275: the profile aid and frame-time logging each register Bevy render diagnostics only when enabled; neither option should request the diagnostics plugin"
+note = "Source-reviewed on pinned Bevy 0.20.1; default-build startup/output verification passes; broader profiling validation remains"
+areas = ["renderer", "graphics", "profiling"]
+paths = ["engine/nvforever/src/graphics.rs", "engine/nvforever/src/profile.rs"]
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  "graphics:",
+  { re = '\bprofile: \d', max = 0, label = "no profile report when profiling is disabled" },
+  { re = '\bframe time: \d', max = 0, label = "no frame-time report when frame-time logging is disabled" },
+  { re = 'physics: [\d.]+ ticks a frame', max = 0, label = "no physics-step report when frame-time logging is disabled" },
+]

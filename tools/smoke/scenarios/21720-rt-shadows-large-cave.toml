@@ -1,0 +1,27 @@
+[[scenario]]
+name = "rt-shadows-large-cave"
+source = "[design, #3009 RT look S6] docs/design/rt-shadows.md: NVF_PLAY_DEBUG_RT_SHADOWS=hard with the bounce light's entry on in the large cave by Lake Mead (LakeMeadCaveINT, 481,937 triangles, 577 shapes placed on their own): both structures charged by the driver's sizes instead of the allowance, the bounce light admitted and the effects' structure built within the default ceiling of 512 MiB. Before S6 the effects were refused by about 14 MB [observed: overnight 2026-11-27, '199229992 bytes held plus 351957856 for RT effects structures exceeds 536870912']; that the driver's sizes leave room is [hypothesis] until the first run (the charge lines give the bytes a triangle)"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries on Vulkan. A FAIL on 'the effects' structure built' with both charge lines present is a measurement: report the charge lines' bytes a triangle rather than loosening this."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvf-rtgi-live/src/accel.rs", "engine/nvf-rtgi-live/src/budget.rs", "engine/nvf-rtgi-live/src/entry/gpu.rs", "engine/nvforever/src/rt_shadows/effects.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "hard", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "LakeMeadCaveINT", "--play", "--size", "1280x720", "--no-voice", "--no-messages"]
+run_seconds = 16
+order = [[
+  { re = 'rtgi entry: the room.s structures charged by the driver.s sizes: \d+ bytes kept \([0-9.]+ a triangle\), \d+ of build scratch', label = "the bounce light's structures charged by the driver's sizes (rt-shadows-large-cave)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the cave's bounce light admitted (rt-shadows-large-cave)" },
+  { re = 'rt shadows: the effects. structure charged by the driver.s sizes: \d+ bytes kept with its tables', label = "the effects' structure charged by the driver's sizes (rt-shadows-large-cave)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: the effects. structure built: ', label = "the effects' structure built within the ceiling (rt-shadows-large-cave)" },
+]]
+expect = [
+  { re = 'rt shadows: the effects. structure charged by .* in (?P<n>\d+) bottom level structures \(\d+ shapes placed on their own', range = [2, 5000], label = "the movables' structures counted against the shapes placed (rt-shadows-large-cave)" },
+]
+forbid = [
+  { text = "the effects' structure was not made", label = "the effects' structure refused (rt-shadows-large-cave)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the cave falls back to the stock light (rt-shadows-large-cave)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-large-cave)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-large-cave)" },
+]

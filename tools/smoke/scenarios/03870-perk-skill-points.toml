@@ -1,0 +1,20 @@
+[[scenario]]
+name = "perk-skill-points"
+source = "perks that change skills (docs/spec-notes/levelup.md §9): Good Natured's ability raises Speech and lowers Guns by 5 while the trait is held, RemovePerk takes it off, then Educated adds 2 to the level's skill points"
+areas = ["levelup", "perks"]
+paths = ["crates/fnv-game/src/perks.rs", "crates/fnv-game/src/abilities.rs", "crates/fnv-game/src/levelup.rs"]
+# SetActorValue on a player skill sets the part above the attributes' share (15 for each skill
+# at a new game, every attribute 5) [observed: gaps6, Guns 17 read 67 after SetActorValue Guns 50]:
+# setav 5 gives Speech and Guns 20.
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "12:player.setav speech 5;12.3:player.setav guns 5;12.6:player.addperk GoodNatured;14:player.getav speech;14.3:player.getav guns;14.6:player.removeperk GoodNatured;16:player.getav speech;16.3:player.addperk Educated;17:advlevel" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  { text = "perks: 0x00000014: GoodNatured's ability PerkGoodNatured on", label = "the trait's ability joins the player" },
+  { re = 'console: GetActorValue on player >> 25(\.0+)?$', label = "Speech 20 + 5" },
+  { re = 'console: GetActorValue on player >> 15(\.0+)?$', label = "Guns 20 - 5" },
+  { text = "perks: 0x00000014's ability PerkGoodNatured off", label = "RemovePerk takes the ability off" },
+  { re = 'console: GetActorValue on player >> 20(\.0+)?$', label = "Speech back to 20" },
+  { re = 'levelup: \d+ skill points \(\d+ before Educated\)', label = "Educated's +2" },
+  { re = 'levelup: menu open, level 2, \d+ skill points', label = "the menu opens with them" },
+]]

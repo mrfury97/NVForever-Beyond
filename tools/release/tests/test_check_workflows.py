@@ -62,6 +62,14 @@ class CheckWorkflows(unittest.TestCase):
         self.assertEqual(cw.problems_in("release.yml", text), ["release.yml: job build writes contents, and is not listed in WRITERS"])
         self.assertEqual(cw.problems_in("ci.yml", GOOD), ["ci.yml: job publish writes contents, and is not listed in WRITERS"])
 
+    def test_another_write_only_where_the_job_and_permission_are_listed(self):
+        # main-red.yml's alarm may write issues (#7891); no other job, file or permission.
+        text = GOOD.replace("      contents: write\n", "      issues: write\n").replace("  publish:", "  alarm:")
+        self.assertEqual(cw.problems_in("main-red.yml", text), [])
+        self.assertEqual(cw.problems_in("ci.yml", text), ["ci.yml: job alarm writes issues, and is not listed in WRITERS"])
+        other = text.replace("issues: write", "pull-requests: write")
+        self.assertEqual(cw.problems_in("main-red.yml", other), ["main-red.yml: job alarm writes pull-requests, and is not listed in WRITERS"])
+
     def test_third_party_actions_need_a_sha_and_a_comment(self):
         p = cw.problems_in("release.yml", GOOD.replace(f"Swatinem/rust-cache@{SHA} # v2", "Swatinem/rust-cache@v2"))
         self.assertEqual(len(p), 1)

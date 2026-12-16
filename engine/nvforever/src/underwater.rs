@@ -187,15 +187,18 @@ pub fn underwater_fog(
             let emissive = screen.as_deref().map_or(1.0, |s| s.hdr_ratio(fnv_world::imagespace::HDR_EMISSIVE_MULT));
             let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
             let preset_vals = presets.as_deref().map_or_else(crate::tone_presets::SceneVisualValues::default, |t| t.effective_values(in_studio));
-            let sky_scale = preset_vals.lighting.resolve(sky.interior.is_some(), sky.sun_elevation()).sky;
+            let interior = sky.interior.is_some();
+            let sun_elev = sky.sun_elevation();
+            let sky_scale = preset_vals.lighting.resolve(interior, sun_elev).sky;
+            let preset_atmo = preset_vals.atmosphere.resolve(interior, sun_elev);
             crate::sky::apply_cell_fog_scaled(
                 &sky,
                 &mut fog,
                 emissive,
                 tweaks.as_ref().is_some_and(|t| t.no_interior_fog),
-                preset_vals.atmosphere.fog_density,
+                preset_atmo.fog_density,
                 sky_scale,
-                preset_vals.atmosphere.sky_saturation,
+                preset_atmo.sky_saturation,
             );
             let haze_d = crate::haze::current_density(&sky, graphics.as_deref()) * preset_vals.atmosphere.haze;
             if haze_d > 0.0 {

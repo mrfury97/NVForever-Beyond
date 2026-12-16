@@ -1,0 +1,37 @@
+[[scenario]]
+name = "aerial-perspective"
+source = "[design, #2993] engine/nvforever/src/aerial.rs, fog.rs GAME_FOG, docs/design/graphics-enhanced.md §3.18: the Aerial perspective switch (off by default and in every preset) turned on while the game runs outdoors at Goodsprings at noon writes its figures, worked from the shown weather, into the fog uniform and logs them; turned off it logs off; the shader edits it rides on (pbr_functions.wesl nvf_aerial around the desert haze's fog call, fog.wesl GAME_FOG, the vendored Fog struct's nvf_params) are in place and every world pipeline compiles, without a rendering error"
+areas = ["renderer", "graphics", "settings"]
+paths = [
+  "engine/nvforever/src/aerial.rs", "engine/nvforever/src/fog.rs", "engine/nvforever/src/haze.rs",
+  "engine/vendor/bevy_pbr/src/render/pbr_functions.wesl", "engine/vendor/bevy_pbr/src/render/fog.wesl",
+  "engine/vendor/bevy_pbr/src/render/fog.rs", "engine/vendor/bevy_pbr/src/fog.rs",
+  "engine/vendor/bevy_pbr/src/render/mesh_view_types.wesl",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:aerial-perspective,13:aerial-perspective" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 18
+expect = [
+  "fog: the game's fog curve installed",
+  { re = 'aerial: aerial perspective on: .*?: weight (\d+\.\d+), channel weights \d+\.\d+/\d+\.\d+/\d+\.\d+, sky share', range = [0.2, 1.0], label = "Goodsprings' weather leaves room for the aerial terms at noon: a weight above 0 and channel weights" },
+]
+order = [
+  [
+    "settings: aerial-perspective on",
+    { text = "aerial: aerial perspective on: ", label = "the line once the switch is on, outdoors" },
+    "settings: aerial-perspective off",
+    { text = "aerial: aerial perspective off", label = "and off again" },
+  ],
+  [
+    { re = 'graphics: light glow, aerial perspective$' },
+    { re = 'graphics: light glow$', label = "off again" },
+  ],
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the aerial perspective" },
+  { re = '(?i)failed to process shader', label = "a world shader that does not compile with the edits (pbr_functions.wesl nvf_aerial and nvf_haze, fog.wesl GAME_FOG, the Fog struct's nvf_params)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "apply_fog not as expected", label = "the haze's edit of Bevy's fog call (which the aerial edit wraps) not made" },
+  { text = "the desert haze's fog call not as expected", label = "the aerial edit of the haze's fog call not made" },
+  { text = "the aerial perspective's shader edit is not in place", label = "the switch on without its shader edit" },
+]

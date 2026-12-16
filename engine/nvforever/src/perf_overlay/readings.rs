@@ -39,13 +39,15 @@ pub struct Rows {
     pub loaded: bool,
     /// The upscaler that draws and its sizes (#2242, off by default).
     pub upscale: bool,
+    /// The build's version and provenance, last ([`version_text`]; #5092, on by default).
+    pub version: bool,
     /// The frame rate row's last figure (the settings' choice row).
     pub low: Low,
 }
 
 impl Default for Rows {
     fn default() -> Rows {
-        Rows { fps: true, graph: false, split: false, cpu: true, gpu: true, vram: true, ram: true, loaded: false, upscale: false, low: Low::OnePercent }
+        Rows { fps: true, graph: false, split: false, cpu: true, gpu: true, vram: true, ram: true, loaded: false, upscale: false, version: true, low: Low::OnePercent }
     }
 }
 
@@ -255,6 +257,8 @@ pub struct Readings {
     pub gpu_game: bool,
     /// This process's GPU memory and its budget, MB (`MemoryBudget::vram_use_mb`).
     pub vram_mb: Option<(u64, u64)>,
+    /// Android heap capacity when the driver gives no usage or budget.
+    pub vram_capacity_mb: Option<u64>,
     /// The game's working set, MB.
     pub game_ram_mb: Option<u64>,
     /// The machine's RAM in use, a share (`MemoryBudget::ram_share`).
@@ -315,7 +319,18 @@ pub struct Row {
 
 /// The rows' labels, in the order they are shown (the graph row's is empty); the label
 /// column is as wide as the widest label shown.
-pub const LABELS: [&str; 9] = ["FPS", "", "SPLIT", "CPU", "GPU", "VRAM", "RAM", "LOADED", "UPSCALING"];
+pub const LABELS: [&str; 10] = ["FPS", "", "SPLIT", "CPU", "GPU", "VRAM", "RAM", "LOADED", "UPSCALING", VERSION_LABEL];
+
+/// The version row's label: the project's short name, so a screenshot says whose build it
+/// is [design: #5092].
+pub const VERSION_LABEL: &str = "NVF";
+
+/// The version row's value: `0.9.2 official release`, `0.9.2+nightly.20261210.1 official
+/// nightly`, `0.9.2 local build` (`nvf_build`'s version and provenance, the check the
+/// player reports and the benchmark results read) [design: #5092].
+pub fn version_text(build: &nvf_build::Build, provenance: &nvf_build::Provenance) -> String {
+    format!("{} {}", build.describe(), provenance.label())
+}
 
 /// The rows to show: those switched on, in [`LABELS`]' order, each left out when it has
 /// nothing to read except CPU/GPU, which explain unavailable readings [design, #2249].
@@ -324,16 +339,19 @@ pub const LABELS: [&str; 9] = ["FPS", "", "SPLIT", "CPU", "GPU", "VRAM", "RAM", 
 /// from the start (its line grows as frames come).
 pub fn rows(r: &Readings, on: &Rows) -> Vec<Row> {
     let fps = r.frame.as_ref().map_or_else(|| "--".to_string(), |f| fps_text(f, on.low));
+    let vram = r.vram_mb.map(|(used, budget)| vram_text(used, budget))
+        .or_else(|| r.vram_capacity_mb.map(|capacity| format!("-- / {} GB", gb(capacity))));
     let parts = [
         (on.fps, Some(fps), false),
         (on.graph, Some(String::new()), false),
         (on.split, r.split.as_ref().map(split_text), false),
         (on.cpu, Some(cpu_text(r.cpu, r.game_cores)), false),
         (on.gpu, Some(gpu_text(r.gpu, r.gpu_game)), false),
-        (on.vram, r.vram_mb.map(|(used, budget)| vram_text(used, budget)), r.vram_warn),
+        (on.vram, vram, r.vram_warn),
         (on.ram, ram_text(r.game_ram_mb, r.ram_share), r.ram_warn),
         (on.loaded, r.loaded.as_ref().map(loaded_text), false),
         (on.upscale, r.upscale.as_ref().map(upscale_text), false),
+        (on.version, Some(version_text(nvf_build::this(), nvf_build::provenance())), false),
     ];
     LABELS
         .iter()
@@ -843,6 +861,13 @@ mod tests {
     }
 
     #[test]
+    fn the_gpu_capacity_row_marks_usage_as_missing() {
+        let on = Rows { vram: true, ..Rows::default() };
+        let r = Readings { vram_capacity_mb: Some(4096), ..Readings::default() };
+        assert!(rows(&r, &on).iter().any(|row| row.value == "-- / 4.0 GB"));
+    }
+
+    #[test]
     fn rows_are_those_switched_on_with_something_to_read() {
         let on = Rows::default();
         // [design, #2249] A showing starts with waiting FPS and explicit unavailable usage.
@@ -852,7 +877,8 @@ mod tests {
             vec![
                 Row { label: "FPS", value: "--".into(), warn: false, graph: false },
                 Row { label: "CPU", value: "Not available".into(), warn: false, graph: false },
-                Row { label: "GPU", value: "Not available".into(), warn: false, graph: false }
+                Row { label: "GPU", value: "Not available".into(), warn: false, graph: false },
+                Row { label: "NVF", value: version_text(nvf_build::this(), nvf_build::provenance()), warn: false, graph: false }
             ]
         );
         let r = Readings {
@@ -862,6 +888,7 @@ mod tests {
             gpu: Some(71.0),
             gpu_game: false,
             vram_mb: Some((2150, 11_673)),
+            vram_capacity_mb: None,
             game_ram_mb: Some(4813),
             ram_share: Some(0.62),
             vram_warn: true,
@@ -871,19 +898,19 @@ mod tests {
             upscale: Some(Upscale { effective: UpscalerChoice::Off, model: DlssModel::Default, drawn: None, window: Some(UVec2::new(1280, 720)) }),
         };
         let defaults = rows(&r, &on);
-        assert_eq!(defaults.iter().map(|r| r.label).collect::<Vec<_>>(), ["FPS", "CPU", "GPU", "VRAM", "RAM"]);
+        assert_eq!(defaults.iter().map(|r| r.label).collect::<Vec<_>>(), ["FPS", "CPU", "GPU", "VRAM", "RAM", "NVF"]);
         assert_eq!(defaults[0].value, " 60  16.7 ms  1% low 21.3");
         assert_eq!(defaults[2].value, " 71%");
         let game = rows(&Readings { gpu_game: true, ..r.clone() }, &on);
         assert_eq!(game[2].value, "game  71%");
         assert_eq!(gpu_text(None, true), "Not available");
         assert!(defaults[3].warn && !defaults[4].warn);
-        // Every row: the graph under the frame rate, the split under it, the counts, then the
-        // upscaling row last.
+        // Every row: the graph under the frame rate, the split under it, the counts, the
+        // upscaling row, then the version last.
         let every = Rows { graph: true, split: true, loaded: true, upscale: true, ..on };
         let all = rows(&r, &every);
         assert_eq!(all.iter().map(|r| r.label).collect::<Vec<_>>(), LABELS);
-        assert_eq!(all.iter().map(|r| r.graph).collect::<Vec<_>>(), [false, true, false, false, false, false, false, false, false]);
+        assert_eq!(all.iter().map(|r| r.graph).collect::<Vec<_>>(), [false, true, false, false, false, false, false, false, false, false]);
         assert_eq!(all[2].value, "main  9.8  render  4.1 (wait  1.5) ms");
         assert_eq!(all[7].value, " 9 cells   2410 refs   12 actors   18240 entities");
         assert_eq!(all[8].value, "Off  1280x720");
@@ -893,16 +920,35 @@ mod tests {
         // The slowest frame chosen.
         assert_eq!(rows(&r, &Rows { low: Low::Slowest, ..on })[0].value, " 60  16.7 ms  slowest 30.0");
         // Only the frame rate row: one line, as the counter was.
-        let none = Rows { fps: false, graph: false, split: false, cpu: false, gpu: false, vram: false, ram: false, loaded: false, upscale: false, low: Low::OnePercent };
+        let none = Rows { fps: false, graph: false, split: false, cpu: false, gpu: false, vram: false, ram: false, loaded: false, upscale: false, version: false, low: Low::OnePercent };
         let fps_only = Rows { fps: true, ..none };
         assert_eq!(rows(&r, &fps_only).len(), 1);
         // [design, #2249] Missing usage stays explicit; budget, split and counts await data.
         let bare = Readings { frame: r.frame, ..Readings::default() };
-        assert_eq!(rows(&bare, &every).iter().map(|r| r.label).collect::<Vec<_>>(), ["FPS", "", "CPU", "GPU"]);
+        assert_eq!(rows(&bare, &every).iter().map(|r| r.label).collect::<Vec<_>>(), ["FPS", "", "CPU", "GPU", "NVF"]);
         // The upscaling row before its first reading: left out like the counts.
         assert!(!rows(&bare, &every).iter().any(|r| r.label == "UPSCALING"));
         // Every row off: nothing to draw.
         assert!(rows(&r, &none).is_empty());
+    }
+
+    #[test]
+    fn the_version_row_says_the_version_and_who_made_the_build() {
+        let stable = nvf_build::Build::from_vars("0.9.2", None, None);
+        let nightly = nvf_build::Build::from_vars("0.9.2", Some("nightly"), Some("20261210.1"));
+        assert_eq!(version_text(&stable, &nvf_build::Provenance::Release), "0.9.2 official release");
+        assert_eq!(version_text(&stable, &nvf_build::Provenance::Local), "0.9.2 local build");
+        assert_eq!(version_text(&nightly, &nvf_build::Provenance::Nightly), "0.9.2+nightly.20261210.1 official nightly");
+        assert_eq!(version_text(&stable, &nvf_build::Provenance::Fork("someone/nvforever".into())), "0.9.2 fork build");
+        // On by default, last; its switch alone hides it.
+        assert!(Rows::default().version);
+        let shown = rows(&Readings::default(), &Rows::default());
+        assert_eq!(shown.last().map(|r| r.label), Some(VERSION_LABEL));
+        assert!(!rows(&Readings::default(), &Rows { version: false, ..Rows::default() }).iter().any(|r| r.label == VERSION_LABEL));
+        // A test build is a local one.
+        if option_env!("NVF_OFFICIAL_BUILD").is_none() {
+            assert!(shown.last().unwrap().value.ends_with(" local build"));
+        }
     }
 
     #[test]

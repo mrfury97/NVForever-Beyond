@@ -81,7 +81,15 @@ drawing in `engine/nvforever/src/decals.rs`; the actor struck travels in
   (`FXBloodSplatterDecals01.dds`, grey 38 to 74, median 49 [observed]; with the plain
   multiply `BloodSpoutRedData`'s (170, 0, 4) came out near black and the insects'
   near-white colours grey, #5447; with the median showing the colour, a flat bright red,
-  #6939) [design; observer check 5447-blood-decal-colour].
+  #6939) [design; observer check 5447-blood-decal-colour]. This holds for every decal of
+  that texture on the world (a splatter behind a shot actor, a dismembered limb's blood),
+  and no blood is lighter than the human blood: the brightest texel's strongest channel is
+  at most `BloodSpoutRedData`'s 170, hue and saturation the DODT colour's. The insects'
+  near-white colours ((241, 255, 193) bug, (255, 245, 176) ant [observed: `fnvtool esm
+  decode`, FalloutNV.esm IPCT `BloodSpoutBugData` 0x000B549D and `BloodSpoutAntData`
+  0x00031DE6, each one's own DODT colour])
+  otherwise came out a pale grey-white under the sun beside the bugs' pale green spray
+  [design, #6976; observer check 6976-radscorpion-decal-colour].
   Normal map `TX01` read as the NIF shapes' (green down). Specular exponent = shininess,
   as a NIF material's glossiness (nif.md §6); with "No Specular Map" no specular,
   otherwise masked by the normal map's alpha as a NIF shape's [hypothesis].

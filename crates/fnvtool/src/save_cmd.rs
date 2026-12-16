@@ -156,16 +156,18 @@ mod tests {
     }
 
     #[test]
-    fn read_body_rejects_null_float_in_quest_var() {
+    fn read_body_accepts_null_float_in_quest_var() {
         let dir = std::env::temp_dir().join(format!("nvf-save-cmd-null-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("null_float.nvfsave");
         let header = fnv_save::SaveHeader::new(SaveKind::Manual);
-        // Mimics serde_json serializing an unsanitized NaN/Inf Value::Num as JSON null.
+        // What serde_json wrote for a NaN/Inf Value::Num before #7649: JSON null, which now
+        // reads back as NaN. The body is otherwise incomplete, so the read fails further on.
         let body = br#"{"format":"nvf.save.body/1","game":{"instances":[[{"kind":"quest","quest":"00000810"},{"script":null,"vars":{"7":{"num":null}}}]]},"engine":{"format":"nvf.engine.state/1"}}"#;
         fnv_save::write(&path, &header, &[], body, false).unwrap();
         let err = fnv_save::read_body::<fnv_save::SaveBody<fnv_game::game::GameSnapshot>>(&path).unwrap_err();
-        assert!(err.to_string().contains("invalid type: null, expected f64"), "unexpected error: {err}");
+        assert!(!err.to_string().contains("invalid type: null"), "the null was refused: {err}");
+        assert!(err.to_string().contains("missing field `format`"), "unexpected error: {err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

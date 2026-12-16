@@ -1,0 +1,13 @@
+[[scenario]]
+name = "frame-telemetry-gpu"
+source = "docs/design/frame-telemetry.md sections 1-5 and issue #1276: log checks for a render-timing start and complete duration/byte-limit summary with nonzero GPU observations; does not validate JSONL"
+areas = ["renderer", "graphics", "profiling"]
+paths = ["engine/nvforever/src/frame_telemetry/", "engine/nvforever/build.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_FRAME_TELEMETRY = "18", NVF_PLAY_TEST_FRAME_TELEMETRY_GPU = "1" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'frame telemetry: capturing 18 s to .* \(frames \+ render timings\)', count = 1, label = "one capture with render timings starts" },
+  { re = 'frame telemetry: .* complete \((duration_limit|byte_limit)\), [1-9]\d* frames, gameplay p50 \d.*, gpu observations [1-9]\d*', count = 1, label = "log reports complete limit stop with nonzero frames, a gameplay p50 and GPU observations" },
+  { re = 'frame telemetry: .*flush unconfirmed', max = 0, label = "no unconfirmed final flush is reported" },
+]

@@ -108,15 +108,16 @@ impl SceneStats {
 /// A material's numbers made finite, and whether one was not. A wrong cutoff is none: a surface that is
 /// broken stops light rather than letting it through.
 fn made_finite(m: &mut Material) -> bool {
-    let before = (m.cutoff, m.base, m.uv);
+    let before = (m.cutoff, m.base, m.uv, m.emission);
     if !m.cutoff.is_finite() {
         m.cutoff = 0.0;
     }
+    m.emission = m.emission.map(|c| if c.is_finite() { c.max(0.0) } else { 0.0 });
     m.base = m.base.map(|c| if c.is_finite() { c } else { 1.0 });
     if !m.uv.iter().flatten().all(|c| c.is_finite()) {
         m.uv = Material::default().uv;
     }
-    before != (m.cutoff, m.base, m.uv)
+    before != (m.cutoff, m.base, m.uv, m.emission)
 }
 
 /// The soup while it is put together.
@@ -124,6 +125,8 @@ fn made_finite(m: &mut Material) -> bool {
 struct Soup {
     tris: Vec<Corners>,
     faces: Vec<Face>,
+    /// The first triangle of each instance, in the input's order, and the end.
+    firsts: Vec<u32>,
     stats: SceneStats,
 }
 
@@ -224,6 +227,14 @@ impl<'a> Hit<'a> {
         self.scene.albedo(self.tri, self.weights, lookup)
     }
 
+    /// Explicit emission in linear units, sampled independently of the base texture.
+    pub(crate) fn emission(&self) -> V3 {
+        let m = self.material();
+        let Some(glow) = m.glow.and_then(|t| self.scene.textures.get(t)?.as_ref()) else { return V3(m.emission) };
+        let texel = glow.sample(self.scene.uv(self.face(), self.weights), Lookup::Color);
+        V3(std::array::from_fn(|k| m.emission[k] * texel[k]))
+    }
+
     /// The geometric normal on the side the ray came from.
     pub fn facing(&self) -> V3 {
         let n = self.face().normal;
@@ -250,13 +261,33 @@ impl<'a> Hit<'a> {
     }
 }
 
+/// A patch of a translucent emitting surface, expressed in the prepared scene's frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmissionSample {
+    pub position: V3,
+    pub normal: V3,
+    /// The surface area represented by this sample, in squared game units.
+    pub area: f32,
+    /// Linear, alpha-weighted outgoing light before the user's emission gain.
+    pub radiance: V3,
+    pub two_sided: bool,
+}
+
+/// The live solve evaluates up to one source sample on each of its 64 lanes.
+pub const MAX_EMISSION_SAMPLES: usize = 64;
+
 /// A cell's triangles, ready for rays ([`crate::prepare`]).
 pub struct PreparedScene {
+    emission_samples: Box<[EmissionSample]>,
     bvh: Bvh,
     faces: Vec<Face>,
     materials: Vec<Material>,
     textures: Vec<Option<Sampler>>,
     stats: SceneStats,
+    /// The first triangle of each input instance (an instance left out or without triangles has as
+    /// many as the next), and the number of triangles at the end: what the RT effects take a room's
+    /// parts apart by (nvforever rt_shadows). Read by nothing that traces.
+    firsts: Vec<u32>,
 }
 
 impl PreparedScene {
@@ -281,9 +312,10 @@ impl PreparedScene {
                 return unavailable(Reason::TooMany { what: "triangles", limit });
             }
         }
-        let mut soup = Soup { tris: Vec::with_capacity(count), faces: Vec::with_capacity(count), ..Soup::default() };
+        let mut soup = Soup { tris: Vec::with_capacity(count), faces: Vec::with_capacity(count), firsts: Vec::with_capacity(instances.len() + 1), ..Soup::default() };
         for part in parts {
             go_on(cancel)?;
+            soup.firsts.push(soup.tris.len() as u32);
             match part {
                 Some((mesh, at, material)) => soup.add(mesh, &at, material, cancel)?,
                 None => soup.stats.instances += 1,
@@ -292,7 +324,7 @@ impl PreparedScene {
         let uneven = |m: &&Mesh| !m.indices.len().is_multiple_of(3) || [m.normals.len(), m.uv0.len(), m.colors.len()].iter().any(|n| *n != 0 && *n != m.positions.len());
         soup.stats.meshes = meshes.iter().filter(uneven).count();
         soup.stats.materials = materials.iter_mut().map(made_finite).filter(|wrong| *wrong).count();
-        soup.stats.unknown_textures = materials.iter().filter(|m| m.texture.is_some_and(|t| t >= textures.len())).count();
+        soup.stats.unknown_textures = materials.iter().filter(|m| [m.texture, m.glow].into_iter().flatten().any(|t| t >= textures.len())).count();
         soup.stats.missing_textures = textures.iter().filter(|t| t.is_none()).count();
         let bvh = Bvh::build(&soup.tris, threads, cancel).ok_or(Failed::Cancelled)?;
         let mut samplers = Vec::with_capacity(textures.len());
@@ -309,7 +341,41 @@ impl PreparedScene {
             bytes: bvh.bytes() + soup.faces.capacity() * size_of::<Face>() + materials.capacity() * size_of::<Material>() + held,
             ..soup.stats
         };
-        Ok(PreparedScene { bvh, faces: soup.faces, materials, textures: samplers, stats })
+        soup.firsts.push(soup.tris.len() as u32);
+        Ok(PreparedScene { bvh, faces: soup.faces, materials, textures: samplers, stats, firsts: soup.firsts, emission_samples: Box::default() })
+    }
+
+    /// Replace the independent sources without changing the acceleration structure or its bounds.
+    pub fn set_emission_samples(&mut self, samples: Vec<EmissionSample>) -> Result<(), String> {
+        if samples.len() > MAX_EMISSION_SAMPLES {
+            return Err(format!("{} emission samples exceed the limit of {MAX_EMISSION_SAMPLES}", samples.len()));
+        }
+        for s in &samples {
+            if !s.position.finite() || !(0.999..1.001).contains(&s.normal.length()) || !s.area.is_finite() || s.area <= 0.0 || !s.radiance.0.iter().all(|c| (0.0..=1.0).contains(c)) {
+                return Err("invalid translucent emission sample".into());
+            }
+        }
+        self.stats.bytes -= std::mem::size_of_val(&*self.emission_samples);
+        self.emission_samples = samples.into_boxed_slice();
+        self.stats.bytes += std::mem::size_of_val(&*self.emission_samples);
+        Ok(())
+    }
+
+    pub fn emission_samples(&self) -> &[EmissionSample] {
+        &self.emission_samples
+    }
+
+    /// Of each input instance in order, its first triangle's number, and the number of triangles last
+    /// (one more than the instances): instance `i` has the triangles `firsts[i]..firsts[i + 1]`, none
+    /// where it was left out (a mesh or material not there) or had no whole triangle.
+    pub fn instance_firsts(&self) -> &[u32] {
+        &self.firsts
+    }
+
+    /// [`PreparedScene::instance_firsts`] taken out of the scene (no copy; the scene keeps none after),
+    /// for a reader that outlives it.
+    pub fn take_instance_firsts(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.firsts)
     }
 
     pub fn stats(&self) -> SceneStats {
@@ -372,12 +438,34 @@ impl PreparedScene {
         self.bvh.any(r, 0.0, far, |m| self.solid(m))
     }
 
+    /// Whether a shadow ray from a hit at `p`, leaving on the side of `n` from `p + n lift(p)` along `d`, is free up to
+    /// `far` in units of `d`. It is not stopped within half the lift of its start (#7336): where the hit was rounded
+    /// onto an edge or a corner, a neighbouring surface's plane passes through the start, and the sign of its distance
+    /// there, about 0, is a rounding's that another tracer (the GPU kernel's triangle test) may take the other way. The
+    /// surface left is a whole lift off, or more along a ray that goes back through it, and still stops it. The rule
+    /// of both kinds of shadow ray, [`PreparedScene::sees`] and [`PreparedScene::sees_towards`] (kernel.wgsl
+    /// `past_half_lift`).
+    fn free_from_lift(&self, p: V3, n: V3, d: impl FnOnce(V3) -> V3, far: impl FnOnce(f32) -> f32) -> bool {
+        let l = lift(p);
+        let from = p + n * l;
+        let d = d(from);
+        let length = d.length().max(1e-6);
+        !self.bvh.any(&Ray::new(from, d), 0.5 * l / length, far(length), |m| self.solid(m))
+    }
+
     /// Whether the open segment from a hit (leaving on the side of `n`) to `to` is free; both
-    /// ends are drawn in by [`lift`].
+    /// ends are drawn in by [`lift`]. Nor is it stopped within half the lift of its start
+    /// ([`PreparedScene::free_from_lift`]).
     pub fn sees(&self, p: V3, n: V3, to: V3) -> bool {
-        let from = p + n * lift(p);
-        let d = to - from;
-        !self.blocked(&Ray::new(from, d), 1.0 - lift(to) / d.length().max(1e-6))
+        self.free_from_lift(p, n, |from| to - from, |length| 1.0 - lift(to) / length)
+    }
+
+    /// Whether nothing is in the way from a hit (leaving on the side of `n`) towards a source at no distance along
+    /// `to_source`: a directional's shadow ray (the exterior window's sun, [design] #3009), drawn out by [`lift`] at
+    /// the hit as [`PreparedScene::sees`] is, to no end. Any surface stops it, either side, as a lamp's, but none within
+    /// half the lift of its start ([`PreparedScene::free_from_lift`]).
+    pub fn sees_towards(&self, p: V3, n: V3, to_source: V3) -> bool {
+        self.free_from_lift(p, n, |_| to_source, |_| f32::INFINITY)
     }
 
     /// Whether nothing is on the segment, its ends included: both are drawn out by [`lift`]. Two equal ends
@@ -448,6 +536,20 @@ pub mod tests {
         Ray::new(V3::new(x, 0.1, 9.0), -UP)
     }
 
+    #[test]
+    fn replacing_area_sources_is_bounded_and_atomic() {
+        let mut w = world(&[(0.0, Material::default())], vec![]);
+        let bytes = w.stats().bytes;
+        let sample = EmissionSample { position: V3::ZERO, normal: UP, area: 1.0, radiance: V3([1.0; 3]), two_sided: false };
+        w.set_emission_samples(vec![sample]).unwrap();
+        assert_eq!(w.stats().bytes, bytes + std::mem::size_of::<EmissionSample>());
+        assert!(w.set_emission_samples(vec![sample; MAX_EMISSION_SAMPLES + 1]).is_err());
+        assert!(w.set_emission_samples(vec![EmissionSample { area: f32::NAN, ..sample }]).is_err());
+        assert_eq!(w.emission_samples(), &[sample]);
+        w.set_emission_samples(Vec::new()).unwrap();
+        assert_eq!(w.stats().bytes, bytes);
+    }
+
     fn material(w: &PreparedScene, h: Option<Hit<'_>>) -> Option<u32> {
         h.map(|h| w.faces[h.tri as usize].material)
     }
@@ -502,6 +604,96 @@ pub mod tests {
         assert!(!w.sees(V3::new(0.2, 0.1, 0.0), UP, V3::new(-0.3, 0.2, 3.2)));
         let at = |z: f32| V3::new(0.2, 0.1, z);
         assert!(w.open(at(0.5), at(2.5)) && !w.open(at(0.5), at(3.0)) && !w.open(at(0.0), at(2.5)) && w.open(at(0.0), at(0.0)));
+    }
+
+    /// The segment as it was before half the lift of its start was left out (#7336): from 0.
+    fn seen_from_0(w: &PreparedScene, p: V3, n: V3, to: V3) -> bool {
+        let from = p + n * lift(p);
+        let d = to - from;
+        !w.blocked(&Ray::new(from, d), 1.0 - lift(to) / d.length().max(1e-6))
+    }
+
+    /// A hit rounded onto the edge of a ceiling and a wall far from the origin, a step of f32 (1/256 at 60,100) past
+    /// the wall's plane, as the GPU's triangle test may take it: the start, 0.2404 below the ceiling, is that step
+    /// beyond the wall, which crosses the segment to the lamp 0.0062 from it (t 6.51e-5 of a length of 94.9). From 0
+    /// that wall stops it; half the lift of the start (0.1202, t 1.27e-3) leaves it out. Nothing else is in the way.
+    /// On the wall's plane itself (x = 60,100) the wall is met at 0 but for the triangle test's roundings, a few
+    /// millionths at most of t here; from 0 their sign decides, which is what another tracer may take the other way, so
+    /// only the answer within half the lift is held: free, whatever that sign.
+    #[test]
+    fn a_neighbour_through_or_a_step_past_the_start_does_not_stop_it() {
+        let rectangle = |corners: [[f32; 3]; 4]| (Mesh { positions: corners.to_vec(), indices: vec![0, 1, 2, 0, 2, 3], ..Mesh::default() }, SAME, Material::default());
+        let ceiling = rectangle([[59900.0, 2090.0, -40120.0], [60200.0, 2090.0, -40120.0], [60200.0, 2090.0, -39880.0], [59900.0, 2090.0, -39880.0]]);
+        let wall = rectangle([[60100.0, 1910.0, -40120.0], [60100.0, 1910.0, -39880.0], [60100.0, 2090.0, -39880.0], [60100.0, 2090.0, -40120.0]]);
+        let w = prepared(scene(vec![ceiling, wall], Vec::new()), 1);
+        let (p, n, lamp) = (V3::new(60100.0 + 1.0 / 256.0, 2090.0, -40011.79), V3::new(0.0, -1.0, 0.0), V3::new(60040.0, 2020.0, -40035.0));
+        assert!(p[0] > 60100.0 && lift(p) > 0.24 && lift(p) < 0.2405);
+        assert!(!seen_from_0(&w, p, n, lamp) && w.sees(p, n, lamp));
+        // A step inside the wall it is free either way.
+        let inside = V3::new(60100.0 - 1.0 / 256.0, 2090.0, -40011.79);
+        assert!(seen_from_0(&w, inside, n, lamp) && w.sees(inside, n, lamp));
+        let on = V3::new(60100.0, 2090.0, -40011.79);
+        assert!(w.sees(on, n, lamp));
+    }
+
+    /// A directional's shadow ray as it was before half the lift of its start was left out (#7336): from 0.
+    fn towards_from_0(w: &PreparedScene, p: V3, n: V3, to_source: V3) -> bool {
+        !w.blocked(&Ray::new(p + n * lift(p), to_source), f32::INFINITY)
+    }
+
+    /// The same edge of a ceiling and a wall as above, with a directional's shadow ray instead of a lamp's segment
+    /// (`sees_towards`, the window's sun). Of the hit a step of f32 (1/256 at 60,100) past the wall's plane the start
+    /// is (60,100.0039, 2,089.7596, -40,011.79), lift(p) = 4e-6 x 60,100.0039 = 0.2404. Towards (-0.6, -0.8, 0), about
+    /// 1 long, the ray crosses the wall's plane after 0.00390625 / 0.6 = 0.00651 at y = 2,089.7596 - 0.8 x 0.00651 =
+    /// 2,089.7544, inside the wall (y 1,910..2,090, z -40,120..-39,880): from 0 that stops it; half the lift, 0.1202 /
+    /// 1 = 0.1202, leaves it out, and the ray goes on down and away from both, to no end. A step inside the wall it
+    /// never crosses the plane, and on it the answer is free whatever the triangle test's sign. Up and away, towards
+    /// (0.6, 0.8, 0), the ceiling the hit is on is met after 0.2404 / 0.8 = 0.3005 (at x = 60,100.0039 + 0.6 x 0.3005
+    /// = 60,100.18, on it), beyond 0.1202, and still stops it.
+    #[test]
+    fn a_neighbour_through_or_a_step_past_the_start_does_not_stop_a_suns_ray() {
+        let rectangle = |corners: [[f32; 3]; 4]| (Mesh { positions: corners.to_vec(), indices: vec![0, 1, 2, 0, 2, 3], ..Mesh::default() }, SAME, Material::default());
+        let ceiling = rectangle([[59900.0, 2090.0, -40120.0], [60200.0, 2090.0, -40120.0], [60200.0, 2090.0, -39880.0], [59900.0, 2090.0, -39880.0]]);
+        let wall = rectangle([[60100.0, 1910.0, -40120.0], [60100.0, 1910.0, -39880.0], [60100.0, 2090.0, -39880.0], [60100.0, 2090.0, -40120.0]]);
+        let w = prepared(scene(vec![ceiling, wall], Vec::new()), 1);
+        let (p, n, sun) = (V3::new(60100.0 + 1.0 / 256.0, 2090.0, -40011.79), V3::new(0.0, -1.0, 0.0), V3::new(-0.6, -0.8, 0.0));
+        assert!(p[0] > 60100.0 && lift(p) > 0.24 && lift(p) < 0.2405 && (sun.length() - 1.0).abs() < 1e-6);
+        assert!(!towards_from_0(&w, p, n, sun) && w.sees_towards(p, n, sun));
+        let inside = V3::new(60100.0 - 1.0 / 256.0, 2090.0, -40011.79);
+        assert!(towards_from_0(&w, inside, n, sun) && w.sees_towards(inside, n, sun));
+        assert!(w.sees_towards(V3::new(60100.0, 2090.0, -40011.79), n, sun));
+        let up = V3::new(0.6, 0.8, 0.0);
+        assert!(!towards_from_0(&w, p, n, up) && !w.sees_towards(p, n, up));
+    }
+
+    /// A lamp a lift and a quarter from the start: of a start and a lamp lift of 0.01 the segment is 0.0125 long, its
+    /// end 1 - 0.01 / 0.0125 = 0.2 of it and half the lift of its start 0.005 / 0.0125 = 0.4, so the window (0.4, 0.2)
+    /// is empty though the end is above 0 (so of any lamp with lift(to) < length <= lift(to) + lift(p) / 2). Nothing is
+    /// traced and it is free: with a sheet 0.002 above the start too (t 0.16), which from 0 stopped it.
+    #[test]
+    fn a_window_emptied_by_half_the_lift_is_free() {
+        let (p, lamp) = (V3::new(0.2, 0.1, 0.0), V3::new(0.2, 0.1, 0.0225));
+        let length = (lamp - (p + UP * lift(p))).length();
+        let (skip, end) = (0.5 * lift(p) / length, 1.0 - lift(lamp) / length);
+        assert!(end > 1e-20 && skip >= end, "{skip} {end}");
+        let floor = (0.0, Material::default());
+        let [free, sheet] = [vec![floor], vec![floor, (0.012, Material::default())]].map(|q| world(&q, Vec::new()));
+        assert!(free.sees(p, UP, lamp) && seen_from_0(&free, p, UP, lamp));
+        assert!(sheet.sees(p, UP, lamp) && !seen_from_0(&sheet, p, UP, lamp));
+    }
+
+    /// Of a start 0.01 above a floor, half the lift is 0.005: a sheet 0.004 above the start does not stop the segment, one
+    /// 0.006 above it does, as it did before; nothing in the way is free as before. The surface left stops a segment
+    /// that goes straight back through it: it is a whole lift from the start, twice half of it.
+    #[test]
+    fn half_the_lift_of_the_start_is_left_out() {
+        let (p, lamp) = (V3::new(0.2, 0.1, 0.0), V3::new(0.2, 0.1, 5.0));
+        let floor = (0.0, Material::default());
+        let [free, within, beyond] = [vec![floor], vec![floor, (0.014, Material::default())], vec![floor, (0.016, Material::default())]].map(|q| world(&q, Vec::new()));
+        assert!(free.sees(p, UP, lamp) && seen_from_0(&free, p, UP, lamp));
+        assert!(within.sees(p, UP, lamp) && !seen_from_0(&within, p, UP, lamp));
+        assert!(!beyond.sees(p, UP, lamp) && !seen_from_0(&beyond, p, UP, lamp));
+        assert!(!free.sees(p, -UP, lamp) && !seen_from_0(&free, p, -UP, lamp));
     }
 
     #[test]
@@ -685,5 +877,21 @@ pub mod tests {
         assert!(near(h.facing(), UP) && near(h.shading(), UP));
         assert!((h.albedo(Lookup::Color)[0] - 1.0).abs() < 1e-5, "local x = -0.7, the texture's left half");
         assert!(w.transport(&Ray::new(V3::new(11.4, 0.1, -9.0), UP), 99.0).unwrap().hidden);
+    }
+
+    /// Each input instance's triangles, in order: one whose mesh is not there and one whose triangle
+    /// has no area have none, and the triangles and faces are those the scene had without the count.
+    #[test]
+    fn instance_firsts_follow_the_input() {
+        let mut flat = quad(0.0);
+        flat.positions = vec![[0.0; 3]; 4];
+        let mut s = scene(vec![(quad(1.0), SAME, Material::default()), (flat, SAME, Material::default()), (quad(2.0), SAME, Material::default())], Vec::new());
+        s.instances.insert(1, Instance { mesh: 99, material: 0, world_from_local: SAME });
+        let w = prepared(s, 1);
+        assert_eq!(w.instance_firsts(), &[0, 2, 2, 2, 4]);
+        assert_eq!(w.stats().triangles, 4);
+        let e = w.export();
+        assert_eq!(e.corners.len(), 4);
+        assert!(e.corners[..2].iter().flatten().all(|c| c.0[2] == 1.0) && e.corners[2..].iter().flatten().all(|c| c.0[2] == 2.0));
     }
 }

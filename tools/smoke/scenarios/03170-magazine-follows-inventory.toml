@@ -1,0 +1,14 @@
+[[scenario]]
+name = "magazine-follows-inventory"
+source = "#1612: the 10mm SMG loaded, every round taken by RemoveItem, then two pulls: two clicks, no shot"
+note = "fire presses toggle the trigger, so each pull is a pair. The player starts with 50 rounds and is given 60"
+areas = ["combat"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/attack.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "00004321", NVF_PLAY_TEST_GIVE = "00004241:60", NVF_PLAY_TEST_CONSOLE = "6:player.removeitem 00004241 500;player.getitemcount 00004241;6.9:close", NVF_PLAY_TEST_CONTROL = "4:weapon,8:fire,8.4:fire,11:fire,11.4:fire" }
+args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--pitch", "60", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'console: GetItemCount on player >> 0\.00', label = "no rounds carried" },
+  { re = 'combat: click \(no ammo\)', count = 2, label = "each pull clicks" },
+  { re = 'combat: (?P<n>\d+) shots \(', range = [0, 0], all = true, label = "no shot left" },
+]

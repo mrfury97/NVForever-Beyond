@@ -1,0 +1,29 @@
+[[scenario]]
+name = "settings-search"
+source = "#1953 point 5: the settings page's search finds a row of any tab by its INI key or by words of its note, lists it under where it lives (Gameplay > Dialogue) and acts on it as on its own tab (a switch, a list's dropdown); Esc (back) closes the search once and shows the tab it came from (engine/nvf-play/src/settings_view.rs search; docs/design/settings-page.md)"
+note = "search:<text> opens the search on that text with the keys on its results; menu-pause is the only row whose key, label or note holds menu-pause, and whose words hold both inventory and animations"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:23", NVF_PLAY_TEST_SETTINGS = "11:search:menu-pause,14:search:inventory animations,17:search:kill-camera", NVF_PLAY_TEST_PAUSE_MENU = "12:inspect,13:pick,15:inspect,18:pick,19:down,20:pick,21:back,22:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { text = "pause menu: search open", count = 1, label = "the search opens once; a second search: keeps it open" },
+  { text = "pause menu: search closed", count = 1, label = "Esc closes it once" },
+]
+order = [[
+  "pause menu: search open",
+  { text = 'pause menu: search "menu-pause": 1 result(s); keys menu-pause', label = "found by its INI key" },
+  { text = "pause menu: inspect: Search, keys on the rows, selected menu-pause, lines 1-2 of 2", label = "the result chosen, under one heading" },
+  { text = "pause menu: inspect: shown [Gameplay > Dialogue], menu-pause", label = "the heading says where it lives" },
+  { text = "settings: menu-pause on", label = "Enter on the result flips the switch" },
+  { text = 'pause menu: search "inventory animations": 1 result(s); keys menu-pause', label = "found by two words of its note" },
+  "pause menu: inspect: Search, keys on the rows, selected menu-pause",
+  'pause menu: search "kill-camera": 1 result(s); keys kill-camera',
+  { text = "pause menu: the list of 3 choice(s) open", label = "Enter on a list's result opens its dropdown" },
+  { text = "settings: kill-camera Every kill", label = "and takes the choice" },
+  "pause menu: search closed",
+  { text = "pause menu: tab Gameplay; selected difficulty", label = "back on the tab the search came from" },
+  { text = "pause menu: inspect: Gameplay, keys on the rows, selected difficulty", label = "the settings page stays open" },
+]]
+forbid = [{ re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" }]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ttw-pitt-free-labor-ashur"
+kind = "tool"
+source = "issue #5334: in The Pitt (TTW) the meeting with Ashur goes on to the cure and the ending, Ashur's side, headless with no stand-ins: Ashur's last line has his intercom (a talking activator, voice type DLC01RaiderMaleColdVoice from its base's VNAM, #3060/#3187) call the riot (stage 20), Ashur answers and tells the player to see Sandra (stage 22), Sandra shows the cure (30), Midea names Wernher's hideout (70), Wernher gives up (100) and Ashur rewards the player (200). Before #3187 the intercom had no line and the quest stayed at stage 10"
+areas = ["dialogue", "talking-activators", "quests", "mods"]
+paths = ["crates/fnv-game/walkthrough/ttw/ttw-dlc01quest03-free-labor.actions.json", "crates/fnv-game/src/talking_activators.rs", "crates/fnv-game/src/voice.rs", "crates/fnv-game/src/dialogue.rs"]
+requires = ["NVF_TTW_DATA"]
+note = "NVF_TTW_DATA: a Data folder holding Tale of Two Wastelands 3.4 (its masters and The Mod Configuration Menu.esp) beside the New Vegas ones (the owner's merged folder)"
+commands = [["script", "run", "{env:NVF_TTW_DATA}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "The Mod Configuration Menu.esp", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/ttw/ttw-dlc01quest03-free-labor.actions.json"]]
+expect = [
+  { json = "observations.?label=wait: Ashur's riot call and his word to see Sandra (stage 22).found", equals = true, label = "the intercom's riot call and Ashur's word to see Sandra set stage 22 by themselves" },
+  { json = "observations.?label=milestone: DLC01Quest03 30, the baby is the cure.stage", equals = 30, label = "Sandra shows the cure (stage 30)" },
+  { json = "observations.?label=final: DLC01Quest03 completed.stage", equals = 200, label = "Ashur's ending (stage 200)" },
+  { json = "observations.?label=final: DLC01Quest03 completed.completed", equals = true, label = "Free Labor completed" },
+  { json = "observations.*.errors", max = 0, label = "no step of the chain fails" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "water-effects-submerged"
+source = "[design, #2674] The explorer camera starts 60 units below Lake Mead and above the surveyed bed at Boulder Beach (physics.md section 6.6). Both the water fog and the underwater receiver pass must activate."
+areas = ["renderer", "graphics", "water"]
+paths = ["engine/nvforever/src/water*", "engine/nvforever/src/caustics.wesl", "engine/nvforever/src/underwater*", "engine/nvforever/src/graphics.rs"]
+env = { NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--explore", "--pos=57760,37536,2540", "--heading", "90", "--pitch=-20", "--hour", "12", "--graphics-only", "water-effects"]
+run_seconds = 24
+expect = ["water caustics and river flow", "underwater: the camera is under water", "underwater caustics: active outdoors below the water surface"]
+forbid = [
+  { text = "Caught rendering error", label = "submerged effects shader validation" },
+  { text = "failed and will not be tried again", label = "submerged effects pipeline compilation" },
+  { text = "still being retried after", label = "submerged effects pipeline retry cap" },
+  { text = "DeviceLost", label = "GPU device loss" },
+]

@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-fail-flags-of-our-foul-ups"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-flags-of-our-foul-ups.actions.json: Flags of Our Foul-Ups (VFreeformCampGolf), the records path and the fail: Sergeant McCredie's request (stage 10), Poindexter's records idea (stage 30), then a misfit killed (stage 70, MisfitsSCRIPT OnDeath)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-flags-of-our-foul-ups.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-flags-of-our-foul-ups.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VFreeformCampGolf 10.stage", equals = 10, label = "fail-flags-of-our-foul-ups, milestone: VFreeformCampGolf 10: stage = 10" },
+  { json = "observations.?label=milestone: VFreeformCampGolf 10.done.10", equals = true, label = "fail-flags-of-our-foul-ups, milestone: VFreeformCampGolf 10: done.10 = true" },
+  { json = "observations.?label=milestone: VFreeformCampGolf 30.stage", equals = 30, label = "fail-flags-of-our-foul-ups, milestone: VFreeformCampGolf 30: stage = 30" },
+  { json = "observations.?label=milestone: VFreeformCampGolf 30.done.30", equals = true, label = "fail-flags-of-our-foul-ups, milestone: VFreeformCampGolf 30: done.30 = true" },
+  { json = "observations.?label=final: VFreeformCampGolf 70.stage", equals = 70, label = "fail-flags-of-our-foul-ups, final: VFreeformCampGolf 70: stage = 70" },
+  { json = "observations.?label=final: VFreeformCampGolf 70.done.70", equals = true, label = "fail-flags-of-our-foul-ups, final: VFreeformCampGolf 70: done.70 = true" },
+  { json = "observations.?label=final: VFreeformCampGolf 70.completed", equals = true, label = "fail-flags-of-our-foul-ups, final: VFreeformCampGolf 70: completed = true" },
+  { json = "steps.*.error", count = 0, label = "fail-flags-of-our-foul-ups: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-flags-of-our-foul-ups: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

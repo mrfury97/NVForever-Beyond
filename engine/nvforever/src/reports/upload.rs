@@ -11,7 +11,8 @@
 //! `sent`; refused as malformed or too large (`400`, `413`) or from a deleted install or a
 //! turned-away build (`403`, `410`) deletes it (no retry loop, §5.1); a rate limit or a
 //! server error (`429`, `5xx`) or no answer keeps it for the next start; the kill switch
-//! (`503`, or `kill` in `/v1/config`) stops sending for this run.
+//! (`503`, or `kill` in `/v1/config`, or this build's channel in its `kill_channels`) stops
+//! sending for this run.
 //!
 //! A benchmark result an upload by hand could not send (bench_upload.rs: no answer, `429`,
 //! `5xx`, the server not taking results) waits in `pending` as `benchmark-<time>-<pid>.json`
@@ -157,6 +158,9 @@ pub fn old_sent(dir: &Path, names: &[String], keep: usize) -> Vec<PathBuf> {
 /// The server's `/v1/config` answer, the parts sending needs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ServerConfig {
+    /// The server takes nothing from this build: `kill`, or this build's channel listed in
+    /// `kill_channels` (a bad nightly silenced without touching Stable,
+    /// docs/design/nightly-channel.md §8, #7822).
     pub kill: bool,
     pub sampling: f64,
     /// `/v1/benchmark` takes results (#5219); a server that does not say takes none.
@@ -164,9 +168,15 @@ pub struct ServerConfig {
 }
 
 pub fn parse_config(body: &[u8]) -> Option<ServerConfig> {
+    parse_config_for(body, nvf_build::channel())
+}
+
+/// [`parse_config`] for a build of `channel`.
+pub fn parse_config_for(body: &[u8], channel: nvf_build::Channel) -> Option<ServerConfig> {
     let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let channel_killed = v["kill_channels"].as_array().is_some_and(|l| l.iter().any(|c| c.as_str() == Some(channel.as_str())));
     Some(ServerConfig {
-        kill: v["kill"].as_bool().unwrap_or(false),
+        kill: v["kill"].as_bool().unwrap_or(false) || channel_killed,
         sampling: v["sampling"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0),
         benchmark: v["benchmark"].as_bool().unwrap_or(false),
     })
@@ -398,6 +408,12 @@ pub fn results_go(config: &ServerConfig, sessions_stopped: bool) -> bool {
 pub(crate) mod http {
     use super::TIMEOUT;
 
+    /// Every request says the build's channel (`stable` / `nightly`), so the server can refuse
+    /// a switched-off channel before reading the body (NVForever-Data `docs/wire-format.md`).
+    fn channel() -> &'static str {
+        nvf_build::channel().as_str()
+    }
+
     fn agent() -> ureq::Agent {
         let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
         ureq::Agent::config_builder().tls_config(tls).timeout_global(Some(TIMEOUT)).http_status_as_error(false).user_agent(concat!("NVForever/", env!("CARGO_PKG_VERSION"))).build().into()
@@ -405,20 +421,20 @@ pub(crate) mod http {
 
     /// (status, body), or `None` without an answer.
     pub fn get(url: &str) -> Option<(u16, Vec<u8>)> {
-        let mut r = agent().get(url).header("X-NVF-Build", env!("CARGO_PKG_VERSION")).call().ok()?;
+        let mut r = agent().get(url).header("X-NVF-Build", env!("CARGO_PKG_VERSION")).header("X-NVF-Channel", channel()).call().ok()?;
         let status = r.status().as_u16();
         Some((status, r.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default()))
     }
 
     /// `DELETE` with the install's token (§5.1); the status, or `None` without an answer.
     pub fn delete(url: &str, delete_token: &str) -> Option<u16> {
-        agent().delete(url).header("X-NVF-Build", env!("CARGO_PKG_VERSION")).header("X-NVF-Delete-Token", delete_token).call().ok().map(|r| r.status().as_u16())
+        agent().delete(url).header("X-NVF-Build", env!("CARGO_PKG_VERSION")).header("X-NVF-Channel", channel()).header("X-NVF-Delete-Token", delete_token).call().ok().map(|r| r.status().as_u16())
     }
 
     /// `POST` returning the answer's body too (a hand report's reference, form.rs); the
     /// delete token only with an install ID.
     pub fn post_for(url: &str, body: &[u8], content_type: &str, delete_token: Option<&str>) -> Option<(u16, Vec<u8>)> {
-        let mut req = agent().post(url).header("X-NVF-Build", env!("CARGO_PKG_VERSION"));
+        let mut req = agent().post(url).header("X-NVF-Build", env!("CARGO_PKG_VERSION")).header("X-NVF-Channel", channel());
         if let Some(t) = delete_token {
             req = req.header("X-NVF-Delete-Token", t);
         }
@@ -431,6 +447,7 @@ pub(crate) mod http {
         agent()
             .post(url)
             .header("X-NVF-Build", env!("CARGO_PKG_VERSION"))
+            .header("X-NVF-Channel", channel())
             .header("X-NVF-Delete-Token", delete_token)
             .content_type(content_type)
             .send(body)
@@ -540,6 +557,8 @@ mod tests {
         assert_eq!(http::delete(&format!("{url}/v1/install/abc"), "tok-2"), Some(202));
         let got: Vec<String> = served.join().unwrap().into_iter().map(|r| r.to_ascii_lowercase()).collect();
         assert!(got[0].starts_with("get /v1/config ") && got[0].contains("x-nvf-build:"), "{}", got[0]);
+        let says_channel = format!("x-nvf-channel: {}", nvf_build::channel().as_str());
+        assert!(got.iter().all(|r| r.contains(&says_channel)), "#7822: every request says its channel: {got:?}");
         assert!(got[1].starts_with("post /v1/session ") && got[1].contains("x-nvf-delete-token: tok-1") && got[1].ends_with("the body"), "{}", got[1]);
         assert!(got[2].starts_with("post /v1/report ") && !got[2].contains("x-nvf-delete-token") && got[2].ends_with("by hand"), "{}", got[2]);
         assert!(got[3].starts_with("delete /v1/install/abc ") && got[3].contains("x-nvf-delete-token: tok-2"), "{}", got[3]);
@@ -553,6 +572,21 @@ mod tests {
         assert_eq!(parse_config(br#"{"kill":true,"sampling":0.5}"#), Some(ServerConfig { kill: true, sampling: 0.5, benchmark: false }));
         assert_eq!(parse_config(br#"{}"#), Some(ServerConfig { kill: false, sampling: 1.0, benchmark: false }));
         assert!(parse_config(br#"{"benchmark":true}"#).is_some_and(|c| c.benchmark), "#5219: the route's switch");
+    }
+
+    /// #7822: `kill_channels` silences one channel; plain `kill` still silences every build,
+    /// and a server that predates the field leaves both sending.
+    #[test]
+    fn a_channel_kill_silences_only_that_channel() {
+        use nvf_build::Channel::{Nightly, Stable};
+        let killed = |body: &[u8], ch| parse_config_for(body, ch).map(|c| c.kill);
+        let nightly_off = br#"{"kill":false,"kill_channels":["nightly"]}"#;
+        assert_eq!((killed(nightly_off, Nightly), killed(nightly_off, Stable)), (Some(true), Some(false)));
+        let stable_off = br#"{"kill_channels":["stable"]}"#;
+        assert_eq!((killed(stable_off, Nightly), killed(stable_off, Stable)), (Some(false), Some(true)));
+        let all = br#"{"kill":true,"kill_channels":[]}"#;
+        assert_eq!((killed(all, Nightly), killed(all, Stable)), (Some(true), Some(true)));
+        assert_eq!((killed(br#"{"kill":false}"#, Nightly), killed(br#"{"kill_channels":"nightly"}"#, Nightly)), (Some(false), Some(false)), "no list, or not a list");
         let s = br#"{"session_id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"}"#;
         assert!(sampled_in(s, 1.0));
         assert!(!sampled_in(s, 0.0));

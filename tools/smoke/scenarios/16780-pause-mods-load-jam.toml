@@ -1,0 +1,19 @@
+[[scenario]]
+name = "pause-mods-load-jam"
+source = "issue #2944: the second half: --load the save pause-mods-save-jam made. As under the original's main menu the start menu's MenuMode 1013 frames run before the save is read, with JAM's timer at its start, so JAM adds itself to MCM's list, and the list (ListAddForm's edits, not saved) lasts through the load; MCM's install check on the page's first frame finds it and its window opens (the owner's run 2026-11-17: the frames ran after the restore, JAM's saved timer skipped them, the list was empty and MCM stopped at 'No MCM Mods')"
+note = "needs MCM and Just Assorted Mods in Data, as pause-mods-page-jam; pause_mods.png shows the page"
+areas = ["ui", "menus", "scripts", "save"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/pause.rs", "crates/fnv-game/src/game.rs"]
+env = { NVFOREVER_HOME = "mcm-load-home", NVF_PLAY_TEST_PAUSE = "10:24", NVF_PLAY_TEST_PAUSE_MENU = "11:mods,16:shot,18:back" }
+args = ["--play", "--load", "smoke-mcm", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "The Mod Configuration Menu.esp", "JustAssortedMods.esp"]
+data_files = ["JustAssortedMods.esp"]
+run_seconds = 26
+expect = [
+  { re = 'load: restored .*smoke-mcm\.nvfsave', label = "the save is loaded" },
+  { text = "scripts: the start menu's MenuMode 1013 blocks ran 60 frames before the game", label = "the start menu's frames ran" },
+  { re = "MCM's list of mods [(]MCMMods[)] holds Some[(][1-9]", label = "JAM is in MCM's list as the page opens after the load" },
+  { text = "tiles: MCM's window is open on the Mods page", label = "MCM's window opens on a loaded save" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost to MCM's 'No MCM Mods' check" },
+  { text = "pause menu: mods page closed", label = "Back leaves the page" },
+]
+order = [["scripts: the start menu's MenuMode 1013 blocks ran", "load: restored", "pause menu: mods page", "tiles: MCM's trigger clicked", "tiles: MCM's window is open", "pause menu: mods page closed"]]

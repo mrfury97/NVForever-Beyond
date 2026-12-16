@@ -1,0 +1,14 @@
+[[scenario]]
+name = "sights-fire-service-rifle"
+source = "owner 2026-11-30: the Service Rifle fired down its sights clips into the camera on each shot's recoil; screenshots through a shot's kick for checking that the gun stays in front of the camera (engine/nvforever/src/iron_sights.rs, player_body.rs line_up_sights)"
+note = "Advanced Movement's parts on; the Service Rifle equipped at 2.5 s, drawn at 4 s, Block held from 8 s, shots at 10 and 12 s; screenshots at 9.8 s (before), 10.05, 10.12, 10.2 and 10.35 s (the kick)"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/iron_sights.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:WeapNVServiceRifle:1,2:call:player:AddItem:Ammo556mm:60,2.5:call:player:EquipItem:WeapNVServiceRifle", NVF_PLAY_TEST_CONTROL = "4:weapon,8:aim,10:fire,10.05:fire,12:fire,12.05:fire", NVF_PLAY_TEST_SHOTS = "9.8:service_aimed.png,10.05:service_kick_a.png,10.12:service_kick_b.png,10.2:service_kick_c.png,10.35:service_kick_d.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob", "--first-person-body"]
+run_seconds = 14
+expect = [
+  { re = 'combat: kick: shot', label = "the Service Rifle fired" },
+  { re = 'true iron sights: the sights are on the eye', label = "aimed, the Service Rifle's sights come onto the eye" },
+  { re = "true iron sights: a clip's kick kept [0-9]+[.][0-9] units off the eye", label = "the shot's kick is kept off the eye" },
+]

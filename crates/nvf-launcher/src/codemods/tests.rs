@@ -80,16 +80,15 @@ fn index_binding_and_tagged_asset_urls_reject_substitutions() {
     let source = repo();
     let parse = |value: &Value| Catalog::parse(&serde_json::to_vec(value).unwrap(), &source);
     parse(&valid_index()).unwrap();
-    let mut extra = valid_index();
-    extra["mods"][0]["unexpected"] = json!(true);
-    assert!(parse(&extra).is_err());
 
     for (field, value) in [
         ("id", json!("bad_id")),
         ("tag", json!("../v1")),
         ("api", json!("nvforever:api@0.1.0")),
         ("version", json!("v1")),
-        ("permissions", json!(["world.write"])),
+        ("permissions", json!(["World Write"])),
+        ("permissions", json!(["game..read"])),
+        ("api", json!("0.3.1.2")),
         ("sha256", json!("0".repeat(63))),
         ("size_bytes", json!(MAX_DOWNLOAD + 1)),
         (
@@ -131,13 +130,173 @@ fn index_binding_and_tagged_asset_urls_reject_substitutions() {
     index["repo"] = json!("other/source");
     assert!(parse(&index).is_err());
     index["repo"] = json!("community/codemods");
-    index["mods"][0]["api"] = json!("0.2");
+    index["mods"][0]["api"] = json!("0.99");
     let catalog = parse(&index).unwrap();
     assert!(!catalog.mods[0].current.compatible());
     let mut old = index["mods"][0].clone();
     old.as_object_mut().unwrap().remove("id");
     index["mods"][0]["previous_versions"] = json!([old]);
     assert!(parse(&index).is_err());
+}
+
+#[test]
+fn an_entry_with_something_new_is_set_aside_and_the_rest_still_works() {
+    let source = repo();
+    let parse = |value: &Value| Catalog::parse(&serde_json::to_vec(value).unwrap(), &source);
+    let base = valid_index()["mods"][0].clone();
+    let release = |id: &str| {
+        let mut entry = base.clone();
+        entry["id"] = json!(id);
+        entry["download_url"] = json!(source.asset("v1.0.0", &format!("{id}.zip")));
+        entry
+    };
+    let mut index = valid_index();
+    let mut new_field = release("new-field");
+    new_field["scripts"] = json!(["main.luau"]);
+    let mut new_in_requires = release("new-requires");
+    new_in_requires["requires"][0]["optional"] = json!(true);
+    let mut new_in_limits = release("new-limits");
+    new_in_limits["limits"]["gpu-mb"] = json!(8);
+    let mut new_in_old = release("new-old");
+    let mut old = release("new-old");
+    old.as_object_mut().unwrap().remove("id");
+    old["version"] = json!("0.9.0");
+    old["tag"] = json!("v0.9.0");
+    old["download_url"] = json!(source.asset("v0.9.0", "new-old.zip"));
+    old["something"] = json!(1);
+    new_in_old["previous_versions"] = json!([old]);
+    // A new field replacing a required one (a script entry has no component) is still only that entry's.
+    let mut without_component = release("no-component");
+    without_component.as_object_mut().unwrap().remove("component");
+    without_component["scripts"] = json!(["main.luau"]);
+    index["mods"] = json!([
+        release("fine-mod"),
+        new_field,
+        new_in_requires,
+        new_in_limits,
+        new_in_old,
+        without_component
+    ]);
+    let catalog = parse(&index).unwrap();
+    assert_eq!(
+        catalog.mods.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["fine-mod"]
+    );
+    assert_eq!(
+        catalog.unreadable,
+        ["new-field", "new-requires", "new-limits", "new-old", "no-component"]
+    );
+
+    // What is wrong rather than new still rejects the source, and so do IDs that can't be trusted.
+    for (what, mutate) in [
+        ("bad hash", (|e: &mut Value| e["sha256"] = json!("zz")) as fn(&mut Value)),
+        ("missing field", |e| {
+            e.as_object_mut().unwrap().remove("changelog");
+        }),
+        ("foreign url", |e| e["download_url"] = json!("https://evil.test/x.zip")),
+        ("bad id", |e| e["id"] = json!("Bad_Id")),
+        ("no id", |e| {
+            e.as_object_mut().unwrap().remove("id");
+        }),
+    ] {
+        let mut index = valid_index();
+        mutate(&mut index["mods"][0]);
+        assert!(parse(&index).is_err(), "{what}");
+    }
+    // The newer entry can't be hidden by sharing an ID with a readable one.
+    let mut dup = valid_index();
+    let mut twin = release("test-mod");
+    twin["scripts"] = json!([]);
+    dup["mods"] = json!([release("test-mod"), twin]);
+    assert!(parse(&dup).is_err());
+    // A new field at the top of the index still rejects it: that is a new index version.
+    let mut top = valid_index();
+    top["novelty"] = json!(1);
+    assert!(parse(&top).is_err());
+}
+
+#[test]
+fn newer_apis_and_permissions_stop_only_their_own_mod() {
+    let mut index = valid_index();
+    let base = index["mods"][0].clone();
+    let mut mods = Vec::new();
+    for (i, api) in APIS.iter().enumerate() {
+        let mut entry = base.clone();
+        entry["id"] = json!(format!("known-{i}"));
+        entry["api"] = json!(api);
+        entry["permissions"] = json!(["audio.play", "game.read"]);
+        mods.push(entry);
+    }
+    for (id, field, value) in [
+        ("newer-api", "api", json!("0.99")),
+        ("newer-permission", "permissions", json!(["game.read", "time.travel"])),
+    ] {
+        let mut entry = base.clone();
+        entry["id"] = json!(id);
+        entry[field] = value;
+        mods.push(entry);
+    }
+    for entry in &mut mods {
+        let file = format!("{}.zip", entry["id"].as_str().unwrap());
+        entry["download_url"] = json!(repo().asset("v1.0.0", &file));
+    }
+    index["mods"] = json!(mods);
+    let catalog = Catalog::parse(&serde_json::to_vec(&index).unwrap(), &repo()).unwrap();
+    for entry in &catalog.mods {
+        let reason = entry.current.unsupported();
+        match entry.id.as_str() {
+            "newer-api" => assert!(reason.unwrap().contains("API 0.99")),
+            "newer-permission" => {
+                assert!(reason.unwrap().contains("time.travel"));
+                assert_eq!(
+                    entry.current.unknown_permissions().collect::<Vec<_>>(),
+                    ["time.travel"]
+                );
+            }
+            id => assert_eq!(reason, None, "{id}"),
+        }
+    }
+}
+
+/// What is "something new" in an entry is what the schema lacks, so the lists must be its fields.
+#[test]
+fn the_launcher_knows_every_field_of_the_schema() {
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../../schemas/codemod/codemods-index.schema.json"
+    ))
+    .unwrap();
+    let keys = |value: &Value| -> BTreeSet<String> {
+        value["properties"].as_object().unwrap().keys().cloned().collect()
+    };
+    let known = |fields: &[&str]| -> BTreeSet<String> {
+        fields.iter().map(|f| f.to_string()).collect()
+    };
+    let release = &schema["$defs"]["release"];
+    assert_eq!(keys(release), known(RELEASE_FIELDS));
+    assert_eq!(keys(&schema["$defs"]["entry"]), known(ENTRY_FIELDS));
+    assert_eq!(keys(&release["properties"]["limits"]), known(LIMIT_FIELDS));
+    assert_eq!(
+        keys(&release["properties"]["requires"]["items"]),
+        known(REQUIREMENT_FIELDS)
+    );
+}
+
+/// fnv-codemod's `the_catalog_schema_lists_what_the_game_takes` holds the schema to the game.
+#[test]
+fn the_launcher_knows_every_api_and_permission_of_the_schema() {
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../../schemas/codemod/codemods-index.schema.json"
+    ))
+    .unwrap();
+    let fields = &schema["$defs"]["release"]["properties"];
+    assert_eq!(fields["api"]["enum"], json!(APIS));
+    let listed: BTreeSet<_> = fields["permissions"]["items"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert_eq!(listed, PERMISSIONS.iter().map(|(token, _)| *token).collect());
 }
 
 #[test]

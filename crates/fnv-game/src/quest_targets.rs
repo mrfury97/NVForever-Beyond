@@ -143,6 +143,94 @@ pub struct DoorGraph {
 /// A quest marker leads through at most this many doors [design].
 pub const MARKER_DOORS_MAX: usize = 8;
 
+/// One breadth-first search over a [`DoorGraph`] from one place through the doors one
+/// test allows, kept so that several targets share it: it goes on only as far as the
+/// next target asked for needs. The way to a place is the one
+/// [`DoorGraph::path`]'s search finds: the same places are reached in the same order,
+/// each by the first door that reaches it, and a place [`MARKER_DOORS_MAX`] doors away
+/// is not gone on from. Unlike that search, a door is tested only when it leads
+/// somewhere not yet reached, and a way is kept as one step back per place instead of a
+/// copy of the whole way per place reached.
+#[derive(Debug)]
+struct WaySearch {
+    from: Place,
+    /// Each place reached: the place and door it was reached from.
+    back: std::collections::HashMap<Place, (Place, FormId)>,
+    seen: std::collections::HashSet<Place>,
+    frontier: std::collections::VecDeque<(Place, usize)>,
+}
+
+impl WaySearch {
+    fn new(from: Place) -> WaySearch {
+        WaySearch {
+            from,
+            back: Default::default(),
+            seen: std::iter::once(from).collect(),
+            frontier: std::iter::once((from, 0)).collect(),
+        }
+    }
+
+    /// The doors from `from` to `to`, empty when they are the same place; `open` must be
+    /// the same test on every call of one search.
+    fn path_to(&mut self, graph: &DoorGraph, to: Place, open: &dyn Fn(FormId) -> bool) -> Option<Vec<FormId>> {
+        if to == self.from {
+            return Some(Vec::new());
+        }
+        while !self.back.contains_key(&to) {
+            let (place, depth) = self.frontier.pop_front()?;
+            if depth >= MARKER_DOORS_MAX {
+                continue;
+            }
+            for &(door, next) in graph.edges.get(&place).into_iter().flatten() {
+                if self.seen.contains(&next) || !open(door) {
+                    continue;
+                }
+                self.seen.insert(next);
+                self.back.insert(next, (place, door));
+                self.frontier.push_back((next, depth + 1));
+            }
+        }
+        let mut doors = Vec::new();
+        let mut at = to;
+        while at != self.from {
+            let (prev, door) = self.back[&at];
+            doors.push(door);
+            at = prev;
+        }
+        doors.reverse();
+        Some(doors)
+    }
+}
+
+/// The objective paths from one place to several targets ([`DoorGraph::path`] for each),
+/// sharing one search without locked doors and one through any door that is there.
+/// The world must not change between the calls of one `DoorWays`.
+/// GetCurrentQuestObjectiveTeleportLinks ran a new search per target, each testing every
+/// door it met, and cost about 540 µs a call on average, up to 31 ms [observed:
+/// 2026-12-12, the script profiler, 244 plugins].
+#[derive(Debug)]
+pub struct DoorWays<'g> {
+    graph: &'g DoorGraph,
+    unlocked: WaySearch,
+    any: WaySearch,
+}
+
+impl<'g> DoorWays<'g> {
+    pub fn new(graph: &'g DoorGraph, from: Place) -> DoorWays<'g> {
+        DoorWays { graph, unlocked: WaySearch::new(from), any: WaySearch::new(from) }
+    }
+
+    /// The same as `graph.path(world, from, to, ignores_locks)`.
+    pub fn path(&mut self, world: &World, to: Place, ignores_locks: bool) -> Option<Vec<FormId>> {
+        if !ignores_locks {
+            if let Some(path) = self.unlocked.path_to(self.graph, to, &|d| door_there(world, d) && !door_locked(world, d)) {
+                return Some(path);
+            }
+        }
+        self.any.path_to(self.graph, to, &|d| door_there(world, d))
+    }
+}
+
 impl DoorGraph {
     /// The complete door sequence for an objective, including an empty sequence
     /// when both references are in the same place. Use the marker's existing
@@ -303,6 +391,61 @@ mod tests {
         assert_eq!(g.search_path(cave, cave, |_| true), Some(vec![]));
         assert_eq!(g.search_path(cave, upstairs, |d| d != FormId(0x111)), None);
         assert_eq!(g.search_path(cave, Place::Interior(FormId(999)), |_| true), None);
+    }
+
+    /// One shared search gives each target the path a search of its own gives, asked in
+    /// any order, through the same doors, with the door limit (a chain of interiors
+    /// longer than [`MARKER_DOORS_MAX`]) and places no way leads to.
+    #[test]
+    fn a_shared_search_finds_the_paths_one_search_per_target_finds() {
+        let mut g = graph();
+        // A chain W -> I0 -> I1 -> ... -> I11 behind door 0x200 + k, and a back door.
+        let w = Place::World(FormId(1));
+        let chain: Vec<Place> = (0..12).map(|k| Place::Interior(FormId(100 + k))).collect();
+        g.edges.get_mut(&w).unwrap().push((FormId(0x200), chain[0]));
+        for (k, pair) in chain.windows(2).enumerate() {
+            g.edges.insert(pair[0], vec![(FormId(0x201 + k as u32), pair[1]), (FormId(0x300 + k as u32), w)]);
+        }
+        let mut places: Vec<Place> = g.edges.keys().copied().collect();
+        places.extend(chain.iter().copied());
+        places.push(Place::Interior(FormId(999)));
+        places.push(Place::World(FormId(2)));
+        places.sort();
+        places.dedup();
+        let tests: [&dyn Fn(FormId) -> bool; 4] = [&|_| true, &|d| d != FormId(0x111), &|d| d != FormId(0x100) && d != FormId(0x205), &|d| d.0 % 3 != 0];
+        for open in tests {
+            for &from in &places {
+                let mut shared = WaySearch::new(from);
+                // Forwards, then backwards over the same search: answers do not depend on
+                // what was asked before.
+                for &to in places.iter().chain(places.iter().rev()) {
+                    assert_eq!(shared.path_to(&g, to, open), g.search_path(from, to, open), "{from:?} -> {to:?}");
+                }
+            }
+        }
+        // The limit holds: I11 is 12 doors from W, I7 is 8.
+        assert_eq!(WaySearch::new(w).path_to(&g, chain[11], &|_| true), None);
+        assert_eq!(WaySearch::new(w).path_to(&g, chain[7], &|_| true).map(|p| p.len()), Some(8));
+    }
+
+    /// `DoorWays::path`, one per start place and shared by every target, gives what
+    /// `DoorGraph::path` gives for each, with and without "ignores locks".
+    #[test]
+    fn door_ways_give_the_objective_paths_of_door_graph_path() {
+        let forms = fnv_sim::FormStore::default();
+        let placed = fnv_sim::RefTable::default();
+        let world = World::new(&forms, &placed, fnv_sim::SimConfig::default());
+        let g = graph();
+        let mut places: Vec<Place> = g.edges.keys().copied().collect();
+        places.push(Place::Interior(FormId(999)));
+        for &from in &places {
+            let mut ways = DoorWays::new(&g, from);
+            for &to in places.iter().chain(places.iter().rev()) {
+                for ignores_locks in [false, true] {
+                    assert_eq!(ways.path(&world, to, ignores_locks), g.path(&world, from, to, ignores_locks), "{from:?} -> {to:?}");
+                }
+            }
+        }
     }
 
     #[test]

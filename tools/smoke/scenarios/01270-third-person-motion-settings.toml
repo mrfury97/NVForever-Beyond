@@ -1,0 +1,28 @@
+[[scenario]]
+name = "third-person-motion-settings"
+source = "#6510, owner 2026-12-07, #6536 (engine/nvforever/src/settings.rs, crates/nvf-settings-layout/src/lib.rs; docs/settings-reference.md, NVF Features › Visual Only): Third-person body motion turned on on the settings page takes effect in play; Body lean set to 200% and Head follows the view set to While moving on the page are taken; the main switch turned off again mid-run in third person is taken too"
+areas = ["player-body", "settings"]
+paths = ["engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "3:5,13:14", NVF_PLAY_TEST_SETTINGS = "4:third-person-motion,4.3:third-person-lean=1,4.6:third-person-head-look=While moving,13.4:third-person-motion", NVF_PLAY_TEST_CONTROL = "6:view", NVF_PLAY_TEST_MOVE = "8:1:0,17:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 19
+order = [[
+  "third-person motion: off",
+  "settings: third-person-motion on",
+  "third-person motion: on",
+], [
+  { text = "third-person motion: on", label = "the motion is on in play first" },
+  { text = "settings: third-person-motion off", label = "the main switch is turned off on the page mid-run in third person" },
+  { text = "third-person motion: off", label = "play takes the switch turned off while the player keeps running" },
+]]
+expect = [
+  { text = "settings: third-person-motion on", label = "the main switch is turned on on the page" },
+  { text = "settings: third-person-lean 200%", label = "Body lean taken at 200% once the main switch is on" },
+  { text = "settings: third-person-head-look While moving", label = "Head follows the view takes its list choice" },
+  { re = 'third-person motion summary: (?P<n>\d+) frames', range = [50, 1e9], label = "the motion was active in third person after the page turned it on" },
+  { re = 'third-person motion summary: .*most lean (?P<n>[\d.]+) degrees', range = [2, 12.01], label = "the body leans into the run, within the 12 degree limit at 200%" },
+]
+forbid = [
+  { re = 'NVF_PLAY_TEST_SETTINGS: ("|no switch|\S+ is a (list|slider):)', label = "every settings step is understood" },
+  { re = 'NVF_PLAY_TEST_SETTINGS: \S+ is greyed now', label = "no step meets a greyed row: the main switch goes on first" },
+]

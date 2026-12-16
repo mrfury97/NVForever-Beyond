@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mesh-terrain-blend-widths"
+source = "[design] #2661: hybrid v2's flat and steep band widths at the end of the aid's value, and the census of STAT shapes before filtering (engine/nvforever/src/mesh_terrain_blend.rs::parse, census; nif_surface_blend.rs::contact_weight)"
+areas = ["rendering", "terrain"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/world.rs", "engine/nvf-assets/src/nif_surface_bindings.wesl", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvf-assets/src/nif_material.*"]
+env = { RUST_LOG = "info,nvforever::mesh_terrain_blend=debug", NVF_PLAY_TEST_MESH_BLEND = "8:weight:hybrid:1024:full:0.5,32", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages"]
+run_seconds = 20
+manual = "[design] Comparison set: aid absent, 8:surface:height:1024:full, 8:surface:hybrid:1024:full:0.5,32, 8:surface:hybrid:1024:full:0.5,48, 8:surface:hybrid:1024:full:0.5,64, 8:weight:hybrid:1024:full:0.5,48 at the road view (A) and the rock foot (B); keep the start, ready and census-shape lines beside each frame. There is no colour-coded excluded view: classify the road from its census-shape line (grep its model path; docs/design/graphics-enhanced.md §3.14 says when a line can be missing). No golden updates."
+expect = [
+  { re = 'mesh terrain blend: start band=8 variant=weight resolution=1024 noise=0 shape=hybrid shading=full flat=0\.5 steep=32 weight-version=2', label = "the widths at the end of the value are resolved" },
+  { re = 'mesh terrain blend: colour atlas resolution=1024 atlas=3072x3072 rgba16f colour-mib=96 levels=11 ', label = "the aid's explicit 1024 keeps its meaning, with an eleven-level mip chain" },
+  { re = 'mesh terrain blend: ready eligible-shapes=[0-9]+ resident-cells=[1-9] generation=[0-9]+ variant=weight shape=hybrid resolution=1024 shading=full flat=0\.5 steep=32 weight-version=2 stat-shapes=([1-9][0-9]*) ', range = [1, 1000000], label = "the ready line carries the widths and the census" },
+  { re = 'mesh terrain blend: census-shape ref=0x[0-9A-F]{8} base=0x[0-9A-F]{8} model=.+ shape=[0-9]+ status=(eligible|excluded) first-reason=[a-z-]+ reasons=[a-z+-]+', label = "per-shape census lines with reference, base, model, shape and first reason" },
+  { re = 'mesh terrain blend: rejected NVF_PLAY_TEST_MESH_BLEND', max = 0, label = "the six-part value is accepted" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors" },
+]

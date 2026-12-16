@@ -202,6 +202,9 @@ fn hello_console_reload_and_save_load_keep_storage_and_reset_instance_state() {
                 ("unloaded".into(), "2.1.0".into()),
                 ("hello".into(), "2.0.0".into()),
             ],
+            runtime_forms_v1: None,
+            codemod_world_v1: None,
+            codemod_vehicles_v1: None,
         };
         rt.codemods = Session::start(Some(&launch), saved, &mut rt.game);
         assert_eq!(
@@ -269,4 +272,198 @@ fn hello_console_reload_and_save_load_keep_storage_and_reset_instance_state() {
     ] {
         assert!(output.contains(line), "{line} missing from {output}");
     }
+}
+
+#[test]
+fn engine_save_writer_omits_non_finite_vehicle_pose_and_reader_recovers_corrupt_optional_sections() {
+    use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+    use fnv_codemod::owned_handles::HandleToken;
+    use fnv_codemod::phase2c::{MiscDef, Phase2cAction, Phase2cCommand, Phase2cHost, RuntimeFormSpec};
+    use fnv_codemod::phase2d::{
+        DriveKind, Phase2dAction, Phase2dCommand, Phase2dHost, SeatRole, SeatSpec, VehicleSpec,
+    };
+    use fnv_save::{CodemodWorldSection, SavedCodemodMarker};
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut world = play_world(dir.path());
+    let owner = OwnerScope::new(
+        SessionEpoch(1),
+        "save-test-mod",
+        InstanceGeneration(1),
+        TierKind::Gameplay,
+    );
+
+    // Populate all three optional mod save sections on actual engine resources:
+    // - runtime_forms_v1 via Phase2cBridge
+    // - codemod_world_v1 via Phase2c1Bridge
+    // - codemod_vehicles_v1 via Phase2dBridge (one valid vehicle + one NaN-pose vehicle)
+    let p2c = crate::codemod_p2c::Phase2cBridge::default();
+    let rf_id = p2c
+        .allocate_runtime_form("save-test-mod", "tin_can", fnv_codemod::phase2c::RuntimeFormKind::Misc)
+        .expect("allocate runtime form");
+    p2c.apply_actions(&[Phase2cAction::Command(Phase2cCommand::DefineRuntimeForm {
+        owner: owner.clone(),
+        token: HandleToken::new(10).unwrap(),
+        form_id: rf_id,
+        spec: RuntimeFormSpec::Misc(MiscDef {
+            key: "tin_can".into(),
+            clone_from: None,
+            name: "Tin Can".into(),
+            model: None,
+            value: Some(1),
+            weight: Some(0.1),
+        }),
+    })]);
+    world.insert_resource(p2c);
+
+    let p2c1 = crate::codemod_p2c1::Phase2c1Bridge::new();
+    p2c1.import_world_section(
+        Some(CodemodWorldSection {
+            version: CodemodWorldSection::CURRENT_VERSION,
+            quests: vec![],
+            markers: vec![SavedCodemodMarker {
+                mod_id: "save-test-mod".into(),
+                marker_key: "camp".into(),
+                discovered: true,
+            }],
+            active_effects: vec![],
+        }),
+        &BTreeSet::new(),
+    );
+    world.insert_resource(p2c1);
+
+    let p2d = crate::codemod_p2d::Phase2dBridge::new();
+    let veh_spec = |key: &str| VehicleSpec {
+        vehicle_key: key.into(),
+        name: key.into(),
+        asset: "assets/buggy.glb".into(),
+        drive_kind: DriveKind::Wheeled,
+        mass: 900.0,
+        half_extents: [42.0, 84.0, 14.0],
+        com_offset: [0.0, 0.0, -8.0],
+        wheels: vec![],
+        seats: vec![SeatSpec {
+            role: SeatRole::Driver,
+            local_pos: [-16.0, -6.0, 16.0],
+            exit_offset: [-98.0, 0.0, 28.0],
+        }],
+        trunk_capacity: None,
+        tuning: None,
+    };
+    let good_tok = HandleToken::new(1).unwrap();
+    let bad_tok = HandleToken::new(2).unwrap();
+    p2d.apply_actions(&[
+        Phase2dAction::Command {
+            owner: owner.clone(),
+            command: Phase2dCommand::DefineVehicle {
+                spec: veh_spec("good_buggy"),
+            },
+        },
+        Phase2dAction::Command {
+            owner: owner.clone(),
+            command: Phase2dCommand::SpawnVehicle {
+                token: good_tok,
+                vehicle_key: "good_buggy".into(),
+                pos: [12.0, 34.0, 56.0],
+                rot: [0.0, 0.0, 0.0, 1.0],
+            },
+        },
+        Phase2dAction::Command {
+            owner: owner.clone(),
+            command: Phase2dCommand::DefineVehicle {
+                spec: veh_spec("nan_buggy"),
+            },
+        },
+        Phase2dAction::Command {
+            owner,
+            command: Phase2dCommand::SpawnVehicle {
+                token: bad_tok,
+                vehicle_key: "nan_buggy".into(),
+                pos: [0.0, 0.0, 0.0],
+                rot: [0.0, 0.0, 0.0, 1.0],
+            },
+        },
+    ]);
+    p2d.test_set_vehicle_pose(bad_tok, [f32::NAN, 1.0, 2.0], [0.0, 0.0, f32::INFINITY, 1.0]);
+    world.insert_resource(p2d);
+
+    // 1. Engine writer (`save_now` -> `build_save_section` + `fnv_save::write`) omits the
+    //    non-finite vehicle, preserves valid sibling sections + valid vehicle, and round-trips
+    //    through `read_for_load` and `fnv_save::read_body`.
+    let plugins = [
+        PluginEntry {
+            name: "A.esm".into(),
+            size: 5,
+        },
+        PluginEntry {
+            name: "B.esm".into(),
+            size: 5,
+        },
+    ];
+    let written_path = write_now(&mut world, "engine-writer-valid-and-omitted-nan", &plugins);
+    let (_, body_id, order_id) = read_for_load(&written_path, &plugins).unwrap();
+    assert!(order_id.is_none());
+    assert_eq!(body_id.runtime_forms_v1.as_ref().unwrap().bindings.len(), 1);
+    assert_eq!(body_id.codemod_world_v1.as_ref().unwrap().markers.len(), 1);
+    let vehicles = &body_id.codemod_vehicles_v1.as_ref().unwrap().vehicles;
+    assert_eq!(vehicles.len(), 1);
+    assert_eq!(vehicles[0].vehicle_key, "good_buggy");
+    assert_eq!(vehicles[0].pos, [12.0, 34.0, 56.0]);
+
+    // 2. Actual save reader (`read_for_load` on both identity and reordered plugin lists, plus
+    //    `fnv_save::read_body`) recovers when optional sections contain bad versions or invalid
+    //    numbers (`null` pose float from NaN serialization), while preserving base + siblings.
+    let saved_file = fnv_save::read(&written_path).unwrap();
+    let mut raw_body: serde_json::Value = serde_json::from_slice(&saved_file.body).unwrap();
+    raw_body["codemod_vehicles_v1"] = serde_json::json!({
+        "version": 1,
+        "vehicles": [{
+            "mod_id": "save-test-mod",
+            "vehicle_key": "nan_buggy",
+            "pos": [null, 0.0, 0.0],
+            "rot": [0.0, 0.0, 0.0, 1.0]
+        }]
+    });
+    raw_body["codemod_world_v1"] = serde_json::json!({
+        "version": 99,
+        "markers": []
+    });
+    let corrupt_opt_path = dir.path().join("corrupt-optional-sections.nvfsave");
+    fnv_save::write(
+        &corrupt_opt_path,
+        &saved_file.header,
+        &[],
+        &serde_json::to_vec(&raw_body).unwrap(),
+        false,
+    )
+    .unwrap();
+
+    let (_, recovered_id, _) = read_for_load(&corrupt_opt_path, &plugins).unwrap();
+    assert!(recovered_id.codemod_vehicles_v1.is_none());
+    assert!(recovered_id.codemod_world_v1.is_none());
+    assert_eq!(recovered_id.runtime_forms_v1.as_ref().unwrap().bindings.len(), 1);
+
+    let mut reordered = plugins.to_vec();
+    reordered.reverse();
+    let (_, recovered_reordered, order_reordered) = read_for_load(&corrupt_opt_path, &reordered).unwrap();
+    assert!(order_reordered.is_some());
+    assert!(recovered_reordered.codemod_vehicles_v1.is_none());
+    assert!(recovered_reordered.codemod_world_v1.is_none());
+    assert_eq!(recovered_reordered.runtime_forms_v1.as_ref().unwrap().bindings.len(), 1);
+
+    // 3. Mandatory/base corruption remains an error in `read_for_load`.
+    let mut bad_base_body = raw_body;
+    bad_base_body["engine"]["format"] = serde_json::json!("nvf.engine.state/999");
+    let bad_base_path = dir.path().join("corrupt-base.nvfsave");
+    fnv_save::write(
+        &bad_base_path,
+        &saved_file.header,
+        &[],
+        &serde_json::to_vec(&bad_base_body).unwrap(),
+        false,
+    )
+    .unwrap();
+    assert!(read_for_load(&bad_base_path, &plugins).is_err());
+    assert!(read_for_load(&bad_base_path, &reordered).is_err());
 }

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "ghost-trapper-armed"
+source = "owner's report 2026-10-23 (ghost people's weapons): trappers carry a bear-trap fist (Hand to Hand), drawn on the ghost skeleton's h2h stance (docs/spec-notes/actors.md §10.6)"
+note = "the Sierra Madre lobby's trapper 0x0100A5AC (NVDLC01CrGhostTrapperLob, initially disabled) is enabled at 2 s and set on the player (god mode) at 6 s"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/outfits.rs", "crates/fnv-actor/src/weapon.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:enable:0x0100A5AC,6:combat:0x0100A5AC:player" }
+args = ["--cell", "NVDLC01Lobby", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = 'creature weapons: 0100A5AC \(.*ghosts.*\) holds NVDLC01WeapBearTrapFistGhost\d+ 0x\w+ \(Hand to Hand\)', label = "the trapper wears its bear-trap fist" },
+]
+forbid = [
+  { re = 'npc combat: \S+ 0x0100A5AC fights the player with its own attack', label = "the trapper fights with its own attack" },
+]

@@ -170,7 +170,7 @@ fn the_deepest_nestings_fit_a_small_stack() {
 /// script_stack -- --ignored`, with `NVF_STACK_CASE=udf` or `mixed` for one of the two
 /// (both without); an overflow aborts the process.
 #[test]
-#[ignore]
+#[ignore = "measurement with NVF_STACK_KIB; an overflow aborts the process"]
 fn nesting_on_a_stack_of_env_kib() {
     let kib: usize = std::env::var("NVF_STACK_KIB").ok().and_then(|v| v.parse().ok()).unwrap_or(1024);
     let case = std::env::var("NVF_STACK_CASE").unwrap_or_default();

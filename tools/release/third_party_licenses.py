@@ -34,6 +34,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 # (workspace folder, the release packages built from it)
 WORKSPACES = ((REPO, ("fnvtool", "nvf-launcher")), (REPO / "engine", ("nvforever", "nvf-viewer")))
+SCRIPT_HOST_ASSETS = REPO / "crates" / "fnv-codemod" / "assets"
 LICENSE_FILE = re.compile(r"^(licen[sc]e|copying|unlicense|notice)", re.IGNORECASE)
 
 
@@ -168,6 +169,28 @@ def licence_files(folder: Path) -> list[tuple[str, str]]:
         if f.is_file() and LICENSE_FILE.match(f.name)
     ]
 
+def script_host_bundle() -> list[tuple[str, str]]:
+    """The script-host guest's notices, self-contained: the index and every text it
+    links, resolved from the index and labelled by repository path, so the release
+    file needs no other file beside it. Linked texts outside the assets folder
+    (the SDK MIT/Apache-2.0 texts) are included under their own paths."""
+    index_path = SCRIPT_HOST_ASSETS / "SCRIPT-HOST-NOTICES.md"
+    index = index_path.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+    targets = {index_path.resolve()}
+    for link in re.findall(r"\]\(([^)]+)\)", index):
+        if "://" not in link and not link.startswith("#"):
+            target = (index_path.parent / link).resolve()
+            if target.is_file():
+                targets.add(target)
+    folder = SCRIPT_HOST_ASSETS / "script-host-licenses"
+    targets.update(f.resolve() for f in folder.iterdir() if f.is_file())
+    bundle = []
+    for path in sorted(targets, key=lambda p: p.relative_to(REPO).as_posix() if REPO in p.parents else p.as_posix()):
+        label = path.relative_to(REPO).as_posix() if REPO in path.parents else path.as_posix()
+        bundle.append((f"script host ({label})",
+                       path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip()))
+    return bundle
+
 
 def render(pkgs: list[dict], rustc: str, notices: tuple[Notice, ...] = NOTICES) -> tuple[str, list[str]]:
     """The file's text and the packages that name no licence and ship no licence file."""
@@ -201,6 +224,11 @@ def render(pkgs: list[dict], rustc: str, notices: tuple[Notice, ...] = NOTICES) 
         lines.append(f"- {n.name} ({n.what}): {n.licence} ({n.source})")
         text = n.file.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
         texts.setdefault(text, []).append(f"{n.name} ({n.file.relative_to(REPO).as_posix()})")
+    # The embedded script-host guest (crates/fnv-codemod) is built from the guest
+    # workspace, not the two above; its bundle travels with the programs.
+    lines += ["", "The release includes the embedded Luau guest (crates/fnv-codemod/assets/luau_host.wasm).", "Its notice bundle (index and every linked licence text) follows with the texts:", ""]
+    for label, text in script_host_bundle():
+        texts.setdefault(text, []).append(label)
     for text, users in texts.items():
         lines += ["", "=" * 78, "From: " + ", ".join(users), "=" * 78, "", text]
     return "\n".join(lines) + "\n", missing

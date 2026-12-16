@@ -1,0 +1,34 @@
+[[scenario]]
+name = "rtgi-entry-travel"
+source = "[design, #3009] docs/design/rtgi-entry.md: with the entry's switch on, the Prospector Saloon entered by a travel (the console's coc 12 s into a start in Doc Mitchell's house): the house's visit lit, then the saloon's under its travel screen, the house's bindings gone before the saloon draws"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**",
+  "engine/nvf-rtgi-live/src/**", "engine/nvf-play/src/loading.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "12:coc GSProspectorSaloonInterior;22:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+order = [[
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the house, from the start" },
+  "Travelling to",
+  { re = 'rtgi: cell [0-9A-F]{8}, revision 2: a solved texture of \[\d+, \d+, \d+\] bound', label = "the saloon's volume bound under its screen" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit 1: admitted, bound before the screen lifts', label = "the saloon, by travel" },
+  "loading screen down after",
+]]
+expect = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 2, label = "one line a visit" },
+  { re = 'rtgi entry: .*visit 1: admitted.*published (?P<n>\d+) ms after arming', range = [0, 1500], label = "published within the limit" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "a room falls back to the stock light" },
+  { text = "asked for with no screen up", label = "each is bound under its screen" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (the saloon)" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads failed for good (the saloon)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the entry's work on the queue (the saloon)" },
+  { text = "GPU validation error", label = "a validation error with the entry's work on the queue (the saloon)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the saloon)" },
+]

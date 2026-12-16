@@ -1,0 +1,15 @@
+[[scenario]]
+name = "combat-sights-beyond-reach"
+source = "owner's playtest list 7 item 40 (docs/design/combat-ai.md §16): no minimum firing distance for firearms: a gunman fires beyond its weapon's Max Range (out to its projectile's range) and only the flamer, missiles and explosives hold fire beyond their reach; before (owner request 2026-10-18) every gun held fire beyond its reach"
+note = "combat-sights' old start: the player about 3,000 units from Violet (0x000F570B, placed at -46910,64897), beyond her hunting rifle's reach (2,000). She fires down the sights from where she is and closes in to her stop distance meanwhile; she never holds fire for the distance"
+areas = ["combat"]
+paths = ["engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/combat_tactics.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "Goodsprings", "--pos=-43900,64896,7000", "--play", "--hour", "12", "--no-voice", "--npc-packages", "FiendVioletRef"]
+run_seconds = 45
+expect = [
+  { re = 'npc combat: FiendVioletRef \S+ opens fire on the player from (?P<n>\d+) units \(reach 2000\)', range = [2001, 5000], label = "her first shot is from beyond her rifle's reach" },
+  { re = 'FiendVioletRef 0x000F570B aims down the sights, its target (?P<n>[\d,]+) units away \(beyond 1400\)', range = [1400, 5000], label = "she aims down the sights from afar" },
+  { re = 'npc gun reach summary: .*? (?P<n>\d+) shots beyond it', range = [1, 100000], label = "shots beyond the rifle's reach in the summary" },
+]
+forbid = [{ re = 'npc combat: FiendVioletRef \S+ holds fire: the player is beyond its weapon.s reach', label = "she holds fire for the distance" }]

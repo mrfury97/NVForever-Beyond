@@ -1,0 +1,34 @@
+[[scenario]]
+name = "main-menu"
+source = "owner 2026-10-15: the main menu (engine/nvf-play/src/main_menu.rs): loading screens behind it, its theme, Continue greyed without saves, Settings, New Game starts the opening. Owner decision 2026-12-01 (#4984): Load opens the save list even without saves to allow explicit import."
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/main_menu.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/start_menu.rs", "engine/nvf-play/src/cursor.rs", "engine/nvf-play/src/intro.rs", "engine/nvf-play/src/game_start.rs"]
+env = { NVFOREVER_HOME = "menu-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MAIN_MENU = "4.5:down,5:shot,6:continue,6.5:load,8:settings,11:new", NVF_PLAY_TEST_PAUSE_MENU = "7:back,8.5:shot,9:back", NVF_PLAY_TEST_INTRO_SHOT = "6", NVF_PLAY_TEST_INTRO_SKIP = "8" }
+args = ["--play", "--menu"]
+run_seconds = 34
+expect = [
+  { re = 'main menu: open \(\d+ loading screens, 0 saves\)', label = "the menu opens with no saves" },
+  { re = 'pointer: the game.s arrow \S*[\\]cursor\.dds \(\d+x\d+, tip at', label = "the game's arrow (cursor.dds) is the mouse pointer" },
+  'main menu: theme music\special\maintitle.mp3',
+  { text = "ui sounds: main menu selection moved: UIMenuFocus", label = "moving the choice plays the focus sound" },
+  { text = "ui sounds: main menu row or button picked: UIMenuOK", label = "taking an entry plays the OK sound" },
+  "pause menu: screenshot main_menu_pause_settings.png",
+  { re = 'main menu: slide interface.loading.', label = "a loading screen behind it" },
+  "main menu: Continue is greyed out",
+  "main menu: Load Game",
+  "pause menu: load page: 0 save(s)",
+  "main menu: Settings",
+  "pause menu: Settings { selected: None } page for another menu",
+  "main menu: New Game",
+  "main menu: closed, the intro film plays",
+  { text = "intro: black cover up 0 frame(s) after New Game", count = 1, label = "the film's black cover is up in the frame the menu came down: no frame of the world between them (#6233)" },
+  { re = 'intro: playing .*FNVIntro\.bik \(1280x720, \d+ frames\)', label = "the intro film plays" },
+  { text = "pointer: hidden (the intro film)", label = "no mouse pointer over the intro film (owner 2026-10-16)" },
+  "intro: screenshot intro.png",
+  { re = 'intro: skipped at 8\.\d s', label = "skipped (test aid) after 8 s" },
+  "intro: the opening begins",
+  "new game: VCG00 started at stage 0",
+  { text = 'film: video\fnvintro.bik: the intro film, shown before the opening already; not played again', label = "the opening's PlayBink of the intro film is not played twice" },
+  "main menu: theme faded out",
+]
+order = [["main menu: Settings", "main menu: New Game", "pointer: hidden (the intro film)", "intro: the opening begins", "new game: VCG00 started at stage 0"]]

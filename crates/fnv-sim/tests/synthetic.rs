@@ -176,6 +176,7 @@ const GUARD: u32 = 0x181; // NPC_ carrying PISTOL, RIFLE, HELMET, HAT, SUIT, MIN
 const LONG_GUN: u32 = 0x182; // WEAP with a model and an animation type (drawable), damage 10
 const PLAYER_GUN: u32 = 0x183; // drawable WEAP, damage 30, DNAM flags 2 Player Only (the Van Graff rifles)
 const THROWN_SPEAR: u32 = 0x184; // drawable WEAP, damage 40, Thrown (1 Hand): never held while a hand weapon is carried
+const BINOCULARS: u32 = 0x185; // drawable WEAP, damage 0, no projectile: hurts nothing, never an NPC's choice (#7803)
 const COMPANION_GUN: u32 = 0x17E; // WEAP, DNAM flags 1 Can't Drop | Non-Playable (Boone's rifle)
 const COMPANION_AMMO: u32 = 0x17F; // AMMO, DATA flags Non-Playable (AmmoCompanion)
 
@@ -285,7 +286,13 @@ fn plugin_bytes() -> Vec<u8> {
         m.extend(extra);
         m
     };
-    let weaps = cat(&[&weap(PISTOL, "TestPistol", 100, 3.0), &weap(RIFLE, "TestRifle", 300, 8.0), &mine, &long_gun, &player_gun, &thrown_spear, &companion_gun]);
+    let binoculars = {
+        let data = cat(&[&20i32.to_le_bytes(), &100i32.to_le_bytes(), &1f32.to_le_bytes(), &0i16.to_le_bytes(), &[1u8]]);
+        let mut dnam = vec![0u8; 120];
+        dnam[0..4].copy_from_slice(&3u32.to_le_bytes()); // Pistol - Ballistic (1 Hand)
+        record(b"WEAP", 0, BINOCULARS, &[sub(b"EDID", z("TestBinoculars")), sub(b"DATA", data), sub(b"MODL", z("weapons/1handpistol/binoculars.nif")), sub(b"DNAM", dnam)])
+    };
+    let weaps = cat(&[&weap(PISTOL, "TestPistol", 100, 3.0), &weap(RIFLE, "TestRifle", 300, 8.0), &mine, &long_gun, &player_gun, &thrown_spear, &companion_gun, &binoculars]);
     let guard = record(
         b"NPC_",
         0,
@@ -1814,6 +1821,8 @@ fn placed_mines_disarm_into_their_weapon() {
     assert_eq!(w.activate(p, id(MINE_REF)).unwrap().outcome, Outcome::Disabled);
     let (mine, loose) = (w.peek(id(MINE_REF)).unwrap().clone(), w.peek(left).unwrap().clone());
     assert_eq!((loose.base, loose.pos, loose.cell), (id(MINE), mine.pos, mine.cell));
+    // Like a dropped item, so that in co-op it is the one copy every player sees and takes.
+    assert!(loose.player_drop);
     assert!(matches!(w.activate(p, left).unwrap().outcome, Outcome::PickedUp { count: 1, .. }));
     assert_eq!(w.item_count(p, id(MINE)).unwrap(), 1);
 }
@@ -2351,6 +2360,34 @@ fn an_npc_reviewing_its_inventory_passes_over_a_broken_weapon() {
     let g2 = w.place(id(GUARD), None, [0.0; 3], [0.0; 3], 1).unwrap();
     assert!(w.inventory_mut(g2).unwrap().map_equipped(id(LONG_GUN), |e| Extra { condition: Some(0.0), ..e }));
     assert_eq!(w.review_equipment(g2), vec![(id(THROWN_SPEAR), vec![id(LONG_GUN)])]);
+}
+
+#[test]
+fn an_npc_carrying_only_binoculars_holds_no_weapon() {
+    // #7803: a weapon with base damage 0 and no projectile (the binoculars) can hurt
+    // nothing; an actor carrying nothing else to draw takes up none and fights unarmed.
+    let f = fixture();
+    let it = f.forms.item(id(BINOCULARS)).unwrap();
+    assert!(it.drawable && !it.not_for_npcs && !it.can_hurt(), "{it:?}");
+    assert!(f.forms.item(id(LONG_GUN)).unwrap().can_hurt());
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let g = w.place(id(GUARD), None, [0.0; 3], [0.0; 3], 1).unwrap();
+    w.add_item(g, id(BINOCULARS), 1).unwrap();
+    w.get(g).unwrap().outfitted = false;
+    // Beside the long gun, the long gun.
+    let before = w.equipment(g).unwrap();
+    assert!(before.contains(&id(LONG_GUN)) && !before.contains(&id(BINOCULARS)), "{before:?}");
+    // With every other weapon gone, none.
+    for (item, n) in [(LONG_GUN, 1), (THROWN_SPEAR, 3)] {
+        w.unequip(g, id(item)).ok();
+        assert_eq!(w.remove_item(g, id(item), n).unwrap(), n);
+    }
+    w.get(g).unwrap().outfitted = false;
+    assert!(!w.equipment(g).unwrap().contains(&id(BINOCULARS)));
+    assert!(w.outfit(g).unwrap());
+    assert!(!w.inventory_mut(g).unwrap().is_equipped(id(BINOCULARS)));
+    assert_eq!(w.review_equipment(g), vec![]);
+    assert!(!w.inventory_mut(g).unwrap().is_equipped(id(BINOCULARS)));
 }
 
 #[test]

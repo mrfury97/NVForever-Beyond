@@ -1,0 +1,13 @@
+[[scenario]]
+name = "d2-combat-load"
+source = "#1578: load d2-combat-write's mid-fight save: the fight goes on and OnStartCombat does not run again for it"
+areas = ["save", "scripts"]
+paths = ["crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/game.rs"]
+env = { NVFOREVER_HOME = "d2-combat-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "14:player.isincombat;15:close" }
+args = ["--play", "--load", "bh-d2", "--no-voice"]
+run_seconds = 20
+expect = [
+  { re = 'load: restored .*bh-d2\.nvfsave', label = "the mid-fight save is loaded" },
+  { re = 'console: IsInCombat on player >> 1\.00', label = "the fight goes on after the load" },
+  { text = "script: OnStartCombat of FalloutNV.esm|SCPT 0x000EAAFF", count = 0, label = "the nightkin's block does not run again" },
+]

@@ -134,6 +134,17 @@ in any voice, 15 have a file only in another voice's folder, and 5 belong to spe
   sound form instead (§6). What the game does for a line without a file (how long it
   shows the subtitle) is [hypothesis: not captured]; the runtime keeps its fitted length
   (§8).
+- Among them, lines players meet often [observed, #6810: dialogue lines against the
+  base-game and add-on archives]: the second response of most Old World Blues intro
+  slides (e.g. INFO 0x0300372F; the text is a stage direction marking it not to be
+  recorded), Ramos's lines through Hidden Valley's intercom (e.g. INFO 0x000A3D0D,
+  0x00164E24; the text only describes, in brackets, what the player hears), and
+  Snuffles' crippled GREETING at Sloan (INFO 0x00140E1F, a written dog sound; his voice
+  type `VoiceDoNotRecordF` has no folder in any archive). A text
+  rule cannot tell them apart: 696 responses whose text is only `{…}`, `[…]` or `<…>`
+  (grunts, Christine's breaths) do have files. The runtime counts a response without
+  a file as missing only when some voice has its file (`VoiceBank::recorded`); the
+  others it says silent for their text's length.
 
 ### 3.3 Sounds no line names
 

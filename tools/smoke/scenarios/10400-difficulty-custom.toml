@@ -1,0 +1,28 @@
+[[scenario]]
+name = "difficulty-custom"
+source = "#3569: the Difficulty list's Custom applies the three sliders under it, greyed under the five levels (#3570 review) (Player Damage, NPC Damage, Kill XP, 50-300%, 100% until moved) that set the damage the player deals and takes and the XP for a kill (docs/spec-notes/difficulty.md §5)"
+note = "in Goodsprings with Easy Pete 300 units north (3 s); no home, so no INI: the sliders start at 100%. At 6 s the console asks Pete's kill XP at Normal. Pause 8-14: under Normal the three rows are listed, greyed; Custom lets them apply at 100% (Normal's multipliers); then Player Damage 300% (part 1), NPC Damage 50% (part 0), Kill XP 200% (part 0.6). At 16 s his kill XP is asked again, at 18-19 s the hit aid's 10-point hits (the player takes 5, deals 30), at 21 s the player kills him"
+areas = ["combat", "settings"]
+paths = ["crates/fnv-game/src/difficulty.rs", "engine/nvf-play/src/difficulty.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:player:0:300:0", NVF_PLAY_TEST_CONSOLE = "6:eval EasyPeteRef.GetKillXP;6.3:close;16:eval EasyPeteRef.GetKillXP;GetGameDifficulty;16.3:close", NVF_PLAY_TEST_PAUSE = "8:14", NVF_PLAY_TEST_SETTINGS = "8.5:select:difficulty,9.5:difficulty=Custom,11:difficulty-player-damage=1.0,11.5:difficulty-npc-damage=0,12:difficulty-kill-xp=0.6", NVF_PLAY_TEST_PAUSE_MENU = "9:inspect,9.2:shot,10.5:inspect,12.5:inspect", NVF_PLAY_TEST_HIT = "18:player:10:by=EasyPeteRef,19:EasyPeteRef:10,21:EasyPeteRef:9999" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice"]
+run_seconds = 25
+expect = [
+  { text = "console: GetGameDifficulty >> 2.00", label = "scripts see Custom as Normal" },
+]
+order = [[
+  { text = "console: EasyPeteRef.GetKillXP >> 10", label = "Pete's kill XP at Normal: 10 (observed 2026-11-22)" },
+  { re = 'pause menu: inspect: shown \[Gameplay > Game\], difficulty, difficulty-player-damage, difficulty-npc-damage, difficulty-kill-xp, hardcore,', label = "under Normal the Custom rows are listed (greyed, not hidden)" },
+  "settings: difficulty Custom",
+  { text = "difficulty: Custom: damage by the player x1.00, to the player x1.00, kill XP x1.00", label = "each at 100% when Custom is first chosen (the rows show their getters' value, the same as these)" },
+  { re = 'pause menu: inspect: shown \[Gameplay > Game\], difficulty, difficulty-player-damage, difficulty-npc-damage, difficulty-kill-xp, hardcore,', label = "Custom: its three rows under the list" },
+  "settings: difficulty-player-damage 300%",
+  "settings: difficulty-npc-damage 50%",
+  "settings: difficulty-kill-xp 200%",
+  { text = "difficulty: Custom: damage by the player x3.00, to the player x0.50, kill XP x2.00", label = "the game takes what was set" },
+  { text = "console: EasyPeteRef.GetKillXP >> 20", label = "Kill XP 200%: twice Normal's" },
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for 5: health', label = "NPC Damage 50%: Pete's 10-point hit takes 5" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for 30: health', label = "Player Damage 300%: the player's does 30" },
+  { text = "xp: +20 XP from a kill", label = "the kill earns twice Normal's XP" },
+]]
+manual = "pause_settings.png (9.2 s, Difficulty chosen, Normal): the note under the rows names the five levels' numbers as the load order gives them, You deal / take / kill XP: Very Easy 200/50/100%, Easy 150/75/100%, Normal 100/100/100%, Hard 75/150/100%, Very Hard 50/200/100%, on two lines"

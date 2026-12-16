@@ -176,6 +176,14 @@
       "trigger": "scripted:0x0006919D"
     },
     {
+      "op": "note",
+      "text": "The elevator takes the player up into the suite (stand-in for the ride and the walk: move_player to the suite's trigger), so the player is in Benny's space when the suite trigger turns him on the player: a script's StartCombat across spaces does nothing (#6974), and from the lobby his OnStartCombat never ran (#7324)."
+    },
+    {
+      "op": "move_player",
+      "to": "scripted:0x001197B8"
+    },
+    {
       "op": "trigger_enter",
       "trigger": "scripted:0x001197B8"
     },

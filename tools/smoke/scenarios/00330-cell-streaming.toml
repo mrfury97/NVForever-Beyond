@@ -1,0 +1,16 @@
+[[scenario]]
+name = "cell-streaming"
+source = "docs/design/streaming-hitches.md §2 Cells: cells read ahead on worker threads, spawned over frames, faded in once whole"
+note = "A fast flight over the Mojave without --play: once the start square is in, cells load through the read-ahead and the spawning budget (world.rs CellSpawn, ReadAhead); the summary at the exit counts them. The flight outruns the read-ahead now and then, so cells drawn before theirs was done are allowed, a few"
+areas = ["renderer"]
+paths = [
+  "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/texture.rs", "engine/nvf-assets/src/release.rs",
+  "engine/nvforever/src/world.rs", "engine/nvforever/src/terrain.rs", "engine/nvforever/src/fade.rs",
+]
+args = ["--cell", "Goodsprings", "--auto-fly", "3000"]
+run_seconds = 40
+expect = [
+  { re = 'streaming summary: (\d+) cells loaded', range = [40, 100000], label = "cells streamed in" },
+  { re = 'streaming summary: .* spread over (\d+) frames', range = [40, 100000], label = "spawned over frames" },
+  { re = 'streaming summary: .*, (\d+) drawn before it was done', range = [0, 10], label = "few cells outran their read-ahead" },
+]

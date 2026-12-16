@@ -434,14 +434,16 @@ fn device_check(api: &Api, full: &Snapshot, narrowed: Option<&Snapshot>, frame_g
     // The same candidates `judge` checked, for the pin (preflight.rs `pin`); Bevy reads
     // `WGPU_ADAPTER_NAME` the same way (vendor/bevy_render/src/renderer/mod.rs:273-275).
     let picks = preflight::candidates(&snapshot.devices);
-    let user_name = std::env::var("WGPU_ADAPTER_NAME").ok();
+    // A GPU the player chose on the GPU row (gpu_choice.rs, #6636) stands as the variable does.
+    let user_name = std::env::var("WGPU_ADAPTER_NAME").ok().or_else(|| crate::gpu_choice::chosen().map(|g| g.name.clone()));
     let pin = match preflight::pin(&snapshot.devices, &picks, user_name.as_deref()) {
         Pin::Set(pin) => {
             note(Level::INFO, format!("adapter pin: the renderer is asked for {} (Bevy's adapter name), the one checked NVIDIA GPU", pin.name));
             Some(pin)
         }
         Pin::UserChose => {
-            note(Level::INFO, "adapter pin: none, WGPU_ADAPTER_NAME is set; every GPU Vulkan exposes passed the device check");
+            let by = if std::env::var_os("WGPU_ADAPTER_NAME").is_some() { "WGPU_ADAPTER_NAME is set" } else { "the GPU row chose one" };
+            note(Level::INFO, format!("adapter pin: none, {by}; every GPU Vulkan exposes passed the device check"));
             None
         }
         Pin::Declined(why) => {
@@ -458,14 +460,19 @@ fn device_check(api: &Api, full: &Snapshot, narrowed: Option<&Snapshot>, frame_g
 /// shows an NVIDIA GPU beside another maker's (#2921): a desktop CPU's integrated graphics,
 /// short of DLSS's extensions, otherwise keeps DLSS off on every such machine. The variable is
 /// set only for this probe; `keep_nvidia_only` sets it for the run when the device check needs
-/// it. `None` when the player set a filter or `WGPU_ADAPTER_NAME` (their choice stands), the
-/// GPUs are one maker's, or the second snapshot cannot stand in for the first.
+/// it. `None` when the player set a filter or `WGPU_ADAPTER_NAME`, or chose another maker's GPU
+/// on the GPU row (their choice stands), the GPUs are one maker's, or the second snapshot cannot stand in for the first.
 fn narrowed_probe(full: &Snapshot) -> Option<Snapshot> {
     if !preflight::mixed_vendors(&full.devices) {
         return None;
     }
     if let Some(set) = [preflight::DRIVERS_SELECT, preflight::DRIVERS_DISABLE, "WGPU_ADAPTER_NAME"].into_iter().find(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty())) {
         note(Level::INFO, format!("NVIDIA's driver alone: not tried, {set} is set"));
+        return None;
+    }
+    // A GPU of another maker chosen on the GPU row (#6636) would be hidden by the filter.
+    if let Some(g) = crate::gpu_choice::chosen().filter(|g| g.vendor != 0 && g.vendor != preflight::NVIDIA_VENDOR) {
+        note(Level::INFO, format!("NVIDIA's driver alone: not tried, the GPU row chose {}", g.describe()));
         return None;
     }
     // The loader reads the variable when an instance is made [documented: Vulkan-Loader

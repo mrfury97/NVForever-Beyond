@@ -1,0 +1,28 @@
+[[scenario]]
+name = "mq-kings-gambit-energy-weapon"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/kings-gambit-energy-weapon.actions.json: Kings' Gambit (VMS29), Pacer shot with an energy weapon to frame the Van Graffs (VMS29 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/kings-gambit-energy-weapon.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/kings-gambit-energy-weapon.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS23 1.running", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS23 1: running = true" },
+  { json = "observations.?label=milestone: VMS23 1.stage", equals = 1, label = "kings-gambit-energy-weapon, milestone: VMS23 1: stage = 1" },
+  { json = "observations.?label=milestone: VMS23 1.done.1", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS23 1: done.1 = true" },
+  { json = "observations.?label=milestone: VMS23 10.stage", equals = 10, label = "kings-gambit-energy-weapon, milestone: VMS23 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS23 10.done.5", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS23 10: done.5 = true" },
+  { json = "observations.?label=milestone: VMS23 10.done.10", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS23 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS23 10.objective.10.displayed", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS23 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS23 100.completed", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS23 100: completed = true" },
+  { json = "observations.?label=milestone: VMS23 100.stage", equals = 100, label = "kings-gambit-energy-weapon, milestone: VMS23 100: stage = 100" },
+  { json = "observations.?label=milestone: VMS23 100.done.100", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS23 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMS29 10.stage", equals = 10, label = "kings-gambit-energy-weapon, milestone: VMS29 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS29 10.done.10", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS29 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS29 10.objective.10.displayed", equals = true, label = "kings-gambit-energy-weapon, milestone: VMS29 10: objective.10.displayed = true" },
+  { json = "observations.?label=final: VMS29 100.stage", equals = 100, label = "kings-gambit-energy-weapon, final: VMS29 100: stage = 100" },
+  { json = "observations.?label=final: VMS29 100.done.100", equals = true, label = "kings-gambit-energy-weapon, final: VMS29 100: done.100 = true" },
+  { json = "observations.?label=final: VMS29 100.objective.20.completed", equals = true, label = "kings-gambit-energy-weapon, final: VMS29 100: objective.20.completed = true" },
+  { json = "steps.*.error", count = 0, label = "kings-gambit-energy-weapon: no step fails" },
+  { json = "given_errors.*", count = 0, label = "kings-gambit-energy-weapon: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #1115, settable stages not walked)"

@@ -7,8 +7,8 @@
 //! - **Marking** (§6, §7): the clock runs at [`MARK_SCALE`] (eased in over the swipe,
 //!   [`time_scale_at`]); left click (Use) marks the actor under the crosshair, on the body
 //!   part the crosshair's ray strikes; each mark reserves the shot's AP
-//!   (`fnv_combat::vats::MarkQueue`: no more marks than the AP left and the rounds loaded
-//!   allow). A tap of right click (Block, let go within [`UNMARK_TAP`] real seconds)
+//!   (`fnv_combat::vats::MarkQueue`: no more marks than the AP left and the rounds loaded,
+//!   or loaded by a reload from the spare rounds, allow). A tap of right click (Block, let go within [`UNMARK_TAP`] real seconds)
 //!   takes the last mark back, or with none ends the mode; held, it aims down the sights
 //!   (§11.5); V again ends it; E (Activate) fires.
 //! - **Firing** (§9): the clock runs at [`FIRE_SCALE`] (half speed); every
@@ -16,7 +16,9 @@
 //!   order: the view snaps to it, the hit is rolled on the mark's chance (§17) and
 //!   `crate::combat` fires one shot straight at it, or wide of it on a miss
 //!   ([`VatsMode::take_shot`]: no spread, no recoil, no jam, whatever the weapon's
-//!   cooldown), and its AP is spent. [`AFTER_LAST`] after the last shot the mode is off
+//!   cooldown), and its AP is spent. A gun's magazine short of the next shot reloads
+//!   from the spare rounds while the queue waits, or ends the queue with none to load
+//!   ([`VatsMode::magazine_holds`], #6480). [`AFTER_LAST`] after the last shot the mode is off
 //!   and the clock is back at 1. In first person the player's own aim stays (a scope
 //!   stays up); in third person a gun with sights is raised for a mark farther than 20 m
 //!   and fired from the hip nearer, as the NPCs do (`crate::combat::aims_down_sights`).
@@ -63,7 +65,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use fnv_combat::rng::SplitMix;
 use fnv_combat::vats::{
-    final_chance, miss_point, raw_chance, restored_damage, rolled_hit, throw_miss_point, AttackStyle, HitInputs, HitTuning, MarkQueue, MeleeAction, MeleeLimits, MeleeRun, Refusal, SpecialAttack, Volley, VolleyEvent, HELD_WEAPON_TO_HIT,
+    final_chance, magazine_step, miss_point, raw_chance, restored_damage, rolled_hit, throw_miss_point, AttackStyle, HitInputs, HitTuning, MagazineStep, MarkQueue, MeleeAction, MeleeLimits, MeleeRun, Refusal, SpecialAttack, Volley, VolleyEvent, HELD_WEAPON_TO_HIT,
     SIZE_HELD_WEAPON, SIZE_TORSO, WHOLE_TO_HIT,
 };
 use fnv_game::vats::{pick_helper, Helper, HitPerks};
@@ -77,7 +79,7 @@ use crate::bindings::{Control, ControlInput};
 use crate::combat::{ActorFire, Combat, WeaponAnim};
 use crate::control::{ControlLocks, Crosshair, PlayerControl};
 use crate::hitvol::{ActorParts, WEAPON_PART};
-use crate::interface::{bc_supported, face as font_face, plain_font, set_line, Face};
+use crate::interface::{bc_supported, plain_font, set_line, Face};
 use bevy::image::CompressedImageFormatSupport;
 use nvf_assets::GameData;
 use crate::phys::PhysState;
@@ -213,6 +215,10 @@ pub const BLAST_PATIENCE: f64 = 12.0;
 /// for that, this many real seconds at most [design: longer than any throw's clip at
 /// [`FIRE_SCALE`]].
 pub const THROW_PATIENCE: f64 = 6.0;
+/// A reload the queue asked for (§9.1, #6480) that has not begun this many real seconds
+/// later ends the sequence [design: longer than a weapon's recovery after a shot at
+/// [`FIRE_SCALE`]]; a reload under way is waited for however long it takes.
+pub const RELOAD_PATIENCE: f64 = 5.0;
 
 /// A helper fires this long (game seconds) after appearing, and leaves this long after
 /// appearing (§18.2) [design].
@@ -402,6 +408,8 @@ pub struct VatsStats {
     /// Helpers that came, and the AP Grim Reaper's Sprint gave back (§18).
     pub helpers: u32,
     pub ap_rewarded: f32,
+    /// Reloads the queue asked for between its shots (§9.1, #6480).
+    pub reloads: u32,
 }
 
 #[derive(Resource, Default)]
@@ -434,6 +442,11 @@ pub struct VatsMode {
     /// A throw handed to `crate::combat` that has not left the hand yet (its clip winds
     /// up to the `Hit` key): since when (`now`). The firing waits for it.
     throw_held: Option<f64>,
+    /// The queue's reload (§9.1, #6480): asked of `crate::combat` this frame
+    /// ([`VatsMode::take_reload`]), and the real second (`now`) it was first asked or last
+    /// seen under way, for [`RELOAD_PATIENCE`]; `None` while the magazine covers the shots.
+    reload_ask: bool,
+    reload_since: Option<f64>,
     /// The explosions of `crate::combat::VatsBlast` seen, the real second (`now`) until
     /// which the last one holds the mode, since when an explosive on its way does, and
     /// how many were on their way the frame before.
@@ -904,7 +917,13 @@ impl VatsMode {
     /// Combat still consumes the actual rounds when firing; playback uses that count.
     pub fn displayed_ammo(&self, ammo: Option<(u32, u32)>) -> Option<(u32, u32)> {
         let reserved = if self.style == VatsStyle::Classic && self.phase == Phase::Marking { self.queue.rounds_needed() } else { 0 };
-        ammo.map(|(loaded, spare)| (loaded.saturating_sub(reserved), spare))
+        // With spare rounds the queue may go past the magazine (a reload between the
+        // marks, #6480): what the magazine does not cover comes off the spare rounds.
+        ammo.map(|(loaded, spare)| {
+            let from_loaded = reserved.min(loaded);
+            let from_spare = if self.queue.spare > 0 { reserved - from_loaded } else { 0 };
+            (loaded - from_loaded, spare.saturating_sub(from_spare))
+        })
     }
 
     /// The damage in sight on the enemy bar's actor ([`VatsMode::bar_target`]): what the
@@ -1119,6 +1138,57 @@ impl VatsMode {
             }
         }
         self.blast_until.is_some_and(|until| self.now < until)
+    }
+
+    /// `crate::combat`: whether the queue asks for a reload this frame (#6480). The
+    /// player's own Reload is held while the mode is on (§11.5).
+    pub fn take_reload(&mut self) -> bool {
+        std::mem::take(&mut self.reload_ask)
+    }
+
+    /// The magazine before the queue's next shot (§9.1, #6480; `fnv_combat::vats::
+    /// magazine_step`): `Ok(false)` it fires, `Ok(true)` the queue waits for a reload
+    /// (asked of `crate::combat` until it begins), `Err` the queue ends: no rounds to
+    /// load, or a reload that did not begin within [`RELOAD_PATIENCE`]. `magazine` is
+    /// `Combat::player_magazine` (loaded, spare, rounds a shot), `None` for a weapon
+    /// without a magazine (melee, thrown): those never wait.
+    fn magazine_holds(&mut self, magazine: Option<(u32, u32, u32)>, reloading: bool) -> Result<bool, &'static str> {
+        self.reload_ask = false;
+        let Some((loaded, spare, per_shot)) = magazine else {
+            self.reload_since = None;
+            return Ok(false);
+        };
+        match magazine_step(loaded, spare, per_shot, reloading) {
+            MagazineStep::Fire => {
+                if self.reload_since.take().is_some() {
+                    info!("vats mode: reloaded, {loaded} rounds loaded; the queue goes on");
+                }
+                Ok(false)
+            }
+            MagazineStep::Reloading => {
+                self.reload_since = Some(self.now);
+                Ok(true)
+            }
+            MagazineStep::Reload => match self.reload_since {
+                Some(since) if self.now - since > RELOAD_PATIENCE => {
+                    self.reload_since = None;
+                    Err("the weapon did not reload")
+                }
+                since => {
+                    if since.is_none() {
+                        info!("vats mode: {loaded} rounds loaded, {per_shot} a shot; reloading from {spare} spare");
+                        self.stats.reloads += 1;
+                        self.reload_since = Some(self.now);
+                    }
+                    self.reload_ask = true;
+                    Ok(true)
+                }
+            },
+            MagazineStep::Empty => {
+                self.reload_since = None;
+                Err("out of ammo")
+            }
+        }
     }
 
     /// Whether the firing waits for a throw still in the hand, no longer than
@@ -1849,6 +1919,16 @@ fn update(
             v.classic.restore = None;
         }
     }
+    // A gun's magazine short of the queue's next shot: the queue reloads and waits, or
+    // ends with nothing to load (§9.1, #6480). Not before the firing, nor once every shot
+    // has left.
+    let shots_left = v.phase == Phase::Firing && matches!(&v.run, Some(Run::Volley(vo)) if !vo.all_fired());
+    let gun = v.weapon.as_ref().is_some_and(|w| matches!(w.style, AttackStyle::Single | AttackStyle::Burst { .. }));
+    let magazine = if shots_left && gun { combat.player_magazine(&sim) } else { None };
+    let (reload_wait, reload_stop) = match v.magazine_holds(magazine, combat.player_reloading()) {
+        Ok(wait) => (wait, None),
+        Err(why) => (false, Some(why)),
+    };
     // What ends the mode whatever it is doing (§9.3, §11.6, §11.8).
     let stop = if !playing {
         Some("a menu opened")
@@ -1869,7 +1949,7 @@ fn update(
         // (The last throw spends the last one carried: then the weapon goes, §16.3.)
         Some("the weapon left the hand")
     } else {
-        None
+        reload_stop
     };
     match (v.phase, stop) {
         (Phase::Off, _) => {
@@ -1901,7 +1981,7 @@ fn update(
                     match validate_enter(*style, &combat, script.as_deref_mut(), &mut sim, phys.world.params.gravity, allowed) {
                         Ok(ready) => {
                             let melee = ready.weapon.style == AttackStyle::Melee;
-                            let (_, first, missed) = classic_targets_for(ready.weapon.reach, melee, player.look_dir(), frustum, &combat, mines.as_deref(), script.as_deref_mut(), &mut sim, &mut phys, player.eye());
+                            let (_, first, missed) = classic_targets_for(ready.weapon.reach, melee, classic_entry_dir(&control, &player), frustum, &combat, mines.as_deref(), script.as_deref_mut(), &mut sim, &mut phys, player.eye());
                             if first.is_some() {
                                 v.draw_weapon = true;
                             } else {
@@ -2069,7 +2149,7 @@ fn update(
             // An attack whose target has died, been destroyed, or gone is not played ([`AFTER_KILL`]).
             drop_dead_marks(v, script.as_deref(), &sim, mines.as_deref(), &parts);
             // A throw is in the hand until its clip's `Hit` key: the next waits for it.
-            let held = v.throw_holds();
+            let held = v.throw_holds() || reload_wait;
             // An explosive the marks sent holds the mode's end, not the next mark.
             let blast = v.blast_holds(combat.vats_blast) && matches!(&v.run, Some(Run::Volley(vo)) if vo.all_fired());
             // Keep VATS mode active until a VATS-triggered kill camera finishes: do not
@@ -2253,7 +2333,10 @@ fn validate_enter(
     let queue = match w.style {
         AttackStyle::Burst { shots, .. } => MarkQueue::bursts(w.cost, w.rounds_per_shot, shots, w.rounds),
         _ => MarkQueue::new(w.cost, w.rounds_per_shot, w.rounds),
-    };
+    }
+    // A gun's spare rounds: the marks may go past the magazine, a reload between them
+    // (§7.2, #6480).
+    .with_spare(w.spare, w.clip_size);
     // Classic VATS permits entering at 0 AP to inspect targets and limb conditions while
     // still enforcing loaded rounds; queueing checks AP per attack. Dead Eye keeps its
     // AP-on-entry refusal.
@@ -2311,6 +2394,7 @@ fn try_enter(v: &mut VatsMode, combat: &Combat, mut script: Option<&mut ScriptSt
     let most = v.queue.most_costing(ready.ap_now, ready.min_cost);
     // A single shot's line is as it was; the other kinds name themselves (§16).
     match (w.style, w.style.label()) {
+        (_, None) if w.spare > 0 => info!("vats mode: on ({}, {:.0} AP a shot, {} rounds loaded, {} spare, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds, w.spare),
         (_, None) => info!("vats mode: on ({}, {:.0} AP a shot, {} rounds loaded, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds),
         (AttackStyle::Melee, Some(kind)) => info!("vats mode: on ({}, {kind}, {:.0} AP a mark, reach {:.0}, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.melee_reach),
         (AttackStyle::Thrown, Some(kind)) => info!("vats mode: on ({}, {kind}, {:.0} AP a mark, {} carried, {ap_text} AP; at most {most} marks)", w.edid, w.cost, w.rounds),
@@ -2356,6 +2440,7 @@ fn end(v: &mut VatsMode, why: &str, sounds: &mut Sounds) {
     v.kill_end = None;
     v.kill_cam_held = false;
     v.throw_held = None;
+    (v.reload_ask, v.reload_since) = (false, None);
     v.shooting = None;
     v.swing_now = false;
     v.striking = None;
@@ -2937,6 +3022,18 @@ fn pick_initial_classic_part(v: &mut VatsMode, target: ClassicTarget, auto_head:
     }
 }
 
+/// The line the classic style takes its targets along on entering (and the holstered
+/// entry's check for one): with the detached camera (Gameplay › Camera, #6510) the camera's
+/// view line, where the crosshair is, since the body turns to the way it moves and can
+/// face away from what the screen shows; otherwise the player's own look, which the
+/// camera follows [design: #7889].
+fn classic_entry_dir(control: &PlayerControl, player: &Player) -> [f32; 3] {
+    match control.crosshair {
+        Some(c) if control.orbit.free => c.dir,
+        _ => player.look_dir(),
+    }
+}
+
 /// After [`try_enter`] let the mode start in the classic style: its targets are looked
 /// for, the nearest the crosshair selected; with none the mode does not start
 /// (vats-classic.md §3) [design: owner 2026-11-09, V with nothing to target only plays
@@ -2961,7 +3058,7 @@ fn classic_enter(
     }
     v.classic = ClassicState {
         scale: v.classic.scale,
-        entry_dir: player.look_dir(),
+        entry_dir: classic_entry_dir(control, player),
         entry_frustum: frustum,
         entry_view: Some((player.heading, player.pitch)),
         entry_feet: player.feet,
@@ -3422,6 +3519,7 @@ fn object_name(sim: &SimState, script: Option<&ScriptState>, object: u32) -> Str
     sim.ref_shown_name(game, object)
         .filter(|s| !s.is_empty())
         .or_else(|| sim.base_of(object).and_then(|b| sim.name(b)).filter(|s| !s.is_empty()))
+        .as_deref()
         .unwrap_or("?")
         .to_string()
 }
@@ -4648,7 +4746,7 @@ fn draw_labels(
     data: Option<Res<GameData>>,
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
-    mut face_: Local<Option<Face>>,
+    mut face_: Local<crate::interface::Kept<Face>>,
     mut labels: Query<(Entity, &mut MarkLabel, &mut Node, &mut Visibility)>,
 ) {
     // The HUD's lengths at the UI scale (`crate::interface::hud_units`, #1631): the
@@ -4660,6 +4758,8 @@ fn draw_labels(
     let tall = LABEL_HEIGHT / 960.0 * height * scale;
     let camera = cameras.single().ok();
     let spots = vats.drawn();
+    // New letters (`crate::vector_font::screen_face`): every label drawn again.
+    let stale = face_.stale();
     for (e, mut label, mut node, mut vis) in &mut labels {
         let spot = spots.get(label.i);
         let at = spot.zip(camera).and_then(|((p, _), (cam, t))| cam.world_to_viewport(t, space::to_bevy(*p)).ok());
@@ -4671,8 +4771,8 @@ fn draw_labels(
         node.left = Val::Px(at.x + size * 0.75);
         node.top = Val::Px(at.y - tall / 2.0);
         let text = chance_text(*chance);
-        if label.shown != text {
-            let f = face_.get_or_insert_with(|| font_face(LABEL_FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
+        if label.shown != text || stale {
+            let f = face_.get_or_make(|| crate::interface::screen_face(LABEL_FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
             commands.entity(e).despawn_related::<Children>().with_children(|p| {
                 if let Some(line) = f.font.lines(&text, None).into_iter().next() {
                     set_line(p, f, &line, 0.0, LABEL_BASE, LABEL_COLOUR);
@@ -4773,7 +4873,7 @@ fn draw_previews(
     data: Option<Res<GameData>>,
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
-    mut face_: Local<Option<Face>>,
+    mut face_: Local<crate::interface::Kept<Face>>,
     mut text: Local<String>,
     mut placed: Local<Vec<[f32; 4]>>,
     mut labels: Query<(Entity, &mut PreviewLabel, &mut Node, &mut Visibility)>,
@@ -4784,6 +4884,8 @@ fn draw_previews(
     // The parts' labels and bars are the game's menu file's while it draws them
     // (`crate::tiles::vats_menu`, vats-classic.md §11); the header stays this drawing's.
     let from_file = tiles.is_some_and(|t| t.drawn);
+    // New letters (`crate::vector_font::screen_face`): every label drawn again.
+    let stale = face_.stale();
     // Each bar's place and share this frame: left, top, width, share.
     let mut bar_at: [Option<[f32; 4]>; MAX_PREVIEW] = [None; MAX_PREVIEW];
     // The HUD's lengths at the UI scale (`crate::interface::hud_units`, #1631): the
@@ -4816,8 +4918,8 @@ fn draw_previews(
             use std::fmt::Write;
             let _ = write!(text, " x{}", p.queued);
         }
-        if label.shown != *text {
-            let f = face_.get_or_insert_with(|| font_face(LABEL_FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
+        if label.shown != *text || stale {
+            let f = face_.get_or_make(|| crate::interface::screen_face(LABEL_FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
             let colour = if p.under { PREVIEW_UNDER_COLOUR } else { LABEL_COLOUR };
             let line = f.font.lines(&text, None).into_iter().next();
             label.width = line.as_ref().map_or(0.0, |l| l.width);
@@ -4852,8 +4954,8 @@ fn draw_previews(
             *vis = want;
         }
         let Some(ref name) = head else { continue };
-        if h.shown != *name {
-            let f = face_.get_or_insert_with(|| font_face(LABEL_FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
+        if h.shown != *name || stale {
+            let f = face_.get_or_make(|| crate::interface::screen_face(LABEL_FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref())));
             let line = f.font.lines(name, None).into_iter().next();
             h.width = line.as_ref().map_or(0.0, |l| l.width);
             commands.entity(e).despawn_related::<Children>().with_children(|c| {
@@ -5531,6 +5633,75 @@ mod tests {
         v.phase = Phase::Firing;
         v.started = 3;
         assert_eq!(v.drawn(), vec![([7.0, 1.0, 0.0], 73.0), ([7.0, 2.0, 0.0], 30.0)], "the fired marks go");
+    }
+
+    /// A firing .357 queue of 4 marks with 2 rounds loaded (#6480).
+    fn firing_past_the_magazine(spare: u32) -> VatsMode {
+        let mut v = VatsMode { phase: Phase::Firing, queue: MarkQueue::new(26.0, 1, 2).with_spare(spare, 6), style: VatsStyle::DeadEye, ..Default::default() };
+        for _ in 0..4.min(2 + spare) {
+            v.queue.push(FormId(7), None, 1000.0).unwrap();
+        }
+        v
+    }
+
+    #[test]
+    fn an_empty_magazine_mid_queue_reloads_and_the_queue_goes_on() {
+        let mut v = firing_past_the_magazine(10);
+        assert_eq!(v.queue.len(), 4, "the marks go past the 2 loaded");
+        // Two shots leave from the magazine.
+        assert_eq!(v.magazine_holds(Some((2, 10, 1)), false), Ok(false));
+        assert!(!v.take_reload());
+        assert_eq!(v.magazine_holds(Some((1, 10, 1)), false), Ok(false));
+        // Empty with 10 spare: the queue waits and asks combat for a reload each frame
+        // until it begins.
+        v.now = 1.0;
+        assert_eq!(v.magazine_holds(Some((0, 10, 1)), false), Ok(true));
+        assert!(v.take_reload() && !v.take_reload(), "asked once a frame");
+        v.now = 1.1;
+        assert_eq!(v.magazine_holds(Some((0, 10, 1)), false), Ok(true));
+        assert!(v.take_reload());
+        assert_eq!(v.stats.reloads, 1, "one reload, however many frames it is asked");
+        // Under way: waited for, however long (no patience while it runs).
+        v.now = 20.0;
+        assert_eq!(v.magazine_holds(Some((0, 10, 1)), true), Ok(true));
+        assert!(!v.take_reload(), "not asked again while it runs");
+        // Done: 6 loaded, the queue goes on.
+        assert_eq!(v.magazine_holds(Some((6, 4, 1)), false), Ok(false));
+        assert_eq!(v.reload_since, None);
+    }
+
+    #[test]
+    fn an_empty_magazine_mid_queue_without_spare_ammo_ends_the_queue() {
+        let mut v = firing_past_the_magazine(0);
+        assert_eq!(v.queue.len(), 2, "no spare rounds: the marks stop at the 2 loaded");
+        assert_eq!(v.queue.push(FormId(7), None, 1000.0), Err(Refusal::Rounds));
+        assert_eq!(v.magazine_holds(Some((2, 0, 1)), false), Ok(false));
+        // Should the magazine still run dry (shots taken outside the queue's count), the
+        // queue ends instead of waiting for a reload that cannot come.
+        assert_eq!(v.magazine_holds(Some((0, 0, 1)), false), Err("out of ammo"));
+        assert!(!v.take_reload());
+        assert_eq!(v.stats.reloads, 0);
+    }
+
+    #[test]
+    fn a_reload_that_never_begins_ends_the_queue_and_weapons_without_a_magazine_never_wait() {
+        let mut v = firing_past_the_magazine(10);
+        v.now = 1.0;
+        assert_eq!(v.magazine_holds(Some((0, 10, 1)), false), Ok(true));
+        v.now = 1.0 + RELOAD_PATIENCE - 0.1;
+        assert_eq!(v.magazine_holds(Some((0, 10, 1)), false), Ok(true));
+        v.now = 1.0 + RELOAD_PATIENCE + 0.1;
+        assert_eq!(v.magazine_holds(Some((0, 10, 1)), false), Err("the weapon did not reload"));
+        // Melee and thrown weapons have no magazine.
+        assert_eq!(v.magazine_holds(None, false), Ok(false));
+        assert!(!v.take_reload());
+    }
+
+    #[test]
+    fn the_rounds_past_the_magazine_come_off_the_spare_count_shown() {
+        let mut v = firing_past_the_magazine(10);
+        (v.phase, v.style) = (Phase::Marking, VatsStyle::Classic);
+        assert_eq!(v.displayed_ammo(Some((2, 10))), Some((0, 8)));
     }
 
     #[test]
@@ -7650,6 +7821,63 @@ End)"#,
         dead_eye.update();
         assert_eq!(dead_eye.world().resource::<VatsMode>().phase, Phase::Off, "Dead Eye still refuses 0-AP entry");
         assert_eq!(dead_eye.world().resource::<HudMessage>().text(), Refusal::ActionPoints.message());
+    }
+
+    #[test]
+    fn classic_vats_with_the_detached_camera_takes_targets_where_the_camera_looks() {
+        use bevy::camera::{CameraProjection, RenderTargetInfo};
+        use fnv_phys::HitVolume;
+
+        // The body faces +Y (heading 0); the detached camera stands in front of it and looks
+        // back along -Y, past the body, at an actor in the middle of the screen (#7889).
+        let player = Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None };
+        let eye = player.eye();
+        let cam_at = [0.0, 250.0, 130.0];
+        let crosshair = Crosshair::placed(cam_at, std::f32::consts::PI, 0.0, eye);
+        let mut detached = PlayerControl { pov: crate::control::Pov::Third, crosshair: Some(crosshair), ..Default::default() };
+        detached.orbit.free = true;
+        detached.orbit.yaw = std::f32::consts::PI;
+
+        let dir = classic_entry_dir(&detached, &player);
+        assert!((dir[1] + 1.0).abs() < 1e-4 && dir[0].abs() < 1e-4, "the camera's line, not the body's: {dir:?}");
+        // Attached (or first person), the player's own look as before, crosshair or not.
+        let attached = PlayerControl { orbit: crate::control::Orbit { free: false, ..detached.orbit }, ..detached };
+        assert_eq!(classic_entry_dir(&attached, &player), player.look_dir());
+        assert_eq!(classic_entry_dir(&PlayerControl::default(), &player), player.look_dir());
+
+        let mut phys = PhysState::default();
+        const AHEAD_OF_CAMERA: u32 = 0x5B0;
+        phys.world.set_actor_volume(AHEAD_OF_CAMERA, HitVolume { feet: [0.0, -400.0, 0.0], radius: 20.0, height: 180.0, dead: false });
+        phys.world.update_queries();
+        let combat = Combat::from_forms(fnv_combat::CombatForms::default());
+        let script = ScriptState::over_no_plugins();
+        let (s_forms, refs) = {
+            let g = &script.rt.as_ref().unwrap().game;
+            (g.world.forms, g.world.placed)
+        };
+        let mut sim = SimState { forms: s_forms, refs, world: fnv_sim::World::new(s_forms, refs, Default::default()) };
+
+        // The camera's own frustum (the view the player sees).
+        let cam_t = GlobalTransform::from(Transform::from_translation(space::to_bevy(cam_at)).looking_to(space::to_bevy(crosshair.dir), Vec3::Y));
+        let mut cam = Camera::default();
+        cam.computed.clip_from_view = PerspectiveProjection { fov: 75.0_f32.to_radians(), aspect_ratio: 16.0 / 9.0, ..Default::default() }.get_clip_from_view();
+        cam.computed.target_info = Some(RenderTargetInfo { physical_size: UVec2::new(1600, 900), scale_factor: 1.0 });
+        let frustum = EntryFrustum::from_camera(&cam, &cam_t).expect("viewport frustum");
+
+        // Along the body's look the actor is behind the eye and never a target (the bug).
+        let (targets, first, missed) = classic_targets_for(REACH, false, player.look_dir(), Some(frustum), &combat, None, None, &mut sim, &mut phys, eye);
+        assert!(targets.is_empty() && first.is_none());
+        assert_eq!(missed.aside, 1);
+        // Along the camera's line it is the target, with the viewport's frustum…
+        let (targets, first, _) = classic_targets_for(REACH, false, dir, Some(frustum), &combat, None, None, &mut sim, &mut phys, eye);
+        assert_eq!(targets.iter().map(|c| c.target).collect::<Vec<_>>(), vec![ClassicTarget::Actor(AHEAD_OF_CAMERA)]);
+        assert_eq!(first, Some(0));
+        // …and without one (the `CLASSIC_FRONT` cone around the entry line).
+        let (targets, first, _) = classic_targets_for(REACH, false, dir, None, &combat, None, None, &mut sim, &mut phys, eye);
+        assert_eq!(targets.iter().map(|c| c.target).collect::<Vec<_>>(), vec![ClassicTarget::Actor(AHEAD_OF_CAMERA)]);
+        assert_eq!(first, Some(0));
+        let (targets, _, _) = classic_targets_for(REACH, false, player.look_dir(), None, &combat, None, None, &mut sim, &mut phys, eye);
+        assert!(targets.is_empty(), "the body's look keeps the actor out of the cone");
     }
 
     #[test]

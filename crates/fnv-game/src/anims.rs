@@ -366,10 +366,26 @@ pub(crate) fn call_ext(g: &mut Game, name: &str, subject: Option<FormId>, args: 
 /// Smiles standing read `IsAnimPlaying Idle` 1, function probes 2026-10-17; hypothesis:
 /// the walking and running groups count the same way]. An idle an object plays by
 /// itself is not counted [hypothesis].
+///
+/// An idle (IDLE record) an actor plays, by PlayIdle or otherwise, as the animating
+/// layer reports it ([`Game::idle_playing`]), counts as the SpecialIdle group: the idle
+/// clips' sequences are named `SpecialIdle_…` [observed: animation.md §1, 1,525 of them;
+/// `DLCAnchJumpDown.kf`'s one sequence is `SpecialIdle_DLCAnchJumpDown`, listed by
+/// `fnvtool nif anim` from TTW's `Fallout - Meshes.bsa`]. Operation
+/// Anchorage waits on it: the vent trigger has Sergeant Montgomery `PlayIdle
+/// LooseDLCAnchJumpDown`, and his script (SCPT 0x000015F4 of Anchorage.esm) sends him on
+/// to his greeting only once `IsAnimPlaying SpecialIdle` has read 1 and then 0 (#7636).
 pub fn is_anim_playing(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let on = ctx.subject()?;
     if let Some(playing) = g.anims.playing(on) {
         return yes(group_code(a, 0).is_none_or(|want| playing == want));
+    }
+    if g.idle_playing(on).is_some() {
+        if let Some(want) = group_code(a, 0) {
+            if g.anim_group_name(want).is_some_and(|n| n.eq_ignore_ascii_case("SpecialIdle")) {
+                return yes(true);
+            }
+        }
     }
     let Some(body) = g.anim_state(on).and_then(|s| s.group) else { return none() };
     yes(match group_code(a, 0) {

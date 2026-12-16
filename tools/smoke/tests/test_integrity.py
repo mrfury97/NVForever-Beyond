@@ -1,5 +1,5 @@
-"""Self-tests for the scenario file's merge checks (smoke/integrity.py, merge_driver.py)
-and `expect_file`. No game data.
+"""Self-tests for the scenario files' checks (smoke/integrity.py), the scenario folder
+(smoke/scenarios.py `load_folder`) and `expect_file`. No game data.
 
 Run:  python -m unittest discover -s tools/smoke/tests     (from the repo root)
 """
@@ -12,7 +12,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
-import merge_driver  # noqa: E402
 from smoke import integrity  # noqa: E402
 from smoke.expect import ScenarioError  # noqa: E402
 from smoke.scenarios import load, load_text  # noqa: E402
@@ -34,9 +33,8 @@ T = tool("t", '{ json = "summary.stubs", equals = 3 }')
 
 
 class FileRules(unittest.TestCase):
-    def test_repo_file_is_healthy(self):
-        path = HERE / "scenarios.toml"
-        self.assertEqual(integrity.problems(path.read_text(encoding="utf-8"), HERE), [])
+    def test_repo_folder_is_healthy(self):
+        self.assertEqual(integrity.folder_problems(HERE / "scenarios"), [])
 
     def test_healthy_sample(self):
         self.assertEqual(integrity.problems(A + B + T), [])
@@ -65,57 +63,80 @@ class FileRules(unittest.TestCase):
             integrity.problems(fused)
 
 
-class MergeRules(unittest.TestCase):
-    def test_both_sides_add(self):
-        self.assertEqual(integrity.merge_problems(A, A + B, A + T, A + B + T), [])
-
-    def test_splice_into_an_unchanged_scenario(self):
-        spliced = game("a", "{ re = 'one', label = \"one\" }", "{ re = 'two', label = \"two\" }", "{ re = 'x' }")
-        found = integrity.merge_problems(A + B, A + B, A + B + T, spliced + B + T)
-        self.assertEqual(found, ["a: differs from the side that changed it (expect)"])
-
-    def test_lost_scenario(self):
-        self.assertEqual(integrity.merge_problems(A, A + B, A + T, A + T), ["b: lost in the merge"])
-
-    def test_removed_on_one_side(self):
-        self.assertEqual(integrity.merge_problems(A + B, A, A + B + T, A + T), [])
-        self.assertEqual(integrity.merge_problems(A + B, A, A + B + T, A + B + T),
-                         ["b: in the merge result but removed (or never there) on both sides"])
-
-    def test_changed_differently_on_both_sides_is_the_mergers(self):
-        a1, a2, a3 = (game("a", f"{{ re = '{x}' }}") for x in ("1", "2", "3"))
-        self.assertEqual(integrity.merge_problems(A, a1, a2, a3), [])
-        self.assertEqual(integrity.merge_problems(A + B, a1 + B, a2 + B, B),
-                         ["a: changed on both sides and lost in the merge"])
-
-    def test_unparsable_result(self):
-        self.assertIn("does not parse", integrity.merge_problems(A, A, A + B, A + B[:-30])[0])
+SUITE = '[timed.NVF_PLAY_TEST_SCRIPT]\nsep = ","\n'
 
 
-class Driver(unittest.TestCase):
+class Folder(unittest.TestCase):
+    """One file per scenario, `<number>-<name>.toml`, in number order (#7965)."""
+
     def setUp(self):
-        if not shutil.which("git"):
-            self.skipTest("no git")
-        self.dir = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.dir = self.root / "scenarios"
+        self.dir.mkdir()
+        (self.root / "suite.toml").write_text(SUITE, encoding="utf-8")
 
-    def merge(self, base, ours, theirs):
-        paths = []
-        for name, text in (("O", base), ("A", ours), ("B", theirs)):
-            (self.dir / name).write_text(text, encoding="utf-8")
-            paths.append(str(self.dir / name))
-        rc = merge_driver.main(*paths)
-        return rc, (self.dir / "A").read_text(encoding="utf-8")
+    def put(self, file, text):
+        (self.dir / file).write_text(text, encoding="utf-8")
 
-    def test_clean_merge_passes(self):
-        rc, out = self.merge(A + T, A + B + T, A + T.replace("equals = 3", "equals = 2"))
-        self.assertEqual(rc, 0)
-        self.assertEqual(out, A + B + T.replace("equals = 3", "equals = 2"))
+    def test_order_is_the_numbers_then_the_names(self):
+        self.put("00020-a.toml", A)
+        self.put("100-t.toml", T)
+        self.put("00020-0b.toml", B.replace('"b"', '"0b"'))
+        (self.dir / "README.md").write_text("not read", encoding="utf-8")
+        suite = load(self.dir)
+        self.assertEqual([s.name for s in suite.scenarios], ["0b", "a", "t"])
+        self.assertEqual([s.file for s in suite.scenarios], ["00020-0b.toml", "00020-a.toml", "100-t.toml"])
+        self.assertEqual(list(suite.timed), ["NVF_PLAY_TEST_SCRIPT"])
+        self.assertEqual(integrity.folder_problems(self.dir), [])
 
-    def test_both_change_one_line_conflicts(self):
-        rc, out = self.merge(A + T, A + T.replace("3", "2"), A + T.replace("3", "1"))
-        self.assertEqual(rc, 1)
-        self.assertIn("<<<<<<<", out)
+    def test_the_file_is_named_after_its_scenario(self):
+        self.put("00010-b.toml", A)
+        with self.assertRaisesRegex(ScenarioError, "holds the scenario 'a'"):
+            load(self.dir)
+
+    def test_a_file_without_a_number(self):
+        self.put("a.toml", A)
+        with self.assertRaisesRegex(ScenarioError, "<number>-<scenario name>.toml"):
+            load(self.dir)
+
+    def test_one_scenario_a_file(self):
+        self.put("00010-a.toml", A + B)
+        with self.assertRaisesRegex(ScenarioError, "one \\[\\[scenario\\]\\]"):
+            load(self.dir)
+        self.put("00010-a.toml", SUITE + A)
+        with self.assertRaisesRegex(ScenarioError, "nothing else"):
+            load(self.dir)
+
+    def test_a_name_twice(self):
+        self.put("00010-a.toml", A)
+        self.put("00090-a.toml", A)
+        with self.assertRaisesRegex(ScenarioError, "duplicate scenario names"):
+            load(self.dir)
+
+    def test_names_that_differ_only_in_case(self):
+        self.put("00010-a.toml", A)
+        self.put("00020-A.toml", A.replace('"a"', '"A"'))
+        with self.assertRaisesRegex(ScenarioError, "differ only in case"):
+            load(self.dir)
+
+    def test_scenarios_do_not_go_in_suite_toml(self):
+        (self.root / "suite.toml").write_text(SUITE + A, encoding="utf-8")
+        with self.assertRaisesRegex(ScenarioError, "unknown top-level keys"):
+            load(self.dir)
+
+    def test_a_file_a_merge_doubled_lines_in(self):
+        self.put("00010-c.toml", game("c", "{ re = 'one' }", "{ re = 'two' }", "{ re = 'one' }", "{ re = 'two' }"))
+        found = integrity.folder_problems(self.dir)
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].startswith("00010-c.toml: lines 7-8 appear again"), found)
+
+    def test_the_old_single_file_is_reported(self):
+        self.put("00010-a.toml", A)
+        (self.root / "scenarios.toml").write_text(A + B, encoding="utf-8")
+        found = integrity.folder_problems(self.dir)
+        self.assertEqual(len(found), 1)
+        self.assertIn("python tools/smoke migrate", found[0])
 
 
 class ExpectFile(unittest.TestCase):
@@ -133,7 +154,7 @@ class ExpectFile(unittest.TestCase):
             load_text(text.replace("totals", "missing"), d)
 
     def test_script_stubs_reads_its_totals(self):
-        s = load(HERE / "scenarios.toml").by_name()["script-stubs"]
+        s = load(HERE / "scenarios").by_name()["script-stubs"]  # expect_file from tools/smoke/
         got = {".".join(e.json_path) for e in s.expect}
         self.assertEqual(got, {"summary.stubs", "summary.by_status.assigned", "summary.by_status.implementable", "summary.by_status.needs_system",
                                "summary.by_status.no_op", "summary.stub_calls", "summary.stub_condition_uses",

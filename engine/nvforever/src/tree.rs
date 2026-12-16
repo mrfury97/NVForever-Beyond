@@ -261,6 +261,17 @@ fn angular_speeds(rock: f32, rustle: f32) -> (f32, f32) {
 /// strength 0-1 (WTHR DATA wind speed / 255, faded with the weather; none indoors). Also
 /// the grass's wind (grass.rs).
 pub fn wind_vector(sky: &crate::sky::SkyState) -> Vec4 {
+    if let Some(wind_game) = sky.codemod_override.as_deref().and_then(|o| o.wind_vector_game) {
+        if sky.interior.is_some() {
+            return Vec4::new(1.0, 0.0, 0.0, 0.0);
+        }
+        // Game (x, y) -> Bevy (x, 0, -y); normalize direction and scale strength to 0..1.
+        let horiz = Vec3::new(wind_game[0], 0.0, -wind_game[1]);
+        let speed = horiz.length();
+        let dir = if speed > 1e-4 { horiz / speed } else { Vec3::X };
+        let strength = (speed / 200.0).clamp(0.0, 1.0);
+        return dir.extend((strength * 1000.0).round() / 1000.0);
+    }
     let speed = |w: &fnv_world::sky::Weather| w.wind_speed as f32 / 255.0;
     let now = speed(&sky.weather);
     let strength = match &sky.prev {

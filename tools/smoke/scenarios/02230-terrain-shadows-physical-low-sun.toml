@@ -1,0 +1,31 @@
+[[scenario]]
+name = "terrain-shadows-physical-low-sun"
+source = "[design, #6482] docs/design/terrain-shadows.md (\"Under Physical lighting\", object occluders), engine/nvforever/src/sun_heightfield.rs `publish` and the object cut: with Physical lighting, sun shadows and the Terrain shadows row on, at Goodsprings at 18:00 looking east (the issue's view: the saloon's sunlit wall under the porch and the building behind it, which went dark a second time with the row on), the heightfield is published with the Level-4 object occluders left out of the cells the cascades reach, the terrain variant of the sun visibility comes on and nothing fails to compile. What it cannot show: the log names the cut, not what the receivers draw; whether the saloon wall and the ground beside it look as with the row off, and the far objects keep their long shadows, is checked by hand in the screenshot (target/smoke) against a run without terrain-shadows"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/sun_heightfield.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/sun_visibility.wesl", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/terrain_shadows.wesl", "docs/design/terrain-shadows.md"]
+env = { NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_SHOTS = "14:terrain_shadows_physical_18h_east.png" }
+args = ["--cell", "Goodsprings", "--world", "WastelandNV", "--play", "--no-actors", "--no-voice", "--no-messages", "--size", "1280x720", "--weather", "NVWastelandClear", "--hour", "18", "--heading", "90", "--pitch", "-6", "--sun-shadows", "--graphics-only", "glow,eye-adaptation,physical-pbr,terrain-shadows"]
+run_seconds = 20
+order = [[
+  { text = "sun visibility: cloud off terrain on debug off", label = "the row turned the plumbing's terrain variant on" },
+  { re = 'sun heightfield: origin .*; no object occluders within \d+ cells of \(-?\d+,-?\d+\)', label = "a publication with the object occluders cut from the cells the cascades reach (#6482)" },
+]]
+expect = [
+  { re = 'graphics: .*terrain shadows.*physical PBR lighting', label = "the graphics line names both rows" },
+  { text = "physical PBR: on", count = 1, label = "the run's Physical lighting switch is on" },
+  { text = "sun visibility: cloud off terrain on debug off", count = 1, label = "on once: a publication with a new cut does not toggle the pipelines" },
+  { re = 'sun heightfield: origin .*; no object occluders within \d+ cells of \(-?\d+,-?\d+\)', label = "with sun shadows on under Physical lighting the published map leaves the near cells' object occluders out (#6482)" },
+  { text = "terrain shadows: published", label = "the producer computed a shadow-height map from it and published it" },
+]
+forbid = [
+  { text = "panicked", label = "a panic (the cut's rings or the LAND tiles kept beside the merged ones)" },
+  { text = "anchors not found", label = "the terrain receivers' hook did not apply to bevy_pbr's lighting" },
+  { text = "not as expected (Bevy changed?)", label = "a physical patch's anchors missing with the terrain variant on" },
+  { text = "DeviceLost", label = "the GPU device was lost with terrain shadows under Physical lighting" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the terrain binding under Physical lighting" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+  { text = "still being retried after", label = "a pipeline of the terrain variant still retried at the cap" },
+  { text = "sun visibility: cloud off terrain off", label = "the terrain variant went off while the row stayed on" },
+  { text = "terrain shadows: textures do not fit the job", label = "the producer's textures did not match its job (the physical 1,024-texel grid)" },
+]
+note = "Written 2026-12-08 for #6482; not run yet. The view and hour are the issue's (its 07:00 pair is the same view at --hour 7)."

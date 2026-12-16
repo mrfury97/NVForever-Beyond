@@ -137,8 +137,8 @@ pub mod ff;
 pub use crate::ev::filter::Filter;
 pub use crate::ev::{Axis, Button, Event, EventType};
 pub use crate::gamepad::{
-    ConnectedGamepadsIterator, Error, Gamepad, GamepadId, Gilrs, GilrsBuilder, MappingSource,
-    PowerInfo,
+    connected_without_mapping, ConnectedGamepadsIterator, Error, Gamepad, GamepadId, Gilrs,
+    GilrsBuilder, MappingSource, PowerInfo,
 };
 
 #[cfg(target_os = "linux")]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "third-person-motion-off"
+source = "#6510, owner 2026-12-07, #6536 (engine/nvforever/src/third_motion.rs, player_body.rs): Third-person body motion is off by default; the same third-person run and turns without its switch move nothing"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_CONTROL = "3:view", NVF_PLAY_TEST_LOOK = "4:0:0,10:0:0,10.1:10:0,10.2:20:0,10.3:30:0,10.4:40:0,10.5:50:0,10.6:60:0,11:50:0,11.1:40:0,11.2:30:0,11.3:20:0,11.4:10:0,11.5:0:0", NVF_PLAY_TEST_MOVE = "5:1:0,7:1:1,9.5:1:0,12:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 15
+expect = [
+  { text = "third-person motion: off", label = "off by default (owner 2026-12-07, #6536)" },
+  { text = "third-person motion summary", count = 0, label = "no frame of motion: the summary is printed only when it was active" },
+  { re = 'third-person motion: lean ', count = 0, label = "no debug line: never active" },
+]

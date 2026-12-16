@@ -1,0 +1,15 @@
+[[scenario]]
+name = "perk-long-haul"
+source = "perk audit 2026-10-23 §3.3, owner 2026-10-24: Long Haul lets an over-encumbered player fast travel (docs/spec-notes/perk-entry-points.md §7)"
+note = "fast-travel-primm's travel to Primm (0x000CDF46 made a travel target by ShowMap) with 15 miniguns (WeapMinigun 0000433F) carried, well over the capacity, and the perk LongHaul from 3 s: the travel is asked and taken"
+areas = ["pipboy", "fast-travel", "perks"]
+paths = ["engine/nvf-play/src/pipboy/data/travel.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "0000433F:15", NVF_PLAY_TEST_SCRIPT = "3:perk:LongHaul,6:call:-:ShowMap:0x000CDF46:1", NVF_PLAY_TEST_PIPBOY = "12:open,14:page=data,15:tab=1,16:travel=000CDF46,18:key=use" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 40
+order = [[
+  "fast travel: over-encumbered, but Has Fast Travel Always (Long Haul) lets the player travel",
+  { re = 'fast travel: asks "[^"]+" \(0x000CDF46\)', label = "travel to Primm's marker asked" },
+  { re = 'fast travel: to Primm \(0x000CDF46\): arrive at its linked reference', label = "and goes" },
+]]
+forbid = [{ re = 'fast travel: to Primm .* refused \(Encumbered\)', label = "refused for the load" }]

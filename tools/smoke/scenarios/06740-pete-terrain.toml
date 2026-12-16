@@ -1,0 +1,13 @@
+[[scenario]]
+name = "pete-terrain"
+source = "the twin of pete-porch on bare landscape (owner, 2026-10-17: both must hold together): over terrain the drawn ground is the collision's own surface, so the body is drawn the 3.5-unit terrain shell below the feet (feet-on-ground); docs/spec-notes/floating-actors.md §6, §7"
+note = "Pete is held (SetRestrained) and put by MoveTo on the landscape in front of the saloon's steps (x -67845, y 3170; drawn landscape 8352.0) at the terrain rest height, 3.5 above it, where a character standing there rests (physics.md §6.2)"
+areas = ["actors", "player-body"]
+paths = ["engine/nvforever/src/actor_feet.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/foot_ik.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/**"]
+env = { NVF_TEST_ACTOR_FEET = "34:600", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "1:call:EasyPeteRef:SetRestrained:1,2:moveto:EasyPeteRef:0x0010636F:-131:-450:-37.5", NVF_PLAY_TEST_FACE = "24:00104C80", NVF_PLAY_TEST_LOOK = "25.5:0:-36", NVF_PLAY_TEST_SHOTS = "34:pete_terrain.png" }
+args = ["--play", "--pos=-67845,2950,8360", "--heading", "0", "--pitch", "-10", "--hour", "12", "--no-voice"]
+run_seconds = 36
+expect = [
+  { re = 'actor feet: 00104C80 GSEasyPete at .*, root (?P<n>-?[\d.]+) above it', range = [-1.0, 1.0], label = "Pete's body stands on the drawn landscape" },
+  { re = 'actor feet: 00104C80 GSEasyPete at .*, root (?P<n>-?[\d.]+) above the drawn ground', range = [-1.0, 1.0], label = "on the drawn ground the probe finds" },
+]

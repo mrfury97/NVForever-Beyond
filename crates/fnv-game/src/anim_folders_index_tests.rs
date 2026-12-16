@@ -43,6 +43,6 @@ fn form_index_preserves_authored_order_and_deduplicates_matches() {
         FolderEntry { forms: vec![base], ..Default::default() },
     ];
     let index = FolderIndex::new(&entries);
-    assert_eq!(index.for_actor(actor, Some(base), Some(weapon)), [0, 2, 3, 4]);
-    assert_eq!(index.for_actor(other, None, None), [1, 3]);
+    assert_eq!(index.for_actor(&[actor, base, weapon]), [0, 2, 3, 4]);
+    assert_eq!(index.for_actor(&[other]), [1, 3]);
 }

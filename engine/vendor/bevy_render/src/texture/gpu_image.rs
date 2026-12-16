@@ -140,6 +140,16 @@ impl RenderAsset for GpuImage {
         image.data.as_ref().map(Vec::len)
     }
 
+    /// NVForever texture view swap: an image replaced in place (a texture reloaded
+    /// at another size under the same handle) keeps drawing its previous texture
+    /// while the upload budget defers the new one, instead of having no
+    /// `GpuImage` for a frame or more, which made every material prepared in the
+    /// gap wait and its meshes vanish.
+    #[inline]
+    fn keep_previous_while_deferred() -> bool {
+        true
+    }
+
     /// Converts the extracted image into a [`GpuImage`].
     fn prepare_asset(
         image: Self::SourceAsset,
@@ -433,6 +443,86 @@ mod tests {
         )
         .expect("a later image can recreate the sampler");
         assert_ne!(prepared.sampler.id(), first_id);
+    }
+
+    /// NVForever texture view swap: an image replaced at another size keeps its
+    /// previous `GpuImage` while the upload budget defers the new one, and the
+    /// queued upload replaces it.
+    #[test]
+    fn a_deferred_image_keeps_its_previous_gpu_image_until_the_new_one_is_prepared() {
+        use crate::render_asset::{
+            prepare_assets, ExtractedAssets, PrepareNextFrameAssets,
+            RenderAssetBytesPerFrameLimiter, RenderAssets,
+        };
+        use bevy_ecs::{system::RunSystemOnce, world::World};
+        use wgpu::TextureDimension;
+
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let device = RenderDevice::from(device);
+        let default_sampler =
+            DefaultImageSampler(device.create_sampler(&SamplerDescriptor::default()));
+        let mut world = World::new();
+        world.insert_resource(device);
+        world.insert_resource(RenderQueue::new(queue));
+        world.insert_resource(default_sampler);
+        world.init_resource::<ExtractedAssets<GpuImage>>();
+        world.init_resource::<RenderAssets<GpuImage>>();
+        world.init_resource::<PrepareNextFrameAssets<GpuImage>>();
+        world.insert_resource(RenderAssetBytesPerFrameLimiter {
+            max_bytes: Some(1),
+            bytes_written: Default::default(),
+        });
+        let images = bevy_asset::Assets::<Image>::default();
+        let id = images.reserve_handle().id();
+        let image = |side: u32| {
+            Image::new_fill(
+                Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[255, 255, 255, 255],
+                TextureFormat::Rgba8Unorm,
+                RenderAssetUsages::RENDER_WORLD,
+            )
+        };
+        // One frame: the budget starts at `spent` bytes, the extraction brings
+        // `extracted` (as `extract_render_asset` fills the lists).
+        let frame = |world: &mut World, spent: usize, extracted: Option<Image>| {
+            world
+                .resource::<RenderAssetBytesPerFrameLimiter>()
+                .bytes_written
+                .store(spent, core::sync::atomic::Ordering::Relaxed);
+            {
+                let mut assets = world.resource_mut::<ExtractedAssets<GpuImage>>();
+                assets.added.clear();
+                if let Some(image) = extracted {
+                    assets.extracted.push((id, image));
+                    assets.added.insert(id);
+                }
+            }
+            world
+                .run_system_once(prepare_assets::<GpuImage>)
+                .expect("prepare_assets runs");
+        };
+        let side = |world: &World| {
+            world
+                .resource::<RenderAssets<GpuImage>>()
+                .get(id)
+                .map(|gpu| gpu.texture_descriptor.size.width)
+        };
+
+        frame(&mut world, 0, Some(image(1)));
+        assert_eq!(side(&world), Some(1));
+        // The budget is spent: the 2 x 2 version waits, the 1 x 1 one stays.
+        frame(&mut world, 1, Some(image(2)));
+        assert_eq!(side(&world), Some(1));
+        frame(&mut world, 1, None);
+        assert_eq!(side(&world), Some(1));
+        // Budget again: the queued version replaces it.
+        frame(&mut world, 0, None);
+        assert_eq!(side(&world), Some(2));
     }
 
     #[test]

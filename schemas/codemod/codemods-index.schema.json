@@ -59,8 +59,13 @@
           "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:(?:0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:(?:0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
         },
         "api": {
-          "type": "string",
-          "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+          "enum": [
+            "0.1",
+            "0.2",
+            "0.3",
+            "0.3.1",
+            "0.4"
+          ]
         },
         "component": {
           "type": "string",
@@ -104,7 +109,36 @@
               "ui",
               "visual.bones",
               "visual.nif-data",
-              "visual.world"
+              "visual.world",
+              "weather.write",
+              "vfx.draw",
+              "audio.play",
+              "physics.write",
+              "input.bind",
+              "anim.play",
+              "ui.overlay",
+              "combat.write",
+              "content.define",
+              "ai.control",
+              "dialogue.write",
+              "vehicles.control",
+              "net.sync",
+              "world.build",
+              "render.rtt",
+              "render.material",
+              "interop.export",
+              "interop.call",
+              "anim.rig",
+              "ui.menus",
+              "world.sim",
+              "render.shader",
+              "assets.preload",
+              "audio.control",
+              "anim.pose",
+              "anim.movement",
+              "physics.rig",
+              "debug.draw",
+              "anim.assets"
             ]
           },
           "uniqueItems": true
@@ -116,6 +150,11 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 4294967295
+            },
+            "motion-workers": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
             }
           },
           "required": [

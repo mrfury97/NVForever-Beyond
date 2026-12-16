@@ -1,0 +1,14 @@
+[[scenario]]
+name = "walkthrough-roundtrip"
+kind = "tool"
+# It runs every chain twice, side by side on the thread pool: 200 s alone (#1241; one after
+# another 793 s alone, 2851 s on a busy machine).
+timeout = 900
+source = "docs/handoff/mq-walkthrough-2026-10-27.md §6: every walkthrough chain run twice (fnvtool script roundtrip), once as it is and once with a save and load through fnv-save before its middle action; the quests at the end and the observations must be the same"
+areas = ["quests", "scripts", "save"]
+paths = ["crates/fnv-game/walkthrough/", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-save/", "crates/fnv-sim/src/world.rs", "crates/fnvtool/src/script_cmd.rs"]
+commands = [["script", "roundtrip", "{data}", "{masters}", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough"]]
+expect = [
+  { json = "differing", equals = 0, label = "no chain ends differently after a save and load at its midpoint" },
+]
+manual = "a chain that differs lists its first differences (final.quests.<quest>... / observations[i]...): the state that did not survive the save is what the snapshot (Game::snapshot) leaves out"

@@ -221,7 +221,7 @@ limiter (`frame_pace::wait_for_cap`).
   state and ratio lines (`dlss/frame_gen.rs`), the Streamline latency calls (`nv_low_latency.rs`),
   the Reflex frame limit, whole on frames shown (`frame_pace.rs`), Reflex's options set again after a new swapchain (`dlss/frame_token.rs`),
   the row's choices and its few-real-frames note (`settings.rs`).
-- Smoke (`tools/smoke/scenarios.toml`, `requires = ["NVF_DLSS_DIR"]`, `front = true`):
+- Smoke (`tools/smoke/scenarios/`, `requires = ["NVF_DLSS_DIR"]`, `front = true`):
   `dlssg-on`, `dlssg-4x`, `dlssg-resize`, `dlssg-switch`, `dlssg-exit`, `dlssg-handoff-exit`,
   `dlssg-ui`.
 

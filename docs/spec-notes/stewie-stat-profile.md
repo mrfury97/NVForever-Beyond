@@ -65,8 +65,11 @@ unbound/unrepresented keys, save lifetime and rebinding. Two opt-in engine contr
 exercise actual Runtime initialization, source files, critical-hit calculations,
 application defaults and explicit choices in the presence of a contrary original
 INI, and restoration. They retain the provider-version and warning controls.
-Run each exact selector in its own process with a dedicated `NVF_STEWIE_PROFILE_HOME`,
-`--ignored` and `--test-threads=1`; ordinary CI skips them.
+Each runs in its own process with a dedicated `NVF_STEWIE_PROFILE_HOME`, `--ignored`
+and `--test-threads=1`. Since #7904 the ordinary control
+`stewie_profile_controls_run_each_in_a_fresh_process` starts those processes itself, so
+every `cargo test` of nvf-play's library runs them (CI on Linux, and on Windows in
+`windows-play-tests`).
 
 [implementation evidence: head `68a9c978`, 2026-11-17] The
 [natural hosted run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44155882635)

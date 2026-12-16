@@ -1,0 +1,22 @@
+[[scenario]]
+name = "pipboy-first-open"
+source = "issue #1803; docs/spec-notes/pipboy.md section 8: hidden start warm-up and the first visible raise"
+areas = ["pipboy", "loading", "pipelines"]
+paths = ["engine/nvforever/src/pipboy_ready.rs", "engine/vendor/bevy_pbr/src/material.rs", "engine/nvforever/src/pipboy_arm.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/pipeline_gate.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/loading.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.25", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PIPELINE_DEFS = "1", NVF_PLAY_TEST_PIPBOY_DRAW = "1", NVF_PLAY_TEST_PIPBOY = "5:open,8:page=stats,10:close", NVF_PLAY_TEST_SHOTS = "4.9:first_down.png,5.3:first_a.png,5.8:first_b.png,6.5:first_c.png,8.5:first_d.png,10.8:first_closed.png" }
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--hour", "12", "--size", "1280x720"]
+run_seconds = 11
+expect = [
+  { re = 'pipboy: warm-up asked (\d+) pipelines', label = "the total gate asks during hidden drawing (includes concurrent world work)" },
+  { re = 'pipboy: up: (\d+) pipelines asked since the raise began', range = [0, 0], count = 1, label = "the first visible raise asks no new pipeline" },
+  { re = 'pipboy draw: first=true, shapes=([1-9]\d*), queued=[1-9]\d*, opaque=[1-9]\d*, prepared=\1, bound=\1, ready=[1-9]\d*, missing=\d+ gpu_meshes=\1, slabs=\1', count = 1, label = "the first restored-pose frame has every rig shape prepared, bound and uploaded; shapes still out of view are not queued" },
+  { re = 'pipboy draw: first=false, shapes=([1-9]\d*), queued=(1[5-9]|[2-9]\d), opaque=[1-9]\d*, prepared=\1, bound=\1, ready=\2,', min = 1, label = "as the arm comes into view, the shapes are queued and ready" },
+  { re = 'pipboy: own rig pipelines \[', label = "the rig pipeline IDs, excluding concurrent world requests" },
+  { re = 'pipboy: first raise held \d+ ms for \d+ pipelines', count = 1, label = "the first real submission is checked after hidden teardown" },
+  "pipboy: STATS Status",
+  { text = "pipboy: screen camera off", count = 2, label = "camera off after warm-up and after the real close" },
+  "pipboy: down",
+]
+order = [["pipboy: warm-up start (covered=true", "pipboy: warm-up asked", "pipboy: warm-up teardown complete (screen camera off)", "loading screen down after", "pipboy: up, page ITEMS tab Weapons", "pipboy: raised"]]
+forbid = ["pipboy: first raise cap reached", "loading screen: pipelines not ready after", "pipeline_cap", "still being retried after", "up, but the menus are not on the arm", "menu request ignored"]
+manual = "Queue membership and bindings do not prove correct pixels. The assertion observes the first render after pose restoration. The first real raise has a short submission check (four render reports; about 70-100 ms at 60 Hz). Compare first_a through first_d with the no-warm twin: no world showing through, blue/brown split, silhouette or blur on the arm. first_down must show the normal view without a device. Check that the final close restores the view and leaves the screen camera inactive. The 5 s open follows the supplied issue run; the proposed 1 s open has no measured support. Compare three start times and a two-thread start. The start warm-up has a 250 ms budget plus teardown; the existing loading wait handles compilation. The own rig pipelines line names its actual IDs; the total count includes concurrent world keys. If the first hold lasts longer, inspect prepared/bound/queued and pipeline readiness, then the shots."

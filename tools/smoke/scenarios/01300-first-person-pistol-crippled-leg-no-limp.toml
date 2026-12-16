@@ -1,0 +1,15 @@
+[[scenario]]
+name = "first-person-pistol-crippled-leg-no-limp"
+source = "#5116, owner 2026-11-30 (engine/nvforever/src/player_body.rs, limping.rs; docs/spec-notes/actors.md §8.11): no limping clips while a weapon is drawn; with the left leg crippled and the 9mm Pistol out the first-person arms play the pistol's own walk at the pistol's pace, slowed by the leg (1.94 a second x 0.85, about 1.65). Before #5116 the hurt clips played here at about 2.2 a second (#4941; the original 2.01-2.12)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/limping.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_CONTROL = "4:weapon", NVF_PLAY_TEST_CONSOLE = "3:player.damageav LeftMobilityCondition 100;3.3:close", NVF_PLAY_TEST_MOVE = "9:1:0:walk,16:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--no-movement-inertia"]
+run_seconds = 18
+expect = [
+  { re = 'player First rig: Move\(Stand, .*Forward, Some\("1hp"\), false, false\) plays ', label = "the pistol's own walk plays with the leg crippled" },
+  { re = 'player first-person steps summary: walking (?P<n>[\d.]+) a second', range = [1.57, 1.73], label = "the pistol's pace slowed by the crippled leg, about 1.65 a second" },
+]
+forbid = [
+  { re = 'player First rig: limping Move\(', label = "no limping move clip with the pistol drawn" },
+]

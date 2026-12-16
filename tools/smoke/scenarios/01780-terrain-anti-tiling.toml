@@ -1,0 +1,35 @@
+[[scenario]]
+name = "terrain-anti-tiling"
+source = "[design, #2551] engine/nvforever/src/terrain.rs \"Anti-tiling\", terrain.wesl and nvf-assets terrain_sampling.wesl/terrain_pbr.wesl: the Terrain anti-tiling switch (off by default and in both presets) switched on while the game runs flips the loaded folded materials and their TERRAIN_ANTI_TILING pipeline (folded path, height blending off) compiles and is ready; off and on again flips them back, without a rendering or pipeline error. Whether the already-loaded ground changes on screen (the cached pipeline reused) is checked in pictures by hand"
+areas = ["renderer", "graphics", "terrain", "settings"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvf-assets/src/terrain_sampling.wesl",
+  "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvf-assets/src/terrain_sampling.rs",
+  "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/pipeline_gate.rs",
+  "engine/nvf-play/src/settings_layout.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:terrain-anti-tiling,13:terrain-anti-tiling,14:terrain-anti-tiling" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 22
+expect = [
+  { re = 'terrain: the first 6 texture layers of a quadrant are folded into its base', label = "the GPU folds the layers (bindless), so the anti-tiled folded shader is the one drawing" },
+]
+order = [[
+  "settings: terrain-anti-tiling on",
+  { re = 'terrain: anti-tiling on \(\d+ folded quadrant materials, [1-9]\d* changed\)', label = "switching on flipped the loaded folded materials" },
+  { re = 'graphics: light glow, terrain anti-tiling$' },
+  { re = 'terrain anti-tiling pipeline \d+ ready: path=folded height=off', label = "the folded TERRAIN_ANTI_TILING pipeline asked for after the switch compiled and is ready" },
+  "settings: terrain-anti-tiling off",
+  { re = 'terrain: anti-tiling off \(\d+ folded quadrant materials, [1-9]\d* changed\)', label = "switching off flipped them back" },
+  { re = 'graphics: light glow$' },
+  "settings: terrain-anti-tiling on",
+  { re = 'terrain: anti-tiling on \(\d+ folded quadrant materials, [1-9]\d* changed\)', label = "flipped on again (the ready pipeline is reused)" },
+  { re = 'graphics: light glow, terrain anti-tiling$', label = "on again" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the anti-tiled terrain" },
+  { re = 'terrain anti-tiling pipeline \d+ failed', label = "a TERRAIN_ANTI_TILING pipeline failed" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (a terrain.wesl or terrain_pbr.wesl that does not compile)" },
+  { text = "still being retried after", label = "a pipeline still retried at the cap" },
+  { text = "anti-tiling needs a texture repeat above 0", label = "the game's repeat places the reads" },
+]

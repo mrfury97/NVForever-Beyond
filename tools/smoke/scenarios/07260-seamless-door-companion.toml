@@ -1,0 +1,31 @@
+[[scenario]]
+name = "seamless-door-companion"
+source = "#5771 (docs/design/seamless-doors.md §5; the owner, 2026-12-06: \"does NPC behaviour still work the same when using doors?\"): with the Seamless doors row on, a companion (a teammate: Craig Boone hired by his recruit line) comes through a seamless door with the player at once, put beside the player, after a held crossing and after a cut alike, as through a load door's loading screen (follower-boone): drawn there by one body, none left behind"
+note = "follower-boone's NovacBoonesRoom (0x000CAE83) with the row on from the start: Boone's recruit line INFO 0x0015F30D at 1 s hires him (its result script: SetPlayerTeammate, his Follow package). The face aid puts the player in front of his room's door 0x000CED40 at 4 s and E is pressed at 5 s (Novac never drawn in the run: a held crossing); in front of the room's outside door 0x000CAFA5 at 10 s, E at 11 s (the room drawn before: a cut); in front of 0x000CED40 at 16 s, E at 17 s (Novac drawn by now: a cut). The aids' clock stands still through each crossing (NVF_PLAY_TEST_WAIT_CROSSING, #7325): the held black waits for Novac's pipelines, 2.6-4.7 s with the compile pool's 8 threads and longer with fewer, and E pressed under it is ignored, so the later steps count from its end. The body watch counts Boone's bodies (CraigBooneREF 0x00096BCE) under each place's root, with the nearest one's distance from the player"
+areas = ["followers", "activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/activate.rs", "crates/fnv-game/src/followers.rs", "crates/fnv-game/src/game.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/nav.rs", "engine/nvforever/src/world.rs", "engine/nvforever/src/body_watch.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_WAIT_CROSSING = "1", NVF_PLAY_TEST_BODY_WATCH = "00096BCE", NVF_PLAY_TEST_SCRIPT = "1:info:0x0015F30D:CraigBooneREF", NVF_PLAY_TEST_FACE = "4:000CED40,10:000CAFA5,16:000CED40", NVF_PLAY_TEST_ACTIVATE = "5,11,17" }
+args = ["--cell", "NovacBoonesRoom", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'test aid: ready after [\d.]+ s', label = "the aids start once the game is fully loaded (companion)" },
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayerDEFAULT', label = "hired by his recruit line: his Follow package (companion)" },
+  { re = 'seamless: crossed 0x000CED40 into .* \(Held, ', label = "out into Novac, never drawn before: a held crossing (companion)" },
+  { re = 'seamless: crossed 0x000CAFA5 into .* \(Cut, ', label = "back into his room, drawn before: a cut (companion)" },
+  { re = 'seamless: crossed 0x000CED40 into .* \(Cut, ', label = "out into Novac again: a cut (companion)" },
+  { re = 'CraigBooneREF: put at .* with the player \(teammate\)', count = 3, label = "brought along at each crossing, as through a loading screen's door (companion)" },
+  { re = 'test aid: the world aids. clock stood still [\d.]+ s for a seamless crossing', count = 3, label = "the later steps wait for each crossing to end (companion)" },
+  { re = 'actor bodies summary: 0 references drawn by more than one body', label = "nobody drawn twice at the exit (companion)" },
+]
+order = [[
+  { re = 'seamless: crossed 0x000CED40 into', label = "the held crossing" },
+  { re = 'body watch: Actor 00096BCE \S*: 1 in the current place \((?P<n>\d+) units from the player\), 0 in the staged place', range = [60, 500], label = "then Boone drawn beside the player in Novac, by one body" },
+  { re = 'seamless: crossed 0x000CAFA5 into', label = "the cut back in" },
+  { re = 'body watch: Actor 00096BCE \S*: 1 in the current place \((?P<n>\d+) units from the player\), 0 in the staged place', range = [60, 500], label = "then beside the player in his room" },
+  { re = 'seamless: crossed 0x000CED40 into', label = "the cut out again" },
+  { re = 'body watch: Actor 00096BCE \S*: 1 in the current place \((?P<n>\d+) units from the player\), 0 in the staged place', range = [60, 500], label = "then beside the player in Novac" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for (worldspace|interior 000CAE83)', after = 'test aid: ready after', label = "a loading screen into Novac or his room (companion)" },
+  { re = 'body watch: .*: (?:[2-9]|\d{2,}) in the current place|body watch: .*, (?:[2-9]|\d{2,}) in the staged place|body watch: .*: [1-9]\d* in the current place.*, [1-9]\d* in the staged place', label = "Boone drawn twice, or in both places (companion)" },
+]

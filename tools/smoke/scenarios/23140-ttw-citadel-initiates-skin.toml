@@ -1,0 +1,21 @@
+[[scenario]]
+name = "ttw-citadel-initiates-skin"
+source = "issue #5450 (Tale of Two Wastelands, the Citadel's courtyard: three NPCs in a row glowed, lit far brighter than the courtyard, at 3840x2160 with DLSS Performance [observed: the owner's playtest, 2026-12-03]). One candidate [hypothesis, read from the code, not reproduced]: the skin's pipelines split their light for the screen-space scattering (nif_material.rs `skin_split_applies`) while the pass itself skips frame after frame (sss/screen.rs `screen_sss_pass`), which leaves skin as its light with its colour divided out, bright and flat. The pass says so once a run of skipped frames passes about two seconds (`SkipLog`). Here: the push-up initiates (0x0A03D340, 0x0A03D341, 0x0A03D34F, #5450's second comment) at 16:48 in UrbanDeepInner, the report's output size and DLSS Performance, faced from the spot of that comment; the pass runs and never reports a run of skips"
+note = "Written 2026-12-14 for #5450, not yet run. NVF_SMOKE_TTW_GAME: the runner's --data is a Tale of Two Wastelands install; NVF_DLSS_DIR: NVIDIA's files. The worldspace's editor ID `Wasteland` (Fallout3.esm's) and the height of --pos are [hypothesis]: check them on the first run. The report's mod list (texture, face and body replacers) is not in the run"
+areas = ["renderer", "graphics", "mods"]
+paths = ["engine/nvforever/src/sss.wesl", "engine/nvforever/src/sss/hook.rs", "engine/nvforever/src/sss/screen.rs", "engine/nvforever/src/sss_screen.wesl", "engine/nvforever/src/dlss/**"]
+requires = ["NVF_SMOKE_TTW_GAME", "NVF_DLSS_DIR"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "12:ttw_citadel_initiates.png", WGPU_BACKEND = "vulkan" }
+args = ["--play", "--world", "Wasteland", "--pos=36400,-53650,200", "--heading", "212", "--hour", "16.8", "--weather", "UrbanDeepInner", "--size", "3840x2160", "--graphics-only", "physical-pbr,subsurface-scattering", "--upscaler", "dlss", "--upscaler-quality", "performance", "--no-voice", "--no-messages"]
+run_seconds = 20
+manual = "ttw_citadel_initiates.png: the three initiates doing push-ups in front of the building are as dark as the ground beside them in its shade; none glows"
+expect = [
+  { text = "physical PBR: on", count = 1, label = "Physical lighting is on (the Citadel's initiates, DLSS Performance at 4K)" },
+  { text = "screen-space skin scattering: active (separable 17-tap diffusion profile blur after the opaque pass)", count = 1, label = "the skin's light is blurred after the opaque pass (the Citadel's initiates)" },
+]
+forbid = [
+  { re = 'screen-space skin scattering: skipped \d+ frames in a row', label = "the skin split without its pass for seconds: skin drawn bright and flat (#5450)" },
+  { re = 'screen-space skin scattering: \S+ pipeline compilation failed', label = "a screen-space pass that does not compile (the Citadel's initiates)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (the Citadel's initiates, DLSS Performance at 4K)" },
+  { text = "DeviceLost", label = "the GPU device was lost (the Citadel's initiates, DLSS Performance at 4K)" },
+]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "travel-skip-sun-shadows"
+source = "#1732: test aid NVF_PLAY_TEST_TRAVEL_SKIP_SUN_SHADOWS has a travel's screen not wait for the sun's shadow pipelines (engine/nvforever/src/pipeline_gate.rs), to compare both ways by measuring; their label alone cannot tell them from a camera's prepass, so this also checks that the test finds some"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/pipeline_gate.rs"]
+env = { NVF_PLAY_TEST_TRAVEL_SKIP_SUN_SHADOWS = "1", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "2:cow WastelandNV -6 3;2.3:close" }
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 12
+expect = [
+  { text = "test aid NVF_PLAY_TEST_TRAVEL_SKIP_SUN_SHADOWS: a travel's screen does not wait", label = "the aid is on" },
+  { re = 'pipeline \d+ asked: (pbr_)?prepass_pipeline \(sun shadow\)', label = "pipelines are found to be the sun's shadows" },
+  { re = 'pipeline \d+ asked: (pbr_)?prepass_pipeline$', label = "and the camera's prepass pipelines are not taken for them" },
+  { re = 'loading screen down after [\d.]+ s \(the start', label = "the start's screen comes down" },
+  { re = 'loading screen down after [\d.]+ s\s*$', label = "the travel's screen comes down" },
+]
+forbid = [{ text = "pipelines not ready after", label = "the pipelines' cap" }]

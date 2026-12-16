@@ -28,9 +28,11 @@ open and close the runtime's menu), plus `--new-game` in `engine/nvforever/src/m
   back (`script::with_world`). Nothing else had to change to keep reading `sim.world`.
 - **Loading.** `GameData` (every unit decoded, quests, messages, form lists) is built on
   a thread of its own at the start (about 1 s; render streaming and physics start
-  meanwhile). The function catalogue is the repository's
-  `schemas/script/functions.json` (or `NVF_PLAY_SCRIPT_FUNCTIONS`). If it cannot be read,
-  the game plays on without scripts and says why.
+  meanwhile). The function catalogue is
+  `schemas/script/functions.json` as the build found it, compiled into the program (#7897);
+  `NVF_PLAY_SCRIPT_FUNCTIONS` names a file to use instead, and the log warns when that file
+  differs from the built-in one. If an override cannot be read, the game plays on without
+  scripts and says why.
 - **New game.** When the data is ready, `Game::new_game` starts every quest flagged
   "Start game enabled" (scripts.md §5 [documented: GECK wiki Quest Data Tab]). Without
   `--new-game`, VCG00, which the New Game menu starts, is not started (test aid

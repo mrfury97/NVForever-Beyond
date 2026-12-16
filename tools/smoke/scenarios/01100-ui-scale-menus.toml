@@ -1,0 +1,20 @@
+[[scenario]]
+name = "ui-scale-menus"
+source = "issue #1631: at the UI scale ui-scale-write kept (70%) the menus are drawn seven tenths of their size, in the middle of the view, and a real pointer press lands on what is drawn: the wait-pointer-press presses moved to where the 70% wait menu draws the slider and Accept still choose about 18 hours"
+note = "Runs after ui-scale-write and ui-scale-read in their home. The points are wait-pointer-press's, moved toward the middle of the 1280 x 720 view: 0.5 + (p - 0.5) x 0.75 (the slider 0.584:0.47 to 0.5588:0.479, Accept 0.677:0.576 to 0.6239:0.5532); at 100% they would miss the slider's 72%"
+areas = ["menus", "settings", "wait"]
+paths = [
+  "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/wait.rs", "engine/nvf-play/src/ui_pointer.rs",
+  "engine/nvf-play/src/main_menu.rs", "engine/nvf-play/src/start_menu.rs",
+  "engine/nvf-play/src/settings_layout.rs",
+]
+env = { NVFOREVER_HOME = "ui-scale-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "11:page", NVF_PLAY_TEST_SHOTS = "12.5:ui_scale_70_settings.png,17:ui_scale_70_wait.png", NVF_PLAY_TEST_WAIT = "16:open,17.5:point=0.5588:0.479,18:press,18.5:release,19:point=0.6239:0.5532,19.5:press,20.5:release" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { text = "interface: UI scale 70% (the HUD drawn at 70%, the menus at 70% of the original's size)", label = "the run draws the menus at 70%" },
+  "pause menu: open",
+  "wait menu: open",
+  { re = 'wait menu: waiting (?P<n>\d+) hour', range = [17, 19], label = "the press on the 70% slider's drawn 72% chose about 18 hours, and the press on the drawn Accept took it" },
+]
+manual = "ui_scale_70_settings.png: the pause menu's settings page seven tenths of its 100% size (pause_settings pictures of other runs), centred: the categories, the rows and the band behind them, the column and Back and Defaults moved toward the middle, the sheet and the screen picture still over the whole view. ui_scale_70_wait.png: the wait menu's box seven tenths of its size, in the middle"

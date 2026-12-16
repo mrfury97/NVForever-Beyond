@@ -1,0 +1,20 @@
+[[scenario]]
+name = "casino-luck"
+source = "docs/spec-notes/casino-luck.md (#6600): with player.setav luck 10 each casino game reads the player's Luck as its menu opens (tilt +0.00: the step is 0 until observer check 6600 answers): Gomorrah's roulette (10 on red, an unforced spin), slots (an unforced spin of 5) and blackjack (rounds played by themselves), opened by the test aids in Doc Mitchell's house"
+areas = ["roulette", "slots", "blackjack"]
+paths = ["crates/fnv-game/src/casino.rs", "crates/fnv-game/src/roulette.rs", "crates/fnv-game/src/slots.rs", "crates/fnv-game/src/blackjack.rs", "engine/nvf-play/src/roulette.rs", "engine/nvf-play/src/slots.rs", "engine/nvf-play/src/blackjack.rs", "docs/spec-notes/casino-luck.md"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "10:player.setav luck 10;10.2:close", NVF_PLAY_TEST_ROULETTE = "12:chips:500:140521,14:open:140521,16:help,17:bet:10,17.2:at:S08,17.4:place,18:spin,31:exit", NVF_PLAY_TEST_SLOTS = "33:chips:200:140521,35:open:140521,37:help,38:bet:5,38.5:spin,46:exit", NVF_PLAY_TEST_BLACKJACK = "47:chips:140521:500,49:open:140521,51:help,52:bet:5,53:auto,62:exit" }
+args = ["--cell", "GSHouseInterior02", "--play", "--no-voice"]
+run_seconds = 66
+order = [[
+  "roulette: Luck tilt +0.00 (casino-luck.md)",
+  "roulette: spin (Spin_",
+  "roulette: the ball stops in",
+  "roulette: closed (the player left",
+  "slots: Luck tilt +0.00 (casino-luck.md)",
+  "slots: the reels stop on",
+  "slots: closed (the player left)",
+  "blackjack: Luck tilt +0.00 (casino-luck.md)",
+  "blackjack: round 1 over:",
+  "blackjack: closed (the player left",
+]]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-jury-rigging"
+source = "perk audit 2026-10-23 §3.7, owner 2026-10-24: Jury Rigging repairs an item with a roughly similar one (docs/spec-notes/perk-entry-points.md §9)"
+note = "pipboy-repair's setup with a Cowboy Repeater at 40 % and a Trail Carbine at 30 % (both Guns, Rifle - Ballistic (2 Hand); neither is on the other's repair list) and the perk JuryRigging at 10 s: the player's starting items removed at 11 s (RemoveAllItems; at 8 s the starting kit was not given yet: the Weapons tab lists ammo and other gear before the repeater by name, a first run selected 10mm Rounds); R on the Cowboy Repeater, the first row, lists the Trail Carbine as its part; using it repairs the repeater"
+areas = ["repair", "pipboy", "perks"]
+paths = ["engine/nvf-play/src/pipboy/repair.rs", "crates/fnv-game/src/repair.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVFOREVER_HOME = "perk-jury-rigging-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "11:call:player:RemoveAllItems,11.3:call:player:AddItemHealthPercent:WeapNVCowboyRepeater:1:0.4,11.6:call:player:AddItemHealthPercent:WeapNVTrailCarbine:1:0.3,11.8:perk:JuryRigging", NVF_PLAY_TEST_PIPBOY = "14:open,15:page=items,15.5:tab=0,17:repair=open,18:repair=down,20:repair=use,22:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 27
+order = [[
+  { re = 'pipboy repair: open Cowboy Repeater at 40% \(Repair \d+\): Trail Carbine 30%', label = "Jury Rigging lists the Trail Carbine for the Cowboy Repeater" },
+  { re = 'pipboy repair: Cowboy Repeater 40% with Trail Carbine 30% -> \d+% \(Repair \d+\)', label = "and it repairs it" },
+]]

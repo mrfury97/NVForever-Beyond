@@ -1,0 +1,19 @@
+[[scenario]]
+name = "benchmark-stored-settings-none"
+source = "[design, #5085 #5229] docs/design/benchmark-mode.md (Stored settings): an INI holding none of the rows is a fresh install's"
+note = "The fixture home has no NVForever.ini (adopt_legacy is off with NVFOREVER_HOME set and --data skips the folder prompt, so none is written; one that is written stays ignored, and holds none of the rows anyway)"
+areas = ["benchmark"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings.rs", "tools/smoke/fixtures/benchmark-stored-settings-none-home/**"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-stored-settings-none-home" }
+args = ["--benchmark", "saloon-interior", "--benchmark-settings", "stored", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { re = 'benchmark: a fresh install.s settings: .* holds none of the \d+ graphics and display rows: ', label = "the process says the rows are a fresh install's" },
+  { re = "^Settings: a fresh install's: NVForever\\.ini holds none of the \\d+ graphics and display rows", label = "the summary says so" },
+  { text = "benchmark saloon-interior: multisampling 4x, settings stored (", label = "the scene is drawn at the fresh install's 4x" },
+  { re = '^\| vanilla \| saloon-interior \| [1-9][0-9]* \|', label = "report contains measured frames" },
+]
+forbid = [
+  { re = 'benchmark: \d+ stored graphics and display rows', label = "reported as stored rows" },
+]

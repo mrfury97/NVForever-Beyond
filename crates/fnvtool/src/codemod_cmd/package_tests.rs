@@ -118,3 +118,82 @@ fn cli_rejects_internal_outputs_and_can_repeat_external_packaging() {
     assert_eq!(invoke(&output).unwrap()["entries"], 3);
     assert_eq!(fs::read(&output).unwrap(), bytes);
 }
+
+#[test]
+fn package_includes_assets_and_reports_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("guest");
+    let assets = folder.join("assets");
+    fs::create_dir_all(assets.join("audio")).unwrap();
+    fs::create_dir_all(assets.join(".cache")).unwrap();
+    fixture(&folder);
+    fs::write(assets.join("model.glb"), b"model").unwrap();
+    fs::write(assets.join("audio/hum.wav"), b"audio").unwrap();
+    for name in [
+        ".DS_Store",
+        ".hidden",
+        "Thumbs.db",
+        "desktop.ini",
+        "work.blend",
+        "scene.blend1",
+        "paint.psd",
+        "model.bak",
+        "MODEL.BAK",
+    ] {
+        fs::write(assets.join(name), b"left out").unwrap();
+    }
+    fs::write(assets.join(".cache/inner.glb"), b"hidden directory").unwrap();
+    let result = package(&folder, None).unwrap();
+    assert_eq!(result["entries"], 4);
+    assert_eq!(
+        result["skipped"],
+        json!([
+            "assets/.DS_Store",
+            "assets/.cache",
+            "assets/.hidden",
+            "assets/MODEL.BAK",
+            "assets/Thumbs.db",
+            "assets/desktop.ini",
+            "assets/model.bak",
+            "assets/paint.psd",
+            "assets/scene.blend1",
+            "assets/work.blend",
+        ])
+    );
+    let bytes = fs::read(tmp.path().join("hello.zip")).unwrap();
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes)).unwrap();
+    assert_eq!(
+        zip.file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect::<Vec<_>>(),
+        [
+            "NVForever/CodeMods/hello/assets/audio/hum.wav",
+            "NVForever/CodeMods/hello/assets/model.glb",
+            "NVForever/CodeMods/hello/codemod.toml",
+            "NVForever/CodeMods/hello/mod.wasm",
+        ]
+    );
+    let mut model = Vec::new();
+    zip.by_name("NVForever/CodeMods/hello/assets/model.glb")
+        .unwrap()
+        .read_to_end(&mut model)
+        .unwrap();
+    assert_eq!(model, b"model");
+}
+
+#[test]
+fn package_over_limit_lists_largest_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("guest");
+    let assets = folder.join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    fixture(&folder);
+    let big = fs::File::create(assets.join("big.glb")).unwrap();
+    big.set_len((MAX_PACKAGE_BYTES + 1) as u64).unwrap();
+    drop(big);
+    let error = package(&folder, None).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("largest files"), "{message}");
+    assert!(message.contains("assets/big.glb"), "{message}");
+    assert!(!tmp.path().join("hello.zip").exists());
+}

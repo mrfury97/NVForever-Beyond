@@ -221,11 +221,16 @@ const AIR_TERRAIN_TAN_MAX: f32 = 1.0;
 const AIR_TERRAIN_BIAS_RELIEF: f32 = 2.0;
 const AIR_TERRAIN_BIAS_MIN: f32 = 16.0;
 const AIR_TERRAIN_EDGE_TEXELS: f32 = 4.0;
+const AIR_TERRAIN_DIST_SCALE: f32 = 32.0;
+const AIR_TERRAIN_NO_SHADOW_CUTOFF: f32 = -60000.0;
 
-// How lit a point at height y (bias included) is against one texel s of the map
-// (sun_visibility.wesl `nvf_terrain_lit`).
+// How lit a point at relative height y (P.y - base_y + bias) is against one texel s of the
+// map (sun_visibility.wesl `nvf_terrain_lit`).
 fn air_terrain_lit(s: vec4<f32>, y: f32, extra: f32, texel: f32) -> f32 {
-    let band = max(s.g * AIR_TERRAIN_PENUMBRA, AIR_TERRAIN_SOFT_MIN * texel) + extra;
+    if s.r <= AIR_TERRAIN_NO_SHADOW_CUTOFF {
+        return 1.0;
+    }
+    let band = max(s.g * (AIR_TERRAIN_DIST_SCALE * AIR_TERRAIN_PENUMBRA), AIR_TERRAIN_SOFT_MIN * texel) + extra;
     let t = saturate((y - s.r) / band + 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
@@ -263,7 +268,7 @@ fn air_terrain(P: vec3<f32>, L: vec3<f32>) -> f32 {
     let w01 = (1.0 - f.x) * f.y;
     let w11 = f.x * f.y;
     let relief = w00 * t00.b + w10 * t10.b + w01 * t01.b + w11 * t11.b;
-    let y = P.y + AIR_TERRAIN_BIAS_MIN + AIR_TERRAIN_BIAS_RELIEF * relief;
+    let y = (P.y - air.terrain_light.w) + AIR_TERRAIN_BIAS_MIN + AIR_TERRAIN_BIAS_RELIEF * relief;
     let tan_e = clamp(L.y / max(length(L.xz), 1.0e-4), 0.0, AIR_TERRAIN_TAN_MAX);
     let extra = AIR_TERRAIN_SOFT_TEXELS * texel * tan_e;
     let lit = w00 * air_terrain_lit(t00, y, extra, texel)

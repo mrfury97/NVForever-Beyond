@@ -55,7 +55,7 @@ fn source_script(id: u32, edid: &str, body: &str) -> Vec<u8> {
 /// kind of script `CRBrahminScript` is), a shove `IDLE` form, and a generic `GREETING`
 /// line (to prove that calling plain `Activate` on a name-only creature never opens a
 /// conversation).
-fn plugin(with_on_activate: bool) -> Vec<u8> {
+fn plugin(with_on_activate: bool, npc: bool) -> Vec<u8> {
     let hedr = [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x2000u32.to_le_bytes()].concat();
     let mut out = record(b"TES4", 0, 1, &[sub(b"HEDR", hedr)]);
 
@@ -115,12 +115,13 @@ End
         out.extend(grup(*b"SCPT", 0, &source_script(BRAHMIN_SCRIPT, "TestBrahminScript", script_body)));
     }
 
-    // Creature record without Allow PC Dialogue (ACBS flags = 0).
+    // The guest test uses the same script and position on a person instead.
+    let (base_kind, ref_kind) = if npc { (b"NPC_", b"ACHR") } else { (b"CREA", b"ACRE") };
     let mut crea_subs = vec![sub(b"EDID", *b"TestBrahmin\0"), sub(b"FULL", *b"Brahmin\0"), sub(b"ACBS", [0u8; 24])];
     if with_on_activate {
         crea_subs.push(sub(b"SCRI", BRAHMIN_SCRIPT.to_le_bytes()));
     }
-    out.extend(grup(*b"CREA", 0, &record(b"CREA", ROBOT, 0, &crea_subs)));
+    out.extend(grup(*base_kind, 0, &record(base_kind, ROBOT, 0, &crea_subs)));
 
     // Interior cell CELL_EXT + persistent ACRE placement for ROBOT_REF so SimState and
     // Game share the exact plugin FormStore, RefTable, SCRI, and GLOB.
@@ -129,7 +130,7 @@ End
     for v in [60.0f32, 0.0, 0.0, 0.0, 0.0, 0.0] {
         pos.extend(v.to_le_bytes());
     }
-    let acre = record(b"ACRE", ROBOT_REF, 0x0400, &[sub(b"NAME", ROBOT.to_le_bytes()), sub(b"DATA", pos)]);
+    let acre = record(ref_kind, ROBOT_REF, 0x0400, &[sub(b"NAME", ROBOT.to_le_bytes()), sub(b"DATA", pos)]);
     let cell_children = grup(CELL_EXT.to_le_bytes(), 6, &grup(CELL_EXT.to_le_bytes(), 8, &acre));
     let cell_block = grup(0u32.to_le_bytes(), 2, &grup(0u32.to_le_bytes(), 3, &[cell_rec, cell_children].concat()));
     out.extend(grup(*b"CELL", 0, &cell_block));
@@ -146,7 +147,7 @@ End
 }
 
 fn brahmin_scene(with_on_activate: bool, hostile: bool) -> App {
-    let bytes = plugin(with_on_activate);
+    let bytes = plugin(with_on_activate, false);
     let mut script = ScriptState::over_plugins(&[fnv_esm::Plugin::parse(&bytes, "BrahminTest.esm".into()).unwrap()]);
     let (forms, refs) = {
         let g = &mut script.rt.as_mut().unwrap().game;
@@ -201,6 +202,28 @@ fn unskipped_talk_events(app: &mut App) -> usize {
             })
             .count()
     })
+}
+
+#[test]
+fn guest_name_only_npc_runs_on_activate_without_empty_dialogue() {
+    for scripted in [false, true] {
+        let bytes = plugin(scripted, true);
+        let mut script = ScriptState::over_plugins(&[fnv_esm::Plugin::parse(&bytes, "GuestNpc.esm".into()).unwrap()]);
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.coop_guest = true;
+        g.party.remote = false;
+        let mut app = scene(&[(ROBOT_REF, 60.0)]);
+        app.insert_resource(SimState { forms: g.world.forms, refs: g.world.placed, world: World::new(g.world.forms, g.world.placed, SimConfig::default()) });
+        app.insert_resource(script);
+        assert!(!app.world().resource::<SimState>().is_creature(ROBOT_REF));
+        app.update();
+        assert_eq!(app.world().resource::<Target>().0.as_ref().map(|t| t.action.clone()), Some(Action::Name));
+        press_e(&mut app);
+        assert_eq!(script_activated_count(&mut app), if scripted { 1.0 } else { 0.0 });
+        assert!(runtime(&mut app, |rt| rt.game.dialogue.is_none() && rt.game.party.out.is_empty()));
+        assert_eq!(unskipped_talk_events(&mut app), 0);
+        assert!(app.world().resource::<HudMessage>().text().is_empty());
+    }
 }
 
 #[test]

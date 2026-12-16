@@ -227,6 +227,13 @@ pub fn drive(
         st.stats.asked += 1;
         *st.stats.by_group.entry(group.clone()).or_default() += 1;
         let fresh = st.logged.insert(r.on.0, (r.group, r.start.flag())) != Some((r.group, r.start.flag()));
+        {
+            use crate::anim_probe::{add, K};
+            add(K::GroupAsked, 1);
+            add(K::GroupNamed, r.name.is_some() as u64);
+            add(K::GroupNameBytes, group.len() as u64);
+            add(K::GroupRepeats, (!fresh) as u64);
+        }
         let Some(&e) = by_ref.get(&r.on.0) else {
             st.stats.not_drawn += 1;
             if fresh {
@@ -254,6 +261,12 @@ pub fn drive(
         }
         let prefix = weapon.map_or(UNARMED.to_string(), |w| w.stance.prefix.clone());
         let key = (rig.skeleton.clone(), prefix, r.group);
+        {
+            use crate::anim_probe::{add, K};
+            add(K::GroupKeys, 1);
+            add(K::GroupKeyBytes, (key.0.len() + key.1.len()) as u64);
+            add(K::GroupHits, st.found.contains_key(&key) as u64);
+        }
         let found = match st.found.get(&key) {
             Some(f) => f.clone(),
             None => {
@@ -277,6 +290,7 @@ pub fn drive(
             *g == r.group && idle.as_ref().is_some_and(|i| i.0.playing().is_some_and(|c| c.serial == *serial && c.play.endless()))
         });
         if playing_it {
+            crate::anim_probe::add(crate::anim_probe::K::GroupAlready, 1);
             st.stats.already += 1;
             continue;
         }

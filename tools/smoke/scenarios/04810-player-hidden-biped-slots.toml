@@ -1,0 +1,23 @@
+[[scenario]]
+name = "player-hidden-biped-slots"
+source = "docs/spec-notes/actors.md, player biped slots (#5474)"
+note = "With only FalloutNV.esm, equip T-51b power armor, hide the upper-body and Pip-Boy slots, then restore both. Read back the slot states and equipped armor, and capture both menu presentations."
+areas = ["actors", "pipboy"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/player_body/hidden_biped_slots_tests.rs", "engine/nvforever/src/player_body/arm_gesture_coupled_tests.rs", "engine/nvforever/src/pipboy_arm.rs", "docs/spec-notes/actors.md"]
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-music", "--no-messages", "--size", "1280x720", "--plugins", "FalloutNV.esm"]
+env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "13:open,20:close,26:open,32:close", NVF_PLAY_TEST_CONSOLE = '8:player.AddPerk PowerArmorTraining;player.AddItem ArmorPowerT51b 1;player.EquipItem ArmorPowerT51b;9:ToggleBipedSlotVisibility 2 0;ToggleBipedSlotVisibility 6 0;PrintC "biped hidden %g/%g equipped %g", (ToggleBipedSlotVisibility 2), (ToggleBipedSlotVisibility 6), (player.GetEquipped ArmorPowerT51b);10:close;22:ToggleBipedSlotVisibility 2 1;ToggleBipedSlotVisibility 6 1;PrintC "biped restored %g/%g equipped %g", (ToggleBipedSlotVisibility 2), (ToggleBipedSlotVisibility 6), (player.GetEquipped ArmorPowerT51b);23:close', NVF_PLAY_TEST_SHOTS = "17:biped-hidden.png,30:biped-restored.png" }
+run_seconds = 35
+order = [[
+  "biped hidden 0/0 equipped 1",
+  "pipboy: up, page ITEMS",
+  "pipboy: down",
+  "biped restored 1/1 equipped 1",
+  "pipboy: up, page ITEMS",
+  "pipboy: the menus are on the model's screen",
+]]
+expect = [
+  { text = "player body: hidden biped slots 0x00044", count = 1, label = "both hidden bits reach the player rigs" },
+  { text = "player body: hidden biped slots 0x00000", count = 1, label = "the mask clears on restoration" },
+  { text = "pipboy: the menus are on the model's screen", count = 1, label = "only the restored opening claims the device" },
+]
+manual = "biped-hidden.png shows the flat menu; biped-restored.png shows the menu back on the wrist"

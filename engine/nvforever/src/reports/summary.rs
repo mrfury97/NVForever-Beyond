@@ -104,6 +104,10 @@ pub struct Summary {
     pub commit: Option<String>,
     pub profile: &'static str,
     pub dirty: Option<bool>,
+    /// A nightly's build id (`20261210.1`; empty when built without one), which also adds
+    /// `channel: "nightly"`; none on a stable build, whose report is as before
+    /// (docs/design/nightly-channel.md §8).
+    pub nightly: Option<String>,
     /// Session start, ISO 8601 UTC, rounded to the minute.
     pub start_utc: String,
     pub duration_s: u64,
@@ -177,6 +181,12 @@ impl Summary {
         }
         if let Some(d) = self.dirty {
             b.insert("dirty".into(), json!(d));
+        }
+        if let Some(id) = &self.nightly {
+            b.insert("channel".into(), json!("nightly"));
+            if !id.is_empty() {
+                b.insert("build_id".into(), json!(id));
+            }
         }
         let mut sys = Map::new();
         let put = |m: &mut Map<String, Value>, k: &str, val: Option<Value>| {
@@ -363,6 +373,18 @@ mod tests {
         assert!(p["p50_ms"].as_f64().unwrap() > 12.0 && p["p50_ms"].as_f64().unwrap() < 16.7);
         assert_eq!(v["loads"]["door"]["count"], 3);
         assert_eq!(v["loads"]["door"]["p50_ms"], 900.0);
+    }
+
+    /// A stable report has no channel keys; a nightly's says which nightly
+    /// (docs/design/nightly-channel.md §8).
+    #[test]
+    fn a_nightly_report_names_its_channel_and_build() {
+        let stable = sample().to_json();
+        assert!(stable["build"].get("channel").is_none() && stable["build"].get("build_id").is_none());
+        let v = Summary { nightly: Some("20261210.1".into()), ..sample() }.to_json();
+        assert_eq!((v["build"]["version"].as_str(), v["build"]["channel"].as_str(), v["build"]["build_id"].as_str()), (Some("0.6.0"), Some("nightly"), Some("20261210.1")));
+        let v = Summary { nightly: Some(String::new()), ..sample() }.to_json();
+        assert_eq!((v["build"]["channel"].as_str(), v["build"].get("build_id")), (Some("nightly"), None));
     }
 
     #[test]

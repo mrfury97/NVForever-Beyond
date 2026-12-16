@@ -6,9 +6,17 @@
                                 what would run, launch by launch (nothing is started)
   check  [selection]            judge the logs of the last run again (no launch)
   list                          every scenario with its areas
-  verify [REV]                  the scenario file after a merge: rules a healthy file keeps
-                                and, when REV (default HEAD) is a merge commit, that each
-                                scenario equals the side that changed it (smoke/integrity.py)
+  verify                        the scenario folder (after a merge, and in CI): each file holds
+                                one scenario named as the file is, no name twice, the rules a
+                                healthy file keeps (smoke/integrity.py), no old scenarios.toml
+  migrate [--base REV]          move the scenarios of the old single file tools/smoke/scenarios.toml
+                                (a branch made before #7965) into tools/smoke/scenarios/, then
+                                delete it (smoke/migrate.py)
+
+Scenarios: one file each in tools/smoke/scenarios/ (`<number>-<name>.toml`; the numbers give
+the order they run and are reported in), the runner's settings in tools/smoke/suite.toml;
+tools/smoke/scenarios/README.md. `--scenarios` takes another folder, or one TOML file of
+settings and scenarios together.
 
 Selection (default --changed origin/main): --changed [BASE] | --all | --only NAME… |
 --area AREA… | --failed (the scenarios the last run or check failed, from its
@@ -18,7 +26,7 @@ runs past its time leaves every thread's stack in <launch>.stacks.txt before it 
 killed (Windows; `python -m smoke.stacks PID` takes them from a game that hangs now).
 Every `--play` launch runs with NVF_PLAY_AIDS_FROM_SCRIPTS=1: the world test aids wait
 for the scripts' first frame, so a late start on a busy machine cannot run them first
-(scenarios.toml's header; engine/nvf-play/src/pause.rs WorldAidClock).
+(tools/smoke/scenarios/README.md; engine/nvf-play/src/pause.rs WorldAidClock).
 Up to NVF_SMOKE_SLOTS (default 3) games run on the machine at once, across every
 runner (smoke/slots.py), dealt first come, first served; --slots N / --jobs N let this
 run use at most N of them. Launches sharing an NVFOREVER_HOME run in order, and a
@@ -56,16 +64,16 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import choose, front, integrity, slots
+from . import choose, front, integrity, migrate, slots
 from .expect import ScenarioError
 from .plan import Launch, plan, split_args, window_size
 from .runner import (Env, Locks, Verdict, default_lock_paths, exe_is_stale, judge, missing_data_files,
                      missing_requirements, read_lines, report, run_launch, unmet_platforms)
-from .scenarios import GAME, Suite, load
+from .scenarios import GAME, NAME, Suite, load, scenario_files
 
 HERE = Path(__file__).resolve().parent.parent  # tools/smoke
 REPO = HERE.parent.parent
-SCENARIOS = HERE / "scenarios.toml"
+SCENARIOS = HERE / "scenarios"  # one file per scenario; suite.toml beside it
 EXE_NAME = "nvforever.exe" if os.name == "nt" else "nvforever"
 TOOL_NAME = "fnvtool.exe" if os.name == "nt" else "fnvtool"
 
@@ -74,14 +82,18 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python tools/smoke", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("run", "plan", "check", "list", "verify"):
+    for name in ("run", "plan", "check", "list", "verify", "migrate"):
         q = sub.add_parser(name)
-        q.add_argument("--scenarios", type=Path, default=SCENARIOS)
+        q.add_argument("--scenarios", type=Path, default=SCENARIOS,
+                       help="the scenario folder (default tools/smoke/scenarios), or one TOML file of settings and scenarios")
         q.add_argument("--repo", type=Path, default=REPO)
         q.add_argument("--out", type=Path, default=None, help="logs (default <repo>/target/smoke or NVF_SMOKE_OUT)")
-        if name == "verify":
-            q.add_argument("rev", nargs="?", default="HEAD", help="the merge commit to judge (default HEAD)")
-        if name in ("list", "verify"):
+        if name == "migrate":
+            q.add_argument("--base", default=None, metavar="REV",
+                           help="the old scenarios.toml the branch started from: REV's, or the one before the commit "
+                                "that deleted it (default the merge base with main: of HEAD and MERGE_HEAD "
+                                "during a merge, else of HEAD and origin/main)")
+        if name in ("list", "verify", "migrate"):
             continue
         g = q.add_mutually_exclusive_group()
         g.add_argument("--changed", nargs="?", const="origin/main", metavar="BASE",
@@ -182,14 +194,15 @@ def selection(a, suite: Suite, say) -> tuple[list, list[str] | None]:
 
 
 def with_home_writers(chosen: list, scen: list, say) -> list:
-    """`chosen` with the game scenarios earlier in the file that share a chosen game
+    """`chosen` with the game scenarios earlier in the run order (their files' numbers) that share a chosen game
     scenario's NVFOREVER_HOME: they write the settings or the save it reads (ui-scale-write
-    before ui-scale-menus), so it reads what it was written for, not what an earlier run
-    left in the home (or nothing, in a new tree). Homes under `{repo}` are fixtures kept in
-    the repository, which no scenario writes first. In the scenario file's order."""
+    before ui-scale-menus), so it reads what it was written for: each run starts the home
+    empty (`runner.fresh_home`, #7338), so without them it would read nothing. Homes under `{repo}` count too: a fixture
+    home is copied once per run and shared by the run's launches (`runner.fresh_home`), so
+    pickpocket-save-load reads the save pickpocket-save-write made in this run's copy. In the
+    run order."""
     def home(s) -> str | None:
-        h = s.env.get("NVFOREVER_HOME") if s.kind == GAME else None
-        return None if h is None or h.startswith("{repo}") else h
+        return s.env.get("NVFOREVER_HOME") if s.kind == GAME else None
     names = {s.name for s in chosen}
     last: dict[str, int] = {}
     for i, s in enumerate(scen):
@@ -240,7 +253,7 @@ def last_failed(scen: list, summary: Path, say) -> list:
     failed = {r.get("scenario") for r in rows if r.get("status") == "FAIL"}
     gone = sorted(failed - {s.name for s in scen})
     if gone:
-        say(f"--failed: no longer in the scenario file: {', '.join(gone)}")
+        say(f"--failed: no longer among the scenarios: {', '.join(gone)}")
     chosen = [s for s in scen if s.name in failed]
     say(f"--failed: {len(chosen)} scenarios failed in the last run ({summary})")
     return chosen
@@ -254,24 +267,65 @@ def print_checks(suite: Suite, files: list[str] | None, say) -> list:
     return cs
 
 
-def merge_findings(a, say) -> list[str]:
-    """The merge check of the scenario file for `rev` (printed; empty when not a merge)."""
-    path = a.scenarios.resolve().relative_to(a.repo).as_posix() if a.scenarios.resolve().is_relative_to(a.repo) else None
-    found = integrity.merge_check(a.repo, getattr(a, "rev", "HEAD"), path) if path else None
-    if found is None:
-        say(f"merge check: {getattr(a, 'rev', 'HEAD')} is no merge commit (or its parents are not here)")
-        return []
-    for f in found:
-        say(f"merge check: {f}")
-    return found
-
-
 def cmd_verify(a, suite: Suite, say) -> int:
-    found = merge_findings(a, say)
-    say(f"scenario file: {len(suite.scenarios)} scenarios, fine" if not found else
-        f"scenario file: {len(found)} scenarios the merge got wrong; compare them with both parents "
-        "(a change the merge commit made on purpose is reported too)")
-    return 1 if found else 0
+    """The checks are `main`'s, run before every command; this says they passed."""
+    files = len(scenario_files(a.scenarios)) if a.scenarios.is_dir() else 1
+    say(f"scenarios: {len(suite.scenarios)} in {files} files, fine")
+    return 0
+
+
+def cmd_migrate(a, say) -> int:
+    """`python tools/smoke migrate`: the old single file's scenarios into the folder (smoke/migrate.py)."""
+    import tomllib
+
+    folder = a.scenarios
+    old = folder.parent / migrate.OLD_FILE
+    if not folder.is_dir():
+        raise SystemExit(f"migrate: {folder} is no scenario folder")
+    if not old.exists():
+        say(f"migrate: no {old}; nothing to move")
+        return 0
+    have: dict[str, dict] = {}
+    where: dict[str, Path] = {}
+    numbers = []
+    for number, name, path in scenario_files(folder):
+        found = tomllib.loads(path.read_text(encoding="utf-8")).get("scenario", [{}])
+        have[name] = found[0] if found else {}
+        where[name] = path
+        numbers.append(number)
+    suite = tomllib.loads((folder.parent / "suite.toml").read_text(encoding="utf-8"))
+    rev = a.base or migrate.default_base(a.repo)
+    base = migrate.base_text(a.repo, rev)
+    if base is None:
+        say(f"migrate: {rev} has no old {migrate.OLD_PATH} in git: every scenario not in the folder counts "
+            "as this branch's (one main removed since would come back), and every difference as a clash")
+    p = migrate.plan_moves(old.read_text(encoding="utf-8"), have, suite, base)
+    bad = [b.name for b in p.add if not NAME.fullmatch(b.name) or b.name.lower() in {n.lower() for n in have}]
+    p.clashes += [f"{n}: not a name a file can take (letters, digits, '.', '_', '-'; unique without regard to case)"
+                  for n in bad]
+    if p.clashes:
+        for c in p.clashes:
+            say(f"migrate: clash: {c}")
+        say("migrate: nothing written. Carry this branch's change of each into its file in "
+            f"{folder.name}/ by hand (the branch's diff of {migrate.OLD_PATH} shows it), delete the block "
+            f"from {migrate.OLD_FILE}, and run `python tools/smoke migrate` again")
+        return 1
+    n = migrate.next_number(numbers)
+    for b in p.update:
+        where[b.name].write_text(b.text, encoding="utf-8", newline="\n")
+        say(f"migrate: updated {where[b.name].name} (changed on this branch, not on main since)")
+    for b in p.add:
+        path = folder / migrate.file_name(n, b.name)
+        path.write_text(b.text, encoding="utf-8", newline="\n")
+        say(f"migrate: added {path.name}")
+        n += migrate.STEP
+    for x in p.notes:
+        say(f"migrate: by hand: {x}: in the old file's tables but not in suite.toml; add it there if this branch added it")
+    old.unlink()
+    say(f"migrate: {len(p.add)} scenarios added, {len(p.update)} updated, {len(p.skipped)} already there or main's; "
+        f"{old.name} deleted "
+        "(`git add -A tools/smoke` records both)")
+    return 0
 
 
 def cmd_list(a, suite: Suite, say) -> int:
@@ -575,17 +629,27 @@ def main(argv=None) -> int:
             pass
     a = parser().parse_args(argv)
     say = lambda s: print(s, flush=True)  # noqa: E731
+    a.repo = a.repo.resolve()
+    if a.cmd == "migrate":
+        try:
+            return cmd_migrate(a, say)
+        except (ValueError, OSError) as e:  # ScenarioError, tomllib.TOMLDecodeError
+            print(f"migrate: {e}", file=sys.stderr)
+            return 2
+    folder = a.scenarios.is_dir()
+    old = integrity.old_file_problem(a.scenarios) if folder else None
+    if old:
+        print(f"scenarios: {old}", file=sys.stderr)
+        return 2
     try:
         suite = load(a.scenarios)
-        damage = integrity.problems(a.scenarios.read_text(encoding="utf-8"), a.scenarios.parent)
+        damage = (integrity.folder_problems(a.scenarios) if folder else
+                  integrity.problems(a.scenarios.read_text(encoding="utf-8"), a.scenarios.parent))
     except (ValueError, OSError) as e:  # ScenarioError, tomllib.TOMLDecodeError
-        print(f"scenario file: {e}", file=sys.stderr)
+        print(f"scenarios: {e}", file=sys.stderr)
         return 2
     for d in damage:
-        print(f"scenario file: {d}", file=sys.stderr)
+        print(f"scenarios: {d}", file=sys.stderr)
     if damage:
         return 2
-    a.repo = a.repo.resolve()
-    if a.cmd in ("run", "plan") and merge_findings(a, say):
-        say("merge check: warning only here; `python tools/smoke verify` fails on it")
     return {"run": cmd_run, "plan": cmd_plan, "check": cmd_check, "list": cmd_list, "verify": cmd_verify}[a.cmd](a, suite, say)

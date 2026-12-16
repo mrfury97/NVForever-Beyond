@@ -1,0 +1,15 @@
+[[scenario]]
+name = "nvse-loaded-type-arrays"
+source = "PR 7587: GetLoadedTypeArray from the one-pass form index (GameData::forms_of_type) and the placed-references-by-type index (loaded_refs_of), and GetActorsByProcessingLevel from the cell index, in a real game. The first two weapons in the game's order are GasTrapDummy 1F6 then Fists 1F4 [observed: glta-order, crates/fnv-game/src/data.rs forms_of_type doc]. A second call in the same line (the cached, already sorted list) gives the same count [design]"
+note = "The counts depend on the load order and the loaded cells, so they are checked as shapes (a non-zero count, the same count twice). [observed: gaps1] gives 265 FalloutNV.esm weapons in the original, which could pin GetLoadedTypeArray 40 0 after a first run. Codes per docs/spec-notes/ext-forms.md appendix: 40 WEAP, 59 ACHR"
+areas = ["scripts", "extender"]
+paths = ["crates/fnv-game/src/data.rs", "crates/fnv-game/src/nvse_gaps.rs", "crates/fnv-game/src/nvse_other.rs", "crates/fnv-game/src/quest_targets.rs", "crates/fnv-sim/src/refs.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:PrintC \"nvf glta first %z %z\", (GetFormIDString ((GetLoadedTypeArray 40)[0])), (GetFormIDString ((GetLoadedTypeArray 40)[1]));9.2:PrintC \"nvf glta weapons %g again %g\", (ar_Size (GetLoadedTypeArray 40)), (ar_Size (GetLoadedTypeArray 40));9.4:PrintC \"nvf glta npcs %g again %g\", (ar_Size (GetLoadedTypeArray 59)), (ar_Size (GetLoadedTypeArray 59));9.6:PrintC \"nvf procs near %g far %g\", (ar_Size (GetActorsByProcessingLevel 0)), (ar_Size (GetActorsByProcessingLevel 3));9.8:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 12
+expect = [
+  { re = 'script: print "nvf glta first 000001F6 000001F4"', label = "the weapons in the game's order: the low forms first, highest first (glta-order)" },
+  { re = 'script: print "nvf glta weapons ([1-9]\d*) again \1"', label = "the weapon list, then the same list from the index again" },
+  { re = 'script: print "nvf glta npcs ([1-9]\d*) again \1"', label = "placed NPC references: the loaded cells' and the persistent ones, the same twice" },
+  { re = 'script: print "nvf procs near [1-9]\d* far [1-9]\d*"', label = "level 0 the actors around Goodsprings, level 3 the rest of the world's" },
+]

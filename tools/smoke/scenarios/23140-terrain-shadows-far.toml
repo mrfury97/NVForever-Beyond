@@ -1,0 +1,33 @@
+[[scenario]]
+name = "terrain-shadows-far"
+source = "[design] docs/design/far-shadows.md, engine/nvforever/src/sun_heightfield.rs (`far_spec`, `drive`), terrain_shadows.rs and terrain_shadows.wesl (the far half), sun_visibility.rs and sun_visibility.wesl (`nvf_terrain_far`): with the Terrain shadows row on (display-value lighting, sun shadows on) at Goodsprings at 18:00 looking east, the far heightfield of 128 x 128 cells at 1,024 units is loaded and built (one line once per build), the producer marches its half into the rows under the near map and publishes it, the terrain variant of the sun visibility comes on once and nothing fails to compile; the near map rasterises the placed statics (one line, a count above 0). What it cannot show: the logs say the far map was built and marched, not what it holds; whether the far mesas and ridges cast long shadows across the vista, without a seam where the near map ends, is checked by hand in the screenshot (target/smoke) against a run with NVF_PLAY_DEBUG_TERRAIN_SHADOWS_FAR=off (dev-aids builds)"
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/sun_heightfield.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/terrain_shadows.wesl",
+  "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/sun_visibility.wesl", "engine/nvforever/src/medium_air_grid.rs", "engine/nvforever/src/world.rs", "docs/design/far-shadows.md",
+]
+env = { NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_SHOTS = "80:terrain_shadows_far_18h_east.png" }
+args = ["--cell", "Goodsprings", "--world", "WastelandNV", "--play", "--no-actors", "--no-voice", "--no-messages", "--size", "1280x720", "--weather", "NVWastelandClear", "--hour", "18", "--heading", "90", "--pitch", "-3", "--sun-shadows", "--graphics-only", "glow,eye-adaptation,terrain-shadows"]
+run_seconds = 90
+order = [[
+  { text = "sun visibility: cloud off terrain on debug off", label = "the row turned the plumbing's terrain variant on" },
+  { text = "terrain shadows (far): marched", label = "the producer marched the far half and published it with the near map" },
+]]
+expect = [
+  { text = "sun visibility: cloud off terrain on debug off", count = 1, label = "on once: far publications do not toggle the pipelines" },
+  { re = 'sun heightfield \(far\): built: span 524288 units \(128 cells\), texel 1024, side 512', label = "the far heightfield covered its 128 x 128 cells at 1,024 units (display value) and logged its build once" },
+  { text = "terrain shadows: published", label = "the near map is still computed and published" },
+  { re = 'sun heightfield: statics: [1-9]\d* references rasterised', label = "the near map's placed statics (docs/design/far-shadows.md section 9) were rasterised and logged when its build was complete" },
+]
+forbid = [
+  { text = "panicked", label = "a panic (the far window, its object rule, the stacked target or the statics' rasteriser)" },
+  { text = "anchors not found", label = "the terrain receivers' hook did not apply to bevy_pbr's lighting" },
+  { text = "DeviceLost", label = "the GPU device was lost with the far map" },
+  { text = "Caught rendering error", label = "a rendering (validation) error: the stacked target, the far dispatch or the far rows' copy" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the far reads in the patched lighting)" },
+  { text = "still being retried after", label = "a pipeline of the terrain variant still retried at the cap" },
+  { text = "sun visibility: cloud off terrain off", label = "the terrain variant went off while the row stayed on" },
+  { text = "terrain shadows: textures do not fit the job", label = "the near half's textures did not match the stacked target" },
+  { text = "terrain shadows (far): the far half's textures do not fit", label = "the far half's textures did not match its job" },
+]
+note = "Written 2026-12-14 for the far map (run and passed on 01facb38f2 before the statics line was added); the statics line is not run yet. The build line waits for every cell of the 128 x 128-cell window (one low-priority loader thread); if it does not come within the run, the loading time is the finding, not a reason to drop the check."

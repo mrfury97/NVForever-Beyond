@@ -1,0 +1,20 @@
+[[scenario]]
+name = "visual-preset-split-tone"
+source = "#7524 stage 4 slice 1, docs/design/tonemapping-presets.md: a user preset with [post] imagespace_tint and [split_tone] loads, applies live through imagespace.wesl without a rendering error, and toggles cleanly A/B against Default"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/tone_presets.rs", "engine/nvforever/src/imagespace.rs", "engine/nvforever/src/imagespace.wesl"]
+note = "The test aid overwrites smoke-stage4.toml each run, so the home does not grow. Default is picked first, then Smoke Stage 4, then Toggle Visual Preset bypasses and restores it."
+env = { NVFOREVER_HOME = "visual-preset-split-tone-home", NVF_PLAY_TEST_TONE_PRESET = "4", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:12", NVF_PLAY_TEST_SETTINGS = "9:page,10:tonemap-preset=Default,11:tonemap-preset=Smoke Stage 4,11.5:bind:Toggle Visual Preset=F11", NVF_PLAY_TEST_KEYS = "14:f11,16:f11" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12.35", "--graphics-only", "physical-pbr,glow,bloom", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 19
+order = [[
+  { text = "NVF_PLAY_TEST_TONE_PRESET: wrote", label = "the stage 4 test preset is written into the run's home" },
+  { text = "settings: tonemap-preset Smoke Stage 4", label = "the settings row picks Smoke Stage 4" },
+  { text = "tonemapping presets: Smoke Stage 4 (curve agx, exposure +0.00 EV, contrast 1.00, highlights 0.00, post sharp x1.00 warmth +0.00 vig 0.00 grain 0.00 imgs-tint 0.20, split-tone sh 45% hi 35% bal +0.00)", label = "the preset with imagespace_tint and [split_tone] applies live" },
+  { text = "tonemapping presets: Smoke Stage 4 bypassed (showing Default)", label = "Toggle Visual Preset bypasses to Default" },
+  { text = "tonemapping presets: Smoke Stage 4 restored", label = "the second press restores the preset" },
+]]
+forbid = [
+  { re = 'tonemapping presets: .* left out: ', label = "the stage 4 preset file refused" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

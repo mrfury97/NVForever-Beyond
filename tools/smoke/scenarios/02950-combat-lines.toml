@@ -1,0 +1,15 @@
+[[scenario]]
+name = "combat-lines"
+source = "owner request 2026-10-16: Combat-tab lines (Hit, Attack, PowerAttack, Death …) and effort sounds, docs/spec-notes/combat-dialogue.md"
+note = "the two Goodsprings dogs attack the player (no god mode); the player draws a lead pipe, holds Use 1.5 s at the nearest dog from 6 s (a power attack), then swings once more; the dogs and Violetta kill the player at about 10 s (its Death line)"
+areas = ["combat", "dialogue"]
+paths = ["crates/fnv-game/src/combat_lines.rs", "crates/fnv-game/src/combat.rs", "engine/nvf-play/src/voice.rs", "engine/nvf-play/src/combat.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "00004337", NVF_PLAY_TEST_CONTROL = "3:weapon,6:aimflat,6.1:fire,7.6:fire,8.4:aimflat,8.5:fire,8.6:fire" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 22
+expect = [
+  { re = 'combat line: \S+ says PowerAttack line', label = "the player says a PowerAttack line" },
+  { re = 'combat line: \S+ says Hit line', label = "someone says a Hit line" },
+  { re = 'combat line: \S+ says Death line', label = "the player's Death line" },
+  { re = 'combat lines: (?P<n>\d+) said', range = [2, 10000], label = "at least two combat lines in the summary" },
+]

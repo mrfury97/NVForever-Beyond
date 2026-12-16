@@ -1,0 +1,39 @@
+[[scenario]]
+name = "terrain-parallax-anti-tiling"
+source = "[design, #7343] engine/nvforever/src/terrain.wesl `parallax_shift_taps`, engine/nvforever/src/terrain.rs \"Parallax\" (`TerrainLayersKey`, `parallax_def`), engine/nvforever/src/pipeline_gate.rs `anti_tiling_variant`, docs/spec-notes/pbr-materials.md \"Terrain layers: parallax\" (\"With anti-tiling\"): over the generated DXT5 diffuses with a height map in the alpha (NVF_PLAY_TEST_PBR_GROUND_PACK=alpha-height), started with Terrain parallax and Terrain anti-tiling both on under the default Display lighting: the folded materials take the alpha heights, their main-pass pipeline with both TERRAIN_ANTI_TILING and TERRAIN_PARALLAX (the march over the anti-tiling taps) is asked for, compiles and is ready, and the Terrain parallax depth and contrast (#7403) sliders, no longer greyed under anti-tiling, move on the settings page and edit the loaded materials at once, without a rendering or pipeline error"
+note = "The contrast slider is set to 0 % at 10.5 s and the depth slider to 100 % at 11 s first (nothing changes then on a fresh home: they only put back values an interrupted run may have left in the home's INI), then the depth to 200 % at 12 s and back to 100 % at 13 s, the contrast to 100 % at 12.5 s and back to 0 % at 13.5 s. The run ends at the defaults. Under the default Display lighting the parallax self-shadow is not compiled (Physical lighting only, as without anti-tiling). That the composed shader holds `parallax_shift_taps` and validates under both lightings, the self-shadow from the moved taps under Physical lighting, is checked by nvf-shader-tests (physical_pbr `folded_terrain_parallax_contrast_composes_under_both_lightings`) and nvforever's mesh_blend_shader_tests; the look (grazing views changed, head-on still) and the cost are judged by hand and measured (#7343: ground-pass GPU time, parallax + anti-tiling against each alone)."
+areas = ["renderer", "graphics", "terrain", "textures", "settings"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/pipeline_gate.rs", "engine/nvforever/src/settings.rs",
+  "engine/nvf-assets/src/terrain_sampling.wesl", "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs",
+]
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha-height", NVFOREVER_HOME = "terrain-parallax-anti-tiling-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "10.5:terrain-parallax-contrast=0,11:terrain-parallax-depth=0.5,12:terrain-parallax-depth=1,12.5:terrain-parallax-contrast=1,13:terrain-parallax-depth=0.5,13.5:terrain-parallax-contrast=0" }
+args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--no-grass", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,terrain-parallax,terrain-anti-tiling,no-eye-adaptation"]
+run_seconds = 22
+timeout = 180
+expect = [
+  { re = 'pbr ground pack: no sets; a diffuse for each landscape texture with the height map in its alpha', count = 1, label = "the generated alpha-height diffuses are in (parallax with anti-tiling)" },
+  { re = 'terrain: first folded material with heights from diffuse alphas: [0-6] of [0-6] layers( and the base)? \(depth 0\.03\)', count = 1, label = "a folded material made under anti-tiling took the alphas, so it takes the parallax pipeline" },
+  { re = 'terrain anti-tiling pipeline \d+ ready: path=folded height=off blend=off parallax=on', label = "the folded pipeline with TERRAIN_ANTI_TILING and TERRAIN_PARALLAX (the march over the anti-tiling taps) compiled and is ready" },
+]
+order = [[
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: terrain-parallax-depth=1", label = "the aid moved the depth slider (not greyed under anti-tiling, #7343)" },
+  "settings: terrain-parallax-depth 200%",
+  { re = 'terrain: parallax depth 200% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "200 % under anti-tiling: the loaded anti-tiled materials with alpha heights take the factor at once" },
+  "settings: terrain-parallax-depth 100%",
+  { re = 'terrain: parallax depth 100% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "back at 100 %: likewise" },
+], [
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: terrain-parallax-contrast=1", label = "the aid moved the contrast slider (not greyed under anti-tiling, #7343)" },
+  "settings: terrain-parallax-contrast 100%",
+  { re = 'terrain: parallax contrast 100% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "100 % under anti-tiling: the loaded materials take the part at once (the tap march reads heights through the curve)" },
+  "settings: terrain-parallax-contrast 0%",
+  { re = 'terrain: parallax contrast 0% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "back at 0 %: likewise" },
+]]
+forbid = [
+  { text = "terrain: first folded material with authored height maps", label = "there is no authored set in this run" },
+  { text = "pbr ground pack: FAIL", label = "the ground pack was not written (terrain-parallax-anti-tiling)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the march over the anti-tiling taps" },
+  { re = 'terrain anti-tiling pipeline \d+ failed', label = "an anti-tiled pipeline (the march over the taps among them) failed" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (terrain-parallax-anti-tiling)" },
+  { text = "still being retried after", label = "a pipeline still retried at the cap (terrain-parallax-anti-tiling)" },
+]

@@ -1,0 +1,24 @@
+[[scenario]]
+name = "coop-downed-guest-stays-drawn"
+source = "#6095 (player report, split screen): player 2 vanished from player 1's half while down and stayed invisible after a revive. The host disabled a downed guest's stand-in (engine/nvforever/src/coop.rs stand_ins), and a body of a disabled reference is hidden (nvf_play::activate::sync_visuals) and never shown again; now the stand-in stays in the host's world while down (stand_in_presence) and only hits leave it alone"
+note = "Split screen's player 2 is a co-op guest like any other (docs/design/split-screen.md), so this checks the host's side with the windowless test guest (NVF_COOP_TEST_GUEST) instead of a second game: it says it is down from 10 s to 20 s after it is let in (NVF_COOP_TEST_GUEST_DOWN), then up as a revived player is. The look of the body on screen is checked by hand"
+areas = ["coop", "split"]
+paths = ["engine/nvforever/src/coop.rs", "engine/nvforever/src/coop/revive.rs", "engine/nvforever/src/coop/test_service.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27989", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_COOP_TEST_GUEST_DOWN = "10:20", NVF_COOP_PUBLIC = "1", NVF_COOP_TITLE = "Smoke lobby", NVF_COOP_PASSWORD = "smoke", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice"]
+run_seconds = 55
+expect = [
+  { re = 'co-op test guest: SmokeGuest welcomed as player 2', label = "the guest joins" },
+  { text = "co-op test guest: SmokeGuest is down", label = "the guest says it is down" },
+  { re = 'co-op: .*SmokeGuest.* is down: go to them and revive them', label = "the host sees the guest down" },
+  { text = "co-op test guest: SmokeGuest is up", label = "the guest is up again" },
+  { re = 'co-op: .*SmokeGuest.* is back up', label = "the host sees it back up" },
+]
+order = [[
+  { re = 'co-op: .*SmokeGuest.* is down: go to them and revive them', label = "down" },
+  { re = 'co-op: .*SmokeGuest.* is back up', label = "then up" },
+]]
+forbid = [
+  { text = "panicked", label = "no panic" },
+  { re = "co-op: .*SmokeGuest.*'s stand-in is out of this world", label = "a downed guest's stand-in stays in the host's world, so its body stays drawn (#6095)" },
+]

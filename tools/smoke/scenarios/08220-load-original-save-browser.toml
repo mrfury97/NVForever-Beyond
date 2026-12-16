@@ -1,0 +1,18 @@
+[[scenario]]
+name = "load-original-save-browser"
+source = "[design, #4974] docs/design/save-load.md §6.2. The main menu opens Load Game with an empty NVForever saves folder. Explicit Import uses the empty test-aid scan and Back returns to Load Game."
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/main_menu.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/fos_import.rs", "crates/fnv-save/src/fos.rs"]
+env = { NVFOREVER_HOME = "original-save-browser-home", NVF_PLAY_TEST_ORIGINAL_SAVE_DIR = "off", NVF_PLAY_TEST_MAIN_MENU = "4:load", NVF_PLAY_TEST_PAUSE_MENU = "6:import,9:shot,10:back" }
+args = ["--play", "--menu"]
+run_seconds = 12
+expect = [
+  "pause menu: load page: 0 save(s)",
+  "save import: opened",
+  "save import: test aid disabled directory scanning",
+  "save import: no original saves found",
+  "pause menu: screenshot main_menu_pause_import.png",
+  "save import: back to Load Game",
+]
+order = [["pause menu: load page: 0 save(s)", "save import: opened", "save import: back to Load Game"]]
+manual = "main_menu_pause_import.png shows the original save browser and Browse for save file action."

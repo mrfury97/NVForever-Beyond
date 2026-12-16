@@ -356,7 +356,7 @@ fn bump(m: &mut BTreeMap<String, u64>, k: impl Into<String>) {
 
 /// Classification of a FormID that a carried-item entry names.
 fn target_class(forms: &FormStore, id: FormId) -> String {
-    match forms.get(id).map(|b| &b.data) {
+    match forms.get(id).as_deref().map(|b| &b.data) {
         Some(BaseData::Item(_)) => "item".into(),
         Some(BaseData::LeveledItem(_)) => "leveled_item".into(),
         _ => match forms.sig(id) {
@@ -459,7 +459,7 @@ fn forms_report(lo: &LoadOrder, forms: &FormStore, refs: &RefTable) -> Value {
                 &mut lock_keys,
                 match l.key {
                     None => "none".into(),
-                    Some(k) => match forms.get(k).map(|b| &b.data) {
+                    Some(k) => match forms.get(k).as_deref().map(|b| &b.data) {
                         Some(BaseData::Item(i)) if i.kind == ItemKind::Key => "KEYM".to_string(),
                         _ => format!("other:{}", forms.sig(k).map(|s| sig_str(&s)).unwrap_or_else(|| "missing".into())),
                     },
@@ -496,7 +496,7 @@ fn forms_report(lo: &LoadOrder, forms: &FormStore, refs: &RefTable) -> Value {
             }
         }
         if &r.sig == b"PGRE" {
-            let class = match forms.get(r.base).map(|b| &b.data) {
+            let class = match forms.get(r.base).as_deref().map(|b| &b.data) {
                 Some(BaseData::Projectile { item: Some(i), .. }) => format!("disarms to {i}"),
                 Some(BaseData::Projectile { item: None, can_be_disabled: false }) => "cannot be disabled".to_string(),
                 Some(BaseData::Projectile { item: None, .. }) => "no weapon".to_string(),

@@ -55,6 +55,9 @@
 //!   may stand still, with the same ownership of the field of view. A conversation ends
 //!   VATS, so the two never want the camera together.
 //!
+//! - **The free camera** (`crate::dialogue_orbit`, an option off by default, #6623) gives
+//!   back the narrowing as it pulls back from the speaker ([`DialogueZoom::set_widen`]).
+//!
 //! The depth of field that goes with it is nvforever's `imagespace.rs` ([`DialogueZoom::blend`],
 //! [`DialogueZoom::face`]).
 //!
@@ -242,6 +245,10 @@ pub struct DialogueZoom {
     /// The speaker's framing and drawn height, worked out when its zoom started and held
     /// while it is wanted (#6093).
     framed: Option<(FormId, Framing, Option<f32>)>,
+    /// The share of the narrowing given back while the conversation's free camera pulls
+    /// back from the speaker (`crate::dialogue_orbit`, #6623): 0 the close-up's field of
+    /// view, 1 the one underneath.
+    widen: f32,
 }
 
 /// A turn of the field of view counts as a swing once it has gone back this far from
@@ -330,7 +337,17 @@ impl DialogueZoom {
     /// ease: what [`Self::apply`] writes. A very near speaker does not widen the view.
     fn fov_over(&self, base: f32) -> f32 {
         let target = self.target.unwrap_or(base).min(base);
-        base + (target - base) * self.blend()
+        base + (target - base) * self.blend() * (1.0 - self.widen)
+    }
+
+    /// Give back `widen` (0 to 1) of the narrowing: the conversation's free camera pulled
+    /// back from the speaker (`crate::dialogue_orbit`). The ease and the ownership of the
+    /// field of view are as before; only the value written changes.
+    pub fn set_widen(&mut self, widen: f32) {
+        let widen = widen.clamp(0.0, 1.0);
+        if self.widen != widen {
+            self.widen = widen;
+        }
     }
 
     /// Note the field of view the camera will show this frame over `base`, after the step.
@@ -634,6 +651,29 @@ mod tests {
             *fov = w;
         }
         a
+    }
+
+    /// #6623: the free camera pulling back gives the narrowing back, and the camera's own
+    /// value is still recognised as this module's (no new base).
+    #[test]
+    fn the_free_camera_widens_the_close_up_back_to_the_base() {
+        let mut z = DialogueZoom::default();
+        let mut fov = BASE;
+        z.step(Some(0.2), IN_SECONDS, false);
+        frame(&mut z, &mut fov);
+        assert!((fov - 0.2).abs() < 1e-5, "{fov}");
+        z.set_widen(0.5);
+        frame(&mut z, &mut fov);
+        assert!((fov - (0.2 + (BASE - 0.2) * 0.5)).abs() < 1e-5, "{fov}");
+        z.set_widen(1.0);
+        frame(&mut z, &mut fov);
+        assert!((fov - BASE).abs() < 1e-5, "{fov}");
+        assert_eq!(z.underlying(fov), BASE);
+        // Back onto the close-up.
+        z.set_widen(0.0);
+        frame(&mut z, &mut fov);
+        assert!((fov - 0.2).abs() < 1e-5, "{fov}");
+        assert_eq!(z.underlying(fov), BASE, "the base is kept throughout");
     }
 
     #[test]

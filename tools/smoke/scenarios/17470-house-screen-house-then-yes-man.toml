@@ -1,0 +1,15 @@
+[[scenario]]
+name = "house-screen-house-then-yes-man"
+source = "#1542: Mr. House's penthouse screen shows House's face until Yes Man is uploaded (VMQYesMan01 stage 70), then Yes Man's: the idle tree's Idle-section looks played as a creature's standing look, the actor's screens shown only at material alpha 1/2 or more, and an idle's material tracks over the base idle's at the same priority"
+note = "Lucky38MrHouseREF 0x001264C5 (base MrHouse, screens NVDefaultScreen.NIF); the tree's roots NVPHMCYesMan (GetStage VMQYesMan01 >= 70), LooseNVPHMCconnectionLost, NVPHMCHouse [observed: FalloutNV.esm]. Before the fix the screen showed Yes Man's face from the start"
+areas = ["idles", "actors"]
+paths = ["engine/nvf-assets/src/actor.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/material_anim.rs", "engine/nvforever/src/idles.rs", "engine/nvforever/src/actor_materials.rs", "crates/fnv-game/src/idles.rs"]
+env = { NVF_PLAY_TEST_FACE = "6:001264C5", NVF_PLAY_TEST_GOTO = "7:-1290:5590:18905", NVF_PLAY_TEST_LOOK = "8:135:22", NVF_PLAY_TEST_SHOTS = "9:house_screen_house.png,13:house_screen_yes_man.png", NVF_PLAY_TEST_CONSOLE = "10:setstage VMQYesMan01 70" }
+args = ["--play", "--world", "Lucky38World", "--pos=-2376,6057,19200", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 15
+manual = "house_screen_house.png: House's face on the big screen; house_screen_yes_man.png: Yes Man's face"
+order = [[
+  { re = 'idle: Lucky38MrHouseREF plays NVPHMCHouseIdle .*\(Standing\)', label = "House's face first" },
+  "console: > setstage VMQYesMan01 70",
+  { re = 'idle: Lucky38MrHouseREF plays NVPHMCYesManIdle .*\(Standing\)', label = "Yes Man's face once he is uploaded" },
+]]

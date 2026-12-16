@@ -1,0 +1,14 @@
+[[scenario]]
+name = "save-door-load"
+source = "#1611: a door saved open stands open from the load on, without its opening; closing it afterwards still moves it"
+note = "The close comes late in the run, a second before it ends, so that nobody opening the door again after it can fail the count of opening lines"
+areas = ["save", "doors"]
+paths = ["engine/nvf-play/src/doors.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/save.rs", "engine/nvforever/src/doors.rs"]
+env = { NVFOREVER_HOME = "save-door-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "12:001062AC.getopenstate;15:001062AC.setopenstate 0;16:close" }
+args = ["--play", "--load", "smoke-door", "--no-voice"]
+run_seconds = 18
+order = [[{ re = 'load: restored .*smoke-door\.nvfsave', label = "the save is restored" }, { re = 'console: GetOpenState on 0x001062AC >> 1\.00', label = "the door reads open" }, { re = 'door 0x001062AC closing', label = "a real close after the load still moves it" }]]
+expect = [
+  { re = 'door 0x001062AC opening', count = 0, label = "the load does not open it again" },
+  { re = 'door 0x001062AC closing', count = 1, label = "one close, the console's" },
+]

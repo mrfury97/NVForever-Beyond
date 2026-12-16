@@ -1,0 +1,20 @@
+[[scenario]]
+name = "move-to-marker-fade"
+source = "script-function audit 2026-10-19: MoveToMarkerWithFade fades the object out, moves it, then fades it back in [documented: GECK wiki MoveToMarkerWithFade]; the fade-out wait is the Disable 1 hold (fnv_game FADE_OUT_HOLD) [hypothesis: capture asked]"
+note = "in Goodsprings, Easy Pete is brought 300 units north of the player at 14 s; at 16 s the console moves him with MoveToMarkerWithFade 600 units north of the player: he fades out where he stands (2 s), is moved, then fades in"
+areas = ["scripts", "rendering", "script-params"]
+paths = ["crates/fnv-game/src/functions/refs.rs", "engine/nvf-play/src/fade.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:moveto:EasyPeteRef:player:0:300:0", NVF_PLAY_TEST_CONSOLE = "16:EasyPeteRef.movetomarkerwithfade player 0 600 0;16.3:close" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 26
+expect = [
+  { text = "fades out before its move for MoveToMarkerWithFade", count = 1, label = "Easy Pete fades out first" },
+  { text = "fades in after its move for MoveToMarkerWithFade", count = 1, label = "then he is moved and fades in" },
+  { re = 'fade: 0x[0-9A-F]{8} out over 2 s \([1-9]\d* meshes\)', min = 1, label = "his meshes fade out" },
+  { re = 'fade: 0x[0-9A-F]{8} in over 2 s \([1-9]\d* meshes\)', min = 1, label = "his meshes fade in" },
+]
+order = [[
+  "console: > EasyPeteRef.movetomarkerwithfade player 0 600 0",
+  "fades out before its move for MoveToMarkerWithFade",
+  "fades in after its move for MoveToMarkerWithFade",
+]]

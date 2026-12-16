@@ -1,0 +1,31 @@
+[[scenario]]
+name = "rt-shadows-plumb"
+source = "[design, #3009 RT look S1a] docs/design/rt-shadows.md: NVF_PLAY_DEBUG_RT_SHADOWS=1 with the bounce light's entry on in Doc Mitchell's house: the device admits the RT bindings, the world view gets the kept room's structure at binding 58, the room is bound with its tables for the effects' compute pass and its probe ray answers, the lamp slots resolve against the frame's clustered lights, and view bind groups carry the RT entries; nothing traced in the view"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switches) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rt_shadows*", "engine/nvforever/src/rt_shadows/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh.rs",
+  "engine/nvforever/src/rtgi_volume/entry/live/render.rs", "engine/nvf-rtgi-live/src/live.rs", "engine/nvf-rtgi-live/src/accel.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RT_SHADOWS = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+order = [[
+  "rt shadows: on (NVF_PLAY_DEBUG_RT_SHADOWS=plumb), slice S1a",
+  "rt shadows: the device admits the RT bindings",
+  { re = 'rt shadows: on for the world view: [0-9A-F]{8} visit \d+: its room bound at binding 58, nothing traced', label = "the room's structure on the view (rt-shadows-plumb)" },
+]]
+expect = [
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: the room bound for the effects \(\d+ triangles, \d+ opaque, \d+ bytes of tables\)', count = 1, label = "the effects' group made once for the visit (rt-shadows-plumb)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: the probe ray met (a surface at [0-9.]+ units|nothing within)', count = 1, label = "the probe's answer read back, once (rt-shadows-plumb)" },
+  { re = 'rt shadows: [0-9A-F]{8} visit \d+: first lamp slots resolved against this frame', label = "the house's lamps in slots, resolved this frame (rt-shadows-plumb)" },
+  { re = 'rt effects: view bind groups with RT entries (?P<n>\d+)', range = [1, 100000000], label = "view bind groups carry the RT entries (rt-shadows-plumb)" },
+]
+forbid = [
+  { text = "rt shadows: off for the world view: the device", label = "the device refused (rt-shadows-plumb)" },
+  { text = "the room was not bound for the effects", label = "the effects' group not made (rt-shadows-plumb)" },
+  { text = "the effects' pipeline was not made", label = "the probe's pipeline refused (rt-shadows-plumb)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (rt-shadows-plumb)" },
+  { text = "GPU validation error", label = "a validation error (rt-shadows-plumb)" },
+]

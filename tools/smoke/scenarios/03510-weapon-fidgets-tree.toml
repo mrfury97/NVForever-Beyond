@@ -1,0 +1,17 @@
+[[scenario]]
+name = "weapon-fidgets-tree"
+kind = "tool"
+source = "docs/spec-notes/idles.md §11: the IDLE tree's drawn-weapon fidgets, headless: a rifle in the hands gives the three rifle fidgets, an automatic rifle the scan, a pistol none; an NPC and the player alike"
+areas = ["idles"]
+paths = ["crates/fnv-game/src/idles.rs", "crates/fnv-game/src/data.rs", "crates/fnvtool/src/actor_fidgets.rs"]
+commands = [
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "GoodspringsSettler01Ref", "--actor", "player", "--weapon", "WeapNVVarmintRifle"],
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "GoodspringsSettler01Ref", "--actor", "player", "--weapon", "WeapNVServiceRifle"],
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "GoodspringsSettler01Ref", "--actor", "player", "--weapon", "WeapNV9mmPistol"],
+]
+expect = [
+  { json = "actors.*.by_idle.2hrLoiterOnehanded", schema = "fnv.actor.fidgets/1", range = [10, 200], count = 2, label = "a rifle: the one-handed rest, for the NPC and the player (about 5% of 1,000 checks)" },
+  { json = "actors.*.by_idle.2hrLoiter", schema = "fnv.actor.fidgets/1", range = [10, 200], count = 2, label = "a rifle: the loiter" },
+  { json = "actors.*.by_idle.2haAlertScan", schema = "fnv.actor.fidgets/1", range = [10, 200], count = 2, label = "an automatic rifle: the scan" },
+  { json = "actors.*.fidgets", schema = "fnv.actor.fidgets/1", equals = 0, count = 2, label = "a pistol: none (the tree has no pistol branch)" },
+]

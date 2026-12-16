@@ -1,0 +1,24 @@
+[[scenario]]
+name = "tree-distance-row"
+source = "[design, #3016] docs/design/layer3.md §2.2 (distant trees; engine/nvforever/src/treelod.rs, draw_distance.rs): the settings page's Tree distance slider, a part of the distant LOD's far limit (125,000 units), goes to 0.08 while the game runs at Goodsprings noon and the distant tree billboards' reach drops from --tree-distance's 40,000 units to 10,000 at once, then to the full part and 125,000, beyond the flag, without a rendering or validation error; the exit's distant LOD line still counts trees"
+areas = ["renderer", "settings"]
+paths = ["engine/nvforever/src/treelod.rs", "engine/nvforever/src/draw_distance.rs", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "11:tree-distance=0.08,12.5:tree-distance=1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 20
+order = [[
+  "settings: tree-distance 10,000 units",
+  { text = "distant trees: reach 40000 -> 10000 units", label = "0.08 of the far limit, from the flag's 40,000 units: the billboards' cells are chosen again at once" },
+  "settings: tree-distance 125,000 units",
+  { text = "distant trees: reach 10000 -> 125000 units", label = "the full part: out to the distant LOD's far limit, beyond --tree-distance" },
+]]
+expect = [
+  { re = 'distant LOD at the end: .* trees (?P<n>\d+)', range = [1, 1000000], label = "the distant tree billboards are drawn again at the end" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the trees' reach changes" },
+  { text = "Shader validation error", label = "a shader that does not validate while the trees' reach changes" },
+  { text = "Validation Error", label = "a graphics API validation error while the trees' reach changes" },
+  { text = "panicked", label = "a panic while the trees' reach changes" },
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

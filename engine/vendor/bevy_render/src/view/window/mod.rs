@@ -18,6 +18,31 @@ pub static NVF_HDR_SURFACE: core::sync::atomic::AtomicBool = core::sync::atomic:
 pub static NVF_HDR_SURFACE_ACTIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// NVForever HDR output: a window's surface has been made, so `NVF_HDR_SURFACE_ACTIVE` holds.
 pub static NVF_HDR_SURFACE_DECIDED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// NVForever HDR output (#6256): whether a surface offers an HDR output the game can draw, as
+/// the colour spaces it offers `Rgba16Float` in. Only extended linear sRGB (scRGB) counts:
+/// `SurfaceColorSpace::Auto` falls back to plain sRGB for `Rgba16Float` when scRGB is not
+/// offered [documented: wgpu-core 30.0.1 `device/surface_config.rs`
+/// `resolve_auto_color_space`], and plain sRGB clips values above 1.0, so an fp16 format alone
+/// is no HDR. A surface that offers fp16 only in PQ (`Bt2100Pq`) or another colour space stays
+/// SDR: the game has no PQ encode (docs/design/hdr-output.md "Linux").
+pub fn nvf_hdr_color_space(fp16_color_spaces: wgpu::SurfaceColorSpaces) -> Option<wgpu::SurfaceColorSpace> {
+    fp16_color_spaces
+        .contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
+        .then_some(wgpu::SurfaceColorSpace::ExtendedSrgbLinear)
+}
+
+/// NVForever HDR output (#6256): the colour space a surface of `format` is configured with:
+/// scRGB, asked for by name, for the fp16 HDR surface; `Auto` (sRGB) for the SDR formats.
+/// Both are tested in nvforever `hdr.rs` (this crate is not a workspace member).
+pub fn nvf_color_space(format: TextureFormat) -> wgpu::SurfaceColorSpace {
+    if format == TextureFormat::Rgba16Float {
+        wgpu::SurfaceColorSpace::ExtendedSrgbLinear
+    } else {
+        wgpu::SurfaceColorSpace::Auto
+    }
+}
+
 use bevy_utils::default;
 use bevy_window::{
     CompositeAlphaMode, PresentMode, PrimaryWindow, RawHandleWrapper, Window, WindowClosing,
@@ -114,6 +139,8 @@ pub struct SwapchainWaits {
     presents: core::sync::atomic::AtomicU64,
     acquire_nanos: core::sync::atomic::AtomicU64,
     acquires: core::sync::atomic::AtomicU64,
+    /// NVForever (2026-12-14, #8069): takes through [`SurfaceGuard::acquire`] that gave no image.
+    misses: core::sync::atomic::AtomicU64,
 }
 
 impl SwapchainWaits {
@@ -134,6 +161,14 @@ impl SwapchainWaits {
         use core::sync::atomic::Ordering::Relaxed;
         (self.present_nanos.load(Relaxed), self.presents.load(Relaxed), self.acquire_nanos.load(Relaxed), self.acquires.load(Relaxed))
     }
+
+    /// NVForever (2026-12-14, #8069): the takes through [`SurfaceGuard::acquire`] (a presenter
+    /// thread's: deferred present, frame generation) that gave no image so far (a timeout,
+    /// occluded, lost or outdated). Bevy's own takes in [`prepare_windows`] are not counted: a
+    /// window that got no image there draws no view.
+    pub fn misses(&self) -> u64 {
+        self.misses.load(core::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 pub static SWAPCHAIN_WAITS: SwapchainWaits = SwapchainWaits {
@@ -141,6 +176,7 @@ pub static SWAPCHAIN_WAITS: SwapchainWaits = SwapchainWaits {
     presents: core::sync::atomic::AtomicU64::new(0),
     acquire_nanos: core::sync::atomic::AtomicU64::new(0),
     acquires: core::sync::atomic::AtomicU64::new(0),
+    misses: core::sync::atomic::AtomicU64::new(0),
 };
 
 /// `get_current_texture`, its time added to [`SWAPCHAIN_WAITS`].
@@ -270,14 +306,19 @@ impl SurfaceGuard<'_> {
     /// marked for [`create_surfaces`], which reconfigures it on the render thread before the next
     /// frame is prepared; the images until then are skipped.
     pub fn acquire(&self) -> Option<wgpu::SurfaceTexture> {
-        match timed_get_current_texture(self.surface) {
+        let image = match timed_get_current_texture(self.surface) {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.outdated.store(true, core::sync::atomic::Ordering::Relaxed);
                 None
             }
             _ => None,
+        };
+        // NVForever (2026-12-14, #8069): counted for [`SwapchainWaits::misses`].
+        if image.is_none() {
+            SWAPCHAIN_WAITS.misses.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         }
+        image
     }
 
     /// Present `texture`, its time added to [`SWAPCHAIN_WAITS`].
@@ -435,7 +476,7 @@ wgpu_wrapper!(struct WgpuSurface(wgpu::Surface<'static>));
 pub struct SurfaceData {
     surface: std::sync::Arc<WgpuSurface>,
     configuration: SurfaceConfiguration,
-    /// NVForever HDR output: the surface's SDR format, and whether it offers fp16.
+    /// NVForever HDR output: the surface's SDR format, and whether it offers fp16 in scRGB.
     nvf_sdr_format: TextureFormat,
     nvf_fp16: bool,
     texture_view_format: Option<TextureFormat>,
@@ -592,12 +633,16 @@ pub fn prepare_windows(
                         of your Linux GPU driver, so it can be safely ignored."
                 );
             }
-            // NVForever (2026-11-13): while a hold is on, marked for `create_surfaces` instead,
-            // and the window gets no image this frame.
-            wgpu::CurrentSurfaceTexture::Outdated if hold.as_ref().is_some_and(|h| h.0) => {
+            // NVForever (2026-11-13, updated 2026-11-25 #3393): while a hold is on, marked for
+            // `create_surfaces` instead, and the window gets no image this frame; treat `Lost`
+            // the same as `Outdated` (matching `SurfaceGuard::acquire`) so a mode switch or
+            // handoff loss reconfigures the surface instead of leaving it unconfigured.
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost
+                if hold.as_ref().is_some_and(|h| h.0) =>
+            {
                 surface_data.hold_back();
             }
-            wgpu::CurrentSurfaceTexture::Outdated => {
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 render_device.configure_surface(surface, &surface_data.configuration);
                 let frame = match surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(surface_texture)
@@ -674,7 +719,19 @@ pub fn create_surfaces(
             let present_mode = present_mode(&window, &caps);
             // Test aid `NVF_PLAY_TEST_SDR_SURFACE=1`: the surface counts as offering no fp16,
             // so HDR asked for stays SDR on any machine (smoke `hdr-sdr-fallback`).
-            let nvf_fp16 = caps.formats.contains(&TextureFormat::Rgba16Float) && !std::env::var("NVF_PLAY_TEST_SDR_SURFACE").is_ok_and(|v| v.trim() == "1");
+            // NVForever HDR output (#6256): fp16 counts only in scRGB (`nvf_hdr_color_space`);
+            // the colour spaces from `format_capabilities`, which also lists formats offered
+            // only in colour spaces `Auto` never picks. Test aid `NVF_PLAY_TEST_NO_SCRGB=1`:
+            // the surface offers fp16 in sRGB only (smoke `hdr-fp16-no-scrgb`).
+            let nvf_sdr_aid = std::env::var("NVF_PLAY_TEST_SDR_SURFACE").is_ok_and(|v| v.trim() == "1");
+            let nvf_fp16_spaces = if nvf_sdr_aid {
+                wgpu::SurfaceColorSpaces::empty()
+            } else if std::env::var("NVF_PLAY_TEST_NO_SCRGB").is_ok_and(|v| v.trim() == "1") {
+                wgpu::SurfaceColorSpaces::SRGB
+            } else {
+                caps.color_spaces(TextureFormat::Rgba16Float)
+            };
+            let nvf_fp16 = nvf_hdr_color_space(nvf_fp16_spaces).is_some();
             let nvf_hdr = NVF_HDR_SURFACE.load(core::sync::atomic::Ordering::Relaxed) || std::env::var("NVF_HDR").is_ok_and(|v| v.trim() == "1");
             if nvf_hdr {
                 info!("hdr: surface offers {:?}", caps.format_capabilities);
@@ -696,16 +753,18 @@ pub fn create_surfaces(
 
             // NVForever HDR output: the SDR format, for a live switch back from HDR.
             let nvf_sdr_format = format;
-            // NVForever HDR output (nvforever hdr.rs): with `NVF_HDR=1`, an fp16 surface,
-            // which `SurfaceColorSpace::Auto` makes scRGB (extended linear sRGB).
+            // NVForever HDR output (nvforever hdr.rs): with `NVF_HDR=1`, an fp16 surface in
+            // scRGB (extended linear sRGB), asked for by name (`nvf_color_space`, #6256).
             NVF_HDR_SURFACE_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
             if nvf_hdr {
                 if nvf_fp16 {
                     format = TextureFormat::Rgba16Float;
                     NVF_HDR_SURFACE_ACTIVE.store(true, core::sync::atomic::Ordering::Relaxed);
                     bevy_log::info!("hdr: window surface Rgba16Float (scRGB)");
-                } else {
+                } else if nvf_fp16_spaces.is_empty() {
                     bevy_log::warn!("hdr: this surface offers no Rgba16Float; staying SDR");
+                } else {
+                    bevy_log::warn!("hdr: this surface offers Rgba16Float only in {nvf_fp16_spaces:?}, not extended linear sRGB (scRGB); staying SDR");
                 }
             }
             NVF_HDR_SURFACE_DECIDED.store(true, core::sync::atomic::Ordering::Relaxed);
@@ -739,10 +798,14 @@ pub fn create_surfaces(
                     Some(format) => vec![format],
                     None => vec![],
                 },
-                color_space: wgpu::SurfaceColorSpace::Auto,
+                color_space: nvf_color_space(format),
             };
 
             render_device.configure_surface(&surface, &configuration);
+            // NVForever HDR output (#6256): what the surface was configured with.
+            if nvf_hdr {
+                bevy_log::info!("hdr: window surface configured as {:?} in colour space {:?}", configuration.format, configuration.color_space);
+            }
 
             // NVForever (2026-11-08): the surface in an `Arc` and the share, for `SharedSurface`;
             // NVForever (2026-11-09): with the window the surface was made on.
@@ -784,6 +847,11 @@ pub fn create_surfaces(
             data.configuration.height = window.physical_height;
             let caps = data.surface.get_capabilities(&render_adapter);
             data.configuration.present_mode = present_mode(&window, &caps);
+            // NVForever (2026-12-13, #7875): which present mode a change of the window's
+            // present mode took, of the ones the surface offers.
+            if window.present_mode_changed {
+                bevy_log::info!("window surface present mode: {:?} asked, {:?} taken (the surface offers {:?})", window.present_mode, data.configuration.present_mode, caps.present_modes);
+            }
             // NVForever HDR output: the HDR row changed: the surface takes fp16 scRGB or its SDR
             // format again, with no restart (nvforever hdr.rs).
             if nvf_hdr_changed {
@@ -792,8 +860,9 @@ pub fn create_surfaces(
                 data.configuration.format = format;
                 data.texture_view_format = (!format.is_srgb()).then(|| format.add_srgb_suffix());
                 data.configuration.view_formats = data.texture_view_format.into_iter().collect();
+                data.configuration.color_space = nvf_color_space(format);
                 NVF_HDR_SURFACE_ACTIVE.store(hdr, core::sync::atomic::Ordering::Relaxed);
-                bevy_log::info!("hdr: window surface now {format:?} ({})", if hdr { "scRGB" } else { "SDR" });
+                bevy_log::info!("hdr: window surface now {format:?} in colour space {:?} ({})", data.configuration.color_space, if hdr { "scRGB" } else { "SDR" });
             }
             // NVForever (2026-11-08): not while a thread holding the surface takes or presents.
             let mut shared = data.shared.configuration.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -835,12 +904,15 @@ fn present_mode(window: &ExtractedWindow, caps: &wgpu::SurfaceCapabilities) -> w
         .iter()
         .copied()
         .find(|fallback| caps.present_modes.contains(fallback))
+        // NVForever (2026-12-13, #7875): a surface that reports no present modes (its
+        // capabilities not read, e.g. a lost surface) gets FIFO, which every Vulkan surface must
+        // offer, with a warning; upstream panics (`unreachable!`).
         .unwrap_or_else(|| {
-            unreachable!(
-                "Fallback system failed to choose present mode. \
-                            This is a bug. Mode: {:?}, Options: {:?}",
+            bevy_log::warn!(
+                "window surface offers none of {fallbacks:?} for {:?} (it offers {:?}): FIFO",
                 window.present_mode, &caps.present_modes
             );
+            wgpu::PresentMode::Fifo
         });
     if new_present_mode != present_mode && fallbacks.contains(&present_mode) {
         info!("PresentMode {present_mode:?} requested but not available. Falling back to {new_present_mode:?}");

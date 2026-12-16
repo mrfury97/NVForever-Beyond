@@ -1,0 +1,15 @@
+[[scenario]]
+name = "heat-haze-interior"
+source = "[design] docs/design/graphics-enhanced.md §3.15 (a prototype), engine/nvforever/src/heat_haze.rs: with the heat haze switched on in an interior (OVNorthSewers01) its strength is 0 (indoors), so its pass does not run, without a rendering error"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/heat_haze*", "engine/nvforever/src/graphics.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "OVNorthSewers01", "--play", "--no-voice", "--no-messages", "--graphics-only", "heat-haze"]
+run_seconds = 12
+expect = [
+  { re = 'heat haze: (?:on, )?strength 0\.00, at most 0\.00 px, pass skipped \(indoors\)', label = "indoors the heat haze's strength is 0 and the pass skipped" },
+  { re = 'graphics: light glow, heat haze$', label = "the switch is on" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the heat haze on indoors" },
+]

@@ -1,0 +1,25 @@
+[storm_intensity]
+type = "float"
+default = 0.75
+min = 0.0
+max = 1.0
+description = "Overall blend weight of the Wasteland dust storm atmosphere."
+
+[dust_density]
+type = "float"
+default = 0.70
+min = 0.0
+max = 1.0
+description = "Density of sandstorm precipitation particles and dust vignette."
+
+[lightning_frequency]
+type = "float"
+default = 0.50
+min = 0.0
+max = 1.0
+description = "How often rad-lightning flashes and thunder strikes occur outdoors."
+
+[storm_music]
+type = "bool"
+default = true
+description = "Play the layered howling dust-wind ambient music bed during storms."

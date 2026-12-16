@@ -1,0 +1,16 @@
+[[scenario]]
+name = "water-drink-holstered-rifle"
+source = "issue #7149 (player report R-8543PPDX): drinking from water with a Varmint Rifle holstered swung the rifle to the front of the body; 3rdPersonActWater takes the place of the holster clip, and the player's rig dropped the holster clip's Weapon place, so the Weapon node went back to its bind transform (under the right hand) under the holster bone, as on furniture before #3612"
+note = "the Varmint Rifle (0007EA24) equipped and left holstered, the view put in third person at 9 s, Doc Mitchell's sink (0x00103E58, as water-drink-idle) drunk from at 12 s; the frame drink_rifle.png is for a look by eye"
+areas = ["activation", "idles", "animation"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/idles.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0007EA24", NVF_PLAY_TEST_CONTROL = "9:view", NVF_PLAY_TEST_SCRIPT = "12:activate:0x00103E58", NVF_PLAY_TEST_SHOTS = "13.5:drink_rifle.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 18
+order = [[
+  { re = 'idle: the player plays 3rdPersonActWater .* on the third-person rig \(Activate\)', label = "the drinking idle plays on the body" },
+  { text = "player Third rig: during an idle, the holstered weapon hangs from Bip01 Spine2 at the holster clip's place", label = "the holstered rifle keeps its place on the back" },
+]]
+forbid = [
+  { re = "during an idle, the holstered weapon hangs from .* at its bind transform", label = "the holstered weapon back at its bind transform (under the right hand)" },
+]

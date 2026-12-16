@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-reputation-axes"
+kind = "tool"
+source = "docs/handoff/mq-walkthrough-2026-10-27.md item 10: crates/fnv-game/walkthrough/reputation-axes.actions.json, the lines that call the reputation functions with axis 2 (Crocker's messenger, Vulpes's greeting): infamy is cleared and the axis-2 call stops the script, as in the original (captures o5_00/o5_01, #1127)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/reputation-axes.actions.json", "crates/fnv-game/src/functions/reputation.rs", "crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/runner.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/reputation-axes.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: NCR infamy cleared by the messenger.infamy", equals = 0.0, label = "milestone: NCR infamy cleared by the messenger: infamy = 0.0" },
+  { json = "observations.?label=milestone: Kings' Gambit (VMS23) message flag set, cleared flag not (the axis-2 call stops the script).var.bmessagedelivered", equals = 1.0, label = "milestone: VMS23 bmessagedelivered = 1.0 (set before the axis-2 call)" },
+  { json = "observations.?label=milestone: Kings' Gambit (VMS23) message flag set, cleared flag not (the axis-2 call stops the script).var.breputationclear", equals = 0.0, label = "milestone: VMS23 breputationclear = 0.0 (after the axis-2 call, which stops the script, #1127)" },
+  { json = "observations.?label=milestone: Legion infamy cleared by Vulpes.infamy", equals = 0.0, label = "milestone: Legion infamy cleared by Vulpes: infamy = 0.0" },
+  { json = "observations.?label=final: the Strip's tiers on axes 0-2 (axis 3 reads 0: unit test reputation_other_axes_read_0_and_stop_a_write).threshold.good", equals = 6, label = "final: the Strip's good tier = 6 (Idolized)" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; docs/handoff/mq-walkthrough-2026-10-27.md item 10 and observer check 30"

@@ -27,6 +27,9 @@
 //!   (`fnv_ui::strings::BUILT_IN`), is longer, and the meter would cover its end; the short word
 //!   the original shows is not transcribed. So the meter gives up room from its left and keeps
 //!   its right end. A shorter word from a plugin's setting leaves the file's place [design].
+//!   It gives up at most half its width ([`METER_MIN_SHARE`]): a title that would leave less
+//!   leaves the file's place too, as one that leaves none did, so the bar is never squeezed to
+//!   a sliver (#6559: "tiny, broken Condition bar") [design].
 
 use super::item_menu::{on, set};
 use fnv_ui::{Ui, Value};
@@ -56,6 +59,9 @@ pub struct Figures {
 
 /// Between a title and a meter moved for it [design].
 const METER_GAP: f64 = 10.0;
+/// The share of its width a meter keeps when it moves for a title; below it the meter stays in
+/// the file's place [design, #6559].
+const METER_MIN_SHARE: f64 = 0.5;
 
 /// The sides, in the file's words [documented: the tiles' names].
 const NOW: &str = "BrokenItem";
@@ -212,7 +218,7 @@ pub fn write(ui: &mut Ui, root: &str, prefix: &str, figures: Option<&Figures>) {
 
 /// Make room for a title wider than the file's place for it (module notes), on the texts as
 /// measured: the meter starts past the title and ends where it did. Nothing moves for a title
-/// that fits, or one that would leave the meter no room.
+/// that fits, or one that would leave the meter less than [`METER_MIN_SHARE`] of its width.
 pub fn fit_meters(ui: &mut Ui, root: &str, prefix: &str) {
     fit_meters_of(ui, &CardTiles::repair(root, prefix));
 }
@@ -224,12 +230,20 @@ pub fn fit_meters_of(ui: &mut Ui, tiles: &CardTiles) {
         let (Some(title), Some(m)) = (title, ui.find_tile(&CardTiles::meter(health))) else { continue };
         let read = |t, name| ui.tile(t).get(name).map_or(0.0, Value::num);
         let start = read(title, "x") + read(title, "width") + METER_GAP;
-        let (x, end) = (read(m, "x"), read(m, "x") + read(m, "width"));
-        if start > x && start < end {
-            ui.set_trait(m, "x", Value::Num(start));
-            ui.set_trait(m, "width", Value::Num(end - start));
+        let (x, width) = (read(m, "x"), read(m, "width"));
+        if let Some((x, width)) = meter_place(start, x, width) {
+            ui.set_trait(m, "x", Value::Num(x));
+            ui.set_trait(m, "width", Value::Num(width));
         }
     }
+}
+
+/// Where a meter at `x`, `width` wide, goes for a title that ends where a meter may `start`:
+/// `None` leaves it where it is (the title fits, or would leave it less than
+/// [`METER_MIN_SHARE`] of its width). Called again on a meter it moved, it moves nothing.
+fn meter_place(start: f64, x: f64, width: f64) -> Option<(f64, f64)> {
+    let end = x + width;
+    (start > x && end - start >= width * METER_MIN_SHARE).then_some((start, end - start))
 }
 
 /// A line of the cards shown, for the log (smoke reads it).
@@ -405,6 +419,59 @@ mod tests {
         let repair = CardValues::from(&figures());
         assert_eq!((repair.health_gain.as_deref(), repair.stat_gain.as_deref()), (Some("+50%"), Some("+5")));
         assert_eq!(CardValues::from(&Figures { after: None, ..figures() }).health_gain, None);
+    }
+
+    /// #6559: a title that would leave the meter a sliver leaves the file's place; one that
+    /// leaves it half or more moves it. 40 to 140 beside a title at 3: half is 50, from 90.
+    #[test]
+    fn a_meter_never_gives_up_more_than_half_its_width() {
+        let at = |ui: &Ui, name: &str| number(ui, &format!("XX_BrokenItemHealth/XX_BrokenItemHealthMeter/{name}"));
+        for (title, place) in [(77.0, (90.0, 50.0)), (78.0, (40.0, 100.0)), (120.0, (40.0, 100.0)), (126.0, (40.0, 100.0)), (127.0, (40.0, 100.0))] {
+            let mut ui = fixture();
+            places(&mut ui, title);
+            for _ in 0..3 {
+                fit_meters(&mut ui, "M/R", "XX_");
+                ui.update();
+                assert_eq!((at(&ui, "x"), at(&ui, "width")), place, "title {title}");
+            }
+        }
+    }
+
+    /// The rule alone at the sizes of the menus' meters [documented: repair.md §3: the Pip-Boy's
+    /// 60 wide, the vendor's 150 wide at 85]: the right end stays and the width never drops
+    /// below half; a meter already moved stays.
+    #[test]
+    fn a_meter_keeps_its_end_and_at_least_half_its_width() {
+        for (x, width) in [(133.5, 60.0), (85.0, 150.0)] {
+            let end = x + width;
+            for start in (0..=400).map(|k| f64::from(k) * 0.5) {
+                match meter_place(start, x, width) {
+                    Some((nx, nw)) => {
+                        assert_eq!(nx + nw, end, "{start}");
+                        assert!(nw >= width * METER_MIN_SHARE, "{start}: {nw}");
+                        assert_eq!(meter_place(start, nx, nw), None, "a second call moves nothing");
+                    }
+                    None => assert!(start <= x || end - start < width * METER_MIN_SHARE, "{start}"),
+                }
+            }
+        }
+        assert_eq!(meter_place(139.0, 133.5, 60.0), Some((139.0, 54.5)));
+        assert_eq!(meter_place(170.0, 133.5, 60.0), None, "23.5 left of 60: the file's place");
+        assert_eq!(meter_place(130.0, 85.0, 150.0), Some((130.0, 105.0)));
+    }
+
+    /// #6559: the card's meter reads `user0`, the condition 0 to 1, at any condition; one outside
+    /// is held to it.
+    #[test]
+    fn the_cards_meter_value_is_the_condition_from_0_to_1() {
+        for (c, shown) in [(0.0, 0.0), (0.1, 0.1), (0.5, 0.5), (0.9, 0.9), (1.0, 1.0), (1.7, 1.0), (-0.3, 0.0)] {
+            let mut ui = fixture();
+            let f = Figures { now: Card { condition: c, stat: Some(1) }, after: Some(Card { condition: c, stat: Some(1) }), ..figures() };
+            write(&mut ui, "M/R", "XX_", Some(&f));
+            for side in ["XX_BrokenItemHealth", "XX_FixedItemHealth"] {
+                assert!((number(&ui, &format!("{side}/user0")) - shown).abs() < 1e-6, "{side} at {c}");
+            }
+        }
     }
 
     #[test]

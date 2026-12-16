@@ -1,0 +1,32 @@
+[[scenario]]
+name = "rtgi-collect"
+source = "[design, #3009] docs/design/rtgi-collect.md: the developer aid collects Doc Mitchell's house once, 2 s after nothing of it is spawned: one pass over one frame on the main thread, then one worker reads the meshes again by NIF block and the textures by level, puts them together in one order with the navmeshes' floor, says one line of counts and drops it; nothing is solved or bound"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid). The line's times are said, not judged: machines differ."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**", "engine/nvf-assets/src/model/geometry.rs", "engine/nvf-assets/src/texture/levels.rs",
+  "engine/nvf-rtgi/src/floor.rs", "crates/fnv-vfs/src/lib.rs", "crates/fnv-bsa/src/lib.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_COLLECT = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  "rtgi collect: on, each interior once",
+  { re = 'rtgi collect: [0-9A-F]{8} visit \d+: \d+ instances \(', label = "the house is collected once it is quiet" },
+]]
+expect = [
+  { re = 'rtgi collect: [0-9A-F]{8} visit \d+: \d+ instances \(', count = 1, label = "one line for the house" },
+  { re = 'rtgi collect: [0-9A-F]{8} visit \d+: (?P<n>\d+) instances \(', range = [100, 20000], label = "with the house's instances" },
+  { re = 'rtgi collect: .*, (?P<n>\d+) meshes \([1-9]\d* files, \d+ copied\)', range = [10, 20000], label = "meshes read again from their files, some files read" },
+  { re = 'rtgi collect: .*, (?P<n>\d+) textures \(\d+ grey, \d+ white\)', range = [1, 4096], label = "textures read again" },
+  { re = 'rtgi collect: .*, (?P<n>\d+) lamps, ', range = [1, 4096], label = "the house's lamps" },
+  { re = 'rtgi collect: .*, (?P<n>\d+) floor triangles, ', range = [1, 65536], label = "its navmesh's floor" },
+  { re = 'rtgi collect: .*; capture (?P<n>[\d.]+) ms in one pass on the main thread', range = [0, 1000000], label = "the capture is timed" },
+]
+forbid = [
+  { re = 'rtgi collect: .*refused', label = "the collection is refused" },
+  { text = "a panic in the worker", label = "a panic while putting it together" },
+  { text = "rtgi collect: dump", label = "no dump without its folder" },
+  { text = "rtgi: cell", label = "a volume is bound: the aid binds none" },
+]

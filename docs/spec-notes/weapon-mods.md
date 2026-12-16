@@ -478,10 +478,11 @@ for each effect, and how it fits a long description.
   another actor's or a script shot's `Inventory::mods_in_use`), and detection takes the
   shot's loudness from the modded weapon (`WeaponStats::modded(mods).sound_level`, §2),
   not from whatever is equipped when the shot is measured: with a Silence mod on the
-  shot is Silent (iSoundLevelSilent), as the shooter's action sound and as the impact
-  fallback when the impact has no level of its own (an impact with an IPCT sound level
-  keeps it; detection.md §8) [documented: the Silence effect above; design: docs/design/
-  detection.md §3]. A Suppressor mod gives Silent too, against the wiki's Normal
+  shot is Silent (iSoundLevelSilent), as the shooter's action sound, and its projectile
+  in flight and its impacts are Silent too, whatever the PROJ and IPCT levels
+  (detection.md §8) [documented: the Silence effect above; design: docs/design/
+  detection.md §3; observed: #7418, a silenced shot passing and landing beside an actor
+  alerts it about a fifth as much as a plain one]. A Suppressor mod gives Silent too, against the wiki's Normal
   [hypothesis, retained, a separate question; §2]. Before #2117 detection read the base
   weapon's level.
 - **Log**: `combat: <weapon> shoots its silenced sound <SOUN>` once each time the

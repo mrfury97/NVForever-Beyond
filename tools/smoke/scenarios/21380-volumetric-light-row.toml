@@ -1,0 +1,33 @@
+[[scenario]]
+name = "volumetric-light-row"
+source = "[design, #3032 stage 3] docs/design/volumetric-medium.md (The near grid and the light in the air), engine/nvforever/src/medium_air_demand.rs (follow_demand: AirWanted = row or aid), graphics.rs (the volumetric-light key), terrain_shadows.rs (the producer for the air alone), shafts.rs (the yield): the public switch, --graphics-only volumetric-light with light-shafts, the Terrain shadows and Cloud shadows rows off and no debug aid, at Goodsprings at 17:30 under NVWastelandClear: the row asks for the light, its gate opens, the terrain map is produced by the air's own demand and is in use while the surfaces' terrain variant stays off, no cloud shadow is published, the grid pass and the composite draw, and the Sun shafts yield, without a 'not drawn' reason or a shader, pipeline or rendering error"
+areas = ["renderer", "graphics", "weather", "settings"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/shafts.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "17.5", "--weather", "NVWastelandClear", "--msaa", "4", "--sun-shadows", "--graphics-only", "volumetric-light,light-shafts"]
+run_seconds = 30
+expect = [
+  { re = 'graphics: .*sun shafts.*volumetric light', label = "the row and the Sun shafts are on (the order of the graphics line as graphics.rs describe writes it)" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light (follow_demand)" },
+  { re = 'volumetric medium: light in the air on: grid \d+x\d+x\d+ to \d+ units, ', label = "the gate opens by day outdoors with the row" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_filter_pipeline', label = "the filter pass compiles with the row" },
+  { text = "volumetric medium: light in the air: terrain map in use (", label = "the terrain map is produced for the air alone (the Terrain shadows row off) and is in use" },
+  { text = "volumetric medium: light in the air: cloud shadow not in use (nothing published", label = "the Cloud shadows row off: no cloud image, K is 1" },
+  { text = "volumetric medium: light in the air: grid pass drawn", label = "the grid pass drew with the row" },
+  { text = "volumetric medium: light in the air: composite drawn (view none, multisampled depth yes)", label = "the light was composed with the row" },
+  # The yield's line as shafts.rs yield_step prints it at f532a86de, from the render side: the
+  # shafts' pass skips a view whose air composite drew in that frame (shafts_skip).
+  { text = "sun shafts: yielding to the light in the air", label = "the Sun shafts' pass yields on the view where the light's composite drew" },
+]
+forbid = [
+  { text = "light in the air wanted (debug aid", label = "the debug aid was set: this scenario is the row's alone" },
+  { re = 'sun visibility: cloud \w+ terrain on', label = "the air switched the surfaces' terrain variant on (the producer for the air must not shade surfaces)" },
+  { text = "sun visibility: cloud on", label = "the surfaces' cloud variant on with the Cloud shadows row off" },
+  { text = "volumetric medium: light in the air not drawn", label = "a reason the light could not be drawn with the row" },
+  { text = "pipeline failed", label = "the grid, filter or composite pipeline failed with the row" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_', label = "a pipeline of the light failed with the row" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error with the row" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the row" },
+  { text = "failed to process shader", label = "a shader of the light that does not build with the row" },
+  { text = "panicked", label = "a panic" },
+]

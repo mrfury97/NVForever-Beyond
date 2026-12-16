@@ -7,9 +7,9 @@
 //! | FPS  | frames a second and the mean frame time of the last half second, the 1 % low (or the slowest frame, a choice) of the last 10 s; while frame generation shows generated frames, the frames shown and the rendered ones apart, the times the rendered frames' ([`readings::fps_text`]) | the time between frames ([`readings::Frames`], the 1 % low as `stress_sample::frame_stats` takes it: [`readings::low_of`]); frame generation's count of generated frames shown (`frame_gen::GeneratedFrames`) |
 //! | graph (off) | the last 5 s of frame times as a line | the same frame times ([`graph`]) |
 //! | SPLIT (off) | a frame's main-thread, render-thread (with its wait for the window's image) and GPU time | the schedules' spans and GPU timestamps ([`split`]) |
-//! | CPU  | the machine's use, and the game's own as cores kept busy | Windows PDH or Linux `/proc`; process time ([`usage`]) [design] |
-//! | GPU  | device use, or game-only use labelled `game` | Windows PDH; Linux NVML, amdgpu or DRM fdinfo ([`usage`]) [design, #2249] |
-//! | VRAM | this process's GPU memory against the budget | `memory_budget.rs`'s check every 2 s (`MemoryBudget::vram_use_mb`) |
+//! | CPU  | the machine's use, and the game's own as cores kept busy | Windows PDH or Linux/Android `/proc`; process time ([`usage`]) [design] |
+//! | GPU  | device use, or game-only use labelled `game` | Windows PDH; Linux NVML, amdgpu or DRM fdinfo; Android Adreno/Mali counters ([`usage`]) [design, #2249] |
+//! | VRAM | this process's GPU memory against the budget, or Android heap capacity alone | `memory_budget.rs`'s check every 2 s (`MemoryBudget::vram_use_mb`) |
 //! | RAM  | the game's working set, the machine's RAM in use | the process's memory counters ([`usage`]); `memory_budget.rs`'s check |
 //! | LOADED (off) | cells, references drawn, actors, entities | the stress samples' counts (`stress_sample::LoadedCounts`) |
 //! | UPSCALING (off) | the upscaler that draws, its mode, the render and output size, for DLSS the model asked for ([`readings::upscale_text`]) | the effective choice (`upscaler::effective_temporal`), `Graphics::dlss_model`, what the render world drew the main camera with (`upscaler::UpscaleDrawn`), the window's size [design, #2242] |
@@ -76,8 +76,23 @@ use crate::graphics::Graphics;
 use crate::memory_budget::MemoryBudget;
 use crate::stress_sample::LoadedCounts;
 use crate::upscaler::{UpscaleDrawn, UpscalerStatus};
+#[cfg(test)]
+pub(crate) use draw::{
+    default_offset_vh, measured_panel_footprint_px, panel_rect_from_offset_vh, resolve_panel_offset,
+};
+#[cfg(test)]
+pub(crate) use readings::{FrameReading, Upscale};
 pub use readings::{Low, Rows};
-use readings::{Frames, Readings};
+use readings::Frames;
+pub(crate) use readings::Readings;
+
+/// Viewport-space pixel obstacle rectangles published by visible touch controls so the
+/// overlay evaluates its full panel footprint against all HUD buttons [#7982].
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub(crate) struct TouchHudObstacles {
+    pub(crate) window_size: Vec2,
+    pub(crate) rects: Vec<Rect>,
+}
 
 /// Whether the shader overlay Profiler page currently requests live frame-split & GPU timestamps.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -176,6 +191,8 @@ impl Plugin for PerfOverlayPlugin {
             .init_resource::<ProfilerSnapshot>()
             .init_resource::<Overlay>()
             .add_systems(Update, (switch, split::note_gpu_frame, sample, draw).chain());
+        // The build the version row and the text overlay name, once in the log (#5092).
+        app.add_systems(Startup, || info!("build: {}", nvf_build::tag()));
         // The GPU timestamps plugin is installed for play runs too (zero cost at rest: `gate_recorder`
         // pulls `DiagnosticsRecorder` out of the render world whenever neither Split nor Profiler asks for it).
         let split_at_start = split::timestamps_at_start(self.0, self.1.as_ref());
@@ -401,12 +418,13 @@ fn sample(
     let split = rows.split.then_some(split_raw).flatten();
     let loaded = rows.loaded.then(|| counts.read());
     let vram_mb = budget.as_ref().and_then(|b| b.vram_use_mb);
+    let vram_capacity_mb = budget.as_ref().and_then(|b| b.vram_capacity_mb);
     let ram_share = budget.as_ref().and_then(|b| b.ram_share);
-    let vram_share = vram_mb.map(|(used, b)| used as f64 / b.max(1) as f64);
+    let vram_share = vram_mb.filter(|_| crate::memory_budget::USE_GPU_PRESSURE).map(|(used, b)| used as f64 / b.max(1) as f64);
     let (vram_warn, ram_warn) = readings::pressed_rows(budget.as_ref().is_some_and(|b| b.pressed), vram_share, ram_share);
     let o = &mut *overlay;
     let upscale = o.readings.upscale.take();
-    o.readings = Readings { frame, cpu: got.cpu, game_cores: got.cores, gpu: got.gpu, gpu_game: got.gpu_game, vram_mb, game_ram_mb: got.ram_mb, ram_share, vram_warn, ram_warn, split, loaded, upscale };
+    o.readings = Readings { frame, cpu: got.cpu, game_cores: got.cores, gpu: got.gpu, gpu_game: got.gpu_game, vram_mb, vram_capacity_mb, game_ram_mb: got.ram_mb, ram_share, vram_warn, ram_warn, split, loaded, upscale };
     o.dirty = true;
     if let (false, Some(frame)) = (o.logged, frame) {
         o.logged = true;
@@ -483,11 +501,12 @@ fn log_every() -> Option<f64> {
 }
 
 /// The rows on one line as the panel shows them: each label (with the mark of a row that
-/// warns) and its value, `; ` between rows, the graph row (no text) left out:
+/// warns) and its value, `; ` between rows, the graph row (no text) and the version row
+/// (the same all run; the log's start says the build) left out:
 /// `FPS 156  (78 rendered)  12.8 ms  1% low 14.0; CPU 34%  game 1.6 cores; GPU 71%`.
 fn rows_log(rows: &[readings::Row]) -> String {
     rows.iter()
-        .filter(|r| !r.graph)
+        .filter(|r| !r.graph && r.label != readings::VERSION_LABEL)
         .map(|r| format!("{}{} {}", r.label, if r.warn { draw::MARK } else { "" }, r.value.trim_start()))
         .collect::<Vec<_>>()
         .join("; ")
@@ -536,11 +555,14 @@ struct Drawn {
     kit: Option<draw::Kit>,
     width: f32,
     rgb: [u8; 3],
+    offset_vh: (f32, f32),
+    view_size: Vec2,
+    obstacles: TouchHudObstacles,
     graph: Option<Handle<Image>>,
     columns: Vec<f32>,
 }
 
-/// Set the panel again when the readings or the switches changed, or the HUD colour did
+/// Set the panel again when the readings, switches, HUD colour, or touch HUD layout changed
 /// (the settings page's colour rows: `nvf_play::ui_colour`).
 #[allow(clippy::too_many_arguments)]
 fn draw(
@@ -552,14 +574,29 @@ fn draw(
     formats: Option<Res<CompressedImageFormatSupport>>,
     panels: Query<Entity, With<draw::PanelRoot>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    touch_obstacles: Option<Res<TouchHudObstacles>>,
     mut drawn: Local<Drawn>,
 ) {
     let rgb = nvf_play::interface::hud_rgb();
-    if !overlay.dirty && (!counter.show || rgb == drawn.rgb) {
+    let window_size = windows
+        .single()
+        .ok()
+        .map(|w| Vec2::new(w.width().max(32.0), w.height().max(32.0)))
+        .or_else(|| touch_obstacles.as_deref().map(|o| o.window_size))
+        .unwrap_or(Vec2::new(1280.0, 720.0));
+    let current_obstacles = touch_obstacles.as_deref().cloned().unwrap_or_default();
+    let layout_changed = current_obstacles != drawn.obstacles
+        || (window_size - drawn.view_size).length_squared() > 0.25;
+    // The Menu Font row changed the letters: the kit made again, the panel set again.
+    let letters = nvf_play::vector_font::letters();
+    let new_letters = drawn.kit.as_ref().is_some_and(|k| k.letters != letters);
+    if !overlay.dirty && !(counter.show && new_letters) && (!counter.show || (rgb == drawn.rgb && !layout_changed)) {
         return;
     }
     overlay.dirty = false;
     drawn.rgb = rgb;
+    drawn.view_size = window_size;
+    drawn.obstacles = current_obstacles;
     if std::mem::take(&mut overlay.fresh) {
         drawn.width = 0.0;
     }
@@ -570,13 +607,16 @@ fn draw(
         return;
     }
     // Font 7 once there is game data to read it from; Bevy's font until then.
-    if drawn.kit.as_ref().is_none_or(|k| !k.had_data && data.is_some()) {
+    if drawn.kit.as_ref().is_none_or(|k| (!k.had_data && data.is_some()) || k.letters != letters) {
         drawn.kit = Some(draw::Kit::load(data.as_deref(), &mut images, formats.as_deref()));
     }
     let rows = readings::rows(&overlay.readings, &counter.rows);
-    let Drawn { kit, width, graph, columns, .. } = &mut *drawn;
+    let Drawn { kit, width, offset_vh, obstacles, graph, columns, .. } = &mut *drawn;
     let Some(kit) = kit else { return };
     let measured = draw::measure(kit, &rows, width);
+    let scale = nvf_play::interface::ui_scale();
+    let panel_size_px = draw::panel_footprint_px(kit, &rows, *width, scale, window_size);
+    *offset_vh = draw::resolve_panel_offset(panel_size_px, scale, window_size, &obstacles.rects);
     // The frame graph: its image as many pixels as the row is on screen, its pixels
     // written again now (`graph`: twice a second, with the readings).
     let graph = rows.iter().any(|r| r.graph).then(|| {
@@ -596,7 +636,7 @@ fn draw(
         }
         handle
     });
-    draw::spawn(&mut commands, kit, &rows, &measured, *width, graph);
+    draw::spawn(&mut commands, kit, &rows, &measured, *width, graph, *offset_vh, &mut images);
 }
 
 #[cfg(test)]
@@ -658,8 +698,10 @@ mod tests {
             vram_warn: true,
             ..Readings::default()
         };
-        // The graph row has no text; the RAM row nothing to read.
+        // The graph row has no text; the RAM row nothing to read; the version row (on by
+        // default, #5092) is the same all run and left out.
         let on = Rows { graph: true, ..Rows::default() };
+        assert!(on.version);
         assert_eq!(rows_log(&readings::rows(&r, &on)), "FPS 156  (78 rendered)  12.8 ms  1% low 14.0; CPU 34%  game 1.6 cores; GPU 71%; VRAM! 10.9 / 11.4 GB");
         let plain = Readings { frame: r.frame.map(|f| readings::FrameReading { shown_fps: None, ..f }), ..Readings::default() };
         assert_eq!(rows_log(&readings::rows(&plain, &on)), "FPS 78  12.8 ms  1% low 14.0; CPU Not available; GPU Not available");

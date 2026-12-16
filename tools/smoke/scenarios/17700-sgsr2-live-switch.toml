@@ -1,0 +1,10 @@
+[[scenario]]
+name = "sgsr2-live-switch"
+source = "[design] docs/design/sgsr2-upscaling.md: change the quality and switch between native AA, SGSR 2 and FSR live"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/vendor/sgsr2/**", "engine/nvforever/src/settings.rs", "engine/nvforever/src/graphics.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:upscaler=SGSR 2,12:anti-aliasing=Off,13:upscaler-quality=Ultra Performance,15:upscaler=FSR 3.1,17:upscaler=Off" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "off", "--msaa", "4", "--no-voice", "--no-lodgen"]
+run_seconds = 22
+expect = ["SGSR 2 dispatch active: Quality, 853x480 -> 1280x720", "SGSR 2 dispatch active: Ultra Performance, 426x240 -> 1280x720", "FSR dispatch active: 3.1.4, 426x240 -> 1280x720", "upscaler: Off asked for, Off draws", "graphics: multisampling 4x"]
+forbid = ["settings: anti-aliasing Off", "FSR dispatch failed", "sgsr2-unsupported", "Shader validation error", "Validation Error"]

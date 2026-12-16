@@ -1,0 +1,25 @@
+[[scenario]]
+name = "photo-mode-options"
+source = "[design] photo mode's camera is free (not locked to the player) and it has the options photo modes commonly have: depth of field, warmth, vignette, grain, letterbox, grid, hide player (docs/design/photo-mode.md)"
+areas = ["ui"]
+paths = ["engine/nvf-play/src/photo_mode.rs", "engine/nvforever/src/imagespace.rs", "engine/nvforever/src/imagespace.wesl", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PHOTO = "10:open,11:lift=150,11.2:fly=600,11.5:face,12:set=aperture=3,12.2:set=focus=30,12.4:set=warmth=0.4,12.6:set=vignette=0.6,12.8:set=grain=0.3,13:set=letterbox=1,13.2:set=grid=1,13.4:set=hide=1,13.6:tab=2,14:shot,17:set=camera=1,17.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--fov", "75"]
+run_seconds = 20
+expect = [
+  { re = 'photo mode: open \(the game pauses\), zoom \d+°', label = "photo mode opens" },
+  { re = 'test aid NVF_PLAY_TEST_PHOTO: the free camera flies 600, now [1-9]\d{2,} from the player', label = "the free camera flies away from the player (100 units or more)" },
+  { re = 'test aid NVF_PLAY_TEST_PHOTO: the free camera faces the player from [1-9]\d{2,}', label = "the free camera turns back to the player" },
+  "test aid NVF_PLAY_TEST_PHOTO: Aperture f/2.8",
+  { re = 'test aid NVF_PLAY_TEST_PHOTO: Focus \d+(\.\d)? m', label = "the focus reads in metres" },
+  { re = 'depth of field: lens blur \(bokeh\), aperture 0\.21, .*\(photo mode', label = "photo mode's depth of field reaches the grade (the lens blur since cf5ff970a)" },
+  "test aid NVF_PLAY_TEST_PHOTO: Warmth +40",
+  "test aid NVF_PLAY_TEST_PHOTO: Vignette 60%",
+  "test aid NVF_PLAY_TEST_PHOTO: Film Grain 30%",
+  "test aid NVF_PLAY_TEST_PHOTO: Letterbox 2.39:1",
+  "test aid NVF_PLAY_TEST_PHOTO: Grid Thirds",
+  "test aid NVF_PLAY_TEST_PHOTO: Hide Player On",
+  { re = 'photo mode: photo saved: .*\.png', label = "the PNG is written" },
+  "test aid NVF_PLAY_TEST_PHOTO: Camera Orbit",
+  "photo mode: closed, the view is back on the player",
+]

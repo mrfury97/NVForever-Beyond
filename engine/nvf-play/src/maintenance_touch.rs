@@ -80,7 +80,8 @@ impl Source {
         match self { Self::Repair(_) => Kind::Repair, Self::Mod(_) => Kind::Mod, Self::Vendor(..) => Kind::Vendor }
     }
     fn first(&self) -> usize {
-        match self { Self::Repair(s) => s.first, Self::Mod(s) => s.first, Self::Vendor(_, v) => v.first }
+        let first = match self { Self::Repair(s) => s.first, Self::Mod(s) => s.first, Self::Vendor(_, v) => v.first };
+        first.min(self.rows().saturating_sub(1))
     }
     fn rows(&self) -> usize {
         match self { Self::Repair(s) => s.offer.parts.len() + 1, Self::Mod(s) => s.offer.choices.len() + 1, Self::Vendor(_, v) => v.rows.len() }

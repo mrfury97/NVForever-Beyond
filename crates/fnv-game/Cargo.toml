@@ -36,6 +36,9 @@ qrcodegen = "1.8"
 fnv-save = { path = "../fnv-save" }
 
 [dev-dependencies]
+# Finds the game data for the game-data tests: a counted skip line without it, a failure
+# with NVF_REQUIRE_GAME_DATA=1 (docs/game-data-tests.md).
+nvf-test-data = { path = "../nvf-test-data" }
 proptest = "1"
 tracing-subscriber = "0.3"
 
@@ -47,11 +50,20 @@ path = "tests/main.rs"
 name = "anim_sound_visibility"
 path = "tests/anim_sound_visibility.rs"
 
+# Silences the panic hook while it probes every extender name (#7895).
+[[test]]
+name = "extender_registry"
+path = "tests/extender_registry.rs"
+
 # Change process-wide state (mod_files' roots, nvse_jg7's combat-music flag,
 # source_compile's mode).
 [[test]]
 name = "anim_folders"
 path = "tests/anim_folders.rs"
+
+[[test]]
+name = "anim_form_folders"
+path = "tests/anim_form_folders.rs"
 
 [[test]]
 name = "mo2_mod_files"
@@ -170,3 +182,12 @@ path = "tests/jg8_file_hashes.rs"
 [[test]]
 name = "pp_devkit_data"
 path = "tests/pp_devkit_data.rs"
+
+# yUI plugin version fixtures own and restore process-wide Data read roots.
+[[test]]
+name = "yui_plugin_version"
+path = "tests/yui_plugin_version.rs"
+
+[[test]]
+name = "ui_hud_template_locus"
+path = "tests/ui_hud_template_locus.rs"

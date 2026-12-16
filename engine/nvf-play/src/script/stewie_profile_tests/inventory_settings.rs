@@ -23,7 +23,7 @@ fn assert_caches(rt: &mut Runtime, parent: f64, child: f64, individual: f64, pha
 }
 
 #[test]
-#[ignore = "process-local roots: run exact selector alone with dedicated NVF_STEWIE_PROFILE_HOME and --test-threads=1"]
+#[ignore = "entered only by stewie_profile_controls_run_each_in_a_fresh_process (process-wide mod-file roots)"]
 fn loaded_inventory_choices_reach_startup_and_restore_without_importing_conflicting_file_values() {
     let files = OwnedInputs::new();
     let original_path = files.data.join("NVSE/Plugins/nvse_stewie_tweaks.ini");

@@ -7,7 +7,8 @@
 //! blended parts and the terrain's blended texture layers count as opaque there
 //! ([`reference_sky_and_terrain_layers`]). Last frame's mask, where each pixel's history
 //! comes from, and light that moved away from FSR's last output mark the history that would
-//! trail (`fsr_reactive.wgsl`).
+//! trail (`fsr_reactive.wgsl`). Particles ([`FsrReactive`]) are drawn a second time over
+//! black ([`particle_layer`]) and are reactive wherever they are or were last frame.
 //! The depth prepass is expanded afterwards for NVForever's screen-space effects.
 //!
 //! What any temporal upscaler needs (camera history and cuts, the render size, jitter and mip
@@ -33,10 +34,11 @@ use bevy::prelude::*;
 use bevy::render::{
     camera::{ExtractedCamera, MipBias, TemporalJitter},
     diagnostic::RecordDiagnostics,
-    render_phase::ViewSortedRenderPhases,
+    sync_world::MainEntity,
+    render_phase::{PhaseItem, ViewSortedRenderPhases},
     renderer::{RenderAdapter, RenderContext, RenderDevice, RenderQueue, ViewQuery},
     view::{prepare_view_targets, ExtractedView, ViewDepthStencilTexture, ViewTarget},
-    Render, RenderApp, RenderSystems,
+    Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
 };
 use wgpu::util::DeviceExt;
 use wgpu_ffx::{FsrContext, FsrContextFlags, FsrContextInfo, FsrDispatchFlags, FsrDispatchInfo, FsrView};
@@ -82,6 +84,35 @@ impl Default for FsrUpscaling {
 }
 
 pub struct FsrPlugin;
+
+/// A mesh FSR keeps little history for wherever it draws, now or last frame: the particle
+/// systems (particles.rs, effect_particles.rs).
+///
+/// A particle is a blended quad in no prepass: the motion vector under it is the ground's,
+/// so FSR's history at a pixel a particle covered last frame still holds the particle. The
+/// colour-difference masks (`fsr_reactive.wgsl`) keep the history of a blended shape that
+/// stays on the surface behind it (a neon tube), and the flames of a fire, overlapping and
+/// replacing one another, read as such a shape: each flame left a trail of copies of itself
+/// a few frames long, worst with frame generation's real-frame cap (about 71 fps at 144 Hz)
+/// [observed 2026-12-12: a tire campfire's flames drawn as rows of four or more copies with
+/// FSR 3.1 Quality and frame generation on; single flames with FSR off]. Marked meshes are
+/// drawn again over black ([`particle_layer`]); the masks make their pixels, and the pixels
+/// their history comes from, reactive by the transparent phase's presence there (AMD's advice
+/// for particles: a reactive value by the particle's share, below 1 [documented: AMD's FSR
+/// 3.1 guide, "Reactive mask"]).
+#[derive(Component, Clone, Copy, Default)]
+pub struct FsrReactive;
+
+/// The main-world entities with [`FsrReactive`], this frame: a mesh is not copied into the
+/// render world (its phase items name it by its main entity), so the mark is carried over as a
+/// set.
+#[derive(Resource, Default)]
+struct ReactiveEntities(bevy::platform::collections::HashSet<MainEntity>);
+
+fn extract_reactive(mut set: ResMut<ReactiveEntities>, marked: Extract<Query<Entity, With<FsrReactive>>>) {
+    set.0.clear();
+    set.0.extend(marked.iter().map(MainEntity::from));
+}
 
 /// What is added to log2(render / display) for the texture mip bias: AMD's −1 [documented:
 /// AMD's FSR 3.1 guide], or `NVF_FSR_MIP_BIAS_OFFSET` for comparisons (a diagnostic).
@@ -148,6 +179,8 @@ impl Plugin for FsrPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
             .init_resource::<FsrRenderer>()
+            .init_resource::<ReactiveEntities>()
+            .add_systems(ExtractSchedule, extract_reactive)
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareViews).after(prep::prepare).before(prepare_view_targets))
             .add_systems(
                 Core3d,
@@ -165,6 +198,7 @@ impl Plugin for FsrPlugin {
                     .after(bevy::pbr::main_transmissive_pass_3d)
                     .before(main_transparent_pass_3d),
             )
+            .add_systems(Core3d, particle_layer.in_set(Core3dSystems::MainPass).after(main_transparent_pass_3d))
             .add_systems(
                 Core3d,
                 fsr_pass
@@ -349,9 +383,12 @@ pub(crate) struct PreparedFsr {
     history_luma: wgpu::Texture,
     /// FSR's jitter this frame, for the masks (render pixels, AMD's sign).
     mask_jitter: wgpu::Buffer,
+    /// The [`FsrReactive`] meshes alone over black, this frame ([`particle_layer`]).
+    particle_layer: wgpu::Texture,
     dispatch_logged: AtomicBool,
     reference_logged: AtomicBool,
     sky_logged: AtomicBool,
+    particles_logged: AtomicBool,
 }
 
 /// FSR's part of the view preparation, after the common one (`upscaler::prep::prepare`, which
@@ -415,10 +452,13 @@ fn on_off(on: bool) -> &'static str {
 /// FSR's own textures, in [`PreparedFsr`]'s order: the opaque copy (display-sized like the
 /// depth attachment it is drawn with, [`reference_sky_and_terrain_layers`]; only the render
 /// rectangle is used), the masks, the two presences, the light change, the history luminance
-/// and the dilation targets. Its buffers are the mask jitter and the reconstructed depth.
+/// and the dilation targets, then the particle layer (display-sized like the opaque copy, for
+/// the same depth attachment, [`particle_layer`]). The presences hold the transparent phase's
+/// presence in red and the particles' in green. Its buffers are the mask jitter and the
+/// reconstructed depth.
 /// The dilation targets and the reconstructed depth are the port's alone: through a
 /// FidelityFX API library they are not made, and [`api_depth_texture`] is.
-pub(crate) fn fsr_textures(render_size: UVec2, output_size: UVec2) -> [Allocation; 9] {
+pub(crate) fn fsr_textures(render_size: UVec2, output_size: UVec2) -> [Allocation; 10] {
     let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
     let storage = sampled | wgpu::TextureUsages::STORAGE_BINDING;
     let attachment = sampled | wgpu::TextureUsages::RENDER_ATTACHMENT;
@@ -427,12 +467,13 @@ pub(crate) fn fsr_textures(render_size: UVec2, output_size: UVec2) -> [Allocatio
         texture("fsr_opaque", output_size, wgpu::TextureFormat::Rgba16Float, attachment | wgpu::TextureUsages::COPY_DST),
         texture("fsr_reactive", render_size, wgpu::TextureFormat::R8Unorm, attachment),
         texture("fsr_transparency_and_composition", render_size, wgpu::TextureFormat::R8Unorm, attachment),
-        texture("fsr_transparency_presence", render_size, wgpu::TextureFormat::R8Unorm, attachment | wgpu::TextureUsages::COPY_DST),
-        texture("fsr_transparency_presence", render_size, wgpu::TextureFormat::R8Unorm, attachment | wgpu::TextureUsages::COPY_DST),
+        texture("fsr_transparency_presence", render_size, wgpu::TextureFormat::Rg8Unorm, attachment | wgpu::TextureUsages::COPY_DST),
+        texture("fsr_transparency_presence", render_size, wgpu::TextureFormat::Rg8Unorm, attachment | wgpu::TextureUsages::COPY_DST),
         texture("fsr_light_change", render_size, wgpu::TextureFormat::R16Float, attachment),
         texture("fsr_history_luma", render_size, wgpu::TextureFormat::R16Float, attachment | wgpu::TextureUsages::COPY_DST),
         texture("fsr_dilated_depth", render_size, wgpu::TextureFormat::R32Float, storage),
         texture("fsr_dilated_motion", render_size, wgpu::TextureFormat::Rg16Float, storage),
+        texture("fsr_particle_layer", output_size, wgpu::TextureFormat::Rgba16Float, attachment),
     ]
 }
 
@@ -478,9 +519,9 @@ impl PreparedFsr {
     #[allow(clippy::too_many_arguments)]
     fn new(port: &mut Option<FsrContext>, device: &RenderDevice, queue: &RenderQueue, render_size: UVec2, output_size: UVec2, jitter: Vec2, asked_metalfx: bool) -> Self {
         let device = device.wgpu_device();
-        let [opaque, reactive, composition, presence_0, presence_1, light_change, history_luma, dilated_depth, dilated_motion] = fsr_textures(render_size, output_size);
-        let [opaque, reactive, composition, presence_0, presence_1, light_change, history_luma] =
-            [opaque, reactive, composition, presence_0, presence_1, light_change, history_luma].map(|a| a.create(device));
+        let [opaque, reactive, composition, presence_0, presence_1, light_change, history_luma, dilated_depth, dilated_motion, particle_layer] = fsr_textures(render_size, output_size);
+        let [opaque, reactive, composition, presence_0, presence_1, light_change, history_luma, particle_layer] =
+            [opaque, reactive, composition, presence_0, presence_1, light_change, history_luma, particle_layer].map(|a| a.create(device));
         // A FidelityFX API library in the game's folder upscales when it gives a context;
         // otherwise, and with none there, the port.
         let api = crate::ffx_api::library().and_then(|library| match crate::ffx_api::Upscaler::new(library, device, render_size.to_array(), output_size.to_array()) {
@@ -523,6 +564,8 @@ impl PreparedFsr {
             dispatch_logged: AtomicBool::new(false),
             reference_logged: AtomicBool::new(false),
             sky_logged: AtomicBool::new(false),
+            particles_logged: AtomicBool::new(false),
+            particle_layer,
             opaque, reactive, composition,
             presence: [presence_0, presence_1],
             presence_written: AtomicUsize::new(0),
@@ -605,6 +648,65 @@ fn reference_sky_and_terrain_layers(
             info!("FSR reactive reference: {draws} {one} draws over the opaque copy");
         }
     }
+}
+
+/// The [`FsrReactive`] meshes (the particle systems) drawn again, alone, over black, after
+/// the transparent phase: the same draws, with the same pipelines and depth buffer (which
+/// hides a particle behind a wall as it did), so the layer holds each particle's share of
+/// the pixel. A blended particle adds its coverage to the layer's alpha; an additive one adds
+/// its colour only (Bevy's `AlphaMode::Add` writes no alpha). The masks read both
+/// (`fsr_reactive.wgsl` `presence_pass`). Cleared every frame FSR's masks are made, with or
+/// without particles.
+fn particle_layer(
+    world: &World,
+    view: ViewQuery<(&ExtractedCamera, &ExtractedView, &ViewDepthStencilTexture, &PreparedFsr, Option<&MainPassResolutionOverride>)>,
+    phases: Res<ViewSortedRenderPhases<Transparent3d>>,
+    reactive: Res<ReactiveEntities>,
+    mut ctx: RenderContext,
+) {
+    let view_entity = view.entity();
+    let (camera, extracted, depth, fsr, resolution) = view.into_inner();
+    if fsr.through_metalfx() {
+        return;
+    }
+    let runs = phases.get(&extracted.retained_view_entity).map(|phase| reactive_runs(phase.items.values().map(|item| reactive.0.contains(&item.main_entity())))).unwrap_or_default();
+    let target = fsr.particle_layer.create_view(&default());
+    let mut pass = ctx.begin_tracked_render_pass(wgpu::RenderPassDescriptor {
+        label: Some("fsr_reactive_particle_layer"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &target, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
+        depth_stencil_attachment: if runs.is_empty() { None } else { Some(depth.get_attachment(wgpu::StoreOp::Store)) },
+        timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+    });
+    let Some(phase) = phases.get(&extracted.retained_view_entity).filter(|_| !runs.is_empty()) else { return };
+    if let Some(viewport) = Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution) {
+        pass.set_camera_viewport(&viewport);
+    }
+    let draws: usize = runs.iter().map(|run| run.len()).sum();
+    for run in runs {
+        if let Err(error) = phase.render_range(&mut pass, world, view_entity, run) {
+            error!("FSR reactive particles: not drawn: {error:?}");
+            return;
+        }
+    }
+    if !fsr.particles_logged.swap(true, Ordering::Relaxed) {
+        info!("FSR reactive particles: {draws} particle draws in the reactive layer");
+    }
+}
+
+/// The runs of consecutive marked items, in the phase's order: each is drawn with one
+/// `render_range`, so the particles keep their sorted order among themselves.
+fn reactive_runs(marked: impl Iterator<Item = bool>) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (index, marked) in marked.enumerate() {
+        if !marked {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if run.end == index => run.end = index + 1,
+            _ => runs.push(index..index + 1),
+        }
+    }
+    runs
 }
 
 /// The indices of the sorted transparent items whose sort keys `in_band` takes. The phase
@@ -818,11 +920,12 @@ impl AuxiliaryPipelines {
             ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None,
         };
         // fsr_reactive.wgsl's first pass: the opaque copy and the finished frame, motion, FSR's
-        // last output luminance, a linear sampler and the jitter; its second: motion, last
-        // presence, the sampler, and the first pass's presence and light change.
+        // last output luminance, a linear sampler, the jitter and the particle layer; its
+        // second: motion, last presence, the sampler, and the first pass's presence and light
+        // change.
         let sampler_entry = wgpu::BindGroupLayoutEntry { binding: 5, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
         let presence_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("fsr_presence_layout"), entries: &[
-            texture_entry(0), texture_entry(1), texture_entry(2), texture_entry(4), sampler_entry,
+            texture_entry(0), texture_entry(1), texture_entry(2), texture_entry(4), sampler_entry, texture_entry(9),
             wgpu::BindGroupLayoutEntry { binding: 6, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
         ] });
         let reactive_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("fsr_reactive_layout"), entries: &[
@@ -830,7 +933,7 @@ impl AuxiliaryPipelines {
         ] });
         let mask = (wgpu::TextureFormat::R8Unorm, wgpu::ColorWrites::ALL);
         Self {
-            presence: prep::fullscreen_pipeline(device, "fsr_presence", include_str!("fsr_reactive.wgsl"), &presence_layout, "presence_pass", &[mask, (wgpu::TextureFormat::R16Float, wgpu::ColorWrites::ALL)]),
+            presence: prep::fullscreen_pipeline(device, "fsr_presence", include_str!("fsr_reactive.wgsl"), &presence_layout, "presence_pass", &[(wgpu::TextureFormat::Rg8Unorm, wgpu::ColorWrites::ALL), (wgpu::TextureFormat::R16Float, wgpu::ColorWrites::ALL)]),
             reactive: prep::fullscreen_pipeline(device, "fsr_reactive", include_str!("fsr_reactive.wgsl"), &reactive_layout, "fragment", &[mask, mask]),
             history_luma: prep::fullscreen_pipeline(device, "fsr_history_luma", include_str!("fsr_fallback.wgsl"), &common.fallback_layout, "luma", &[(wgpu::TextureFormat::R16Float, wgpu::ColorWrites::ALL)]),
             presence_layout, reactive_layout,
@@ -850,7 +953,7 @@ impl AuxiliaryPipelines {
         }
         let view = |texture: &wgpu::Texture| texture.create_view(&default());
         let (opaque, color, motion, previous, history) = (view(&fsr.opaque), view(color), view(motion), view(previous), view(&fsr.history_luma));
-        let (presence, change) = (view(&fsr.presence[written]), view(&fsr.light_change));
+        let (presence, change, particles) = (view(&fsr.presence[written]), view(&fsr.light_change), view(&fsr.particle_layer));
         let attachment = |view| Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } });
         let draw = |encoder: &mut wgpu::CommandEncoder, label, attachments: &[Option<wgpu::RenderPassColorAttachment>], pipeline, group| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -869,6 +972,7 @@ impl AuxiliaryPipelines {
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&history) },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&common.sampler) },
             wgpu::BindGroupEntry { binding: 6, resource: fsr.mask_jitter.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&particles) },
         ] });
         draw(encoder, "fsr_presence", &[attachment(&presence), attachment(&change)], &self.presence, &group);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("fsr_reactive_group"), layout: &self.reactive_layout, entries: &[
@@ -941,6 +1045,14 @@ mod tests {
         assert!(FsrCamera { play_state: Some(Playing), ..next(Dialogue) }.cut_from(&FsrCamera { play_state: Some(Dialogue), ..playing }));
         assert!(next(Loading).cut_from(&playing));
         assert!(!next(Playing).cut_from(&playing));
+    }
+
+    #[test]
+    fn particle_draws_are_drawn_in_runs_in_the_phase_order() {
+        let marked = |s: &str| reactive_runs(s.chars().map(|c| c == 'p'));
+        assert_eq!(marked(""), Vec::<Range<usize>>::new());
+        assert_eq!(marked("mmm"), Vec::<Range<usize>>::new());
+        assert_eq!(marked("ppmpmmppp"), vec![0..2, 3..4, 6..9]);
     }
 
     #[test]
@@ -1028,17 +1140,18 @@ mod tests {
         let attachment = sampled | wgpu::TextureUsages::RENDER_ATTACHMENT;
         let storage = sampled | wgpu::TextureUsages::STORAGE_BINDING;
         let copy_dst = wgpu::TextureUsages::COPY_DST;
-        use wgpu::TextureFormat::{R16Float, R32Float, R8Unorm, Rg16Float, Rgba16Float};
+        use wgpu::TextureFormat::{R16Float, R32Float, R8Unorm, Rg16Float, Rg8Unorm, Rgba16Float};
         let expected = [
             ("fsr_opaque", output, Rgba16Float, attachment | copy_dst),
             ("fsr_reactive", render, R8Unorm, attachment),
             ("fsr_transparency_and_composition", render, R8Unorm, attachment),
-            ("fsr_transparency_presence", render, R8Unorm, attachment | copy_dst),
-            ("fsr_transparency_presence", render, R8Unorm, attachment | copy_dst),
+            ("fsr_transparency_presence", render, Rg8Unorm, attachment | copy_dst),
+            ("fsr_transparency_presence", render, Rg8Unorm, attachment | copy_dst),
             ("fsr_light_change", render, R16Float, attachment),
             ("fsr_history_luma", render, R16Float, attachment | copy_dst),
             ("fsr_dilated_depth", render, R32Float, storage),
             ("fsr_dilated_motion", render, Rg16Float, storage),
+            ("fsr_particle_layer", output, Rgba16Float, attachment),
         ];
         let actual: Vec<_> = fsr_textures(render, output).iter().map(|a| (a.label, a.size, a.format, a.usage)).collect();
         assert_eq!(actual, expected);

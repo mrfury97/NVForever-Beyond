@@ -1,0 +1,11 @@
+[[scenario]]
+name = "fsr-dropdown"
+source = "docs/design/fsr-upscaling.md: the native dropdown presents the five upscaling qualities and keyboard selection applies Balanced"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/settings.rs", "engine/nvforever/src/graphics.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "fsr-dropdown-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:19", NVF_PLAY_TEST_SETTINGS = "11:fsr-upscaling=Quality,11.5:select:upscaler-quality", NVF_PLAY_TEST_PAUSE_MENU = "12:pick,13:down,14:shot,15:pick" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--fsr", "off", "--no-voice", "--no-lodgen"]
+run_seconds = 21
+note = "since #2198's play-test the one Upscaling list of 11 is two rows, Upscaler (Off, FSR 3.1, DLSS) and Upscaling mode (Native AA, Quality, Balanced, Performance, Ultra Performance; engine/nvforever/src/settings.rs). fsr-upscaling=Quality (the older key, still taken by the test aid) turns FSR Quality on and shows the Upscaler row; select:upscaler-quality moves to the quality row, whose list of 5 opens with Quality chosen, so Down and Enter still take Balanced. The pick is logged under the quality row's key"
+expect = ["pause menu: the list of 5 choice(s) open", "pause menu: screenshot pause_settings.png", "settings: fsr-upscaling Quality", "settings: upscaler-quality Balanced", "FSR 3.1.4: Balanced"]
+forbid = ["FSR dispatch failed", "FSR 3.1 unavailable", "Shader validation error", "Validation Error"]

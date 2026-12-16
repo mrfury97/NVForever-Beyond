@@ -136,10 +136,20 @@ impl Idle {
     }
 
     /// Bits 0x40 and 0x80 of the group byte, kept raw. xEdit labels 0x40 "Loose Idle"
-    /// and prints "Must return a file" when 0x80 is clear [documented]; what the engine
-    /// does with them is open (docs/spec-notes/animation.md §5).
+    /// and prints "Must return a file" when 0x80 is clear [documented]; the walks read 0x80
+    /// ([`Idle::must_return_file`]); what the engine does with 0x40 is open
+    /// (docs/spec-notes/animation.md §5).
     pub fn group_high_bits(&self) -> Option<u8> {
         self.group_raw.map(|g| g & 0xC0)
+    }
+
+    /// Whether "Must Return a File" is checked: bit 0x80 of the group byte clear, as
+    /// xEdit prints it [documented: xEdit wbIdleAnam]; a record without DATA leaves it
+    /// checked. An idle the tree's walk picks that names no file is then passed over for
+    /// its next sibling; unchecked, nothing is played [documented: GECK wiki Idle
+    /// Animations; docs/spec-notes/idles.md §9].
+    pub fn must_return_file(&self) -> bool {
+        self.group_raw.is_none_or(|g| g & 0x80 == 0)
     }
 
     pub fn model_kind(&self) -> ModelKind {

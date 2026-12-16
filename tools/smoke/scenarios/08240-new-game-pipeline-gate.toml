@@ -1,0 +1,20 @@
+[[scenario]]
+name = "new-game-pipeline-gate"
+source = "#7294 (player report): New Game showed a flat brown view; the world camera is off behind the main menu (#4918), so the house's pipelines compile only after New Game, and a film skipped at once let the opening run without them. Now the opening waits behind the film's black, then a loading screen while any compiles, until the pipeline gate is passed (engine/nvf-play/src/intro.rs)"
+areas = ["main-menu"]
+paths = ["engine/nvf-play/src/intro.rs", "engine/nvforever/src/pipeline_gate.rs"]
+env = { NVFOREVER_HOME = "opening-gate-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MAIN_MENU = "6:new", NVF_PLAY_TEST_INTRO_SKIP = "0.5" }
+args = ["--play", "--menu", "--no-voice"]
+run_seconds = 24
+expect = [
+  "main menu: New Game",
+  { re = 'intro: skipped at 0\.\d s', label = "the film is skipped at once (test aid)" },
+  { re = 'intro: pipeline gate passed', count = 1, label = "the opening waits for the world's pipelines" },
+  { text = "intro: the opening begins", count = 1, label = "then it begins" },
+  "new game: VCG00 started at stage 0",
+]
+order = [["main menu: New Game", "intro: skipped at", "intro: pipeline gate passed", "intro: the opening begins", "new game: VCG00 started at stage 0"]]
+forbid = [
+  { re = 'intro: \d+ pipelines not ready after', label = "the opening does not go on without its pipelines" },
+  { re = 'ERROR .*(InvalidViewQuery|panic)', label = "no render error" },
+]

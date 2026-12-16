@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-companion-cass-vengeance"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/companion-cass-vengeance.actions.json: Heartache by the Number (VCassCompanion), the revenge path: Cass chooses vengeance (40)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/companion-cass-vengeance.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/companion-cass-vengeance.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Cass hired.var.bCassHired", equals = 1, label = "companion-cass-vengeance, milestone: Cass hired: var.bCassHired = 1" },
+  { json = "observations.?label=milestone: Cass hired.var.bHumanoidInParty", equals = 1, label = "companion-cass-vengeance, milestone: Cass hired: var.bHumanoidInParty = 1" },
+  { json = "observations.?label=milestone: Cass hired.var.nCurrentFollowers", equals = 1, label = "companion-cass-vengeance, milestone: Cass hired: var.nCurrentFollowers = 1" },
+  { json = "observations.?label=milestone: Heartache by the Number started (stage 10).stage", equals = 10, label = "companion-cass-vengeance, milestone: Heartache by the Number started (stage 10): stage = 10" },
+  { json = "observations.?label=milestone: Heartache by the Number started (stage 10).var.iCaravanQuestStages", equals = 1, label = "companion-cass-vengeance, milestone: Heartache by the Number started (stage 10): var.iCaravanQuestStages = 1" },
+  { json = "observations.?label=milestone: Heartache by the Number started (stage 10).objective.10.displayed", equals = true, label = "companion-cass-vengeance, milestone: Heartache by the Number started (stage 10): objective.10.displayed = true" },
+  { json = "observations.?label=final: VCassCompanion 40.stage", equals = 40, label = "companion-cass-vengeance, final: VCassCompanion 40: stage = 40" },
+  { json = "observations.?label=final: VCassCompanion 40.done.40", equals = true, label = "companion-cass-vengeance, final: VCassCompanion 40: done.40 = true" },
+  { json = "observations.?label=final: VCassCompanion 40.objective.80.displayed", equals = true, label = "companion-cass-vengeance, final: VCassCompanion 40: objective.80.displayed = true" },
+  { json = "observations.?label=final: VCassCompanion 40.objective.90.displayed", equals = true, label = "companion-cass-vengeance, final: VCassCompanion 40: objective.90.displayed = true" },
+  { json = "steps.*.error", count = 0, label = "companion-cass-vengeance: no step fails" },
+  { json = "given_errors.*", count = 0, label = "companion-cass-vengeance: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

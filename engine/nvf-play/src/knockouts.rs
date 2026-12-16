@@ -11,7 +11,8 @@
 //! also limb damage on a part holding 1 % of the actor's health, so a hit of a few
 //! points cripples it; docs/spec-notes/crippled-limbs.md), and with `:crit` as a critical
 //! hit, which gives the weapon's critical effect (an energy weapon's disintegration:
-//! docs/spec-notes/ash-piles.md); with `:by=<reference>` that actor hits instead of the
+//! docs/spec-notes/ash-piles.md); with `:at=<location>` where it struck, as
+//! `GetHitLocation` numbers it (7 the left leg; else 0, the torso); with `:by=<reference>` that actor hits instead of the
 //! player (`player` as the reference hits the player; the difficulty's smoke,
 //! docs/spec-notes/difficulty.md §4) [test aid].
 
@@ -72,6 +73,8 @@ pub struct TestHit {
     pub critical: bool,
     /// `:by=<reference>`: the attacker, else the player.
     pub by: Option<String>,
+    /// `:at=<location>`: where it struck (`GetHitLocation`'s numbering), else 0.
+    pub location: i32,
 }
 
 /// The aid's hits still to come, soonest first.
@@ -89,14 +92,18 @@ pub fn parse_hits(v: &str) -> Result<Vec<TestHit>, String> {
             let limb = parts.iter().position(|p| p.starts_with("limb=")).map(|i| parts.remove(i)["limb=".len()..].to_string());
             let critical = parts.iter().position(|p| p.eq_ignore_ascii_case("crit")).map(|i| parts.remove(i)).is_some();
             let by = parts.iter().position(|p| p.starts_with("by=")).map(|i| parts.remove(i)["by=".len()..].to_string());
+            let location = match parts.iter().position(|p| p.starts_with("at=")).map(|i| parts.remove(i)["at=".len()..].to_string()) {
+                Some(l) => l.parse::<i32>().map_err(|_| format!("{item:?}: bad location {l:?}"))?,
+                None => 0,
+            };
             let (t, target, damage, weapon) = match parts.as_slice() {
                 [t, r, d] => (t, r, d, None),
                 [t, r, d, w] => (t, r, d, Some(w.to_string())),
-                _ => return Err(format!("{item:?}: expected <seconds>:<reference>:<damage>[:<weapon>][:limb=<condition>][:crit]")),
+                _ => return Err(format!("{item:?}: expected <seconds>:<reference>:<damage>[:<weapon>][:limb=<condition>][:at=<location>][:crit]")),
             };
             let at = t.parse::<f32>().map_err(|_| format!("{item:?}: bad seconds {t:?}"))?;
             let damage = damage.parse::<f32>().map_err(|_| format!("{item:?}: bad damage {damage:?}"))?;
-            Ok(TestHit { at, target: target.to_string(), damage, weapon, limb, critical, by })
+            Ok(TestHit { at, target: target.to_string(), damage, weapon, limb, critical, by, location })
         })
         .collect::<Result<Vec<_>, String>>()?;
     out.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -146,7 +153,7 @@ fn test_hits(
             None => None,
         };
         let crit = combat.as_deref().filter(|_| h.critical).and_then(|c| crate::combat::crit_effect(c, weapon));
-        let info = HitInfo { attacker: Some(by), weapon, location: 0, critical: h.critical, limb, ..HitInfo::default() };
+        let info = HitInfo { attacker: Some(by), weapon, location: h.location, critical: h.critical, limb, ..HitInfo::default() };
         let r = apply_hit(script.as_deref_mut(), &mut sim, target, h.damage, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &[], false, crit);
         // A hit on a limb that kills, or lands on the corpse, may dismember it as a shot
         // there would (docs/spec-notes/dismemberment.md §4).
@@ -190,7 +197,7 @@ fn report_news(mut script: Option<ResMut<ScriptState>>, sim: Res<SimState>, mut 
         }
     }
     for n in rt.game.take_knockout_news() {
-        let name = sim.ref_name(Some(&rt.game), n.actor.0).map_or_else(|| n.actor.to_string(), str::to_string);
+        let name = sim.ref_name(Some(&rt.game), n.actor.0).map_or_else(|| n.actor.to_string(), std::borrow::Cow::into_owned);
         match n.what {
             Happened::Up => {
                 stats.got_up += 1;
@@ -228,7 +235,7 @@ mod tests {
     #[test]
     fn hits_parse_in_time_order() {
         let h = parse_hits("6:GSSunnySmilesREF:30:WeapNVBoxingGloves, 4:0x00104E87:500").unwrap();
-        assert_eq!(h[0], TestHit { at: 4.0, target: "0x00104E87".into(), damage: 500.0, weapon: None, limb: None, critical: false, by: None });
+        assert_eq!(h[0], TestHit { at: 4.0, target: "0x00104E87".into(), damage: 500.0, weapon: None, limb: None, critical: false, by: None, location: 0 });
         assert_eq!(h[1].weapon.as_deref(), Some("WeapNVBoxingGloves"));
         let h = parse_hits("5:GSChetRef:1000:limb=RightAttackCondition,6:GSChetRef:1:Weap10mmPistol:limb=LeftMobilityCondition").unwrap();
         assert_eq!((h[0].weapon.as_deref(), h[0].limb.as_deref()), (None, Some("RightAttackCondition")));
@@ -237,6 +244,9 @@ mod tests {
         assert!(h[0].critical && h[0].weapon.as_deref() == Some("WeapLaserRifle"));
         let h = parse_hits("7:player:10:by=GSSunnySmilesREF").unwrap();
         assert_eq!((h[0].target.as_str(), h[0].by.as_deref(), h[0].damage), ("player", Some("GSSunnySmilesREF"), 10.0));
+        let h = parse_hits("6:EasyPeteRef:5:limb=LeftMobilityCondition:at=7").unwrap();
+        assert_eq!((h[0].limb.as_deref(), h[0].location, h[0].damage), (Some("LeftMobilityCondition"), 7, 5.0));
+        assert!(parse_hits("6:EasyPeteRef:5:at=leg").is_err());
         assert!(parse_hits("4:x").is_err());
         assert!(parse_hits("a:x:1").is_err());
     }

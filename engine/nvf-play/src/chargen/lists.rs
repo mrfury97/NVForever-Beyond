@@ -10,7 +10,7 @@
 //! - Lengths are in the interface's units from the top left of the menus' 1024 × 800
 //!   rectangle, centred on the screen.
 
-use super::draw::{Align, Ctx, Which, BODY_H, THICK};
+use super::draw::{Align, Ctx, Which, BODY_H, LINE_PITCH, THICK};
 use crate::interface::{amber, at, u};
 use bevy::prelude::*;
 use crate::ui_pointer::Button;
@@ -136,6 +136,11 @@ pub enum ListButton {
     Done,
     ScrollUp,
     ScrollDown,
+    /// The trait menu's description box (the wheel over it scrolls its text) and the arrows
+    /// at its right [design: #6552].
+    Text,
+    TextUp,
+    TextDown,
     /// An attribute row's "+" and "−".
     Plus(usize),
     Minus(usize),
@@ -151,6 +156,9 @@ pub struct ListMenu {
     pub sheet: Sheet,
     pub selected: usize,
     pub scroll: usize,
+    /// The trait description's first line shown: a text longer than its box scrolls, as
+    /// the level-up menu's ([`crate::levelup`]) [design: #6552].
+    pub text_scroll: usize,
     /// The button under the pointer (drawn with its box).
     pub hover: Option<ListButton>,
 }
@@ -182,6 +190,7 @@ pub struct ListView {
     pub rows: Vec<RowView>,
     pub selected: usize,
     pub scroll: usize,
+    pub text_scroll: usize,
     pub icon: Option<String>,
     pub info: String,
     pub counter: String,
@@ -192,9 +201,11 @@ pub struct ListView {
 impl ListMenu {
     /// The menu for `code` (1048 or 1084), from the player as the game holds them; 1048
     /// is the attributes page when AddSPECIALPoints opened it, or the character
-    /// revision's SetSPECIALPoints (#1031).
+    /// revision's SetSPECIALPoints (#1031). 1074, the Vigor Tester's, is the attributes
+    /// page too: drawn here only when the machine's model could not be (#6085).
     pub fn open(code: u16, g: &mut Game) -> ListMenu {
-        let sheet = if code == menus::TAG_SKILLS && matches!(g.ui.special, Some(SpecialMenu::Add(_) | SpecialMenu::Set(_))) {
+        let special = code == menus::LOVE_TESTER || (code == menus::TAG_SKILLS && matches!(g.ui.special, Some(SpecialMenu::Add(_) | SpecialMenu::Set(_))));
+        let sheet = if special {
             let s = SpecialSheet::for_menu(g);
             Sheet::Special { now: s, start: s }
         } else if code == menus::TAG_SKILLS {
@@ -205,7 +216,7 @@ impl ListMenu {
             let allowed = s.traits.iter().map(|&t| chargen::requirements_met(g, t)).collect();
             Sheet::Traits { now: s.clone(), start: s, allowed }
         };
-        ListMenu { code, sheet, selected: 0, scroll: 0, hover: None }
+        ListMenu { code, sheet, selected: 0, scroll: 0, text_scroll: 0, hover: None }
     }
 
     pub fn rows(&self) -> usize {
@@ -255,6 +266,10 @@ impl ListMenu {
         if i >= self.rows() {
             return;
         }
+        // Another row's text starts at its top.
+        if i != self.selected {
+            self.text_scroll = 0;
+        }
         self.selected = i;
         let v = self.visible();
         if i < self.scroll {
@@ -276,6 +291,12 @@ impl ListMenu {
     pub fn scroll_by(&mut self, by: i32) {
         let most = self.rows().saturating_sub(self.visible()) as i32;
         self.scroll = (self.scroll as i32 + by).clamp(0, most) as usize;
+    }
+
+    /// Scroll the description by `by` lines, `most` being how far its text reaches past the
+    /// box (as last drawn, [`spawn`]'s answer).
+    pub fn scroll_text(&mut self, by: i32, most: usize) {
+        self.text_scroll = (self.text_scroll.min(most) as i32 + by).clamp(0, most as i32) as usize;
     }
 
     /// Tag or untag, take or give back the chosen row; on the attributes page raise it.
@@ -425,7 +446,7 @@ impl ListMenu {
                 )
             }
         };
-        ListView { code: self.code, labels: crate::pad::labels(), attributes: self.attributes(), title, rows, selected: self.selected, scroll: self.scroll, icon, info, counter, done: self.can_finish(), hover: self.hover }
+        ListView { code: self.code, labels: crate::pad::labels(), attributes: self.attributes(), title, rows, selected: self.selected, scroll: self.scroll, text_scroll: self.text_scroll, icon, info, counter, done: self.can_finish(), hover: self.hover }
     }
 }
 
@@ -503,30 +524,40 @@ pub fn marker(rows: usize, visible: usize, first: usize, list_h: f32) -> Option<
 
 // ---- drawing ---------------------------------------------------------------------------------
 
-/// Spawn the menu under `root` (a full-screen node).
-pub fn spawn(root: &mut ChildSpawnerCommands, v: &ListView, c: &mut Ctx) {
+/// Spawn the menu under `root` (a full-screen node). How many lines the description reaches
+/// past its box (0 when it fits, and on the menus whose box does not scroll).
+pub fn spawn(root: &mut ChildSpawnerCommands, v: &ListView, c: &mut Ctx) -> usize {
+    let mut most = 0;
     let s = shape(v.code, v.attributes);
     let bright = amber(255.0);
     let main = Node { width: u(MAIN.x), height: u(MAIN.y), ..default() };
     root.spawn(main).with_children(|p| {
         // The headline: the short line, the title, the long line, a line fading down at
-        // each end.
-        c.line(p, 0.0, 0.0, HEAD_LINE, THICK, bright);
-        c.fade(p, 0.0, 0.0, HEAD_CORNER, false, bright);
-        let w = c.text(p, Which::Title, &v.title, TITLE_X, TITLE_Y, Align::Left, bright);
-        let h2 = TITLE_X + w + 20.0;
-        c.line(p, h2, 0.0, MAIN.x - h2, THICK, bright);
-        c.fade(p, MAIN.x - THICK, 0.0, HEAD_CORNER, false, bright);
+        // each end. Sharp: one drawing (`Ctx::headline`); the game's font keeps upstream's
+        // pieces.
+        if c.sharp() {
+            let w = c.text(p, Which::Title, &v.title, TITLE_X, TITLE_Y, Align::Left, bright);
+            let h2 = TITLE_X + w + 20.0;
+            c.headline(p, 0.0, 0.0, MAIN.x, (HEAD_LINE, h2), HEAD_CORNER, bright);
+        } else {
+            c.line(p, 0.0, 0.0, HEAD_LINE, THICK, bright);
+            c.fade(p, 0.0, 0.0, HEAD_CORNER, false, bright);
+            let w = c.text(p, Which::Title, &v.title, TITLE_X, TITLE_Y, Align::Left, bright);
+            let h2 = TITLE_X + w + 20.0;
+            c.line(p, h2, 0.0, MAIN.x - h2, THICK, bright);
+            c.fade(p, MAIN.x - THICK, 0.0, HEAD_CORNER, false, bright);
+        }
         list(p, c, v, &s);
         // The chosen row's picture.
         if let Some(icon) = v.icon.as_deref() {
             let [x, y, size] = s.icon;
             c.image(p, icon, at(x, y, size, size), bright, ());
         }
-        info(p, c, v, &s);
+        most = info(p, c, v, &s);
         buttons(p, c, v, &s);
         c.bottom_bracket(p, 0.0, MAIN.y, MAIN.x, bright);
     });
+    most
 }
 
 fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &ListView, s: &Shape) {
@@ -534,12 +565,24 @@ fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &ListView, s: &Shape) {
     let [x, y, w] = s.list;
     let h = s.visible as f32 * ROW_H;
     let node = Node { overflow: Overflow::clip(), ..at(x, y, w, h) };
+    let bar = marker(v.rows.len(), s.visible, v.scroll, h);
+    // Sharp: the menus' scroll bar, outside the list's clip so its glow is whole; its ends
+    // still take the clicks.
+    let sharp = c.sharp();
+    if sharp && bar.is_some() {
+        c.sharp_scrollbar(p, x, y, BAR_W, h, bar, bright);
+    }
     p.spawn(node).with_children(|l| {
-        if let Some((my, mh)) = marker(v.rows.len(), s.visible, v.scroll, h) {
-            c.image(l, "arrow_up.dds", at(0.0, 0.0, BAR_W, BAR_ARROW), bright, (Button, ListButton::ScrollUp));
-            c.image(l, "arrow_down.dds", at(0.0, h - BAR_ARROW, BAR_W, BAR_ARROW), bright, (Button, ListButton::ScrollDown));
-            if c.image(l, "vert_marker.dds", at(12.0, my, 6.0, mh), bright, ()).is_none() {
-                l.spawn((at(12.0, my, 6.0, mh), BackgroundColor(bright)));
+        if let Some((my, mh)) = bar {
+            if sharp {
+                l.spawn((at(0.0, 0.0, BAR_W, BAR_ARROW), Button, ListButton::ScrollUp));
+                l.spawn((at(0.0, h - BAR_ARROW, BAR_W, BAR_ARROW), Button, ListButton::ScrollDown));
+            } else {
+                c.image(l, "arrow_up.dds", at(0.0, 0.0, BAR_W, BAR_ARROW), bright, (Button, ListButton::ScrollUp));
+                c.image(l, "arrow_down.dds", at(0.0, h - BAR_ARROW, BAR_W, BAR_ARROW), bright, (Button, ListButton::ScrollDown));
+                if c.image(l, "vert_marker.dds", at(12.0, my, 6.0, mh), bright, ()).is_none() {
+                    l.spawn((at(12.0, my, 6.0, mh), BackgroundColor(bright)));
+                }
             }
         }
         let row_w = w - BAR_W - BOX_SHORT;
@@ -552,7 +595,12 @@ fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &ListView, s: &Shape) {
                 }
                 let color = if r.dim { amber(128.0) } else { bright };
                 if r.marked {
-                    c.image(row, "square_filled.dds", at(MARK.x, MARK.y, MARK_SIZE, MARK_SIZE), color, ());
+                    if sharp {
+                        // Sharp: the picture's square in vector (`crate::vector_menu::marker`).
+                        c.drawing(row, &crate::vector_menu::marker(MARK_SIZE), MARK.x, MARK.y, color);
+                    } else {
+                        c.image(row, "square_filled.dds", at(MARK.x, MARK.y, MARK_SIZE, MARK_SIZE), color, ());
+                    }
                 }
                 c.wrapped(row, &r.text, s.text_x, TEXT_Y, s.wrap, color);
                 if let Some(val) = &r.value {
@@ -562,14 +610,31 @@ fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &ListView, s: &Shape) {
                 // arrow under the pointer too.
                 if r.minus {
                     let lit = v.hover == Some(ListButton::Minus(i));
-                    arrow(row, c, MINUS_PIC[usize::from(lit)], ATTR_MINUS_X, "-", ListButton::Minus(i));
+                    if sharp {
+                        sharp_arrow(row, c, (lit, false), ATTR_MINUS_X, ListButton::Minus(i));
+                    } else {
+                        arrow(row, c, MINUS_PIC[usize::from(lit)], ATTR_MINUS_X, "-", ListButton::Minus(i));
+                    }
                 }
                 if r.plus {
                     let lit = v.hover == Some(ListButton::Plus(i)) || (i == v.selected && v.hover != Some(ListButton::Minus(i)));
-                    arrow(row, c, PLUS_PIC[usize::from(lit)], ATTR_PLUS_X, "+", ListButton::Plus(i));
+                    if sharp {
+                        sharp_arrow(row, c, (lit, true), ATTR_PLUS_X, ListButton::Plus(i));
+                    } else {
+                        arrow(row, c, PLUS_PIC[usize::from(lit)], ATTR_PLUS_X, "+", ListButton::Plus(i));
+                    }
                 }
             });
         }
+    });
+}
+
+/// An attribute row's "+" or "−" with Sharp on: the picture's shape as the menus' triangle in the
+/// picture's box (`crate::vector_menu::adjust_arrow`), filled when `lit` (the `_over` picture)
+/// and an outline otherwise, the "+" when `increase`; above the rows around it as [`arrow`].
+fn sharp_arrow(row: &mut ChildSpawnerCommands, c: &mut Ctx, (lit, increase): (bool, bool), x: f32, part: ListButton) {
+    row.spawn((at(x, ARROW_Y, ARROW, ARROW), Button, part, GlobalZIndex(crate::interface::TOP_MENU_Z + 1))).with_children(|a| {
+        c.drawing(a, &crate::vector_menu::adjust_arrow(ARROW, increase, lit), 0.0, 0.0, amber(255.0));
     });
 }
 
@@ -585,40 +650,84 @@ fn arrow(row: &mut ChildSpawnerCommands, c: &mut Ctx, picture: &str, x: f32, sig
     }
 }
 
-fn info(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &ListView, s: &Shape) {
+/// The description box of the trait menu: 275 high, the text 5 down in it [hypothesis: the
+/// sizes this drawing has used since it was built; not checked against the file].
+const INFO_BOX_H: f32 = 275.0;
+const INFO_TEXT_TOP: f32 = 5.0;
+/// The trait menu's description bar: 130 high, 95 down in the box [documented: see
+/// [`info`]].
+const INFO_BAR_Y: f32 = 95.0;
+const INFO_BAR_H: f32 = 130.0;
+
+/// How many whole lines of the description the box shows: those whose letters end inside it
+/// [design: #6552].
+pub fn info_lines_shown() -> usize {
+    ((INFO_BOX_H - INFO_TEXT_TOP - BODY_H) / LINE_PITCH).floor() as usize + 1
+}
+
+/// The info rectangle; how many lines its text reaches past the box (the trait menu's
+/// scrolls, the tag-skill menu's does not).
+fn info(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &ListView, s: &Shape) -> usize {
     let bright = amber(255.0);
     let [x, y, w] = s.info;
-    if v.code == menus::TAG_SKILLS {
+    if v.code == menus::TAG_SKILLS || v.attributes {
         // [documented] Lines 560 long at the top and 300 down; the text at 20, 20
         // wrapping at 540; the counter 20 under the second line.
-        c.line(p, x, y, 560.0, THICK, bright);
-        c.line(p, x, y + 300.0 - THICK, 560.0, THICK, bright);
+        if c.sharp() {
+            let d = crate::vector_menu::Drawing::new(560.0, 300.0).hline(0.0, 560.0, 0.0).hline_up(0.0, 560.0, 300.0);
+            c.drawing(p, &d, x, y, bright);
+        } else {
+            c.line(p, x, y, 560.0, THICK, bright);
+            c.line(p, x, y + 300.0 - THICK, 560.0, THICK, bright);
+        }
         c.wrapped(p, &v.info, x + 20.0, y + 20.0, 540.0, bright);
         if !v.counter.is_empty() {
             c.text(p, Which::Body, &v.counter, x + 20.0, y + 300.0 - THICK + 20.0, Align::Left, bright);
         }
+        0
     } else {
         // [documented] Lines 3 short of the width at the top and at 335, each with a line
         // fading down from its right end; the text 20 down, wrapping short of the scroll
         // bar, whose arrows stand at the right; the counter (title font) 20 under the
         // second line.
-        let len = w - 3.0;
         let b = y + 335.0 - THICK;
-        for yy in [y, b] {
-            c.line(p, x, yy, len, THICK, bright);
-            c.fade(p, x + w - THICK, yy, HEAD_CORNER, false, bright);
+        if c.sharp() {
+            c.corner_lines(p, x, y, w, &[0.0, 335.0 - crate::vector_menu::LINE], HEAD_CORNER, bright);
+        } else {
+            let len = w - 3.0;
+            for yy in [y, b] {
+                c.line(p, x, yy, len, THICK, bright);
+                c.fade(p, x + w - THICK, yy, HEAD_CORNER, false, bright);
+            }
         }
         let text_w = w - BAR_W;
-        let node = Node { overflow: Overflow::clip(), ..at(x, y + 20.0, text_w, 275.0) };
+        let wrap = text_w - BAR_W;
+        // Whole lines, wrapping where they always did; what does not fit is scrolled to
+        // (the arrows, the wheel over the box), as the level-up menu's [design: #6552].
+        let total = c.kit.body.font.lines(&v.info, Some(wrap)).len();
+        let most = total.saturating_sub(info_lines_shown());
+        let first = v.text_scroll.min(most);
+        let box_y = y + 20.0;
+        let node = Node { overflow: Overflow::clip(), ..at(x, box_y, text_w, INFO_BOX_H) };
         p.spawn(node).with_children(|t| {
-            c.wrapped(t, &v.info, 0.0, 5.0, text_w - BAR_W, bright);
+            c.wrapped(t, &v.info, 0.0, INFO_TEXT_TOP - first as f32 * LINE_PITCH, wrap, bright);
         });
+        // The box takes the pointer so the wheel over it scrolls the text.
+        p.spawn((Button, ListButton::Text, at(x, box_y, text_w, INFO_BOX_H)));
         // [documented: the bar 130 high, at 95 in the box 20 down; observed: its arrows at
         // 432 and 515 pixels on the screenshot, shown with a short text]
-        let bar_y = y + 20.0 + 95.0;
-        c.image(p, "arrow_up.dds", at(x + text_w, bar_y, BAR_W, BAR_ARROW), bright, ());
-        c.image(p, "arrow_down.dds", at(x + text_w, bar_y + 130.0 - BAR_ARROW, BAR_W, BAR_ARROW), bright, ());
+        let bar_y = box_y + INFO_BAR_Y;
+        if c.sharp() {
+            // The vector bar, with main's arrows' places taking the pointer.
+            c.sharp_scrollbar(p, x + text_w, bar_y, BAR_W, INFO_BAR_H, None, bright);
+            p.spawn((Button, ListButton::TextUp, at(x + text_w, bar_y, BAR_W, BAR_ARROW)));
+            p.spawn((Button, ListButton::TextDown, at(x + text_w, bar_y + INFO_BAR_H - BAR_ARROW, BAR_W, BAR_ARROW)));
+        } else {
+            c.image(p, "arrow_up.dds", at(x + text_w, bar_y, BAR_W, BAR_ARROW), bright, (Button, ListButton::TextUp));
+            c.image(p, "arrow_down.dds", at(x + text_w, bar_y + INFO_BAR_H - BAR_ARROW, BAR_W, BAR_ARROW), bright, (Button, ListButton::TextDown));
+        }
         c.text(p, Which::Title, &v.counter, x, b + 20.0, Align::Left, bright);
+        most
     }
 }
 
@@ -634,8 +743,15 @@ fn buttons(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &ListView, s: &Shape) {
         if v.hover == Some(b) && on {
             c.outline(p, BUTTONS.x - bw, y, bw, bh, amber(200.0));
         }
-        c.text(p, Which::Body, label, BUTTONS.x - BUTTON_PAD, y + BUTTON_PAD, Align::Right, color);
-        c.text(p, Which::Body, &hint, BUTTONS.x + HINT_X, y + BUTTON_PAD, Align::Left, color);
+        // Sharp: the words' capitals in the middle of the box (`draw::cap_base`); the game's
+        // font keeps upstream's place, `BUTTON_PAD` down.
+        let top = if c.sharp() {
+            crate::chargen::draw::cap_base(c.face(Which::Body), y + bh / 2.0, 1.0) - crate::chargen::draw::BODY_BASE
+        } else {
+            y + BUTTON_PAD
+        };
+        c.text(p, Which::Body, label, BUTTONS.x - BUTTON_PAD, top, Align::Right, color);
+        c.text(p, Which::Body, &hint, BUTTONS.x + HINT_X, top, Align::Left, color);
         p.spawn((Button, b, at(BUTTONS.x - bw, y, bw + 40.0, bh)));
     }
 }
@@ -648,7 +764,7 @@ mod tests {
     fn traits(n: usize) -> ListMenu {
         let list: Vec<FormId> = (1..=n as u32).map(FormId).collect();
         let sheet = TraitSheet { traits: list, chosen: BTreeSet::new(), max: 2, free: None };
-        ListMenu { code: menus::TRAITS, sheet: Sheet::Traits { now: sheet.clone(), start: sheet, allowed: vec![true; n] }, selected: 0, scroll: 0, hover: None }
+        ListMenu { code: menus::TRAITS, sheet: Sheet::Traits { now: sheet.clone(), start: sheet, allowed: vec![true; n] }, selected: 0, scroll: 0, text_scroll: 0, hover: None }
     }
 
     #[test]
@@ -680,12 +796,33 @@ mod tests {
     }
 
     #[test]
+    fn the_trait_description_scrolls_and_starts_again_on_another_trait() {
+        let mut m = traits(16);
+        m.scroll_text(1, 0);
+        assert_eq!(m.text_scroll, 0, "a text that fits does not scroll");
+        m.scroll_text(5, 3);
+        assert_eq!(m.text_scroll, 3, "no further than the text reaches");
+        m.scroll_text(-1, 3);
+        assert_eq!(m.text_scroll, 2);
+        m.scroll_by(2);
+        assert_eq!((m.text_scroll, m.scroll), (2, 2), "the list scrolls on its own");
+        m.select(0);
+        assert_eq!(m.text_scroll, 2, "the pointer resting on the same row keeps the scroll");
+        m.step(1);
+        assert_eq!(m.text_scroll, 0, "another trait's text starts at its top");
+        m.scroll_text(-1, 3);
+        assert_eq!(m.text_scroll, 0);
+        // Seven lines in the 275-high box, 35 apart.
+        assert_eq!(info_lines_shown(), 7);
+    }
+
+    #[test]
     fn the_attributes_page() {
         // Luck 10, the others 5, one point from Intense Training.
         let mut start = SpecialSheet::new([5, 5, 5, 5, 5, 5, 10]);
         start.total = 41;
         start.floor = start.values;
-        let mut m = ListMenu { code: menus::TAG_SKILLS, sheet: Sheet::Special { now: start, start }, selected: 6, scroll: 0, hover: None };
+        let mut m = ListMenu { code: menus::TAG_SKILLS, sheet: Sheet::Special { now: start, start }, selected: 6, scroll: 0, text_scroll: 0, hover: None };
         assert!(m.attributes() && !m.can_finish());
         assert!(!m.toggle(), "Luck is at 10");
         assert!(!m.adjust(3, false), "nothing to take back");

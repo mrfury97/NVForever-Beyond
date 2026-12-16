@@ -1,0 +1,21 @@
+[[scenario]]
+name = "rtgi-off-interior"
+source = "[design, #3009] docs/design/rtgi-volume.md: without a request nothing of the bounce light volume is made, sent, bound or dispatched in an interior, counted where bevy_pbr makes the mesh view bind groups too"
+note = "needs NVF_SMOKE_DEV_AIDS: the line is written by an nvforever built with --features dev-aids."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/rtgi_*", "engine/nvforever/src/rtgi_volume/**", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs"]
+# The entry's switch said off, so that the run is the player's whatever the environment has.
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_DEBUG_RTGI_ENTRY = "0" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 10
+expect = [
+  { re = 'rtgi: 0 allocations, 0 uploads, 0 binds, 0 dispatches; view bind groups (?P<n>\d+), with RTGI entries 0$', range = [1, 100000000], label = "nothing was done for the volume, and no view bind group has its entries" },
+]
+forbid = [
+  { text = "rtgi: cell", label = "a volume is bound" },
+  { text = "rtgi collect", label = "a room is collected without its aid" },
+  { text = "rtgi entry", label = "the entry runs with its switch off" },
+  { text = "the bounce light", label = "a screen waits for the bounce light with its switch off" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

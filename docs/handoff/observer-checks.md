@@ -2464,8 +2464,10 @@ already talking takes over at once, same topic or another; nothing is queued or 
      reference flags. [observed: supplied main-session run 2026-11-14 23:14,
      `ov15/smoke-2528b/*.log`] Ours at spot 3, feet near (67950,19440,4802),
      selected plain `00164C65` at yaw 236, pitches 0/-30/-60, drawing Open / Ladder.
-     [hypothesis, #2528] Ours retains ordinary non-teleport Open/Close toggling for
-     that member; whether the original offers it at all is unknown. To check:
+     [design, #2528, 2026-12-13] Ours now hands the crosshair from that plain member
+     to the teleporting one in its place (`pick::to_load_twin`, cells-refs.md §5), so
+     the landing offers the travel; whether the original offers the plain member at
+     all is unknown. To check:
      approach this face from that landing and the opposite face from the south
      (the separate lower smoke approach is near (67942.7,19320.5,4806)). Record
      actual feet/view, targeted reference (distinguish the two IDs), prompt or its
@@ -2672,16 +2674,15 @@ already talking takes over at once, same topic or another; nothing is queued or 
 186. **Does a Dialogue package walk the player into its trigger location?** (P2; #2453,
      packages.md §3.) The GECK wiki says the target "will walk towards that location when
      the dialogue package starts" when Do Not Control Target Movement is off [documented];
-     ours walks the player, once within the activate distance and in sight, to 48 units
-     inside the trigger box at walking pace and greets there [hypothesis]. On a save before the Hidden Valley bunker, sneak past the
+     ours never walks the player [design: owner decision 2026-12-10, #7293]: the actor
+     waits until the player steps into the trigger box and greets there [hypothesis]. On a save before the Hidden Valley bunker, sneak past the
      intercom into HiddenValley01 and stop on the stairs about 300 units from Ramos's
      RamosWaitingMarker: record the player's position every frame, whether the controls
      are taken, the pace, and when the dialogue menu opens, relative to the box
      HVRamosTargetDialogTriggerREF (y from -6132 to -5408).
-     Also record whether the mouse still turns the view on either axis during the walk:
-     ours holds both, the heading turned to the point and the pitch eased to level
-     [design, #5604]. A player report saw only up-down free while walking to Sunny Smiles
-     (VCG02SunnySmilesDialogueSneakStart), so a second case is that walk on a new game.
+     If the original does walk the player, also record whether the mouse still turns the
+     view during the walk. A second case: Sunny Smiles's
+     VCG02SunnySmilesDialogueSneakStart on a new game.
 
 ## Added 2026-11-12 (the player's marker on the compass)
 
@@ -2851,7 +2852,7 @@ already talking takes over at once, same topic or another; nothing is queued or 
      GetDetectionValue read -100 for a detector in combat without line of sight.
      These captures did not time detection loss or the search after breaking sight.
 
-     [design, #2573; tools/smoke/scenarios.toml] `detection-combat-target-sneak`
+     [design, #2573; tools/smoke/scenarios/] `detection-combat-target-sneak`
      uses the cleared Searchlight Airport runway at hour 12 with god mode. The
      player sneaks from 2 s and stands still. Fighter GoodspringsSettler01Ref
      (00104F03) and watcher GoodspringsSettler03Ref (00104F0A) have Perception 5 and
@@ -3406,9 +3407,11 @@ already talking takes over at once, same topic or another; nothing is queued or 
        were in combat 0.5 s later (6 on the player), 9 by 1.5 s, and the same 9 for the
        rest of the 10 s, all with the player as their target: those 145-1,872 units from the
        player (TecLegionaryRaider5REF 0x0011F654 among them); none of the 8 at 2,038 units
-       and more joined. None had been in combat before the call. Ours turns the first member
-       in FormID order (0x0011F654) and lets the combat-group alarm spread it: whether that
-       gives the same 9 is to be checked in a headless run.
+       and more joined. None had been in combat before the call. Ours turned the first member
+       in FormID order (0x0011F654) and let the combat-group alarm spread it; since #7055 it
+       turns every member present, alive, loaded and not ignoring crime within 1,900 units
+       of the player (crime-karma.md §3.5): whether that gives the same 9 is to be checked
+       in a headless run.
      Not covered: crime gold (the job's `player.GetCrimeGold` did not compile), the
      guards at the entrance outside the cell.
 
@@ -3466,7 +3469,10 @@ already talking takes over at once, same topic or another; nothing is queued or 
      [design, #2535] The widened block keeps standing creatures apart but not
      moving ones, and the change from walking to standing can let one creature
      pass briefly into the other. Both are left for the follow-up on the character
-     controller's movement path.
+     controller's movement path. [design, #2535, 2026-12-13] Since #3341 a fighting
+     creature is walked by the character controller to its walk's end, and
+     `fnv_ai::apart` keeps creatures their widths apart where no block does; the
+     chase question moved to observer check 2535-wide-creatures-moving-apart.
 
 ## Added 2026-11-21 (script effects shown by name, #3119)
 

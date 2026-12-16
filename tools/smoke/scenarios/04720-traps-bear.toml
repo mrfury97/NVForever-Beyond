@@ -1,0 +1,19 @@
+[[scenario]]
+name = "traps-bear"
+source = "queue item 25 (traps): a bear trap's model holds a Trigger-layer box that sets off its OnTriggerEnter; another is disarmed by hand (docs/spec-notes/traps.md)"
+note = "South of Goodsprings, by three bear traps (0x00165495, 0x0015834D, 0x0015834C). The gecko hunters 0x00165185-0x00165187 and the geckos 0x00157B3D/E are disabled at 1 s, as in bear-trap: since the aids' clock starts when the start's loading screen comes down (b8aa64a4f) they have 15 s to reach the player, and one sprang 0x00165495 at 11.5 s, so the player's hand got its rearm box and not the disarm box (2026-11-07). trapbearskillreq01 set to 0; the player activates 0x00165495 at 15 s and picks Disarm; at 17 s the player is put on 0x0015834D, whose trigger box the player's capsule enters: its OnTriggerEnter plays Forward, damages the player 45 and a leg"
+areas = ["traps", "scripts"]
+paths = ["engine/nvf-play/src/script_trigger.rs", "engine/nvf-play/src/phys/prepare.rs", "crates/fnv-game/src/traps.rs"]
+env = { NVF_PLAY_TEST_SCRIPT = "1:call:0x00165185:Disable,1:call:0x00165186:Disable,1:call:0x00165187:Disable,1:call:0x00157B3D:Disable,1:call:0x00157B3E:Disable,11:var:0x0002012B:trapbearskillreq01:0,15:activate:0x00165495,15.1:button:1,17:moveto:player:0x0015834D" }
+args = ["--play", "--pos=-68124,-17000,9100", "--hour", "12", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 22
+expect = [
+  { re = 'script: trigger 0x0015834D has 1 trigger volume\(s\) in its model', label = "the bear trap's model box is its trigger" },
+  { re = 'script: message TrapDisarmMsg ', label = "the first trap is disarmed (its disarmed message)" },
+  { re = 'xp: \+2 XP from a script', label = "its script's RewardXP gives TrapXPRewardVeryEasy (requirement 0, below iLockLevelMaxEasy; playtest list 7 item 23)" },
+  { text = "playgroup: 0x00165495 plays Forward", label = "the disarmed trap springs shut" },
+  { text = "script: player entered trigger 0x0015834D", label = "the player steps into the second trap" },
+  { re = 'script: OnTriggerEnter of .*SCPT 0x0002CBA1 ran on', label = "its OnTriggerEnter runs" },
+  { text = "playgroup: 0x0015834D plays Forward", label = "and it springs on the player" },
+]

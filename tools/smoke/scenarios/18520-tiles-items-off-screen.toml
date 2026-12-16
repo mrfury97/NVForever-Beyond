@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-items-off-screen"
+source = "[design] pipboy.md section 5.2.1: without the switch the screen menu's page is the hand-built one"
+note = "the same steps and times as tiles-items-screen. Shots to compare with it."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/pipboy/items.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "0008F216:1,000E3778:1,0008ED02:24", NVF_PLAY_TEST_PIPBOY = "22:frame=screen,25:open,26:page=items,27:tab=0,30:point=250:203,32:click=250:151,33.5:click=172:35,34.5:page=items,35:click=797:650,37:tab=0,38.5:rclick=250:203,40:close", NVF_PLAY_TEST_SHOTS = "28:tiles_items_off_screen.png,31:tiles_items_off_screen_row.png,36:tiles_items_off_screen_ammo.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 44
+expect = [
+  { re = 'tiles: InventoryMenu|InventoryMenu drawn by hand', count = 0, label = "switch off, in the screen menu: nothing of the tile page runs" },
+  { text = "pipboy: frame Screen", min = 1, label = "switch off, in the screen menu: the screen menu" },
+  { re = 'pipboy: STATS ', min = 1, label = "switch off, in the screen menu: the header's click" },
+  { re = 'menu: Drop: Dropped \S', count = 1, label = "switch off, in the screen menu: the right click drops one" },
+]

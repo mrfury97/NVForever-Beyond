@@ -1,0 +1,13 @@
+[[scenario]]
+name = "lip-emotion"
+source = "docs/spec-notes/lipsync.md §5.2: a response's emotion (INFO TRDT) adds the head's expression morph of its name"
+note = "Joe Cobb's angry line to Trudy of talk-gestures-npcs (line 0x00105219, emotion Anger)"
+areas = ["lip", "dialogue"]
+paths = ["engine/nvforever/src/lips.rs", "engine/nvf-play/src/voice.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "2:start:VFreeformGoodsprings,3:enable:GSJoeCobbRef,3.1:enable:TrudyRef,6:call:GSJoeCobbRef:StartConversation:TrudyRef:GSJoeCobbIntro" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'lip: animating \S+_00105219_\d\.lip .* speaker \S+: .*; emotion Anger \d+$', label = "Joe Cobb's angry line shows the Anger morph" },
+  { re = 'lip summary: .* emotions shown on (?P<n>\d+) \(.*Anger \d+', range = [1, 60], label = "emotions counted" },
+]

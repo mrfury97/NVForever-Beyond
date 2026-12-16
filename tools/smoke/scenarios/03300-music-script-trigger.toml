@@ -1,0 +1,12 @@
+[[scenario]]
+name = "music-script-trigger"
+source = "CLAUDE.md: after changes to battle, dungeon, incidental or script music (audio.md §13), the trigger outside Doc Mitchell's door"
+areas = ["audio", "music"]
+paths = ["engine/nvf-play/src/music.rs", "crates/fnv-game/src/sound.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:walk:placed:VCG01RemoveDocCarebearModeTrigger" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice"]
+run_seconds = 25
+expect = [
+  "music: a script plays musSCRGoodspringsStinger (once)",
+  { re = 'music summary.*\b1 script requests' },
+]

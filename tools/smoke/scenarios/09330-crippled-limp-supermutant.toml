@@ -1,0 +1,14 @@
+[[scenario]]
+name = "crippled-limp-supermutant"
+source = "owner 2026-10-17: every actor with limping clips limps on a crippled leg; super mutants (creatures on the smspinebreaker skeleton) included (engine/nvforever/src/limping.rs, docs/spec-notes/actors.md §8.11, §8.12)"
+note = "the Jacobstown super mutant 0x0014B0E3 (JacobstownMutant1): its Right Mobility Condition is damaged at 8 s, then it fights the player (god mode) from 9 s, so it walks or runs at them"
+areas = ["actors", "combat", "creatures"]
+paths = ["engine/nvforever/src/limping.rs", "engine/nvforever/src/locomotion.rs", "engine/nvforever/src/actors.rs", "crates/fnv-actor/src/locomotion.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "8:damage:0x0014B0E3:RightMobilityCondition:1000,9:combat:0x0014B0E3:player" }
+args = ["--play", "--pos=-108200,96700,12100", "--heading", "330", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'actor locomotion: meshes.creatures.smspinebreaker limping: 9 of \d+ moves from hurt', label = "the super mutants' limping set loads (idle, walk and run forward and back, sideways, turns)" },
+  { re = 'limping: \S+ 0x0014B0E3 limps on a crippled leg', label = "the super mutant limps" },
+  { re = 'limping: \S+ 0x0014B0E3 moves \w+ on its limping clip \w+', label = "the super mutant moves on a limping clip" },
+]

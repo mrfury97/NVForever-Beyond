@@ -1,0 +1,15 @@
+[[scenario]]
+name = "group-search"
+source = "owner's list 2: a group searching spreads out, allies alerted when one senses the player (GECK wiki Combat Search; docs/design/combat-ai.md §12.3, §12.5)"
+note = "the player sneaks 3,700 units south of Cook-Cook's camp and fires once at 20 s; Cook-Cook notices the player and alarms the camp, which searches as one party, each its own sector (observed 2026-10-12: four 'has searched its share' lines). The player stands on a CollisionMarker sphere (REFR 0x00176EA8) at z 5114, and the hillside has no navmesh within 512 units of it (`fnvtool nav near`): since 2026-11-25 (#3031) such a search was given up as unreachable after its looks, and the Fiends never walked one. They now walk to the nearest navmesh point within alert::SEARCH_REACH (#5126)"
+areas = ["alert", "combat-groups"]
+paths = ["crates/fnv-game/src/combat_group.rs", "crates/fnv-ai/src/alert.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "0.1:sneak,14:weapon,17:reload,19:aimnpc,20:fire" }
+args = ["--cell", "Goodsprings", "--pos=-43200,70800,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 85
+expect = [
+  { re = 'combat group: \S+ 0x\S+ alarms LvlFiend\S* 0x\S+ about the player \(noticed it\)', min = 2, label = "the camp is alarmed about the player" },
+  { re = 'LvlFiend\S+ \S+ Normal → Alert: saw an ally fight the player', min = 2, label = "the alarmed Fiends go Alert" },
+  { re = 'ai \[.*\] 0x000F9CE\S*: searches for the player', min = 2, label = "two or more Fiends search" },
+  { re = 'combat group: \S+ 0x\S+ has searched its share for the player', min = 2, label = "two or more searched their share", known_failing = "#5126: the four camp Fiends now walk a search (alert::SEARCH_REACH), but the nearest navmesh to the player's spot is 4,300-4,900 units of walking away and the alert they took from Cook-Cook ('saw an ally fight the player') ends 10 game minutes later, before three of them arrive; one searches its share (1 of 2 wanted)" },
+]

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "body-weapons-handy-gutsy"
+source = "owner 2026-10-24: Mister Handy and Gutsy never attacked with the saw and must switch to the flamer or plasma gun (docs/design/combat-ai.md §19, engine/nvforever/src/body_weapons.rs, fnv_combat::body_weapon)"
+note = "a Crazed Mister Handy (CrMisterHandyNV: MisterHandyBuzzsaw, MisterHandyFlamer2HL) and a Mister Gutsy (CrMisterGutsy: MisterGutsyPlasma1HP, MisterGutsyFlamer2HL) placed at the player in Goodsprings at 3 s; god mode; the player is put 1,400 units north at 16 s, so both switch to their longer arm; at 26 s the Gutsy (the second created reference, 0xFF000001) is brought 300 units from the player, inside its plasma gun's Min Range. The two Goodsprings coyotes nearby (0x00157B36, 0x00157B37) are disabled at 2 s, or the robots fight them instead (2026-10-24 runs: Handy flamer -> saw at 104-107 units, saw -> flamer at 896-1329; Gutsy plasma -> flamer at 430 on a coyote, once)"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/body_weapons.rs", "crates/fnv-combat/src/body_weapon.rs", "engine/nvforever/src/attack_anims.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/weapons.rs", "crates/fnv-actor/src/anims.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:call:0x00157B36:Disable,2:call:0x00157B37:Disable,3:call:player:PlaceAtMe:CrMisterHandyNV:1,3.2:call:player:PlaceAtMe:CrMisterGutsy:1,26:moveto:0xFF000001:player:0:300:0,26.5:combat:0xFF000001:player", NVF_PLAY_TEST_GOTO = "16:-61000:5900:8500" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'body weapons: \S+ \S+ fights with MisterHandyBuzzsaw, MisterHandyFlamer2HL', label = "Mister Handy's arms: buzzsaw and flamer" },
+  { re = 'body weapons: \S+ \S+ fights with MisterGutsyPlasma1HP, MisterGutsyFlamer2HL', label = "Mister Gutsy's arms: plasma gun and flamer" },
+  { re = 'attack anims: \S+ plays meshes.creatures.mistergutsy.(specialanims.)?1hmattack\S+\.kf', label = "a buzzsaw blow plays a 1hm attack clip (specialanims)" },
+  { re = 'attack anims: \S+ plays meshes.creatures.mistergutsy.(specialanims.)?2hlattackspin\.kf', label = "a flamer shot plays the 2hl spin clip" },
+  { re = 'attack anims: \S+ plays meshes.creatures.mistergutsy.(specialanims.)?1hpattackright\.kf', label = "a plasma shot plays the 1hp attack clip" },
+  { re = 'body weapons: \S+ switches from MisterHandyBuzzsaw to MisterHandyFlamer2HL', label = "Mister Handy takes up its flamer at a distance" },
+  { re = 'body weapons: \S+ switches from MisterGutsyPlasma1HP to MisterGutsyFlamer2HL', label = "Mister Gutsy takes up its flamer when brought close" },
+  { re = 'npc combat summary: .*?(?P<n>\d+) shots \((?P<m>\d+) from a muzzle', label = "shots from the weapons' nodes" },
+]
+forbid = [{ re = 'attack anims summary: .*without a clip: .*mistergutsy', label = "no attack of Mister Handy's or Gutsy's without a clip" }]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "talk-gestures-tree"
+kind = "tool"
+source = "docs/spec-notes/idles.md §12: the IDLE tree's talking gestures, headless: an NPC in the dialogue screen gets a gesture of the dialogue groups at every walk, talking and listening; Neutral mood"
+areas = ["idles", "dialogue"]
+paths = ["crates/fnv-game/src/idles.rs", "crates/fnv-game/src/cond.rs", "crates/fnv-game/src/functions/ai_state.rs", "crates/fnvtool/src/actor_gestures.rs"]
+commands = [
+  ["actor", "gestures", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "DocMitchellREF", "--actor", "GSChetRef", "--checks", "200"],
+]
+expect = [
+  { json = "actors.*.talking.none", schema = "fnv.actor.gestures/1", equals = 0, count = 2, label = "every walk while talking gives a gesture" },
+  { json = "actors.*.listening.none", schema = "fnv.actor.gestures/1", equals = 0, count = 2, label = "every walk while listening gives a gesture" },
+  { json = "actors.*.talking.by_group.NeutralNoWeightShift", schema = "fnv.actor.gestures/1", range = [1, 200], count = 2, label = "the Neutral talk group is reached" },
+  { json = "actors.*.talking.by_group.ArmsCrossedLoop", schema = "fnv.actor.gestures/1", range = [1, 200], count = 2, label = "once arms are crossed they stay crossed (IsLastIdlePlayed)" },
+]

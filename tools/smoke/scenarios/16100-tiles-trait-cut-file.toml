@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-trait-cut-file"
+source = "chargen.md §4.1: the switch on with a file cut down: the whole hand-built menu, with the reason"
+note = "the aid takes a tile the model writes out of the tree as the menu is built"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/selection_menu.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "TraitMenu", NVF_PLAY_TEST_TRAIT_TILES = "0:cut:LUM_PointCounter", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:menu:1084", NVF_PLAY_TEST_CHARGEN = "23:pick:Kamikaze,26:done" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 30
+expect = [
+  { text = "test aid: TraitMenu LUM_PointCounter cut from its tree", count = 1 },
+  { re = 'TraitMenu drawn by hand: .*LUM_PointCounter missing', count = 1, label = "said once, with the path" },
+  { re = 'tiles: TraitMenu drawn from tiles', count = 0, label = "nothing drawn from tiles" },
+  { text = "chargen: done, traits: Kamikaze", count = 1, label = "the hand-built menu works" },
+]

@@ -1,0 +1,22 @@
+[[scenario]]
+name = "seamless-door-doc"
+source = "#5771 (docs/design/seamless-doors.md §5; the playtest of #6118, item 3): a door a script activates into the place staged and ready crosses as by hand, with no travel: Doc Mitchell's front door, the first door of every new game, whose script activates it, holds black the first time out (Goodsprings never drawn in the run) and cuts later, never travelling behind black nor reloading the staged exterior"
+note = "Doc Mitchell's house (GSDocMitchellHouse), the row on from the start. The face aid puts the player in front of the front door 0x00103E61 at 0.2 s, E at 3.5 s, once Goodsprings is loaded ahead (a held black: never drawn); in front of the door outside 0x00103E69 at 7 s, E at 8 s (the house drawn: a cut); in front of the front door again at 10.5 s, E at 11.5 s (Goodsprings drawn now: a cut). The aids' clock stands still through each crossing (NVF_PLAY_TEST_WAIT_CROSSING, #7325): the held black waits for Goodsprings' pipelines, 2.3-4.0 s with the compile pool's 8 threads and 9-12 s with its 2, and E pressed under it is ignored, so the later steps count from its end. Its script sets a quest variable and activates the door [observed: fnvtool script decompile of GSDocMitchellDoor's script 0x00107231]. Before the fix the door travelled behind black for 1.2-1.3 s and the staged exterior was released"
+areas = ["activation", "scripts"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/loading.rs", "crates/fnv-game/src/game.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_WAIT_CROSSING = "1", NVF_PLAY_TEST_FACE = "0.2:00103E61,7:00103E69,10.5:00103E61", NVF_PLAY_TEST_ACTIVATE = "3.5,8,11.5" }
+args = ["--play", "--cell", "GSDocMitchellHouse", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 14
+expect = [
+  { re = 'seamless: door 0x00103E61, activated by a script, crosses into .* \(Held, not drawn before this run: its pipelines to make\)', label = "the front door's script sends it through the staged exterior, held black the first time (doc)" },
+  { re = 'seamless: crossed 0x00103E61 into .* \(Held, ', label = "out of the house: a held crossing (doc)" },
+  { re = 'seamless: door 0x00103E69(?: cuts to |, activated by a script, crosses into .* \(Cut, )', label = "back in: a cut (doc)" },
+  { re = 'seamless: door 0x00103E61, activated by a script, crosses into .* \(Cut, staged, ready and drawn before\)', label = "out again through the scripted door: a cut (doc)" },
+  { re = 'seamless: crossed 0x00103E61 into .* \(Cut, ', label = "the cut goes through (doc)" },
+  { re = 'test aid: the world aids. clock stood still [\d.]+ s for a seamless crossing', count = 3, label = "the later steps wait for each crossing to end (doc)" },
+]
+forbid = [
+  { re = 'seamless: door 0x00103E61, activated by a script, travels behind black', label = "the front door travels behind black (doc)" },
+  { re = 'seamless: released .*: a travel', label = "the staged place thrown away by a travel (doc)" },
+  { re = 'loading screen up: ', after = 'test aid: ready after', label = "a loading screen after the start's (doc)" },
+]

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "movement-inertia-trace-weapons"
+source = "owner 2026-11-15 (engine/nvforever/src/player_body.rs MotionTrace; eleventh playtest: \"some equip animations are not affected - check that every animation for guns/melee weapons is affected\"): a frame-by-frame trace of drawing, attacking with and putting away each weapon type (the club put away at 21 s and the flamer at 33.5 s, so their slower put-aways end before the next weapon is equipped, which cuts them) (pistol, one- and two-handed melee, a grenade, a heavy weapon, fists) and a weapon swapped while drawn, for finding clips that do not follow the settling curve (tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-assets/src/anim_blend.rs", "engine/nvf-play/src/inertia.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-weapons.csv", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:Weap10mmPistol:1,2:call:player:AddItem:WeapNVStraightRazor:1,2:call:player:AddItem:WeapNVRebarClub:1,2:call:player:AddItem:WeapGrenadeFrag:3,2:call:player:AddItem:WeapFlamer:1,2:call:player:AddItem:WeapNVHuntingShotgun:1,4:call:player:EquipItem:Weap10mmPistol,10:call:player:EquipItem:WeapNVStraightRazor,17:call:player:EquipItem:WeapNVRebarClub,24:call:player:EquipItem:WeapGrenadeFrag,30:call:player:EquipItem:WeapFlamer,36:call:player:UnequipItem:WeapFlamer,43:call:player:EquipItem:Weap10mmPistol,47:call:player:EquipItem:WeapNVHuntingShotgun", NVF_PLAY_TEST_CONTROL = "5:weapon,8:weapon,11:weapon,13:fire,15:weapon,18:weapon,20:fire,21:weapon,25:weapon,28:weapon,31:weapon,33.5:weapon,37:weapon,39:fire,41:weapon,44:weapon,50:weapon" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 53
+expect = [
+  { re = 'motion trace: writing', label = "the trace of the weapons is written" },
+  { re = 'player body summary: weapon sway on', label = "the weapons: the run reached its end" },
+]

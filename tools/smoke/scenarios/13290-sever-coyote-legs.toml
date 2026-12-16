@@ -1,0 +1,17 @@
+[[scenario]]
+name = "sever-coyote-legs"
+source = "#2677 (docs/spec-notes/dismemberment.md §2.5): a creature's severed leg leaves its torso section (the stump) on the body, closed by the torso cap; the coyote's legs are parts 7/10 (forelegs) and 8/11 (hind legs), each pair under one condition (DogBodyPartData: Right Legs, Left Legs), and coyote.nif cuts each leg between the part and its section like the human body [observed: FalloutNV.esm BPTD, fnvtool nif decode]"
+note = "VERGSCoyote6REF 0x00157B38 moved 150 units in front of the player at 3 s; the hit aid kills it with a machete on the torso at 6 s, then chops its corpse's right legs and left legs (Dismember Only, seeded rolls); frames after each. coyote.nif's right legs and their section caps are 904 triangles (parts 10, 11: 702; caps 110, 111: 202); with their torso sections (10000, 11000: 191) they were 1095, the open hips of #2677"
+areas = ["combat"]
+paths = ["engine/nvforever/src/dismember.rs", "engine/nvf-assets/src/actor.rs", "engine/nvf-play/src/dismember.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:moveto:VERGSCoyote6REF:player:0:150:0", NVF_PLAY_TEST_HIT = "6:VERGSCoyote6REF:300:WeapNVMachete:limb=EnduranceCondition,8:VERGSCoyote6REF:40:WeapNVMachete:limb=RightMobilityCondition,8.5:VERGSCoyote6REF:40:WeapNVMachete:limb=RightMobilityCondition,9:VERGSCoyote6REF:40:WeapNVMachete:limb=RightMobilityCondition,9.5:VERGSCoyote6REF:40:WeapNVMachete:limb=RightMobilityCondition,10:VERGSCoyote6REF:40:WeapNVMachete:limb=RightMobilityCondition,10.5:VERGSCoyote6REF:40:WeapNVMachete:limb=RightMobilityCondition,12:VERGSCoyote6REF:40:WeapNVMachete:limb=LeftMobilityCondition,12.5:VERGSCoyote6REF:40:WeapNVMachete:limb=LeftMobilityCondition,13:VERGSCoyote6REF:40:WeapNVMachete:limb=LeftMobilityCondition,13.5:VERGSCoyote6REF:40:WeapNVMachete:limb=LeftMobilityCondition,14:VERGSCoyote6REF:40:WeapNVMachete:limb=LeftMobilityCondition,14.5:VERGSCoyote6REF:40:WeapNVMachete:limb=LeftMobilityCondition", NVF_PLAY_TEST_LOOK = "4:0:-35", NVF_PLAY_TEST_CONTROL = "7:aimcorpse,11:aimcorpse,15.5:aimcorpse", NVF_PLAY_TEST_SHOTS = "7.5:coyote_dead.png,11.5:coyote_right_legs.png,16:coyote_all_legs.png" }
+args = ["--play", "--plugins", "FalloutNV.esm", "--cell", "Goodsprings", "--pos=-61000,4500,8500", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { re = 'dismember: .* 0x00157B38: Right Legs severed', label = "a machete severs the coyote corpse's right legs" },
+  { re = 'dismember: 00157B38 cut apart for severed \[10, 11\]: [1-9][0-9]* shapes, 904 triangles leave', label = "the right legs leave with their section caps only: their torso sections (the stumps) stay on the body" },
+  { re = 'dismember: .* 0x00157B38: Left Legs severed', label = "and its left legs" },
+  { re = 'dismember: 00157B38 cut apart for severed \[7, 8, 10, 11\]: [1-9][0-9]* shapes', label = "all four legs cut apart" },
+  { re = 'dismember: .* 0x00157B38: .* exploded', count = 0, label = "the machete never explodes" },
+]
+manual = "coyote_right_legs.png and coyote_all_legs.png: the coyote's legs lying apart, capped; on the body a short stump at each hip and shoulder closed by a red cap, no view through the body to the ground"

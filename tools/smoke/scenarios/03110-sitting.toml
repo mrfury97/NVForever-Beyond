@@ -1,0 +1,8 @@
+[[scenario]]
+name = "sitting"
+source = "CLAUDE.md: after furniture changes (docs/spec-notes/furniture.md §7)"
+areas = ["furniture"]
+paths = ["engine/nvforever/src/furniture.rs", "engine/nvf-play/src/furniture.rs", "crates/fnv-actor/src/furniture.rs", "crates/fnv-game/src/functions/furniture.rs"]
+args = ["--cell", "Goodsprings", "--npc-sit", "EasyPeteRef=0010634A:8", "--follow-npc"]
+run_seconds = 45
+expect = ["furniture summary: 1 of 1 actors sat down, 1 got up again"]

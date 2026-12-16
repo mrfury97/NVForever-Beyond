@@ -1,0 +1,12 @@
+[[scenario]]
+name = "scope-3d-lens-interior"
+source = "owner 2026-10-26: a 3D scope's lens in a dim interior is as bright as the room around it (docs/design/scope-3d-lens.md §7)"
+note = "the sniper rifle with --scope-3d in the Prospector Saloon, Block held 8-12 s; a frame at 11 s"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/scope_view.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "00004353", NVF_PLAY_TEST_GIVE = "0006B53C:20", NVF_PLAY_TEST_CONTROL = "5:weapon,8:aim,12:aim", NVF_PLAY_TEST_SHOTS = "11:scope_3d_interior.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--scope-3d"]
+run_seconds = 14
+expect = [
+  { re = 'scope view: \S+ in the lens \(3D scope\)', label = "the lens is drawn indoors" },
+]

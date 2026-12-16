@@ -1,0 +1,16 @@
+# ------------------------------------------------------------------ weapons from the ESM audit
+
+[[scenario]]
+name = "thrown-knife-lands"
+source = "ESM audit 2026-10-24 gaps 5 and 13 (docs/spec-notes/combat-rules.md §11b, weapon-data-fields.md §7): a throwing knife (WeapNVThrowingKnife 00161246; PROJ Can Be Picked Up) thrown at the ground lands as a loose knife; the body holds it with its Hand Grip clip (HandGrip1, 1gthandgrip1.kf)"
+note = "the thrown-dynamite setup (controls from 14 s, once the player can act), looking down"
+areas = ["combat"]
+paths = ["engine/nvf-play/src/thrown.rs", "engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/data.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "00161246", NVF_PLAY_TEST_GIVE = "00161246:4", NVF_PLAY_TEST_LOOK = "15:0:-45", NVF_PLAY_TEST_CONTROL = "14:weapon,17:fire,17.2:fire" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 26
+expect = [
+  { re = 'thrown: WeapNVThrowingKnife \(\S+\) thrown by \S+ landed at \(', label = "the knife lands to be picked up" },
+  { re = 'thrown summary: (?P<n>\d+) thrown weapons landed', range = [1, 4], label = "landed knives in the summary" },
+  { re = 'player Third rig: hand grip \S+1gthandgrip1\.kf', label = "the third-person body holds it with its hand grip" },
+]

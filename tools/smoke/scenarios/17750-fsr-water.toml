@@ -1,0 +1,10 @@
+[[scenario]]
+name = "fsr-water"
+source = "docs/design/fsr-upscaling.md: render-scale transmission and water screen/depth coordinates, reactive inputs"
+areas = ["graphics", "water"]
+paths = ["engine/nvforever/src/fsr*", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/water.wesl", "engine/vendor/bevy_pbr/src/transmission/node.rs"]
+env = { WGPU_BACKEND = "vulkan" }
+args = ["--pos=59500,38500,2350", "--heading", "90", "--pitch", "-15", "--hour", "12", "--size", "1280x720", "--fsr", "balanced", "--graphics", "enhanced", "--no-lodgen", "--radius", "1"]
+run_seconds = 16
+expect = ["FSR 3.1.4: Balanced", "FSR dispatch active: 3.1.4"]
+forbid = ["FSR dispatch failed", "FSR 3.1 unavailable", "Shader validation error", "Validation Error"]

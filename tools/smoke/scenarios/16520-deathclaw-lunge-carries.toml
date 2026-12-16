@@ -1,0 +1,16 @@
+[[scenario]]
+name = "deathclaw-lunge-carries"
+source = "#1069 (docs/spec-notes/actors.md §8.13): a blow's clip whose Bip01 travels carries its actor through its character: the Deathclaw's h2hattackforwardpower.kf (572 units forward at 0.65 s, 523 at its end) moves the deathclaw and its collision, and it stays where the clip ends or the player stops it"
+note = "a deathclaw (VCrDeathclawTier1TypeA 0x0015CE17) placed 700 units in front of the player on the open ground south of Goodsprings at 3 s and set on them (god mode); its blows and lunges at the player: every carried blow logs how far its character moved (stopped at the player, not back at its start). At Quarry Junction the wanderers lost sight of the player behind the rocks and never struck"
+areas = ["combat", "creatures", "animation"]
+paths = ["engine/nvf-assets/src/anim_play.rs", "engine/nvforever/src/attack_anims.rs", "engine/nvforever/src/residents.rs", "engine/nvf-play/src/blocking.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:VCrDeathclawTier1TypeA:1:700:0,3.5:combat:0xFF000000:player" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm"]
+run_seconds = 30
+expect = [
+  { re = 'attack anims: meshes.creatures.deathclaw.h2hattackforwardpower[.]kf carries its actor (\d+) units', range = [500, 560], label = "the deathclaw's lunge clip carries it (523 units at its end)" },
+  { re = 'attack anims: FF\w{6}.s lunge stopped at its target.s body', label = "the lunge carries it no nearer than the player's body (it strikes when it touches them, review of #1209)" },
+  { re = 'FF\w{6}: its attack clip carried it \d+ units of', label = "each carried blow leaves the deathclaw's character where the clip took it" },
+  { re = 'FF\w{6}: its attack clip carried it (\d+) units of', range = [40, 1000], label = "a carried blow moves the deathclaw's character forward and leaves it there", known_failing = "2026-10-31 (#1209 review): the deathclaw strikes where it touches the player, so its lunge has little or no room (0-35 units carried); it passed before only through a frame-old distance. A lunge with room carries its full travel: unit test a_lunge_with_room_carries_its_clips_travel_and_stops_at_the_body. Passes again once the AI lunges from farther out (owner-review item 36)" },
+  { re = 'ai: attack clips carried actors in ([1-9]\d*) actor updates', label = "attack clips carried an actor" },
+]

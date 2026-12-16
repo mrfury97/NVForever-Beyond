@@ -1,0 +1,12 @@
+[[scenario]]
+name = "perk-implant-y3"
+source = "perk audit 2026-10-23 §3.7, owner 2026-10-24: Implant Y-3 strips the rads from drinking water (docs/spec-notes/perk-entry-points.md §9)"
+note = "drink-sink's sink in Doc Mitchell's house (0x00103E58) drunk from at 6 s with the perk NVDLC03ImplantY3Perk given at 3 s: the rads x 0.01. Run 24 s: on a busy machine a 14 s run ended before the scripts first ran. A first run found that drinking by hand never reached Game::drink_from (the player's hand path activated the sink in the world only), so no water effect applied; fixed in nvf-play script.rs"
+areas = ["aid", "perks"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_SCRIPT = "3:perk:NVDLC03ImplantY3Perk,6:activate:0x00103E58", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 24
+expect = [
+  { re = 'perks: drinking from 0x00103E58: rads x 0\.0100 \(NVDLC03ImplantY3Perk\)', label = "Implant Y-3 cuts the water's rads to 1 %" },
+]

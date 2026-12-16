@@ -1,0 +1,14 @@
+[[scenario]]
+name = "dialogue-zoom-house"
+source = "docs/design/dialogue-play.md §8.8: Mr. House, a screen 300 tall, is framed by the same rule as Victor and Marcus: in the original vertical 18.3° from about 466 units, his face well over half of the view"
+note = "Lucky38MrHouseREF 0x001264C5 in the penthouse: the player is put 450 units in front of his screen at 5 s (his front is local -y, on heading 315 from him; the stairs are under that spot) and talks to him at 9 s. A greeting his dialogue's conditions refuse here would show as the first order step missing: read the dialogue lines first. Shot house_settled.png to compare with the original's"
+areas = ["dialogue", "camera", "creatures"]
+paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/hitvol.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "5:-1357:5653:19100", NVF_PLAY_TEST_LOOK = "7:135:15", NVF_PLAY_TEST_TALK = "9:0x001264C5=", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_SHOTS = "12:house_settled.png" }
+args = ["--play", "--world", "Lucky38World", "--pos=-2376,6057,19200", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+run_seconds = 40
+order = [[
+  { re = 'dialogue zoom: in on \S+ \(its head as drawn\): .*; view (?P<n>\d+) units tall \(drawn \d+ tall\)', range = [130, 170], label = "House is framed by his height, on his head bone" },
+  { re = 'dialogue: conversation with \S+ ended', label = "the conversation with House ends" },
+  { re = 'dialogue zoom: out from \d+ units: the view is back at vertical (?P<n>[\d.]+)°', range = [59.8, 59.8], label = "the field of view is given back after House" },
+]]

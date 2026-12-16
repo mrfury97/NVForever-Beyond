@@ -116,7 +116,7 @@ use fnv_combat::rng::SplitMix;
 use fnv_sim::FormId;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZero;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -174,6 +174,25 @@ pub struct ActorSound {
     pub sound: FormId,
     pub at: [f32; 3],
 }
+
+/// Play a sound file or a random `.wav`/`.ogg` from a folder directly by path relative to
+/// `Data\Sound\` (kNVSE `SoundPath:` animation text keys, `docs/spec-notes/ext-knvse.md`
+/// §8). `at`: `None` plays non-positionally at the listener (player 1st person);
+/// `Some(pos)` plays in 3D at `pos` (player 3rd person and NPCs) using the default
+/// path-sound reach.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct PlaySoundPath {
+    pub path: String,
+    pub at: Option<[f32; 3]>,
+}
+
+/// First synthetic FormID for sounds registered on the fly by [`PlaySoundPath`] [design:
+/// `0xFFF1_0000..0xFFF1_1000`, disjoint from plugin indices (`0x00..=0xFD`), `0xFE..`
+/// game/callable/BulletSnap ranges, dynamic refs (`0xFF00_0000..`), and JG9 script
+/// `PATH_SOUND_BASE` (`0xFFF0_0000..`)].
+const ANIM_PATH_SOUND_BASE: u32 = 0xFFF1_0000;
+/// Maximum distinct `SoundPath:` paths registered per session [design].
+const MAX_ANIM_PATH_SOUNDS: u32 = 4096;
 
 /// Start (`on`) or stop a SOUN that goes round until it is stopped, at the listener.
 #[derive(Message, Clone, Copy, Debug)]
@@ -393,35 +412,167 @@ pub fn heard_pan(eye: [f32; 3], heading: f32, second: Option<&SecondListener>, a
     }
 }
 
-/// Left and right gains shared with the audio thread while a sound plays, and its muffle
-/// ([`crate::occlusion`]): the targets the main thread sets; the sound eases to them
-/// ([`PanEase`]).
+/// Host clamp bounds for lock-free [`SoundControls`] (Code Mods 0.3.1 Phase 3.1A).
+pub const MIN_GAIN_DB: f32 = -60.0;
+pub const MAX_GAIN_DB: f32 = 20.0;
+pub const MIN_LOWPASS_HZ: f32 = 100.0;
+pub const MAX_LOWPASS_HZ: f32 = 20_000.0;
+pub const MAX_EASE_MS: u32 = 2_000;
+pub const MAX_STOP_FADE_MS: u32 = 5_000;
+/// Block size (in frames) for secondary low-pass & gain-dB ease coefficient updates:
+/// coefficients are NEVER recomputed per sample.
+const CONTROL_COEFF_BLOCK: u16 = 64;
+
+#[inline]
+fn pack_control_pair(value: f32, ease_ms: u32) -> u64 {
+    (u64::from(value.to_bits())) | (u64::from(ease_ms) << 32)
+}
+
+#[inline]
+fn unpack_control_pair(bits: u64) -> (f32, u32) {
+    (f32::from_bits(bits as u32), (bits >> 32) as u32)
+}
+
+/// Lock-free per-sound control block shared between main-thread systems (`occlusion`,
+/// `AudioDecideSet`, `audio-3d`) and the audio thread (`PanDecoder` / `PcmDecoder`).
+/// Every `(target, ease_ms)` pair is packed in a single `AtomicU64` so the audio thread
+/// never observes a torn update.
+#[derive(Debug)]
+struct SoundControlsInner {
+    left: AtomicU32,
+    right: AtomicU32,
+    /// `(muffle 0..=1, ease_ms 0..=2000)`. Default `(0.0, 150)`.
+    muffle_packed: AtomicU64,
+    /// `(send 0..=1 or NaN when unset, ease_ms 0..=2000)`. Default `(NaN, 0)`.
+    send_packed: AtomicU64,
+    /// `(gain_db -60..=+20, ease_ms 0..=2000)`. Default `(0.0, 0)`.
+    gain_db_packed: AtomicU64,
+    /// `(lowpass_hz 100..=20000 or 0.0 when unset, ease_ms 0..=2000)`. Default `(0.0, 0)`.
+    lowpass_packed: AtomicU64,
+    /// Smooth linear fade-out duration in ms (`0` = not fading; `1..=5000` = fading to stop).
+    fade_stop_ms: AtomicU32,
+}
+
+/// Left/right gains and extended lock-free acoustic controls shared with the audio thread
+/// while a sound plays (`SoundControls` alias).
 #[derive(Clone, Debug)]
-pub struct Pan(Arc<[AtomicU32; 3]>);
+pub struct Pan(Arc<SoundControlsInner>);
+
+/// Alias highlighting the unified lock-free per-sound controls (`Phase 3.1A`).
+pub type SoundControls = Pan;
 
 impl Pan {
-    /// Not muffled.
+    /// Not muffled, neutral gain, unset secondary low-pass and send override.
     pub fn new(gains: [f32; 2]) -> Pan {
-        Pan(Arc::new([AtomicU32::new(gains[0].to_bits()), AtomicU32::new(gains[1].to_bits()), AtomicU32::new(0f32.to_bits())]))
+        Pan(Arc::new(SoundControlsInner {
+            left: AtomicU32::new(gains[0].to_bits()),
+            right: AtomicU32::new(gains[1].to_bits()),
+            muffle_packed: AtomicU64::new(pack_control_pair(0.0, MUFFLE_EASE.as_millis() as u32)),
+            send_packed: AtomicU64::new(pack_control_pair(f32::NAN, 0)),
+            gain_db_packed: AtomicU64::new(pack_control_pair(0.0, 0)),
+            lowpass_packed: AtomicU64::new(pack_control_pair(0.0, 0)),
+            fade_stop_ms: AtomicU32::new(0),
+        }))
     }
 
-    /// How muffled the sound is to be, 0 (as it is) to 1 (wholly behind something):
-    /// [`crate::occlusion`] sets it.
+    /// Centered unity gains (`[1.0, 1.0]`) with neutral controls.
+    pub fn center() -> Pan {
+        Pan::new([1.0, 1.0])
+    }
+
+    /// How muffled the sound is to be, 0 (as it is) to 1 (wholly behind something),
+    /// eased over the default [`MUFFLE_EASE`] (150 ms): [`crate::occlusion`] sets it.
     pub fn set_muffle(&self, muffle: f32) {
-        self.0[2].store(muffle.to_bits(), Ordering::Relaxed);
+        let m = if muffle.is_finite() { muffle.clamp(0.0, 1.0) } else { 0.0 };
+        self.0
+            .muffle_packed
+            .store(pack_control_pair(m, MUFFLE_EASE.as_millis() as u32), Ordering::Relaxed);
+    }
+
+    /// Set muffle (`0..=1`) with an explicit ease time (`0..=2000 ms`), written atomically.
+    pub fn set_muffle_eased(&self, muffle: f32, ease_ms: u32) {
+        let m = if muffle.is_finite() { muffle.clamp(0.0, 1.0) } else { 0.0 };
+        self.0
+            .muffle_packed
+            .store(pack_control_pair(m, ease_ms.min(MAX_EASE_MS)), Ordering::Relaxed);
     }
 
     pub fn muffle(&self) -> f32 {
-        f32::from_bits(self.0[2].load(Ordering::Relaxed))
+        unpack_control_pair(self.0.muffle_packed.load(Ordering::Relaxed)).0
+    }
+
+    pub fn muffle_eased(&self) -> (f32, u32) {
+        unpack_control_pair(self.0.muffle_packed.load(Ordering::Relaxed))
+    }
+
+    /// Set or clear live reverb wet send override (`0..=1`, `ease_ms 0..=2000`).
+    /// `None` restores the sound's initial `RoomSend::send` bit-for-bit.
+    pub fn set_send(&self, send: Option<f32>, ease_ms: u32) {
+        let v = match send {
+            Some(s) if s.is_finite() => s.clamp(0.0, 1.0),
+            Some(_) => 0.0,
+            None => f32::NAN,
+        };
+        self.0
+            .send_packed
+            .store(pack_control_pair(v, ease_ms.min(MAX_EASE_MS)), Ordering::Relaxed);
+    }
+
+    pub fn send_eased(&self) -> (Option<f32>, u32) {
+        let (v, ease) = unpack_control_pair(self.0.send_packed.load(Ordering::Relaxed));
+        if v.is_finite() { (Some(v), ease) } else { (None, ease) }
+    }
+
+    /// Set live gain trim in dB (`-60..=+20 dB`, `ease_ms 0..=2000`). `0.0` bypasses gain math.
+    pub fn set_gain_db(&self, db: f32, ease_ms: u32) {
+        let v = if db.is_finite() { db.clamp(MIN_GAIN_DB, MAX_GAIN_DB) } else { 0.0 };
+        self.0
+            .gain_db_packed
+            .store(pack_control_pair(v, ease_ms.min(MAX_EASE_MS)), Ordering::Relaxed);
+    }
+
+    pub fn gain_db_eased(&self) -> (f32, u32) {
+        unpack_control_pair(self.0.gain_db_packed.load(Ordering::Relaxed))
+    }
+
+    /// Set or clear optional secondary low-pass cutoff (`100..=20_000 Hz`, `ease_ms 0..=2000`).
+    /// `None` bypasses the secondary low-pass filter bit-for-bit.
+    pub fn set_lowpass_hz(&self, hz: Option<f32>, ease_ms: u32) {
+        let v = match hz {
+            Some(f) if f.is_finite() => f.clamp(MIN_LOWPASS_HZ, MAX_LOWPASS_HZ),
+            Some(_) => MAX_LOWPASS_HZ,
+            None => 0.0,
+        };
+        self.0
+            .lowpass_packed
+            .store(pack_control_pair(v, ease_ms.min(MAX_EASE_MS)), Ordering::Relaxed);
+    }
+
+    pub fn lowpass_hz_eased(&self) -> (Option<f32>, u32) {
+        let (v, ease) = unpack_control_pair(self.0.lowpass_packed.load(Ordering::Relaxed));
+        if v.is_finite() && v >= MIN_LOWPASS_HZ { (Some(v), ease) } else { (None, ease) }
+    }
+
+    /// Request a smooth linear fade-out to silence and stream termination (`1..=5000 ms`).
+    pub fn trigger_fade_stop(&self, fade_ms: u32) {
+        let clamped = fade_ms.clamp(1, MAX_STOP_FADE_MS);
+        let _ = self.0.fade_stop_ms.compare_exchange(0, clamped, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    pub fn fade_stop_ms(&self) -> u32 {
+        self.0.fade_stop_ms.load(Ordering::Relaxed)
     }
 
     pub fn set(&self, gains: [f32; 2]) {
-        self.0[0].store(gains[0].to_bits(), Ordering::Relaxed);
-        self.0[1].store(gains[1].to_bits(), Ordering::Relaxed);
+        self.0.left.store(gains[0].to_bits(), Ordering::Relaxed);
+        self.0.right.store(gains[1].to_bits(), Ordering::Relaxed);
     }
 
     pub fn get(&self) -> [f32; 2] {
-        [f32::from_bits(self.0[0].load(Ordering::Relaxed)), f32::from_bits(self.0[1].load(Ordering::Relaxed))]
+        [
+            f32::from_bits(self.0.left.load(Ordering::Relaxed)),
+            f32::from_bits(self.0.right.load(Ordering::Relaxed)),
+        ]
     }
 }
 
@@ -469,6 +620,7 @@ pub const MUFFLE_LOSS: f32 = 0.7;
 /// the target, then it moves by at most `muffle_step` a frame ([`PanEase::muffled`]).
 #[derive(Clone, Debug)]
 struct PanEase {
+    rate: f32,
     now: Option<[f32; 2]>,
     step: f32,
     muffle: Option<f32>,
@@ -476,6 +628,24 @@ struct PanEase {
     /// The one-pole low-pass's state and coefficient ([`MUFFLE_CUTOFF_HZ`]).
     low: f32,
     low_a: f32,
+    /// Secondary user/mod low-pass filter (`100..=20_000 Hz`; bypassed bit-for-bit when unset).
+    /// Coefficient `sec_lp_a` is recomputed ONLY when `sec_lp_hz` changes (at most once per
+    /// [`CONTROL_COEFF_BLOCK`] frames during ease) — never per sample.
+    sec_lp_hz: Option<f32>,
+    sec_lp_state: f32,
+    sec_lp_a: f32,
+    sec_lp_last_coeff_hz: f32,
+    sec_lp_block_rem: u16,
+    /// Live gain-dB smoother (`-60..=+20 dB`; bypassed bit-for-bit at `0.0 dB`).
+    gain_db: f32,
+    gain_linear: f32,
+    gain_last_db: f32,
+    gain_block_rem: u16,
+    /// Live reverb wet send smoother (`0..=1`; bypassed bit-for-bit when unset).
+    send: Option<f32>,
+    /// Active smooth fade-out state (`stop-sound-fade`): remaining & total frames.
+    fade_total_frames: u32,
+    fade_elapsed_frames: u32,
 }
 
 impl PanEase {
@@ -483,24 +653,50 @@ impl PanEase {
         let rate = rate.max(1) as f32;
         let cutoff = MUFFLE_CUTOFF_HZ.min(rate * 0.45);
         PanEase {
+            rate,
             now: None,
             step: 1.0 / (rate * PAN_EASE.as_secs_f32()),
             muffle: None,
             muffle_step: 1.0 / (rate * MUFFLE_EASE.as_secs_f32()),
             low: 0.0,
             low_a: 1.0 - (-std::f32::consts::TAU * cutoff / rate).exp(),
+            sec_lp_hz: None,
+            sec_lp_state: 0.0,
+            sec_lp_a: 1.0,
+            sec_lp_last_coeff_hz: 0.0,
+            sec_lp_block_rem: 0,
+            gain_db: 0.0,
+            gain_linear: 1.0,
+            gain_last_db: 0.0,
+            gain_block_rem: 0,
+            send: None,
+            fade_total_frames: 0,
+            fade_elapsed_frames: 0,
         }
+    }
+
+    #[inline]
+    fn compute_lp_alpha(&self, hz: f32) -> f32 {
+        let cutoff = hz.clamp(MIN_LOWPASS_HZ, MAX_LOWPASS_HZ).min(self.rate * 0.45);
+        1.0 - (-std::f32::consts::TAU * cutoff / self.rate).exp()
     }
 
     /// The sample `x` muffled as far as the eased muffle has reached toward `target`
     /// (0 to 1; one that is not a number leaves it where it is): unchanged at 0, else
     /// blended toward its low-passed copy and made quieter (see [`MUFFLE_LOSS`]).
-    fn muffled(&mut self, x: Sample, target: f32) -> Sample {
+    fn muffled(&mut self, x: Sample, target: f32, ease_ms: u32) -> Sample {
         let was = self.muffle.unwrap_or(0.0);
         let t = if target.is_finite() { target.clamp(0.0, 1.0) } else { was };
         let k = match self.muffle {
             None => t,
-            Some(k) => k + (t - k).clamp(-self.muffle_step, self.muffle_step),
+            Some(_k) if ease_ms == 0 => t,
+            Some(k) if ease_ms == MUFFLE_EASE.as_millis() as u32 => {
+                k + (t - k).clamp(-self.muffle_step, self.muffle_step)
+            }
+            Some(k) => {
+                let step = 1.0 / (self.rate * (ease_ms as f32 / 1000.0)).max(1.0);
+                k + (t - k).clamp(-step, step)
+            }
         };
         self.muffle = Some(k);
         if k <= 0.0 {
@@ -519,6 +715,140 @@ impl PanEase {
         (x + k * (self.low - x)) * (1.0 - MUFFLE_LOSS * k)
     }
 
+    /// Optional secondary one-pole low-pass (`100..=20_000 Hz`). Bit-for-bit bypassed when
+    /// `target_hz` is `None`; filter coefficient recomputed ONLY when cutoff changes or once
+    /// per [`CONTROL_COEFF_BLOCK`] frames during ease.
+    fn secondary_lowpass(&mut self, x: Sample, target_hz: Option<f32>, ease_ms: u32) -> Sample {
+        let Some(target) = target_hz else {
+            self.sec_lp_hz = None;
+            return x;
+        };
+        let target = target.clamp(MIN_LOWPASS_HZ, MAX_LOWPASS_HZ);
+        let cur = match self.sec_lp_hz {
+            None => {
+                // First sample with secondary low-pass active: initialize state to x to avoid click.
+                self.sec_lp_state = x;
+                self.sec_lp_hz = Some(target);
+                self.sec_lp_a = self.compute_lp_alpha(target);
+                self.sec_lp_last_coeff_hz = target;
+                self.sec_lp_block_rem = CONTROL_COEFF_BLOCK;
+                target
+            }
+            Some(cur) => {
+                if (cur - target).abs() <= 1e-3 {
+                    cur
+                } else if ease_ms == 0 {
+                    self.sec_lp_hz = Some(target);
+                    if (target - self.sec_lp_last_coeff_hz).abs() > 1e-3 {
+                        self.sec_lp_a = self.compute_lp_alpha(target);
+                        self.sec_lp_last_coeff_hz = target;
+                    }
+                    target
+                } else if self.sec_lp_block_rem == 0 {
+                    self.sec_lp_block_rem = CONTROL_COEFF_BLOCK;
+                    let block_secs = f32::from(CONTROL_COEFF_BLOCK) / self.rate;
+                    let ease_secs = (ease_ms as f32 / 1000.0).max(1e-4);
+                    let max_step = (MAX_LOWPASS_HZ - MIN_LOWPASS_HZ) * (block_secs / ease_secs);
+                    let next = cur + (target - cur).clamp(-max_step, max_step);
+                    self.sec_lp_hz = Some(next);
+                    if (next - self.sec_lp_last_coeff_hz).abs() > 1e-3 {
+                        self.sec_lp_a = self.compute_lp_alpha(next);
+                        self.sec_lp_last_coeff_hz = next;
+                    }
+                    next
+                } else {
+                    self.sec_lp_block_rem -= 1;
+                    cur
+                }
+            }
+        };
+        let _ = cur;
+        self.sec_lp_state += self.sec_lp_a * (x - self.sec_lp_state);
+        if self.sec_lp_state.abs() < 1e-30 {
+            self.sec_lp_state = 0.0;
+        }
+        self.sec_lp_state
+    }
+
+    /// Live gain-dB trim (`-60..=+20 dB`). Bit-for-bit bypassed at `0.0 dB`.
+    fn gain_trim(&mut self, x: Sample, target_db: f32, ease_ms: u32) -> Sample {
+        let target = if target_db.is_finite() {
+            target_db.clamp(MIN_GAIN_DB, MAX_GAIN_DB)
+        } else {
+            0.0
+        };
+        if self.gain_db == 0.0 && target == 0.0 {
+            return x;
+        }
+        if (self.gain_db - target).abs() > 1e-4 {
+            if ease_ms == 0 {
+                self.gain_db = target;
+                self.gain_linear = 10f32.powf(target / 20.0);
+                self.gain_last_db = target;
+            } else if self.gain_block_rem == 0 {
+                self.gain_block_rem = CONTROL_COEFF_BLOCK;
+                let block_secs = f32::from(CONTROL_COEFF_BLOCK) / self.rate;
+                let ease_secs = (ease_ms as f32 / 1000.0).max(1e-4);
+                let max_step = (MAX_GAIN_DB - MIN_GAIN_DB) * (block_secs / ease_secs);
+                let next = self.gain_db + (target - self.gain_db).clamp(-max_step, max_step);
+                self.gain_db = next;
+                if (next - self.gain_last_db).abs() > 1e-4 {
+                    self.gain_linear = 10f32.powf(next / 20.0);
+                    self.gain_last_db = next;
+                }
+            } else {
+                self.gain_block_rem -= 1;
+            }
+        }
+        if self.gain_db == 0.0 {
+            return x;
+        }
+        x * self.gain_linear
+    }
+
+    /// Resolve the live eased wet send override (or `None` to keep `Reverb`'s initial send bit-for-bit).
+    fn live_send(&mut self, target_send: Option<f32>, ease_ms: u32, initial_send: f32) -> Option<f32> {
+        let Some(target) = target_send else {
+            self.send = None;
+            return None;
+        };
+        let target = target.clamp(0.0, 1.0);
+        let next = match self.send {
+            None => {
+                if ease_ms == 0 {
+                    target
+                } else {
+                    let step = 1.0 / (self.rate * (ease_ms as f32 / 1000.0)).max(1.0);
+                    initial_send + (target - initial_send).clamp(-step, step)
+                }
+            }
+            Some(_cur) if ease_ms == 0 => target,
+            Some(cur) => {
+                let step = 1.0 / (self.rate * (ease_ms as f32 / 1000.0)).max(1.0);
+                cur + (target - cur).clamp(-step, step)
+            }
+        };
+        self.send = Some(next);
+        Some(next)
+    }
+
+    /// Advance smooth linear fade-out if `fade_stop_ms > 0`; returns `None` when finished.
+    fn fade_stop_gain(&mut self, fade_ms: u32) -> Option<f32> {
+        if fade_ms == 0 {
+            return Some(1.0);
+        }
+        if self.fade_total_frames == 0 {
+            self.fade_total_frames = ((self.rate * (fade_ms as f32 / 1000.0)).round() as u32).max(1);
+            self.fade_elapsed_frames = 0;
+        }
+        if self.fade_elapsed_frames >= self.fade_total_frames {
+            return None;
+        }
+        let g = 1.0 - (self.fade_elapsed_frames as f32 / self.fade_total_frames as f32);
+        self.fade_elapsed_frames += 1;
+        Some(g)
+    }
+
     /// The gains of the next frame, for `target`.
     fn next(&mut self, target: [f32; 2]) -> [f32; 2] {
         let now = match self.now {
@@ -531,9 +861,10 @@ impl PanEase {
 }
 
 /// One frame of `channels` samples mixed to one and placed by `pan`, at the gains `ease`
-/// has reached: the left sample and the right one; `None` when the input has ended (the
-/// gains not moved for it).
+/// has reached: the left sample and the right one; `None` when the input has ended (or a
+/// `stop-sound-fade` finished).
 fn pan_frame(frame: impl Iterator<Item = Sample>, channels: usize, pan: &Pan, ease: &mut PanEase, filter: Option<&mut VoiceFilter>) -> Option<(Sample, Sample)> {
+    let fade_gain = ease.fade_stop_gain(pan.fade_stop_ms())?;
     let mut sum = 0.0;
     let mut n = 0;
     for s in frame.take(channels.max(1)) {
@@ -547,7 +878,13 @@ fn pan_frame(frame: impl Iterator<Item = Sample>, channels: usize, pan: &Pan, ea
     if let Some(f) = filter {
         m = f.run(m);
     }
-    let m = ease.muffled(m, pan.muffle());
+    let (muffle_target, muffle_ease_ms) = pan.muffle_eased();
+    let m = ease.muffled(m, muffle_target, muffle_ease_ms);
+    let (lp_target, lp_ease_ms) = pan.lowpass_hz_eased();
+    let m = ease.secondary_lowpass(m, lp_target, lp_ease_ms);
+    let (gain_db, gain_ease_ms) = pan.gain_db_eased();
+    let m = ease.gain_trim(m, gain_db, gain_ease_ms);
+    let m = if fade_gain == 1.0 { m } else { m * fade_gain };
     let [l, r] = ease.next(pan.get());
     Some((m * l, m * r))
 }
@@ -591,18 +928,38 @@ impl<S: Source> Iterator for PanDecoder<S> {
             return Some(r);
         }
         let c = self.input.channels().get() as usize;
-        let (l, r) = with_reverb(pan_frame(&mut self.input, c, &self.pan, &mut self.ease, self.filter.as_mut()), &mut self.reverb)?;
+        let frame = pan_frame(&mut self.input, c, &self.pan, &mut self.ease, self.filter.as_mut());
+        let (l, r) = with_reverb_live(frame, &mut self.reverb, Some(&self.pan), &mut self.ease)?;
         self.right = Some(r);
         Some(l)
     }
 }
 
-/// A frame through a sound's reverb, if it has one; once the input has ended
-/// (`None`), the reverb's tail.
-fn with_reverb(frame: Option<(Sample, Sample)>, reverb: &mut Option<Reverb>) -> Option<(Sample, Sample)> {
+/// A frame through a sound's reverb, if it has one (with optional live lock-free wet send
+/// override from [`Pan`]); once the input has ended (`None`), the reverb's tail.
+fn with_reverb_live(
+    frame: Option<(Sample, Sample)>,
+    reverb: &mut Option<Reverb>,
+    pan: Option<&Pan>,
+    ease: &mut PanEase,
+) -> Option<(Sample, Sample)> {
     match (frame, reverb) {
-        (Some((l, r)), Some(rv)) => Some(rv.process(l, r)),
-        (None, Some(rv)) => rv.tail(),
+        (Some((l, r)), Some(rv)) => {
+            if let Some(p) = pan {
+                let (target_send, ease_ms) = p.send_eased();
+                if let Some(live) = ease.live_send(target_send, ease_ms, rv.initial_send()) {
+                    return Some(rv.process_with_send(l, r, live));
+                }
+            }
+            Some(rv.process(l, r))
+        }
+        (None, Some(rv)) => {
+            if pan.is_some_and(|p| p.fade_stop_ms() > 0) {
+                None
+            } else {
+                rv.tail()
+            }
+        }
         (frame, None) => frame,
     }
 }
@@ -631,7 +988,7 @@ impl<T: Decodable + TypePath + Clone> Decodable for Panned<T> {
 
     fn decoder(&self) -> Self::Decoder {
         let input = self.inner.decoder();
-        let reverb = self.reverb.map(|p| p.reverb(input.sample_rate().get()));
+        let reverb = self.reverb.as_ref().map(|p| p.reverb(input.sample_rate().get()));
         let rate = input.sample_rate().get();
         let filter = if self.voice_filter {
             Some(VoiceFilter::new(rate))
@@ -659,6 +1016,54 @@ pub struct PcmSound {
     /// This playing goes round ([`start_looping`]): from the start once, then its loop
     /// region over and over (the whole file without one), never ending.
     looped: bool,
+}
+
+impl PcmSound {
+    /// Inspect the active reverb configured on this sound asset.
+    pub fn reverb(&self) -> Option<&RoomSend> {
+        self.reverb.as_ref()
+    }
+
+    /// Update reverb on a freshly spawned sound asset before `AudioOutSystems` decodes sample 0.
+    pub fn set_reverb(&mut self, reverb: Option<RoomSend>) {
+        self.reverb = reverb;
+    }
+
+    /// Create a per-playback clone sharing decoded samples with its own `SoundControls` and `RoomSend`.
+    pub fn with_controls(&self, pan: Option<Pan>, reverb: Option<RoomSend>, looped: bool) -> PcmSound {
+        PcmSound {
+            pan,
+            reverb,
+            looped,
+            ..self.clone()
+        }
+    }
+
+    /// Compute a 30 Hz normalized RMS amplitude envelope (`0.0..=1.0`) for lip-sync jaw-motion fallback.
+    pub fn pcm_envelope_30hz(&self) -> Vec<f32> {
+        if self.samples.is_empty() || self.rate == 0 || self.channels == 0 {
+            return Vec::new();
+        }
+        let ch = usize::from(self.channels);
+        let frames_per_bin = ((self.rate as usize) / 30).max(1);
+        let total_frames = self.samples.len() / ch;
+        let mut out = Vec::with_capacity((total_frames / frames_per_bin).max(1));
+        let mut i = 0;
+        while i < total_frames {
+            let end = (i + frames_per_bin).min(total_frames);
+            let mut sum_sq = 0.0f32;
+            let mut count = 0usize;
+            for f in i..end {
+                let s = self.samples[f * ch];
+                sum_sq += s * s;
+                count += 1;
+            }
+            let rms = if count > 0 { (sum_sq / count as f32).sqrt() } else { 0.0 };
+            out.push((rms * 3.5).clamp(0.0, 1.0));
+            i = end;
+        }
+        out
+    }
 }
 
 pub struct PcmDecoder {
@@ -717,7 +1122,7 @@ impl Iterator for PcmDecoder {
             return Some(r);
         }
         let frame = self.stereo_frame();
-        let (l, r) = with_reverb(frame, &mut self.reverb)?;
+        let (l, r) = with_reverb_live(frame, &mut self.reverb, self.sound.pan.as_ref(), &mut self.ease)?;
         self.right = Some(r);
         Some(l)
     }
@@ -750,7 +1155,7 @@ impl Decodable for PcmSound {
     type Decoder = PcmDecoder;
 
     fn decoder(&self) -> PcmDecoder {
-        let reverb = self.reverb.map(|p| p.reverb(self.rate));
+        let reverb = self.reverb.as_ref().map(|p| p.reverb(self.rate));
         PcmDecoder { sound: self.clone(), at: 0, ease: PanEase::new(self.rate), right: None, reverb }
     }
 }
@@ -1000,7 +1405,9 @@ pub struct Sfx {
     loop_start: HashMap<FormId, f32>,
     /// The listener's reverb environment now ([`crate::reverb::RoomReverb`] keeps it),
     /// and how many sounds were played through one.
-    pub room_reverb: Option<&'static Preset>,
+    pub room_reverb: Option<Arc<Preset>>,
+    /// Wet-send multiplier (`1.0` in vanilla; scaled by active Code Mods 0.3 reverb zones).
+    pub room_reverb_wet_scale: f32,
     pub reverbed: u32,
     /// Sounds kept out of the room's reverb by their Reverb Attenuation Control (100),
     /// and the sum of the sends of those played through one (`crate::reverb::send_of`).
@@ -1055,6 +1462,11 @@ pub struct Sfx {
     pub files_released: u64,
     /// The files of the sounds made for files ([`ScriptSounds::paths`]), by their id.
     path_files: HashMap<FormId, String>,
+    /// Synthetic SOUN FormIDs allocated for kNVSE `SoundPath:` keys ([`PlaySoundPath`]),
+    /// by normalized path relative to `Data\Sound\`.
+    anim_path_ids: HashMap<String, FormId>,
+    /// Next candidate offset in `ANIM_PATH_SOUND_BASE..` for [`Sfx::anim_path_ids`].
+    next_anim_path: u32,
     /// Script sounds (request ids) to fade in once they start ([`ScriptSounds::fades_in`]).
     fades_in: HashMap<u32, f32>,
 }
@@ -1093,6 +1505,7 @@ impl Sfx {
             silent: 0,
             failed: 0,
             room_reverb: None,
+            room_reverb_wet_scale: 1.0,
             reverbed: 0,
             reverb_kept_out: 0,
             reverb_send_sum: 0.0,
@@ -1120,6 +1533,8 @@ impl Sfx {
             swept_at: 0.0,
             files_released: 0,
             path_files: HashMap::new(),
+            anim_path_ids: HashMap::new(),
+            next_anim_path: 0,
             fades_in: HashMap::new(),
         }
     }
@@ -1133,6 +1548,53 @@ impl Sfx {
         let s = Sound { edid: Some(name), flags, min_distance: 100.0, max_distance: 2000.0, ..Default::default() };
         self.forms.sounds.insert(id, s);
         self.path_files.insert(id, path.to_string());
+    }
+
+    /// Ensure an engine-only synthetic SOUN exists for a kNVSE `SoundPath:` path relative
+    /// to `Data\Sound\` (`docs/spec-notes/ext-knvse.md` §8), caching its folder listing
+    /// once in [`Sfx::folders`] when it names a folder rather than a `.wav`/`.ogg` file.
+    /// Never overwrites an already-loaded SOUN record [design].
+    fn ensure_anim_path_sound(&mut self, vfs: &fnv_vfs::Vfs, raw_path: &str) -> Option<FormId> {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() || trimmed.contains(':') || trimmed.chars().any(char::is_control) {
+            return None;
+        }
+        let norm = fnv_vfs::normalize(trimmed);
+        let rel = norm
+            .strip_prefix("data\\sound\\")
+            .or_else(|| norm.strip_prefix("sound\\"))
+            .unwrap_or(&norm)
+            .trim_matches('\\');
+        if rel.is_empty() || rel.split('\\').any(|seg| seg.is_empty() || seg == "." || seg == "..") {
+            return None;
+        }
+        if let Some(&id) = self.anim_path_ids.get(rel) {
+            return Some(id);
+        }
+        while self.next_anim_path < MAX_ANIM_PATH_SOUNDS {
+            let id = FormId(ANIM_PATH_SOUND_BASE + self.next_anim_path);
+            self.next_anim_path += 1;
+            if self.forms.sounds.contains_key(&id) {
+                continue;
+            }
+            let s = Sound {
+                edid: Some(format!("soundpath {rel}")),
+                file: Some(rel.to_string()),
+                min_distance: 100.0,
+                max_distance: 2000.0,
+                ..Default::default()
+            };
+            if let Some(folder) = folder_of(&sound_path(rel)) {
+                self.folders.entry(folder.clone()).or_insert_with(|| list_folder(vfs, &folder));
+            }
+            self.forms.sounds.insert(id, s);
+            self.anim_path_ids.insert(rel.to_string(), id);
+            return Some(id);
+        }
+        if self.reported.insert("soundpath limit".to_string()) {
+            warn!("sfx: soundpath limit ({MAX_ANIM_PATH_SOUNDS}) reached; further distinct SoundPath: keys ignored");
+        }
+        None
     }
 
     /// Register a synthetic sound backed by a pre-listed VFS folder of `.wav`/`.ogg`
@@ -1357,7 +1819,7 @@ struct SfxSound;
 /// A one-shot sound effect playing, of this SOUN, started as the n-th ([`MAX_VOICES`]),
 /// in this frame ([`Sfx::frame`]).
 #[derive(Component)]
-struct OneShot(FormId, u64, u64);
+pub(crate) struct OneShot(FormId, u64, u64);
 
 /// One-shot sound effects playing at once, at most, those fading out after a stop counted
 /// (module notes); one asked for beyond it is not played (unless its own SOUN is at
@@ -1667,6 +2129,8 @@ pub(crate) struct Out<'a, 'w, 's> {
     pub player: Option<&'a Player>,
     /// Split screen's player 2, heard for too ([`SecondListener`]).
     pub second: Option<&'a SecondListener>,
+    /// Optional unified audio pipeline resource (for Code Mods 0.3.1 `decide()` + tracking).
+    pub pipeline: Option<&'a mut crate::audio_decide::AudioPipeline>,
 }
 
 /// A request: started or played silent at once when its file is ready, a script
@@ -1812,16 +2276,49 @@ fn start_looping(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmS
     let share = if script { 1.0 } else { sfx.loop_start.get(&sound).copied().unwrap_or(1.0).clamp(0.0, 1.0) };
     // Its own playing that goes round the file's loop region, if it has one (the samples
     // are shared); the player's own loop stays for a file not read yet.
+    let sound_id = crate::audio_decide::next_sound_id();
+    let category = SoundCategory::of_effect(r.s.edid.as_deref());
+    let info = crate::audio_decide::sound_info_for_soun(
+        sound_id,
+        sound,
+        &r.s,
+        &r.path,
+        category,
+        None,
+        true,
+        1.0,
+    );
+    let rules = out.pipeline.as_deref().map(|p| &p.category_rules);
+    let params = crate::audio_decide::decide(
+        &info,
+        &crate::audio_decide::DecideCtx {
+            room_preset: sfx.room_reverb.clone(),
+            room_wet_scale: sfx.room_reverb_wet_scale,
+            reverb_enabled: out.settings.reverb,
+            voice_reverb_enabled: false,
+            occlusion_muffle: 0.0,
+            is_voice: false,
+            is_placed: false,
+            skip_reverb: true,
+            initial_decision: None,
+            category_rules: rules,
+        },
+    );
+    let needs_controls = out.pipeline.as_deref().is_some_and(|p| p.audio_mods_active)
+        || params.level_db != 0.0
+        || params.muffle > 0.0
+        || params.lowpass_hz.is_some();
+    let controls = needs_controls.then(Pan::center);
     let handle = match out.assets.get(&handle).cloned() {
         Some(pcm) => {
             if let Some((a, b)) = pcm.loop_region {
                 debug!("sfx: {} goes round frames {a}..{b} of its file", r.name);
             }
-            out.assets.add(PcmSound { looped: true, ..pcm })
+            out.assets.add(PcmSound { pan: controls.clone(), looped: true, ..pcm })
         }
         None => handle,
     };
-    let mut e = out.commands.spawn((AudioPlayer::<PcmSound>(handle), PlaybackSettings::LOOP.with_volume(Volume::Linear(gain * share)), SfxSound, SoundCategory::of_effect(r.s.edid.as_deref())));
+    let mut e = out.commands.spawn((AudioPlayer::<PcmSound>(handle), PlaybackSettings::LOOP.with_volume(Volume::Linear(gain * share)), SfxSound, category, crate::audio_decide::SoundEntityId(sound_id)));
     if script {
         e.insert(ScriptPlayed(sound));
     } else {
@@ -1830,7 +2327,11 @@ fn start_looping(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmS
             e.insert(KeepsSpeed);
         }
     }
-    Some(e.id())
+    let entity = e.id();
+    if let (Some(pipe), Some(ctrl)) = (out.pipeline.as_deref_mut(), controls) {
+        pipe.register_started(entity, info, ctrl, &params, false);
+    }
+    Some(entity)
 }
 
 /// The one-shots playing, for the voice slots: each with whether it is fading out after
@@ -1879,10 +2380,16 @@ fn reconcile(sfx: &mut Sfx, playing: &Voices) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn play(
     mut commands: Commands,
-    (mut requests, mut scaled, mut keyed, mut actors): (MessageReader<PlaySound>, MessageReader<ScaledSound>, MessageReader<KeyedSound>, MessageReader<ActorSound>),
+    (mut requests, mut scaled, mut keyed, mut actors, mut path_sounds): (
+        MessageReader<PlaySound>,
+        MessageReader<ScaledSound>,
+        MessageReader<KeyedSound>,
+        MessageReader<ActorSound>,
+        MessageReader<PlaySoundPath>,
+    ),
     mut loops: MessageReader<LoopSound>,
     looping: Query<(Entity, &Looping)>,
     scripted: Query<(Entity, &ScriptPlayed)>,
@@ -1893,12 +2400,14 @@ fn play(
     data: Option<Res<nvf_assets::GameData>>,
     mut assets: ResMut<Assets<PcmSound>>,
     loop_scale: Option<Res<LoopScale>>,
+    mut pipeline: Option<ResMut<crate::audio_decide::AudioPipeline>>,
 ) {
     let (Some(mut sfx), Some(data)) = (sfx, data) else {
         requests.clear();
         scaled.clear();
         keyed.clear();
         actors.clear();
+        path_sounds.clear();
         loops.clear();
         return;
     };
@@ -1908,7 +2417,7 @@ fn play(
     }
     let vfs = &data.vfs;
     let ss = &mut *script_sounds;
-    let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: player.as_deref(), second: second.as_deref() };
+    let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: player.as_deref(), second: second.as_deref(), pipeline: pipeline.as_deref_mut() };
     // LoopSound: any word on a SOUN stops it going round, also one started earlier in
     // this frame, and drops a start of it still waiting for its file; on starts it anew.
     // So on then off in one frame leaves nothing playing [engineering choice; hypothesis:
@@ -1985,6 +2494,11 @@ fn play(
     }
     for r in actors.read() {
         request(&mut out, sfx, vfs, &mut ss.heard, r.sound, Wanted::Actor(r.at));
+    }
+    for r in path_sounds.read() {
+        if let Some(sound) = sfx.ensure_anim_path_sound(vfs, &r.path) {
+            request(&mut out, sfx, vfs, &mut ss.heard, sound, Wanted::Once(r.at));
+        }
     }
     for (id, sound, at) in std::mem::take(&mut ss.plays) {
         if stopped_before(&stops, sound, id) {
@@ -2078,7 +2592,7 @@ fn add_late_start(app: &mut App) {
 /// ([`reconcile`]): a fade that has ended since [`prepare`] hands its slot to the
 /// replacement waiting for it now, not a frame later.
 #[allow(clippy::too_many_arguments)]
-fn late_start(
+pub(crate) fn late_start(
     mut commands: Commands,
     mut script_sounds: ResMut<ScriptSounds>,
     sfx: Option<ResMut<Sfx>>,
@@ -2087,6 +2601,7 @@ fn late_start(
     data: Option<Res<nvf_assets::GameData>>,
     mut assets: ResMut<Assets<PcmSound>>,
     playing: Voices,
+    mut pipeline: Option<ResMut<crate::audio_decide::AudioPipeline>>,
 ) {
     let (Some(mut sfx), Some(data)) = (sfx, data) else { return };
     if sfx.waiting.is_empty() && sfx.pending.is_empty() {
@@ -2104,7 +2619,7 @@ fn late_start(
         sfx.cancel_replacements(|p| matches!(p.wanted, Wanted::Script { id, .. } if stopped_before(stops, p.sound, id)));
     }
     reconcile(sfx, &playing);
-    let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: player.as_deref(), second: second.as_deref() };
+    let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: player.as_deref(), second: second.as_deref(), pipeline: pipeline.as_deref_mut() };
     start_replacements(&mut out, sfx, &mut ss.heard);
     start_decided(&mut out, sfx, &data.vfs, &mut ss.heard, true);
 }
@@ -2444,24 +2959,86 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
     log_key("starts");
     let playback = PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain)).with_speed(speed);
     let category = SoundCategory::of_effect(s.edid.as_deref());
-    let reverb = crate::reverb::for_sound(sfx.room_reverb, settings, s);
+    let sound_id = crate::audio_decide::next_sound_id();
+    let info = crate::audio_decide::sound_info_for_soun(
+        sound_id,
+        sound,
+        s,
+        path,
+        category,
+        placed.as_ref().map(|p| p.at),
+        false,
+        heard,
+    );
+    let skip_reverb = s.has("Environment Ignored") || s.has("Menu Sound") || interface;
+    let rules = out.pipeline.as_deref().map(|p| &p.category_rules);
+    let params = crate::audio_decide::decide(
+        &info,
+        &crate::audio_decide::DecideCtx {
+            room_preset: sfx.room_reverb.clone(),
+            room_wet_scale: sfx.room_reverb_wet_scale,
+            reverb_enabled: settings.reverb,
+            voice_reverb_enabled: false,
+            occlusion_muffle: 0.0,
+            is_voice: false,
+            is_placed: placed.is_some(),
+            skip_reverb,
+            initial_decision: None,
+            category_rules: rules,
+        },
+    );
+    let reverb = params.reverb.clone();
     if reverb.is_none() && sfx.room_reverb.is_some() && settings.reverb && crate::reverb::send_of(s.reverb_attenuation_percent) <= 0.0 {
         sfx.reverb_kept_out += 1;
     }
     if distance.is_some() && !no_radii(s) && s.attenuation_curve.is_some_and(|c| c != DEFAULT_ATTENUATION_CURVE) {
         sfx.own_curve += 1;
     }
-    if let Some(p) = reverb {
+    if let Some(ref p) = reverb {
         sfx.reverbed += 1;
         sfx.reverb_send_sum += p.send;
         debug!("sfx: {name} through reverb {} (send {:.2})", p.preset.name, p.send);
     }
-    let own = |pcm: PcmSound, pan: Option<Pan>| PcmSound { pan, reverb, ..pcm };
-    let mut e = match (placed, out.assets.get(&handle).cloned()) {
+    let needs_controls = out.pipeline.as_deref().is_some_and(|p| p.audio_mods_active)
+        || params.level_db != 0.0
+        || params.muffle > 0.0
+        || params.lowpass_hz.is_some();
+    let own = |pcm: PcmSound, pan: Option<Pan>, reverb: Option<RoomSend>| PcmSound { pan, reverb, ..pcm };
+    let (mut e, tracked_controls) = match (placed, out.assets.get(&handle).cloned()) {
         // This playing's own asset: the samples are shared, the pan and reverb are its own.
-        (Some(placed), Some(pcm)) => out.commands.spawn((AudioPlayer::<PcmSound>(out.assets.add(own(pcm, Some(placed.pan.clone())))), playback, placed, SfxSound, category)),
-        (None, Some(pcm)) if reverb.is_some() => out.commands.spawn((AudioPlayer::<PcmSound>(out.assets.add(own(pcm, None))), playback, SfxSound, category)),
-        _ => out.commands.spawn((AudioPlayer::<PcmSound>(handle), playback, SfxSound, category)),
+        (Some(placed), Some(pcm)) => {
+            let ctrl = placed.pan.clone();
+            let cmd = out.commands.spawn((
+                AudioPlayer::<PcmSound>(out.assets.add(own(pcm, Some(ctrl.clone()), reverb))),
+                playback,
+                placed,
+                SfxSound,
+                category,
+                crate::audio_decide::SoundEntityId(sound_id),
+            ));
+            (cmd, Some(ctrl))
+        }
+        (None, Some(pcm)) if reverb.is_some() || needs_controls => {
+            let ctrl = needs_controls.then(Pan::center);
+            let cmd = out.commands.spawn((
+                AudioPlayer::<PcmSound>(out.assets.add(own(pcm, ctrl.clone(), reverb))),
+                playback,
+                SfxSound,
+                category,
+                crate::audio_decide::SoundEntityId(sound_id),
+            ));
+            (cmd, ctrl)
+        }
+        _ => (
+            out.commands.spawn((
+                AudioPlayer::<PcmSound>(handle),
+                playback,
+                SfxSound,
+                category,
+                crate::audio_decide::SoundEntityId(sound_id),
+            )),
+            None,
+        ),
     };
     if interface {
         e.insert(KeepsSpeed);
@@ -2475,7 +3052,11 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
         sfx.most_same = sfx.most_same.max(list.len());
         sfx.per_sound.entry(sound).or_default()[0] += 1;
     }
-    (seconds, Begun::Started(e.id()))
+    let entity = e.id();
+    if let (Some(pipe), Some(ctrl)) = (out.pipeline.as_deref_mut(), tracked_controls) {
+        pipe.register_started(entity, info, ctrl, &params, false);
+    }
+    (seconds, Begun::Started(entity))
 }
 
 /// An interface sound by its SOUN editor ID (`UI…`: menus, VATS, the Pip-Boy), which keeps
@@ -2575,6 +3156,7 @@ impl Plugin for SfxPlugin {
             .add_message::<ScaledSound>()
             .add_message::<KeyedSound>()
             .add_message::<ActorSound>()
+            .add_message::<PlaySoundPath>()
             .add_message::<LoopSound>()
             .init_resource::<ScriptSounds>()
             .add_message::<SoundSource>()
@@ -2588,6 +3170,7 @@ impl Plugin for SfxPlugin {
         add_late_start(app);
         crate::reverb::build(app);
         crate::occlusion::build(app);
+        crate::audio_decide::build(app);
     }
 }
 
@@ -2819,16 +3402,26 @@ mod tests {
     }
 
     #[test]
+    fn cleared_wet_send_starts_the_next_ramp_from_the_decoder_send() {
+        let mut ease = PanEase::new(1000);
+        assert_eq!(ease.live_send(Some(0.25), 0, 1.6), Some(0.25));
+        assert_eq!(ease.live_send(None, 0, 1.6), None);
+        let first = ease.live_send(Some(0.5), 100, 1.6).unwrap();
+        assert!((first - 1.59).abs() < 1e-6);
+    }
+
+    #[test]
     fn the_muffle_eases_and_a_broken_target_holds_it() {
         const RATE: u32 = 48_000;
         let step = 1.0 / (RATE as f32 * MUFFLE_EASE.as_secs_f32());
         let mut ease = PanEase::new(RATE);
+        let default_ms = MUFFLE_EASE.as_millis() as u32;
         // A constant 1: the low-pass passes it whole, so a frame shows the level alone.
-        assert_eq!(ease.muffled(1.0, 0.0), 1.0);
+        assert_eq!(ease.muffled(1.0, 0.0, default_ms), 1.0);
         let mut last = 1.0;
         let mut frames = 0;
         loop {
-            let y = ease.muffled(1.0, 1.0);
+            let y = ease.muffled(1.0, 1.0, default_ms);
             frames += 1;
             assert!(y <= last && last - y <= MUFFLE_LOSS * step * 1.01 + 1e-6, "frame {frames}: {last} -> {y}");
             last = y;
@@ -2839,13 +3432,13 @@ mod tests {
         }
         let expected = 1.0 / step;
         assert!((frames as f32 - expected).abs() <= 2.0, "{frames} frames, about {expected} expected");
-        assert!((ease.muffled(1.0, f32::NAN) - (1.0 - MUFFLE_LOSS)).abs() < 1e-5, "NaN holds");
-        assert!((ease.muffled(1.0, 7.0) - (1.0 - MUFFLE_LOSS)).abs() < 1e-5, "past 1 is 1");
+        assert!((ease.muffled(1.0, f32::NAN, default_ms) - (1.0 - MUFFLE_LOSS)).abs() < 1e-5, "NaN holds");
+        assert!((ease.muffled(1.0, 7.0, default_ms) - (1.0 - MUFFLE_LOSS)).abs() < 1e-5, "past 1 is 1");
         // Back to clear: exactly the sound again once there.
         for _ in 0..RATE {
-            ease.muffled(0.25, 0.0);
+            ease.muffled(0.25, 0.0, default_ms);
         }
-        assert_eq!(ease.muffled(0.25, 0.0), 0.25);
+        assert_eq!(ease.muffled(0.25, 0.0, default_ms), 0.25);
     }
 
     #[test]
@@ -3219,6 +3812,7 @@ mod tests {
             .add_message::<ScaledSound>()
             .add_message::<KeyedSound>()
             .add_message::<ActorSound>()
+            .add_message::<PlaySoundPath>()
             .add_message::<LoopSound>()
             .add_systems(Update, (prepare, play).chain());
         (app, dir)
@@ -3571,7 +4165,7 @@ mod tests {
 
     /// The ambient's bed step, wanting [`FOLDER_BED`] every frame.
     fn bed_wanted(mut commands: Commands, mut amb: ResMut<crate::ambient::Ambient>, mut sfx: ResMut<Sfx>, settings: Res<SfxSettings>, data: Res<nvf_assets::GameData>, mut streams: crate::ambient::Streams) {
-        crate::ambient::switch_bed(&mut commands, &mut amb, &mut sfx, &settings, &data.vfs, &mut streams, Some(FOLDER_BED.0), false);
+        crate::ambient::switch_bed(&mut commands, &mut amb, &mut sfx, &settings, &data.vfs, &mut streams, Some(FOLDER_BED.0), false, None);
     }
 
     #[test]
@@ -4008,7 +4602,7 @@ mod tests {
             app.world_mut()
                 .run_system_once(|mut commands: Commands, mut sfx: ResMut<Sfx>, mut assets: ResMut<Assets<PcmSound>>, data: Res<nvf_assets::GameData>, settings: Res<SfxSettings>| {
                     collect_files(&mut sfx, &mut assets);
-                    let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: None, second: None };
+                    let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: None, second: None, pipeline: None };
                     one_shot_heard(&mut out, &mut sfx, &data.vfs, BEEP, None, &mut None)
                 })
                 .unwrap()
@@ -4038,7 +4632,7 @@ mod tests {
             let given = before.clone();
             let now = app.world_mut().run_system_once(move |mut commands: Commands, mut sfx: ResMut<Sfx>, mut assets: ResMut<Assets<PcmSound>>, data: Res<nvf_assets::GameData>, settings: Res<SfxSettings>| {
                 collect_files(&mut sfx, &mut assets);
-                let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: None, second: None };
+                let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: None, second: None, pipeline: None };
                 let mut pick = given.clone();
                 (one_shot_heard(&mut out, &mut sfx, &data.vfs, takes, None, &mut pick), pick)
             });
@@ -4090,5 +4684,60 @@ mod tests {
         let picked = pick_file(&mut sfx, &vfs, "fx\\takes").unwrap();
         assert!(picked.starts_with("sound\\fx\\takes\\"), "{picked}");
         assert_eq!(pick_file(&mut sfx, &vfs, "fx\\nothing"), None);
+    }
+
+    #[test]
+    fn sound_path_plays_files_folders_and_handles_missing_cleanly() {
+        let (mut app, files) = sound_app();
+        app.insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 100.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None });
+        // Mark the startup folder index as already finished to verify SoundPath folders
+        // still list and play even when no ESM SOUN referenced that folder at startup.
+        app.world_mut().resource_mut::<Sfx>().indexed = true;
+
+        // 1. Direct .wav in 2D (player 1st person: at = None) -> SfxSound without SoundAt.
+        app.world_mut().write_message(PlaySoundPath { path: "fx\\beep.wav".into(), at: None });
+        run_until(&mut app, |w| w.resource::<Sfx>().played >= 1);
+        assert_eq!(count::<SfxSound>(&mut app), 1);
+        assert_eq!(count::<SoundAt>(&mut app), 0);
+
+        // 2. Direct .wav in 3D (player 3rd person / NPC: at = Some(...)) -> SfxSound with SoundAt.
+        app.world_mut().write_message(PlaySoundPath { path: "Sound/FX/Beep.wav".into(), at: Some([80.0, 0.0, 0.0]) });
+        run_until(&mut app, |w| w.resource::<Sfx>().played >= 2);
+        assert_eq!(count::<SfxSound>(&mut app), 2);
+        assert_eq!(count::<SoundAt>(&mut app), 1);
+        // Same normalized path reuses the same synthetic FormId.
+        assert_eq!(app.world().resource::<Sfx>().anim_path_ids.len(), 1);
+
+        // 3. Folder path (no extension) picks a random .wav from sound\fx\takes\ even after indexed = true.
+        app.world_mut().write_message(PlaySoundPath { path: "fx\\takes".into(), at: None });
+        run_until(&mut app, |w| w.resource::<Sfx>().played >= 3);
+        assert_eq!(count::<SfxSound>(&mut app), 3);
+
+        // 4. Missing file, broken file, empty/missing folder, and malformed paths do not panic
+        //    and record at most one failure report per distinct path across repeated plays.
+        for _ in 0..3 {
+            app.world_mut().write_message(PlaySoundPath { path: "fx\\no_such_file.wav".into(), at: None });
+            app.world_mut().write_message(PlaySoundPath { path: "fx\\broken.wav".into(), at: None });
+            app.world_mut().write_message(PlaySoundPath { path: "fx\\no_such_dir".into(), at: None });
+            app.world_mut().write_message(PlaySoundPath { path: "..\\escape.wav".into(), at: None });
+            app.world_mut().write_message(PlaySoundPath { path: String::new(), at: None });
+            app.update();
+        }
+        run_until(&mut app, |w| w.resource::<Sfx>().decoding.is_empty());
+        let sfx = app.world().resource::<Sfx>();
+        assert_eq!(sfx.played, 3);
+        assert!(sfx.failed >= 3);
+        assert!(!sfx.anim_path_ids.contains_key("..\\escape.wav"));
+        assert!(!sfx.anim_path_ids.contains_key(""));
+        assert_eq!(sfx.reported.iter().filter(|r| r.contains("no_such_dir")).count(), 1);
+
+        // 5. Never overwrites an already-loaded SOUN at ANIM_PATH_SOUND_BASE.
+        let vfs = Arc::new(fnv_vfs::Vfs::open(&files.0, &[]).unwrap());
+        let occupied = FormId(ANIM_PATH_SOUND_BASE);
+        let mut fresh = Sfx::new(FxForms::default());
+        fresh.forms.sounds.insert(occupied, record("ExistingSound", Some("fx\\beep.wav"), &[]));
+        let allocated = fresh.ensure_anim_path_sound(&vfs, "fx\\beep.wav").unwrap();
+        assert_eq!(allocated, FormId(ANIM_PATH_SOUND_BASE + 1));
+        assert_eq!(fresh.forms.sounds[&occupied].edid.as_deref(), Some("ExistingSound"));
     }
 }

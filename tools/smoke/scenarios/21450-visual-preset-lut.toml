@@ -1,0 +1,25 @@
+[[scenario]]
+name = "visual-preset-lut"
+source = "docs/design/tonemapping-presets.md stage 3: a user preset whose [lut] names a .cube 3D LUT in the Tonemapping folder is picked on the Graphics row; the .cube parses, is uploaded and the LUT pass runs without a rendering error. The loaded LUT is kept while Default is picked and while Toggle Visual Preset bypasses the preset, so it is read once in the run"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/tone_presets.rs", "engine/nvforever/src/lut.rs", "engine/nvforever/src/lut.wesl"]
+note = "The test aid overwrites the same two files (smoke-stage3.toml, smoke-warm.cube) each run, so the home does not grow. The home's INI may hold an earlier run's pick (then the LUT loads at the start): Default is picked first, then the test preset, and neither pick nor the A/B toggle reads the .cube again."
+env = { NVFOREVER_HOME = "visual-preset-lut-home", NVF_PLAY_TEST_TONE_PRESET = "3", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:12", NVF_PLAY_TEST_SETTINGS = "9:page,10:tonemap-preset=Default,11:tonemap-preset=Smoke Stage 3,11.5:bind:Toggle Visual Preset=F11", NVF_PLAY_TEST_KEYS = "14:f11,16:f11" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "17.5", "--graphics-only", "physical-pbr,glow,bloom", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 19
+expect = [
+  { text = "visual preset LUT: the pass draws (first frame of this run)", count = 1, label = "the LUT pass reaches its draw: pipeline ready, format matched, texture on the GPU" },
+  { text = "visual preset LUT: loaded smoke-warm.cube (2x2x2, strength 75%)", count = 1, label = "the 3D .cube LUT parses and is uploaded once: picking Default and back and the A/B toggle keep it loaded" },
+]
+order = [[
+  { text = "NVF_PLAY_TEST_TONE_PRESET: wrote", label = "the stage 3 test preset and its .cube are written into the run's home" },
+  { text = "settings: tonemap-preset Smoke Stage 3", label = "the settings row picks Smoke Stage 3" },
+  { text = "tonemapping presets: Smoke Stage 3 (curve agx, exposure +0.15 EV, contrast 1.00, highlights 0.00, bloom x1.10 halation 0.15, lut smoke-warm.cube 75%)", label = "the preset with its [lut] applies live" },
+  { text = "tonemapping presets: Smoke Stage 3 bypassed (showing Default)", label = "Toggle Visual Preset bypasses to Default (the LUT pass off)" },
+  { text = "tonemapping presets: Smoke Stage 3 restored", label = "the second press restores the preset (the LUT pass on again)" },
+]]
+forbid = [
+  { re = 'tonemapping presets: .* left out: ', label = "the stage 3 preset file refused" },
+  { re = 'visual preset LUT: could not load ', label = "the 3D LUT failed to load" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

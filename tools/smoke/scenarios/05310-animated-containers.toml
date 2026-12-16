@@ -1,0 +1,20 @@
+[[scenario]]
+name = "animated-containers"
+source = "playtest list 5 item 65 (engine/nvf-play/src/container_anim.rs): a school locker (Locker01School, locker01.nif with Open/Close sequences and DRSLocker01Open/Close sound keys, no SNAM/QNAM) opened by the menu test aid: Open plays before the menu, Close when it closes, both sound keys heard"
+areas = ["containers", "menus"]
+paths = ["engine/nvf-play/src/container_anim.rs", "engine/nvf-play/src/doors.rs", "engine/nvforever/src/doors.rs", "engine/nvforever/src/world.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MENU = "0010AC56", NVF_PLAY_TEST_DELAY = "12" }
+args = ["--cell", "GSSchoolHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 24
+order = [[
+  "door 0x0010AC56 opening",
+  "container 0x0010AC56 plays Open before its menu",
+  "menu: open Container(0x0010AC56)",
+  "menu: close",
+  "door 0x0010AC56 closing",
+  "container 0x0010AC56 closes (menu closed)",
+]]
+expect = [
+  { gap = ["container 0x0010AC56 plays Open before its menu", "menu: open Container(0x0010AC56)"], range = [0.2, 1.0], label = "the menu opens after the 0.3 s Open sequence" },
+  { re = 'anim sounds summary:.*\b(?P<n>\d+) door sounds', range = [2, 1e9], label = "the locker's open and close sound keys played" },
+]

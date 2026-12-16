@@ -1,0 +1,12 @@
+[[scenario]]
+name = "seated-save-write"
+source = "issue #1573: after loading a save made while seated the player stands and GetSitting reads 0; the first half: sit (Goodsprings bench 0010634A), GetSitting reads 3, save (seated-save-load reads this save, so run them together)"
+areas = ["save", "furniture"]
+paths = ["engine/nvf-play/src/script.rs", "engine/nvforever/src/furniture.rs", "crates/fnv-game/src/functions/furniture.rs"]
+env = { NVFOREVER_HOME = "seated-save-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "14:activate:0x0010634A", NVF_PLAY_TEST_CONSOLE = "19:player.getsitting;save seated;20:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 23
+expect = [
+  { re = 'console: GetSitting on player >> 3\.00', label = "seated before the save" },
+  { re = 'save: wrote .*seated\.nvfsave', label = "the save is written" },
+]

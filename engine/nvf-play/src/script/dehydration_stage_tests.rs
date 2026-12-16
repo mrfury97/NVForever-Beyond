@@ -271,3 +271,30 @@ fn dehydration_stage_clears_on_the_live_pipboy_item_used_path() {
         assert!(!has_stage_spell(g));
     });
 }
+
+#[test]
+fn dehydration_stage_clears_on_the_next_game_mode_frame() {
+    // Play runs (no menu, no conversation): the drink is left to the needs tick of the
+    // scripts' frame, as in the headless run's `advance_seconds` after a `consume`.
+    let mut app = app();
+    for (expected, stage) in [(202.65, true), (139.65, false)] {
+        game(&mut app, |g| {
+            assert!(!g.in_menu());
+            apply_now(
+                g,
+                &mut Applier::default(),
+                &Action::Consume {
+                    item: "WaterPurified".into(),
+                    actor: None,
+                    label: None,
+                },
+            )
+            .unwrap();
+        });
+        app.update();
+        game(&mut app, |g| {
+            assert!((actor_value(g, PLAYER, DEHYDRATION).unwrap() - expected).abs() < 0.01);
+            assert_eq!(has_stage_spell(g), stage);
+        });
+    }
+}

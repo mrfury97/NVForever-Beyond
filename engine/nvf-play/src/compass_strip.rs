@@ -98,6 +98,12 @@ impl FadeLut {
         let right_start = alpha.iter().rposition(|&a| a >= 1.0).map_or(left_end, |i| (i + 1).max(left_end));
         Self { alpha, left_end, right_start }
     }
+
+    /// No column faded: the vector strip's (`crate::hud`'s `sharp_strip`) [design:
+    /// "disable the fade at the end of the compass"].
+    fn none(columns: usize) -> Self {
+        Self { alpha: vec![1.0; columns], left_end: 0, right_start: columns }
+    }
 }
 
 /// Write the window's `columns` texels of `strip` from `offset` into `out` (reusing its
@@ -177,6 +183,13 @@ impl StripWindow {
         // Linear across the stretched texels, as `crate::repeat`'s [design].
         image.sampler = ImageSampler::linear();
         Some(StripWindow { strip, columns, offset, lut, image: images.add(image), mask: None })
+    }
+
+    /// The window without its ends' fade ([`FadeLut::none`]), baked again in place.
+    pub fn unfaded(mut self, images: &mut Assets<Image>) -> StripWindow {
+        self.lut = FadeLut::none(self.columns);
+        self.rebake_image(images);
+        self
     }
 
     /// The window under `mask` (none: as it is), stretched over its texels and kept for
@@ -296,6 +309,14 @@ mod tests {
         assert_eq!((fade(0.0), fade(273.0), fade(307.0), fade(341.0), fade(400.0)), (1.0, 1.0, 0.5, 0.0, 0.0));
         // The second row is faded the same.
         assert_eq!(column(&baked, COMPASS.x as usize + 307).1, alpha(307));
+    }
+
+    #[test]
+    fn an_unfaded_window_is_whole_to_its_end() {
+        let mut images = Assets::<Image>::default();
+        let window = StripWindow::new(strip(), COMPASS.x, 0.0, &mut images).unwrap().unfaded(&mut images);
+        let data = images.get(&window.image()).and_then(|i| i.data.clone()).unwrap();
+        assert!((0..COMPASS.x as usize).all(|x| column(&data, x).1 == 255));
     }
 
     #[test]

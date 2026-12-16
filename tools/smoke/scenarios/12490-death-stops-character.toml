@@ -1,0 +1,12 @@
+[[scenario]]
+name = "death-stops-character"
+source = "owner's playtest list 7 item 14 (docs/spec-notes/physics.md §6.8): a creature killed while it charges glided on along its last walk, and its invisible character pushed the player; on death its character is taken away"
+note = "the crippled-limp-gecko gecko (VERGSGecko2REF 0x00157B3D, god mode) is put 900 units from the player and set on them at 9 s, killed at 11 s while it runs (or lunges) at the player, so the character controller moves it when it dies. From 400 units its forward power attack (374 units, which carries it since #1069) brought it to the player before 11 s, standing"
+areas = ["physics", "combat", "creatures"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvf-play/src/phys.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:moveto:0x00157B3D:player:900:0:0,9:combat:0x00157B3D:player,11:call:0x00157B3D:KillActor" }
+args = ["--play", "--pos=-69100,-17219,9000", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { re = 'ai \[[\d:]+\] \S+ 00157B3D: its character stops \(dead, restrained or out cold\) at \(-?\d+, -?\d+, \d+\), walking at [1-9]\d* units/s', label = "the gecko dies on the run and its character is taken away" },
+]

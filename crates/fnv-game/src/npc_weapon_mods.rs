@@ -138,7 +138,7 @@ impl Game<'_> {
             let Some(&p) = self.clones.get(&orig) else { break };
             orig = p;
         }
-        let authored = self.world.forms.item(orig).and_then(|i| i.weapon_traits.as_ref()).map_or([None; 3], |t| t.mods);
+        let authored = self.world.forms.item(orig).as_deref().and_then(|i| i.weapon_traits.as_ref()).map_or([None; 3], |t| t.mods);
         let mut mask = 0u8;
         for (idx, key) in ["WMI1/", "WMI2/", "WMI3/"].iter().enumerate() {
             let ov = self

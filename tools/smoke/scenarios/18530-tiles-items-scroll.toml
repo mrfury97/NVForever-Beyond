@@ -1,0 +1,18 @@
+[[scenario]]
+name = "tiles-items-scroll"
+source = "[design] pipboy.md section 5.2.1, plan section 5: a list longer than its window scrolls and the page stays usable, its rows outside the window passed over; the keys' pick brings its row into view, the bar's page area moves the list, and the frame's counts say what a pass costs (NVF_PLAY_TEST_TILE_COUNTS)"
+note = "twelve weapons given by script over what the player carries; the bar's page area below the marker with the list at its top: y 141-577 is the marker's track [observed: private job run07_inventory, 1280x720], the marker a track over the items high (at most 109 with 4 items or more), so 51:300 is below it at value 0 [hypothesis until the run: the arrows by analogy with Skills']; then ten rows' steps by the aid's key. For the counts' figures read the log's lines at 30 s (the list at its top) and 35 s; the counts' own line lies outside micros."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/tiles/item_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/layout.rs"]
+env = { NVFOREVER_HOME = "tiles-items-scroll-home", NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:call:player:AddItem:WeapNV357Revolver:1,9.2:call:player:AddItem:Weap10mmPistol:1,9.4:call:player:AddItem:WeapNV9mmPistol:1,9.6:call:player:AddItem:WeapNVDynamite:1,9.8:call:player:AddItem:WeapSniperRifle:1,10:call:player:AddItem:WeapNVStraightRazor:1,10.2:call:player:AddItem:WeapNVServiceRifle:1,10.4:call:player:AddItem:WeapNVRebarClub:1,10.6:call:player:AddItem:WeapNVHuntingShotgun:1,10.8:call:player:AddItem:WeapLeadPipe:1,11:call:player:AddItem:WeapGrenadeFrag:1,11.2:call:player:AddItem:VFSWeapLaserRifleVanGraff:1", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=items,27:tab=0,28:click=51:300,29:key=down,29.2:key=down,29.4:key=down,29.6:key=down,29.8:key=down,30:key=down,30.2:key=down,30.4:key=down,30.6:key=down,30.8:key=down,35:close", NVF_PLAY_TEST_TILE_MENUS = "InventoryMenu", NVF_PLAY_TEST_TILE_COUNTS = "1", NVF_PLAY_TEST_SHOTS = "31.5:tiles_items_scrolled.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 39
+expect = [
+  { text = "InventoryMenu drawn by hand", count = 0, label = "a scrolled list keeps the page: its rows outside the window are passed over" },
+  { re = 'tiles: InventoryMenu player list scrolled to [1-9]\d* of [1-9]\d*', min = 1, label = "the keys' pick moved the list" },
+  { re = 'tiles: InventoryMenu player list drawn at', count = 0, label = "what is drawn is the value written, whatever the file's own count of the clicks does" },
+  { text = "tiles: InventoryMenu Bar(PageDown) on its tiles", count = 1, label = "the bar's page area, through its tile" },
+  { text = "tiles: InventoryMenu Bar(Marker) on its tiles", count = 0, label = "and not the marker: the point is below it" },
+  { re = 'tile counts: InventoryMenu pass=late writes=\d+ changed=\d+ micros=\d+ rows=[1-9]\d* rows_in_clip=[1-9]\d* hit_tests=[1-9]\d* candidates=[1-9]\d* pieces=[1-9]\d*', min = 1, label = "the late pass's counts" },
+  { re = 'tile counts: InventoryMenu pass=early writes=\d+ changed=\d+ micros=\d+', min = 1, label = "the early pass's counts" },
+]

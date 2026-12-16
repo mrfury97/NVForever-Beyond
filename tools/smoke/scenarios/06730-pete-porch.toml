@@ -1,0 +1,13 @@
+[[scenario]]
+name = "pete-porch"
+source = "owner report 2026-10-17: Easy Pete drawn sinking into the Prospector Saloon's porch; the porch's collision is a plane 2.5 units under the top of its drawn boards and the body was drawn on the collision (2.8 under the boards standing, 3.5 walking); docs/spec-notes/floating-actors.md §7"
+note = "Pete is held (SetRestrained) and put by MoveTo at his placement's x, y and the height the game itself recorded him standing on the porch (8384.6, AI observer captures), 0.3 above where our character would rest; the boards' top there is 8387.1, the collision 8383.6. Before the fix he was drawn at 8384 (the probe found no actor then: it measured from the water's reflection camera)"
+areas = ["actors", "player-body"]
+paths = ["engine/nvforever/src/actor_feet.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/foot_ik.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/**"]
+env = { NVF_TEST_ACTOR_FEET = "34:600", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "1:call:EasyPeteRef:SetRestrained:1,2:moveto:EasyPeteRef:0x0010636F:-130.9:-286:-8.4", NVF_PLAY_TEST_FACE = "24:00104C80", NVF_PLAY_TEST_LOOK = "25.5:22.4:-36", NVF_PLAY_TEST_SHOTS = "34:pete_porch.png" }
+args = ["--play", "--pos=-67900,3200,8360", "--heading", "0", "--pitch", "-10", "--hour", "12", "--no-voice"]
+run_seconds = 36
+expect = [
+  { re = 'actor feet: 00104C80 GSEasyPete at \(-?\d+, -?\d+, (?P<n>[\d.]+)\)', range = [8386.1, 8388.1], label = "Pete's body stands on the porch's drawn boards (top 8387.1)" },
+  { re = 'actor feet: 00104C80 GSEasyPete at .*, root (?P<n>-?[\d.]+) above the drawn ground', range = [-1.0, 1.0], label = "on the drawn ground the probe finds" },
+]

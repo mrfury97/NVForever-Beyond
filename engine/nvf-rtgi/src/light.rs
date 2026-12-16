@@ -10,12 +10,38 @@
 //!
 //! Shadows are the caller's. The engine's ambient occlusion is not in it. The engine adds its terms in another
 //! order, so the last bits can differ.
+//!
+//! Under the Physical lighting row the same lights are drawn by another loop (nvforever lights/display_shader.rs
+//! `PHYSICAL_ATTENUATION`, `PHYSICAL_SPECULAR_EDITS`): a light state of [`Source::Physical`] lights each surface the
+//! way that loop does, per unit albedo and with no ambient (docs/design/rtgi-solver.md "The physical source") [design]:
+//!
+//! ```text
+//! lamp = decode(display) x 1.10 x att x cone x max(0, N.L)
+//! att  = (1 - u^2)_+^2 x 0.22 / (u + 0.09),   u = d^2 / range^2
+//! sun  = D max(0, N.L)                         (D the directional's display value, linear light here)
+//! out  = albedo x (sum of the lamps in sight + sum of the suns), no clip
+//! ```
+//!
+//! with `decode` the HDR-preserving sRGB decode of the loop's `nvf_srgb_to_linear_hdr` ([`physical_colour`]).
 
 use crate::failed::{go_on, guarded, unavailable, Cancel, Failed, Reason};
 use crate::vec3::V3;
 
 /// The display gamma of the sum.
 pub const POWER: f32 = 2.2;
+
+/// How a lit surface's light is made of a [`LightState`] ([design], docs/design/rtgi-solver.md "The physical source").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    /// The display-value sum's: what the lamps add to the surface as displayed, clipped (the light of the display
+    /// hook, nvforever rtgi_volume.wesl `nvf_rtgi_light`).
+    #[default]
+    Display,
+    /// The physical light loop's (the Physical lighting row): each lamp's and directional's light on the surface as
+    /// that loop draws it, per unit albedo, without an ambient and without a clip, in the display-linear light of the
+    /// main pass after Bevy's exposure (the light of the physical hook, rtgi_volume.wesl `nvf_rtgi_physical`).
+    Physical,
+}
 
 /// A cell's light as it is now, in display values: those that are on, a flickering one at its mean.
 #[derive(Clone, Debug, Default)]
@@ -24,6 +50,32 @@ pub struct LightState {
     pub directionals: Vec<Directional>,
     /// Their order is the order they are summed in.
     pub lamps: Vec<Lamp>,
+    /// How a lit surface's light is made of them.
+    pub source: Source,
+}
+
+/// The physical light loop's constants, mirrored [design]; each is held against the loop's own text by a test in
+/// nvforever (lights/display_shader.rs `the_rtgi_physical_source_mirrors_the_physical_loop`). The scale and the core of
+/// its windowed inverse square (`PHYSICAL_ATTENUATION`: `(w * w) * (0.22 / (u + 0.09))`).
+pub const PHYSICAL_SCALE: f32 = 0.22;
+pub const PHYSICAL_CORE: f32 = 0.09;
+/// The factor on a clustered lamp's decoded colour (`PHYSICAL_SPECULAR_EDITS`: `nvf_light_colour(..) * 1.10`).
+pub const PHYSICAL_LAMP_GAIN: f32 = 1.10;
+/// The sRGB decode the loop's light colours go through (DISPLAY_HELPERS `nvf_display_to_linear`, IEC 61966-2-1): at
+/// or below the knee c / 12.92, above it ((c + 0.055) / 1.055)^2.4.
+pub const SRGB_KNEE: f32 = 0.04045;
+pub const SRGB_LINEAR: f32 = 12.92;
+pub const SRGB_OFFSET: f32 = 0.055;
+pub const SRGB_SCALE: f32 = 1.055;
+pub const SRGB_POWER: f32 = 2.4;
+
+/// A lamp's display value as the physical loop's linear light (`nvf_srgb_to_linear_hdr`): the decode of the colour over
+/// its largest channel (at least 1), times that again, so a value past 1 keeps its size; below 0 is 0.
+pub fn physical_colour(display: V3) -> V3 {
+    let x = display.max(V3::ZERO);
+    let m = x[0].max(x[1].max(x[2])).max(1.0);
+    let decode = |c: f32| if c <= SRGB_KNEE { c / SRGB_LINEAR } else { ((c + SRGB_OFFSET) / SRGB_SCALE).powf(SRGB_POWER) };
+    V3(std::array::from_fn(|k| decode(x[k] / m) * m))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,6 +141,28 @@ impl Lamp {
         let to = to * (1.0 / d2.max(1e-4).sqrt());
         let facing = n.dot(to).clamp(0.0, 1.0);
         self.display * (reach * facing * cone)
+    }
+
+    /// The physical loop's light at a surface at `p` facing `n` (unit), nothing in the way, per unit albedo
+    /// ([`Source::Physical`]): out of range where the display light is, the same cone and facing, the windowed inverse
+    /// square in place of the game's falloff, the decoded colour times [`PHYSICAL_LAMP_GAIN`]. In this order of
+    /// roundings, which the live kernel keeps (kernel.wgsl `lamp_physical`).
+    pub(crate) fn physical_light(&self, p: V3, n: V3) -> V3 {
+        let to = self.position - p;
+        let d2 = to.dot(to);
+        if self.range.is_nan() || self.range <= 0.0 {
+            return V3::ZERO;
+        }
+        let u = d2 / (self.range * self.range);
+        let w = (1.0 - u * u).clamp(0.0, 1.0);
+        if w == 0.0 {
+            return V3::ZERO;
+        }
+        let att = (w * w) * (PHYSICAL_SCALE / (u + PHYSICAL_CORE));
+        let cone = self.cone.map_or(1.0, |c| c.factor(-to.unit().unwrap_or(V3::ZERO)));
+        let to = to * (1.0 / d2.max(1e-4).sqrt());
+        let facing = n.dot(to).clamp(0.0, 1.0);
+        physical_colour(self.display) * (att * facing * cone * PHYSICAL_LAMP_GAIN)
     }
 
     fn finite(&self) -> bool {
@@ -221,6 +295,26 @@ impl<'a> Lights<'a> {
         self.grid.at(p).iter().map(|i| &self.state.lamps[*i as usize])
     }
 
+    /// How a lit surface's light is made.
+    pub fn source(&self) -> Source {
+        self.state.source
+    }
+
+    /// The ambient alone.
+    pub fn ambient(&self) -> V3 {
+        self.state.ambient
+    }
+
+    /// The directionals, in their order.
+    pub fn directionals(&self) -> &[Directional] {
+        &self.state.directionals
+    }
+
+    /// The directionals' part alone at a surface facing `n`, in their order.
+    pub fn sun(&self, n: V3) -> V3 {
+        self.state.directionals.iter().fold(V3::ZERO, |s, d| s + d.display * n.dot(d.to_source).clamp(0.0, 1.0))
+    }
+
     /// The ambient and the directional part at a surface facing `n`.
     pub fn base(&self, n: V3) -> V3 {
         let sun = self.state.directionals.iter().fold(V3::ZERO, |s, d| s + d.display * n.dot(d.to_source).clamp(0.0, 1.0));
@@ -291,6 +385,38 @@ pub mod tests {
         assert_eq!(near.light(near.position, UP), V3::ZERO);
     }
 
+    /// The physical loop's light by hand: the windowed inverse square at u = 1/4, the decoded colour times 1.1; none
+    /// where the display light has none; a spot's cone as the display light's.
+    #[test]
+    fn physical_lamps() {
+        let l = lamp(V3::new(0.0, 50.0, 0.0), 100.0);
+        let att = 0.9375f64.powi(2) * 0.22 / 0.34;
+        let decode = |c: f64| ((c + 0.055) / 1.055).powf(2.4);
+        let want = [0.8, 0.4, 0.2].map(|c| decode(c) * 1.1 * att);
+        let got = l.physical_light(V3::ZERO, UP);
+        assert!((0..3).all(|k| (f64::from(got[k]) / want[k] - 1.0).abs() < 1e-5), "{got:?} {want:?}");
+        assert_eq!(l.physical_light(V3::ZERO, -UP), V3::ZERO);
+        assert_eq!(l.physical_light(V3::new(0.0, -50.0, 0.0), UP), V3::ZERO, "at the range");
+        assert_eq!(lamp(V3::ZERO, 0.0).physical_light(V3::ZERO, UP), V3::ZERO);
+        assert!(l.physical_light(l.position, UP).finite(), "at the lamp");
+        let spot = Lamp { cone: Some(Cone::new(V3::new(0.0, -3.0, 0.0), 0.3, 0.6)), ..l };
+        let p = V3::new(20.0, 0.0, 0.0);
+        let (cone, physical) = (spot.light(p, UP)[0] / l.light(p, UP)[0], spot.physical_light(p, UP)[0] / l.physical_light(p, UP)[0]);
+        assert!(cone > 0.05 && cone < 0.95 && (cone - physical).abs() < 1e-5, "{cone} {physical}");
+        assert_eq!(spot.physical_light(V3::new(50.0, 0.0, 0.0), UP), V3::ZERO);
+    }
+
+    /// The loop's HDR sRGB decode: a value past 1 keeps its size (the decode of the colour over its largest channel,
+    /// times that), the knee's linear part, nothing below 0.
+    #[test]
+    fn physical_colours() {
+        let c = physical_colour(V3::new(2.0, 1.0, -0.5));
+        assert!(c[0] == 2.0 && c[2] == 0.0 && (f64::from(c[1]) - 2.0 * (0.555f64 / 1.055).powf(2.4)).abs() < 1e-6, "{c:?}");
+        let c = physical_colour(V3::new(1.0, 0.02, 0.5));
+        assert!(c[0] == 1.0 && (c[1] - 0.02 / 12.92).abs() < 1e-9 && (f64::from(c[2]) - (0.555f64 / 1.055).powf(2.4)).abs() < 1e-6, "{c:?}");
+        assert_eq!(physical_colour(V3::ZERO), V3::ZERO);
+    }
+
     #[test]
     fn lit_texels() {
         let out = lit([0.5, 1.0, 0.25], V3::new(0.5, 1.5, -1.0));
@@ -318,7 +444,7 @@ pub mod tests {
         }
         assert!(some > 100 && asked < 3000 * 30, "{some} {asked}");
         assert_eq!(sum(V3([f32::NAN; 3])), V3::ZERO);
-        let sun = LightState { ambient: UP, directionals: vec![Directional { display: UP, to_source: UP }], lamps: Vec::new() };
+        let sun = LightState { ambient: UP, directionals: vec![Directional { display: UP, to_source: UP }], ..LightState::default() };
         let lights = lights_of(&sun);
         assert!(lights.base(UP) == UP * 2.0 && lights.sum(V3::ZERO, UP) == UP * 2.0 && lights.base(-UP) == UP && lights.near(V3::ZERO).count() == 0);
     }

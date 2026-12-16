@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-crazy-crazy-crazy"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/crazy-crazy-crazy.actions.json: Crazy, Crazy, Crazy (VMS57): Neil's warning (10) to Tabitha's death (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/crazy-crazy-crazy.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/crazy-crazy-crazy.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS57 10.running", equals = true, label = "crazy-crazy-crazy, milestone: VMS57 10: running = true" },
+  { json = "observations.?label=milestone: VMS57 10.stage", equals = 10, label = "crazy-crazy-crazy, milestone: VMS57 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS57 10.done.10", equals = true, label = "crazy-crazy-crazy, milestone: VMS57 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS57 10.objective.10.displayed", equals = true, label = "crazy-crazy-crazy, milestone: VMS57 10: objective.10.displayed = true" },
+  { json = "observations.?label=final: VMS57 100.stage", equals = 100, label = "crazy-crazy-crazy, final: VMS57 100: stage = 100" },
+  { json = "observations.?label=final: VMS57 100.done.100", equals = true, label = "crazy-crazy-crazy, final: VMS57 100: done.100 = true" },
+  { json = "observations.?label=final: VMS57 100.completed", equals = true, label = "crazy-crazy-crazy, final: VMS57 100: completed = true" },
+  { json = "observations.?label=final: VMS57 100.objective.10.completed", equals = true, label = "crazy-crazy-crazy, final: VMS57 100: objective.10.completed = true" },
+  { json = "steps.*.error", count = 0, label = "crazy-crazy-crazy: no step fails" },
+  { json = "given_errors.*", count = 0, label = "crazy-crazy-crazy: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 5, issue #932)"

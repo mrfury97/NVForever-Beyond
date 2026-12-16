@@ -352,6 +352,56 @@ pub fn cinematic_at(base: &Cinematic, adapters: &[Option<Adapter>; 6], c: &Clima
 /// world.md §6 "Sunlight Dimmer"].
 pub const REFERENCE_DIMMER: [f32; 4] = [1.65, 1.21, 1.3, 1.1];
 
+/// The plugins that carry form `fid`, in load order: the first adds it, the last one's
+/// record is the one read.
+pub fn plugins_of<'a>(lo: &LoadOrder<'a>, fid: u32) -> Vec<&'a str> {
+    lo.index.get(&fid).map_or_else(Vec::new, |defs| defs.iter().filter_map(|d| lo.plugins.get(d.plugin as usize)).map(|p| p.name.as_str()).collect())
+}
+
+/// One form for the log: its editor ID, form ID and the plugins that carry it
+/// (`NVDefaultExterior 0008809D from FalloutNV.esm`, `... from A.esm, B.esp` when B.esp
+/// overrides it).
+fn form_source(lo: &LoadOrder, fid: u32) -> String {
+    let edid = winner(lo, fid).and_then(|(_, r)| fnv_esm::inventory::names(r).ok()?.0);
+    let plugins = plugins_of(lo, fid);
+    let from = if plugins.is_empty() { "no plugin".to_string() } else { plugins.join(", ") };
+    format!("{} {fid:08X} from {from}", edid.as_deref().unwrap_or("?"))
+}
+
+/// The times of day a weather names an adapter for, in its `\x00IAD`..`\x05IAD` order.
+const ADAPTER_TIMES: [&str; 6] = ["sunrise", "day", "sunset", "night", "high noon", "midnight"];
+
+/// Where the outdoor light and grade come from, for the log: the climate, the weather, the
+/// adapter the weather names for each time of day and the worldspace's image space, each
+/// with the plugins that carry it, the last one's record being read. A player's report
+/// (#6054) showed a mod's climate and a weather whose fog and grade were not the record's
+/// own, but not which plugin had changed them.
+pub fn grade_sources(lo: &LoadOrder, schema: &Schema, climate: Option<u32>, weather: u32, image_space: Option<u32>) -> String {
+    let ids = weather_adapters(lo, schema, &Weather { form_id: weather, ..Default::default() });
+    let mut groups: Vec<(Option<u32>, Vec<&str>)> = Vec::new();
+    for (id, time) in ids.into_iter().zip(ADAPTER_TIMES) {
+        match groups.iter_mut().find(|g| g.0 == id) {
+            Some(g) => g.1.push(time),
+            None => groups.push((id, vec![time])),
+        }
+    }
+    let adapters: Vec<String> = groups
+        .iter()
+        .map(|(id, times)| {
+            let when = if times.len() == ADAPTER_TIMES.len() { "every time".to_string() } else { times.join(", ") };
+            format!("{when}: {}", id.map_or_else(|| "none".to_string(), |id| form_source(lo, id)))
+        })
+        .collect();
+    let named = |id: Option<u32>| id.map_or_else(|| "none".to_string(), |id| form_source(lo, id));
+    format!(
+        "climate {}  weather {}  adapters ({})  image space {}",
+        named(climate),
+        form_source(lo, weather),
+        adapters.join("; "),
+        named(image_space)
+    )
+}
+
 /// How much stronger the sun or moon is than the Mojave's at `hour`: `dimmer` (this
 /// world's blended sunlight dimmer) over [`REFERENCE_DIMMER`] blended the same way, so
 /// the Mojave's clear weather gives 1 [hypothesis: the dimmer scales the directional light
@@ -378,6 +428,86 @@ mod tests {
     /// An IMGS DNAM of `len` bytes whose floats count 0, 1, 2, ... (float i at byte 4i).
     fn counting(len: usize) -> Vec<u8> {
         (0..len / 4).flat_map(|i| (i as f32).to_le_bytes()).collect()
+    }
+
+    fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        [&sig[..], &(data.len() as u16).to_le_bytes(), data].concat()
+    }
+
+    fn edid(s: &str) -> Vec<u8> {
+        sub(b"EDID", &[s.as_bytes(), &[0]].concat())
+    }
+
+    fn rec(sig: &[u8; 4], fid: u32, subs: &[Vec<u8>]) -> Vec<u8> {
+        let body = subs.concat();
+        [&sig[..], &(body.len() as u32).to_le_bytes(), &[0; 4], &fid.to_le_bytes(), &[0; 8], &body].concat()
+    }
+
+    fn grup(label: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), label, &[0; 12], body].concat()
+    }
+
+    fn tes4(masters: &[&str]) -> Vec<u8> {
+        let mut subs = vec![sub(b"HEDR", &[0, 0, 0x80, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0])];
+        for m in masters {
+            subs.push(sub(b"MAST", &[m.as_bytes(), &[0]].concat()));
+            subs.push(sub(b"DATA", &[0; 8]));
+        }
+        rec(b"TES4", 0, &subs)
+    }
+
+    /// A weather naming `adapters` for its six times of day (`\x00IAD`..`\x05IAD`).
+    fn wthr(fid: u32, name: &str, adapters: [u32; 6]) -> Vec<u8> {
+        let mut subs = vec![edid(name)];
+        subs.extend(adapters.iter().enumerate().map(|(i, a)| sub(&[i as u8, b'I', b'A', b'D'], &a.to_le_bytes())));
+        rec(b"WTHR", fid, &subs)
+    }
+
+    /// The log line naming where a weather's grade comes from (#6054): a mod that overrides
+    /// a master's weather and links its own night adapter shows as the weather's last plugin
+    /// and as the night's adapter; the image space and the climate name their plugins.
+    #[test]
+    fn grade_sources_name_the_plugins() {
+        let base = [
+            tes4(&[]),
+            grup(b"IMGS", &rec(b"IMGS", 0x0000_0900, &[edid("BaseIS")])),
+            grup(b"IMAD", &[rec(b"IMAD", 0x0000_0A01, &[edid("TownIS")]), rec(b"IMAD", 0x0000_0A02, &[edid("TownNoonIS")])].concat()),
+            grup(b"WTHR", &[wthr(0x0000_0B01, "TownWeather", [0xA01, 0xA01, 0xA01, 0xA01, 0xA02, 0xA01]), wthr(0x0000_0B02, "PlainWeather", [0xA01; 6])].concat()),
+        ]
+        .concat();
+        let modded = [
+            tes4(&["Base.esm"]),
+            grup(b"CLMT", &rec(b"CLMT", 0x0100_0C01, &[edid("ModClimate")])),
+            grup(b"IMAD", &rec(b"IMAD", 0x0100_0A03, &[edid("ModNightIS")])),
+            grup(b"WTHR", &wthr(0x0000_0B01, "TownWeather", [0xA01, 0xA01, 0xA01, 0x0100_0A03, 0xA02, 0x0100_0A03])),
+        ]
+        .concat();
+        let plugins = vec![
+            fnv_esm::Plugin::parse(&base, "Base.esm".into()).unwrap(),
+            fnv_esm::Plugin::parse(&modded, "Mod.esp".into()).unwrap(),
+        ];
+        let lo = LoadOrder::new(&plugins).unwrap();
+        let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+        assert_eq!(plugins_of(&lo, 0x0000_0B01), ["Base.esm", "Mod.esp"]);
+        assert_eq!(plugins_of(&lo, 0x0100_0C01), ["Mod.esp"]);
+        assert!(plugins_of(&lo, 0x0000_0FFF).is_empty());
+        assert_eq!(
+            grade_sources(&lo, &schema, Some(0x0100_0C01), 0x0000_0B01, Some(0x0000_0900)),
+            "climate ModClimate 01000C01 from Mod.esp  weather TownWeather 00000B01 from Base.esm, Mod.esp  \
+             adapters (sunrise, day, sunset: TownIS 00000A01 from Base.esm; night, midnight: ModNightIS 01000A03 from Mod.esp; \
+             high noon: TownNoonIS 00000A02 from Base.esm)  image space BaseIS 00000900 from Base.esm"
+        );
+        // Without the mod: one adapter at every time but high noon; no climate, no image space.
+        let lo = LoadOrder::new(&plugins[..1]).unwrap();
+        assert_eq!(
+            grade_sources(&lo, &schema, None, 0x0000_0B01, None),
+            "climate none  weather TownWeather 00000B01 from Base.esm  adapters (sunrise, day, sunset, night, midnight: TownIS 00000A01 from Base.esm; \
+             high noon: TownNoonIS 00000A02 from Base.esm)  image space none"
+        );
+        assert_eq!(
+            grade_sources(&lo, &schema, None, 0x0000_0B02, None),
+            "climate none  weather PlainWeather 00000B02 from Base.esm  adapters (every time: TownIS 00000A01 from Base.esm)  image space none"
+        );
     }
 
     #[test]

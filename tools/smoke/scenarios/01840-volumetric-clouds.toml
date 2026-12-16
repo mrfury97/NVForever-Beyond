@@ -1,0 +1,43 @@
+[[scenario]]
+name = "volumetric-clouds"
+source = "[design, #2991] docs/design/graphics-enhanced.md §3.23 (a prototype), engine/nvforever/src/volumetric_clouds.rs, volumetric_clouds.wesl and volumetric_clouds_march.wesl: started with --graphics-only volumetric-clouds at Goodsprings at noon under a pinned weather with cloud textures (NVBlackMountainWeather), the producer of cloud_shadows.rs composes the weather's layers for the volume (Cloud shadows stays off: the sun visibility's cloud variant never turns on), the volume is drawn outdoors with a cover, and its material pipeline compiles and is ready, without a shader, pipeline or rendering error. The plane's ground reference is the worldspace's LAND median, read once, not the camera's height at the start (#4727). The row's key alone is the level Normal (a third of the render size, the support probed at twice the spacing: docs/design/volumetric-medium.md, The levels). The look and the cost are checked in pictures and frame times by hand"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/volumetric_clouds*", "engine/nvforever/src/cloud_noise.rs", "engine/nvforever/src/cloud_shadows.rs", "engine/nvforever/src/medium*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--graphics-only", "volumetric-clouds"]
+run_seconds = 20
+expect = [
+  { re = 'graphics: light glow, volumetric clouds$', label = "the switch is on from the start and the graphics line names it" },
+  { text = "cloud shadows: layers", label = "the producer composed the weather's layers for the volume" },
+  { re = 'cloud shadows: ground reference -?\d+ from the worldspace.s land: median -?\d+ of \d+ cells, ', count = 1, label = "#4727: the plane stands over the worldspace's own ground, read once, not over where the game was loaded" },
+  { re = 'volumetric clouds: on, slab -?\d+\.\.-?\d+ \(the cloud shadows. plane\), quality \d+ ', label = "the volume is drawn: outdoors, with the weather's cover" },
+  { re = 'volumetric clouds: noise generated: base 128x128x128 R8 with 8 levels, erosion 32x32x32 RGBA8 with 6 levels, 2546541 bytes, \d+ workers, \d+ ms$', label = "#3032 stage 2b: the noise textures are generated once on the row's first activation (sizes, levels, bytes)" },
+  { re = 'pipeline \d+ ready after \d+ ms: volumetric_clouds_pipeline', label = "volumetric_clouds.wesl and its march module compile: the pipeline is ready" },
+  { text = "volumetric clouds: level Normal (far buffer scale 3, probe spacing x2)", count = 1, label = "the row's key alone is the level Normal" },
+  { re = 'loading screen phases: up .*the clouds \d', label = "the start's screen knew of the clouds before they were drawn" },
+  { text = "loading screen: the volumetric clouds were drawn behind it, every texel cast", count = 1, label = "the start's screen left with the clouds ready, not at its limit" },
+  { re = "volumetric medium: far buffer \\d+x\\d+ \\(a third of the main pass's render size\\), one ray in nine a frame into \\d+x\\d+", label = "#3032: the medium's buffer at a third is made (the default mode at Normal)" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_trace_tiles_refined_pipeline', label = "the trace pass's tile entry compiles (the refined march's, the default since #3032 stage 2i M3)" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_resolve_pipeline', label = "the reconstruction compiles" },
+  { text = "volumetric clouds: march: the refined march (the support probed every ", count = 1, label = "#3032: the march is named once, with its figures" },
+  { re = 'volumetric clouds: on, slab -?\d+\.\.-?\d+ \(the cloud shadows. plane\), quality \d+ \(the refined march: the support probed every 1920 units, ', label = "#3032 stage 2i M3: the volume is drawn by the refined march by default (1,600 units at that weather's amount, times the domain's 24,000 over 40,000, times the level Normal's 2)" },
+  { re = 'volumetric clouds: body: one flat base for every column; .*; WISP 0\.52 \(that read displaced up to 156 units a component, stretched at most 1\.32 times\)$', count = 1, label = "#3032: the body is named once, with its start WISP" },
+  { text = "volumetric clouds: start: SHAPE 1.00, EROSION 1.26, DENSITY x0.76 (start defaults: SHAPE 1.00, EROSION 1.26, DENSITY x0.76; ", label = "#3032: the body's keys start at the look accepted on 2026-11-23" },
+  { text = "volumetric clouds: start-only: HEIGHT 24000, PUFF 1.00, AIR 0.82, LIGHT_TAPS 2, REFINED_STRIDE 4, LIGHT_REUSE 1", label = "#3032: the start-only values are the accepted launch's" },
+  { re = 'volumetric clouds: light: two octaves \(.*, every colour bounded to 30000; weights: BACKSCATTER x1\.65, SUN x1\.30, LEVEL x1\.12, SUNCOLOUR 0\.00$', count = 1, label = "#3032: the light starts at the accepted look's values" },
+  { text = "volumetric medium: history filter Adaptive", label = "#3032: the medium's history filter" },
+]
+order = [[
+  { re = 'pipeline \d+ ready after \d+ ms: volumetric_clouds_pipeline', label = "the proxy's own pipeline is ready" },
+  { re = 'volumetric medium: far buffer \d+x\d+ written whole and volumetric_clouds_pipeline ready, the clouds drawn from it', label = "before the flat layers give way (never a frame with neither)" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the volume" },
+  { re = 'pipeline \d+ failed after \d+ ms: volumetric_clouds_pipeline', label = "the volume's pipeline failed (a shader that does not compile, or bindings that do not match)" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_', label = "a pipeline of the medium failed" },
+  { text = "volumetric medium: hand-back to the flat layers", label = "the volume handed back to the flat layers with nothing changing (a false hand-back)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good with the volume on" },
+  { text = "failed to process shader", label = "a shader that does not build (the volume's or its march module)" },
+  { text = "sun visibility: cloud on", label = "the volume alone must not switch the cloud shadows' variant on" },
+  { text = "ground reference from the camera", label = "#4727: the Mojave has LAND heights, so the ground is never the camera's" },
+]

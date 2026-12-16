@@ -4600,7 +4600,15 @@ mod tests {
         let file = std::fs::OpenOptions::new().read(true).write(true).open(mods.join(STAGING).join("lock")).unwrap();
         assert!(matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
         drop(held);
-        assert!(file.try_lock().is_ok());
+        // The release was once not visible to this handle at this instant on a Linux CI
+        // runner [observed: #8208, one CI run]; retry briefly, then assert success.
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let mut locked = file.try_lock().is_ok();
+        while !locked && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            locked = file.try_lock().is_ok();
+        }
+        assert!(locked);
         let _ = std::fs::remove_dir_all(&t);
     }
 

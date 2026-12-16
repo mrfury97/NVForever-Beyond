@@ -58,6 +58,9 @@ pub struct GapsState {
     /// and 0 in the next; on reads 1 at once].
     pub pipboy_light: bool,
     pub light_off_at: Option<f64>,
+    /// What a script's TogglePipBoyLight asked of the engine's light since the engine last
+    /// took it ([`Game::sync_pipboy_light`], #7045).
+    pub pipboy_light_asked: Option<bool>,
     /// SetRefName's names, by reference; GetName does not read them [observed: gaps4].
     pub ref_names: HashMap<FormId, String>,
     /// SetActorGravityMult's multipliers.
@@ -352,6 +355,26 @@ impl Game<'_> {
         }
         self.gaps.pipboy_light
     }
+
+    /// The Pip-Boy light is one light: the engine's (its flashlight, which the player
+    /// switches and detection counts) and the one TogglePipBoyLight reads and switches
+    /// (#7045). The engine tells its state once a frame, after the scripts; it gets back
+    /// what a script asked since, if anything, to switch its light to. Otherwise a light
+    /// the player (or a load) switched becomes what scripts read, from their next run. A
+    /// script's off keeps its own timing (`GapsState::light_off_at`): the engine's light is
+    /// off at once, scripts read it off from the next frame, and the engine's word does not
+    /// cut that short.
+    pub fn sync_pipboy_light(&mut self, on: bool) -> Option<bool> {
+        if let Some(asked) = self.gaps.pipboy_light_asked.take() {
+            return Some(asked);
+        }
+        let shown = self.gaps.pipboy_light && self.gaps.light_off_at.is_none();
+        if shown != on {
+            self.gaps.pipboy_light = on;
+            self.gaps.light_off_at = None;
+        }
+        None
+    }
 }
 
 fn is_actor_ref(g: &Game, r: FormId) -> bool {
@@ -469,7 +492,7 @@ fn weapon_damage(g: &mut Game, actor: FormId, w: FormId, condition: Option<f32>,
     if let Some(c) = condition {
         if !g.tweaks.no_condition_damage_penalty {
             let threshold = if g.tweaks.no_condition_damage_buffer { 1.0 } else { f64::from(fnv_sim::inventory::CONDITION_DAMAGE_THRESHOLD) };
-            let penalty = f64::from(g.condition_damage_penalty());
+            let penalty = f64::from(g.jip_condition_damage_penalty());
             let factor = (1.0 - (threshold - f64::from(c).clamp(0.0, 1.0)).max(0.0) * penalty).max(0.0);
             damage *= factor;
         }
@@ -864,10 +887,20 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // ---- base forms ----
         // CREA DATA type; not a creature -1 [observed: gaps2, the street brahmin 1
-        // (Mutated Animal), Doc -1].
+        // (Mutated Animal), Doc -1]. Read from the Traits source as GetIsCreatureType
+        // reads it (#7380): a reference's, its leveled list's pick included
+        // (`Game::creature_type`); a base form's along its "Use Traits" templates. A
+        // leveled list named as a base form has no pick: -1 [hypothesis].
         "getcreaturetype" => {
-            let b = form(args, 0).or(subject).map(|f| base(g, f)).unwrap_or(FormId(0));
-            if g.data.sig(b) == Some(*b"CREA") { XVal::Num(json_num(g.data.record_field(b, "DATA", "type"))) } else { XVal::Num(-1.0) }
+            let t = form(args, 0).or(subject).and_then(|f| {
+                if g.world.placed.get(f).is_some() || g.world.peek(f).is_some() {
+                    g.creature_type(f)
+                } else {
+                    let src = g.data.base_template_source(f, |d| d.template_traits);
+                    g.data.actors.get(&src).filter(|d| &d.sig == b"CREA").and_then(|d| d.creature_type)
+                }
+            });
+            XVal::Num(t.map_or(-1.0, |t| t as f64))
         }
         // [observed: gaps4, the street brahmin's PNAM 00015833]
         "getbodypartdata" => {
@@ -1071,6 +1104,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // (`tools/capture/nvse/catalogs/wave4d_extenders.json`, #3679):
         // `PROBE|w4d_06_player_setpersistent_0|p0=1,after0=0,after1=1`; no DLL or source
         // consulted]. The explicit override belongs to the save [design, #3705].
+        // Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
+        // contested-rule: set-persistent [observed: w4d_06_player_setpersistent_0] [hypothesis: the save keeps the change; the return value 0]
         "setpersistent" => {
             if let Some(r) = subject {
                 g.set_record_flag_bits(r, fnv_sim::refs::FLAG_PERSISTENT, num(args, 0, 0.0) != 0.0);
@@ -1163,7 +1198,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         "setfullnamealt" => {
             let b = form(args, 1).or(subject).map(|f| base(g, f));
             if let Some(b) = b {
-                g.name_overrides.insert(b, text(args, 0));
+                g.set_name_override(b, text(args, 0));
             }
             zero
         }
@@ -1223,6 +1258,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // [observed: gaps2, ar_Null; 2026-11-25, FNV 1.4.0.525,
         // w6d8_13_teammate_count_vs_getteammates_on_death: c2=2 a2=2 deadA=1 tmA=0 c1=1 a1=1 plrTm=0 cPlr=0].
         "getteammates" => {
+            // The index makes the walk proportional to the teammates (`Game::teammates`).
+            g.extra.refresh_index();
             let t: Vec<XVal> = g.teammates().into_iter().map(|r| XVal::Ref(r.0)).collect();
             if t.is_empty() { zero } else { list(g, t) }
         }
@@ -1237,9 +1274,15 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let on = |r: &FormId| g.world.is_enabled(*r).unwrap_or(false);
             let actors: Vec<XVal> = match level {
                 0 => loaded_processing_actors(g).into_iter().filter(|r| on(r)).map(|r| XVal::Ref(r.0)).collect(),
+                // The placed actors from the index by type, in FormID order as a walk of
+                // every placed reference lists them [observed: 2026-12-12, the script
+                // profiler, 244 plugins: about 330 µs a call with the walks].
                 3 => {
                     let high = loaded_processing_actors(g);
-                    g.world.placed.refs.iter().filter(|(r, p)| matches!(&p.sig, b"ACHR" | b"ACRE") && !high.contains(r) && on(r)).map(|(r, _)| XVal::Ref(r.0)).collect()
+                    let placed = &g.world.placed.refs;
+                    let mut ids: Vec<FormId> = placed.of_sig(b"ACHR").iter().chain(placed.of_sig(b"ACRE")).copied().filter(|r| !high.contains(r) && on(r)).collect();
+                    ids.sort_unstable();
+                    ids.into_iter().map(|r| XVal::Ref(r.0)).collect()
                 }
                 _ => Vec::new(),
             };
@@ -1251,8 +1294,15 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         "getformrefs" => {
             let Some(b) = form(args, 0) else { return Some(Ok(zero)) };
             let loaded: Vec<FormId> = g.loaded_cells.iter().copied().collect();
-            let mut refs: Vec<FormId> = loaded.iter().flat_map(|&c| g.refs_in_cell(c, false)).filter(|&r| base(g, r) == b).collect();
-            refs.extend(g.world.placed.refs.iter().filter(|&(&r, p)| p.base == b && g.persistent(r)).map(|(&r, _)| r));
+            let mut refs: Vec<FormId> = loaded.iter().flat_map(|&c| g.refs_of_base_in_cell(c, b)).collect();
+            // The placed references of the base that are persistent: those the plugins
+            // mark, unless an override clears them, and those an override sets.
+            let marked: Vec<FormId> = g.persistent_placed_of_base(b).to_vec();
+            refs.extend(marked.into_iter().filter(|&r| g.persistent(r)));
+            refs.extend(g.other.persistent_overrides.iter().filter(|&(_, &on)| on).map(|(&r, _)| r).filter(|&r| g.world.placed.get(r).is_some_and(|p| p.base == b)));
+            if g.world.placed.get(FormId::PLAYER_REF).is_some_and(|p| p.base == b) && g.persistent(FormId::PLAYER_REF) {
+                refs.push(FormId::PLAYER_REF);
+            }
             refs.extend(g.other.persistent_overrides.keys().copied().filter(|&r| {
                 g.world.placed.get(r).is_none()
                     && g.world.peek(r).is_some_and(|s| s.base == b && !s.deleted())
@@ -1317,6 +1367,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // Actors currently following the calling reference (`Follow` / `Accompany` package)
         // [documented: GECK wiki GetFollowers; observed: gaps7, ar_Null when empty].
         "getfollowers" => {
+            // The index makes the walk proportional to the followers (`Game::followers_of`).
+            g.extra.refresh_index();
             let followers = subject.map(|leader| g.followers_of(leader)).unwrap_or_default();
             if followers.is_empty() {
                 zero
@@ -1637,8 +1689,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             if code == 57 {
                 forms.retain(|c| g.world.placed.world_of(*c).is_none() || g.loaded_cells.contains(c));
             }
-            let forms: Vec<FormId> = forms.into_iter().filter(|f| plugin.is_none_or(|p| f.0 >> 24 == p)).collect();
-            let forms = forms.into_iter().map(|f| XVal::Ref(f.0)).collect();
+            let forms = forms.into_iter().filter(|f| plugin.is_none_or(|p| f.0 >> 24 == p)).map(|f| XVal::Ref(f.0)).collect();
             list(g, forms)
         }
         // Carried weight over capacity, in percent [observed: gaps7, the player 46.50].
@@ -1867,15 +1918,22 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // [observed: gaps2, off at the start; on at once, off from the next frame;
         // observed: w6d13_09_menumode_active_menu_paused_button_and_pipboy_light,
-        // returns previous light state lgt(0,0,1,1)]
+        // returns previous light state lgt(0,0,1,1)]. An explicit on or off also switches
+        // the engine's light (`Game::sync_pipboy_light`, #7045).
         "togglepipboylight" => {
             let was = g.pipboy_light();
             match args.first() {
                 Some(XVal::Num(x)) if *x != 0.0 => {
                     g.gaps.pipboy_light = true;
                     g.gaps.light_off_at = None;
+                    g.gaps.pipboy_light_asked = Some(true);
                 }
-                Some(XVal::Num(_)) if g.gaps.pipboy_light && g.gaps.light_off_at.is_none() => g.gaps.light_off_at = Some(g.time),
+                Some(XVal::Num(_)) => {
+                    if g.gaps.pipboy_light && g.gaps.light_off_at.is_none() {
+                        g.gaps.light_off_at = Some(g.time);
+                    }
+                    g.gaps.pipboy_light_asked = Some(false);
+                }
                 _ => {}
             }
             yes(was)
@@ -2075,8 +2133,6 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Ref(0),
             }
         }
-        // Return 0 [observed: gaps4].
-        "stopsoundalt" => zero,
         // An unknown patch [observed: gaps2 and gaps4, 0 for both].
         "getoptionalpatch" | "setoptionalpatch" => zero,
         _ => return None,
@@ -2141,10 +2197,6 @@ fn reticle_range(g: &mut Game<'_>, args: &[XVal]) -> f64 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
-/// Actors currently in the loaded cells (`GetActorsByProcessingLevel 0`): placed `ACHR`/`ACRE`
-/// whose current cell is in `loaded_cells` (including actors moved or walked into a loaded cell)
-/// and live created actors in `loaded_cells`, in FormID order. Unlike `Game::package_actors`,
-/// this excludes actors in unloaded cells that previously chose a package.
 /// The record type of GetLoadedTypeArray's reference codes: 58 REFR … 64 PFLA
 /// [documented: Form Type IDs, docs/spec-notes/ext-forms.md appendix].
 fn ref_sig_of_code(code: i32) -> Option<[u8; 4]> {
@@ -2169,15 +2221,41 @@ fn ref_sig(g: &Game, r: FormId) -> Option<[u8; 4]> {
 /// The loaded references of record type `sig` for GetLoadedTypeArray: those in the loaded
 /// cells and the persistent ones anywhere, in form order, none deleted [hypothesis: as
 /// GetFormRefs counts them].
+///
+/// The persistent ones come from an index of the placed references by type
+/// ([`fnv_sim::refs::PlacedRefs::persistent_of_sig`]) plus the references SetPersistent
+/// changed, each then asked [`Game::persistent`] as before, so the list is the same as a
+/// walk of every placed reference gives. That walk was the cost: 4.5 to 7.3 ms a call on
+/// average, up to 48 ms [observed: 2026-12-12, the script profiler, 244 plugins,
+/// GetLoadedTypeArray from the start scripts of Securitrons On Alert (NS.esp
+/// SOAMainSCRIPT), SWEEP and others].
 fn loaded_refs_of(g: &Game, sig: [u8; 4]) -> Vec<FormId> {
     let mut refs: Vec<FormId> = g.loaded_cells.iter().flat_map(|&c| g.refs_in_cell(c, false)).collect();
-    refs.extend(g.world.placed.refs.iter().filter(|&(&r, p)| p.sig == sig && g.persistent(r) && !g.world.peek(r).is_some_and(|s| s.deleted())).map(|(&r, _)| r));
+    let placed = g.world.placed;
+    let of_sig = |r: &FormId| placed.refs.get(r).is_some_and(|p| p.sig == sig);
+    // Who can be persistent: the records that say so, the references SetPersistent
+    // changed (turned off they fail `persistent` below), and the player, whom
+    // `persistent` always counts; each must still be a placed reference of `sig`.
+    let candidates = placed.refs.persistent_of_sig(&sig).iter().copied()
+        .chain(g.other.persistent_overrides.keys().copied().filter(of_sig))
+        .chain(std::iter::once(FormId::PLAYER_REF).filter(of_sig));
+    refs.extend(candidates.filter(|&r| g.persistent(r) && !g.world.peek(r).is_some_and(|s| s.deleted())));
     refs.sort();
     refs.dedup();
     refs.retain(|&r| ref_sig(g, r) == Some(sig));
     refs
 }
 
+/// Actors currently in the loaded cells (`GetActorsByProcessingLevel 0`): placed `ACHR`/`ACRE`
+/// whose current cell is in `loaded_cells` (including actors moved or walked into a loaded cell)
+/// and live created actors in `loaded_cells`, in FormID order. Unlike `Game::package_actors`,
+/// this excludes actors in unloaded cells that previously chose a package.
+///
+/// The references with run-time state are taken from the world's index of them by cell
+/// (`World::changed_in_cell`, the one GetRefs reads), each checked against its own cell as
+/// before, instead of a walk of every reference that ever had state: the walk grew with
+/// the playthrough, about 330 µs a call [observed: 2026-12-12, the script profiler, 244
+/// plugins, GetActorsByProcessingLevel].
 fn loaded_processing_actors(g: &Game) -> std::collections::BTreeSet<FormId> {
     let mut out = std::collections::BTreeSet::new();
     if g.loaded_cells.is_empty() {
@@ -2186,6 +2264,7 @@ fn loaded_processing_actors(g: &Game) -> std::collections::BTreeSet<FormId> {
     let placed = g.world.placed;
     let forms = g.world.forms;
     let is_placed_actor = |r: FormId| placed.get(r).is_some_and(|p| matches!(&p.sig, b"ACHR" | b"ACRE"));
+    let mut changed = Vec::new();
     for c in &g.loaded_cells {
         if let Some(refs) = placed.by_cell.get(c) {
             for &r in refs {
@@ -2194,8 +2273,10 @@ fn loaded_processing_actors(g: &Game) -> std::collections::BTreeSet<FormId> {
                 }
             }
         }
+        g.world.changed_in_cell(*c, &mut changed);
     }
-    for (r, s) in g.world.changed() {
+    for r in changed {
+        let Some(s) = g.world.peek(r) else { continue };
         if !s.cell.is_some_and(|c| g.loaded_cells.contains(&c)) {
             continue;
         }

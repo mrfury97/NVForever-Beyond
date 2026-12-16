@@ -1,0 +1,15 @@
+[[scenario]]
+name = "meal-flat-on-table"
+source = "issue #6944 (player report: eating NPCs' food floats in Goodsprings), docs/spec-notes/idles.md §10: the table eating idles' meal (aogenericmeal.nif, Prn Bip01) hangs from Bip01 NonAccum, which the eating clip poses; under Bip01's bind (#3626) the plate stood tilted 50° and 70 units out, off the edge of Easy Pete's booth table in the Prospector Saloon"
+note = "At noon Easy Pete's EasyPeteEat12x2 seats him in his booth (00107D4A) and the furniture branch plays SitTableChairEatB. [observed 2026-12-08, these arguments with NVF_PLAY_TEST_GOTO 10:-420:-640:3460 and NVF_PLAY_TEST_LOOK 11:170:-25 and a shot at 14 s: the plate lies flat on the table in front of him; before, it stood on its edge at the far side of the table]"
+areas = ["idles", "residents"]
+paths = ["engine/nvforever/src/anim_objects.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 30
+expect = [
+  { re = 'idle: EasyPeteRef plays SitTableChairEatB ', label = "Easy Pete eats at his booth table" },
+  { re = 'anim object: 00104C80 holds meshes\\animobjects\\aogenericmeal\.nif on Bip01 NonAccum \(aoTableChairEatingGenericMeal', label = "the meal hangs from Bip01 NonAccum" },
+  { re = 'anim object: \S+ holds meshes\\animobjects\\aogenericmeal\.nif on Bip01 \(', count = 0, label = "no meal on the held Bip01" },
+  { re = 'anim object: 00104C80 holds meshes\\animobjects\\aoeatingtablespork\.nif on Bip01 R Hand', label = "the spork in his right hand" },
+]

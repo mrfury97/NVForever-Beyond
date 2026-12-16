@@ -1,6 +1,8 @@
-//! Session-only policy; no engine/settings dependencies, shared with the CPU replay tests.
+//! Session-only policy; no engine/settings dependencies, shared with the CPU replay tests
+//! and with the desktop's adaptive quality governor (quality_governor.rs), which feeds it
+//! frame-time readings instead of thermal ones.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Level {
+pub(crate) enum Level {
     #[default]
     Manual,
     Warm,
@@ -8,7 +10,7 @@ pub(super) enum Level {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Sample {
+pub(crate) struct Sample {
     pub active: bool,
     pub status: i32,
     pub headroom_milli: i32,
@@ -61,7 +63,7 @@ impl Sample {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Policy {
+pub(crate) struct Policy {
     pub level: Level,
     warm_since: Option<u64>,
     cool_since: Option<u64>,

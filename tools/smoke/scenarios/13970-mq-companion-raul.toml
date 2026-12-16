@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-companion-raul"
+kind = "tool"
+source = "addon-companions report (2026-10-28): the headless companion walkthrough crates/fnv-game/walkthrough/companion-raul.actions.json, Old School Ghoul (VDialogueRaul), the gunslinger path: Raul hired at Black Mountain, his talks after Ranger Andy, Corporal Sterling and Loyal, three stories, Old Vaquero (RaulUpgrade 2)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/companion-raul.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/player.rs", "crates/fnv-game/src/perks.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/companion-raul.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Raul hired.var.RaulHired", equals = 1.0, label = "companion-raul, milestone: Raul hired: var.RaulHired = 1.0" },
+  { json = "observations.?label=milestone: Raul hired.var.bHumanoidInParty", equals = 1.0, label = "companion-raul, milestone: Raul hired: var.bHumanoidInParty = 1.0" },
+  { json = "observations.?label=milestone: first story heard.var.RaulOpenness", equals = 1.0, label = "companion-raul, milestone: first story heard: var.RaulOpenness = 1.0" },
+  { json = "observations.?label=milestone: first story heard.var.GunslingerTrack", equals = 1.0, label = "companion-raul, milestone: first story heard: var.GunslingerTrack = 1.0" },
+  { json = "observations.?label=milestone: second story heard.var.RaulOpenness", equals = 2.0, label = "companion-raul, milestone: second story heard: var.RaulOpenness = 2.0" },
+  { json = "observations.?label=milestone: second story heard.var.GunslingerTrack", equals = 2.0, label = "companion-raul, milestone: second story heard: var.GunslingerTrack = 2.0" },
+  { json = "observations.?label=milestone: Old School Ghoul done (RaulUpgrade 2).var.RaulOpenness", equals = 3.0, label = "companion-raul, milestone: Old School Ghoul done (RaulUpgrade 2): var.RaulOpenness = 3.0" },
+  { json = "observations.?label=milestone: Old School Ghoul done (RaulUpgrade 2).var.GunslingerTrack", equals = 3.0, label = "companion-raul, milestone: Old School Ghoul done (RaulUpgrade 2): var.GunslingerTrack = 3.0" },
+  { json = "observations.?label=final: Old Vaquero given to the player's teammates.value", equals = 1.0, label = "companion-raul, final: Old Vaquero given to the player's teammates: value = 1.0" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the companions report (handoff doc section to be added by the coordinator)"

@@ -1,0 +1,52 @@
+[[scenario]]
+name = "mq-fail-kimball-left"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-kimball-left.actions.json: fail path: the player leaves Hoover Dam during Kimball's visit; You'll Know It When It Happens (VMQ03a) fails at 120"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-kimball-left.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-kimball-left.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS23 1.stage", equals = 1, label = "fail-kimball-left, milestone: VMS23 1: stage = 1" },
+  { json = "observations.?label=milestone: VMS23 1.done.1", equals = true, label = "fail-kimball-left, milestone: VMS23 1: done.1 = true" },
+  { json = "observations.?label=milestone: VMS23 10.stage", equals = 10, label = "fail-kimball-left, milestone: VMS23 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS23 10.done.5", equals = true, label = "fail-kimball-left, milestone: VMS23 10: done.5 = true" },
+  { json = "observations.?label=milestone: VMS23 10.done.10", equals = true, label = "fail-kimball-left, milestone: VMS23 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS23 10.objective.10.displayed", equals = true, label = "fail-kimball-left, milestone: VMS23 10: objective.10.displayed = true" },
+  { json = "observations.?label=final: VMS23 100.completed", equals = true, label = "fail-kimball-left, final: VMS23 100: completed = true" },
+  { json = "observations.?label=final: VMS23 100.stage", equals = 100, label = "fail-kimball-left, final: VMS23 100: stage = 100" },
+  { json = "observations.?label=final: VMS23 100.done.100", equals = true, label = "fail-kimball-left, final: VMS23 100: done.100 = true" },
+  { json = "observations.?label=milestone: VMS29 10.stage", equals = 10, label = "fail-kimball-left, milestone: VMS29 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS29 10.done.10", equals = true, label = "fail-kimball-left, milestone: VMS29 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS29 10.objective.10.displayed", equals = true, label = "fail-kimball-left, milestone: VMS29 10: objective.10.displayed = true" },
+  { json = "observations.?label=final: VMS29 105.completed", equals = true, label = "fail-kimball-left, final: VMS29 105: completed = true" },
+  { json = "observations.?label=final: VMS29 105.stage", equals = 105, label = "fail-kimball-left, final: VMS29 105: stage = 105" },
+  { json = "observations.?label=final: VMS29 105.done.105", equals = true, label = "fail-kimball-left, final: VMS29 105: done.105 = true" },
+  { json = "observations.?label=milestone: VMQ05 10.stage", equals = 10, label = "fail-kimball-left, milestone: VMQ05 10: stage = 10" },
+  { json = "observations.?label=milestone: VMQ05 10.done.10", equals = true, label = "fail-kimball-left, milestone: VMQ05 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMQ05 10.objective.10.displayed", equals = true, label = "fail-kimball-left, milestone: VMQ05 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMQ05 20.stage", equals = 20, label = "fail-kimball-left, milestone: VMQ05 20: stage = 20" },
+  { json = "observations.?label=milestone: VMQ05 20.done.20", equals = true, label = "fail-kimball-left, milestone: VMQ05 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMQ05 20.objective.20.displayed", equals = true, label = "fail-kimball-left, milestone: VMQ05 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMQ05 30.stage", equals = 30, label = "fail-kimball-left, milestone: VMQ05 30: stage = 30" },
+  { json = "observations.?label=milestone: VMQ05 30.done.30", equals = true, label = "fail-kimball-left, milestone: VMQ05 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMQ05 30.objective.27.displayed", equals = true, label = "fail-kimball-left, milestone: VMQ05 30: objective.27.displayed = true" },
+  { json = "observations.?label=milestone: VMQ05 40.stage", equals = 40, label = "fail-kimball-left, milestone: VMQ05 40: stage = 40" },
+  { json = "observations.?label=milestone: VMQ05 40.done.40", equals = true, label = "fail-kimball-left, milestone: VMQ05 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMQ05 40.objective.35.completed", equals = true, label = "fail-kimball-left, milestone: VMQ05 40: objective.35.completed = true" },
+  { json = "observations.?label=milestone: VMQ05 40.objective.40.displayed", equals = true, label = "fail-kimball-left, milestone: VMQ05 40: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VMQ05 50.stage", equals = 50, label = "fail-kimball-left, milestone: VMQ05 50: stage = 50" },
+  { json = "observations.?label=milestone: VMQ05 50.done.50", equals = true, label = "fail-kimball-left, milestone: VMQ05 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMQ05 60.stage", equals = 60, label = "fail-kimball-left, milestone: VMQ05 60: stage = 60" },
+  { json = "observations.?label=milestone: VMQ05 60.done.60", equals = true, label = "fail-kimball-left, milestone: VMQ05 60: done.60 = true" },
+  { json = "observations.?label=milestone: VMQ05 60.objective.56.completed", equals = true, label = "fail-kimball-left, milestone: VMQ05 60: objective.56.completed = true" },
+  { json = "observations.?label=milestone: VMQ03a 10.stage", equals = 10, label = "fail-kimball-left, milestone: VMQ03a 10: stage = 10" },
+  { json = "observations.?label=milestone: VMQ03a 10.done.10", equals = true, label = "fail-kimball-left, milestone: VMQ03a 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMQ03a 20.stage", equals = 20, label = "fail-kimball-left, milestone: VMQ03a 20: stage = 20" },
+  { json = "observations.?label=milestone: VMQ03a 20.done.20", equals = true, label = "fail-kimball-left, milestone: VMQ03a 20: done.20 = true" },
+  { json = "observations.?label=final: VMQ03a 120 (failed, the player left).failed", equals = true, label = "fail-kimball-left, final: VMQ03a 120 (failed, the player left): failed = true" },
+  { json = "observations.?label=final: VMQ03a 120 (failed, the player left).stage", equals = 120, label = "fail-kimball-left, final: VMQ03a 120 (failed, the player left): stage = 120" },
+  { json = "observations.?label=final: VMQ03a 120 (failed, the player left).done.120", equals = true, label = "fail-kimball-left, final: VMQ03a 120 (failed, the player left): done.120 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-kimball-left: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-kimball-left: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

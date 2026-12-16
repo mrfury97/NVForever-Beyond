@@ -107,15 +107,25 @@ impl FixedGrid {
     /// NaN place gets every entry, as the walk over the whole list would test them all.
     pub fn near(&self, eye: [f32; 3], far: impl Fn([f32; 3], f32) -> bool, out: &mut Vec<u32>) {
         out.clear();
+        let mut passed = 0u64;
         for b in &self.buckets {
             let point = [eye[0].clamp(b.min[0], b.max[0]), eye[1].clamp(b.min[1], b.max[1]), eye[2].clamp(b.min[2], b.max[2])];
             if far(point, b.reach) {
                 continue;
             }
+            passed += 1;
             out.extend_from_slice(&self.items[b.start as usize..b.end as usize]);
         }
         out.extend_from_slice(&self.always);
+        let started = crate::audio_probe::on().then(std::time::Instant::now);
         out.sort_unstable();
+        if let Some(t) = started {
+            use crate::audio_probe::{add, K};
+            add(K::GridSortNs, t.elapsed().as_nanos() as u64);
+            add(K::GridQueries, 1);
+            add(K::GridBuckets, passed);
+            add(K::GridOut, out.len() as u64);
+        }
     }
 }
 

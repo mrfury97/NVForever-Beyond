@@ -1,0 +1,27 @@
+[[scenario]]
+name = "photo-mode-path"
+source = "#6182 stage 2: Photo Mode's Path tab adds keys at the camera; a path played once, twice, gives the same camera pose at the same seconds and leaves the camera at its last key; the lock, a mouse bump and a flight half a second into the first replay leave it on the path; a loop goes round and stops on request (docs/design/photo-mode.md \"Camera paths\"). The replay clock is the aid's fixed 0.1 s a frame, so the run holds at any frame rate (about 5 fps on the smoke machine)"
+areas = ["ui"]
+paths = ["engine/nvf-play/src/photo_mode.rs", "engine/nvf-play/src/photo_path_tab.rs", "engine/nvf-play/src/photo_path.rs", "engine/nvf-play/src/camera_path.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PHOTO = "10:open,10.2:tab=4,10.3:path=step=1,10.4:path=clock=0.1,10.5:path=samples=0.45:1.05:1.65,11:path=add,11.5:fly=300,12:path=add,12.4:orbit=40,12.6:set=zoom=50,13:path=add,13.4:path=poke=0.5,13.5:path=play,14:path=play,15:path=loop,31:path=stop,31.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--fov", "75"]
+run_seconds = 36
+expect = [
+  { re = 'photo mode: open \(the game pauses\)', label = "photo mode opens" },
+  { re = 'photo path: key 1 added at \(', label = "a key is the camera's view" },
+  { re = 'photo path: key 3 added at .* step 1\.0 s', label = "a key takes the step set on the tab" },
+  { text = "photo path: playing 3 keys over 2.00 s (smooth, once)", count = 2, label = "the path plays once, twice" },
+  { re = 'photo path: replay 1 at 1\.65 s: camera .* zoom (?P<n>\d+\.\d)', range = [50.5, 74.5], label = "the zoom rides the path between its keys" },
+  { re = 'photo path: replay [12] at 1\.05 s: camera', count = 2, label = "the pose is logged at a fixed second on both replays" },
+  { re = 'test aid NVF_PLAY_TEST_PHOTO: replay 1 at 0\.\d\d s: the hands press the lock, bump the mouse 30 degrees and fly 200 units', count = 1, label = "the hands act inside the first replay only" },
+  { text = "test aid NVF_PLAY_TEST_PHOTO: the hands during a replay: ignored, the camera stays on the path", label = "the hands reached the replay (the poke's own line; the 0.00 move and the missing lock line prove it ignores them)" },
+  { re = 'photo path: replay [12]: the camera followed the path \(largest difference 0\.00\d\d units, 0\.00\d\d degrees\)', count = 2, label = "the lock, the eased look and the flight stay out of the move" },
+  { text = "photo path: replay 2 matches replay 1 at 3 times", label = "the same pose at the same second on two replays (#6182 done when)" },
+  { re = 'photo path: played to the end; the camera stands at key 3 \(0\.000 units from it\)', count = 2, label = "Photo Mode takes the camera back at the last key" },
+  { text = "photo path: playing 3 keys over 2.00 s (smooth, looping)", label = "the loop begins" },
+  { text = "photo path: loop 2 begins", label = "the loop goes round to its first key (21 frames a lap: by 29.3 s on the aids' clock at its 0.25 s a frame)" },
+  { re = 'photo path: stopped at \d+\.\d\d s; the camera stays there', label = "a stop leaves the camera where it is" },
+  "photo path: 3 keys kept for the next time Photo Mode opens",
+  "photo mode: closed, the view is back on the player",
+]
+forbid = [{ text = "differs from replay", label = "two replays posed apart" }, { text = "photo mode: the camera is locked", label = "the hands' lock is ignored during a replay" }, { text = "no replay to stop", label = "the stop waits for the loop" }, { text = "panicked", label = "no panic" }]

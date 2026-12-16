@@ -1,0 +1,11 @@
+[[scenario]]
+name = "tonemap-preset-kept"
+source = "#4690 stage 1, docs/design/tonemapping-presets.md: a start in tonemap-preset-pick's home reads the saved row and lays the picked preset on the world camera from the first frame"
+note = "runs after tonemap-preset-pick in the same home."
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/tone_presets.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVFOREVER_HOME = "tonemap-preset-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--no-voice", "--no-lodgen", "--no-messages"]
+run_seconds = 14
+expect = [{ text = "tonemapping presets: Smoke Dusk (exposure +0.50 EV, contrast 1.10, highlights 0.30)", count = 1, label = "the saved pick is the active preset after a restart" }]
+forbid = [{ text = "tonemapping presets: Default", label = "the saved pick not read" }, { text = "Caught rendering error", label = "a rendering (validation) error" }]

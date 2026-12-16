@@ -1,0 +1,14 @@
+[[scenario]]
+name = "lakelurk-idle-pose"
+source = "issue #2980 (a lakelurk stands in a T-pose until it fights): the placed lakelurks of Boulder Beach, calm and idle, play the mirelurk king's standing idle (mtidle.kf) alone on their base layer; the pose watch (NVF_PLAY_TEST_POSE_WATCH, swimming.rs) says what each plays, its idle layers and whether it has a character; no lakelurk has a base layer fault (locomotion.rs base_fault)"
+note = "Boulder Beach shore (as wade-in-swim), the lakelurks kept unaware (NVF_PLAY_TEST_UNSEEN); the player walks east to the waterline at 6-8 s and the watch starts at 9 s, so every pose-watch line is from after the approach. No lakelurk reference is named in the docs, so any placed one (not a created FF reference) counts; a reference near the shore (fnvtool world refs) would pin it. Not run yet. The lines are the evidence for #2980's cause: an idle lakelurk on mtidle.kf alone at weight 1 rules out its base layer, and its idle layers name any idle laid over it"
+areas = ["actors", "creatures", "physics"]
+paths = ["engine/nvforever/src/swimming.rs", "engine/nvforever/src/locomotion.rs", "engine/nvforever/src/idles.rs", "engine/nvforever/src/body_weapons.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_MOVE = "6:1:0,8:0:0", NVF_PLAY_TEST_POSE_WATCH = "9:lakelurk" }
+args = ["--play", "--pos=56992,37536,2745", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  "test aid: movement keys forward 0 right 0",
+  { re = 'pose watch: Creature [0-9A-E][0-9A-F]{7} \w*[Ll]akelurk\w*: layer 0 \S*mirelurkking.mtidle\.kf \(weight 1\.0\) from its standing set', label = "after the approach a placed lakelurk plays its standing idle alone on its base layer" },
+]
+forbid = [{ re = 'actor base layer fault: Creature [0-9A-F]{8} \w*[Ll]akelurk', label = "no lakelurk lacks a base clip or has a non-finite one" }]

@@ -1,0 +1,23 @@
+[[scenario]]
+name = "vats-mode-reload-mid-queue"
+source = "#6480: a player's report that VATS does not reload when the magazine runs empty with AP left; the queue now reloads from the spare rounds and goes on (docs/design/vats-mode.md §7.2, §9.1)"
+note = "vats-mode-ammo-limit's setup (a .357 with one round loaded, no god mode, 5000 health), and the console gives 4 more rounds at 6.2 s, after the reload: 1 loaded, 4 spare. The AP covers three 26 AP shots, so three marks; E fires the first, the magazine is empty, the queue reloads (the 4 spare fill the 6-round cylinder) and fires the other two. Written 2026-12-13 by a cloud session without game data: not yet run"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "crates/fnv-combat/src/vats.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "6:player.setav health 5000;6.2:player.additem 0008ED02 4;6.5:close", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:1", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats,10.36:aimvats,10.42:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.38:mouse-left,10.44:mouse-left,10.5:e", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 30
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver, 26 AP a shot, 1 rounds loaded, 4 spare', label = "one round loaded, four spare" },
+  { re = 'vats mode: marked .* mark 3;', label = "the marks go past the round loaded" },
+  "vats mode: firing 3 marked shots",
+  { re = 'vats mode: shot 1 of 3 at ', label = "the first shot, from the magazine" },
+  { re = 'vats mode: 0 rounds loaded, 1 a shot; reloading from 4 spare', label = "the empty magazine reloads mid-queue" },
+  { re = 'vats mode: reloaded, 4 rounds loaded; the queue goes on', label = "the reload loads the spare rounds" },
+  { re = 'vats mode: shot 3 of 3 at ', label = "the queue goes on to its last shot" },
+  { re = 'vats mode: off \(3 shots fired, 78 AP spent; all shots fired\)', label = "all three marks are fired" },
+]]
+forbid = [
+  { text = "vats mode: mark refused: No more rounds loaded", label = "the spare rounds count for the marks" },
+  { text = "the weapon did not reload", label = "the reload began" },
+]

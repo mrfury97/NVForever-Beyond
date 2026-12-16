@@ -1,0 +1,18 @@
+[[scenario]]
+name = "vats-miss-fortune-first"
+source = "issue #6815 (player report): in the dead-eye style Miss Fortune came only after the mark was dead (docs/design/vats-mode.md 18.2)"
+note = "vats-helper-fires-first with Miss Fortune (MissFortunePerk) and both dogs at 500 health from 3.2 s, so neither her gun nor the player's .357 kills: she is rolled before the player's round, her shot and its object effect land on the living dog, then the player's round leaves"
+areas = ["combat", "vats", "perks"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "crates/fnv-game/src/vats.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_VATS_HELPER = "fortune", NVF_PLAY_TEST_VATS_ROLL = "hit", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player,3:perk:MissFortunePerk,3.2:set_av:0x000F573F:Health:500,3.2:set_av:0x0013E5BB:Health:500", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,10.3:aimvats", NVF_PLAY_TEST_KEYS = "10:v,10.32:mouse-left,10.36:e", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 18
+order = [[
+  "vats mode: firing 1 marked shots",
+  { re = 'vats mode: Miss Fortune comes for mark 1 ', label = "Miss Fortune is rolled as the queue starts firing" },
+  { re = 'vats mode: Miss Fortune fires at 0x[0-9A-F]{8} from \d+ units(?!, not)', label = "she fires first, at her own living mark" },
+  { re = 'hit effect: VMissFortuneGunObjectEffect on ', label = "her gun's object effect lands on it" },
+  { re = 'vats mode: shot 1 of 1 at .*, 26 AP spent; \d+% to hit: hit', label = "then the player's round leaves" },
+  { re = 'vats mode: Miss Fortune leaves', label = "and she leaves" },
+]]
+forbid = [{ re = 'vats mode: the Mysterious Stranger comes', label = "the Stranger comes without his perk" }]

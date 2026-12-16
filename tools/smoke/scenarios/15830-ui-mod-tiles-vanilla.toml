@@ -1,0 +1,10 @@
+[[scenario]]
+name = "ui-mod-tiles-vanilla"
+kind = "tool"
+source = "[design] ui-tile-tree.md §6.1 (T5 part C): the vanilla HUD file has no mod tiles, so the tile renderer draws nothing of it (Ui::mod_added_tiles, Ui::mod_tile_drawn)"
+areas = ["ui"]
+paths = ["crates/fnv-ui/src/tree.rs", "crates/fnvtool/src/ui_cmd.rs"]
+commands = [["ui", "mod-tiles", "--data", "{data}", "--menu", "menus/main/hud_main_menu.xml"]]
+expect = [
+  { json = "drawn", schema = "fnv.ui.mod_tiles/1", equals = 0, label = "no tile of the vanilla HUD would draw" },
+]

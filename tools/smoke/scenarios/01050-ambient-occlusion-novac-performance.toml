@@ -1,0 +1,20 @@
+[[scenario]]
+name = "ambient-occlusion-novac-performance"
+source = "[design] docs/design/graphics-enhanced.md §3.1.2, [design, #3075] (AO's row like ALC shadows' Off/Performance/Quality): the enhanced look's ambient occlusion at Performance (one slice a pixel, ssao.rs PERFORMANCE_SLICES) in the lighting with the multi-bounce fit, walking in Novac at 12:00 under the default 4x multisampling (the depth resolved once for the passes), without a rendering or pipeline error. Pictures and its cost are checked by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/ssao.rs", "engine/nvforever/src/ssao.wesl", "engine/nvforever/src/ssao_lighting.rs", "engine/nvforever/src/ssao_lighting.wesl", "engine/nvforever/src/ssao_lighting/hook.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MOVE = "8:1:0:walk,14:0:1:walk,20:0:0" }
+args = ["--cell", "Novac", "--play", "--hour", "12", "--no-voice", "--no-messages", "--graphics", "enhanced", "--ambient-occlusion=performance"]
+run_seconds = 28
+expect = [
+  { re = 'ambient occlusion: ground-truth estimate \(GTAO\), 1 slice x 4 steps a side at half resolution, depth-aware denoise, variant soft\+thin, strength 0\.92, in the lighting: on the ambient light and on lamps without a shadow by 1, exponent 1, multi-bounce by surface colour, level Performance$', count = 1, label = "Performance: one slice, the rest as Quality (Novac at 12:00, Performance)" },
+  { text = "ambient occlusion: on the ambient light in the lighting (main camera)", label = "the bindings on the main camera (Novac at 12:00, Performance)" },
+  { text = "ambient occlusion: the multisampled depth resolved once to one sample for the passes", label = "under 4x multisampling the passes read the resolved depth (Novac at 12:00, Performance)" },
+]
+forbid = [
+  { text = "level Quality", label = "the command line's Performance held (Novac at 12:00, Performance)" },
+  { text = "ambient occlusion: off the lighting", label = "the occlusion fell off the lighting (Novac at 12:00, Performance)" },
+  { text = "DeviceLost", label = "the GPU device was lost, ambient occlusion (Novac at 12:00, Performance)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error, ambient occlusion (Novac at 12:00, Performance)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good, the hooked lighting (Novac at 12:00, Performance)" },
+]

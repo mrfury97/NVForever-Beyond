@@ -1,0 +1,26 @@
+[[scenario]]
+name = "tiles-data-world"
+source = "[design] pipboy.md section 5.3.1, issue 1513: with [UI] TileMenus=MapMenu the DATA page's World Map is drawn from map_menu.xml through the viewport the hand-built page shares (MapView): the picture painted from MM_WorldMap_ParentImage's traits, the markers as MapMarkerTemplate rows kept by record, the custom marker and its dotted line from the file's templates, the arrow and the highlight box; Place Marker's question box is painted over the tiles and answered by keys both ways (Yes places the marker, Remove takes it off), and fast travel's question, asked by the test aid as a click on Primm's marker would, is painted over them and cancelled by keys; every frame on the World Map is counted by what drew it. The pointer's own clicks on the map and on a box, Tab with a box up and a reopening: tiles-data-world-pointer"
+note = "pipboy-custom-marker's pointer (canvas 527, 350, 50 right of the map window's middle) and fast-travel-primm's ShowMap of Primm (0x000CDF46) as a travel target; placemarker is the maps' X button, key=use the chosen answer, key=down the next one; travel= asks as a click on that marker would. Shots: tiles_data_world.png (the map with the custom marker and its line, turned by the tile painter), tiles_data_world_box.png (the question box over the tiles), to compare with tiles-data-world-off's."
+areas = ["ui", "menus", "pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/view.rs", "engine/nvf-play/src/pipboy/data/marker.rs", "engine/nvf-play/src/pipboy/data/travel.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/layout.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:call:-:ShowMap:0x000CDF46:1,9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=1,14:point=527:350,15:placemarker,16:key=use,18:placemarker,19:key=down,19.5:key=use,21:travel=000CDF46,22:key=down,23:key=use,25:tab=2,27:close", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_SHOTS = "17:tiles_data_world.png,18.5:tiles_data_world_box.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 30
+expect = [
+  { text = "tiles: MapMenu draws world map from tiles", min = 1, label = "the World Map is drawn from its file" },
+  { re = 'tiles: MapMenu page from tiles: tab world map, [1-9]\d* markers, \d+ quest markers, (no )?custom marker, \d+ dotted lines, "[^"]*" highlighted, magnification \d\.\d\d, hints: X [^,]+, device$', min = 1, label = "the markers, the highlight and the hints written" },
+  { re = 'tiles: MapMenu page from tiles: tab world map, [1-9]\d* markers, \d+ quest markers, custom marker, [1-9]\d* dotted lines, ', min = 1, label = "the custom marker and its dotted line written from the file's templates" },
+  { re = 'tiles: MapMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', min = 1, label = "structure only: the markers are code rows of the file's templates" },
+  { re = 'pipboy data: question box over the tiles \(2 answers\)', min = 1, label = "Place Marker's question over the tiles" },
+  { re = 'pipboy map: custom marker placed at \(-?\d+, -?\d+\) in 0x[0-9A-F]{8}', count = 1, label = "Yes places the marker" },
+  { re = 'pipboy data: question box over the tiles \(3 answers\)', min = 1, label = "the question with a marker placed, over the tiles" },
+  { text = "pipboy map: custom marker removed", count = 1, label = "the second answer removes it" },
+  { re = 'fast travel: asks "[^"]+" \(0x000CDF46\)', count = 1, label = "fast travel asks" },
+  { text = 'fast travel: answered "No"', count = 1, label = "and is cancelled" },
+  { re = 'fast travel: to Primm .*arrive', count = 0, label = "no travel" },
+  { text = "MapMenu drawn by hand", count = 0, label = "no fallback was warned of (one shorter than three passes is not: the frame count below shows those)" },
+  { re = 'tiles: MapMenu world map frames: [1-9]\d* from tiles, 0 by hand after a failed pass, 0 by hand with nothing prepared, \d+ by hand as the Pip-Boy came up or went down', count = 1, label = "with the Pip-Boy up no frame of the visit to the World Map was drawn by hand, the question boxes up or not: none after a failed pass, none with nothing prepared (frames as it rises or lowers are counted apart)" },
+  { re = 'tiles: MapMenu Button\(.\) on its tiles', count = 0, label = "no tile of the page acted (the boxes were answered by keys here)" },
+]
+order = [["tiles: MapMenu draws world map from tiles", { re = 'pipboy data: question box over the tiles \(2 answers\)' }, "pipboy map: custom marker placed at", { re = 'pipboy data: question box over the tiles \(3 answers\)' }, "pipboy map: custom marker removed", { re = 'fast travel: asks "Travel to Primm' }, 'fast travel: answered "No"', { re = 'tiles: MapMenu world map frames: ' }, "tiles: MapMenu draws quests from tiles"]]

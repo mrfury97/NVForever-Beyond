@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-fort-gear-returned"
+kind = "tool"
+source = "[documented: #2534 owner brief, fnvtool decode/decompile and headless run, main session 2026-11-14] Entrance confiscation followed by Caesar's bunker task and the weather-station guard's GREETING 0015BCA2 / Topic000 INFO 0015BCA1. [design] Regression chain in crates/fnv-game/walkthrough/fort-gear-returned.actions.json."
+areas = ["quests", "scripts", "dialogue", "inventory"]
+paths = ["crates/fnv-game/walkthrough/fort-gear-returned.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/items.rs", "crates/fnv-game/src/functions/quest.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fort-gear-returned.actions.json"]]
+expect = [
+  { json = "observations.?label=pistol before confiscation.count", equals = 1, label = "one test pistol carried initially" },
+  { json = "observations.?label=pistol on player after confiscation.count", equals = 0, label = "pistol taken from the player" },
+  { json = "observations.?label=pistol in storage after confiscation.count", equals = 1, label = "pistol held in remote storage" },
+  { json = "observations.?label=weather guard greets.info", equals = "0x0015BCA2", label = "the return greeting is selected" },
+  { json = "observations.?label=weather guard returns equipment.info", equals = "0x0015BCA1", label = "the return choice runs its result scripts" },
+  { json = "observations.?label=pistol on player after return.count", equals = 1, label = "pistol returned to the player" },
+  { json = "observations.?label=pistol in storage after return.count", equals = 0, label = "pistol removed from storage" },
+  { json = "observations.?label=quest after return.running", equals = false, label = "equipment quest stopped after return" },
+  { json = "observations.?label=quest after return.var.bFortEquipmentStored", equals = 0, label = "stored flag cleared" },
+  { json = "observations.?label=quest after return.var.bGimme", equals = 0, label = "return flag cleared" },
+  { json = "steps.*.error", count = 0, label = "no action fails" },
+  { json = "given_errors.*", count = 0, label = "no setup fails" },
+]
+manual = "[design, #2534] Inspect the labeled counts and result scripts on failure; fort-gear-returned isolates the engine quest/inventory bridge without the dialogue chain."

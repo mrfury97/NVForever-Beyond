@@ -1,0 +1,21 @@
+[[scenario]]
+name = "terrain-smoothing-4x4-near"
+source = "[design, #2676] the Smooth terrain row's 4 x 4 near (engine/nvforever/src/terrain_lod.rs): the 4 x 4 surface collided everywhere, each loaded quadrant drawn 4 x 4 within 2048 units of the camera and 2 x 2 beyond 2560, redrawn on the read pool and swapped in once the GPU has the meshes"
+note = "--smooth-terrain 4x4-near; the player is put at a spot in Goodsprings at 10 s and one cell (4,096 units) east of it at 16 s, so the quadrants at the second spot, beyond 2048 from the first, must be redrawn after the move; NVF_PLAY_TEST_TERRAIN_LEVELS logs each settled state"
+areas = ["rendering", "terrain"]
+paths = ["crates/fnv-world/src/land_surface.rs", "engine/nvf-play/src/smooth_terrain.rs", "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain_lod.rs", "engine/nvforever/src/world.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_TERRAIN_LEVELS = "1", NVF_PLAY_TEST_GOTO = "10:-68375:4800:8600,16:-64279:4800:8600" }
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--smooth-terrain", "4x4-near"]
+run_seconds = 24
+expect = [
+  { text = "terrain: mode=detail(2:6) subdiv=4 bound=8 land-shift=4; drawing, collision and queries use this surface; drawn 4 x 4 within 2048 units of the camera, 2 x 2 beyond 2560 (4 x 4 near)", count = 1, label = "the start names the 4 x 4 surface and the rule, once" },
+  { re = 'terrain levels: first redraw: (\d+) quadrants rebuilt', range = [1, 16], label = "the quadrants near the camera are redrawn" },
+  { re = 'terrain summary: (\d+) cells drawn smoothed, \d+ on the stored triangles \(mode=detail\(2:6\) subdiv=4 bound=8 land-shift=4\); 4 x 4 near: ', range = [9, 100000], label = "the loaded cells are drawn smoothed under 4 x 4 near" },
+  { re = 'terrain summary: .*; 4 x 4 near: .*, (\d+) given up waiting for the GPU', range = [0, 0], label = "no redraw was given up waiting for its meshes" },
+  { re = 'player placed: feet \(', label = "the player is placed on the ground" },
+]
+order = [[
+  { text = "test aid: go to (-64279, 4800, 8600)", label = "the player is moved one cell east" },
+  { re = 'terrain levels: settled: (\d+) quadrants drawn 4 x 4, \d+ 2 x 2 after \d+ redraws \(camera at -6[345]\d{3}, ', range = [1, 16], label = "redrawn after the move: settled around the new spot with 1 to 16 quadrants 4 x 4" },
+]]
+forbid = [{ re = 'NVF_PLAY_TEST_SMOOTH_\w+=".*": expected', label = "no test aid value refused" }, { text = "not on the GPU after", label = "no redraw given up waiting for its meshes" }, { text = "player fell through", label = "the collision is where the ground is" }, { text = "panicked", label = "no panic" }, { text = "Caught rendering error", label = "no rendering (validation) error" }]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "next-quest-active"
+source = "ESM full audit gap 20 (crates/fnv-game/src/game.rs set_stage): a stage entry that completes its quest makes its Next Quest (QUST NAM0) the active quest (GECK wiki Quest Stages)"
+note = "SetStage VCG01 200 (Ain't That a Kick in the Head; its Next Quest is VMQ01, They Went That-a-Way) at 4 s; the Pip-Boy's data page opens at 10 s"
+areas = ["quests", "pipboy"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/quest.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "4:call:-:SetStage:VCG01:200", NVF_PLAY_TEST_PIPBOY = "10:open,11:page=data,13:close" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages"]
+run_seconds = 16
+order = [[
+  "quest: 0x00104C1C stage 200 completes it; its Next Quest 0x000842DD becomes the active quest",
+  { re = 'pipboy data: active quest 0x000842DD \(ForceActiveQuest\)', label = "the Pip-Boy takes VMQ01 as the active quest" },
+]]

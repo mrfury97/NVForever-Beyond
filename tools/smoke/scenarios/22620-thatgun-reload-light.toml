@@ -1,0 +1,14 @@
+[[scenario]]
+name = "thatgun-reload-light"
+source = "issue #5822 (player report, 0.9.0: That Gun's light does not turn red while reloading): the first-person reload `1hpreloadq.kf` drives `##Lights:0`'s glow (NiMaterialColorController SELF_ILLUM, priority 65), but the aim and idle clips drive it green at full weight too and the first value found was kept (nvf_assets::material_anim::animator_material_values; the unit test a_reload_track_of_higher_priority_beats_the_aim_at_full_weight checks the blend)"
+note = "That Gun (WeapNVThatGun 00133058) equipped with 50 rounds of 5.56mm (Ammo556mm 00004240), no god mode (it keeps the magazine full); drawn at 2 s, two shots at 4 and 5 s, reloaded at 6.5 s. Frames thatgun_reload_00..04.png (6.2-8.6 s) show the light before and through the reload: green, then dark, then red [observed in NVForever on this fix]"
+areas = ["combat", "animation"]
+paths = ["engine/nvf-assets/src/material_anim.rs", "engine/nvforever/src/actor_materials.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "00133058", NVF_PLAY_TEST_GIVE = "00004240:50", NVF_PLAY_TEST_CONTROL = "2:weapon,4:fire,5:fire,6.5:reload", NVF_PLAY_TEST_SHOTS = "6.2:thatgun_reload_00.png,7.1:thatgun_reload_01.png,7.6:thatgun_reload_02.png,8.1:thatgun_reload_03.png,8.6:thatgun_reload_04.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  "actor materials: reference 00000000 shape ##lights:0 driven by its clips",
+  { re = 'player First rig: \S+_1stperson\\1hpreloadq\.kf moves the weapon.s .* and drives the material of \[.*"##Lights:0"', label = "the first-person reload drives the light's material" },
+  "Screenshot saved to thatgun_reload_04.png",
+]

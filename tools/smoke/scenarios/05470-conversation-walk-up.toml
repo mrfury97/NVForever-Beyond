@@ -1,0 +1,12 @@
+[[scenario]]
+name = "conversation-walk-up"
+source = "NPC conversation walk, docs/spec-notes/npc-behaviour-compare.md §8 follow-up 9 (2026-10-17): the original's conversations start at a median of 120 units, after the starter walks up"
+note = "Westside's citizens at 10:00, conversations anywhere in the loaded area (test aid) so a few start in 5 min; until the fix a sandboxing starter 'arrived' in its walk's first frame and talked from 218-907 units"
+areas = ["ai", "residents"]
+paths = ["crates/fnv-ai/src/social.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CHATS_ANYWHERE = "1" }
+args = ["--cell", "Westside", "--pos=-36112,106897,4600", "--play", "--hour", "10", "--no-voice"]
+run_seconds = 300
+expect = [
+  { re = 'starts a conversation with .* from (?P<n>\d+) units', range = [0, 150], all = true, label = "every conversation starts within 150 units (one or more in 5 min)" },
+]

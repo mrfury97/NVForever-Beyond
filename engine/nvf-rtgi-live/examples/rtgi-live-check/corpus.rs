@@ -118,8 +118,9 @@ fn shadows(out: &mut Vec<Fixture>) {
     let cut = Material { texture: Some(0), cutoff: 0.5, cull: Cull::None, ..Material::default() };
     let plain = Material { cull: Cull::None, ..Material::default() };
     for (kind, material) in [("opaque", plain), ("cutout", cut)] {
-        // The lamp at 100 is drawn in by 0.01, the floor's end starts at 0.01.
-        for (y, edge, shows) in [(99.98, false, dark as Shows), (99.99, true, any), (99.995, false, lit), (100.0, false, lit), (100.5, false, lit), (0.02, false, dark), (0.01, true, any), (0.005, false, lit)] {
+        // The lamp at 100 is drawn in by 0.01. The floor's end starts at 0.01, and what is within half that lift of it
+        // stops nothing (#7336): the end is at 0.015, and a thing through the start itself is passed by.
+        for (y, edge, shows) in [(99.98, false, dark as Shows), (99.99, true, any), (99.995, false, lit), (100.0, false, lit), (100.5, false, lit), (0.02, false, dark), (0.015, true, any), (0.01, false, lit), (0.005, false, lit)] {
             // The ray comes down at 45 degrees from +x, and meets what is above the floor at x = y: past its end.
             let with = |y: f32| {
                 let middle = if y > 50.0 { v(0.0, y, 0.0) } else { v(y / 2.0 - 20.0, y, 0.0) };
@@ -133,7 +134,13 @@ fn shadows(out: &mut Vec<Fixture>) {
         }
     }
     let floor = rectangle(V3::ZERO, v(0.0, 0.0, 90.0), v(70.0, 0.0, 0.0), coloured(0.5, 0.6, 0.7));
-    out.push(Fixture::new("a lamp nearer than a shadow ray's ends", vec![floor], one_lamp(v(0.0, 0.015, 0.0)), vec![v(30.0, 30.0, 0.0)], vec![unit(v(-1.0, -1.0, 0.0))], lit));
+    out.push(Fixture::new("a lamp nearer than a shadow ray's ends", vec![floor.clone()], one_lamp(v(0.0, 0.015, 0.0)), vec![v(30.0, 30.0, 0.0)], vec![unit(v(-1.0, -1.0, 0.0))], lit));
+    // The lamp 0.0125 from the start (0.01 up): its end is 1 - 0.01 / 0.0125 = 0.2 of the segment, above 0, and half the
+    // start's lift is 0.005 / 0.0125 = 0.4 of it, so nothing is traced (#7336). The sheet 0.002 above the start (t
+    // 0.16) would stop it from 0; the ray down meets its plane at x = 0.012, past its end at 0.006.
+    let sheet = rectangle(v(0.006 - 20.0, 0.012, 0.0), v(0.0, 0.0, 20.0), v(20.0, 0.0, 0.0), plain);
+    let f = Fixture::new("a lamp a lift and a quarter from a shadow ray's start, a sheet between", vec![floor, sheet], one_lamp(v(0.0, 0.0225, 0.0)), vec![v(30.0, 30.0, 0.0)], vec![unit(v(-1.0, -1.0, 0.0))], lit);
+    out.push(f);
 }
 
 /// A sheet before a wall, the lamp in front of both: from in front, and from between them.

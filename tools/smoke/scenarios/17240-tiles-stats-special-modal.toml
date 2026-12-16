@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-stats-special-modal"
+source = "[design] pipboy.md section 5.1.1, the review of the first slice: a menu over the tiled page owns the input, for all of the frame it closes in: S while it is up steps nothing, the Esc that closes it does not close the Pip-Boy, and the page's keys come back after"
+note = "hand-built tutorial menu over the tiled page; S at 33 s is the menu's, Esc at 35 s closes it, S at 37 s is the page's. Only logs: selection and close order."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvforever/src/pipboy_arm.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_SCRIPT = "30:call:-:ShowTutorialMenu:0x00072358", NVF_PLAY_TEST_PIPBOY = "22:frame=screen,25:open,26:page=stats,27:tab=1,39:close", NVF_PLAY_TEST_KEYS = "33:s,35:esc,37:s" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 42
+expect = [
+  { text = "tutorial menu: closed (key)", count = 1, label = "Esc closes the menu over the page" },
+  { re = 'S\.P\.E\.C\.I\.A\.L\.: Perception \d+\S* ?\S* ?selected', count = 1, label = "of two presses of S only the one after the close steps the page" },
+  { text = "pipboy: down", count = 1, label = "the closing Esc did not also close the Pip-Boy: only the aid's close" },
+  { text = "StatsMenu drawn by hand", count = 0, label = "the page stays tiled under the menu" },
+]
+order = [["script: test aid calls ShowTutorialMenu", "tutorial menu: closed (key)", { re = 'S\.P\.E\.C\.I\.A\.L\.: Perception \d+\S* ?\S* ?selected' }, "pipboy: down"]]

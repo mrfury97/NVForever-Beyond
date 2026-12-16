@@ -1,0 +1,34 @@
+[[scenario]]
+name = "rtgi-window-moving"
+source = "[design, #3009 exterior S4] docs/design/rtgi-volume.md \"The exterior window: driver\": with NVF_PLAY_DEBUG_RTGI_WINDOW=1 at Goodsprings, the player put about 1,400 units east at 20 s (the go-to aid, in the same visit): the window recentres (its line), the next revision's cleared texture is bound in the last one's place with the overlap copied, and points are solved into it, with no validation error"
+note = "needs NVF_SMOKE_DEV_AIDS: an nvforever built with --features dev-aids (a release build does not read the aid). The move stays within the scene (2,048 units), so no second scene is needed."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_window*", "engine/nvforever/src/rtgi_window/**", "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume.wesl", "engine/nvforever/src/rtgi_volume/gpu.rs", "engine/nvforever/src/rtgi_volume/plan.rs",
+  "engine/nvforever/src/rtgi_collect/**", "engine/nvf-rtgi-live/src/**", "engine/nvf-rtgi/src/**",
+]
+# As rtgi-window-goodsprings: no pipeline or composed shader of another run, no scripts; god mode for the go-to.
+env = { NVF_PLAY_SCRIPTS = "0", NVF_PLAY_DEBUG_RTGI_WINDOW = "1", NVF_PIPELINE_CACHE = "0", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "20:-66500:1400:9000" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 45
+order = [[
+  { re = 'rtgi window: [0-9A-F]{8} visit \d+: scene 1 around .*; take [0-9.]+ ms on the main thread, build', label = "the window's scene is taken and built" },
+  { re = 'rtgi: exterior [0-9A-F]{8}, revision 4: a solved texture of \[66, 26, 264\] bound', label = "the first window's texture is bound" },
+  { re = 'test aid: go to \(-66500, 1400, 9000\)', label = "the player is put east" },
+  { re = 'rtgi window: recentred to \[-?\d+, -?\d+, -?\d+\] \(spacing 64\), revision (?P<n>\d+): \d+ of 98304 points kept', range = [5, 1000], label = "the window recentres, a newer revision" },
+  { re = 'rtgi: exterior [0-9A-F]{8}, revision (?P<n>\d+): a solved texture of \[66, 26, 264\] bound', range = [5, 1000], label = "the recentred window's texture is bound in the last one's place" },
+  { re = 'rtgi window: (?P<n>\d+) points solved in', range = [1, 1000000000], label = "points are solved into it after the move" },
+]]
+expect = [
+  { re = 'rtgi window: \d+ points solved in [0-9.]+ s, sweep \d+ % \(pass \d+\), (?P<n>\d+) valid', range = [1000, 1000000000], label = "the kernel says points are valid" },
+]
+forbid = [
+  { re = 'rtgi window: .*(refused|not taken|not started|not asked for|a panic)', label = "the window's scene, points, texture or request refused" },
+  { re = 'rtgi window: .*ended', label = "the window stays for the visit" },
+  { re = 'rtgi: .*; the stock light', label = "the hook or the device refused the driven window" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the window moved" },
+  { text = "GPU validation error", label = "a validation error with the window moved" },
+  { text = "Shader validation error", label = "a shader that reads the moved window does not compile" },
+  { text = "failed and will not be tried again", label = "any pipeline that failed for good with the window moved" },
+]

@@ -10,7 +10,9 @@
 //! `Rumble` in `[Controller]` of `NVForever.ini` is on (`crate::bindings::Bindings::
 //! rumble`, the Controls tab's last row with Controller chosen). Each rumble goes to every
 //! connected controller as a Bevy `GamepadRumbleRequest` (gilrs plays it); the first of
-//! each kind is logged (`rumble: first shot …`).
+//! each kind is logged (`rumble: first shot …`). An explosion that is a push only (no
+//! damage, model or sound of its own; `crate::shake::push_only`) does not rumble it
+//! [design: #7716].
 
 use crate::bindings::{Bindings, InputDevice};
 use crate::combat::{ActorHit, Combat, ExplosionFx, ShotFired};
@@ -126,6 +128,7 @@ fn rumble(
     pads: Query<Entity, With<Gamepad>>,
     combat: Option<Res<Combat>>,
     player: Option<Res<crate::player::Player>>,
+    sfx: Option<Res<crate::sfx::Sfx>>,
     (mut shots, mut hits, mut booms, mut landed): (MessageReader<ShotFired>, MessageReader<ActorHit>, MessageReader<ExplosionFx>, MessageReader<Landed>),
     mut out: MessageWriter<GamepadRumbleRequest>,
     mut logged: Local<[bool; 4]>,
@@ -153,7 +156,7 @@ fn rumble(
     }
     for e in booms.read() {
         let Some(feet) = player.as_deref().map(|p| p.feet) else { continue };
-        let radius = combat.as_deref().and_then(|c| c.forms.explosions.get(&e.explosion)).map_or(0.0, |x| x.radius);
+        let Some(radius) = crate::shake::felt_radius(e, combat.as_deref().map(|c| &c.forms), sfx.as_deref().map(|s| &s.forms)) else { continue };
         let d = Vec3::from(feet).distance(Vec3::from(e.point));
         if let Some(p) = explosion(d, radius) {
             pulses.push((Kind::Explosion, p));

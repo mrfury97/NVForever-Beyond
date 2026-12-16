@@ -1,0 +1,31 @@
+[[scenario]]
+name = "mq-fail-cato-killed"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-cato-killed.actions.json: fail path: Cato Hostilius killed by the player where he waits west of Hoover Dam, before Kimball arrives; Arizona Killer (VMQ03b) fails at 120"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-cato-killed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-cato-killed.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQ02 1 (sent to the Fort).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 1 (sent to the Fort): found = true" },
+  { json = "observations.?label=milestone: VMQ02 2 (at the Fort).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 2 (at the Fort): found = true" },
+  { json = "observations.?label=milestone: VMQ02 3 (met Caesar).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 3 (met Caesar): found = true" },
+  { json = "observations.?label=milestone: VMQ02 5 (chip handed back, bunker task).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 5 (chip handed back, bunker task): found = true" },
+  { json = "observations.?label=milestone: VMQ02 7 (vault destroyed).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 7 (vault destroyed): found = true" },
+  { json = "observations.?label=milestone: VMQ02 10 (House task).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 10 (House task): found = true" },
+  { json = "observations.?label=milestone: VMQ02 15 (House dead).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 15 (House dead): found = true" },
+  { json = "observations.?label=milestone: VMQ02 20 (Boomers task).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 20 (Boomers task): found = true" },
+  { json = "observations.?label=milestone: VMQ02 70 (Brotherhood task).found", equals = true, label = "fail-cato-killed, milestone: VMQ02 70 (Brotherhood task): found = true" },
+  { json = "observations.?label=milestone: Brotherhood resolved, private talk.objective.85.displayed", equals = true, label = "fail-cato-killed, milestone: Brotherhood resolved, private talk: objective.85.displayed = true" },
+  { json = "observations.?label=milestone: VMS35 10 (Et Tumor, Brute? started).found", equals = true, label = "fail-cato-killed, milestone: VMS35 10 (Et Tumor, Brute? started): found = true" },
+  { json = "observations.?label=milestone: VMS35 20 (tools).found", equals = true, label = "fail-cato-killed, milestone: VMS35 20 (tools): found = true" },
+  { json = "observations.?label=milestone: VMS35 100 (Caesar cured).found", equals = true, label = "fail-cato-killed, milestone: VMS35 100 (Caesar cured): found = true" },
+  { json = "observations.?label=final: VMS35 100.completed", equals = true, label = "fail-cato-killed, final: VMS35 100: completed = true" },
+  { json = "observations.?label=final: VMS35 100.stage", equals = 100, label = "fail-cato-killed, final: VMS35 100: stage = 100" },
+  { json = "observations.?label=milestone: VMQ03b 10 (Arizona Killer started).found", equals = true, label = "fail-cato-killed, milestone: VMQ03b 10 (Arizona Killer started): found = true" },
+  { json = "observations.?label=final: VMQ03b 120 (failed, Cato dead outside the dam's region).failed", equals = true, label = "fail-cato-killed, final: VMQ03b 120 (failed, Cato dead outside the dam's region): failed = true" },
+  { json = "observations.?label=final: VMQ03b 120 (failed, Cato dead outside the dam's region).stage", equals = 120, label = "fail-cato-killed, final: VMQ03b 120 (failed, Cato dead outside the dam's region): stage = 120" },
+  { json = "observations.?label=final: VMQ03b 120 (failed, Cato dead outside the dam's region).done.120", equals = true, label = "fail-cato-killed, final: VMQ03b 120 (failed, Cato dead outside the dam's region): done.120 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-cato-killed: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-cato-killed: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

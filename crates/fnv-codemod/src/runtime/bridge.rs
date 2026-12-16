@@ -213,6 +213,9 @@ pub(super) enum GuestOutput {
     Unit,
     Function(Result<types::Value, String>),
     Hook(Vec<u8>),
+    PreDamage(super::v02::combat_pipeline::DamageDecision),
+    DialogueChoice(super::v02::dialogue_audio::DialogueResponse),
+    InteropCall(Result<Vec<u8>, types::Error>),
 }
 
 pub(super) enum GuestCall<'a> {
@@ -220,12 +223,22 @@ pub(super) enum GuestCall<'a> {
     Tick,
     Config(&'a str),
     Event(events::Event),
+    EventV02(super::v02::events_v02::EventV02),
+    EventV03(super::v03::events_v03::EventV03),
+    EventV031(super::v031::events_v031::ExtensionEvent),
+    PreDamage(super::v02::combat_pipeline::PreDamageEvent),
+    DialogueChoice(super::v02::dialogue_audio::DialogueChoiceEvent),
     Hook(hooks::Hook, Vec<u8>),
     Shutdown,
     Function {
         id: u32,
         args: &'a [types::Value],
         context: &'a CallCtx,
+    },
+    InteropCall {
+        caller_mod_id: String,
+        fn_name: String,
+        payload: Vec<u8>,
     },
 }
 
@@ -262,6 +275,33 @@ impl GuestCall<'_> {
                     f.call_async(&mut tier.store, (event,)).await?;
                 }
             }
+            Self::EventV02(event) => {
+                if let Some(f) = tier.on_event_v02 {
+                    f.call_async(&mut tier.store, (event,)).await?;
+                }
+            }
+            Self::EventV03(event) => {
+                if let Some(f) = tier.on_event_v03 {
+                    f.call_async(&mut tier.store, (event,)).await?;
+                }
+            }
+            Self::EventV031(event) => {
+                if let Some(f) = tier.on_event_v031 {
+                    f.call_async(&mut tier.store, (event,)).await?;
+                }
+            }
+            Self::PreDamage(event) => {
+                if let Some(f) = tier.on_pre_damage {
+                    let (decision,) = f.call_async(&mut tier.store, (event,)).await?;
+                    return Ok(GuestOutput::PreDamage(decision));
+                }
+            }
+            Self::DialogueChoice(event) => {
+                if let Some(f) = tier.on_dialogue_choice {
+                    let (response,) = f.call_async(&mut tier.store, (event,)).await?;
+                    return Ok(GuestOutput::DialogueChoice(response));
+                }
+            }
             Self::Hook(hook, input) => {
                 let f = tier.on_hook.expect("registered hook has an export");
                 let (value,) = f.call_async(&mut tier.store, (hook, input)).await?;
@@ -276,6 +316,19 @@ impl GuestCall<'_> {
                     .call_async(&mut tier.store, (id, args.to_vec(), context.clone()))
                     .await?;
                 return Ok(GuestOutput::Function(value));
+            }
+            Self::InteropCall {
+                caller_mod_id,
+                fn_name,
+                payload,
+            } => {
+                let f = tier.on_interop_call.ok_or_else(|| {
+                    wasmtime::Error::msg("guest on-interop-call export is missing")
+                })?;
+                let (value,) = f
+                    .call_async(&mut tier.store, (caller_mod_id, fn_name, payload))
+                    .await?;
+                return Ok(GuestOutput::InteropCall(value));
             }
         }
         Ok(GuestOutput::Unit)

@@ -1,0 +1,15 @@
+# ------------------------------------------------------------------ controls, pushing, idles
+
+[[scenario]]
+name = "held-player"
+source = "CLAUDE.md: after changes to the player's controls or to what scripts lock of them (docs/spec-notes/controls.md §5)"
+areas = ["controls"]
+paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/bindings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_MOVE = "1:1:0", NVF_PLAY_TEST_LOOK = "0.1:90:0", NVF_PLAY_TEST_ACTIVATE = "14", NVF_PLAY_TEST_CONTROL = "16:sneak,17:weapon,18:view" }
+args = ["--play", "--new-game", "--no-voice"]
+run_seconds = 30
+expect = [
+  "look heading 90.0 pitch 0.0 ignored",
+  "activate: ignored",
+  { re = 'controls summary: scripts changed the player.s controls 2 times; disabled at exit: movement, Pip-Boy, fighting, POV, sneaking; held back: movement \d+, fighting 1, POV 1, looking 1, sneaking 1' },
+]

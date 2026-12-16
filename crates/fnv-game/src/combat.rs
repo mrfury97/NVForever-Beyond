@@ -27,7 +27,11 @@
 //! - **A hit** lowers Health's damage part (as `DamageActorValue`), remembers the hit
 //!   (location, critical, attacker, weapon) and runs the target's OnHit (the attacker as
 //!   subject) and OnHitWith (the weapon) blocks [documented: block names, catalogue;
-//!   hypothesis: their order].
+//!   hypothesis: their order]. The extender's OnHit and OnHitWith events
+//!   (SetEventHandler) run before the damage, the blocks after it [documented:
+//!   SetEventHandler's event table; observed: npc-behaviour-compare.md §16.3] (#7373).
+//!   A hit on a corpse deals nothing but still runs both and is remembered as the last
+//!   hit [documented: GECK wiki OnHit, "Still runs on dead actors"] (#7374).
 //! - **Limb damage** (step C8): a hit on a body part lowers that part's condition actor
 //!   value (25–31, starting at 100) by the limb damage as a share of the part's pool, the
 //!   part's health percentage of the actor's maximum health: `loss = limb damage ÷
@@ -53,6 +57,7 @@ use crate::game::{event, Game};
 use fnv_script::vm::Value;
 use fnv_sim::FormId;
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 pub use crate::actor_values::{HEALTH, LIMB_CONDITIONS};
 
@@ -425,14 +430,40 @@ impl Game<'_> {
     /// ([`Game::starts_dead`]) is dead from the start, without a killer, an OnDeath or a
     /// count in GetDeadCount [hypothesis: nobody killed it]. Returns how many.
     pub fn lay_out_corpses(&mut self) -> usize {
+        self.lay_out_corpses_except(&BTreeSet::new(), &BTreeSet::new())
+    }
+
+    /// The placed actors that start dead, in FormID order.
+    fn placed_corpses(&self) -> Vec<FormId> {
         let placed = self.world.placed;
-        let dead: Vec<FormId> = placed.refs.keys().copied().filter(|&r| self.starts_dead(r)).collect();
-        for &r in &dead {
+        placed.refs.keys().copied().filter(|&r| self.starts_dead(r)).collect()
+    }
+
+    /// [`Game::lay_out_corpses`] for the placed corpses a loaded save does not know
+    /// (issue #7984): neither among the corpses it records as laid out (`laid_out`, the
+    /// save's [`Game::corpses_laid_out`]) nor with run-time state of their own (`known`,
+    /// the save's `RefExtra` entries; a save from before the record keeps its new game's
+    /// corpses only there). Those are the corpses of plugins added since the game began,
+    /// which the original spawns as corpses whenever they are first built [hypothesis:
+    /// GECK wiki Category:NPC, "If Base Health is set to 0 the actor will spawn as a
+    /// corpse", read for an add-on added mid-game too; docs/spec-notes/dead-on-spawn.md
+    /// §3.1]. Every placed corpse counts as laid out afterwards, so none is laid out twice:
+    /// one that a cell reset brought back alive (`crate::respawn`) stays alive across
+    /// loads. Returns how many were laid out now.
+    pub(crate) fn lay_out_corpses_except(&mut self, laid_out: &BTreeSet<FormId>, known: &BTreeSet<FormId>) -> usize {
+        let corpses = self.placed_corpses();
+        let mut n = 0;
+        for &r in &corpses {
+            if laid_out.contains(&r) || known.contains(&r) {
+                continue;
+            }
             self.extra.entry(r).or_default().dead = true;
             // Its death item, read when its inventory is first made (`crate::death_items`).
             self.owe_death_item(r);
+            n += 1;
         }
-        dead.len()
+        self.corpses_laid_out.extend(corpses);
+        n
     }
 
     fn is_essential(&self, r: FormId) -> bool {
@@ -624,10 +655,20 @@ impl Game<'_> {
         e.died_day = day;
         e.killer = killer;
         e.killing_hit = fatal;
+        // Off the furniture it was on: GetSitting and its kin read 0 from now, and the seat
+        // is free; only ResurrectActor cleared it before (#7043). The player's own use is
+        // the engine's.
+        if r != FormId::PLAYER_REF {
+            e.furniture = None;
+        }
         self.deaths.push(r);
         // A dead actor immediately stops detecting on the same tick
         // [observed: w4g_05_isactordetected_and_setclass_invalid].
         self.detection.forget_detector(r);
+        // Its weapon use ends with it, as `drop_weapon_use` says (#7043), and so do its
+        // own script Look and a StartConversation walk-up it still owed, as on Disable:
+        // a body turns to nobody and walks up to nobody [design, #7043].
+        crate::functions::refs::drop_orders(self, r);
         // JIP's ragdoll handlers: any actor ragdolled on death [documented:
         // SetOnRagdollEventHandler].
         if !lying {
@@ -639,9 +680,13 @@ impl Game<'_> {
         // The body gets its death item before OnDeath runs [hypothesis: the order]
         // (`crate::death_items`).
         self.give_death_items(r, killer);
-        // OnDeath waits for the script that killed to finish (`Game::on_death`).
+        // OnDeath waits for the script that killed to finish (`Game::on_death`), and a
+        // killing hit's waits for its dismemberment roll where the host rolls it
+        // (`Game::run_held_deaths`, #7230).
         if self.in_script() {
             self.defer_death(r, killer);
+        } else if fatal.is_some() && self.cfg.resolve_scripted_dismemberment {
+            self.hold_death(r, killer);
         } else {
             self.on_death(r, killer);
         }
@@ -680,18 +725,95 @@ impl Game<'_> {
     /// the accused (`nAccusedIndex`) when `bGotRevenge` is still 0; run at once, every
     /// revenge kill would clear it and Boone's line about finding the bill of sale, which
     /// needs it, would never show].
+    ///
+    /// The actor is dying first: JohnnyGuitar's OnDying handlers run here, and OnDeath
+    /// only once fDyingTimer has run out and a SayTo line the actor was saying is over
+    /// ([`Game::tick_dying`]) [observed: npc-behaviour-compare.md §16.3, the xNVSE OnDeath
+    /// event 2.0 s after the death for KillActor and a shot; documented: GECK wiki OnDeath,
+    /// "will only trigger after fDyingTimer elapses" and "triggers AFTER sayto is done";
+    /// SetJohnnyOnDyingEventHandler, at the death] (#7372). A load order that sets no
+    /// fDyingTimer has no dying time: OnDeath runs at once [design: FalloutNV.esm sets
+    /// 2; a world built without the setting, as in tests, keeps the old timing]. The
+    /// player's own OnDeath does not wait [hypothesis: only NPC deaths were captured].
     pub(crate) fn on_death(&mut self, r: FormId, killer: Option<FormId>) {
+        self.jg_event(crate::nvse_jip3::JgEvent::Dying, Some(r));
+        let wait = self.dying_seconds(r);
+        if wait > 0.0 {
+            self.dying.retain(|d| d.0 != r);
+            self.dying.push((r, killer, wait));
+        } else {
+            self.died(r, killer);
+        }
+    }
+
+    /// The seconds `r` lies dying before its OnDeath ([`Game::on_death`]): the load
+    /// order's fDyingTimer, none for the player or where no plugin sets it.
+    pub(crate) fn dying_seconds(&self, r: FormId) -> f64 {
+        if r == FormId::PLAYER_REF {
+            return 0.0;
+        }
+        setting(self, "fDyingTimer", 0.0).max(0.0)
+    }
+
+    /// `r` is dead and still dying: its OnDeath has not run yet (GetLifeState 1).
+    pub fn is_dying(&self, r: FormId) -> bool {
+        self.dying.iter().any(|d| d.0 == r)
+    }
+
+    /// A SayTo line of `speaker` goes on after it died, its OnDeath waiting for the line
+    /// [documented: GECK wiki OnDeath, "if a script calls SayTo and the actor dies while
+    /// talking, ondeath triggers AFTER sayto is done"]: wherever the speaker has a dying
+    /// time ([`Game::dying_seconds`]) and its OnDeath has not run.
+    pub(crate) fn keeps_saying(&self, speaker: FormId) -> bool {
+        self.dying_seconds(speaker) > 0.0
+            && (self.is_dying(speaker) || self.extra.get(&speaker).is_some_and(|e| e.dead))
+            && self.speech.iter().any(|s| s.speaker == speaker && s.say_to)
+    }
+
+    /// `seconds` of dying go by: the actors whose fDyingTimer has run out and who say no
+    /// SayTo line any more get their OnDeath ([`Game::on_death`]). One resurrected
+    /// meanwhile gets none [hypothesis].
+    pub(crate) fn tick_dying(&mut self, seconds: f64) {
+        if self.dying.is_empty() {
+            return;
+        }
+        let mut over = Vec::new();
+        let mut left = Vec::new();
+        for (r, killer, t) in std::mem::take(&mut self.dying) {
+            if !self.is_dead(r) {
+                continue;
+            }
+            let t = t - seconds;
+            if t <= 1e-9 && !self.speech.iter().any(|s| s.speaker == r && s.say_to) {
+                over.push((r, killer));
+            } else {
+                left.push((r, killer, t.max(0.0)));
+            }
+        }
+        // Deaths during the frame's earlier OnDeath blocks were pushed meanwhile.
+        left.append(&mut self.dying);
+        self.dying = left;
+        for (r, killer) in over {
+            self.died(r, killer);
+        }
+    }
+
+    /// `r`'s dying is over: the extender's OnDeath handlers, then its OnDeath block.
+    pub(crate) fn died(&mut self, r: FormId, killer: Option<FormId>) {
         // The extender's OnDeath handlers, before the block [hypothesis on the order;
         // docs/spec-notes/ext-events.md].
         let killer_val = fnv_script::vm::XVal::Ref(killer.map_or(0, |k| k.0));
         self.dispatch_event("OnDeath", vec![fnv_script::vm::XVal::Ref(r.0), killer_val], Some(r));
         self.queue_code_mod_event(crate::code_mod::Event::Death { actor: r, killer });
-        self.jg_event(crate::nvse_jip3::JgEvent::Dying, Some(r));
         self.ref_event(r, event::ON_DEATH, killer.map(|k| Value::Ref(k.0)), killer);
         // "Teammate state is cleared on death of the actor" [documented: GECK wiki
         // SetPlayerTeammate]; after OnDeath, which may still ask [hypothesis: the order].
         if let Some(e) = self.extra.get_mut(&r) {
             e.teammate = false;
+        }
+        let had_mod_companion = self.companions.mod_companions.remove(&r).is_some();
+        if had_mod_companion || self.code_mod_events.is_some() {
+            self.codemod_companion_deaths.insert(r);
         }
     }
 
@@ -834,13 +956,40 @@ impl Game<'_> {
     }
 
     /// The result of a hit whose target cannot take damage.
-    fn inactive_hit(&mut self, target: FormId, damage: f64, max_health: f64) -> Option<HitResult> {
+    fn inactive_hit(&mut self, target: FormId, damage: f64, max_health: f64, limb: Option<LimbHit>) -> Option<HitResult> {
         if !self.is_dead(target) && !self.is_immune(target) {
             return None;
         }
         let health = actor::actor_value(self, target, HEALTH).unwrap_or(0.0);
         let corpse = self.is_dead(target);
-        Some(HitResult { health, max_health, immune: true, corpse, overkill: if corpse { damage.max(0.0) } else { 0.0 }, ..HitResult::default() })
+        // [design] Reuse condition bookkeeping without live hit events or credit.
+        // Corpse wear is observed independently of loss (dismemberment.md §4.2).
+        let (limb, crippled) = if let Some(l) = limb.filter(|_| corpse) {
+            let (condition, crippled) = self.damage_limb(target, l, max_health);
+            (Some((l.condition, condition)), crippled)
+        } else {
+            (None, false)
+        };
+        Some(HitResult { health, max_health, immune: true, corpse, overkill: if corpse { damage.max(0.0) } else { 0.0 }, limb, crippled, ..HitResult::default() })
+    }
+
+    /// A hit on a dead actor: it takes no damage, credits no one and does not die again,
+    /// but it remembers the hit (GetHitLocation and the like read it; the killing hit
+    /// stays the one that killed) and runs the target's OnHit and OnHitWith events and
+    /// blocks [documented: GECK wiki OnHit, "Still runs on dead actors. If a filter is
+    /// needed, check GetDead or GetLifeState."] (#7374). A disabled or deleted corpse
+    /// runs nothing [design]. JIP's hit handlers and the weapon's own OnHit block do not
+    /// run [hypothesis: the wiki does not say; observer check pending].
+    fn corpse_hit(&mut self, target: FormId, info: &HitInfo) {
+        if !self.present(target) {
+            return;
+        }
+        let this_hit = crate::game::LastHit { attacker: info.attacker, weapon: info.weapon, location: info.location, critical: info.critical, explosion: info.explosion };
+        self.extra.entry(target).or_default().last_hit = Some(this_hit);
+        self.ref_event(target, event::ON_HIT, info.attacker.map(|a| Value::Ref(a.0)), info.attacker);
+        if let Some(w) = info.weapon {
+            self.ref_event(target, event::ON_HIT_WITH, Some(Value::Ref(w.0)), info.attacker);
+        }
     }
 
     /// Apply `damage` health damage to `target` (see the module notes).
@@ -854,7 +1003,10 @@ impl Game<'_> {
             l.damage *= mult;
         }
         let max_health = actor::actor_value_base(self, target, HEALTH);
-        if let Some(result) = self.inactive_hit(target, damage, max_health) {
+        if let Some(result) = self.inactive_hit(target, damage, max_health, info.limb) {
+            if result.corpse {
+                self.corpse_hit(target, &info);
+            }
             return result;
         }
         // In a conversation with a player (co-op): only the players' hits land, or
@@ -887,7 +1039,7 @@ impl Game<'_> {
             && (target != FormId::PLAYER_REF || self.immortal_mode() != 2)
         {
             damage = self.pre_hit_health_damage(target, &info, damage);
-            if let Some(result) = self.inactive_hit(target, damage, max_health) {
+            if let Some(result) = self.inactive_hit(target, damage, max_health, info.limb) {
                 return result;
             }
         }
@@ -941,6 +1093,15 @@ impl Game<'_> {
         };
         self.jip.hits.insert(target, rec);
         self.jip_event("hit", Some(target), Vec::new());
+        // xNVSE's OnHit and OnHitWith events (SetEventHandler) run before the damage too,
+        // unlike the OnHit and OnHitWith blocks below [documented: SetEventHandler's event
+        // table, ext-events.md §2; observed: npc-behaviour-compare.md §16.3, the event
+        // reported Health 1.76 on the killing shot] (#7373). After JIP's hit handlers
+        // [hypothesis: their order].
+        self.ext_event(event::ON_HIT, target, info.attacker.map(|a| Value::Ref(a.0)));
+        if let Some(w) = info.weapon {
+            self.ext_event(event::ON_HIT_WITH, target, Some(Value::Ref(w.0)));
+        }
         actor::add_damage(self, target, HEALTH, dealt);
         let players_side = info.attacker.is_some_and(|a| self.kill_earns_xp(a) || self.is_coop_actor(a));
         if let Some(a) = info.attacker {
@@ -971,9 +1132,10 @@ impl Game<'_> {
             let source = fnv_script::vm::XVal::Ref(info.attacker.map_or(0, |a| a.0));
             self.jip_event("healthdamage", Some(target), vec![fnv_script::vm::XVal::Num(-dealt), source]);
         }
-        self.ref_event(target, event::ON_HIT, info.attacker.map(|a| Value::Ref(a.0)), info.attacker);
+        // The target's own blocks, after the damage (their extender events ran before it).
+        self.ref_blocks(target, event::ON_HIT, info.attacker.map(|a| Value::Ref(a.0)), info.attacker);
         if let Some(w) = info.weapon {
-            self.ref_event(target, event::ON_HIT_WITH, Some(Value::Ref(w.0)), info.attacker);
+            self.ref_blocks(target, event::ON_HIT_WITH, Some(Value::Ref(w.0)), info.attacker);
         }
         // The weapon's own OnHit block (the boxing gloves' fatigue damage,
         // docs/spec-notes/unconscious.md §2.9) [hypothesis: after the target's blocks].
@@ -1276,7 +1438,11 @@ impl Game<'_> {
     /// FalloutNV.esm; hypothesis: the settings' role, from their names]. For the player
     /// and every other actor alike; a creature's legs are the parts that name the two
     /// mobility conditions (the hind legs of four-legged ones).
+    /// 1 while the actor ignores crippled limbs ([`Game::ignores_crippled_limbs`]).
     pub fn leg_speed_mult(&mut self, r: FormId) -> f64 {
+        if self.ignores_crippled_limbs(r) {
+            return 1.0;
+        }
         let crippled = [LEFT_MOBILITY, RIGHT_MOBILITY].into_iter().filter(|&c| self.is_crippled(r, c)).count();
         leg_speed(self, crippled)
     }
@@ -1316,6 +1482,14 @@ impl Game<'_> {
     /// Whether the actor's limb (condition actor value code) is crippled.
     pub fn is_crippled(&mut self, r: FormId, condition: u16) -> bool {
         actor::actor_value(self, r, condition).is_ok_and(|v| v <= 0.0)
+    }
+
+    /// Whether the actor's Ignore Crippled Limbs (72) is non-zero: its crippled legs do
+    /// not slow it or make it limp, its crippled arms and head add no gun spread
+    /// [documented: GECK wiki Stats List, `crate::actor_values::IGNORE_CRIPPLED_LIMBS`].
+    /// The limbs are still crippled: [`Game::is_crippled`] does not look at it.
+    pub fn ignores_crippled_limbs(&mut self, r: FormId) -> bool {
+        actor::actor_value(self, r, crate::actor_values::IGNORE_CRIPPLED_LIMBS).is_ok_and(|v| v != 0.0)
     }
 
     /// Whether the actor has Bloody Mess: its `Bloody Mess` actor value is above 0 (the

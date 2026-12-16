@@ -391,7 +391,7 @@ fn extract_ripples(ripples: Extract<Option<Res<Ripples>>>, mut upload: ResMut<Ri
 /// image's first preparation (start-up) the write waits ([`RippleUpload::take_write`]).
 /// The unit tests cover what is written when and where the system runs; the GPU write
 /// itself needs a device, and is covered by the smoke scenarios with rain and water
-/// (tools/smoke/scenarios.toml, those that list ripples.rs) [design].
+/// (tools/smoke/scenarios/, those that list ripples.rs) [design].
 fn write_ripples(mut upload: ResMut<RippleUpload>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>) {
     let gpu = upload.image.and_then(|id| images.get(id));
     let Some(bytes) = upload.take_write(gpu.is_some()) else { return };

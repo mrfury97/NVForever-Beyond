@@ -1,0 +1,13 @@
+[[scenario]]
+name = "mantis-nymph-step-on"
+source = "owner's playtest list 7 item 35 (docs/spec-notes/physics.md §6.8.1): the mantis nymphs in the Nevada Highway Patrol Station die when the player is within 50 units (their script); the player then walks on over the spot"
+note = "SLNHPStationINT: the player put 43 units south of NVCrGiantMantisNymph 0x00153388 (nobody perceives the player), which its script kills once the scripts run; at 12 s the player runs north over its spot to the wall at y 1802 (the feet stop 22 short of it). A nymph that ran at the player and died there left its person-sized character behind before the fix (the player stopped short); that case is not reproduced every run, so this checks the walk over the corpse"
+areas = ["physics", "creatures"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/hitvol.rs"]
+env = { NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_MOVE = "12:1:0,13.5:0:0" }
+args = ["--cell", "SLNHPStationINT", "--pos=2456,1700,6700", "--heading", "0", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  "script: OnDeath of FalloutNV.esm|SCPT 0x000EF407 ran on Some(0x00153388)",
+  { re = 'physics: the player stepped up \d+ times, feet at \(24[3-7]\d, 17[78]\d, 66\d\d\)', label = "the player runs on over the nymph's spot to the wall" },
+]

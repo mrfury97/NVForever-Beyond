@@ -740,3 +740,39 @@ fn jip_xmarker_wildcard_applies_only_to_critical_hit() {
     assert_eq!(aux_size(&mut g, "*xm_cl"), 0.0, "XMarker must not wildcard crippledlimb");
     assert_eq!(aux_size(&mut g, "*xm_ai"), 0.0, "XMarker must not wildcard useaiditem");
 }
+
+#[test]
+fn corpse_wear_skips_live_hit_and_cripple_events() {
+    use fnv_game::combat::{LimbHit, LEFT_ARM, RIGHT_ARM};
+
+    let f = fixture();
+    let mut g = game(&f);
+    q(
+        &mut g,
+        r#"SetOnHitEventHandler (Begin Function { }
+             PlayerREF.AuxVarSetFlt "*wear_hit" 1 -1
+           End) 1 GuardRef
+           SetOnCrippledLimbEventHandler (Begin Function {int limb}
+             PlayerREF.AuxVarSetFlt "*wear_cripple" 1 -1
+           End) 1 GuardRef"#,
+    );
+    let hit = |condition| HitInfo {
+        attacker: Some(FormId::PLAYER_REF),
+        limb: Some(LimbHit { condition, damage: 100.0, health_percent: 25.0, points: true }),
+        ..HitInfo::default()
+    };
+    let live = g.hit(GUARD_REF, 1.0, hit(LEFT_ARM));
+    assert!(live.crippled && !live.died);
+    assert_eq!(aux_size(&mut g, "*wear_hit"), 1.0);
+    assert_eq!(aux_size(&mut g, "*wear_cripple"), 1.0);
+    assert!(g.kill(GUARD_REF, None));
+    let counts = |g: &mut Game| (aux_size(g, "*wear_hit"), aux_size(g, "*wear_cripple"));
+    let before = counts(&mut g);
+    for transition in [true, false] {
+        let result = g.hit(GUARD_REF, 1.0, hit(RIGHT_ARM));
+        assert!(result.corpse && result.immune);
+        assert_eq!(result.limb, Some((RIGHT_ARM, 0.0)));
+        assert_eq!(result.crippled, transition);
+        assert_eq!(counts(&mut g), before);
+    }
+}

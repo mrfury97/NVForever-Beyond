@@ -1,8 +1,8 @@
 # Player-made launcher themes
 
 Status: phase 1 (custom colours, the editor, the way back, the update popup) is built in #6950, on top
-of the built-in themes (#6752); phases 2 and 3 (pictures, the window icon) are planned. The
-maintainer's word on the questions in #6949 is still awaited. Everything here is [design]: no value or
+of the built-in themes (#6752); phase 2 (the background picture) is built in #7078; phase 3 (button
+pictures, the window icon) is planned. The maintainer answered #6949's questions on 2026-12-09. Everything here is [design]: no value or
 behaviour is read from the games. The built-in themes are `docs/design/launcher-themes.md`. Code:
 `src/theme.rs` (the palette at run time), `src/readable.rs` (the readability table, Simple mode),
 `src/custom_theme.rs` (files, names, theme.json), `src/app/themes.rs` (the dropdown, editor, popup).
@@ -85,6 +85,7 @@ Each phase is its own issue and pull request.
   "hand_picked": ["text"],
   "palette": { "gold": "#7A1FA2", "bg": "#FF69B4", "...": "every Palette field, #RRGGBB" },
   "look": { "corner": 4, "upper_headings": false, "glow": false, "scanlines": false },
+  "picture": { "file": "background.png", "fit": "cover", "panel_opacity": 85, "copied": true },
   "passed": true
 }
 ```
@@ -94,6 +95,12 @@ Each phase is its own issue and pull request.
 - Fields the launcher doesn't know are kept when it saves the file again.
 - `passed` records whether the theme passed the readability table when it was saved (the update popup
   compares against it).
+- `picture` (phase 2): `file` is a bare name in the theme's folder (no separators, `..`, `:`, device
+  names, trailing dot or space; extension png, jpg, jpeg or webp); `fit` is `cover`, `contain` or
+  `stretch` (an unknown value is drawn as Cover and kept until the player picks one); `panel_opacity` is
+  the requested percent, kept as asked while the floor is higher; `copied` marks a file the launcher
+  copied in under its own name (`background.<ext>`, `background-<n>.<ext>`), the only kind it ever
+  replaces or deletes. Unknown keys are kept.
 - `version` is the launcher's theme-format number. An older file gets the colour slots it lacks from its
   built-in theme, in memory only; the file is rewritten on the player's next Save & Apply.
 
@@ -244,10 +251,36 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
   theme in use and the one being edited, and freed otherwise.
 - Adding a picture: the Windows file picker on its slot, a typed path elsewhere, drag-and-drop where it
   works, or Open this theme's folder and pick from the pictures found there.
-- **Background:** the whole window behind every panel; Cover, Contain or Stretch. Panels can be made
-  see-through down to a minimum worked out from the palette alone: at that opacity, the panel over black
-  and over white both keep 4.5:1 with the weakest text colour, on the same side of its luminance, in egui's
-  blend space.
+- **Background** (built, #7078): the whole window behind every panel; Cover, Contain or Stretch.
+  - While a picture is drawn, the window's background and the top, side and bottom bars have clear
+    fills, and each puts a backing of its own colour behind every shape it draws (`theme::backed`):
+    shapes grown by 4 px that then touch share one backing. The picture shows untouched elsewhere: the
+    gaps between cards, the sidebar's empty space, round the bars' text, below a short page. Cards,
+    buttons and text boxes are opaque as before. A first version drew the whole window at the floor;
+    over a busy picture that was 88-97 % opaque and the picture barely showed (user's call, 2026-12-09).
+  - The backings are at the floor or the player's higher request. The floor is the least alpha at which
+    every 4.5:1 pair of the table that sits on `bg` or `panel` (and their scanlined forms) still passes
+    over the darkest and the brightest colour the picture can show: the decoder records each
+    premultiplied channel's least and greatest value and alpha's (`theme_picture::Range`), and
+    `Range::over` composites them over the opaque `bg` (Contain adds `bg` for its bars). Linear sampling
+    and mipmaps only average pixels, and the blend and luminance rise with each channel, so every
+    colour drawn lies between the two, as black and white bound any picture. The floor is never above
+    the palette's own over black and white (classic 95 %, mojave 97 %, phosphor 88 %); measured on
+    generated pictures: a dark gradient 82 / 89 / 61 %, a mid-grey plasma 94 / 96 / 86 %.
+  - A palette whose floor is 255 hides the picture ("Picture hidden: these colours need solid panels to
+    keep text readable."), one that fails the table hides it too ("Picture hidden: text is hard to
+    read."). The table and `passed` never include the picture.
+  - Loading: a coordinator thread, a reader per file (10 s without progress fails it), one decode worker
+    in `catch_unwind` with a 60 s watchdog, at most four stuck threads. Before decoding, a
+    `picture-loading` marker in `<home>` (pid, path, length, modified time) is written; a marker left by
+    a dead launcher makes that file skipped once ("The last picture did not load, so it was not tried
+    again."). Pictures are premultiplied once at decode (no fringe at see-through edges).
+  - Memory: a picture whose estimated decode (output, file copy, progressive JPEG coefficients, the
+    shrunk picture twice over as RGBA) is over 512 MB is refused before decoding. Measured with a
+    counting allocator on 8000 x 8000 pictures (the ignored test `decode_peaks_against_the_estimate`):
+    peaks of 225 MiB (PNG, baseline JPEG), 286 MiB (lossy WebP) and 427 MiB (lossless WebP), each
+    under its estimate (0.47-0.89x); a 16-bit PNG, a progressive and a CMYK JPEG of that size are
+    refused. Before the shrink buffers were counted the estimate fell short by up to 1.22x.
 - **Buttons:** four kinds, through wrappers: `primary_button` (main buttons), `nav_button` (tabs and
   top-bar page buttons), `normal_button` (plain `ui.button`, `small_button`, `egui::Button`). Buttons with
   their own fill (red, gold) keep it; combo boxes, radio buttons, selectable labels and menus keep palette
@@ -267,8 +300,10 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
 - Screenshots of custom themes (dark, light, hot pink, a 1:1 theme) through the screenshot aid
   (`NVF_LAUNCHER_SHOT`) on a test home. The ignored test `write_sample_themes` writes four sample themes
   (`NVF_THEME_SAMPLES=<home>/themes`), and `NVF_LAUNCHER_OPEN=theme-editor` or `theme-popup` opens the
-  editor (with Show on) or the update popup for the shot. Phase 2 extends the aid extended to wait for decoded pictures (with a timeout that fails)
-  and to open the editor and the popup. Test pictures are made by the tests; none are committed.
+  editor (with Show on) or the update popup for the shot. Phase 2's aid waits for the pictures to load (the shot fails with exit code 3 after 1200
+  frames), and `NVF_LAUNCHER_OPEN=theme-editor-picture` opens the editor scrolled to its picture section.
+  `NVF_PICTURE_SAMPLES=<folder>` with the ignored test `floors_over_sample_pictures` prints each
+  built-in's floor over each picture there. Test pictures are made by the tests; none are committed.
 - Android untouched: `android()` and its test stay; all new code is behind the `desktop` feature.
 
 ## Left to the builder

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "hitvol-standalone"
+source = "docs/spec-notes/physics.md §5.1 (issue #1436, PR #1437): actor hit volumes are colliders of no body by default, placed at the next query refresh or step; NVF_PHYS_HITVOL_ATTACHED switches back. The startup line says which is in use and the phys-refresh count line (NVF_PLAY_TEST_PROFILE_COUNTS) carries the setting and the capsules written or skipped"
+areas = ["physics", "profiling", "actors"]
+paths = ["crates/fnv-phys/src/actors.rs", "crates/fnv-phys/src/world.rs", "engine/nvf-play/src/phys.rs", "engine/nvforever/src/profile.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_PROFILE_COUNTS = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "14"]
+run_seconds = 25
+expect = [
+  { re = 'actor hit volumes: standalone colliders', min = 1, label = "hit volumes are standalone colliders by default" },
+  { re = 'actor hit volumes: attached to their bodies', count = 0, label = "and not attached without NVF_PHYS_HITVOL_ATTACHED" },
+  { re = 'phys-refresh: .* hitvol_written=(?P<n>\d+) hitvol_skipped=\d+ hitvol_standalone=1$', range = [1, 100000000], label = "the count line: Goodsprings' drawn people get capsules written, setting 1" },
+  { re = 'ai-counts: .* separation_passes=(?P<n>\d+) ', range = [1, 100000000], label = "the AI count line counts the residents' separation passes (fnv_ai's probe switched on by the aid)" },
+]

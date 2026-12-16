@@ -1,0 +1,143 @@
+name: nightly
+
+# The nightly channel (docs/design/nightly-channel.md, #7279): once a day, when `main`
+# changed and its `ci` passed, builds every program as release.yml does and publishes them
+# as a release of the code-free repository NVForever-Nightly, never of this one (shipped
+# launchers read this repository's releases as news and update offers, §2). Nothing here
+# writes to this repository: no commits, no tags, no files.
+#
+# The build is release.yml's own: both call build.yml (#7914), this one with the identity
+# variables nvf-build reads (§3). The Windows programs are signed when the repository has
+# release.yml's certificate secrets, and unsigned (a notice in the log) when it has none.
+#
+# The gate and the notes: tools/release/nightly.py. Only the publish job holds the
+# publishing token (NIGHTLY_PUBLISH_TOKEN, a fine-grained token with contents: write on
+# NVForever-Nightly alone); the build jobs, which run every dependency's build script, see
+# no token that can write anywhere (#1999).
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build even if the newest nightly already has main's head"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  NIGHTLY_REPO: LootJunkieAzza/NVForever-Nightly
+
+jobs:
+  # Decides whether to build: main moved since the newest nightly, and `ci` passed on it
+  # (or, for a docs-only head, on the newest commit below it that changes built paths).
+  # Always main's head, whichever branch a hand run names.
+  gate:
+    if: github.repository == 'LootJunkieAzza/NVForever'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+      head: ${{ steps.gate.outputs.head }}
+      build_id: ${{ steps.gate.outputs.build_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          # The whole first-parent history (docs-only walk, notes since the last stable
+          # tag), without file contents the job never reads.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: python3 tools/release/nightly.py gate --repo "$GITHUB_REPOSITORY" --nightly-repo "$NIGHTLY_REPO" $FORCE
+      - name: Notes
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          HEAD_SHA: ${{ steps.gate.outputs.head }}
+          PREVIOUS: ${{ steps.gate.outputs.previous }}
+        run: python3 tools/release/nightly.py notes --repo "$GITHUB_REPOSITORY" --head "$HEAD_SHA" --previous "$PREVIOUS" --out notes.md
+      - uses: actions/upload-artifact@v7
+        if: steps.gate.outputs.publish == 'true'
+        with:
+          name: nightly-notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  # The same build as release.yml's: build.yml, which both call (#7914), with the identity
+  # variables nvf-build reads (§3). The Windows programs are signed exactly when a release's
+  # are: when the repository has the certificate secrets release.yml uses (#6163;
+  # docs/releasing.md). They reach build.yml's package job alone; the publish token never
+  # goes there.
+  build:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.gate.outputs.head }}
+      archive_name: NVForever-nightly-${{ needs.gate.outputs.build_id }}
+      channel: nightly
+      build_id: ${{ needs.gate.outputs.build_id }}
+      git_commit: ${{ needs.gate.outputs.head }}
+    secrets:
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+
+  # Publishes into NVForever-Nightly with its own token; this repository's token stays
+  # read-only. Not a pre-release there, so that repository's /releases/latest is always
+  # the newest nightly (what the launcher will read, §7). Then keeps the newest 7 (§4).
+  publish:
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    steps:
+      # This workflow's own commit, not the one built: publish needs only
+      # tools/release/nightly.py, which the built commit may predate (the gate can build an
+      # older green commit; the first nightly, 20261212.1, failed its prune that way).
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: nightly-notes
+          path: notes
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_PUBLISH_TOKEN }}
+          BUILD_ID: ${{ needs.gate.outputs.build_id }}
+          HEAD_SHA: ${{ needs.gate.outputs.head }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The NIGHTLY_PUBLISH_TOKEN secret is not set (docs/design/nightly-channel.md §2)."
+            exit 1
+          fi
+          day=$(date -u -d "${BUILD_ID%%.*}" '+%-d %b %Y')
+          n=${BUILD_ID##*.}
+          title="Nightly $day"
+          [ "$n" != 1 ] && title="$title #$n"
+          gh release create "nightly-$BUILD_ID" dist/* \
+            --repo "$NIGHTLY_REPO" \
+            --title "$title (${HEAD_SHA:0:7})" \
+            --notes-file notes/notes.md \
+            --latest
+      - name: Keep the newest 7
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_PUBLISH_TOKEN }}
+        run: python3 tools/release/nightly.py prune --nightly-repo "$NIGHTLY_REPO" --keep 7

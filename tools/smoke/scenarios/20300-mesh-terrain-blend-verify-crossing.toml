@@ -1,0 +1,33 @@
+[[scenario]]
+name = "mesh-terrain-blend-verify-crossing"
+source = "[design] #2661: the change-driven conversion (graphics-enhanced.md §3.14 \"Per frame\"; engine/nvforever/src/mesh_terrain_blend.rs pass_needed) checked by the verify aid NVF_PLAY_TEST_MESH_BLEND_VERIFY=1 through mesh-terrain-blend-crossing's camera-cell reversals with pending replacements"
+note = "mesh-terrain-blend-crossing's run without its frames, with the verify aid: every frame the gate skips runs the full pass anyway and logs whatever it would have changed"
+areas = ["rendering", "terrain", "graphics"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/terrain_surface.*", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvf-assets/src/nif_material.*", "engine/nvforever/src/world.rs", "engine/nvforever/src/fade.rs", "engine/nvf-play/src/fade.rs", "engine/nvforever/src/effect_shaders.rs", "engine/nvforever/src/texture_swap.rs", "engine/nvforever/src/nif_mirror.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "2:-65632:4800:8600", NVF_PLAY_TEST_MESH_BLEND_CROSSING = "4800:8600:4/-65152,0.3/-65920,3/-65152,0.3/-65920,3/-65152,0.3/-65920,3/-65152", NVF_PLAY_TEST_LOOK = "4:90:-20", NVF_PLAY_TEST_MOVE = "12:0.25:0:walk,17:0:0", NVF_PLAY_TEST_MESH_BLEND_CONTINUITY = "8:32", NVF_PLAY_TEST_MESH_BLEND_READY_DELAY = "120", NVF_PLAY_TEST_MESH_BLEND_VERIFY = "1" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages", "--graphics-only", "mesh-terrain-blend"]
+run_seconds = 44
+expect = [
+  { re = 'mesh terrain blend: start band=8 variant=surface resolution=512 noise=0 shape=height shading=full weight-version=1', count = 1, label = "the settings row draws the default look, through the crossing" },
+  { re = 'mesh terrain blend: continuity crossing done steps=7 timeouts=0', count = 1, label = "the whole crossing sequence ran, through the crossing" },
+  { re = 'mesh terrain blend: continuity summary .* failures=0 .*settled=true', count = 1, label = "zero continuity failures and eventual settlement with the verify aid on, through the crossing" },
+  { re = 'mesh terrain blend: verify skipped-frames=([1-9][0-9]*) diverged=0 passes=', label = "the gate skipped frames, and the full pass run in them anyway changed nothing, through the crossing" },
+  { re = 'mesh terrain blend: verify skipped-frames=[1-9][0-9]* diverged=0 passes=[0-9]+ pass-first=1 pass-config=0 pass-publication=([2-9]|[1-9][0-9]+) pass-pending=[1-9][0-9]* pass-shapes=[1-9][0-9]* pass-materials=[0-9]+', label = "the triggers this case must fire did: the first publication and the crossing's replacements (at least one, its summary) each run a pass for the new publication; each new clone is pending a frame or more; the first conversion's removal of the ordinary materials (and the cells streaming in) runs a pass for the shapes; the look never changes while it is on, through the crossing" },
+  { re = 'mesh terrain blend: verify skipped-frames=[0-9]+ diverged=[1-9]', max = 0, label = "no skipped frame would have changed a shape, a clone, the census or the settlement, through the crossing" },
+  { re = 'mesh terrain blend: verify diverged', max = 0, label = "no divergence line, through the crossing" },
+  # [design] The readiness delay aid (120 frames) and the crossing's held steps keep each new
+  # set of clones pending for long stretches, so passes and pass-pending legitimately reach
+  # the thousands and are not bounded. [observed] smoke --slots 3, release build, final
+  # verify line: skipped-frames=2875 passes=1547 pass-pending=1530 pass-shapes=5
+  # shapes-ordinary-census-only=3 (398b61cda); the failure the bounds guard against (census-only
+  # shapes' same-handle republications running the pass, as inferred in
+  # mesh-terrain-blend-verify-terrain-switches) logged skipped-frames=424 passes=3137
+  # pass-shapes=1772 (070c331fa). These counts follow how loading and streaming spread over
+  # frames, which differs between machines (disk, frame rate), so each bound, on every
+  # (cumulative) count line, is set well above what was seen and well below the more than
+  # 1000 of the failure it guards against: fewer than 100.
+  { re = 'mesh terrain blend: verify skipped-frames=.* pass-shapes=(?P<n>[0-9]+) ', range = [0, 99], all = true, label = "fewer than 100 passes for a shape change in the run, through the crossing" },
+  { re = 'mesh terrain blend: verify skipped-frames=.* shapes-ordinary-census-only=(?P<n>[0-9]+) ', range = [0, 99], all = true, label = "fewer than 100 passes for another handle on a census-only shape, through the crossing" },
+  { re = 'mesh terrain blend: rejected', max = 0, label = "the verify aid is accepted, through the crossing" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors, through the crossing" },
+]

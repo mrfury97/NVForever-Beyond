@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-data-world-off"
+source = "[design] pipboy.md section 5.3.1: without the switch the World Map is the hand-built page: nothing of the tile page runs, no question box is painted over tiles, and Place Marker and fast travel work as before"
+note = "the same steps and times as tiles-data-world. Shots to compare with it."
+areas = ["ui", "menus", "pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/data/view.rs", "engine/nvf-play/src/pipboy.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "6:call:-:ShowMap:0x000CDF46:1,9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,13.5:tab=1,14:point=527:350,15:placemarker,16:key=use,18:placemarker,19:key=down,19.5:key=use,21:travel=000CDF46,22:key=down,23:key=use,25:tab=2,27:close", NVF_PLAY_TEST_SHOTS = "17:tiles_data_world_off.png,18.5:tiles_data_world_box_off.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 30
+expect = [
+  { re = 'tiles: MapMenu|MapMenu drawn by hand|question box over the tiles', count = 0, label = "switch off: nothing of the tile page runs without its switch" },
+  { re = 'pipboy map: custom marker placed at \(-?\d+, -?\d+\)', count = 1, label = "switch off: Yes places the marker, as before" },
+  { text = "pipboy map: custom marker removed", count = 1, label = "switch off: the second answer removes it, as before" },
+  { text = 'fast travel: answered "No"', count = 1, label = "switch off: fast travel cancelled, as before" },
+]
+order = [["pipboy map: custom marker placed at", "pipboy map: custom marker removed", 'fast travel: answered "No"']]

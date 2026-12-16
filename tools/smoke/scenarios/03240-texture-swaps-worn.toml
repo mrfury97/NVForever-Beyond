@@ -1,0 +1,12 @@
+[[scenario]]
+name = "texture-swaps-worn"
+source = "owner 2026-10-26: Jeannie May Crawford's dress was drawn blue beside brown arms (docs/spec-notes/texture-swaps.md §2): her OutfitPrewarCasualwear2Dirty's female list names `pipboyoff` at 9, the model's UpperBody, and the index decides"
+areas = ["texture-swaps", "actors"]
+paths = ["engine/nvf-assets/src/actor.rs", "crates/fnv-world/src/alt_textures.rs"]
+env = { NVF_PLAY_TEST_FACE = "6:0008D74C", NVF_PLAY_TEST_SHOTS = "9:jeannie_may_dress.png" }
+args = ["--cell", "NovacMotelLobby", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 12
+manual = "jeannie_may_dress.png in the run's folder: her dress the same dark brown as her sleeves, no blue"
+expect = [
+  { re = '1950stylecasual01\\f\\outfit\.nif: texture swap: 4 entr\(ies\), 4 shape\(s\) retextured: .*UpperBody → textures\\armor\\1950stylecasual01\\outfit02fold\.dds', label = "her dress takes the dirty texture set" },
+]

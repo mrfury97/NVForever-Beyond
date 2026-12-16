@@ -169,6 +169,8 @@ fn follow_sun(
     presets: Option<Res<crate::tone_presets::TonePresets>>,
     creator: Option<Res<nvf_play::creator::CreatorMenu>>,
     tuning: Option<Res<ShaftsTuning>>,
+    photo: Option<Res<nvf_play::photo_mode::PhotoMode>>,
+    mut held_sun: Local<Option<(Vec3, f32)>>,
     mut cams: Query<(&GlobalTransform, &Projection, &mut LightShafts), With<FlyCam>>,
 ) {
     let Ok((gt, proj, mut shafts)) = cams.single_mut() else { return };
@@ -177,7 +179,13 @@ fn follow_sun(
     let mut strength = 0.0;
     let mut uv = Vec2::splat(0.5);
     if sky.interior.is_none() && !submerged.is_some_and(|s| s.0) {
-        let to_sun = sky.sun_dir();
+        let (to_sun, elev) = if photo.as_deref().is_some_and(|m| m.holds_view()) {
+            held_sun.unwrap_or_else(|| (sky.sun_light_dir(), sky.sun_light_elevation()))
+        } else {
+            let live = (sky.sun_light_dir(), sky.sun_light_elevation());
+            *held_sun = Some(live);
+            live
+        };
         // The sun as a point at infinity: its direction in view space, projected.
         let v = gt.compute_transform().rotation.inverse() * to_sun;
         let clip = proj.get_clip_from_view() * v.extend(0.0);
@@ -188,11 +196,11 @@ fn follow_sun(
             // fade: sky.rs SkyState::light].
             let edge = ndc.x.abs().max(ndc.y.abs());
             let on_screen = 1.0 - smoothstep(1.0, 1.6, edge);
-            let up = smoothstep(-2.0, 3.0, sky.sun_elevation());
+            let up = smoothstep(-2.0, 3.0, elev);
             let range = sky.fog_override.map(|(n, f)| (n, f, 1.0)).or_else(|| sky.fog());
             let haze = range.map_or(0.0, |(_, far, s)| haze(far, s));
             let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
-            let preset_shafts = presets.as_deref().map_or(1.0, |t| t.effective_values(in_studio).atmosphere.shafts);
+            let preset_shafts = presets.as_deref().map_or(1.0, |t| t.effective_atmosphere(in_studio, sky.interior.is_some(), elev).shafts);
             strength = (STRENGTH_CLEAR + STRENGTH_HAZE * haze) * on_screen * up;
             if preset_shafts != 1.0 {
                 strength *= preset_shafts;

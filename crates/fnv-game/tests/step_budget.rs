@@ -106,6 +106,28 @@ fn a_function_draws_on_its_callers_steps_and_the_next_run_starts_afresh() {
     assert_eq!(global(&mut g, "TestCount"), 1.0);
 }
 
+/// A run in which GetGameRestarted answered true is once-per-start setup: its finite loops
+/// over every loaded form (Vanilla SWEEP walks each NPC, creature and container) get the
+/// Script Runner's budget, so its last lines still run; the runs before and after it keep
+/// the configured budget.
+#[test]
+fn a_game_restarted_run_finishes_a_loop_past_the_budget_and_the_next_run_does_not() {
+    let f = fixture();
+    let mut g = game(&f);
+    // About 2,000 steps: twice the fixture's budget of 1,000.
+    let lp = "while i < 1000\nlet i := i + 1\nloop\nlet TestCount := TestCount + 1";
+    let plain = format!("int i\n{lp}");
+    assert!(query(&mut g, &plain).is_err(), "a plain run stops on the budget");
+    assert_eq!(global(&mut g, "TestCount"), 0.0);
+    query(&mut g, &format!("int i\nif GetGameRestarted\n{lp}\nendif")).unwrap();
+    // The very next outermost run, with nothing between: a query reads its options before
+    // it opens, so a raised budget must end with the run that raised it.
+    assert!(query(&mut g, &plain).is_err(), "the next outermost run has the configured budget again");
+    assert_eq!(global(&mut g, "TestCount"), 1.0, "the setup run reached its last line; the next run did not");
+    assert!(query(&mut g, &plain).is_err(), "and so does a later one");
+    assert_eq!(global(&mut g, "TestCount"), 1.0);
+}
+
 /// A nested run that moves to a thread of its own (#1991; every nested run moves with the
 /// hop at 0) asks the same ray caster the outermost run does: GetTerrainHeight inside a
 /// lambda gets the height it gets one level up.

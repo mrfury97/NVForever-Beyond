@@ -1,0 +1,19 @@
+[[scenario]]
+name = "compass-reticle"
+source = "owner's playtest list 5, items 15, 57 and 58 (docs/spec-notes/hud.md §11, reticle.md §6): at the bighorner pen with the varmint rifle drawn the crosshair's arrows open with the spread; the bighorners are ticks on the compass, red once shot; the crosshair is red over one that turned on the player"
+areas = ["hud", "combat"]
+paths = ["engine/nvf-play/src/compass.rs", "engine/nvf-play/src/reticle.rs", "engine/nvf-play/src/hud_target.rs", "engine/nvf-play/src/hud.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "10:weapon,13:aimactor,15:fire,15.6:fire,16.2:fire,17:aimactor,18:fire,19:aimactor", NVF_PLAY_TEST_SHOTS = "14.5,20.5" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-69850,5700,8650", "--hour", "12", "--size", "1280x720"]
+run_seconds = 24
+expect = [
+  { re = 'reticle: plain spread [1-9]\d*\.\d \(cone [0-9.]+ deg\)', label = "the arrows open with the weapon drawn" },
+  { text = "reticle: gun cross (four bars)", label = "the gun cross in place of the arrows with the weapon drawn" },
+  { re = 'compass: [1-9]\d* actors \(\d+ hostile\)', label = "actors near the player on the compass" },
+  { re = 'compass: \d+ actors \([1-9]\d* hostile\)', label = "a shot bighorner turns red on the compass" },
+  { re = 'reticle: hostile spread', label = "the crosshair red over a hostile" },
+]
+order = [[
+  { re = 'reticle: plain spread [1-9]' },
+  { re = 'reticle: hostile spread' },
+]]

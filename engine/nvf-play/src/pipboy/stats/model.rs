@@ -159,7 +159,7 @@ pub struct EffectLine {
 pub struct Standing {
     pub form: FormId,
     pub name: String,
-    pub title: &'static str,
+    pub title: String,
     pub fame: f64,
     pub infamy: f64,
     pub icon: Option<String>,
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn every_list_knows_its_rows_by_what_they_stand_for() {
-        let s = Snapshot { standings: vec![Standing { form: FormId(9), name: "A".into(), title: "T", fame: 1.0, infamy: 0.0, icon: None }], ..Snapshot::default() };
+        let s = Snapshot { standings: vec![Standing { form: FormId(9), name: "A".into(), title: "T".into(), fame: 1.0, infamy: 0.0, icon: None }], ..Snapshot::default() };
         assert_eq!(s.rows(4, true)[0].key, RowKey::Rep(FormId(9)));
         assert_eq!(Row::default().key, RowKey::None);
     }

@@ -1,0 +1,11 @@
+[[scenario]]
+name = "posed-clutter-container-skeleton"
+source = "issue #1400 (docs/spec-notes/dead-on-spawn.md §5.2): a whole clothed skeleton placed as a CONT (container) poses from its XRGD now that CONT is a posable type"
+areas = ["world", "ragdoll", "physics"]
+paths = ["engine/nvf-play/src/clutter_pose.rs", "engine/nvforever/src/world.rs", "engine/nvf-play/src/phys/prepare.rs", "crates/fnv-world/src/xrgd.rs"]
+args = ["--cell", "NVDLC01Vault", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'clutter pose: 0x0100DA28 \S*skeletonwholebodyclothed\.nif drawn in its stored pose \(15 bodies\)', label = "the whole clothed skeleton (a CONT) poses" },
+  { re = 'phys: 0x0100DA28 \S*skeletonwholebodyclothed\.nif: collision posed from XRGD \(15 bodies\)', label = "its collision lies with the drawing" },
+]

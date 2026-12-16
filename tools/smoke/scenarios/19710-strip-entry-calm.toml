@@ -1,0 +1,19 @@
+[[scenario]]
+name = "strip-entry-calm"
+source = "issue #2456: entering the Strip by the north gate starts the scripted scene VStripSS3 (VFSVegasDoorSCRIPT sets VStreetSS3.bstarts and starts the quest): its four NCR troopers (VStripSS3Girl01/02REF, VStripSS3Watcher01/02REF) are enabled 2,900 units from the player. They are also in ArmorVCaesarsLegionFaction, so a Legionary's murder made them attack the player on sight, and House's messenger Securitron and the street Securitrons joined, for good; a crime's faction flag now lasts 0.18 game hours, as in the original (crime::FACTION_FLAG_DAYS, crates/fnv-game/src/crime.rs; observer check 203; owner's ruling on #2498)"
+note = "the scene is started from the console at 4 s as the gate door's script starts it, and VStreetFluffNPC.iPlayerInArea is set to 1 as that script sets it (VFSVegasDoorSCRIPT, SCPT 0x00119787): the scene's quest script disables its troopers when it is not 1, so without it they went as soon as the player came within 1,024 units and the notice below raced that (issue #6946, [observed] runs of 2026-12-08); at 12 s the player stands 500 units south of it (at the gate, 2,900 units off, the troopers do not see the player at noon); nobody may fight the player or alarm others about the player over the 45 s"
+areas = ["crime", "combat-groups", "detection"]
+paths = ["crates/fnv-game/src/crime.rs", "crates/fnv-game/src/combat_group.rs", "crates/fnv-game/src/awareness.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:set VStreetFluffNPC.iPlayerInArea to 1;set VStreetSS3.bstarts to 1;startquest VStreetSS3;setquestdelay VStreetSS3 0.1;4.3:close", NVF_PLAY_TEST_GOTO = "12:-420:5250:1030" }
+args = ["--play", "--world", "TheStripWorldNew", "--pos=-112,3100,1030", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+order = [[
+  { re = 'script: VStripSS3Girl0[12]REF enabled', label = "the scene's troopers are enabled" },
+  { re = 'script: VStripSS3Watcher0[12]REF enabled', label = "and its watchers" },
+]]
+expect = [{ re = 'detection: VStripSS3\S+ \S+ → the player: hidden → noticed', label = "a trooper of the scene notices the player (with the player an enemy of ArmorVCaesarsLegionFaction it went to Alert here and alarmed others, 2026-11-14)" }]
+forbid = [
+  { re = 'alert: VStripSS3\S+ \S+ Normal → (Alert|Combat)', label = "a trooper of the scene turns on the player" },
+  { text = "fights the player", label = "someone fights the player" },
+  { re = 'alarms .* about the player', label = "someone alarms others about the player" },
+]

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "cook-cook-camp"
+source = "CLAUDE.md (PR #226): after changes to Detection lines or voices by distance (fnv_game::awareness barks, nvf-play voice; alert.md §4, voice.md §9): Cook-Cook's camp"
+areas = ["alert", "voice"]
+paths = ["crates/fnv-game/src/awareness.rs", "engine/nvf-play/src/voice.rs", "engine/nvforever/src/detection.rs", "engine/nvforever/src/npc_combat.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+args = ["--cell", "Goodsprings", "--pos=-43200,73000,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 45
+expect = [
+  { re = 'alert: .* says ', min = 1, label = "a few 'alert: … says' lines" },
+  { re = 'alert summary:.*\b(?P<n>\d+) held back by the group cooldown', range = [1, 1000000], label = "held back by the group cooldown above 0" },
+  { re = 'voice: playing .*\[out of hearing, (?P<n>[\d,]+) units away: silent and no subtitle', range = [2000, 1000000], all = true, label = "voice: playing … [out of hearing, only from 2,000 units, no subtitle" },
+  { re = 'alert: .* Combat → Lost', max = 2, label = "no Combat ↔ Lost flicker (17 each way in 45 s before 2026-10-12; docs/design/alert.md §8)" },
+]

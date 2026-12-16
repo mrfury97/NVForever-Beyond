@@ -1,0 +1,24 @@
+[[scenario]]
+name = "seamless-door-walk-away"
+source = "#5771 (docs/design/seamless-doors.md §3; review of #6118, S7): with the Seamless doors row on, the place loaded ahead behind a door is let go once the player has been more than 1200 units from the door for 3 s (stage.rs STAGE_FAR, RELEASE_AFTER), and is loaded again when the player comes back to the door"
+note = "seamless-door-instant's start: 120 units in front of the Prospector Saloon's outside door 0x0010636F, the row on from the start, the saloon loaded ahead at once. No clipping from 0.2 s (tcl: the strip east of the saloon has a truck and canyon rocks in the way), the view turned east at 0.8 s, forward from 1 s to 6 s (about 1500 units, no other load door east of the saloon); collision back at 9.4 s, the face aid puts the player in front of the door at 10 s and E is pressed at 12 s (the saloon never drawn in the run: a held crossing). God mode"
+areas = ["activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/phys.rs", "engine/nvforever/src/world.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/place_layers.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_CONSOLE = "0.2:tcl;0.5:close;9.4:tcl;9.7:close", NVF_PLAY_TEST_LOOK = "0.8:90:0", NVF_PLAY_TEST_MOVE = "1:1:0,6:0:0", NVF_PLAY_TEST_FACE = "10:0010636F", NVF_PLAY_TEST_ACTIVATE = "12" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 16
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, the saloon loaded ahead (walk away)" },
+  { re = 'seamless: released .*: the player went away from the door', count = 1, label = "the saloon is let go once the player is far from its door (walk away)" },
+  { re = 'seamless: staging .* for door 0x0010636F', min = 2, label = "the saloon is loaded ahead again back at its door (walk away)" },
+  { re = 'seamless: crossed 0x0010636F into .* \(Held, ', label = "E on the door then goes in: a held crossing (walk away)" },
+]
+order = [[
+  { re = 'seamless: released .*: the player went away from the door', label = "the saloon let go" },
+  { re = 'seamless: staging .* for door 0x0010636F', label = "then loaded ahead again" },
+  { re = 'seamless: crossed 0x0010636F into', label = "then the player goes in" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for interior 00106185', label = "a loading screen into the saloon (walk away)" },
+  { re = 'seamless: released .*: (?:another door taken|a travel)', label = "the saloon let go for another reason than the distance (walk away)" },
+]

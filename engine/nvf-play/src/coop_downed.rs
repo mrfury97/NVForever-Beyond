@@ -20,7 +20,7 @@
 //! Neither screen is ever up outside co-op: both resources stay at their defaults
 //! (nothing shown) unless `nvforever`'s co-op link writes them.
 
-use crate::interface::{amber, at, face, plain_font, Face, Pictures};
+use crate::interface::{amber, at, in_menu_frame, plain_font, screen_face, Face, Pictures, MIDDLE};
 use crate::PlaySet;
 use bevy::image::CompressedImageFormatSupport;
 use bevy::prelude::*;
@@ -143,8 +143,31 @@ struct Kit {
     pictures: Pictures,
 }
 
+/// Where both screens stand in a view `width` units wide (960 high): the middle of the
+/// view across, and the picture's top. The units are the menus' scale ([`crate::interface::u`]),
+/// so the pieces go in a [`crate::interface::menu_frame`] kept at the view's middle: at a
+/// menu scale under 100% they were drawn from the window's top left at that scale, up and
+/// left of the middle (#1631).
+fn middle(width: f32) -> (f32, f32) {
+    (width / 2.0, 960.0 / 2.0 - ICON_SIZE + 20.0)
+}
+
+/// The picture's node, centred across a view `width` units wide.
+fn icon_node(width: f32) -> Node {
+    let (cx, top) = middle(width);
+    at(cx - ICON_SIZE / 2.0, top, ICON_SIZE, ICON_SIZE)
+}
+
 fn scaled(face: &Face, k: f32) -> Face {
     crate::interface::scaled_face(face, k)
+}
+
+/// Both screens' faces: the HUD's font, in the sharp letters while the Menu Font row says
+/// Sharp (`crate::interface::screen_face`), the game's as it is otherwise [design: Menu Font
+/// Sharp, every screen over the view]; the picture stays the game's.
+fn make_kit(data: Option<&GameData>, images: &mut Assets<Image>, bc: bool) -> Kit {
+    let large = screen_face(crate::hud::FONT, plain_font(36.0, 15.0), data, images, bc);
+    Kit { small: scaled(&large, SMALL), large, pictures: Pictures::load(data) }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -157,7 +180,7 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     bindings: Option<Res<crate::bindings::Bindings>>,
     mut last: Local<Option<(Downed, String, i32)>>,
-    mut kit: Local<Option<Kit>>,
+    mut kit: Local<crate::interface::Kept<Kit>>,
 ) {
     // Nothing to do (single player: always) without a screen up or one to take down.
     if screen.0.is_none() && last.is_none() {
@@ -166,7 +189,8 @@ fn draw(
     let width = windows.single().map_or(1280.0, |w| 960.0 * w.width() / w.height().max(1.0));
     let key = bindings.as_deref().map_or_else(|| "[E]".to_string(), |b| b.prompt(crate::bindings::Control::Activate));
     let now = screen.0.clone().map(|d| (d, key.clone(), width.round() as i32));
-    if now == *last {
+    // New letters (`crate::vector_font::screen_face`): drawn again.
+    if now == *last && !(now.is_some() && kit.stale()) {
         return;
     }
     *last = now.clone();
@@ -176,24 +200,23 @@ fn draw(
     let Some((shown, key, _)) = now else { return };
     let bc = crate::interface::bc_supported(formats.as_deref());
     let data = data.as_deref();
-    let kit = kit.get_or_insert_with(|| {
-        let large = face(crate::hud::FONT, plain_font(36.0, 15.0), data, &mut images, bc);
-        Kit { small: scaled(&large, SMALL), large, pictures: Pictures::load(data) }
-    });
+    let kit = kit.get_or_make(|| make_kit(data, &mut images, bc));
     let (first, second, dim) = shown.lines(&key);
     let bright = amber(255.0);
-    let (cx, top) = (width / 2.0, 960.0 / 2.0 - ICON_SIZE + 20.0);
+    let (cx, top) = middle(width);
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     commands.spawn((DownedRoot, full, GlobalZIndex(104))).with_children(|r| {
-        if let Some((image, rect)) = kit.pictures.picture(ICON, data, &mut images, bc) {
-            let color = bright.with_alpha(if dim { DIM } else { 1.0 });
-            r.spawn((at(cx - ICON_SIZE / 2.0, top, ICON_SIZE, ICON_SIZE), ImageNode { rect, color, image_mode: NodeImageMode::Stretch, ..ImageNode::new(image) }));
-        }
-        let y = top + ICON_SIZE + 10.0;
-        crate::weapon_wheel::draw::text(r, &kit.large, &first, cx, y, 0, bright);
-        if let Some(s) = second {
-            crate::weapon_wheel::draw::text(r, &kit.small, s, cx, y + kit.large.font.size + 2.0, 0, bright.with_alpha(0.75));
-        }
+        in_menu_frame(r, MIDDLE, |r| {
+            if let Some((image, rect)) = kit.pictures.picture(ICON, data, &mut images, bc) {
+                let color = bright.with_alpha(if dim { DIM } else { 1.0 });
+                r.spawn((icon_node(width), ImageNode { rect, color, image_mode: NodeImageMode::Stretch, ..ImageNode::new(image) }));
+            }
+            let y = top + ICON_SIZE + 10.0;
+            crate::weapon_wheel::draw::text(r, &kit.large, &first, cx, y, 0, bright);
+            if let Some(s) = second {
+                crate::weapon_wheel::draw::text(r, &kit.small, s, cx, y + kit.large.font.size + 2.0, 0, bright.with_alpha(0.75));
+            }
+        });
     });
     info!("co-op downed screen: {first}{}", second.map_or(String::new(), |s| format!(" / {s}")));
 }
@@ -208,14 +231,15 @@ fn draw_syncing(
     (data, formats): (Option<Res<GameData>>, Option<Res<CompressedImageFormatSupport>>),
     mut images: ResMut<Assets<Image>>,
     mut last: Local<Option<i32>>,
-    mut kit: Local<Option<Kit>>,
+    mut kit: Local<crate::interface::Kept<Kit>>,
 ) {
     if !screen.0 && last.is_none() {
         return;
     }
     let width = windows.single().map_or(1280.0, |w| 960.0 * w.width() / w.height().max(1.0));
     let now = screen.0.then_some(width.round() as i32);
-    if now == *last {
+    // New letters (`crate::vector_font::screen_face`): drawn again.
+    if now == *last && !(now.is_some() && kit.stale()) {
         return;
     }
     let was = last.is_some();
@@ -231,15 +255,12 @@ fn draw_syncing(
     }
     let bc = crate::interface::bc_supported(formats.as_deref());
     let data = data.as_deref();
-    let kit = kit.get_or_insert_with(|| {
-        let large = face(crate::hud::FONT, plain_font(36.0, 15.0), data, &mut images, bc);
-        Kit { small: scaled(&large, SMALL), large, pictures: Pictures::load(data) }
-    });
+    let kit = kit.get_or_make(|| make_kit(data, &mut images, bc));
     let bright = amber(255.0);
-    let (cx, top) = (width / 2.0, 960.0 / 2.0 - ICON_SIZE + 20.0);
+    let (cx, top) = middle(width);
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     commands.spawn((SyncingRoot, full, BackgroundColor(Color::BLACK), GlobalZIndex(SYNC_Z))).with_children(|r| {
-        crate::weapon_wheel::draw::text(r, &kit.large, tr(SYNC_TEXT), cx, top + ICON_SIZE + 10.0, 0, bright);
+        in_menu_frame(r, MIDDLE, |r| crate::weapon_wheel::draw::text(r, &kit.large, tr(SYNC_TEXT), cx, top + ICON_SIZE + 10.0, 0, bright));
     });
     if !was {
         info!("co-op syncing screen: up ({SYNC_TEXT})");
@@ -249,6 +270,41 @@ fn draw_syncing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A length as the layout resolves it in a view `view` pixels big: `Percent` of the
+    /// parent (`parent` pixels), `Vh` of the view's height.
+    fn px(v: Val, parent: f32, view: Vec2) -> f32 {
+        match v {
+            Val::Px(p) => p,
+            Val::Percent(p) => p / 100.0 * parent,
+            Val::Vh(p) => p / 100.0 * view.y,
+            Val::Auto => 0.0,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// The picture's middle stays the view's middle across, and its distance from the
+    /// view's middle up and down keeps to the scale, at every menu scale and aspect: the
+    /// playtest's 2000x1125 view at 80% put it near (700, 400) (#1631).
+    #[test]
+    fn the_picture_stays_in_the_middle_at_every_scale_and_aspect() {
+        for view in [Vec2::new(2000.0, 1125.0), Vec2::new(1280.0, 720.0), Vec2::new(1024.0, 768.0), Vec2::new(3440.0, 1440.0)] {
+            for scale in [0.5, 0.7, 0.8, 1.0] {
+                let _scope = crate::interface::units_at(scale);
+                let width = 960.0 * view.x / view.y;
+                let (left0, top0) = match crate::interface::menu_frame(MIDDLE) {
+                    Some(f) => (px(f.left, view.x, view), px(f.top, view.y, view)),
+                    None => (0.0, 0.0),
+                };
+                let icon = icon_node(width);
+                let x = left0 + px(icon.left, view.x, view) + px(icon.width, view.x, view) / 2.0;
+                let y = top0 + px(icon.top, view.y, view) + px(icon.height, view.y, view) / 2.0;
+                assert!((x - view.x / 2.0).abs() < 0.01, "{view} at {scale}: across {x}");
+                let want = view.y / 2.0 + (middle(width).1 + ICON_SIZE / 2.0 - 480.0) * scale * view.y / 960.0;
+                assert!((y - want).abs() < 0.01, "{view} at {scale}: down {y}, want {want}");
+            }
+        }
+    }
 
     #[test]
     fn the_lines_follow_the_mockups() {

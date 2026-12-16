@@ -1,0 +1,20 @@
+[[scenario]]
+name = "pause-mods-load-jam-slow"
+source = "issue #7900: pause-mods-load-jam on a machine slower than the start menu's watchdog: the test aid NVF_PLAY_TEST_START_MENU_LIMIT_MS=0 puts the watchdog's limit below any run, as a slow machine or a big load order does. The start menu's frames used to stop at that limit (after one frame), before JAM's half-second MenuMode 1013 timer ran out, and JAM was missing from MCM's list; now they end on the game's state, every frame runs, the watchdog only warns, and the list is whole"
+note = "needs MCM and Just Assorted Mods in Data, as pause-mods-page-jam, and the save pause-mods-save-jam writes, so run them together"
+areas = ["ui", "menus", "scripts", "save"]
+paths = ["engine/nvf-play/src/script.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/start_frames.rs"]
+env = { NVFOREVER_HOME = "mcm-load-home", NVF_PLAY_TEST_START_MENU_LIMIT_MS = "0", NVF_PLAY_TEST_PAUSE = "10:24", NVF_PLAY_TEST_PAUSE_MENU = "11:mods,16:shot,18:back" }
+args = ["--play", "--load", "smoke-mcm", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "The Mod Configuration Menu.esp", "JustAssortedMods.esp"]
+data_files = ["JustAssortedMods.esp"]
+run_seconds = 26
+expect = [
+  { re = 'load: restored .*smoke-mcm\.nvfsave', label = "the save is loaded" },
+  { text = "test aid NVF_PLAY_TEST_START_MENU_LIMIT_MS: the start menu's watchdog limit is 0 ms", label = "the slow machine stood in for" },
+  { text = "scripts: start menu watchdog: the start menu's MenuMode frames before the game took longer than the watchdog's limit; every frame still ran", label = "the watchdog warns" },
+  { text = "scripts: the start menu's MenuMode 1013 blocks ran 60 frames before the game", label = "every start-menu frame ran however slow" },
+  { re = "MCM's list of mods [(]MCMMods[)] holds Some[(][1-9]", label = "JAM is in MCM's list as the page opens after the load" },
+  { text = "tiles: MCM's window is open on the Mods page", label = "MCM's window opens: the list is whole" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost to MCM's 'No MCM Mods' check" },
+]
+order = [["scripts: start menu watchdog", "scripts: the start menu's MenuMode 1013 blocks ran", "load: restored", "pause menu: mods page", "tiles: MCM's window is open"]]

@@ -236,7 +236,7 @@ fn draw(
     let center = space::to_game(cam.translation());
     let view = &mut *view;
     let radius = view.radius;
-    let world = &phys.world;
+    let world = &*phys.world;
     let now = time.elapsed_secs();
     let key = (center, radius, world.steps(), world.collider_count(), now);
     let moved = |at: [f32; 3]| dist2(at, center) > REGATHER_MOVE * REGATHER_MOVE;

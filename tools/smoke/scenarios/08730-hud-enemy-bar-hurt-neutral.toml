@@ -1,0 +1,19 @@
+# ------------------------------------------------------------------ the enemy bar's show rule (issue #935)
+
+[[scenario]]
+name = "hud-enemy-bar-hurt-neutral"
+source = "issue #935 (docs/spec-notes/hud.md §8, point 2 and the [design] paragraph after the points; private job hud_enemy5 a1-a3): out of combat a hurt neutral under the crosshair, not the activation target and with no prompt up, has the enemy bar, the weapon not drawn"
+note = "Easy Pete held (SetRestrained) and put 350 units north of the player, beyond activation reach (150), then hurt by DamageActorValue; aimnpc turns the view onto him. He stays neutral: the crosshair is never red"
+areas = ["hud"]
+paths = ["engine/nvf-play/src/hud_target.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2.5:call:EasyPeteRef:SetRestrained:1,3:moveto:EasyPeteRef:player:0:350:0,4:damage:EasyPeteRef:Health:20", NVF_PLAY_TEST_CONTROL = "6:aimnpc,8:aimnpc", NVF_PLAY_TEST_SHOTS = "9:enemy_bar_hurt_neutral.png" }
+args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 11
+expect = [
+  { re = 'test aid: aiming at actor [0-9A-F]{8}', label = "the view turned onto Easy Pete" },
+  { re = 'hud: enemy health Easy Pete 0x[0-9A-F]{8} \d+ %', label = "the hurt neutral under the crosshair has the bar" },
+]
+forbid = [
+  { re = 'reticle: hostile spread', label = "Easy Pete stays neutral (the bar is not for foes only)" },
+]
+manual = "enemy_bar_hurt_neutral.png: the bar at the bottom middle in the HUD's main colour, part empty, \"Easy Pete\" under it; no prompt under the crosshair"

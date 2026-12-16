@@ -1,0 +1,16 @@
+[[scenario]]
+name = "hello-shared-quest-order"
+source = "[hypothesis] #1895: Info Index places shared lines within the listing quest (docs/spec-notes/dialogue.md section 1.2); [design] crates/fnv-game/src/data.rs shared_lines preserves the Powder Ganger Random pool"
+note = "[design] Only issue-listed actor 000F0AF8 is handed to residents. Detection is disabled before approaching; the player alternates between offsets 900 and 100 units from that actor to rearm hellos (crates/fnv-ai/src/social.rs HELLO_DISTANCE / HELLO_REARM), the approaches 75 s apart: the waits count game time, which stops under the moveto's loading screen and the console (#7126; 65 s apart from #2156 left 2-3 s of game time to spare): an actor that said an idle line says no other for 60 s (IDLE_LINE_AGAIN). Four approaches must choose eligible Random lines, never the later plain line; a line said in the last 180 s is not said again, so the four are the pool's four lines. Seeded variation is checked in dialogue_data.rs; this scenario does not require distinct picks. The ganger is restrained at 1 s (#2011): it stays where it stands and keeps its package, so each approach finds it standing; before #2011 it stood through a seatless meal from about 12:09, now it goes on wandering, and an actor on its way does not say hello (crates/fnv-ai/src/social.rs)"
+areas = ["dialogue", "ai", "residents"]
+paths = ["crates/fnv-game/src/data.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/tests/dialogue.rs", "crates/fnv-game/tests/dialogue_data.rs", "docs/spec-notes/dialogue.md", "crates/fnv-ai/src/social.rs"]
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F0AF8"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "1:000F0AF8.SetRestrained 1;1.5:close;3:tdetect;3.5:close;8:player.moveto 000F0AF8 0 900 0;8.5:close;15:player.moveto 000F0AF8 0 100 0;15.5:close;83:player.moveto 000F0AF8 0 900 0;83.5:close;90:player.moveto 000F0AF8 0 100 0;90.5:close;158:player.moveto 000F0AF8 0 900 0;158.5:close;165:player.moveto 000F0AF8 0 100 0;165.5:close;233:player.moveto 000F0AF8 0 900 0;233.5:close;240:player.moveto 000F0AF8 0 100 0;240.5:close" }
+run_seconds = 253
+expect = [
+  { re = 'ai \[.*\] 000F0AF8: says hello to the player .* line 0x(00151A7B|00151A7A|0015694C|0015694D)\b', min = 4, label = "four approaches select from the eligible Random pool" },
+]
+forbid = [
+  { re = 'ai \[.*\] 000F0AF8: says hello to the player .* line 0x00151A7C\b', label = "the plain line never precedes the Random pool" },
+  { re = 'ai \[.*\] 000F0AF8: says hello to the player .* line 0x(?!(00151A7B|00151A7A|0015694C|0015694D)\b)[0-9A-F]{8}', label = "the fixed setup selects no hello outside the four eligible lines" },
+]

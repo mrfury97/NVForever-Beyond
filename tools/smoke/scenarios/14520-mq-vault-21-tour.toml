@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mq-vault-21-tour"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/vault-21-tour.actions.json: Vault 21 tour (VVault21Tour): Sarah Weintraub's tour (20)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/vault-21-tour.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/vault-21-tour.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VVault21Tour 10.running", equals = true, label = "vault-21-tour, milestone: VVault21Tour 10: running = true" },
+  { json = "observations.?label=milestone: VVault21Tour 10.stage", equals = 10, label = "vault-21-tour, milestone: VVault21Tour 10: stage = 10" },
+  { json = "observations.?label=milestone: VVault21Tour 10.done.10", equals = true, label = "vault-21-tour, milestone: VVault21Tour 10: done.10 = true" },
+  { json = "observations.?label=final: VVault21Tour 20.stage", equals = 20, label = "vault-21-tour, final: VVault21Tour 20: stage = 20" },
+  { json = "observations.?label=final: VVault21Tour 20.done.20", equals = true, label = "vault-21-tour, final: VVault21Tour 20: done.20 = true" },
+  { json = "steps.*.error", count = 0, label = "vault-21-tour: no step fails" },
+  { json = "given_errors.*", count = 0, label = "vault-21-tour: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

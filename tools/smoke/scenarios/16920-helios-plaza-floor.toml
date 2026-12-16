@@ -1,0 +1,14 @@
+[[scenario]]
+name = "helios-plaza-floor"
+source = "issue #2795 (player report): the player sank through HELIOS One's front plaza. The plaza is HeliosPowerPlant (REFR 0x000B0A0E, placed in square 5,-1), whose collision reaches down to y -8801, inside square 5,-3; physics loaded only the references placed in the 3x3 around the player, so a player in 5,-3 stood on the terrain (z 5435-5464) under the plaza (z 5476) [observed: fnvtool phys cell rays, #2795]. Each square now also loads the references whose bounds reach into it (crates/fnv-world/src/reach.rs, engine/nvf-play/src/phys.rs job)"
+note = "the start at (22200, -8500) lies on the plaza's south part in square 5,-3, two squares from the plant's own; the start waits for the 3x3 around it (#1103)"
+areas = ["physics", "loading"]
+paths = ["crates/fnv-world/src/reach.rs", "engine/nvf-play/src/phys.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "10:player.getpos z;11:close" }
+args = ["--play", "--world", "WastelandNV", "--pos=22200,-8500,5600", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'physics: worldspace 000DA726: \d+ references reach beyond their own square', label = "the reach index of WastelandNV is built (its time is on the line)" },
+  { re = 'player placed: feet \(22200, -8500, 54[78]\d\.\d\), ground z 547\d\.\d \(Ref \{ form_id: 723470,', label = "the start stands on the plaza (HeliosPowerPlant 0x000B0A0E), not on the terrain under it" },
+  { re = 'console: GetPos on player >> 54[78]\d\.', label = "and is still on the plaza at 10 s" },
+]

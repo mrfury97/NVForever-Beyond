@@ -1,0 +1,24 @@
+[[scenario]]
+name = "seamless-door-double"
+source = "#5771 (docs/design/seamless-doors.md §3-5): with the Seamless doors row on, a static double door in a town with other doors about: the first E into its interior, never drawn in the run, holds black until the interior is in and drawn; E back out cuts straight to the town; no frame grey, no loading screen"
+note = "Primm: the door 0x000DA113 (OffDoorWoodDoubleStatic, two leaves drawn as one static model) and its partner 0x000D6FF7 (OffDoorBig01) inside: an exterior to interior pair. The player starts 102 units in front of it, facing it, with the row on from the start; the aids count from when the game is fully loaded (the interior loaded ahead and streamed). E at 1 s; the face aid puts the player in front of the partner at 6 s, E at 7 s. Frames every 0.25 s through the first black and right after the cut, each judged for a flat bright view"
+areas = ["activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/activate.rs", "engine/nvforever/src/pipeline_prewarm.rs", "crates/fnv-world/src/doorway.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_ACTIVATE = "1,7", NVF_PLAY_TEST_FACE = "6:000D6FF7", NVF_PLAY_TEST_SHOTS = "1.1:seamless_double_in_01.png,1.35:seamless_double_in_02.png,1.6:seamless_double_in_03.png,1.85:seamless_double_in_04.png,2.1:seamless_double_in_05.png,2.35:seamless_double_in_06.png,2.6:seamless_double_in_07.png,2.85:seamless_double_in_08.png,3.1:seamless_double_in_09.png,3.35:seamless_double_in_10.png,3.6:seamless_double_in_11.png,3.85:seamless_double_in_12.png,4.1:seamless_double_in_13.png,4.35:seamless_double_in_14.png,4.6:seamless_double_in_15.png,4.85:seamless_double_in_16.png,7.02:seamless_double_out_01.png,7.15:seamless_double_out_02.png,7.4:seamless_double_out_03.png" }
+args = ["--play", "--pos=-51550,-53178,5919", "--heading", "90", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 9
+manual = "seamless_double_in_*.png: black, the interior clearing out of it, or the interior drawn whole, never grey or half drawn; seamless_double_out_01.png: Primm in front of the double door, drawn whole in the first frames after E"
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, the interior loaded ahead (double)" },
+  { re = 'seamless: staging .* for door 0x000DA113', label = "the double door's interior is the one loaded ahead (double)" },
+  { re = 'seamless: door 0x000DA113 holds black into .* \(not drawn before this run: its pipelines to make\)', label = "the first E, into an interior never drawn, holds black (double)" },
+  { re = 'seamless: 0x000DA113 into .*: faded \(not drawn before this run: its pipelines to make\), black \d+ ms: (?P<n>\d+) ms to the swap, then \d+ ms (?:for pipelines \d+ compiling, cells \d+ streaming|with nothing to wait for)', range = [180, 600000], label = "the swap at full black (the fade-out at least), then the black clears once the interior is drawn, the counts it waited for logged (double)" },
+  { re = 'seamless: door 0x000D6FF7 cuts to ', label = "E back out cuts: Primm was drawn before and stayed loaded (double)" },
+  { re = 'seamless: 0x000D6FF7 into .*: cut, drawn at once', label = "Primm drawn at once after the cut (double)" },
+  { re = 'seamless_double_.*\.png: \d+ % of the view is one colour', count = 19, label = "every frame was judged (double)" },
+]
+forbid = [
+  { re = 'loading screen up: .* for (interior 000D6FAF|worldspace)', label = "a loading screen into the interior or back out (double)" },
+  { re = 'seamless: the cut through 0x', label = "a cut into a place not drawn yet (double)" },
+  { re = 'seamless_double_.*\.png: (?P<n>\d+) % of the view is one colour \(level (?:6[4-9]|[7-9]\d|1\d\d|2\d\d) of 255\)', range = [41, 100], label = "a grey frame: the world not drawn into the view (double)" },
+]

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "ssgi-upscaled"
+source = "[design, #5222] engine/nvforever/src/ssgi.rs half_size and ssgi.wesl half_origin / pitch(): under an upscaler the half-resolution targets are half the render size, not the picture's; with SGSR 2 at Quality on an odd window (1281 x 721 drawn at 854 x 480) the pass draws, single-sampled, without a pipeline or rendering error"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/ssgi.rs", "engine/nvforever/src/ssgi.wesl"]
+env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1281x721", "--graphics-only", "ssgi", "--upscaler", "sgsr2", "--upscaler-quality", "quality"]
+run_seconds = 20
+expect = [
+  { text = "SGSR 2 dispatch active: Quality, 854x480 -> 1281x721", label = "SGSR 2 upscales from the render size" },
+  { text = "ssgi: active", count = 1, label = "the pass drew under the upscaler" },
+  { text = "single-sampled depth", count = 1, label = "on the upscaler's single-sampled depth" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error under SGSR 2" },
+  { text = "Validation Error", label = "a validation error" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good under SGSR 2" },
+  { text = "DeviceLost", label = "the GPU device was lost under SGSR 2" },
+]
+note = "Written 2026-12-02 for #5392 (the maintainer's review: the upscaler change had run under FSR only)."

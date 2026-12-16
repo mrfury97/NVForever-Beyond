@@ -455,6 +455,7 @@ pub struct PhysWorld {
     /// Metres per game unit (rapier's internal length unit).
     pub(crate) k: f32,
     terrain: BTreeMap<(i32, i32), ColliderHandle>,
+    terrain_friction: f32,
     pub(crate) refs: BTreeMap<u32, Vec<RigidBodyHandle>>,
     /// The node each body of a reference hangs on, in `refs`' order (`crate::script`).
     pub(crate) ref_nodes: BTreeMap<u32, Vec<Option<String>>>,
@@ -485,7 +486,7 @@ pub struct PhysWorld {
     /// (`CollisionObject::shell` times the reference's scale).
     shells: HashMap<ColliderHandle, f32>,
     /// Colliders changed since the broad phase was last updated.
-    dirty: bool,
+    pub(crate) dirty: bool,
     /// Which [`DirtyBy`] marked it since the last refresh or step (a bit each;
     /// diagnostics only).
     dirty_by: u8,
@@ -526,6 +527,16 @@ pub struct PhysWorld {
     /// Bodies and colliders rapier disabled for state that went NaN or infinite
     /// (`crate::quarantine`).
     pub(crate) quarantined: crate::quarantine::Quarantined,
+    /// Owner-scoped spring-damped rigid-body grabs solved inside `step()`.
+    mod_grabs: BTreeMap<u64, (crate::movement_mod::ModGrabSpec, RigidBodyHandle)>,
+    next_mod_grab: u64,
+    /// Unified rigid-body vehicles (`crate::vehicles`) solved once per fixed substep.
+    pub(crate) vehicles: BTreeMap<u32, crate::vehicles::VehicleBody>,
+    pub(crate) vehicle_bodies: HashMap<RigidBodyHandle, u32>,
+    pub(crate) vehicle_impacts: Vec<crate::vehicles::VehicleImpact>,
+    pub(crate) vehicle_ai_arrivals: Vec<crate::vehicles::VehicleAiArrived>,
+    pub(crate) vehicle_joints: BTreeMap<u64, crate::vehicles::ActiveVehicleJoint>,
+    pub(crate) vehicle_joints_broken: Vec<crate::vehicles::VehicleJointBroken>,
 }
 
 impl PhysWorld {
@@ -564,6 +575,7 @@ impl PhysWorld {
             w,
             k,
             terrain: BTreeMap::new(),
+            terrain_friction: ColliderBuilder::default_friction(),
             refs: BTreeMap::new(),
             ref_nodes: BTreeMap::new(),
             keyframed: BTreeMap::new(),
@@ -593,6 +605,14 @@ impl PhysWorld {
             step_cores: Default::default(),
             before: Default::default(),
             quarantined: Default::default(),
+            mod_grabs: BTreeMap::new(),
+            next_mod_grab: 0,
+            vehicles: BTreeMap::new(),
+            vehicle_bodies: HashMap::new(),
+            vehicle_impacts: Vec::new(),
+            vehicle_ai_arrivals: Vec::new(),
+            vehicle_joints: BTreeMap::new(),
+            vehicle_joints_broken: Vec::new(),
         }
     }
 
@@ -601,13 +621,32 @@ impl PhysWorld {
         self.insert_terrain(PreparedTerrain::build(self.k, grid, heights));
     }
 
+    /// [hypothesis] In the original game, `fLandFriction:Landscape` controls ground friction
+    /// only on LAND terrain and changes take effect live.
+    /// [design] Scale Rapier's original LAND material relative to the
+    /// observed Landscape default. Only registered exterior meshes change.
+    pub fn set_land_friction(&mut self, value: f32) {
+        let friction = if value.is_finite() && value > 0.0 {
+            ColliderBuilder::default_friction() * (value / 2.5)
+        } else {
+            0.0
+        };
+        if self.terrain_friction == friction {
+            return;
+        }
+        self.terrain_friction = friction;
+        for &handle in self.terrain.values() {
+            self.w.colliders[handle].set_friction(friction);
+        }
+    }
+
     /// Add (or replace) terrain built by [`PreparedTerrain::new`]: the same result as
     /// [`PhysWorld::add_terrain`] with the same heights.
     pub fn insert_terrain(&mut self, t: PreparedTerrain) {
         let grid = t.grid;
         self.remove_terrain(grid);
         // Dynamic bodies rest on the terrain's contact shell too (see `TERRAIN_SHELL`).
-        let c = t.collider.user_data(Owner::Terrain { x: grid.0, y: grid.1 }.encode()).contact_skin(TERRAIN_SHELL * self.k);
+        let c = t.collider.friction(self.terrain_friction).user_data(Owner::Terrain { x: grid.0, y: grid.1 }.encode()).contact_skin(TERRAIN_SHELL * self.k);
         let h = self.w.insert_collider(c, None);
         self.terrain.insert(grid, h);
         self.fit_prediction();
@@ -642,6 +681,59 @@ impl PhysWorld {
     /// ([`PhysWorld::add_placed_water`]) is kept, so the two can be added in either order.
     pub fn add_ref(&mut self, pose: &RefPose, objects: &[CollisionObject]) -> AddReport {
         self.insert_ref(PreparedRef::build(self.k, pose, objects))
+    }
+
+    /// Add or replace a static box collider in game-space coordinates (`remove_ref(form_id)` removes it).
+    pub fn add_static_box(&mut self, form_id: u32, center: [f32; 3], half_extents: [f32; 3]) -> bool {
+        if !center.iter().all(|v| v.is_finite())
+            || !half_extents.iter().all(|v| v.is_finite() && *v > 0.0)
+        {
+            return false;
+        }
+        self.remove_bodies(form_id);
+        let owner = Owner::Ref { form_id, object: 0, layer: crate::layers::STATIC };
+        let k = self.k;
+        let pose = Pose::from_translation(Vec3::new(center[0] * k, center[1] * k, center[2] * k));
+        let body = self.insert_body(RigidBodyBuilder::fixed().pose(pose).user_data(owner.encode()));
+        self.refs.entry(form_id).or_default().push(body);
+        self.ref_nodes.entry(form_id).or_default().push(None);
+        let shape = SharedShape::cuboid(half_extents[0] * k, half_extents[1] * k, half_extents[2] * k);
+        let collider = ColliderBuilder::new(shape).user_data(owner.encode_segment(0));
+        self.w.insert_collider(collider, Some(body));
+        self.mark_dirty(DirtyBy::Bodies);
+        true
+    }
+
+    /// Add or replace a static triangle-mesh collider in game-space coordinates (`remove_ref(form_id)` removes it).
+    pub fn add_static_trimesh(
+        &mut self,
+        form_id: u32,
+        vertices: &[[f32; 3]],
+        indices: &[[u32; 3]],
+    ) -> bool {
+        if vertices.is_empty() || indices.is_empty() {
+            return false;
+        }
+        let k = self.k;
+        let pts: Vec<Vec3> = vertices
+            .iter()
+            .map(|v| Vec3::new(v[0] * k, v[1] * k, v[2] * k))
+            .collect();
+        if !pts.iter().all(|p| p.is_finite()) {
+            return false;
+        }
+        let Ok(shape) = SharedShape::trimesh(pts, indices.to_vec()) else {
+            return false;
+        };
+        self.remove_bodies(form_id);
+        let owner = Owner::Ref { form_id, object: 0, layer: crate::layers::STATIC };
+        let body = self.insert_body(RigidBodyBuilder::fixed().user_data(owner.encode()));
+        self.refs.entry(form_id).or_default().push(body);
+        self.ref_nodes.entry(form_id).or_default().push(None);
+        let collider = ColliderBuilder::new(shape).user_data(owner.encode_segment(0));
+        self.w.insert_collider(collider, Some(body));
+        self.mark_dirty(DirtyBy::Bodies);
+        true
     }
 
     /// Add a reference's collision converted by [`PreparedRef::new`]: the same bodies,
@@ -692,6 +784,9 @@ impl PhysWorld {
                     self.w.colliders[c].set_solver_groups(crate::actors::NO_CONTACTS);
                 }
             }
+            if o.motion != Motion::Dynamic {
+                self.set_actor_only_contacts(body, o.layer);
+            }
             if o.motion == Motion::Dynamic {
                 self.set_mass(body, o.material.mass);
                 self.heavy_unpushed(body);
@@ -739,6 +834,26 @@ impl PhysWorld {
         n
     }
 
+    /// A fixed body on a layer that stops actors only ([`crate::layers::actor_only`], the
+    /// Actor Zone): no contact pairs, so loose bodies (clutter, debris, ragdolls, vehicles)
+    /// pass it, while the character controller, whose moves are queries that test no
+    /// groups, still stops at it [documented: GECK wiki "Collision layer", ACTOR ZONE:
+    /// "Actors cannot go through this, but everything else can", as quoted in #7227].
+    /// Any other layer gets the default groups back, so a script's layer change
+    /// (`set_script_layer`) works both ways. Fixed bodies only: a dynamic body without
+    /// contacts would fall through the floor.
+    pub(crate) fn set_actor_only_contacts(&mut self, body: RigidBodyHandle, layer: u8) {
+        let Some(b) = self.w.bodies.get(body) else { return };
+        if !b.is_fixed() {
+            return;
+        }
+        let groups = if crate::layers::actor_only().contains(layer) { crate::actors::NO_CONTACTS } else { InteractionGroups::all() };
+        for c in b.colliders().to_vec() {
+            self.w.colliders[c].set_collision_groups(groups);
+            self.w.colliders[c].set_solver_groups(groups);
+        }
+    }
+
     /// A dynamic body heavier than [`crate::character::PUSH_MAX_MASS`]: no contacts
     /// between it and the characters' kinematic bodies, so a character walking into it
     /// does not shove it (the character controller stops at it as at a wall; physics.md
@@ -783,6 +898,7 @@ impl PhysWorld {
 
     /// Remove a reference's bodies only.
     fn remove_bodies(&mut self, form_id: u32) -> bool {
+        self.break_joints_for_world_ref(form_id);
         self.passes_ragdoll.remove(&form_id);
         let Some(bodies) = self.refs.remove(&form_id) else { return false };
         self.ref_nodes.remove(&form_id);
@@ -1037,6 +1153,307 @@ impl PhysWorld {
         self.refs.keys().copied()
     }
 
+    /// Linear velocity (game units/s) of a reference's first dynamic body; `None` without one.
+    pub fn ref_velocity(&self, form_id: u32) -> Option<[f32; 3]> {
+        let bodies = self.refs.get(&form_id)?;
+        bodies.iter().find_map(|&b| {
+            let body = self.w.bodies.get(b).filter(|x| x.is_dynamic())?;
+            Some(arr3(body.linvel() / self.k))
+        })
+    }
+
+    /// Set the full 3D linear velocity (game units/s) on every dynamic body of a reference,
+    /// clamped to `MAX_CHAR_SPEED`. Rejects non-finite vectors. Returns how many bodies were updated.
+    pub fn set_ref_velocity_vec(&mut self, form_id: u32, vel: [f32; 3]) -> usize {
+        let Some(clamped) = crate::movement_mod::clamp_vec3_length(vel, crate::movement_mod::MAX_CHAR_SPEED) else {
+            return 0;
+        };
+        let k = self.k;
+        let Some(bodies) = self.refs.get(&form_id) else { return 0 };
+        let linvel = vec3(clamped) * k;
+        let mut set = 0;
+        for &b in bodies {
+            let Some(body) = self.w.bodies.get_mut(b).filter(|x| x.is_dynamic()) else { continue };
+            body.set_linvel(linvel, true);
+            self.struck.push(b);
+            set += 1;
+        }
+        set
+    }
+
+    /// Apply a bounded center-of-mass velocity impulse (game units/s) to every dynamic body
+    /// of a reference. Both the impulse and resulting body linear velocity are clamped to
+    /// `MAX_CHAR_SPEED`. Rejects non-finite inputs. Returns the speed delta applied, or `None`
+    /// if the reference has no dynamic body.
+    pub fn add_ref_impulse_vec(&mut self, form_id: u32, delta_v: [f32; 3], max_dv: f32) -> Option<f32> {
+        let cap = max_dv.min(crate::movement_mod::MAX_CHAR_SPEED);
+        let clamped_dv = crate::movement_mod::clamp_vec3_length(delta_v, cap)?;
+        let k = self.k;
+        let bodies = self.refs.get(&form_id)?;
+        let dv = vec3(clamped_dv);
+        let mut applied = false;
+        for &b in bodies {
+            let Some(body) = self.w.bodies.get_mut(b).filter(|x| x.is_dynamic()) else { continue };
+            let cur = arr3(body.linvel() / k);
+            let sum = [
+                (f64::from(cur[0]) + f64::from(clamped_dv[0])) as f32,
+                (f64::from(cur[1]) + f64::from(clamped_dv[1])) as f32,
+                (f64::from(cur[2]) + f64::from(clamped_dv[2])) as f32,
+            ];
+            let Some(next) = crate::movement_mod::clamp_vec3_length(sum, crate::movement_mod::MAX_CHAR_SPEED) else {
+                continue;
+            };
+            body.set_linvel(vec3(next) * k, true);
+            self.struck.push(b);
+            applied = true;
+        }
+        applied.then(|| dv.length())
+    }
+
+    /// Set Rapier's per-body gravity scale on every dynamic body of a reference.
+    /// Rejects non-finite values. Returns how many bodies were updated.
+    pub fn set_ref_gravity_scale(&mut self, form_id: u32, scale: f32) -> usize {
+        if !scale.is_finite() {
+            return 0;
+        }
+        let Some(bodies) = self.refs.get(&form_id) else { return 0 };
+        let mut set = 0;
+        for &b in bodies {
+            let Some(body) = self.w.bodies.get_mut(b).filter(|x| x.is_dynamic()) else { continue };
+            body.set_gravity_scale(scale, true);
+            self.struck.push(b);
+            set += 1;
+        }
+        set
+    }
+
+    /// Apply a bounded finite radial shockwave impulse from `origin` over `radius` to all
+    /// dynamic rigid refs (in deterministic `FormId` order) and optionally kinematic characters.
+    pub fn apply_radial_impulse(
+        &mut self,
+        origin: [f32; 3],
+        radius: f32,
+        force: f32,
+        falloff: crate::movement_mod::RadialFalloff,
+        upward_lift: f32,
+        characters: Option<&mut [&mut crate::character::Character]>,
+    ) -> crate::movement_mod::RadialImpulseReport {
+        let mut report = crate::movement_mod::RadialImpulseReport::default();
+        if !origin.iter().all(|v| v.is_finite())
+            || !radius.is_finite()
+            || !force.is_finite()
+            || !upward_lift.is_finite()
+            || radius <= 1e-3
+        {
+            return report;
+        }
+        let k = self.k;
+        let orig_v = vec3(origin);
+        let max_dv = crate::movement_mod::MAX_RADIAL_DV;
+        let mut ref_ids: Vec<u32> = self.refs.keys().copied().collect();
+        ref_ids.sort_unstable();
+        for fid in ref_ids {
+            let Some(bodies) = self.refs.get(&fid).cloned() else { continue };
+            for b in bodies {
+                let Some(body) = self.w.bodies.get_mut(b).filter(|x| x.is_dynamic()) else { continue };
+                let com = body.center_of_mass() / k;
+                let diff = com - orig_v;
+                let dist = diff.length();
+                if dist > radius {
+                    continue;
+                }
+                let f = falloff.factor(dist, radius);
+                if f <= 0.0 {
+                    continue;
+                }
+                let dir = if dist > 1e-3 { diff / dist } else { Vector::Z };
+                let mass = body.mass().max(1.0);
+                let base_dv = (force * f / mass).clamp(-max_dv, max_dv);
+                let lift_dv = (upward_lift * f).clamp(-max_dv, max_dv);
+                let dv = (dir * base_dv + Vector::Z * lift_dv).clamp_length_max(max_dv);
+                let cur = arr3(body.linvel() / k);
+                let sum = [
+                    (f64::from(cur[0]) + f64::from(dv.x)) as f32,
+                    (f64::from(cur[1]) + f64::from(dv.y)) as f32,
+                    (f64::from(cur[2]) + f64::from(dv.z)) as f32,
+                ];
+                let Some(next) = crate::movement_mod::clamp_vec3_length(sum, crate::movement_mod::MAX_CHAR_SPEED) else {
+                    continue;
+                };
+                body.set_linvel(vec3(next) * k, true);
+                self.struck.push(b);
+                report.rigid_bodies_hit += 1;
+            }
+        }
+        if let Some(chars) = characters {
+            for c in chars.iter_mut() {
+                let center = [c.feet[0], c.feet[1], c.feet[2] + c.params.height * 0.5];
+                let diff = vec3(center) - orig_v;
+                let dist = diff.length();
+                if dist > radius {
+                    continue;
+                }
+                let f = falloff.factor(dist, radius);
+                if f <= 0.0 {
+                    continue;
+                }
+                let dir = if dist > 1e-3 { diff / dist } else { Vector::Z };
+                let char_mass = c.params.push_mass.max(1.0);
+                let base_dv = (force * f / char_mass).clamp(-max_dv, max_dv);
+                let lift_dv = (upward_lift * f).clamp(-max_dv, max_dv);
+                let dv = (dir * base_dv + Vector::Z * lift_dv).clamp_length_max(max_dv);
+                if c.add_impulse(arr3(dv)) {
+                    report.characters_hit += 1;
+                }
+            }
+        }
+        report
+    }
+
+    /// Grab the first dynamic rigid body of `form_id` with an owner-scoped spring-damped
+    /// spring-damped grab hold solved inside [`PhysWorld::step`].
+    pub fn grab_ref(
+        &mut self,
+        owner: impl Into<String>,
+        form_id: u32,
+        hold_point: [f32; 3],
+        stiffness: f32,
+        damping: f32,
+    ) -> Result<u64, crate::movement_mod::ModGrabError> {
+        let spec = crate::movement_mod::ModGrabSpec {
+            owner: owner.into(),
+            form_id,
+            hold_point,
+            stiffness,
+            damping,
+            max_speed: crate::movement_mod::DEFAULT_GRAB_MAX_SPEED,
+            max_accel: crate::movement_mod::DEFAULT_GRAB_MAX_ACCEL,
+        };
+        spec.validate()?;
+        let body = self
+            .refs
+            .get(&form_id)
+            .and_then(|bs| bs.iter().copied().find(|&b| self.w.bodies.get(b).is_some_and(|x| x.is_dynamic())))
+            .ok_or(crate::movement_mod::ModGrabError::NoDynamicBody)?;
+        if let Some(rb) = self.w.bodies.get_mut(body) {
+            rb.wake_up(true);
+            self.struck.push(body);
+        }
+        self.next_mod_grab = self.next_mod_grab.wrapping_add(1).max(1);
+        let handle = self.next_mod_grab;
+        self.mod_grabs.insert(handle, (spec, body));
+        Ok(handle)
+    }
+
+    /// Update the target `hold_point` of an existing spring-damped grab owned by `owner`.
+    pub fn update_grab(
+        &mut self,
+        owner: &str,
+        handle: u64,
+        hold_point: [f32; 3],
+    ) -> Result<bool, crate::movement_mod::ModGrabError> {
+        if !hold_point.iter().all(|v| v.is_finite()) {
+            return Err(crate::movement_mod::ModGrabError::NonFinite);
+        }
+        let Some((spec, body)) = self.mod_grabs.get_mut(&handle) else {
+            return Ok(false);
+        };
+        if spec.owner != owner {
+            return Ok(false);
+        }
+        spec.hold_point = hold_point;
+        if let Some(rb) = self.w.bodies.get_mut(*body).filter(|x| x.is_dynamic()) {
+            rb.wake_up(true);
+            self.struck.push(*body);
+            Ok(true)
+        } else {
+            self.mod_grabs.remove(&handle);
+            Ok(false)
+        }
+    }
+
+    /// Release an owner-scoped spring-damped grab and optionally apply a bounded throw velocity impulse.
+    pub fn release_grab(&mut self, owner: &str, handle: u64, throw_impulse: Option<[f32; 3]>) -> bool {
+        let Some((spec, _)) = self.mod_grabs.get(&handle) else {
+            return false;
+        };
+        if spec.owner != owner {
+            return false;
+        }
+        let Some((_, body)) = self.mod_grabs.remove(&handle) else {
+            return false;
+        };
+        if let Some(imp) = throw_impulse.filter(|v| v.iter().all(|x| x.is_finite())) {
+            let k = self.k;
+            if let Some(rb) = self.w.bodies.get_mut(body).filter(|x| x.is_dynamic()) {
+                let dv = (vec3(imp) * k).clamp_length_max(crate::movement_mod::MAX_GRAB_THROW_DV * k);
+                rb.set_linvel(rb.linvel() + dv, true);
+                self.struck.push(body);
+            }
+        }
+        true
+    }
+
+    /// Whether `target_ref` is currently held by a code-mod spring-damped grab.
+    pub fn is_ref_mod_grabbed(&self, target_ref: u32) -> bool {
+        self.mod_grabs.values().any(|(spec, _)| spec.form_id == target_ref)
+    }
+
+    /// Release every spring-damped grab owned by `owner`.
+    pub fn retire_grab_owner(&mut self, owner: &str) -> usize {
+        let before = self.mod_grabs.len();
+        self.mod_grabs.retain(|_, (spec, _)| spec.owner != owner);
+        before - self.mod_grabs.len()
+    }
+
+    /// Release every active spring-damped grab (e.g. on cell/worldspace travel).
+    pub fn clear_mod_grabs(&mut self) -> usize {
+        let count = self.mod_grabs.len();
+        self.mod_grabs.clear();
+        count
+    }
+
+    /// Whether `handle` is still an active spring-damped grab in the physics world.
+    pub fn has_mod_grab(&self, handle: u64) -> bool {
+        self.mod_grabs.contains_key(&handle)
+    }
+
+    /// Number of currently active owner-scoped spring-damped grabs.
+    pub fn mod_grab_count(&self) -> usize {
+        self.mod_grabs.len()
+    }
+
+    /// Step all active spring-damped holds once per fixed physics substep.
+    fn drive_mod_grabs(&mut self) {
+        if self.mod_grabs.is_empty() {
+            return;
+        }
+        let k = self.k;
+        let dt = self.params.dt.max(1e-5);
+        let mut stale = Vec::new();
+        for (&handle, (spec, body)) in &self.mod_grabs {
+            let Some(rb) = self.w.bodies.get_mut(*body).filter(|x| x.is_dynamic()) else {
+                stale.push(handle);
+                continue;
+            };
+            let com = rb.center_of_mass() / k;
+            let err = vec3(spec.hold_point) - com;
+            let desired_vel = (err * spec.stiffness).clamp_length_max(spec.max_speed);
+            let cur_vel = rb.linvel() / k;
+            // Counteract gravity while held and apply bounded spring-damper velocity convergence.
+            let grav_comp = Vector::Z * (self.params.gravity * rb.gravity_scale());
+            let accel = ((desired_vel - cur_vel) * spec.damping.max(1.0) + grav_comp).clamp_length_max(spec.max_accel);
+            let next_vel = (cur_vel + accel * dt).clamp_length_max(spec.max_speed);
+            rb.set_linvel(next_vel * k, true);
+            // Gently damp spin while held so grabbed clutter stays controllable.
+            rb.set_angvel(rb.angvel() * 0.85, true);
+            self.struck.push(*body);
+        }
+        for handle in stale {
+            self.mod_grabs.remove(&handle);
+        }
+    }
+
     /// The mass of a reference's heaviest dynamic body; `None` without one.
     pub fn ref_mass(&self, form_id: u32) -> Option<f32> {
         self.refs.get(&form_id)?.iter().filter_map(|&b| self.w.bodies.get(b).filter(|x| x.is_dynamic()).map(|x| x.mass())).max_by(f32::total_cmp)
@@ -1208,6 +1625,9 @@ impl PhysWorld {
         {
             let _span = tracing::info_span!("phys::grip_buoy").entered();
             self.drive_grip();
+            self.drive_mod_grabs();
+            self.drive_vehicles();
+            self.drive_vehicle_joints();
             self.buoy();
         }
         // The poses the coming step starts from, for drawing between steps (`crate::drawn`):
@@ -1217,6 +1637,7 @@ impl PhysWorld {
             let _span = tracing::info_span!("phys::rapier_step").entered();
             let began = crate::step_cores::begin();
             self.step_world();
+            self.collect_vehicle_impacts();
             crate::step_cores::end(began, &mut self.step_cores);
             let c = &self.w.physics_pipeline.counters;
             for (a, t) in self.solver_ms.iter_mut().zip([c.solver.velocity_assembly_time, c.solver.velocity_resolution_time, c.stages.collision_detection_time, c.stages.island_construction_time, c.stages.ccd_time, c.step_time]) {
@@ -1567,6 +1988,7 @@ impl PhysWorld {
             },
             k: self.k,
             terrain: self.terrain.clone(),
+            terrain_friction: self.terrain_friction,
             refs: self.refs.clone(),
             ref_nodes: self.ref_nodes.clone(),
             keyframed: self.keyframed.clone(),
@@ -1596,6 +2018,14 @@ impl PhysWorld {
             step_cores: self.step_cores,
             before: self.before.clone(),
             quarantined: self.quarantined.clone(),
+            mod_grabs: self.mod_grabs.clone(),
+            next_mod_grab: self.next_mod_grab,
+            vehicles: self.vehicles.clone(),
+            vehicle_bodies: self.vehicle_bodies.clone(),
+            vehicle_impacts: self.vehicle_impacts.clone(),
+            vehicle_ai_arrivals: self.vehicle_ai_arrivals.clone(),
+            vehicle_joints: self.vehicle_joints.clone(),
+            vehicle_joints_broken: self.vehicle_joints_broken.clone(),
         }
     }
 
@@ -1636,6 +2066,23 @@ impl PhysWorld {
     pub(crate) fn material_of(&self, c: ColliderHandle, triangle: u32) -> Option<u32> {
         let m = self.materials.get(&c)?;
         m.get(triangle as usize).or(if m.len() == 1 { m.first() } else { None }).copied()
+    }
+
+    /// Resolve a surface material code on collider `c` near `point` (game units): O(1) for
+    /// single-material colliders, or a targeted ray onto `c` for multi-material triangle meshes.
+    pub(crate) fn collider_surface_material(&self, c: ColliderHandle, point: [f32; 3]) -> Option<u32> {
+        let m = self.materials.get(&c)?;
+        if m.len() == 1 {
+            return m.first().copied();
+        }
+        let co = self.w.colliders.get(c)?;
+        let ray = Ray::new((vec3(point) + Vector::Z * 4.0) * self.k, -Vector::Z);
+        if let Some(hit) = co.shape().cast_ray_and_get_normal(co.position(), &ray, 16.0 * self.k, true) {
+            if let Some(mat) = self.material_of(c, hit.subshape) {
+                return Some(mat);
+            }
+        }
+        m.first().copied()
     }
 }
 
@@ -1853,6 +2300,16 @@ impl Queries<'_> {
 
     /// Sweep a convex `shape` placed at `from` along `motion`; the first contact.
     pub fn sweep(&self, shape: &Shape, from: &Iso, motion: [f32; 3], filter: &Filter) -> Result<Option<SweepHit>, ConvertError> {
+        Ok(self.sweep_with_collider(shape, from, motion, filter)?.map(|(_, hit)| hit))
+    }
+
+    fn sweep_with_collider(
+        &self,
+        shape: &Shape,
+        from: &Iso,
+        motion: [f32; 3],
+        filter: &Filter,
+    ) -> Result<Option<(ColliderHandle, SweepHit)>, ConvertError> {
         let k = self.world.k;
         let (pose, shape) = probe(shape, from, k)?;
         let w = &self.world.w;
@@ -1887,14 +2344,81 @@ impl Queries<'_> {
         });
         Ok(hit.map(|(c, hit)| {
             let co = &self.world.w.colliders[c];
-            SweepHit {
-                owner: Owner::decode(co.user_data).expect("every collider has an owner"),
-                fraction: hit.time_of_impact,
-                // The hit collider's side of the hit is `witness1`/`normal1`, in world space.
-                point: arr3(hit.witness1 / k),
-                normal: arr3(hit.normal1),
-            }
+            (
+                c,
+                SweepHit {
+                    owner: Owner::decode(co.user_data).expect("every collider has an owner"),
+                    fraction: hit.time_of_impact,
+                    // The hit collider's side of the hit is `witness1`/`normal1`, in world space.
+                    point: arr3(hit.witness1 / k),
+                    normal: arr3(hit.normal1),
+                },
+            )
         }))
+    }
+
+    /// Sweep a vertical capsule standing on `from` (feet) to `to` (feet) with `radius` and
+    /// total `height` (game units). Returns derived travel distance, hit owner, contact
+    /// point/normal, and optional surface material [design: Code Mods 0.2 Phase 2B].
+    pub fn sweep_capsule(
+        &self,
+        from: [f32; 3],
+        to: [f32; 3],
+        radius: f32,
+        height: f32,
+        filter: &Filter,
+    ) -> Option<crate::movement_mod::CapsuleSweepHit> {
+        if !from.iter().all(|v| v.is_finite())
+            || !to.iter().all(|v| v.is_finite())
+            || !radius.is_finite()
+            || !height.is_finite()
+            || radius <= 1e-3
+            || radius > crate::movement_mod::MAX_CAPSULE_SWEEP_RADIUS
+            || height < 2.0 * radius
+            || height > crate::movement_mod::MAX_CAPSULE_SWEEP_RADIUS * 4.0
+        {
+            return None;
+        }
+        let motion = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        let motion_len = (motion[0] * motion[0] + motion[1] * motion[1] + motion[2] * motion[2]).sqrt();
+        if !motion_len.is_finite() || motion_len > crate::movement_mod::MAX_CAPSULE_SWEEP_LENGTH {
+            return None;
+        }
+        let half_seg = ((height - 2.0 * radius) * 0.5).max(0.0);
+        let shape = Shape::Capsule {
+            a: [0.0, 0.0, -half_seg],
+            b: [0.0, 0.0, half_seg],
+            radius,
+        };
+        let center_from = Iso {
+            translation: [from[0], from[1], from[2] + height * 0.5],
+            rotation: Iso::IDENTITY.rotation,
+        };
+        let (handle, hit) = self.sweep_with_collider(&shape, &center_from, motion, filter).ok()??;
+        let material = self.world.collider_surface_material(handle, hit.point).or_else(|| {
+            // Narrow surface follow-up along inward hit normal when hit point sits on a multi-material trimesh.
+            let n = hit.normal;
+            let nlen = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if nlen > 1e-4 {
+                let start = [
+                    hit.point[0] + n[0] / nlen * 2.0,
+                    hit.point[1] + n[1] / nlen * 2.0,
+                    hit.point[2] + n[2] / nlen * 2.0,
+                ];
+                let dir = [-n[0] / nlen, -n[1] / nlen, -n[2] / nlen];
+                self.ray(start, dir, 6.0, filter).and_then(|r| r.material)
+            } else {
+                None
+            }
+        });
+        Some(crate::movement_mod::CapsuleSweepHit {
+            owner: hit.owner,
+            distance: hit.fraction * motion_len,
+            fraction: hit.fraction,
+            point: hit.point,
+            normal: hit.normal,
+            material,
+        })
     }
 
     /// What would keep `c` from standing with its feet at `feet`, sorted: whatever its
@@ -1997,3 +2521,29 @@ mod query_refresh_tests;
 #[cfg(test)]
 #[path = "world_query_motion_tests.rs"]
 mod query_motion_tests;
+
+#[test]
+fn land_friction_updates_only_live_and_future_land() {
+    let mut world = PhysWorld::new(PhysParams::default());
+    let heights = vec![0.0; fnv_world::land::SIDE.pow(2)];
+    let grid = (1, 2);
+    let original = crate::terrain::collider(grid, &heights, world.k).build().friction();
+    world.add_terrain(grid, &heights);
+    let land = world.terrain[&grid];
+    assert_eq!(world.w.colliders[land].friction().to_bits(), original.to_bits());
+    assert!(world.add_static_box(42, [0.0; 3], [1.0; 3]));
+    world.w.insert_collider(ColliderBuilder::ball(1.0).friction(0.75), None);
+    world.set_actor_volume(7, crate::actors::HitVolume { feet: [0.0; 3], radius: 12.0, height: 80.0, dead: false });
+    let others: Vec<_> = world.w.colliders.iter().filter(|(h, _)| *h != land).map(|(h, c)| (h, c.friction().to_bits())).collect();
+    assert!(others.len() >= 3);
+    for (value, expected) in [(5.0, original * 2.0), (0.0, 0.0), (-2.0, 0.0), (f32::NAN, 0.0), (f32::INFINITY, 0.0), (2.5, original)] {
+        world.set_land_friction(value);
+        assert_eq!(world.w.colliders[land].friction().to_bits(), expected.to_bits());
+        for &(handle, bits) in &others {
+            assert_eq!(world.w.colliders[handle].friction().to_bits(), bits);
+        }
+    }
+    world.set_land_friction(1.25);
+    world.add_terrain(grid, &heights);
+    assert_eq!(world.w.colliders[world.terrain[&grid]].friction(), original * 0.5);
+}

@@ -498,6 +498,137 @@ pub fn font_units(units: f32) -> FontSize {
     FontSize::Vh(units * unit_scale() / 9.6)
 }
 
+/// The view's height in physical pixels and the physical pixels to a logical one, the bits
+/// of two `f32`s, kept by [`follow_view`] for [`line`].
+static VIEW_PX: AtomicU32 = AtomicU32::new(0);
+static VIEW_SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000);
+
+/// Keep the view's size for [`line`].
+pub fn follow_view(windows: Query<&Window, With<bevy::window::PrimaryWindow>>) {
+    if let Ok(w) = windows.single() {
+        VIEW_PX.store((w.physical_height() as f32).to_bits(), Ordering::Relaxed);
+        VIEW_SCALE.store(w.scale_factor().max(0.01).to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// A line's thickness of `units` as [`u`] makes it, but a whole number of the screen's
+/// pixels (at least one): a line 2 units thick is 2.25 pixels at 50% on a 4K view, and the
+/// layout's rounding made one side of a frame 2 pixels and the other 3, its corners a pixel
+/// apart [observed: playtest screenshots, 2026-11-27]. With a whole width a line's two
+/// edges round alike wherever it stands.
+pub fn line(units: f32) -> Val {
+    let (h, sf) = (f32::from_bits(VIEW_PX.load(Ordering::Relaxed)), f32::from_bits(VIEW_SCALE.load(Ordering::Relaxed)));
+    if h <= 0.0 {
+        return u(units);
+    }
+    Val::Px(line_pixels(units, unit_scale(), h) / sf)
+}
+
+/// The view's height in physical pixels as [`follow_view`] last saw it (0 before), and its
+/// physical pixels to a logical one.
+pub fn view_px() -> (f32, f32) {
+    (f32::from_bits(VIEW_PX.load(Ordering::Relaxed)), f32::from_bits(VIEW_SCALE.load(Ordering::Relaxed)))
+}
+
+/// [`line`]'s physical pixels for `units` at `scale` on a view `view_px` high.
+pub fn line_pixels(units: f32, scale: f32, view_px: f32) -> f32 {
+    (units * scale / 960.0 * view_px).round().max(1.0)
+}
+
+/// How dark the boxes behind the message boxes and the dialogue are (the Box Background
+/// row, 0 to 1), the bits of an `f32`: 0.7 by default, as Quick Loot's
+/// (`crate::quick_loot::backing`) [design: "the grey background is same as
+/// for our quickloot menu"]. Read only while the Menu Font row says Sharp: the game's font
+/// keeps upstream's backings (the row is greyed then, `settings_layout::NEEDS_CHOICE`).
+static BOX_BACKING: AtomicU32 = AtomicU32::new(0x3F33_3333);
+
+/// The boxes' darkness, 0 to 1 ([`BOX_BACKING`]).
+pub fn box_backing() -> f32 {
+    f32::from_bits(BOX_BACKING.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+}
+
+/// Set [`box_backing`].
+pub fn set_box_backing(v: f32) {
+    BOX_BACKING.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+}
+
+/// A box's backing: plain black at [`box_backing`], its edges sharp, as Quick Loot's.
+pub fn box_shade() -> Color {
+    Color::BLACK.with_alpha(box_backing())
+}
+
+/// Where the subtitles stand (the Subtitle Position row, 0 to 1, the bits of an `f32`): the
+/// middle of their lines that part of the view's height up from its foot, 0 the foot, 0.5 the
+/// middle, 1 the top; a fifth up by default [design: "make it 1-100% while
+/// 50% is the exact middle of the screen, 0 is bottom 100 is top spanning the whole height of
+/// the screen"; then "subtitle position 20 should be the new default"]. Read only while the
+/// Menu Font row says Sharp: the game's font keeps upstream's places (the row is greyed then,
+/// `settings_layout::NEEDS_CHOICE`).
+static SUBTITLE_PLACE: AtomicU32 = AtomicU32::new(0x3E4C_CCCD);
+
+/// The Subtitle Position row, 0 to 1.
+pub fn subtitle_place() -> f32 {
+    f32::from_bits(SUBTITLE_PLACE.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+}
+
+/// Set [`subtitle_place`].
+pub fn set_subtitle_place(v: f32) {
+    SUBTITLE_PLACE.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+}
+
+/// The room kept between the subtitles and the view's top or foot, in interface units: the
+/// safe zone's [documented: Fallout_default.ini `iSafeZoneY`, 15].
+pub const SUBTITLE_EDGE: f32 = 15.0;
+
+/// Where a block `height` units high (at `scale`) stands in a frame kept at `anchor_y` of the
+/// view (`menu_frame`: 0.5 its middle, 1 its foot): its top, in the frame's units, so that its
+/// middle is at [`subtitle_place`], and the whole block inside the view, [`SUBTITLE_EDGE`]
+/// from its top and foot.
+pub fn subtitle_top(height: f32, anchor_y: f32, scale: f32) -> f32 {
+    subtitle_top_at(subtitle_place(), height, anchor_y, scale)
+}
+
+/// [`subtitle_top`] for a row value `place`.
+pub fn subtitle_top_at(place: f32, height: f32, anchor_y: f32, scale: f32) -> f32 {
+    let s = scale.max(0.01);
+    // A part of the view's height, from its top, in the frame's units.
+    let units = |part: f32| (part - anchor_y * (1.0 - s)) * 960.0 / s;
+    let middle = units(1.0 - place.clamp(0.0, 1.0));
+    let (lowest, highest) = (units(0.0) + SUBTITLE_EDGE, units(1.0) - SUBTITLE_EDGE - height);
+    (middle - height / 2.0).min(highest).max(lowest)
+}
+
+/// The settings page's rows of [`box_backing`] and [`subtitle_place`], in `group`: greyed
+/// unless Menu Font is Sharp (`settings_layout::NEEDS_CHOICE`).
+pub fn box_rows(app: &mut App, group: &'static str) {
+    crate::settings::add_setting(
+        app,
+        crate::settings::Setting {
+            key: "box-background",
+            group,
+            label: "Box background",
+            note: "With Menu Font Sharp: how dark the box behind message boxes, the dialogue and the menus is. Quick Loot has its own.",
+            switches: "",
+            get: |_| false,
+            set: |_, _| {},
+            slider: Some(crate::settings::Slider { get: |_| box_backing(), set: |_, v| set_box_backing(v), min: 0.0, step: 0.05, shown: None }),
+        },
+    );
+    crate::settings::add_setting(
+        app,
+        crate::settings::Setting {
+            key: "subtitle-position",
+            group,
+            label: "Subtitle position",
+            note: "With Menu Font Sharp: where the subtitles and the dialogue's words stand, 0% the bottom of the screen, 50% the middle, 100% the top.",
+            switches: "",
+            get: |_| false,
+            set: |_, _| {},
+            slider: Some(crate::settings::Slider { get: |_| subtitle_place(), set: |_, v| set_subtitle_place(v), min: 0.0, step: 0.01, shown: None }),
+        },
+    );
+}
+
 /// Where a frame 960 units high (the original's view) stands from the view's top for its
 /// pieces to keep their distance from the view's top (`anchor` 0), middle (0.5) or bottom
 /// (1) at the scale [`u`] applies: `anchor × (100% − 960 units)`, 0 at the original's
@@ -776,6 +907,11 @@ pub struct VectorFace {
     pub em: f32,
     pub weight: u16,
     pub base: f32,
+    /// Drawn in capitals (the game's Futura Caps, `crate::vector_font::screen_face`).
+    pub caps: bool,
+    /// How far right of its place each line is drawn, in interface units: where the game
+    /// font's letters started (`crate::vector_font::ink_leads`); 0 for the menus' own faces.
+    pub shift: f32,
 }
 
 /// **The vector letters' dark glow** [design: owner 2026-11-15, second test: "the vanilla font
@@ -791,14 +927,57 @@ pub const GLOW_RINGS: [(f32, f32); 2] = [(0.045, 0.13), (0.095, 0.08)];
 pub const DROP: Vec2 = Vec2::new(0.045, 0.065);
 pub const DROP_ALPHA: f32 = 0.5;
 
-/// A dark copy of a vector line under it (its glow); recolouring passes it over.
+/// A dark copy of a vector line under it (its glow), with its ring's darkness at full alpha
+/// ([`GLOW_RINGS`]); recolouring passes it over.
 #[derive(Component)]
-pub struct Halo;
+pub struct Halo(pub f32);
 
 /// A vector line's [`TextShadow`] offset as a part of its em; [`glow_offsets`] turns it into
 /// the logical pixels the shadow takes.
 #[derive(Component, Clone, Copy)]
 pub struct TextGlow(pub Vec2);
+
+/// A vector line's node: the alpha of its words its glow was last made for. A screen that
+/// fades or dims its words sets their `TextColor` alone; [`glow_follows_ink`] makes the glow
+/// and the drop shadow follow, so faded words leave no dark copies behind.
+#[derive(Component, Clone, Copy)]
+pub struct GlowInk(pub f32);
+
+/// Each vector line whose words' alpha changed: its glow's copies and shadows, and the words'
+/// drop shadow, at that alpha (module notes of [`GLOW_RINGS`]); a copy a screen recoloured
+/// with its words (a recolouring of every text under a node) black again. After the screens'
+/// own systems.
+#[allow(clippy::type_complexity)]
+pub fn glow_follows_ink(
+    mut lines: Query<(&mut GlowInk, &Children)>,
+    words: Query<(&TextColor, &ChildOf), (Changed<TextColor>, Without<Halo>)>,
+    mut halos: Query<(&Halo, &mut TextColor, &mut bevy::ui::widget::TextShadow, &ChildOf)>,
+    mut shadows: Query<&mut bevy::ui::widget::TextShadow, Without<Halo>>,
+) {
+    for (color, parent) in &words {
+        let Ok((mut glow, children)) = lines.get_mut(parent.parent()) else { continue };
+        let ink = color.0.alpha();
+        if (ink - glow.0).abs() < 1e-3 {
+            continue;
+        }
+        glow.0 = ink;
+        for child in children.iter() {
+            if let Ok(mut s) = shadows.get_mut(child) {
+                s.color.set_alpha(DROP_ALPHA * ink);
+            }
+        }
+    }
+    for (ring, mut c, mut s, parent) in &mut halos {
+        let Ok((glow, _)) = lines.get(parent.parent()) else { continue };
+        let dark = Color::BLACK.with_alpha(ring.0 * glow.0);
+        if c.0 != dark {
+            c.0 = dark;
+        }
+        if s.color.alpha() != dark.alpha() {
+            s.color.set_alpha(dark.alpha());
+        }
+    }
+}
 
 /// Set each glowing line's shadow offset from its laid-out height (one em, its line height
 /// being the font's size). After the UI's layout.
@@ -1012,6 +1191,56 @@ pub fn face(path: &str, stand_in: Font, data: Option<&GameData>, images: &mut As
         warn!("interface: drawn without the game's font {path}");
         Face { font: stand_in, image: None, vector: None }
     })
+}
+
+/// [`face`] for a screen drawn over the view (the HUD, a menu, a minigame): in the sharp font
+/// while the Menu Font row says Sharp (`crate::vector_font::screen_face`). The Pip-Boy's pages
+/// and the terminals, screens in the world, keep [`face`].
+pub fn screen_face(path: &str, stand_in: Font, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool) -> Face {
+    let raster = face(path, stand_in, data, images, bc);
+    crate::vector_font::screen_face(raster, path, images)
+}
+
+/// Whether the screens' letters changed (`crate::vector_font::letters`) since `seen`, which
+/// is now the count: a screen that drew its words keyed by what they say draws them again.
+pub fn letters_changed(seen: &mut u32) -> bool {
+    let now = crate::vector_font::letters();
+    std::mem::replace(seen, now) != now
+}
+
+/// What a screen keeps made from its faces (the faces themselves, mostly): made again when
+/// the letters changed since ([`letters_changed`]).
+pub struct Kept<T> {
+    at: u32,
+    value: Option<T>,
+}
+
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        Kept { at: 0, value: None }
+    }
+}
+
+impl<T> Kept<T> {
+    /// The value, made by `make` the first time and again after the letters changed.
+    pub fn get_or_make(&mut self, make: impl FnOnce() -> T) -> &mut T {
+        let now = crate::vector_font::letters();
+        if self.at != now {
+            self.value = None;
+            self.at = now;
+        }
+        self.value.get_or_insert_with(make)
+    }
+
+    /// The value as made, stale or not.
+    pub fn get(&self) -> Option<&T> {
+        self.value.as_ref()
+    }
+
+    /// Whether there is none, or it was made before the letters changed.
+    pub fn stale(&self) -> bool {
+        self.value.is_none() || self.at != crate::vector_font::letters()
+    }
 }
 
 /// The INI's fonts by number, font n at `n - 1` [documented: Fallout_default.ini
@@ -1257,12 +1486,14 @@ fn draw_marked(
             run.glyphs.clear();
         }
     };
+    // A sharp line's runs are drawn `shift` right (`VectorFace::shift`): its pictures with them.
+    let shift = face.vector.as_ref().map_or(0.0, |v| v.shift);
     for &placed in &line.glyphs {
         let mut native = placed;
         if face.font.needs_cjk_fallback(placed.ch) {
             if let Some((key, glyph)) = crate::cjk_font::lookup(placed.ch, face.font.size) {
                 flush(p, &mut run, start);
-                set_cjk_glyph(p, key, glyph, x + placed.x, base, 1.0, color, mark.clone());
+                set_cjk_glyph(p, key, glyph, x + shift + placed.x, base, 1.0, color, mark.clone());
                 continue;
             }
             native.ch = '?';
@@ -1286,6 +1517,7 @@ fn set_bevy_line(
     mark: impl Bundle,
 ) {
     if let Some(v) = &face.vector {
+        let text = if v.caps { text.to_uppercase() } else { text };
         // The line's text in the vector font, its baseline on `base`: Bevy lays it out at the
         // screen's resolution, without kerning or ligatures so it is as wide as `face.font`
         // measured it (`crate::vector_font`), in one line.
@@ -1293,7 +1525,12 @@ fn set_bevy_line(
         let layout = (bevy::text::LineHeight::RelativeToFont(1.0), TextLayout::new(Justify::Left, LineBreak::NoWrap));
         let shadow = |part: Vec2, alpha: f32| (TextGlow(part), bevy::ui::widget::TextShadow { offset: Vec2::ZERO, color: Color::BLACK.with_alpha(alpha) });
         let ink = color.alpha();
-        p.spawn((Node { position_type: PositionType::Absolute, left: u(x), top: u(base - v.base), ..default() }, Pickable::IGNORE)).with_children(|n| {
+        p.spawn((Node { position_type: PositionType::Absolute, left: u(x + v.shift), top: u(base - v.base), ..default() }, Pickable::IGNORE, GlowInk(ink))).with_children(|n| {
+            // Dark words (black on a lit bar) have no dark glow round them.
+            if dark_ink(color) {
+                n.spawn((Text::new(text), font, layout, TextColor(color), mark));
+                return;
+            }
             // The glow (module notes of `GLOW_RINGS`): each copy off one way, its shadow the
             // other way; the outer ring first, under the inner.
             for (r, alpha) in GLOW_RINGS.into_iter().rev() {
@@ -1307,7 +1544,7 @@ fn set_bevy_line(
                         layout,
                         TextColor(dark),
                         shadow(-2.0 * at, alpha * ink),
-                        Halo,
+                        Halo(alpha),
                         Pickable::IGNORE,
                     ));
                 }
@@ -1320,6 +1557,13 @@ fn set_bevy_line(
             n.spawn((Text::new(text), TextFont { font_size: font_units(size), ..default() }, TextColor(color), mark));
         });
     }
+}
+
+/// Whether words of `color` are dark (black words on a lit bar): no dark glow round them
+/// ([`GLOW_RINGS`]).
+pub fn dark_ink(color: Color) -> bool {
+    let c = color.to_srgba();
+    0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue < 0.25
 }
 
 /// Draw one bitmap glyph starting at `x` and standing on `base`. Its offsets and ink
@@ -1646,7 +1890,8 @@ pub fn scaled_face(face: &Face, k: f32) -> Face {
     for g in &mut font.glyphs {
         (g.width, g.height, g.before, g.after, g.ascent) = (g.width * k, g.height * k, g.before * k, g.after * k, g.ascent * k);
     }
-    let vector = face.vector.clone().map(|v| VectorFace { em: v.em * k, base: v.base * k, ..v });
+    // The sharp lines' start shift is in interface units too: scaled with the letters.
+    let vector = face.vector.clone().map(|v| VectorFace { em: v.em * k, base: v.base * k, shift: v.shift * k, ..v });
     Face { font, image: face.image.clone(), vector }
 }
 

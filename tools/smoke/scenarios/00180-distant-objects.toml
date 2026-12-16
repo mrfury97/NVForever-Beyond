@@ -1,0 +1,23 @@
+[[scenario]]
+name = "distant-objects"
+source = "[design, #3014] docs/design/graphics-enhanced.md §3.21 (engine/nvforever/src/distant_objects.rs): started with --graphics-only distant-objects-12 at Goodsprings noon, the distant objects come on at a reach of 12 cells once, and the exit summary counts the cells judged and the references drawn beyond the loaded cells, without a rendering or validation error. Whether they sit where the LOD leaves holes, with no doubling, is checked in pictures by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/distant_objects.rs", "engine/nvforever/src/lod.rs", "crates/fnv-world/tests/visible_when_distant.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "distant-objects-12"]
+run_seconds = 30
+order = [[
+  { text = "distant objects: reach 12 cells (ratio", label = "the distant objects come on at 12 cells from the start" },
+  { re = 'distant objects summary: (?P<n>\d+) cells', range = [1, 2000], label = "the exit summary: cells out to 12 cells judged (at most 600 around a player standing still)" },
+]]
+expect = [
+  { re = 'graphics: .*distant objects 12 cells', label = "the graphics line names the distant objects" },
+  { text = "distant objects: reach 12 cells (ratio", count = 1, label = "the distant objects on once" },
+  { re = 'distant objects summary: \d+ cells, (?P<n>\d+) drawn', range = [1, 1000000], label = "the distant objects drew references the LOD leaves out" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the distant objects" },
+  { text = "Shader validation error", label = "a shader of the distant objects that does not validate" },
+  { text = "Validation Error", label = "a graphics API validation error with the distant objects on from the start" },
+  { text = "panicked", label = "a panic with the distant objects on from the start" },
+]

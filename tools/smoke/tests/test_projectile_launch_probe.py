@@ -17,7 +17,7 @@ from smoke.scenarios import load  # noqa: E402
 
 class ProjectileLaunchProbeTests(unittest.TestCase):
     def scenario(self):
-        suite = load(HERE / "scenarios.toml")
+        suite = load(HERE / "scenarios")
         return suite, suite.by_name()["projectile-launch-physical-session-traits"]
 
     def test_actual_launch_delivers_loaded_editor_id_and_exact_owned_home(self):
@@ -27,14 +27,16 @@ class ProjectileLaunchProbeTests(unittest.TestCase):
             out = Path(temporary)
             home = out / "b42-launch-probe-home"
             home.mkdir()
-            (home / "owned-input.txt").write_text("authored launch boundary", encoding="utf-8")
+            # Left by an earlier run: the run starts the home empty (#7338).
+            (home / "owned-input.txt").write_text("from an earlier run", encoding="utf-8")
             child = out / "record.py"
             child.write_text(
                 "import json, os\nfrom pathlib import Path\n"
                 "home = Path(os.environ['NVFOREVER_HOME']).resolve()\n"
                 "print(json.dumps({'aid': os.environ.get('NVF_PLAY_TEST_PROJECTILE_LAUNCH'), "
                 "'home': str(home), 'cwd': os.getcwd(), "
-                "'input': (home / 'owned-input.txt').read_text(encoding='utf-8')}))\n",
+                "'input': (home / 'owned-input.txt').read_text(encoding='utf-8') "
+                "if (home / 'owned-input.txt').is_file() else None}))\n",
                 encoding="utf-8")
             if os.name == "nt":
                 exe = out / "record.cmd"
@@ -51,8 +53,11 @@ class ProjectileLaunchProbeTests(unittest.TestCase):
             self.assertEqual(actual["aid"], "Weap10mmPistol")
             self.assertEqual(Path(actual["home"]), home.resolve())
             self.assertEqual(Path(actual["cwd"]), out.resolve())
-            self.assertEqual(actual["input"], "authored launch boundary")
+            self.assertIsNone(actual["input"], "the earlier run's file is gone")
             self.assertFalse((home / "saves").exists())
+            # Within the run the home is kept: the next launch reads what is put there.
+            home.mkdir(exist_ok=True)
+            (home / "owned-input.txt").write_text("authored launch boundary", encoding="utf-8")
             # The inherited aid cannot opt an ordinary launch into weapon use.
             ordinary = dataclasses.replace(launch, name="ordinary-probe-neighbor",
                 env={key: value for key, value in launch.env.items()
@@ -62,6 +67,7 @@ class ProjectileLaunchProbeTests(unittest.TestCase):
             self.assertEqual((code, error), (0, ""))
             actual = json.loads((out / f"{ordinary.name}.log").read_text(encoding="utf-8"))
             self.assertIsNone(actual["aid"])
+            self.assertEqual(actual["input"], "authored launch boundary")
             self.assertEqual((home / "owned-input.txt").read_text(encoding="utf-8"),
                              "authored launch boundary")
 

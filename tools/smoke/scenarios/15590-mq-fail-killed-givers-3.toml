@@ -1,0 +1,30 @@
+[[scenario]]
+name = "mq-fail-killed-givers-3"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-killed-givers-3.actions.json: fail paths, quest givers killed before their quests (3): Francine Garret, Julie Farkas, Captain Curtis and Frank Weathers"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-killed-givers-3.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-killed-givers-3.actions.json"]]
+expect = [
+  { json = "observations.?label=fail: VFSDebtCollector 0.stage", equals = 0, label = "fail-killed-givers-3, fail: VFSDebtCollector 0: stage = 0" },
+  { json = "observations.?label=fail: VFSDebtCollector 0.done.0", equals = true, label = "fail-killed-givers-3, fail: VFSDebtCollector 0: done.0 = true" },
+  { json = "observations.?label=fail: VFSDebtCollector 0.failed", equals = true, label = "fail-killed-givers-3, fail: VFSDebtCollector 0: failed = true" },
+  { json = "observations.?label=fail: VFSHighTimes 0.stage", equals = 0, label = "fail-killed-givers-3, fail: VFSHighTimes 0: stage = 0" },
+  { json = "observations.?label=fail: VFSHighTimes 0.done.0", equals = true, label = "fail-killed-givers-3, fail: VFSHighTimes 0: done.0 = true" },
+  { json = "observations.?label=fail: VFSHighTimes 0.failed", equals = true, label = "fail-killed-givers-3, fail: VFSHighTimes 0: failed = true" },
+  { json = "observations.?label=fail: VMS47 30.stage", equals = 30, label = "fail-killed-givers-3, fail: VMS47 30: stage = 30" },
+  { json = "observations.?label=fail: VMS47 30.done.30", equals = true, label = "fail-killed-givers-3, fail: VMS47 30: done.30 = true" },
+  { json = "observations.?label=fail: VMS47 30.failed", equals = true, label = "fail-killed-givers-3, fail: VMS47 30: failed = true" },
+  { json = "observations.?label=fail: VMS24 110.stage", equals = 110, label = "fail-killed-givers-3, fail: VMS24 110: stage = 110" },
+  { json = "observations.?label=fail: VMS24 110.done.110", equals = true, label = "fail-killed-givers-3, fail: VMS24 110: done.110 = true" },
+  { json = "observations.?label=fail: VMS24 110.failed", equals = true, label = "fail-killed-givers-3, fail: VMS24 110: failed = true" },
+  { json = "observations.?label=fail: VMS08 255.stage", equals = 255, label = "fail-killed-givers-3, fail: VMS08 255: stage = 255" },
+  { json = "observations.?label=fail: VMS08 255.done.255", equals = true, label = "fail-killed-givers-3, fail: VMS08 255: done.255 = true" },
+  { json = "observations.?label=fail: VMS08 255.failed", equals = true, label = "fail-killed-givers-3, fail: VMS08 255: failed = true" },
+  { json = "observations.?label=fail: vCCLeftMyHeart 0.stage", equals = 0, label = "fail-killed-givers-3, fail: vCCLeftMyHeart 0: stage = 0" },
+  { json = "observations.?label=fail: vCCLeftMyHeart 0.done.0", equals = true, label = "fail-killed-givers-3, fail: vCCLeftMyHeart 0: done.0 = true" },
+  { json = "observations.?label=fail: vCCLeftMyHeart 0.failed", equals = true, label = "fail-killed-givers-3, fail: vCCLeftMyHeart 0: failed = true" },
+  { json = "steps.*.error", count = 0, label = "fail-killed-givers-3: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-killed-givers-3: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

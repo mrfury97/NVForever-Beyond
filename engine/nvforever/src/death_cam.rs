@@ -397,7 +397,7 @@ pub(crate) fn clear(phys: &mut PhysState, from: Vec3, to: Vec3) -> Vec3 {
         return to;
     }
     let filter = fnv_phys::Filter {
-        exclude_layers: fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()),
+        exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()),
         // The ragdoll's own bodies and loose clutter.
         no_dynamic: true,
         ..Default::default()

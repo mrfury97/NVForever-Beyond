@@ -1,0 +1,18 @@
+[[scenario]]
+name = "look-sensitivity-write"
+source = "owner 2026-11-03 (#1451): Invert Y and a sensitivity slider (as the sound sliders) on the settings page's Controls tab, Mouse Sensitivity with keyboard and mouse and Stick Sensitivity with a controller, kept apart; NVForever's own range (25%-300% of the game's, floor 5% since #1632); the first half of a round trip (look-sensitivity-read starts in the same home), run them together"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVFOREVER_HOME = "look-sensitivity-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:17", NVF_PLAY_TEST_SETTINGS = "10.5:controls,11:device:Keyboard and Mouse,11.5:invert:0,12:sensitivity:100,12.2:vertical:100,12.3:aim-sensitivity:100,12.5:invert:1,13:sensitivity:150,13.5:vertical:80,13.7:aim-sensitivity:60,14:device:Controller,14.5:sensitivity:100,14.7:vertical:100,14.8:aim-sensitivity:100,15:sensitivity:50,15.5:vertical:120,15.7:aim-sensitivity:150" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 19
+expect = [
+  { text = "controls: invert Y on", label = "the Invert Y row turns the vertical look over" },
+  { text = "controls: mouse sensitivity 150% (0.0030)", label = "the Mouse Sensitivity slider sets the mouse's as a percentage of the game's" },
+  { text = "controls: stick sensitivity 50%", label = "with a controller the slider is Stick Sensitivity, set apart from the mouse's" },
+  { text = "controls: mouse vertical sensitivity 80%", label = "the Vertical Sensitivity row sets the mouse's vertical look as a percentage of its horizontal (#2201)" },
+  { text = "controls: stick vertical sensitivity 120%", label = "with a controller the Vertical Sensitivity row is the stick's own (#2201)" },
+  { text = "controls: mouse aim sensitivity 60%", label = "the Aim Sensitivity row sets the mouse's look while aiming (owner 2026-11-15)" },
+  { text = "controls: stick aim sensitivity 150%", label = "with a controller the Aim Sensitivity row is the stick's own" },
+]
+order = [["controls: invert Y off", "controls: invert Y on", "controls: mouse sensitivity 150%", "controls: mouse vertical sensitivity 80%", "controls: mouse aim sensitivity 60%", "controls: input device Controller", "controls: stick sensitivity 50%", "controls: stick vertical sensitivity 120%", "controls: stick aim sensitivity 150%"]]

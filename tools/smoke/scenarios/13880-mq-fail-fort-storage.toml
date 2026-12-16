@@ -1,0 +1,23 @@
+[[scenario]]
+name = "mq-fail-fort-storage"
+kind = "tool"
+source = "the headless main-quest branch walkthrough crates/fnv-game/walkthrough/fail-fort-storage.actions.json: the Fort's player storage robbed (its OnOpen: VMQ02 110, VMQCaesarFail 5), Caesar killed for the chip, Yes Man's plan starts VMQYesMan01 and 02"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-fort-storage.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-fort-storage.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMQ02 1 (sent to the Fort).found", equals = true, label = "fail-fort-storage, milestone: VMQ02 1 (sent to the Fort): found = true" },
+  { json = "observations.?label=milestone: VMQ02 2 (at the Fort).found", equals = true, label = "fail-fort-storage, milestone: VMQ02 2 (at the Fort): found = true" },
+  { json = "observations.?label=milestone: gear confiscated.running", equals = true, label = "fail-fort-storage, milestone: gear confiscated: running = true" },
+  { json = "observations.?label=milestone: gear confiscated.var.bFortEquipmentStored", equals = 1.0, label = "fail-fort-storage, milestone: gear confiscated: var.bFortEquipmentStored = 1.0" },
+  { json = "observations.?label=fail: VMQ02 110 (the Legion turns hostile).failed", equals = true, label = "fail-fort-storage, fail: VMQ02 110 (the Legion turns hostile): failed = true" },
+  { json = "observations.?label=fail: VMQ02 110 (the Legion turns hostile).done.110", equals = true, label = "fail-fort-storage, fail: VMQ02 110 (the Legion turns hostile): done.110 = true" },
+  { json = "observations.?label=fail: VMQ02 110 (the Legion turns hostile).stage", equals = 110, label = "fail-fort-storage, fail: VMQ02 110 (the Legion turns hostile): stage = 110" },
+  { json = "observations.?label=milestone: the chip taken back from Caesar.count", equals = 1, label = "fail-fort-storage, milestone: the chip taken back from Caesar: count = 1" },
+  { json = "observations.?label=milestone: VMQYesMan02 started.running", equals = true, label = "fail-fort-storage, milestone: VMQYesMan02 started: running = true" },
+  { json = "observations.?label=milestone: VMQYesMan02 started.objective.20.displayed", equals = true, label = "fail-fort-storage, milestone: VMQYesMan02 started: objective.20.displayed = true" },
+  { json = "observations.?label=final: VMQYesMan01 started after the Legion's fail.stage", equals = 0, label = "fail-fort-storage, final: VMQYesMan01 started after the Legion's fail: stage = 0" },
+  { json = "observations.?label=final: VMQYesMan01 started after the Legion's fail.running", equals = true, label = "fail-fort-storage, final: VMQYesMan01 started after the Legion's fail: running = true" },
+  { json = "observations.?label=final: VMQYesMan01 started after the Legion's fail.objective.50.displayed", equals = true, label = "fail-fort-storage, final: VMQYesMan01 started after the Legion's fail: objective.50.displayed = true" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the fail paths, their ways on and the stalls are in the fails report (handoff doc section to be added by the coordinator)"

@@ -19,7 +19,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::extract::{self, all, first, global, has_flag, int, local_fid, num, text, Issues};
-use crate::form::FormId;
+use crate::form::{FormId, FormMap};
 use crate::forms::ser_sig;
 
 /// Record flag 0x400 on references: "Persistent" [documented: GECK wiki GetReferenceFlag,
@@ -205,6 +205,12 @@ pub struct PlacedRef {
     /// traps.md §2] (not written to JSON).
     #[serde(skip)]
     pub parent_activate_only: bool,
+    /// XIBS "Ignored By Sandbox": sandboxing actors do not use this reference
+    /// [documented: xEdit wbDefinitionsFNV.pas REFR; GECK wiki Reference, which adds that
+    /// it "appears not to work" in New Vegas; design: honoured here, #7351, observer
+    /// check 7351-ignored-by-sandbox] (not written to JSON).
+    #[serde(skip)]
+    pub ignored_by_sandbox: bool,
     /// XATO Activation Prompt: the text under the crosshair in place of the action
     /// (docs/spec-notes/cells-refs.md §3) (not written to JSON).
     #[serde(skip)]
@@ -248,9 +254,220 @@ impl PlacedRef {
 
 pub const REF_SIGS: &[&[u8; 4]] = &[b"REFR", b"ACHR", b"ACRE", b"PGRE"];
 
+/// The placement fields needed to walk an enable chain without touching cold records.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct PlacedHot {
+    pub(crate) parent_slot: u32,
+    pub(crate) parent_id: FormId,
+    pub(crate) flags: u8,
+}
+
+impl PlacedHot {
+    pub(crate) const NO_SLOT: u32 = u32::MAX;
+    pub(crate) const DISABLED: u8 = 1;
+    pub(crate) const HAS_PARENT: u8 = 2;
+    pub(crate) const OPPOSITE: u8 = 4;
+    pub(crate) const POP_IN: u8 = 8;
+}
+
+const _: () = assert!(std::mem::size_of::<PlacedHot>() == 12);
+
+/// The placed references by record type ([`PlacedRefs::of_sig`],
+/// [`PlacedRefs::persistent_of_sig`]), each list in FormID order.
+#[derive(Default)]
+struct SigIndex {
+    all: HashMap<[u8; 4], Vec<FormId>>,
+    /// Only those whose record makes them persistent: the Persistent flag
+    /// ([`FLAG_PERSISTENT`]) or a place in a persistent-children group.
+    persistent: HashMap<[u8; 4], Vec<FormId>>,
+}
+
+/// Ordered placement storage. The map-style accessors also support fixture edits.
+#[derive(Default)]
+pub struct PlacedRefs {
+    keys: Vec<FormId>,
+    entries: Vec<PlacedRef>,
+    index: FormMap<u32>,
+    hot: std::sync::OnceLock<Vec<PlacedHot>>,
+    /// [design] Built on first use and dropped by every edit, like `hot`.
+    by_sig: std::sync::OnceLock<SigIndex>,
+}
+
+impl Clone for PlacedRefs {
+    fn clone(&self) -> Self {
+        Self {
+            keys: self.keys.clone(),
+            entries: self.entries.clone(),
+            index: self.index.clone(),
+            hot: std::sync::OnceLock::new(),
+            by_sig: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+type PlacedIter<'a> = std::iter::Zip<std::slice::Iter<'a, FormId>, std::slice::Iter<'a, PlacedRef>>;
+
+impl PlacedRefs {
+    pub fn iter(&self) -> PlacedIter<'_> {
+        self.keys.iter().zip(&self.entries)
+    }
+
+    pub fn values(&self) -> std::slice::Iter<'_, PlacedRef> {
+        self.entries.iter()
+    }
+
+    pub fn keys(&self) -> std::slice::Iter<'_, FormId> {
+        self.keys.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn contains_key(&self, id: &FormId) -> bool {
+        self.index.contains_key(id)
+    }
+
+    #[inline]
+    pub fn get(&self, id: &FormId) -> Option<&PlacedRef> {
+        Some(&self.entries[*self.index.get(id)? as usize])
+    }
+
+    pub fn get_mut(&mut self, id: &FormId) -> Option<&mut PlacedRef> {
+        let slot = *self.index.get(id)? as usize;
+        self.hot.take();
+        self.by_sig.take();
+        Some(&mut self.entries[slot])
+    }
+
+    /// The placed references of record type `sig` (REFR, ACHR, ACRE …), in FormID order:
+    /// the same as a walk of [`PlacedRefs::iter`] keeping that type, without the walk.
+    /// Scripts ask for these every few frames, and a walk touches every placed reference
+    /// of the load order [observed: 2026-12-12, the script profiler, 244 plugins:
+    /// GetActorsByProcessingLevel and GetLoadedTypeArray walking every placed reference].
+    pub fn of_sig(&self, sig: &[u8; 4]) -> &[FormId] {
+        self.sig_index().all.get(sig).map_or(&[], Vec::as_slice)
+    }
+
+    /// The placed references of record type `sig` whose record makes them persistent
+    /// (the Persistent flag or a persistent-children group), in FormID order. Run-time
+    /// changes (SetPersistent) are not in it: the caller applies those.
+    pub fn persistent_of_sig(&self, sig: &[u8; 4]) -> &[FormId] {
+        self.sig_index().persistent.get(sig).map_or(&[], Vec::as_slice)
+    }
+
+    fn sig_index(&self) -> &SigIndex {
+        self.by_sig.get_or_init(|| {
+            let mut ix = SigIndex::default();
+            for (&id, p) in self.iter() {
+                ix.all.entry(p.sig).or_default().push(id);
+                if p.flags & FLAG_PERSISTENT != 0 || p.in_persistent_group {
+                    ix.persistent.entry(p.sig).or_default().push(id);
+                }
+            }
+            ix
+        })
+    }
+
+    fn reindex_from(&mut self, start: usize) {
+        for (slot, &id) in self.keys.iter().enumerate().skip(start) {
+            self.index.insert(id, u32::try_from(slot).expect("placement slot overflow"));
+        }
+    }
+
+    pub fn insert(&mut self, id: FormId, value: PlacedRef) -> Option<PlacedRef> {
+        if let Some(entry) = self.get_mut(&id) {
+            return Some(std::mem::replace(entry, value));
+        }
+        self.hot.take();
+        self.by_sig.take();
+        let slot = if self.keys.last().is_none_or(|&last| last < id) {
+            self.keys.len()
+        } else {
+            self.keys.binary_search(&id).expect_err("new placement key")
+        };
+        self.keys.insert(slot, id);
+        self.entries.insert(slot, value);
+        self.reindex_from(slot);
+        None
+    }
+
+    pub fn remove(&mut self, id: &FormId) -> Option<PlacedRef> {
+        let slot = self.index.remove(id)? as usize;
+        self.hot.take();
+        self.by_sig.take();
+        self.keys.remove(slot);
+        let value = self.entries.remove(slot);
+        self.reindex_from(slot);
+        Some(value)
+    }
+
+    fn hot_rows(&self) -> &[PlacedHot] {
+        self.hot.get_or_init(|| {
+            self.entries.iter().map(|p| {
+                let mut row = PlacedHot {
+                    parent_slot: PlacedHot::NO_SLOT,
+                    parent_id: FormId(0),
+                    flags: if p.initially_disabled() { PlacedHot::DISABLED } else { 0 },
+                };
+                if let Some(parent) = p.enable_parent {
+                    row.parent_id = parent.reference;
+                    row.parent_slot = self.index.get(&parent.reference).copied().unwrap_or(PlacedHot::NO_SLOT);
+                    row.flags |= PlacedHot::HAS_PARENT;
+                    if parent.opposite {
+                        row.flags |= PlacedHot::OPPOSITE;
+                    }
+                    if parent.pop_in {
+                        row.flags |= PlacedHot::POP_IN;
+                    }
+                }
+                row
+            }).collect()
+        })
+    }
+}
+
+impl Extend<(FormId, PlacedRef)> for PlacedRefs {
+    fn extend<T: IntoIterator<Item = (FormId, PlacedRef)>>(&mut self, iter: T) {
+        for (id, value) in iter {
+            self.insert(id, value);
+        }
+    }
+}
+
+impl FromIterator<(FormId, PlacedRef)> for PlacedRefs {
+    fn from_iter<T: IntoIterator<Item = (FormId, PlacedRef)>>(iter: T) -> Self {
+        let mut refs = Self::default();
+        refs.extend(iter);
+        refs
+    }
+}
+
+impl std::ops::Index<&FormId> for PlacedRefs {
+    type Output = PlacedRef;
+
+    fn index(&self, id: &FormId) -> &PlacedRef {
+        self.get(id).expect("no entry found for key")
+    }
+}
+
+impl<'a> IntoIterator for &'a PlacedRefs {
+    type Item = (&'a FormId, &'a PlacedRef);
+    type IntoIter = PlacedIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 #[derive(Default)]
 pub struct RefTable {
-    pub refs: BTreeMap<FormId, PlacedRef>,
+    pub refs: PlacedRefs,
     /// Lower-case Editor ID -> reference.
     pub edids: HashMap<String, FormId>,
     /// References by cell, in FormID order.
@@ -406,6 +623,9 @@ impl RefTable {
                 t.world_persistent.insert(FormId(*w), FormId(c));
             }
         }
+        t.refs.keys.reserve(loaded.len());
+        t.refs.entries.reserve(loaded.len());
+        t.refs.index.reserve(loaded.len());
         for (pr, deleted, issues) in loaded {
             t.issues.merge(issues);
             t.deleted += deleted as u64;
@@ -437,6 +657,7 @@ impl RefTable {
                 t.refs.insert(pr.id, pr);
             }
         }
+        t.refs.hot_rows();
         t
     }
 
@@ -517,8 +738,24 @@ impl RefTable {
         self.cell_edids.get(&edid.to_ascii_lowercase()).copied()
     }
 
+    #[inline]
     pub fn get(&self, id: FormId) -> Option<&PlacedRef> {
         self.refs.get(&id)
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&FormId, &PlacedRef)> + ExactSizeIterator {
+        self.refs.iter()
+    }
+
+    #[inline]
+    pub(crate) fn hot(&self, id: FormId) -> Option<(u32, PlacedHot)> {
+        let slot = *self.refs.index.get(&id)?;
+        Some((slot, self.hot_at(slot)))
+    }
+
+    #[inline]
+    pub(crate) fn hot_at(&self, slot: u32) -> PlacedHot {
+        self.refs.hot_rows()[slot as usize]
     }
 
     pub fn by_edid(&self, edid: &str) -> Option<FormId> {
@@ -680,6 +917,7 @@ fn load_ref(
             .filter_map(|v| Some(ActivateParent { reference: fid(v.get("reference"), "XAPR", issues)?, delay: num(v, "delay").unwrap_or(0.0) as f32 }))
             .collect(),
         parent_activate_only: first(&d, b"XAPD").is_some_and(truthy),
+        ignored_by_sandbox: first(&d, b"XIBS").is_some(),
         prompt: first(&d, b"XATO").and_then(text).filter(|t| !t.trim().is_empty()),
         radiation: first(&d, b"XRAD").and_then(serde_json::Value::as_f64).map(|x| x as f32),
         radius: first(&d, b"XRDS").and_then(serde_json::Value::as_f64).map(|x| x as f32),
@@ -720,6 +958,68 @@ mod tests {
         assert_eq!(lock(50, true).level_at(0), 50);
     }
 
+    #[test]
+    fn placed_refs_clone_preserves_entries_and_lookup_parity() {
+        let mk = |id: u32, parent: Option<u32>| PlacedRef {
+            id: FormId(id),
+            sig: *b"REFR",
+            edid: Some(format!("Ref{id:X}")),
+            base: FormId(0x100 + id),
+            cell: Some(FormId(0x10)),
+            stored_in: Some(FormId(0x10)),
+            plugin: 0,
+            flags: if id == 0x20 { FLAG_INITIALLY_DISABLED } else { 0 },
+            in_persistent_group: false,
+            pos: [id as f32, 0.0, 0.0],
+            rot: [0.0; 3],
+            scale: None,
+            count: None,
+            ammo: None,
+            health: None,
+            owner: None,
+            lock: None,
+            teleport: None,
+            enable_parent: parent.map(|p| EnableParent { reference: FormId(p), opposite: true, pop_in: false }),
+            linked: None,
+            patrol_idle: None,
+            patrol_topic: None,
+            merchant_container: None,
+            marker_reputation: None,
+            open_by_default: false,
+            primitive: None,
+            activate_parents: Vec::new(),
+            parent_activate_only: false, ignored_by_sandbox: false,
+            prompt: None,
+            radiation: None,
+            radius: None,
+            encounter_zone: None,
+            level_modifier: None,
+            map_marker: None,
+            radio: None,
+        };
+        let mut refs = PlacedRefs::default();
+        refs.insert(FormId(0x30), mk(0x30, Some(0x20)));
+        refs.insert(FormId(0x10), mk(0x10, None));
+        refs.insert(FormId(0x20), mk(0x20, None));
+        // Warm the hot cache before cloning to verify the clone resets and rebuilds it cleanly.
+        assert_eq!(refs.hot_rows().len(), 3);
+
+        let mut cloned = refs.clone();
+        assert_eq!(cloned.len(), refs.len());
+        assert_eq!(cloned.keys().copied().collect::<Vec<_>>(), vec![FormId(0x10), FormId(0x20), FormId(0x30)]);
+        for (id, entry) in &refs {
+            assert!(cloned.contains_key(id));
+            assert_eq!(cloned.get(id), Some(entry));
+        }
+        assert_eq!(cloned.hot_rows().len(), 3);
+        // Mutating the clone does not affect the original.
+        cloned.insert(FormId(0x40), mk(0x40, None));
+        assert_eq!(refs.len(), 3);
+        assert_eq!(cloned.len(), 4);
+        assert!(!refs.contains_key(&FormId(0x40)));
+        assert!(cloned.contains_key(&FormId(0x40)));
+    }
+
     fn door(id: u32, cell: u32, to: Option<u32>) -> PlacedRef {
         PlacedRef {
             id: FormId(id), sig: *b"REFR", edid: None, base: FormId(0x100), cell: Some(FormId(cell)), stored_in: Some(FormId(cell)),
@@ -727,7 +1027,7 @@ mod tests {
             health: None, owner: None, lock: None,
             teleport: to.map(|d| Teleport { door: FormId(d), pos: [10.0, 10.0, 0.0], rot: [0.0; 3], no_alarm: false }),
             enable_parent: None, linked: None, patrol_idle: None, patrol_topic: None, merchant_container: None, marker_reputation: None,
-            open_by_default: false, primitive: None, activate_parents: Vec::new(), parent_activate_only: false, prompt: None, radiation: None,
+            open_by_default: false, primitive: None, activate_parents: Vec::new(), parent_activate_only: false, ignored_by_sandbox: false, prompt: None, radiation: None,
             radius: None, encounter_zone: None, level_modifier: None, map_marker: None, radio: None,
         }
     }

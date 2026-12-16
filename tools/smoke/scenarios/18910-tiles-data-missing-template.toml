@@ -1,0 +1,18 @@
+[[scenario]]
+name = "tiles-data-missing-template"
+source = "[design] pipboy.md section 5.3.1: a file short of what the page needs keeps the whole hand-built page, says why once, and draws no tile of it; when the name is there again the page comes from its tiles"
+note = "NVF_PLAY_TEST_MAP_TILE_CUT takes the row template as missing until 20 s, so no changed game file is needed. At its end the aid builds the menu again from its file and does not reset the page's failures: the page recovers only because it tries again when the tree changes."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/frame.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,14:tab=2,24:close", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_MAP_TILE_CUT = "MM_ListMarkerTemplate@20", NVF_PLAY_TEST_SHOTS = "17:tiles_data_cut.png,22:tiles_data_recovered.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 27
+expect = [
+  { text = "MapMenu drawn by hand: MM_ListMarkerTemplate missing", count = 1, label = "the template cut, by hand: the reason, once" },
+  { text = "tiles: MapMenu leaves quests hand-built: MM_ListMarkerTemplate missing", min = 1, label = "the draw state's line" },
+  { re = 'pipboy hints: data quests: Show Location \[X\]$', min = 1, label = "the hand-built page draws meanwhile, its hints as before" },
+  { text = "test aid: NVF_PLAY_TEST_MAP_TILE_CUT over", count = 1, label = "the aid stops" },
+  { re = 'test aid: MapMenu built again from \S', count = 1, label = "the tree changes: the menu built again from its file" },
+  { re = 'tiles: MapMenu page from tiles: tab quests', min = 1, label = "and the page comes from its tiles" },
+]
+order = [["MapMenu drawn by hand: MM_ListMarkerTemplate missing", "test aid: NVF_PLAY_TEST_MAP_TILE_CUT over", { re = 'test aid: MapMenu built again from \S' }, "tiles: MapMenu draws quests from tiles", { re = "tiles: MapMenu set out for the Pip-Boy's image: [1-9]\\d* pieces" }]]

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .expect import Outcome, check_forbid, check_one, check_order, clean, reason_on
 from .front import Front
+from . import player
 from .plan import Launch, fmt
 from .scenarios import GAME, Scenario
 from .stacks import dump as dump_stacks
@@ -531,6 +532,10 @@ class Env:
     masters: list[str] = field(default_factory=list)
     # `run --audible`: the games are heard (no MUTE).
     audible: bool = False
+    # The homes this run prepared (`fresh_home`): the fixture's path under the fixtures ->
+    # its copy, and `out:<relative home>` -> the output folder's home it emptied; each is
+    # shared by every launch of the run that uses it.
+    homes: dict = field(default_factory=dict, repr=False, compare=False)
 
 
 LOCKED_NOTE = ("the Windows session was locked (LogonUI.exe running): frames wait 300-500 ms to be shown "
@@ -577,7 +582,7 @@ def launch_timeout(launch: Launch) -> float:
 
 def expand(arg: str, ctx: dict[str, str], masters: list[str] = ()) -> list[str] | None:
     """Placeholders in tool arguments: {data}, {repo}, {env:NAME}, and `{masters}` (the
-    scenario file's list of masters, one argument each); a result with `*` is a glob
+    list of masters in tools/smoke/suite.toml, one argument each); a result with `*` is a glob
     (one argument per file). None when an env placeholder is unset."""
     if arg == "{masters}":
         return list(masters)
@@ -610,6 +615,58 @@ def expand_game_value(value: str) -> str | None:
         parts.extend((value[:i], replacement))
         value = value[j + 1:]
     return "".join(parts) + value
+
+
+FIXTURES = Path("tools") / "smoke" / "fixtures"
+
+
+_HOMES_LOCK = threading.Lock()
+
+
+def fresh_home(home: str, env: Env) -> str:
+    """A game launch's NVFOREVER_HOME: a home kept in the repository's fixtures
+    (`{repo}/tools/smoke/fixtures/<home>`) is copied to `out/homes/<home>` once per run,
+    before the first launch that uses it, and every launch of the run with that home runs in
+    the one copy (#7260). So a run never writes into the checked-in fixture, every run starts
+    from the fixture as committed, and a launch still reads what an earlier launch of the run
+    wrote there (pickpocket-save-write's save, which pickpocket-save-load loads: the runner
+    keeps launches sharing a home in order, `cli.chains`).
+
+    A relative home (`gore-shake-on-home`) is a folder of the output folder, the games'
+    working directory: it is emptied once per run, before the first launch that uses it, so a
+    run never starts from the settings or saves the last run left there (#7338); later
+    launches of the run with that home still read what earlier ones wrote. The value handed
+    to the game stays as the scenario wrote it. Any other home (an absolute path, such as one
+    named by `{env:…}`) is used as it is, and so is an empty one here; `run_launch` gives a
+    launch without a home (or with an empty one) a home of its own instead
+    (`player.launch_home`, #7903)."""
+    src = Path(home)
+    if home and not src.is_absolute() and ".." not in src.parts:
+        with _HOMES_LOCK:
+            key = f"out:{src.as_posix()}"
+            if key not in env.homes:
+                dst = env.out / src
+                if dst.is_dir() and dst.resolve() != env.out.resolve():
+                    shutil.rmtree(dst)
+                elif dst.is_file():
+                    dst.unlink()
+                env.homes[key] = dst
+        return home
+    fixtures = (env.repo / FIXTURES).resolve()
+    try:
+        rel = src.resolve().relative_to(fixtures)
+    except ValueError:
+        return home
+    if not src.is_dir() or not rel.parts:
+        return home
+    with _HOMES_LOCK:
+        dst = env.homes.get(str(rel))
+        if dst is None:
+            dst = env.out / "homes" / rel
+            shutil.rmtree(dst, ignore_errors=True)
+            shutil.copytree(src, dst)
+            env.homes[str(rel)] = dst
+    return str(dst)
 
 
 def launch_serve(launch: Launch) -> dict:
@@ -677,6 +734,14 @@ def run_launch(launch: Launch, env: Env, locks: Locks | None) -> tuple[int | Non
             if expanded is None:
                 return None, f"{key}: needs {value}", 0.0
             aids[key] = expanded.replace("{repo}", str(env.repo))
+        # A home of its own, as a player's start has one (smoke/player.py, #7903): the
+        # scenario's, else one made for this launch with the fresh install's INI.
+        own = None
+        if player.needs_home(aids):
+            own = player.launch_home(launch.name, env.out, env.data, env.say)
+            aids[player.HOME_ENV] = str(own)
+        else:
+            aids[player.HOME_ENV] = fresh_home(aids[player.HOME_ENV], env)
         with serving(launch_serve(launch)) as served:
             # `{repo}` in an argument: the repository (a fixture's path).
             args = [a.replace("{repo}", str(env.repo)) for a in launch.args]
@@ -724,6 +789,8 @@ def run_launch(launch: Launch, env: Env, locks: Locks | None) -> tuple[int | Non
             finally:
                 if locks:
                     locks.release(held)
+                if own:
+                    player.after_launch(own)
             locked = bool(locked) or bool(session_locked())
             if locked:
                 env.say(f"warning: {launch.name}: {LOCKED_NOTE}")

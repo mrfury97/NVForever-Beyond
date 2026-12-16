@@ -258,7 +258,7 @@ pub(super) fn far_fights(
             (None, None) => 1.0,
         };
         far.hits += 1;
-        stats.coop_hits.push((Some(me), RelayedHit { target, dealt, weapon: f.weapon, location: 0, critical: false, limb: None }));
+        stats.coop_hits.push((Some(me), RelayedHit { target, dealt, weapon: f.weapon, location: 0, critical: false, power: false, limb: None }));
     }
     // Fights that ended (its target gone, it dead or out of the area): the AI holds again.
     for r in far.fighters.keys().copied().filter(|r| !still.contains(r)).collect::<Vec<_>>() {

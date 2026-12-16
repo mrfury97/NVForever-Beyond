@@ -51,10 +51,18 @@ pub fn inputs() -> (Inputs, World) {
     (Inputs(root), world)
 }
 
-pub fn normal(images: &Assets<Image>, handle: &Handle<Image>, size: UVec2) {
+pub fn normal(images: &Assets<Image>, handle: &Handle<Image>, size: UVec2, native: bool) {
     let image = images.get(handle).unwrap();
-    assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
     assert_eq!(image.size(), size);
+    if native {
+        let mut block = [0_u8; 16];
+        block[0] = 192;
+        block[8] = 63;
+        assert_eq!(image.texture_descriptor.format, TextureFormat::Bc5RgUnorm);
+        assert_eq!(image.data.as_deref(), Some(block.as_slice()));
+        return;
+    }
+    assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
     assert_eq!(image.data.as_deref(), Some([192, 63, 217, 255].repeat((size.x * size.y) as usize).as_slice()));
 }
 

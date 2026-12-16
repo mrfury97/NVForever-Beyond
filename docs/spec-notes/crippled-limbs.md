@@ -287,6 +287,24 @@ them.
 - Daturana, healing poultice and the weapon binding ritual: their own effects (aid
   items); not looked at here.
 
+## 6a. Ignore Crippled Limbs (actor value 72)
+
+- **What it does** [documented: GECK wiki Stats List, "If this is non-zero, movement
+  animations and speed are unaffected by having crippled legs, and gun spread is
+  unaffected by having crippled arms or a crippled head"; xEdit ActorValue, code 72
+  `IgnoreCrippledLimbs`]. No FalloutNV.esm or DLC perk raises it [hypothesis, issue
+  #7380]; mods, scripts and effects can (SetAV, ModAV, ForceAV).
+- **Built** (`fnv_game::Game::ignores_crippled_limbs`, issue #7380 gap 4): while it is
+  not 0, `Game::leg_speed_mult` is 1 (the player and every NPC), NPCs and the player do
+  not play their limping clips (`limping.rs`, `PlayerLimbs::limp_animation`), and the
+  crippled arms and head add nothing to the actor spread (the player's stance, NPC
+  shots, GetCalculatedActorSpread).
+- **Unchanged**: the limbs stay crippled. The condition values, IsLimbCrippled,
+  `Game::is_crippled`, the HUD's limb icons, sleep healing and the crippled-leg fast
+  travel rule read the limbs as they are. Whether it also cancels the melee damage
+  cut, the flinches, the arm sway or the creatures' no-leaps is not documented: those
+  are left as they were [hypothesis].
+
 ## 7. Not built, and why
 
 - The concussion screen effect on a head crippling (§2): no source says the engine

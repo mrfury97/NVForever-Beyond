@@ -17,7 +17,9 @@
 //!   read once at start, from the INI the settings page uses
 //!   (`crate::settings::SettingsFile`: an unattended run in the player's own home reads
 //!   none). The test aid `NVF_PLAY_TEST_TILE_MENUS=<list>` sets it instead, so a smoke
-//!   scenario never writes the player's INI. [`TileMenus`] holds it.
+//!   scenario never writes the player's INI. [`TileMenus`] holds it. Unless the list names a
+//!   menu ([`detects_overrides`]: a missing list and an empty `TileMenus=` do not), a mod's
+//!   menu file, loose or in a mod's archive, switches its menu on (#6769, #7903).
 //! - **With the HUD a tile menu**, `super::draw` draws the whole `HUDMainMenu` tree (the
 //!   file's tiles, the code-made copies, the mods'; `super::draw::Select::Whole`) and
 //!   the hand-built pieces that have a tile-drawn equivalent are hidden ([`DrawnByTiles`],
@@ -159,12 +161,15 @@ impl TileMenus {
     /// The switches for a run from its list ([`TileMenus::parse`]) with the defaults: the
     /// start menu's Mods page on unless the list names `-StartMenu` (its entry shows only
     /// when a mod added tiles to the start menu, `super::mods`) [design: owner 2026-11-12,
-    /// issue #976]. A missing list selects [`DEFAULT_PIPBOY_MENUS`]; an explicit list,
-    /// including an empty one, replaces those six defaults [design, #2215].
+    /// issue #976]. A list naming both `StartMenu` and `-StartMenu`, in either order, turns
+    /// it off: the opt-out wins, as #976's "on unless the list names `-StartMenu`" reads
+    /// (#7552; owner to confirm, docs/owner-review.md). A missing list selects
+    /// [`DEFAULT_PIPBOY_MENUS`]; an explicit list, including an empty one, replaces those six
+    /// defaults [design, #2215].
     pub fn for_run(list: Option<&str>) -> (TileMenus, Vec<String>) {
         let (mut menus, mut other) = TileMenus::parse(list.unwrap_or(DEFAULT_PIPBOY_MENUS));
         let off = |n: &String| n.eq_ignore_ascii_case(&format!("-{}", super::mods::START_MENU));
-        menus.start |= !other.iter().any(off);
+        menus.start = !other.iter().any(off);
         other.retain(|n| !off(n));
         (menus, other)
     }
@@ -181,9 +186,10 @@ impl TileMenus {
     }
 
     /// Opt-in auto-enable for mod-overridden `HUDMainMenu`, `DialogMenu`, `InventoryMenu`,
-    /// `BarterMenu`, and `ContainerMenu` XMLs when the user did not supply an explicit
-    /// `[UI] TileMenus=` list [design, #6769]. Unmodded vanilla XMLs live inside
-    /// `Fallout - Misc.bsa` (never `"loose"`), so vanilla behavior remains unchanged.
+    /// `BarterMenu`, and `ContainerMenu` XMLs when the user did not name menus in
+    /// `[UI] TileMenus=` ([`detects_overrides`]) [design, #6769]. Unmodded vanilla XMLs live
+    /// inside the game's own archives ([`fnv_vfs::is_game_archive`]), so vanilla behavior
+    /// remains unchanged.
     pub fn auto_enable_mod_overrides(&mut self, overrides: ModXmlOverrides) -> Vec<&'static str> {
         let mut enabled = Vec::new();
         if overrides.hud && !self.hud {
@@ -209,11 +215,19 @@ impl TileMenus {
         enabled
     }
 
-    /// Detect loose (mod-overridden) XMLs or prefab includes for `HUDMainMenu`,
-    /// `DialogMenu`, `InventoryMenu`, `BarterMenu`, and `ContainerMenu` [design, #6769].
-    /// Returns all `false` on unmodded vanilla.
+    /// Detect mod-overridden XMLs or prefab includes for `HUDMainMenu`, `DialogMenu`,
+    /// `InventoryMenu`, `BarterMenu`, and `ContainerMenu` [design, #6769]: the file the VFS
+    /// serves is loose, or comes from an archive the game does not ship
+    /// ([`fnv_vfs::is_game_archive`]; a mod that packs its HUD in a BSA, #7903). Returns
+    /// all `false` on unmodded vanilla.
     pub fn detect_mod_xml_overrides(vfs: &fnv_vfs::Vfs) -> ModXmlOverrides {
-        let is_loose = |path: &str| vfs.source_of(path) == Some("loose");
+        Self::detect_mod_xml_overrides_by(|path| vfs.source_of(path))
+    }
+
+    /// [`Self::detect_mod_xml_overrides`] over any `source_of` (a path's source: `"loose"`,
+    /// an archive's name, or `None` when no source has it).
+    pub fn detect_mod_xml_overrides_by<'a>(source_of: impl Fn(&str) -> Option<&'a str>) -> ModXmlOverrides {
+        let is_loose = |path: &str| source_of(path).is_some_and(|s| s == "loose" || !fnv_vfs::is_game_archive(s));
         ModXmlOverrides {
             hud: is_loose("menus/main/hud_main_menu.xml") || is_loose("menus/prefabs/includes_HUDMainMenu.xml"),
             dialog: is_loose("menus/dialog/dialog_menu.xml") || is_loose("menus/prefabs/includes_DialogMenu.xml"),
@@ -235,15 +249,25 @@ pub struct ModXmlOverrides {
     pub container: bool,
 }
 
+/// Whether the run looks for mods' menu files to draw from tiles
+/// ([`TileMenus::auto_enable_mod_overrides`]): unless the list names a menu. A missing list
+/// and an empty `TileMenus=` (the line NVForever.ini's header tells players to add for the
+/// hand-built Pip-Boy pages, `fnv_install`) both leave it on; so does a list of blanks and
+/// commas only. Only a list naming something (a menu, `-StartMenu`) is the player's own
+/// choice and turns it off [design, #7903].
+pub fn detects_overrides(list: Option<&str>) -> bool {
+    list.is_none_or(|l| l.split(',').all(|n| n.trim().is_empty()))
+}
+
 /// Read the switch once at start and tell it.
 pub(crate) fn setup(app: &mut App) {
     let unattended = crate::test_aid::Unattended::from_env().0;
     let list = TileMenus::list_for_run(std::env::var(AID).ok(), &SettingsFile::for_run(unattended));
-    let explicit = list.is_some();
+    let detect = detects_overrides(list.as_ref().map(|(l, _)| l.as_str()));
     let (menus, other) = TileMenus::for_run(list.as_ref().map(|(l, _)| l.as_str()));
     app.insert_resource(menus);
     app.add_systems(Startup, move |mut menus: ResMut<TileMenus>, data: Option<Res<nvf_assets::GameData>>| {
-        if !explicit {
+        if detect {
             if let Some(data) = data.as_deref() {
                 let overrides = TileMenus::detect_mod_xml_overrides(&data.vfs);
                 let enabled = menus.auto_enable_mod_overrides(overrides);
@@ -728,6 +752,26 @@ mod tests {
     }
 
     #[test]
+    fn the_start_menu_opt_out_wins_over_its_name() {
+        // [design: #976's wording; #7552] Both tokens, in either order and any case, turn the
+        // Mods page off; each alone and the empty list keep their meaning.
+        let on = (TileMenus { start: true, ..TileMenus::default() }, Vec::new());
+        let off = (TileMenus::default(), Vec::new());
+        for list in ["StartMenu,-StartMenu", "-StartMenu,StartMenu", "startmenu, -STARTMENU", " -startMenu , STARTmenu "] {
+            assert_eq!(TileMenus::for_run(Some(list)), off, "{list:?}");
+        }
+        assert_eq!(TileMenus::for_run(Some("StartMenu")), on);
+        assert_eq!(TileMenus::for_run(Some("startmenu")), on);
+        assert_eq!(TileMenus::for_run(Some("-StartMenu")), off);
+        assert_eq!(TileMenus::for_run(Some("-startmenu")), off);
+        assert_eq!(TileMenus::for_run(Some("")), on);
+        // The other switches are kept beside the conflict.
+        let hud = TileMenus { hud: true, ..TileMenus::default() };
+        assert_eq!(TileMenus::for_run(Some("StartMenu,HUDMainMenu,-StartMenu")), (hud, Vec::new()));
+        assert_eq!(off.0.line(), "no menu drawn from tiles");
+    }
+
+    #[test]
     fn the_switch_comes_from_the_aid_else_the_ini() {
         let dir = std::env::temp_dir().join(format!("nvf-tile-menus-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -818,6 +862,33 @@ mod tests {
         c.condition = false;
         write_corners(&mut ui, &c);
         assert_eq!((f(&ui, "ActionPoints/MeterBackground/alpha"), f(&ui, "ActionPoints/justify_right_text:0/alpha"), f(&ui, "CNDArrows/alpha")), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn only_a_list_naming_menus_turns_the_mods_menu_detection_off() {
+        for list in [None, Some(""), Some("  "), Some(" , ,")] {
+            assert!(detects_overrides(list), "{list:?}");
+        }
+        for list in ["HUDMainMenu", "MapMenu", "-StartMenu", " , StatsMenu"] {
+            assert!(!detects_overrides(Some(list)), "{list:?}");
+        }
+        // The empty line still keeps the hand-built Pip-Boy pages (#2215).
+        assert!(!TileMenus::for_run(Some("")).0.stats);
+    }
+
+    #[test]
+    fn mod_menu_files_are_found_loose_and_in_a_mods_archive() {
+        let hud = "menus/main/hud_main_menu.xml";
+        let from = |source: &'static str| move |p: &str| (p == hud).then_some(source);
+        assert!(TileMenus::detect_mod_xml_overrides_by(from("loose")).hud);
+        assert!(TileMenus::detect_mod_xml_overrides_by(from("DarnifiedUI.bsa")).hud, "a HUD only in a mod's BSA");
+        assert!(!TileMenus::detect_mod_xml_overrides_by(from("Fallout - Misc.bsa")).hud, "the game's own HUD");
+        assert!(!TileMenus::detect_mod_xml_overrides_by(from("Update.bsa")).hud);
+        assert!(!TileMenus::detect_mod_xml_overrides_by(from("DeadMoney - Main.bsa")).hud);
+        assert_eq!(TileMenus::detect_mod_xml_overrides_by(|_| None), ModXmlOverrides::default());
+        let include = |p: &str| (p == "menus/prefabs/includes_DialogMenu.xml").then_some("MyMod.bsa");
+        let found = TileMenus::detect_mod_xml_overrides_by(include);
+        assert!(found.dialog && !found.hud);
     }
 
     #[test]

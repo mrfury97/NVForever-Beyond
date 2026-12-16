@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-spread-perks"
+source = "perk audit 2026-10-23 §3.6, owner 2026-10-24 (the rest of the perks): Weapon Handling takes 2 off a weapon's Strength requirement and Run 'n Gun halves the moving spread penalty (docs/spec-notes/perk-entry-points.md §12)"
+note = "Goodsprings, the 10mm Pistol (Weap10mmPistol 0000434F) drawn; the perks WeaponHandling at 3 s and RunNGun at 5 s: each change of the spread perks is logged"
+areas = ["combat", "perks"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/spread.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_SCRIPT = "3:perk:WeaponHandling,5:perk:RunNGun", NVF_PLAY_TEST_CONTROL = "2:weapon" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 9
+order = [[
+  { re = 'combat: spread perks for \S+: Strength requirement -2, moving penalty / 1\.00 \(WeaponHandling\)', label = "Weapon Handling takes 2 off the Strength requirement" },
+  { re = 'combat: spread perks for \S+: Strength requirement -2, moving penalty / 2\.00 \(WeaponHandling, RunNGun\)', label = "Run 'n Gun halves the moving penalty with a pistol" },
+]]

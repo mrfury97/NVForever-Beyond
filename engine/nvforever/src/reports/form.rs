@@ -656,6 +656,18 @@ fn send(form: &mut Form, saves: &mut MessageWriter<nvf_play::save::SaveRequest>,
     start_sending(form);
 }
 
+/// The form's fields that say which nightly `build` is, as the session summary does: the
+/// bare build id (`20261210.1`), left out when the nightly was built without one; nothing
+/// at all on a stable build.
+fn build_fields(build: &nvf_build::Build) -> Vec<(&'static str, String)> {
+    let Some(id) = &build.nightly else { return Vec::new() };
+    let mut fields = vec![("channel", "nightly".to_string())];
+    if !id.is_empty() {
+        fields.push(("build_id", id.clone()));
+    }
+    fields
+}
+
 fn start_sending(form: &mut Form) {
     let Ok(url) = form.endpoint.0.clone() else { return };
     let identity = super::active().map(super::identity);
@@ -664,6 +676,8 @@ fn start_sending(form: &mut Form) {
         ("category", CATEGORIES[form.category].0.to_string()),
         ("build", env!("CARGO_PKG_VERSION").to_string()),
     ];
+    // A nightly says which one (docs/design/nightly-channel.md §8); a stable report is as before.
+    fields.extend(build_fields(nvf_build::this()));
     if form.ticked(Tick::Contact) && !form.contact.trim().is_empty() {
         fields.push(("contact", form.contact.trim().to_string()));
     }
@@ -1063,6 +1077,17 @@ mod caret {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nightly_report_sends_the_bare_build_id() {
+        let stable = nvf_build::Build::from_vars("0.9.2", None, Some("20261210.1"));
+        assert!(build_fields(&stable).is_empty());
+        let nightly = nvf_build::Build::from_vars("0.9.2", Some("nightly"), Some("20261210.1"));
+        assert_eq!(build_fields(&nightly), vec![("channel", "nightly".to_string()), ("build_id", "20261210.1".to_string())]);
+        // A nightly built without an id says it is one and sends no id.
+        let bare = nvf_build::Build::from_vars("0.9.2", Some("nightly"), None);
+        assert_eq!(build_fields(&bare), vec![("channel", "nightly".to_string())]);
+    }
 
     #[test]
     fn switching_escape_keeps_the_report_open_until_a_fresh_escape() {

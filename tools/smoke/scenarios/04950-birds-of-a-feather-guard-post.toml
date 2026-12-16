@@ -1,0 +1,17 @@
+[[scenario]]
+name = "birds-of-a-feather-guard-post"
+source = "#7354 player report: Simon kept saying he was getting the player's stuff ready (INFO 0x0012588B, said while VMS29a objective 15 is open). Objective 15 is done only by stage 20, whose path starts in VFSSilverRushPlayerGuardScript (SCPT 0x001251C0, OnTriggerEnter player) on VFSSilverRushPlayerGuardTriggerREF (0x001251F5, a 101 x 93 x 220 box around the objective's marker VFSPlayerGuardPositionMarkerREF) [documented: FalloutNV.esm, fnvtool]"
+note = "Outside the Silver Rush at 21:00. The console sets VMS29a 10; the player talks to Simon (choice 0 opens objective 15), is put 220 units north of the marker, turns south and walks onto it; the trigger runs, Simon walks over and talks, and the talk's first choice each time brings stage 20. On main 2026-12-12 the whole chain runs: the report's player was about 430 units from the box, so most likely never stood in it"
+areas = ["scripts", "dialogue"]
+paths = ["engine/nvf-play/src/script_trigger.rs"]
+env = { NVFOREVER_HOME = "simon-guard-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:VFSSimonREF=0|0|0|0;40:*=0|0|0|0", NVF_PLAY_TEST_CONSOLE = "6:setstage 00124123 10;6.6:close;130:getstage 00124123;130.5:close", NVF_PLAY_TEST_SCRIPT = "30:moveto:player:VFSPlayerGuardPositionMarkerREF:0:220:0", NVF_PLAY_TEST_LOOK = "31:180:0", NVF_PLAY_TEST_MOVE = "32:1:0:walk,35.6:0:0" }
+args = ["--world", "FreesideWorld", "--pos=-2100,1800,1100", "--play", "--hour", "21", "--no-voice", "--no-messages"]
+run_seconds = 150
+order = [[
+  { text = "VMS29a objective 15 displayed true", label = "talking to Simon opens objective 15 (take up position)" },
+  { text = "script: player entered trigger VFSSilverRushPlayerGuardTriggerREF", label = "the player walks onto the marked spot and into the trigger" },
+  { text = "OnTriggerEnter of FalloutNV.esm|SCPT 0x001251C0 ran on Some(0x001251F5)", label = "the guard script runs" },
+  { re = 'VFSSimonREF: walks to \(-2349, 15\d\d, ', label = "Simon walks over to the player" },
+  { text = "VMS29a stage 20 set", label = "his talk brings stage 20" },
+  { text = "VMS29a objective 15 completed true", label = "objective 15 is done, so his 'getting your stuff ready' line stops" },
+]]

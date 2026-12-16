@@ -10,7 +10,8 @@ brighter than paper white, up to the screen's peak, and never cut.
 
 Test aid `NVF_PLAY_TEST_SDR_SURFACE=1`: the window's surface counts as offering no
 `Rgba16Float`, so a run with HDR asked for stays SDR on any machine (smoke scenario
-`hdr-sdr-fallback`).
+`hdr-sdr-fallback`). Test aid `NVF_PLAY_TEST_NO_SCRGB=1`: the surface counts as offering
+`Rgba16Float` in plain sRGB only, the case #6256 is about (smoke `hdr-fp16-no-scrgb`).
 
 - Windows HDR on for the screen (Settings, Display, Use HDR).
 - On Linux, a Wayland window on a compositor with HDR on. An X11 window (an X11 desktop,
@@ -21,8 +22,19 @@ Test aid `NVF_PLAY_TEST_SDR_SURFACE=1`: the window's surface counts as offering 
   from Steam needs for one, is not checked yet [hypothesis; #6667, #6256].
 - A Vulkan surface that offers `Rgba16Float` with the extended linear sRGB colour space
   [observed 2026-11-21: an NVIDIA laptop offers it only in its discrete GPU mode; in hybrid
-  mode the surface offers 8-bit sRGB only]. Without it the game logs
-  `hdr: this surface offers no Rgba16Float; staying SDR` and draws the SDR picture.
+  mode the surface offers 8-bit sRGB only]. Without `Rgba16Float` the game logs
+  `hdr: this surface offers no Rgba16Float; staying SDR`; with `Rgba16Float` in other
+  colour spaces only (plain sRGB, PQ), `hdr: this surface offers Rgba16Float only in …, not
+  extended linear sRGB (scRGB); staying SDR` (#6256). Either way it draws the SDR picture and
+  the corner text says the screen offers no HDR. With HDR asked for, the start log lists
+  what the surface offers (`hdr: surface offers [format and colour spaces …]`) and what it
+  was configured with (`hdr: window surface configured as <format> in colour space <…>`).
+- The HDR surface is configured with `SurfaceColorSpace::ExtendedSrgbLinear` by name, never
+  `Auto`: for `Rgba16Float`, `Auto` picks extended linear sRGB when the surface offers it
+  and plain sRGB otherwise [documented: wgpu-core 30.0.1 `src/device/surface_config.rs`
+  `resolve_auto_color_space`], and an sRGB surface clips everything above 1.0. Before #6256
+  the game counted any `Rgba16Float` as HDR and could report HDR on while every highlight
+  clipped to white [hypothesis: the reported all-white peak picture, #6256].
 - No restart: turning HDR on or off reconfigures the window's surface on the next frame
   (vendored bevy_render `view/window/mod.rs`, `nvf_hdr_changed`) and swaps the tonemapping
   clip (`lights.rs` `patch_clip`). A corner message says what the screen now shows: `HDR on:
@@ -31,9 +43,11 @@ Test aid `NVF_PLAY_TEST_SDR_SURFACE=1`: the window's surface counts as offering 
 
 ## Signal path
 
-scRGB is linear light with Rec.709 primaries, 1.0 = 80 nits [documented: Microsoft,
-"High dynamic range and wide color gamut", scRGB; wgpu `SurfaceColorSpace::Auto` picks it
-for an `Rgba16Float` surface]. The game's own values are display values, 1.0 the brightest
+scRGB is linear light with Rec.709 primaries, 1.0 = 80 nits on Windows [documented:
+Microsoft, "High dynamic range and wide color gamut", scRGB]; the surface asks for it as
+wgpu's `SurfaceColorSpace::ExtendedSrgbLinear` (Vulkan `EXTENDED_SRGB_LINEAR_EXT`, DXGI
+`RGB_FULL_G10_NONE_P709`) [documented: wgpu-types 30.0.1 `surface.rs`]. On Linux what 1.0
+means is the compositor's: see "Linux" below. The game's own values are display values, 1.0 the brightest
 an SDR screen shows (world.md §8). The path, in order:
 
 1. **Tonemapping pass** (lights.rs `GAME_HDR`): the SDR build holds each channel to 1 (the
@@ -137,8 +151,43 @@ expansion at 50 % the brightest clouds rose 25 to 50 % into the room.
   changes: moving the brightness rebuilds no pipeline (it was a shader constant, one
   pipeline per step).
 
+## Linux
+
+The HDR path was built and checked on Windows only (#3346); on Linux it is untested on an
+HDR screen. What is known and what is not:
+
+- **The colour space is checked** (#6256): HDR is on only when the window's surface offers
+  `Rgba16Float` in extended linear sRGB and is configured with it by name (Requirements).
+  An X11 window offers no fp16 at all [observed: a player's log, #6667].
+- **1.0 = 80 nits is Windows' rule** [documented: Microsoft, scRGB]. The Vulkan colour space
+  `VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT` says the values are linear extended sRGB, not
+  which brightness 1.0 is shown at [hypothesis: not checked against the Vulkan
+  specification's text here]. A Wayland compositor may show 1.0 at its own SDR reference
+  white (the desktop's SDR brightness setting) rather than at 80 nits [hypothesis; not
+  checked against KWin's or gamescope's documentation]. If so, paper white in nits as the
+  game sets it is not the screen's: with the compositor's reference white at R nits, the
+  game's paper white P shows at about P x R / 80 [hypothesis, follows from the above], and
+  a 400-4000 nit peak field may land above the panel's peak, where the field and the logo
+  clip or are tone-mapped together. **Needs checking** on a real KDE Plasma Wayland and a
+  gamescope screen (RADV): that the peak picture shows the logo against the field and that
+  the logo disappears at the screen's peak, and whether paper white matches the desktop's
+  SDR white.
+- **No peak from the screen** [observed: code]: `hdr.rs` `display_peak` reads DXGI and is
+  `None` outside Windows, so Auto peak there is always the 600-nit fallback. wgpu 30's
+  `DisplayHdrInfo` reports nits on Windows only, `None` for Vulkan elsewhere [documented:
+  wgpu-types 30.0.1 `surface.rs` `DisplayHdrInfo::luminance`]; the peak calibration is the
+  way to set it on Linux.
+- **No HDR10 (PQ) path.** Mesa and gamescope may offer `HDR10_ST2084_EXT` (wgpu `Bt2100Pq`)
+  more widely than extended linear sRGB [hypothesis, #6256]. The game does not ask for it:
+  a PQ surface needs the window blit to convert Rec.709 to BT.2020 and encode absolute nits
+  with the ST 2084 curve, for the picture, the HUD and the calibration pictures alike, and
+  its result could not be checked on any screen here, so it was left for a session with a
+  Linux HDR screen [design, #6256]. Such a surface stays SDR and the log names its colour
+  spaces.
+
 ## Not done
 
 - Wide gamut: the output stays within Rec.709 primaries (the game's content is sRGB).
-- An HDR10 (PQ) swapchain: scRGB only; Windows converts for the screen.
+- An HDR10 (PQ) swapchain: scRGB only; Windows converts for the screen. On Linux a surface
+  offering fp16 only in PQ stays SDR ("Linux").
 - Exclusive full screen: not tested with HDR.

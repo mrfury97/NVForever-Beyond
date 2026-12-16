@@ -1,0 +1,15 @@
+[[scenario]]
+name = "jip-radios-fall"
+source = "JohnnyGuitar GetAvailableRadios: the enabled Pip-Boy stations that broadcast everywhere, from the engine's placed stations [observed: radio1]; JIP GetFallTimeElapsed from the engine's character physics, 0 on the ground"
+note = "The MoveTo goes through a travel with a loading screen and the fall starts when it ends; read 0.55 s after a 600-unit lift (about 1.3 s of fall) it read 0.03 when the load was slow (#1679), so the lift is higher and the read later, inside the fall either way"
+areas = ["scripts", "physics"]
+paths = ["crates/fnv-game/src/nvse_gaps.rs", "engine/nvf-play/src/radio.rs", "engine/nvf-play/src/script.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:PrintC \"nvf radios %g\", (ar_Size (player.GetAvailableRadios));9.0:PrintC \"nvf st 0 %n\", ((player.GetAvailableRadios)[0]);9.5:PrintC \"nvf fall ground %g\", (player.GetFallTimeElapsed);10:player.MoveTo player 0 0 1200;10.05:close;11.2:PrintC \"nvf fall air %.2f\", (player.GetFallTimeElapsed);11.6:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 14
+expect = [
+  { re = 'script: print "nvf radios 3"', label = "a new game at Goodsprings: Mojave Music Radio and two add-on broadcasts (Radio New Vegas starts disabled)" },
+  { re = 'script: print "nvf st 0 Mojave Music Radio"', label = "the first, in FormID order, is Mojave Music Radio" },
+  { re = 'script: print "nvf fall ground 0"', label = "standing on the ground, no fall time" },
+  { re = 'script: print "nvf fall air (0\.[1-9]|[1-9])', label = "1.2 s after MoveTo lifts the player 1,200 units (about 1.9 s of fall), the fall time counts" },
+]

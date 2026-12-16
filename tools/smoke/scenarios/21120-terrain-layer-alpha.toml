@@ -1,0 +1,22 @@
+[[scenario]]
+name = "terrain-layer-alpha"
+source = "[observed by jojokengly, #3486; #3789] docs/spec-notes/world.md \"Landscape layers: the diffuse's alpha\", engine/nvforever/src/terrain.wesl: every landscape diffuse replaced by one flat colour with a checkerboard alpha (the test aid NVF_PLAY_TEST_PBR_GROUND_PACK=alpha, engine/nvf-assets/src/pbr_field/ground.rs), the ground where the layers lie over each other shows no board: the readback (NVF_PLAY_TEST_TERRAIN_PARALLAX_AB, its contrast at the spot it finds) stays the shading's and the painted edges' own. Measured at that spot: 12.6, and 32.4 with a blend by the alpha (the shaders before #3789 on the same pack)"
+areas = ["renderer", "graphics", "terrain", "textures"]
+paths = [
+  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_weights.wesl",
+  "engine/nvf-assets/src/pbr_field/ground.rs", "engine/nvf-assets/src/pbr_field/ground/",
+]
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha", NVFOREVER_HOME = "terrain-layer-alpha-home", NVF_PLAY_TEST_SHOT_DIR = "terrain-layer-alpha-shots", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TERRAIN_PARALLAX_AB = "9:hold:grazing" }
+args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--no-grass", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,no-eye-adaptation"]
+run_seconds = 35
+timeout = 180
+expect = [
+  { re = 'pbr ground pack: and a diffuse for each, one flat colour with a checkerboard alpha', count = 1, label = "the generated diffuses are in (terrain-layer-alpha)" },
+  { re = 'terrain parallax ab at 9 s \(hold\): .*contrast 1?\d\.\d/', count = 1, label = "contrast under 20: 12.6 measured, 32.4 with the alpha in the blend" },
+]
+forbid = [
+  { re = 'terrain parallax ab.*FAIL', label = "no spot found, or a shot that could not be measured (terrain-layer-alpha)" },
+  { text = "pbr ground pack: FAIL", label = "the ground pack was not written (terrain-layer-alpha)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (terrain-layer-alpha)" },
+]
+manual = "Open terrain-layer-alpha-shots/terrain_parallax_ab_9s_a.png: no checkerboard on the ground."

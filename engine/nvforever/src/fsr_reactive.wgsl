@@ -23,6 +23,16 @@
 //   0.003 now]. The one-texel margin keeps the jitter, which makes a thin tube's presence come
 //   and go between samples, from counting as a change.
 //
+// Particles (fsr.rs `FsrReactive`, `particle_layer`): the particle systems alone, drawn
+// again over black. Fire, sparks and smoke are blended quads that overlap and replace one
+// another; their presence barely changes from frame to frame, so the rule above kept their
+// history and each flame left a trail of copies of itself [observed 2026-12-12: a tire
+// campfire's flames drawn as rows of copies with FSR 3.1 and frame generation on]. A
+// particle's share of a pixel (the layer's alpha for a blended particle, its colour against
+// the finished frame's for an additive one, at most 0.9) is reactive where it is now and where
+// the pixel's history comes from, as AMD advises for particles [documented: AMD's FSR 3.1
+// guide, "Reactive mask"]. Kept in the presence's green channel for the next frame.
+//
 // Light change: a light that moves (a muzzle flash, a projectile's light, the flashlight, a
 // swaying tree's shadow) changes the shading of surfaces that do not move. Their motion
 // vectors carry the old shading along, and FSR's history, an average over many frames, lags
@@ -68,10 +78,13 @@
 // The second pass: this frame's presence and light change (render size), from the first.
 @group(0) @binding(7) var presence_now: texture_2d<f32>;
 @group(0) @binding(8) var change_now: texture_2d<f32>;
+// The first pass: the particle layer (display size, the render rectangle read; fsr.rs
+// `particle_layer`), cleared to 0 where no particle drew.
+@group(0) @binding(9) var particles: texture_2d<f32>;
 
 struct Pixel {
-    // This frame's presence (kept for the next frame too).
-    @location(0) presence: f32,
+    // This frame's presence, and the particles' share in it (kept for the next frame too).
+    @location(0) presence: vec2<f32>,
     // ln(this frame's luminance / the history's) at this texel's surface point, or
     // NO_CHANGE_KNOWN.
     @location(1) change: f32,
@@ -112,8 +125,10 @@ fn luminance(c: vec3<f32>) -> f32 {
     let a = max(textureLoad(opaque, at, 0).rgb, vec3<f32>(0.0));
     let b = max(textureLoad(scene, at, 0).rgb, vec3<f32>(0.0));
     let d = abs(a - b) / max(max(a, b), vec3<f32>(0.05));
+    let layer = textureLoad(particles, at, 0);
+    let share = max(layer.a, luminance(layer.rgb) / max(luminance(b), LIGHT_FLOOR));
     var pixel: Pixel;
-    pixel.presence = clamp(max(d.r, max(d.g, d.b)), 0.0, 0.9);
+    pixel.presence = vec2<f32>(clamp(max(d.r, max(d.g, d.b)), 0.0, 0.9), clamp(share, 0.0, 0.9));
     pixel.change = NO_CHANGE_KNOWN;
     // The surface point this texel shows (its centre less this frame's jitter) and where it
     // was last frame, in render pixels; FSR's output is unjittered.
@@ -148,18 +163,19 @@ fn presence(at: vec2<i32>) -> f32 {
 // The most presence last frame among the texels this pixel's history is read from: those
 // of the four around `source` (render pixels) with a real share of the bilinear read. At a
 // texel's centre (no motion, or whole-texel motion) that is the texel alone, so a still
-// view keeps the masks it had without the lookup.
-fn presence_before(source: vec2<f32>) -> f32 {
+// view keeps the masks it had without the lookup. x: the transparent phase's, y: the
+// particles'.
+fn presence_before(source: vec2<f32>) -> vec2<f32> {
     let size = vec2<i32>(textureDimensions(previous_presence));
     let f = source - 0.5;
     let base = floor(f);
     let w = f - base;
     let weights = vec4<f32>((1.0 - w.x) * (1.0 - w.y), w.x * (1.0 - w.y), (1.0 - w.x) * w.y, w.x * w.y);
-    var most = 0.0;
+    var most = vec2<f32>(0.0);
     for (var i = 0; i < 4; i++) {
         let at = vec2<i32>(base) + vec2<i32>(i & 1, i >> 1);
         if weights[i] > 0.0625 && all(at >= vec2<i32>(0)) && all(at < size) {
-            most = max(most, textureLoad(previous_presence, at, 0).r);
+            most = max(most, textureLoad(previous_presence, at, 0).rg);
         }
     }
     return most;
@@ -225,12 +241,16 @@ fn presence_around(at: vec2<i32>) -> f32 {
     // Where this pixel's history comes from, in render pixels.
     let source = p.xy - textureLoad(motion, at, 0).xy * size;
     let now = presence(at);
-    let before = presence_before(source);
+    let before_both = presence_before(source);
+    let before = before_both.x;
+    // The particles' share, now and where the history comes from.
+    let particles_now = textureLoad(presence_now, at, 0).g;
+    let particle = max(particles_now, before_both.y);
     let appeared = now - presence_before_around(source);
     let went = before - presence_around(at);
     let light = 0.9 * smoothstep(LIGHT_CHANGE_CLEAR, LIGHT_CHANGE_FULL, light_change(at));
     var masks: Masks;
-    masks.reactive = max(max(appeared, went), max(light, 0.0));
+    masks.reactive = max(max(max(appeared, went), max(light, 0.0)), particle);
     masks.composition = max(now, before);
     return masks;
 }

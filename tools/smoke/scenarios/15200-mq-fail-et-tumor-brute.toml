@@ -1,0 +1,16 @@
+[[scenario]]
+name = "mq-fail-et-tumor-brute"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-et-tumor-brute.actions.json: Et Tumor, Brute? (VMS35), Caesar killed on the table: the Legion chain to Caesar's coma, the operation used to kill him (stage 101), Lucius fought (VMQ02 110)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-et-tumor-brute.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-et-tumor-brute.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS35 101.stage", equals = 101, label = "fail-et-tumor-brute, milestone: VMS35 101: stage = 101" },
+  { json = "observations.?label=milestone: VMS35 101.done.101", equals = true, label = "fail-et-tumor-brute, milestone: VMS35 101: done.101 = true" },
+  { json = "observations.?label=final: VMQ02 110.stage", equals = 110, label = "fail-et-tumor-brute, final: VMQ02 110: stage = 110" },
+  { json = "observations.?label=final: VMQ02 110.done.110", equals = true, label = "fail-et-tumor-brute, final: VMQ02 110: done.110 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-et-tumor-brute: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-et-tumor-brute: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

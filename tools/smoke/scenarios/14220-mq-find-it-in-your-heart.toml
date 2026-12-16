@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-find-it-in-your-heart"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/find-it-in-your-heart.actions.json: Can You Find it in Your Heart? (vMojave): the road to Ivanpah cleared for Ranger Jackson (stage 40)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/find-it-in-your-heart.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/find-it-in-your-heart.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: vMojave 25.running", equals = true, label = "find-it-in-your-heart, milestone: vMojave 25: running = true" },
+  { json = "observations.?label=milestone: vMojave 25.stage", equals = 25, label = "find-it-in-your-heart, milestone: vMojave 25: stage = 25" },
+  { json = "observations.?label=milestone: vMojave 25.objective.25.displayed", equals = true, label = "find-it-in-your-heart, milestone: vMojave 25: objective.25.displayed = true" },
+  { json = "observations.?label=milestone: vMojave 25.var.bCrittersReady", equals = 1.0, label = "find-it-in-your-heart, milestone: vMojave 25: var.bCrittersReady = 1.0" },
+  { json = "observations.?label=milestone: vMojave 35.stage", equals = 35, label = "find-it-in-your-heart, milestone: vMojave 35: stage = 35" },
+  { json = "observations.?label=milestone: vMojave 35.objective.25.completed", equals = true, label = "find-it-in-your-heart, milestone: vMojave 35: objective.25.completed = true" },
+  { json = "observations.?label=milestone: vMojave 35.objective.35.displayed", equals = true, label = "find-it-in-your-heart, milestone: vMojave 35: objective.35.displayed = true" },
+  { json = "observations.?label=final: vMojave 40.stage", equals = 40, label = "find-it-in-your-heart, final: vMojave 40: stage = 40" },
+  { json = "observations.?label=final: vMojave 40.done.40", equals = true, label = "find-it-in-your-heart, final: vMojave 40: done.40 = true" },
+  { json = "observations.?label=final: vMojave 40.completed", equals = true, label = "find-it-in-your-heart, final: vMojave 40: completed = true" },
+  { json = "steps.*.error", count = 0, label = "find-it-in-your-heart: no step fails" },
+  { json = "given_errors.*", count = 0, label = "find-it-in-your-heart: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

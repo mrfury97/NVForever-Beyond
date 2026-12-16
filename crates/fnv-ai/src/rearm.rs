@@ -10,7 +10,11 @@
 //!   looks within [`ARMED_REACH`] ([`UNARMED_REACH`] with no usable weapon) for a better
 //!   one: on the ground or carried by a dead actor, with ammunition for a gun carried or
 //!   found within the same reach (on the ground, on a body, in an unlocked container).
-//!   The best by rank, nearest on ties, becomes its fetch (`Rearms::fetches`). Before
+//!   The best by rank, nearest on ties, becomes its fetch (`Rearms::fetches`). An
+//!   actor that holds a usable weapon (#7228) looks only while its target is farther
+//!   than [`ENGAGED_DISTANCE`], takes a weapon of the class it holds only for a gain of
+//!   [`ARMED_GAIN`] in damage per second, and sets off only when the way there along the
+//!   navmesh is within [`ARMED_WAY`]; an unarmed actor keeps the plain rule. Before
 //!   looking, a weapon that does not fire at its target's distance gives way to a
 //!   carried one of its class that does (`Game::take_up_for_distance`); an explosive
 //!   weapon with its target too close for its blast, after a while, to one of any class
@@ -18,7 +22,9 @@
 //! - The fetch: it runs to each stop in turn (the nearer first), stands there for the
 //!   pick-up idle ([`PICKUP_SECONDS`]) and takes or copies the item (`Game::take_leg`);
 //!   after the last it holds the weapon it went for. A stop it has no way to, that is
-//!   gone, or a fetch longer than [`FETCH_SECONDS`] is given up for this fight.
+//!   gone, or a fetch longer than [`FETCH_SECONDS`] is given up for this fight; so is the
+//!   fetch of an actor that holds a usable weapon once its target comes within
+//!   [`ENGAGED_DISTANCE`].
 
 use crate::alert::Search;
 use crate::carry::{Activity, AiEvent};
@@ -38,6 +44,21 @@ pub const ARMED_REACH: f32 = 1024.0;
 pub const UNARMED_REACH: f32 = 4096.0;
 /// Items more than this above or below it are not looked at, game units [design].
 pub const REACH_HEIGHT: f32 = 256.0;
+/// An actor holding a usable weapon neither starts a fetch nor keeps one while its target
+/// is this near, game units (about 7 m) [design, #7228: a knife fighter went for an axe
+/// with the player 285 units off and came within 37 of it on the way, never striking;
+/// a melee blow begins within about 150-209 units, `npc_combat::MELEE_HIT_GAP`].
+pub const ENGAGED_DISTANCE: f32 = 512.0;
+/// An actor holding a usable weapon goes for one of the same class only when it does at
+/// least this many times its damage per second [design, #7228: no walk away for a small
+/// gain]. A weapon of its own class over one that is not counts whatever its damage.
+pub const ARMED_GAIN: f32 = 1.25;
+/// An actor holding a usable weapon goes for one only when the way to it along the
+/// navmesh (to the first stop, then straight on to the others) is within this, game units
+/// [design, #7228: [`ARMED_REACH`] is measured flat, and the axe "580 units" away lay a
+/// floor below, its way far longer; half again the flat reach leaves room for a door or a
+/// corner].
+pub const ARMED_WAY: f32 = 1536.0;
 /// A fetch not over after this long is given up, seconds [design].
 pub const FETCH_SECONDS: f64 = 20.0;
 /// It stands this long at each stop for the pick-up idle, seconds [observed: the engine
@@ -57,6 +78,27 @@ struct Found {
 
 fn flat(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Whether a weapon of rank `found` is worth a fetch over `held` (`None`: no usable
+/// weapon): above it, and for an armed actor by [`ARMED_GAIN`] within one class.
+pub fn worth_fetching(found: fnv_game::rearm::Rank, held: Option<fnv_game::rearm::Rank>) -> bool {
+    if !found.beats(held) {
+        return false;
+    }
+    match held {
+        Some(h) if h.own_class == found.own_class => found.dps >= h.dps * ARMED_GAIN,
+        _ => true,
+    }
+}
+
+/// Where the target `actor` fights is: the one it detects, else the one it detected last
+/// (as the fight's moves take it, `crate::alert`), in Combat only.
+fn target_at(game: &Game, actor: FormId) -> Option<[f32; 3]> {
+    game.awareness.get(actor).filter(|a| a.state == fnv_game::awareness::State::Combat).and_then(|a| {
+        let latest = a.targets.values().filter(|t| t.detected.is_some()).max_by(|x, y| x.detected.unwrap_or(0.0).total_cmp(&y.detected.unwrap_or(0.0)));
+        a.combat_target().map(|(_, t)| t).or(latest).map(|t| t.at)
+    })
 }
 
 /// The part of [`LOOK_SECONDS`] by which `actor`'s looks are put off after its first,
@@ -95,12 +137,7 @@ impl Ai {
         // A weapon that does not fire at its target's distance gives way to one it carries
         // that does (`Game::take_up_for_distance`).
         let feet = self.agents[&actor].walker.feet;
-        // The target it fights: the one it detects, else the one it detected last (as the
-        // fight's moves take it, `crate::alert`), in Combat only.
-        let target_at = game.awareness.get(actor).filter(|a| a.state == fnv_game::awareness::State::Combat).and_then(|a| {
-            let latest = a.targets.values().filter(|t| t.detected.is_some()).max_by(|x, y| x.detected.unwrap_or(0.0).total_cmp(&y.detected.unwrap_or(0.0)));
-            a.combat_target().map(|(_, t)| t).or(latest).map(|t| t.at)
-        });
+        let target_at = target_at(game, actor);
         if let Some(at) = target_at {
             let distance = goal::dist(feet, at);
             match game.take_up_for_distance(actor, distance) {
@@ -114,20 +151,34 @@ impl Ai {
         if game.rearms.put_away.contains_key(&actor) {
             return false;
         }
+        // Armed, with its target near: it fights with what it holds (#7228).
+        let armed = game.held_rank(actor).is_some();
+        if armed && target_at.is_some_and(|at| goal::dist(feet, at) <= ENGAGED_DISTANCE) {
+            return false;
+        }
         let Some(found) = self.look_for_weapon(game, actor) else { return false };
         let first = found.legs[0];
         game.rearms.fetches.insert(actor, Fetch { weapon: found.weapon, rank: found.rank, legs: found.legs.clone(), since: now, busy_until: None });
-        self.log(game, actor, AiEvent::Fetch { weapon: found.weapon, dps: found.rank.dps, stops: found.legs.len() as u32, trip: found.trip });
-        if self.walk_to_leg(game, nav, actor, first) {
-            true
-        } else {
+        let Some(way) = self.walk_to_leg(game, nav, actor, first) else {
             self.drop_fetch(game, actor, first.from, "no way there");
-            false
+            return false;
+        };
+        // The trip along the navmesh to the first stop, then straight on.
+        let trip = way + found.legs.windows(2).map(|w| flat(w[0].at, w[1].at)).sum::<f32>();
+        if armed && trip > ARMED_WAY {
+            self.drop_fetch(game, actor, first.from, "too far by the way");
+            return false;
         }
+        self.log(game, actor, AiEvent::Fetch { weapon: found.weapon, dps: found.rank.dps, stops: found.legs.len() as u32, trip });
+        true
     }
 
     /// The best weapon within reach that ranks above the one `actor` holds (module notes).
     fn look_for_weapon(&mut self, game: &mut Game, actor: FormId) -> Option<Found> {
+        // SetNoWeaponSearch: it looks for nothing (`Game::no_weapon_search`).
+        if game.no_weapon_search(actor) {
+            return None;
+        }
         let w = &self.agents[&actor].walker;
         let feet = Place { space: w.space, pos: w.feet };
         let held = game.held_rank(actor);
@@ -217,7 +268,7 @@ impl Ai {
                 }
             }
             let Some(rank) = game.weapon_rank(actor, weapon, condition, true) else { continue };
-            if !rank.beats(held) {
+            if !worth_fetching(rank, held) {
                 continue;
             }
             let trip = legs.iter().fold((feet.pos, 0.0), |(from, d), l| (l.at, d + flat(from, l.at))).1;
@@ -232,28 +283,31 @@ impl Ai {
         out
     }
 
-    /// Set off for `leg`, running. False when there is no way there.
-    fn walk_to_leg(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, leg: Leg) -> bool {
+    /// Set off for `leg`, running: the length of the way there, `None` when there is none.
+    fn walk_to_leg(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, leg: Leg) -> Option<f32> {
         let params = self.path_params(game, actor);
         let speed = self.alert_speeds(actor).run * game.awareness.pace_of(actor);
         let now = game.time;
         let a = self.agents.get_mut(&actor).expect("listed");
         let space = a.walker.space;
-        let Some((_, point)) = nav.nearest(space, leg.at, 256.0) else { return false };
+        let (_, point) = nav.nearest(space, leg.at, 256.0)?;
         (a.walker.speed, a.walk_pace) = (speed, None);
-        if a.walker.go_to(nav, Place { space, pos: point }, &params).is_err() {
-            return false;
-        }
+        let way = a.walker.go_to(nav, Place { space, pos: point }, &params).ok()?.length;
         a.activity = Activity::Travelling;
         a.trip_started = now;
         a.trip_from = a.walker.travelled;
         a.search = Some(Search::Fetching { from: leg.from, to: leg.at, since: now });
         game.awareness.crouching.remove(&actor);
-        true
+        Some(way)
     }
 
     /// One update of a fetch under way.
     fn fetch_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, mut f: Fetch, dt: f32) -> bool {
+        // SetNoWeaponSearch since the fetch began: it is dropped.
+        if game.no_weapon_search(actor) {
+            game.rearms.fetches.remove(&actor);
+            return false;
+        }
         let now = game.time;
         let space = self.agents[&actor].walker.space;
         // Standing for the pick-up idle.
@@ -274,7 +328,7 @@ impl Ai {
                 return false;
             };
             game.rearms.fetches.insert(actor, f);
-            if !self.walk_to_leg(game, nav, actor, next) {
+            if self.walk_to_leg(game, nav, actor, next).is_none() {
                 self.drop_fetch(game, actor, next.from, "no way there");
                 return false;
             }
@@ -284,6 +338,12 @@ impl Ai {
             game.rearms.fetches.remove(&actor);
             return false;
         };
+        // Armed, with its target come near: it turns to fight with what it holds (#7228).
+        let feet = self.agents[&actor].walker.feet;
+        if target_at(game, actor).is_some_and(|at| goal::dist(feet, at) <= ENGAGED_DISTANCE) && game.held_rank(actor).is_some() {
+            self.drop_fetch(game, actor, leg.from, "its target is near");
+            return false;
+        }
         if !game.leg_open(actor, &leg) {
             self.drop_fetch(game, actor, leg.from, "it is gone");
             return false;

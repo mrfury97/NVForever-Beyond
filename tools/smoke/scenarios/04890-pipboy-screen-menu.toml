@@ -1,0 +1,30 @@
+[[scenario]]
+name = "pipboy-screen-menu"
+source = "issue #1228 (docs/design/screen-menu.md §6): the Gameplay setting Use Pip-Boy off takes the Pip-Boy and its glove off and the menus show full screen; on puts them back and the menus are on the arm"
+areas = ["pipboy"]
+paths = ["engine/nvf-play/src/pipboy*", "engine/nvforever/src/pipboy_arm.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "10.5:player.equipitem 00015038;10.8:close", NVF_PLAY_TEST_PIPBOY = "10:frame=screen,12:open,14:page=data,15:tab=1,15.5:page=stats,16:click=600:650,18:close,20:frame=device,22:open,25:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12", "--size", "1920x1080"]
+run_seconds = 27
+note = "the console's equipitem at 10.5 s, with Use Pip-Boy off, is taken off again (the setting holds, as for a loaded save or Doc Mitchell's script); 1920x1080 so the image is made larger; the click at 16 s is on the STATS tab line's fourth tab (Perks) through the flat image; 00015038 is the Pip-Boy 3000, 00025B83 the Pip-Boy Glove (FalloutNV.esm)"
+expect = [
+  { text = "pipboy: Use Pip-Boy off: took off 0x00015038", count = 2, label = "off takes the Pip-Boy off, and again after a script equips it" },
+  { text = "pipboy: screen treatment on", count = 1, label = "the device's screen treatment once, on the device, not in the screen menu (#1516)" },
+]
+order = [[
+  "pipboy: Use Pip-Boy off: took off 0x00015038",
+  "pipboy: frame Screen",
+  "pipboy: up, page ITEMS tab Weapons",
+  { re = 'pipboy: image scale \d', label = "pipboy: the image made at the window's size" },
+  "pipboy: DATA Local Map",
+  "pipboy: DATA World Map",
+  "pipboy: STATS Status",
+  "pipboy: STATS Perks",
+  "pipboy: down",
+  "pipboy: Use Pip-Boy on: put on 0x00015038",
+  "pipboy: frame Device",
+  "pipboy: the menus are on the model's screen",
+], [
+  "pipboy: frame Device",
+  "pipboy: the glare is over the menus",
+]]

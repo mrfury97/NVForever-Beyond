@@ -39,7 +39,7 @@ counts each stub's calls; condition uses (CTDA) are the catalogue's
 (`schemas/script/functions.json`, from xEdit's table and the masters' scan). It lists every
 stub and no-op with its status and catalogue origin (`GECK1`, `VEGAS1`, … or an extender's,
 with the stub count per origin in `summary.by_origin`), sorted by use, and the functions
-used but not registered at all (§6). The smoke scenario `script-stubs` (tools/smoke/scenarios.toml) checks the counts
+used but not registered at all (§6). The smoke scenario `script-stubs` (tools/smoke/scenarios/) checks the counts
 of §1, kept in tools/smoke/expected/script-stubs.toml (a branch that implements a stub
 changes them there; `cargo test -p fnv-game` checks the stub and status counts against the
 registry).
@@ -57,7 +57,7 @@ evidence tags are on each function (`functions/ai_state.rs`, `senses.rs`, `ui.rs
 | Function | Opcode | Calls | Conditions | Over | Engine hook |
 |---|---|---|---|---|---|
 | ResetAI | 0x11FA | 711 | 0 | packages (`crate::ai`): the script package dropped, goal and unreachable packages forgotten, a Look let go, packages chosen again; the AI is asked to take the package up afresh even when the same one is chosen (`RefExtra::ai_reset`, issue #2119) | the residents take the package up afresh: off its furniture by the exit clip, goal and walk gone, begun again (sitting down again when the package says so), a Dialogue package that had talked greets once more [design, actor-behaviour.md §5]; the original's seated RingoRef read GET_UP one loop after ResetAI, then TRAVEL [observed: owner-decision-captures.md od_06]; sleepers not established (od_06 (c)) |
-| StopLook / Look | 0x105D / 0x105C | 242 / 159 | 0 | `Game::script_look` | `nvforever` `script_look.rs`: a `LookOverride` over every other look (the player, an actor, or a marker's position); with `rotateBody` 1 the whole body turns to the target until StopLook [documented: GECK wiki Look]: `fnv_ai` turns an actor it runs at 145°/s and keeps it on the target to within a degree (`social::LOOK_TURN_RATE`, `Game::body_looks`); a walker walks on along its route with its body turned to the target and does not sit down until StopLook; after StopLook nothing turns the body back [observed: RingoRef, AI observer campaign `knockdown_look` 2026-10-19: 0° to 89° at 140–145°/s from the first frame, the body within 1° of the player while he walked 120 units to his chair, seated 9 samples after StopLook]. Without the AI (no `--play`) `script_look.rs` turns a standing actor on the spot with a conversation's turn (`dialogue_look::BodyTurn`, again whenever the target is 30° off its front) [design] |
+| StopLook / Look | 0x105D / 0x105C | 242 / 159 | 0 | `Game::script_look`; the Look is let go once its target is out of the loaded cells, checked every frame (`Game::end_looks_out_of_loaded_area`; the player always counts as loaded, a target moved between loaded cells keeps it) [documented: GECK wiki Look, "until StopLook or the target leaves the loaded area"] (#7056); a disabled or deleted target lets it go too [hypothesis: the wiki line names only the loaded area] | `nvforever` `script_look.rs`: a `LookOverride` over every other look (the player, an actor, or a marker's position; neither the head, the body here nor `fnv_ai` aims at a target in another interior or worldspace, #7056); with `rotateBody` 1 the whole body turns to the target until StopLook [documented: GECK wiki Look]: `fnv_ai` turns an actor it runs at 145°/s and keeps it on the target to within a degree (`social::LOOK_TURN_RATE`, `Game::body_looks`); a walker walks on along its route with its body turned to the target and does not sit down until StopLook; after StopLook nothing turns the body back [observed: RingoRef, AI observer campaign `knockdown_look` 2026-10-19: 0° to 89° at 140–145°/s from the first frame, the body within 1° of the player while he walked 120 units to his chair, seated 9 samples after StopLook]. Without the AI (no `--play`) `script_look.rs` turns a standing actor on the spot with a conversation's turn (`dialogue_look::BodyTurn`, again whenever the target is 30° off its front) [design] |
 | IncrementScriptedChallenge | 0x1275 | 134 | 0 | `Game::challenge_step`: progress against the CHAL DATA threshold; a recurring one starts again from 0; completion runs the reward script and shows a corner message (challenges.md) | none |
 | GetCurrentAIProcedure | 0x108F | 32 | 64 | package type, what the AI layer has the actor do (`fnv_game::ai::AiPhase`: on the way 0, a sandbox's doing), goal met (17 DONE for the package types that end), getting up 21, combat (13), search (36), conversation (4); the codes from the AI observer's samples of the original (§3.16, packages.md §4, procedure codes) | `fnv_ai` tells the phase each update |
 | ForceActiveQuest | 0x11DD | 82 | 0 | `UiRequests::active_quest` | the Pip-Boy DATA page takes it (`pipboy data: active quest … (ForceActiveQuest)`) |
@@ -624,6 +624,13 @@ knows. Over the ten masters it finds none [observed: 2026-11-23].
 AddItemToLeveledList, IsDLCInstalled and GetXPForNextLevel were registered in §3.2.
 GetOffersServicesNow (0x10FF; no use in the masters, for mods' vendor conditions) was
 registered 2026-10-21 ([vendor-services](../spec-notes/vendor-services.md) §3).
+IsContinuingPackagePCNear (0x1096, condition 150; no use in the masters) was registered
+2026-12-12 (#7376): 1 while the actor's last periodic choice, or its schedule duration's
+end, wanted another package and Continue If PC Near holds the current one with the player
+in its cell, 0 once the player leaves [documented: GECK wiki IsContinuingPackagePCNear;
+hypothesis: that the wish is latched at the choice rather than checked at each call]
+(`Game::continuing_package_pc_near`, `package_choice.rs`
+`is_continuing_package_pc_near_reads_the_held_wish`).
 
 ## 7. Checks
 

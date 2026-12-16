@@ -1,0 +1,21 @@
+# ------------------------------------------------------------------ hit effects (playtest 2026-10-16: fire and poison)
+
+[[scenario]]
+name = "flamer-burns-player"
+source = "owner's playtest 2026-10-16: a flamer's hit sets its target on fire (the WEAP's object effect EnchFlamerEffect: FlamerFireDamage drains 2 health a second for 5 s, its effect shader Flames01 burns on the body; docs/spec-notes/hit-effects.md)"
+note = "Cook-Cook (FiendCookCookRef 000F5704) fires his flamer at the player, put 100 units in front of him at 9 s; no god mode, the player's health raised to 5000 by the console at 8 s (once the scripts run) so the burn can be watched; third person from 10 s. He draws his Incinerator by the weapon choice (actors.md §9.3, as the original's Cook-Cook did), so EquipItem gives him the Flamer he also carries at 2 s"
+areas = ["combat", "effects"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/combat/**", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/aid.rs", "engine/nvforever/src/effect_particles.rs", "engine/nvforever/src/effect_shaders.rs", "crates/fnv-world/src/effect_shader.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:call:FiendCookCookRef:EquipItem:WeapFlamer", NVF_PLAY_TEST_CONSOLE = "8:player.setav health 5000;8.5:close", NVF_PLAY_TEST_FACE = "9:000F5704", NVF_PLAY_TEST_CONTROL = "10:view,10.5:zoom=250", NVF_PLAY_TEST_SHOTS = "14:player_burning.png,17:player_burning2.png" }
+args = ["--cell", "Goodsprings", "--pos=-43200,73000,7000", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'hit effect: EnchFlamerEffect on the player by \S+: FlamerFireDamage -2\.0 Health/s for 5 s', label = "the flamer's Burning on the player: 2 health a second for 5 s" },
+  { re = 'effect shader: Flames01 on \S+ \(no fill and edge, while the effect lasts\)', label = "Flames01's orange edge on the player while burning" },
+  { re = 'effect shader: Flames01 covers (?P<n>\d+) meshes of 0x00000014', range = [1, 1000], label = "Flames01 covers the player's third-person body" },
+  { re = 'effect shader: Flames01 puts (?P<n>\d+) add-on models of DEBR 0005F9B7 on \S+ \(meshes\\effects\\actorfirefx\\fireball0[1-4]\.nif first', range = [1, 8], label = "Flames01's fireballs (debrisFlameMesh) on the burning player (effect-shaders.md §8)" },
+  { re = 'effect particles summary: \d+ plays drew particles, (?P<n>\d+) born', range = [50, 100000000], label = "flames born on the burning player" },
+  { re = 'effect particles: Flames01 on the player \(textures\\effects\\fxflamesmallsub02\.dds', label = "Flames01's flames drawn on the player" },
+  { re = 'hit effects summary: (?P<n>\d+) applied', range = [1, 1000000], label = "hit effects applied" },
+  { re = 'hit effects summary: .* (?P<n>\d+) refreshed by later hits', range = [1, 1000000], label = "later hits start the burn's time again" },
+]

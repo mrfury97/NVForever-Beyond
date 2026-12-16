@@ -1,0 +1,16 @@
+[[scenario]]
+name = "coop-voice-settings"
+source = "#5224: co-op proximity voice chat's settings rows (Gameplay, Co-op): off until chosen, then the Co-op switch, Voice chat, Talk mode, Mic volume are taken from the page and stored; with no co-op game running the microphone is never opened"
+areas = ["settings", "coop"]
+paths = ["engine/nvf-play/src/coop_voice/settings.rs", "engine/nvf-play/src/coop_voice/mod.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVFOREVER_HOME = "coop-voice-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:22", NVF_PLAY_TEST_SETTINGS = "11:page,12:coop,13:coop-voice,14:coop-voice-mode=Open Mic,15:coop-voice-mic=0.8,17:coop-voice-input,18:layout" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68375,4800,8700"]
+run_seconds = 24
+expect = [
+  { text = "settings: coop on", label = "the Co-op switch is on, which the voice rows need" },
+  { text = "co-op voice: on", label = "Voice chat is turned on from its row (it starts off)" },
+  { text = "co-op voice: talk mode Open Mic", label = "Talk mode takes Open Mic" },
+  { text = "settings layout: coop-voice-mic -> Gameplay > Co-op", label = "every row stands in Gameplay, Co-op" },
+]
+order = [["settings: coop on", "co-op voice: on", "co-op voice: talk mode Open Mic"]]
+forbid = [{ text = "co-op voice: microphone", label = "no co-op game is running, so the microphone is never opened" }]

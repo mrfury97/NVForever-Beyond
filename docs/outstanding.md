@@ -280,9 +280,9 @@ From [spec-notes/npc-behaviour-compare.md](spec-notes/npc-behaviour-compare.md) 
   (oldest gets the remainder); an old-style ticket ahead (function_probe, the stress tool,
   `--exclusive`, an older runner) gets its turn alone. Launches with the same
   `NVFOREVER_HOME` run in order on one worker (save-write before save-load).
-- **`scenarios.toml` merges**: git's merge of two branches that both append scenarios at
-  the end drops the `]` and `[[scenario]]` lines between them (at least five times on
-  2026-10-16/17). After a merge, check the file parses and holds every scenario of both
-  sides.
+- **Smoke scenario merges**: git's merge of two branches that both appended scenarios to
+  the old single `scenarios.toml` dropped the `]` and `[[scenario]]` lines between them (at
+  least five times on 2026-10-16/17). Since #7965 each scenario is a file of its own in
+  `tools/smoke/scenarios/`; after a merge, `python tools/smoke verify` (CI runs it too).
 - **The README and this file** go stale fast with several sessions merging a day; update
   them with the PR that changes a system's state.

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "corpse-undressed"
+source = "playtest list 4 item 15 (engine/nvforever/src/outfits.rs): taking a corpse's armour and weapon takes them off its drawn body and puts the body under them on"
+note = "a dead Fiend of the tribal village (0x001578F7, TCFiend01DEAD, a random leveled outfit: drawn as the simulation's roll equips it); the menu test aid opens it at 16 s (after the add-ons' start-up message boxes) and takes all a second later"
+areas = ["actors", "menus", "deaths"]
+paths = ["engine/nvforever/src/outfits.rs", "engine/nvforever/src/actors.rs", "engine/nvf-assets/src/actor.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_FACE = "5:001578F7", NVF_PLAY_TEST_MENU = "001578F7", NVF_PLAY_TEST_DELAY = "16" }
+args = ["--play", "--pos=-73500,29700,8000", "--heading", "300", "--hour", "12", "--no-voice"]
+run_seconds = 30
+expect = [
+  { re = 'outfit: actor 001578F7: armour 0x[0-9A-F]{8}.* taken off, nothing put on; [1-9]\d* part\(s\) put on', label = "the corpse's armour comes off and its body goes on" },
+  { re = 'outfit summary: (?P<n>\d+) armour pieces', range = [1, 100], label = "outfit summary: armour taken off" },
+]

@@ -9,7 +9,7 @@ import package::{
         pbr_lighting as lighting,
         mesh_bindings::mesh,
         mesh_view_bindings::view,
-        parallax_mapping::parallaxed_uv,
+        parallax_mapping::{parallaxed_uv, parallaxed_uv_from_shift, parallax_full_shift},
     },
     prepass::utils as prepass_utils,
     lightmap::lightmap,
@@ -136,15 +136,20 @@ pbr_input.material.uv_transform = uv_transform;
 @elif(VERTEX_UVS)
     var uv_b = uv;
 
+// NVForever parallax UV Jacobian derivatives (#8229): captured in uniform control flow
+// before the per-material DEPTH_MAP_BIT branch so screen-space derivatives stay valid.
+@if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS)
+    let parallax_dp_dx = dpdx(in.world_position.xyz);
+@if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS)
+    let parallax_dp_dy = dpdy(in.world_position.xyz);
+@if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS)
+    let parallax_duv_dx = dpdx(uv);
+@if(VERTEX_UVS && VERTEX_UVS_A && VERTEX_TANGENTS && !MESHLET_MESH_MATERIAL_PASS)
+    let parallax_duv_dy = dpdy(uv);
+
 @if(VERTEX_UVS && VERTEX_TANGENTS)
     if ((flags & pbr_types::STANDARD_MATERIAL_FLAGS_DEPTH_MAP_BIT) != 0u) {
         let V = pbr_input.V;
-        let TBN = pbr_functions::calculate_tbn_mikktspace(in.world_normal, in.world_tangent);
-        let T = TBN[0];
-        let B = TBN[1];
-        let N = TBN[2];
-        // Transform V from fragment to camera in world space to tangent space.
-        let Vt = vec3(dot(V, T), dot(V, B), dot(V, N));
         @if(BINDLESS)
         let parallax_depth_scale = pbr_bindings::material_array[material_indices[slot].material].parallax_depth_scale;
         @else
@@ -157,32 +162,50 @@ pbr_input.material.uv_transform = uv_transform;
         let max_relief_mapping_search_steps = pbr_bindings::material_array[material_indices[slot].material].max_relief_mapping_search_steps;
         @else
         let max_relief_mapping_search_steps = pbr_bindings::material.max_relief_mapping_search_steps;
-@if(VERTEX_UVS_A) {
-        // TODO: Transforming UVs mean we need to apply derivative chain rule for meshlet mesh material pass
+@if(VERTEX_UVS_A && !MESHLET_MESH_MATERIAL_PASS) {
+        // NVForever parallax shift (#8229): smooth-normal screen-space UV Jacobian with
+        // orthonormal vertex-TBN fallback and world-space depth cap.
+        let p_shift = parallax_full_shift(
+            parallax_depth_scale,
+            V,
+            pbr_input.world_normal,
+            in.world_tangent,
+            parallax_dp_dx,
+            parallax_dp_dy,
+            parallax_duv_dx,
+            parallax_duv_dy,
+        );
+        uv = parallaxed_uv_from_shift(
+            p_shift.xy,
+            p_shift.z,
+            max_parallax_layer_count,
+            max_relief_mapping_search_steps,
+            uv,
+            slot,
+        );
+}
+@if(VERTEX_UVS_A && MESHLET_MESH_MATERIAL_PASS) {
+        let TBN = pbr_functions::calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent);
+        let Vt = vec3(dot(V, TBN[0]), dot(V, TBN[1]), dot(V, TBN[2]));
         uv = parallaxed_uv(
             parallax_depth_scale,
             max_parallax_layer_count,
             max_relief_mapping_search_steps,
             uv,
-            // Flip the direction of Vt to go toward the surface to make the
-            // parallax mapping algorithm easier to understand and reason
-            // about.
             -Vt,
             slot,
         );
 }
 
 @if(VERTEX_UVS_B) {
-        // TODO: Transforming UVs mean we need to apply derivative chain rule for meshlet mesh material pass
+        let TBN_b = pbr_functions::calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent);
+        let Vt_b = vec3(dot(V, TBN_b[0]), dot(V, TBN_b[1]), dot(V, TBN_b[2]));
         uv_b = parallaxed_uv(
             parallax_depth_scale,
             max_parallax_layer_count,
             max_relief_mapping_search_steps,
             uv_b,
-            // Flip the direction of Vt to go toward the surface to make the
-            // parallax mapping algorithm easier to understand and reason
-            // about.
-            -Vt,
+            -Vt_b,
             slot,
         );
 }

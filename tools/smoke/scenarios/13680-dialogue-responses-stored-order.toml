@@ -1,0 +1,13 @@
+[[scenario]]
+name = "dialogue-responses-stored-order"
+kind = "tool"
+source = "issue #6461: a line's responses are said in the order their TRDT subrecords are stored, not by response number (InfoDef::response_order, docs/spec-notes/dialogue.md section 2). Julie Farkas's INFO 0x00129324 stores numbers 1, 4, 2, 3; the number still names each response's voice file"
+areas = ["dialogue"]
+paths = ["crates/fnv-game/src/data.rs", "crates/fnvtool/src/dialogue_cmd.rs"]
+commands = [["dialogue", "lines", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--info", "00129324"]]
+expect = [
+  { json = "lines.0.responses.0.number", equals = 1, label = "the first response stored is said first (number 1)" },
+  { json = "lines.0.responses.1.number", equals = 4, label = "the second stored is said second, though numbered 4" },
+  { json = "lines.0.responses.2.number", equals = 2, label = "the third stored is said third (number 2)" },
+  { json = "lines.0.responses.3.number", equals = 3, label = "the last stored is said last (number 3)" },
+]

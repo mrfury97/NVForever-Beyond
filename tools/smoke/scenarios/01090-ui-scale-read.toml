@@ -1,0 +1,19 @@
+[[scenario]]
+name = "ui-scale-read"
+source = "issue #1631: the second half of the UI scale round trip: the next start reads ui-scale 70% from the home ui-scale-write kept it in and draws the HUD at that size, each piece kept at its edge"
+areas = ["hud", "settings"]
+paths = [
+  "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/settings.rs", "engine/nvforever/src/settings.rs",
+  "engine/nvf-play/src/hud*.rs", "engine/nvf-play/src/script_hud.rs", "engine/nvf-play/src/reticle.rs",
+  "engine/nvf-play/src/xp_meter.rs", "engine/nvf-play/src/radiation.rs", "engine/nvf-play/src/compass.rs",
+  "engine/nvf-play/src/tiles/draw.rs", "crates/fnv-game/src/ui_hud.rs", "crates/fnv-game/src/ui_hud/**",
+]
+env = { NVFOREVER_HOME = "ui-scale-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "14:ui_scale_70.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 16
+expect = [
+  { re = 'settings: .* read from .*ui-scale 70%', label = "the INI's 70% is read at the start" },
+  { text = "interface: UI scale 70% (the HUD drawn at 70%, the menus at 70% of the original's size)", label = "the run's HUD is drawn at 70%" },
+  { re = 'compass: heading at x ', label = "the HUD is drawn" },
+]
+manual = "ui_scale_70.png: the HUD seven tenths of its 100% size, the health and compass corner at the bottom left, the action points at the bottom right, the sneak word and other top pieces at the top; the text readable"

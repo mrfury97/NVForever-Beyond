@@ -1,0 +1,13 @@
+[[scenario]]
+name = "physics-rate-display"
+source = "docs/spec-notes/physics.md §5 (the physics rate): --physics-hz display follows the frame rate the display's pace holds (the cap in effect, else the refresh rate), within 60 to 160"
+areas = ["physics"]
+paths = ["engine/nvf-play/src/phys_rate.rs", "engine/nvforever/src/frame_pace.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--physics-hz", "display"]
+run_seconds = 15
+note = "The display's rate is the machine's: the line checks that Match FPS found one and held it to 60-160, not which"
+expect = [
+  { re = 'phys: physics rate (?P<n>\d+) Hz( -> \d+ Hz)? \(--physics-hz fps, Match FPS: up to the display.s \d+ fps\)', min = 1, label = "Match FPS found the display's frame rate" },
+  { re = 'physics rate: (?P<n>\d+) Hz at exit', range = [60, 160], label = "held to 60-160" },
+]

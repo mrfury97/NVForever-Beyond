@@ -1,0 +1,20 @@
+[[scenario]]
+name = "volumetric-light-off"
+source = "[design, #3032 stage 3] docs/design/volumetric-medium.md (The near grid and the light in the air: off means off), engine/nvforever/src/medium_air_demand.rs, medium_air_grid.rs and medium_air_light.rs: the volumetric-light run without its row (the light off, as by default): no line of the light is logged and none of its pipelines is asked for, while the Terrain shadows and Cloud shadows rows it shares the frame with stay on, without a shader, pipeline or rendering error"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/medium_air*", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/terrain_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/shafts.rs", "engine/nvforever/src/solid_cores.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "17.5", "--weather", "NVWastelandClear", "--msaa", "4", "--sun-shadows", "--graphics-only", "terrain-shadows,cloud-shadows"]
+run_seconds = 20
+expect = [
+  { re = 'graphics: light glow, cloud shadows, terrain shadows$', label = "the rows are on; the light is not in the graphics line" },
+  { text = "test aid NVF_PLAY_TEST_PIPELINE_LOG: each pipeline logged", label = "the pipeline log is on, so an asked pipeline of the light would show" },
+]
+forbid = [
+  { text = "solid cores:", label = "off means off: no line of the light's solid cores (solid_cores.rs; those always drawn log 'solid shapes:', #4290; that none of the light's is drawn is unit-tested)" },
+  { text = "light in the air", label = "off means off: no line of the light at all" },
+  { re = 'pipeline \d+ asked: medium_air_', label = "off means off: no pipeline of the light is asked for" },
+  { re = '(?i)validation error|wgpu error', label = "a wgpu validation error" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "panicked", label = "a panic" },
+]

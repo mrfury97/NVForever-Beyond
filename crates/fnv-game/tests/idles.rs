@@ -948,3 +948,66 @@ fn is_idle_playing_ex_sees_waiting_script_idles_without_affecting_vanilla_idle_q
     assert_eq!(g.waiting_script_idle(player), None);
     assert_eq!(is_ex(&mut g, player, idle_b), XVal::Num(0.0));
 }
+
+/// "Must Return a File" (DATA byte 0 bit 0x80 clear: checked) [documented: GECK wiki Idle
+/// Animations; xEdit wbIdleAnam]: the idle the walk picks (its conditions pass, none of
+/// its children's do) that names no file is passed over for its next sibling while the
+/// flag is checked, and ends the walk with nothing while it is not. A leaf the caller
+/// holds back is no such pick (#7378).
+#[test]
+fn must_return_a_file_decides_an_empty_pick() {
+    use fnv_game::data::IdleDef;
+    const ROOT: u32 = 0x7800;
+    const FIRST: u32 = 0x7801; // a branch whose only child fails
+    const FIRST_KID: u32 = 0x7802;
+    const BRANCH: u32 = 0x7803; // the branch under test
+    const BRANCH_KID: u32 = 0x7804;
+    const LAST: u32 = 0x7805; // a leaf with a file that passes
+    const EARLY_ROOT: u32 = 0x7806; // a root before ROOT whose only child fails
+    const EARLY_KID: u32 = 0x7807;
+    let folder = "characters\\mrf";
+    let passes = |model: &str| IdleDef { model: Some(format!("Characters\\MRF\\{model}")), conditions: Some(Vec::new()), ..Default::default() };
+    let fails = |model: &str| IdleDef { conditions: None, ..passes(model) };
+    // `branch_stops`: BRANCH's flag unchecked; `kid`: BRANCH's child; `early_stops`:
+    // EARLY_ROOT's flag unchecked.
+    let build = |branch_stops: bool, kid: IdleDef, early_stops: bool| {
+        let mut f = fixture();
+        let mut put = |id: u32, parent: Option<u32>, d: IdleDef| {
+            f.data.idles.insert(FormId(id), IdleDef { parent: parent.map(FormId), ..d });
+            f.data.idle_children.entry(parent.map(FormId)).or_default().push(FormId(id));
+        };
+        put(EARLY_ROOT, None, IdleDef { no_file_stops: early_stops, ..passes("Early") });
+        put(EARLY_KID, Some(EARLY_ROOT), fails("Early\\Kid.kf"));
+        put(ROOT, None, passes("Root"));
+        put(FIRST, Some(ROOT), passes("First"));
+        put(FIRST_KID, Some(FIRST), fails("First\\Kid.kf"));
+        put(BRANCH, Some(ROOT), IdleDef { no_file_stops: branch_stops, ..passes("Branch") });
+        put(BRANCH_KID, Some(BRANCH), kid);
+        put(LAST, Some(ROOT), passes("Last.kf"));
+        f
+    };
+    let pick = |f: &Fixture, held_back: &dyn Fn(FormId) -> bool| game(f).pick_idle(FormId(ACTOR), folder, held_back);
+    let none = |_: FormId| false;
+
+    // Every flag checked: the empty picks (FIRST, BRANCH, EARLY_ROOT) are passed over.
+    let f = build(false, fails("Branch\\Kid.kf"), false);
+    assert_eq!(pick(&f, &none), Some(FormId(LAST)));
+    // BRANCH's flag unchecked: picked with no file, nothing is played and LAST is not tried.
+    let f = build(true, fails("Branch\\Kid.kf"), false);
+    assert_eq!(pick(&f, &none), None);
+    // A child that passes is the pick, flag or no flag.
+    let f = build(true, passes("Branch\\Kid.kf"), false);
+    assert_eq!(pick(&f, &none), Some(FormId(BRANCH_KID)));
+    // A passing child the caller holds back does not make BRANCH an empty pick.
+    assert_eq!(pick(&f, &|i| i == FormId(BRANCH_KID)), Some(FormId(LAST)));
+    // A fileless leaf that passes with its flag unchecked ends the walk; checked, it
+    // is passed over.
+    let f = build(false, IdleDef { no_file_stops: true, ..passes("Branch\\Kid") }, false);
+    assert_eq!(pick(&f, &none), None);
+    let f = build(false, passes("Branch\\Kid"), false);
+    assert_eq!(pick(&f, &none), Some(FormId(LAST)));
+    // A root is a node as the others: EARLY_ROOT unchecked and empty stops the walk
+    // before ROOT.
+    let f = build(false, fails("Branch\\Kid.kf"), true);
+    assert_eq!(pick(&f, &none), None);
+}

@@ -1,0 +1,37 @@
+# ------------------------------------------------------------------ the dialogue menu from its file
+# What these prove: the pieces handed to the tile renderer (`tiles: DialogMenu painted`), the tile
+# hits and the commands accepted with their origin. How the pieces look is for the shots. Not
+# covered here, unit tests only (tiles/dialog_menu.rs): a red frame, a stale script click, a key
+# or controller press acting twice, a missing file or template. Not covered at all: a refused Tab.
+
+[[scenario]]
+name = "tiles-dialog-on"
+source = "[design] docs/spec-notes/dialogue-menu.md §6 (issue #1518): with [UI] TileMenus=DialogMenu the renderer is given the band, name and line, then the band, name, rows, frame, brackets and hint, from the game's DialogMenu tiles; the hand-built menu says nothing of its hint; the tree drops with the conversation"
+note = "dialogue-menu.md §5: Sunny Smiles offers six choices of one and two lines. tiles_dialog_line.png the greeting; tiles_dialog_choices.png the list and the hint: the greeting takes about 5 s from 8 s and the aid leaves 15 s after the list, and the order below ties the shot to the list on the log"
+areas = ["ui", "dialogue"]
+paths = [
+  "engine/nvf-play/src/tiles/dialog_menu.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs",
+  "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs",
+  "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/dialogue_menu.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs",
+]
+env = { NVF_PLAY_TEST_TILE_MENUS = "DialogMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "8:SunnyRef=leave", NVF_PLAY_TEST_TALK_DELAY = "15", NVF_PLAY_TEST_SHOTS = "9:tiles_dialog_line.png,20:tiles_dialog_choices.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 55
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=DialogMenu \(from test aid NVF_PLAY_TEST_TILE_MENUS\): DialogMenu drawn from tiles', label = "the switch is read from the test aid" },
+  { re = 'ui: built DialogMenu \(menus\\[^,]+\.xml, [1-9]\d* tiles\)', label = "the conversation builds the menu" },
+  { re = 'tiles: DialogMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', label = "the renderer takes the menu, with NVForever's own code tiles" },
+  { re = 'tiles: DialogMenu painted: band 1, name 1, line 1, rows 0, dim 0, frame 0 plain, fill 0, bar 0, brackets 0, hint 0', label = "pieces of a line: band, name, line, nothing of the list" },
+  { re = 'tiles: DialogMenu painted: band 1, name 1, line 0, rows [1-9]\d*, dim \d+, frame 0 plain, fill 0, bar 3, brackets 6, hint 1', label = "pieces of the list at open: band, name, rows in the window, nothing framed [observed: the original's], the bar's arrows and marker, the brackets, the hint" },
+  { text = "dialogue menu: [Tab] Goodbye shown at the left of the choices", count = 0, label = "the hand-built menu's hint line is never logged" },
+  { re = 'DialogMenu drawn by hand', count = 0, label = "the whole file was ready" },
+  { re = 'ui: dropped DialogMenu', label = "the conversation's end drops the tree" },
+]
+order = [[
+  { re = 'tiles: DialogMenu painted: band 1, name 1, line 1' },
+  "test aid: screenshot tiles_dialog_line.png",
+  { re = 'tiles: DialogMenu painted: band 1, name 1, line 0, rows [1-9]' },
+  "test aid: screenshot tiles_dialog_choices.png",
+  { re = 'dialogue: choose Some\(\d+\) by test aid' },
+  "ui: dropped DialogMenu",
+]]

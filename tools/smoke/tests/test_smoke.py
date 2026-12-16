@@ -200,7 +200,7 @@ class ScenarioFileTests(unittest.TestCase):
             load_text(text)
 
     def test_repo_scenario_file(self):
-        suite = load(HERE / "scenarios.toml")
+        suite = load(HERE / "scenarios")
         self.assertGreater(len(suite.scenarios), 40)
         for s in suite.scenarios:
             self.assertTrue(s.source, s.name)
@@ -216,7 +216,7 @@ class ScenarioFileTests(unittest.TestCase):
             return r.stdout.split()
 
         files = ls() + ls("--others", "--exclude-standard")
-        suite = load(HERE / "scenarios.toml")
+        suite = load(HERE / "scenarios")
         dead = [(s.name, g) for s in suite.scenarios for g in s.paths if not any(choose.matches(f, [g]) for f in files)]
         dead += [(c.name, g) for c in suite.checks for g in c.paths if not any(choose.matches(f, [g]) for f in files)]
         self.assertEqual(dead, [])
@@ -549,12 +549,12 @@ class JudgeTests(unittest.TestCase):
 
 class RoySayPauseTests(unittest.TestCase):
     def setUp(self):
-        self.scenario = load(HERE / "scenarios.toml").by_name()["roy-say-pause-resume"]
+        self.scenario = load(HERE / "scenarios").by_name()["roy-say-pause-resume"]
 
     def test_say_and_pause_inputs_share_the_world_clock(self):
         # [design, #2714: nvf-play/script.rs, test_aid.rs] SCRIPT and KEYS use
         # world_secs; PAUSE uses elapsed_secs and can open before a late Say.
-        launch, = plan(load(HERE / "scenarios.toml"), [self.scenario])
+        launch, = plan(load(HERE / "scenarios"), [self.scenario])
         env = game_env(launch)
         self.assertEqual(env[FROM_SCRIPTS], "1")
         self.assertNotIn("NVF_PLAY_TEST_PAUSE", env)
@@ -659,7 +659,7 @@ class PlatformTests(unittest.TestCase):
         """The signal line is Linux's, the minidump Windows': on the owner's Windows smoke
         machine the Linux one would end with 0xC0000005 and fail both its expectations, and
         every later change to crash.rs would select it there again."""
-        suite = load(HERE / "scenarios.toml")
+        suite = load(HERE / "scenarios")
         by_name = suite.by_name()
         self.assertEqual(by_name["native-crash-signal"].platforms, ["linux"])
         self.assertEqual(by_name["native-crash-dump"].requires, ["WINDIR"])
@@ -756,7 +756,7 @@ class RequiresTests(unittest.TestCase):
     def test_repo_developer_aid_scenarios(self):
         """A scenario of the volumetric clouds or the light in the air that sets a developer aid (a debug variable a release
         build does not read: engine/nvforever/src/dev_aids.rs) says which build it is for."""
-        suite = load(HERE / "scenarios.toml")
+        suite = load(HERE / "scenarios")
         aids = ("NVF_PLAY_DEBUG_VOLUMETRIC_CLOUDS", "NVF_PLAY_DEBUG_MEDIUM", "NVF_PLAY_DEBUG_FAIR_SUN", "NVF_PLAY_DEBUG_CLOUD_SHADOWS_SOURCE",
                 "NVF_PLAY_DEBUG_SOLID_CORES", "NVF_PLAY_TEST_SHOT_DIFF")
         using = [s for s in suite.scenarios if any(k.startswith(aids) for k in s.env)]
@@ -775,7 +775,7 @@ class RequiresTests(unittest.TestCase):
     def test_repo_dlss_scenarios(self):
         """Every DLSS hardware scenario waits for NVF_DLSS_DIR and inherits it; dlss-no-files
         runs everywhere on the empty fixture, which holds none of DLSS's four files."""
-        suite = load(HERE / "scenarios.toml")
+        suite = load(HERE / "scenarios")
         # The download's scenarios name folders of their own (test_repo_dlss_download_scenarios).
         dlss = {s.name: s for s in suite.scenarios if s.name.startswith("dlss-") and not s.name.startswith("dlss-download-")}
         self.assertIn("dlss-no-files", dlss)
@@ -799,7 +799,7 @@ class RequiresTests(unittest.TestCase):
         whose name starts smoke-dlss- (the only folders the aid's clear empties); the ones
         that need no network download from this machine only, the real ones wait for
         NVF_DLSS_DOWNLOAD_REAL."""
-        suite = load(HERE / "scenarios.toml")
+        suite = load(HERE / "scenarios")
         down = {s.name: s for s in suite.scenarios if s.name.startswith("dlss-download-")}
         self.assertEqual(set(down), {"dlss-download-decline", "dlss-download-offline", "dlss-download-404",
                                      "dlss-download-real", "dlss-download-real-restart"})

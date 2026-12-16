@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-bye-bye-love-joana-killed"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/bye-bye-love-joana-killed.actions.json: Bye Bye Love failed: Joana not persuaded, then killed (VMS21a 20, 110, 125)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/bye-bye-love-joana-killed.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/bye-bye-love-joana-killed.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS21a 10.stage", equals = 10, label = "bye-bye-love-joana-killed, milestone: VMS21a 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS21a 10.var.CarlitosHiresYou", equals = 1, label = "bye-bye-love-joana-killed, milestone: VMS21a 10: var.CarlitosHiresYou = 1" },
+  { json = "observations.?label=milestone: VMS21a 20.stage", equals = 20, label = "bye-bye-love-joana-killed, milestone: VMS21a 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS21a 20.done.20", equals = true, label = "bye-bye-love-joana-killed, milestone: VMS21a 20: done.20 = true" },
+  { json = "observations.?label=fail: VMS21a 110/125.stage", equals = 125, label = "bye-bye-love-joana-killed, fail: VMS21a 110/125: stage = 125" },
+  { json = "observations.?label=fail: VMS21a 110/125.done.110", equals = true, label = "bye-bye-love-joana-killed, fail: VMS21a 110/125: done.110 = true" },
+  { json = "observations.?label=fail: VMS21a 110/125.done.125", equals = true, label = "bye-bye-love-joana-killed, fail: VMS21a 110/125: done.125 = true" },
+  { json = "observations.?label=fail: VMS21a 110/125.failed", equals = true, label = "bye-bye-love-joana-killed, fail: VMS21a 110/125: failed = true" },
+  { json = "steps.*.error", count = 0, label = "bye-bye-love-joana-killed: no step fails" },
+  { json = "given_errors.*", count = 0, label = "bye-bye-love-joana-killed: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "aid-wait-perks"
+source = "aid leftovers (docs/spec-notes/aid-items.md §6, §10, §12): Buffout with Chemist and Chem Resistant raises the carry capacity, and wears off during a five-hour wait"
+areas = ["aid", "wait", "perks"]
+paths = ["crates/fnv-game/src/aid.rs", "crates/fnv-game/src/perks.rs", "crates/fnv-game/src/needs.rs", "crates/fnv-game/src/functions/actor.rs", "engine/nvf-play/src/aid.rs", "engine/nvf-play/src/wait.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "00015163:1", NVF_PLAY_TEST_SCRIPT = "3:perk:Chemist,3.5:perk:ChemResistant", NVF_PLAY_TEST_DROP = "6:00015163:use", NVF_PLAY_TEST_WAIT = "14:open,15:hours=5,16:accept" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+run_seconds = 28
+expect = [
+  "test aid: the player has the perk Chemist",
+  "aid: the player used Buffout (potency 1.00): Strength +2.0 while it lasts (480 s), Endurance +3.0 while it lasts (480 s), Health +60.0 while it lasts (480 s); usage 30; addiction chance 0.00; perks: Chemist (entry point 25); carry capacity 200 → 220",
+  # 480 s of Buffout, a few seconds of it played before the wait: it ends in hour 4.
+  { re = 'wait: hour 3 passed for the player \(120 s of effects\): 0 effect\(s\) ended' },
+  { re = 'wait: hour 4 passed for the player \(120 s of effects\): 3 effect\(s\) ended' },
+  "aid: Buffout's effects on the player ended: Strength 5, Endurance 5, Carry Weight 200, Health 200",
+  { re = 'wait summary: .*\b5 hours passed' },
+]

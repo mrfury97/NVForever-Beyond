@@ -11,15 +11,7 @@ use serde_json::Value as Json;
 use std::path::{Path, PathBuf};
 
 fn data_dir() -> Option<PathBuf> {
-    let Some(dir) = std::env::var_os("FNVLAB_DATA_DIR").map(PathBuf::from) else {
-        eprintln!("skipped: FNVLAB_DATA_DIR is not set (no game data)");
-        return None;
-    };
-    if !dir.join("FalloutNV.esm").is_file() {
-        eprintln!("skipped: FalloutNV.esm is not in {}", dir.display());
-        return None;
-    }
-    Some(dir)
+    nvf_test_data::data_dir()
 }
 
 struct Loaded {

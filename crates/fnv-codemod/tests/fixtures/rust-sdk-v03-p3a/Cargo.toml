@@ -1,0 +1,21 @@
+[package]
+name = "rust-sdk-v03-p3a-fixture"
+version = "0.3.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nvforever-codemod = { path = "../../../../nvforever-codemod" }
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "s"
+panic = "abort"
+strip = "debuginfo"
+
+[workspace]

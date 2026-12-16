@@ -1,0 +1,17 @@
+[[scenario]]
+name = "nav-obstacles-placed-enabled"
+kind = "tool"
+source = "issue #5341 (docs/spec-notes/navmesh.md §4c): an obstacle placed enabled under an enable parent cuts the navmesh while enabled only when the navmesh runs unbroken under the middle of its footprint in triangles at most 4 times its area"
+note = "Load order as the co-op pilot's (Lonesome Road at index 04). Lonesome Road's exit-barrier wrecks CarStack04 0x04008914 and Car01HulkBodyStatic 0x04003EFE (under NVDLC04Road01ExitBarrierWarhead01REF) cut; the Hoover Dam sandbag 0x00168F64 on Colonel Moore's way to the podium does not (a hole under its middle), nor SandbagStraight 0x0013BC20 (triangles 7.3 times its footprint) or the REPCONN basement's toxic barrel 0x000CEE03 (15.7); the BoxCar 0x000F3EF2, Initially Disabled, still cuts."
+areas = ["nav"]
+paths = ["crates/fnv-nav/src/obstacles.rs", "crates/fnvtool/src/nav_path.rs", "crates/fnvtool/src/nav_cmd.rs"]
+commands = [["nav", "obstacles", "{data}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "--schema", "schemas/fnv"]]
+expect = [
+  { json = "list.?reference=0x04008914.ever_cuts", schema = "fnv.nav.obstacles/1", equals = true, count = 1, label = "Lonesome Road's CarStack04 at the exit barrier cuts" },
+  { json = "list.?reference=0x04003EFE.ever_cuts", schema = "fnv.nav.obstacles/1", equals = true, count = 1, label = "Lonesome Road's Car01HulkBodyStatic at the exit barrier cuts" },
+  { json = "list.?reference=0x00168F64.ever_cuts", schema = "fnv.nav.obstacles/1", equals = false, count = 1, label = "the Hoover Dam sandbag on Moore's way does not cut" },
+  { json = "list.?reference=0x0013BC20.ever_cuts", schema = "fnv.nav.obstacles/1", equals = false, count = 1, label = "a sandbag in triangles far larger than it does not cut" },
+  { json = "list.?reference=0x000CEE03.ever_cuts", schema = "fnv.nav.obstacles/1", equals = false, count = 1, label = "a toxic barrel in triangles far larger than it does not cut" },
+  { json = "list.?reference=0x000F3EF2.ever_cuts", schema = "fnv.nav.obstacles/1", equals = true, count = 1, label = "the Initially Disabled box car still cuts" },
+  { json = "list.?space=WastelandNV.cuts_at_start", schema = "fnv.nav.obstacles/1", equals = true, count = 0, label = "no Mojave obstacle cuts at the start (those placed enabled are at Hoover Dam)" },
+]

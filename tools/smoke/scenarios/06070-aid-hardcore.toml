@@ -1,0 +1,22 @@
+[[scenario]]
+name = "aid-hardcore"
+source = "aid leftovers (docs/spec-notes/aid-items.md §11): Hardcore needs, their stage effects, water lowering dehydration and a sleep lowering sleep deprivation"
+note = "15:00, not 22:00 (#5838): Easy Pete sleeps in the bed 0x00176ACE from 22:00 to 08:00 (EasyPeteSleepPackage, `fnvtool ai day`), and activating a bed someone lies in talks to them; from 14:00 to 22:00 he keeps to his chair, so the three hours' sleep (to 18:00) has the bed free. The script aid sets the needs, so the hour changes none of the figures"
+areas = ["aid", "wait", "hardcore"]
+paths = ["crates/fnv-game/src/needs.rs", "crates/fnv-game/src/aid.rs", "crates/fnv-game/src/data.rs", "engine/nvf-play/src/aid.rs", "engine/nvf-play/src/wait.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00176ACE", NVF_PLAY_TEST_GIVE = "000151A3:1", NVF_PLAY_TEST_SCRIPT = "3:hardcore:1,3.2:set_av:player:Dehydration:205,3.4:set_av:player:SleepDeprivation:250", NVF_PLAY_TEST_DROP = "8:000151A3:use", NVF_PLAY_TEST_ACTIVATE = "16", NVF_PLAY_TEST_WAIT = "22:open,23.5:hours=3,24.5:accept" }
+args = ["--cell", "GSHouseInterior03", "--play", "--hour", "15", "--no-voice"]
+run_seconds = 32
+expect = [
+  "test aid: Hardcore mode on",
+  { re = 'needs: Dehydration 20\d: Dehydration200' },
+  { re = 'needs: Sleep Deprivation 25\d: SleepDeprivation200' },
+  # Minor Dehydration's Endurance -1 lowers Survival, so the water's potency is under 1.3.
+  { re = 'aid: the player used WaterPurified .*Dehydration \+6\d\.\d at once' },
+  { re = 'needs: Dehydration 1[34]\d[\d.]*: no stage' },
+  "wait menu: open as sleep",
+  { re = 'wait: hour 1 passed for the player \(120 s of effects\): \d+ effect\(s\) ended; Dehydration [\d.]+ → [\d.]+, Hunger [\d.]+ → [\d.]+, Sleep Deprivation 2\d\d[\d.]* → 1\d\d' },
+  { re = 'needs: Sleep Deprivation 1\d\d[\d.]*: no stage' },
+  # 250 less 3 hours of sleep at 60 an hour (the owner's table, 2026-10-23).
+  { re = 'aid summary: .*\(Hardcore\); the player at exit: .*Sleep Deprivation 7\d' },
+]

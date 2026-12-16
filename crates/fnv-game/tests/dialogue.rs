@@ -1355,6 +1355,60 @@ fn an_attack_mid_line_ends_the_line_then_the_conversation_in_co_op() {
     assert!(s.dialogue.is_some(), "single player goes on as before");
 }
 
+/// Co-op, #7792: the player walks away while the speaker says a line (the world's
+/// `Game::break_off_after_line`, nvf-play `coop_talk`): the line finishes and its end script
+/// runs, and the conversation closes after it, before what follows. Before, the walk-away cut
+/// the line and lost its end script: Sunny's reward line (INFO 0x0010B3DB) at response 3 of 4,
+/// and VCG02 never went on.
+#[test]
+fn walking_away_mid_line_ends_the_line_then_the_conversation_in_co_op() {
+    let f = staging_fixture();
+    let mut g = game(&f);
+    g.coop_game = true;
+    g.world_runs_in_menu = true;
+    assert_eq!(g.start_dialogue(actor(), Some(FormId(T_STAGE))), Ok(FormId(L_STAGE)));
+    g.frames(5);
+    assert!(g.is_talking(actor()));
+    assert!(!g.break_off_after_line("walked away"), "a line is being said: it waits");
+    assert!(g.dialogue.is_some());
+    assert_eq!(g.breaks_off_after_line(), Some("walked away"));
+    assert_eq!(g.world.global(FormId(G_GATE)).unwrap(), 0.0, "the line is still being said");
+    // Asked again each frame while it waits: nothing changes.
+    assert!(!g.break_off_after_line("walked away"));
+    for _ in 0..2000 {
+        if g.dialogue.is_none() {
+            break;
+        }
+        g.tick();
+    }
+    assert!(g.dialogue.is_none(), "the conversation closed after the line");
+    assert_eq!(g.world.global(FormId(G_GATE)).unwrap(), 7.0, "the line's end script ran");
+    assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::LineEnded { cut: true, .. })), "no line was cut");
+    assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::DialogueEnded { reason, .. } if reason == "broken")));
+    assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::ChoicesOffered { .. })), "nothing followed the line");
+    assert_eq!(g.breaks_off_after_line(), None);
+    // The next talk is not ended by what the last one's world asked.
+    assert_eq!(g.start_dialogue(actor(), Some(FormId(T_STAGE))), Ok(FormId(L_STAGE)), "it talks again");
+    listen(&mut g);
+    assert!(g.dialogue.is_some(), "the next talk goes on");
+    assert!(offered(&g).contains(&T_UNLOCKED), "from the stage the end script reached");
+}
+
+/// Co-op: walking away between lines (the player choosing) closes the conversation at once.
+#[test]
+fn walking_away_between_lines_closes_the_conversation_at_once_in_co_op() {
+    let f = staging_fixture();
+    let mut g = game(&f);
+    g.coop_game = true;
+    g.world_runs_in_menu = true;
+    assert_eq!(g.start_dialogue(actor(), Some(FormId(T_STAGE))), Ok(FormId(L_STAGE)));
+    listen(&mut g);
+    assert!(g.dialogue.as_ref().is_some_and(|c| !c.choices.is_empty()), "the player is choosing");
+    assert!(g.break_off_after_line("walked away"), "closed now");
+    assert!(g.dialogue.is_none());
+    assert!(!g.break_off_after_line("walked away"), "nothing left to close");
+}
+
 /// Co-op: a third actor fights the player while the speaker is not in combat: the line
 /// finishes (its end script runs) and the conversation breaks off after it. Single player
 /// does not break it off.
@@ -1365,6 +1419,8 @@ fn something_else_fighting_the_player_breaks_the_conversation_off_after_the_line
     let mut g = game(&f);
     g.coop_game = true;
     g.world_runs_in_menu = true;
+    // The fighter is in the player's own (loaded) cell: a fight beside the player (#6143).
+    g.loaded_cells.insert(FormId(CELL));
     assert_eq!(g.start_dialogue(actor(), Some(FormId(T_STAGE))), Ok(FormId(L_STAGE)));
     g.frames(5);
     g.start_combat(other, FormId::PLAYER_REF);
@@ -3457,6 +3513,8 @@ fn lines_said_to_someone_turn_the_two_to_each_other() {
 /// SayTo with `noTargetLookFlag` 1 turns the speaker to its target, and the target does
 /// not look back, whoever the target is (observer check 218, #3989,
 /// docs/design/dialogue-play.md §9.2).
+/// Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
+/// contested-rule: say-to-no-target-look [observed: o31_218_sayto_flag, o31_218b_sayto_flag] [documented: GECK wiki SayTo, the target not made to look]
 #[test]
 fn say_to_with_no_target_look_turns_the_speaker_alone() {
     let f = fixture();
@@ -3564,6 +3622,52 @@ fn the_runners_wait_talk_hears_a_goodbye_greeting_out_and_end_talk_after_the_end
     assert_eq!(obs("after")["value"], 4.0);
     assert_eq!(obs("still")["value"], 4.0);
     assert!(all.iter().all(|o| o.get("errors").is_none()), "{all:?}");
+}
+
+/// Issue #7324: the runner's `wait_talk` after a line whose end script opened a menu stops
+/// once the line is over, with the conversation held for the menu (#6331: the follow-up or
+/// the choices wait until it closes), instead of failing on the open menu; the input closes
+/// the menu and the conversation goes on. The Sink Jukebox's samples line in Old World
+/// Blues (INFO 0x010137DD, four message boxes from its end script) stalled the chain so.
+#[test]
+fn the_runners_wait_talk_stops_at_a_menu_the_lines_end_script_opened() {
+    use fnv_game::game::menus;
+    let extra = topic(0x982, "MenuTopic", "Menu", topic_type::TOPIC, 0, 50.0, vec![L {
+        id: 0xF82, quest: QA, end_raw: Some(unit(0, &st(0x1173, &le16(0)), &[], &[])), ..L::default()
+    }]);
+    let mut f = fixture_bytes(&[plugin_bytes(), top(b"DIAL", &extra)].concat());
+    let end = f.data.infos[&FormId(0xF82)].end;
+    // B_ASK, which has the follow-up B_FOLLOW, ends in the barter menu.
+    f.data.infos.get_mut(&FormId(B_ASK)).unwrap().end = end;
+    let input: fnv_game::runner::Input = serde_json::from_value(json!({
+        "format": "fnv.dialogue.actions/1",
+        "actions": [
+            {"op": "talk", "actor": "TalkerREF"},
+            {"op": "wait_talk"},
+            {"op": "choose", "prompt": "tell me", "label": "asked"},
+            {"op": "wait_talk", "label": "held"},
+            {"op": "close_menus"},
+            {"op": "wait_talk", "label": "after"}
+        ]
+    }))
+    .unwrap();
+    let t = fnv_game::runner::run_dialogue(&f.data, &f.forms, &f.refs, &input, false).unwrap();
+    let all = t["observations"].as_array().unwrap();
+    let obs = |label: &str| all.iter().find(|o| o["label"] == label).cloned().unwrap();
+    assert!(all.iter().all(|o| o.get("errors").is_none()), "{all:?}");
+    assert_eq!(obs("asked")["info"], FormId(B_ASK).to_string());
+    // Held: the line is over and its end script ran, the menu is open, nothing offered yet.
+    let held = obs("held");
+    assert_eq!((held["state"].as_str(), held["choices"].as_u64(), held["held_by_menu"].as_u64()), (Some("choosing"), Some(0), Some(u64::from(menus::BARTER))));
+    let events = t["events"].as_array().unwrap();
+    let ended_ask = events.iter().position(|e| e["kind"] == "line_ended" && e["info"] == FormId(B_ASK).to_string()).expect("the line ended");
+    let follow = events.iter().position(|e| e["kind"] == "line_started" && e["info"] == FormId(B_FOLLOW).to_string()).expect("the follow-up was said");
+    let closed = events.iter().position(|e| e["kind"] == "menu_closed").expect("the menu closed");
+    assert!(ended_ask < closed && closed < follow, "the follow-up waited for the menu: {ended_ask} {closed} {follow}");
+    // Closed: the follow-up was said and the choices are offered.
+    let after = obs("after");
+    assert_eq!(after["state"], "choosing");
+    assert!(after["choices"].as_u64().unwrap() > 0 && after.get("held_by_menu").is_none(), "{after:?}");
 }
 
 /// The runner's `player_activate` of an actor ends in the default action of talking

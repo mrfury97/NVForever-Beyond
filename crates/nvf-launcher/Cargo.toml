@@ -15,12 +15,12 @@ default = ["desktop"]
 desktop = [
     "dep:nvf-dlss-files", "dep:uuid", "dep:eframe", "dep:egui_extras", "dep:image",
     "dep:egui_commonmark", "dep:ureq", "dep:sha2", "dep:zip", "dep:tar", "dep:flate2",
-    "dep:rfd", "dep:windows-sys", "dep:winresource", "dep:trash",
+    "dep:rfd", "dep:windows-sys", "dep:winresource", "dep:trash", "dep:bytemuck",
 ]
 mobile = []
 
 # #4592: unsafe code only where the launcher calls Win32 (display.rs `monitors`, dlss.rs
-# `gpu_names`, each allowed there), and every unsafe block says why it is sound.
+# `gpu_names`, gpu.rs `adapters`, each allowed there), and every unsafe block says why it is sound.
 [lints.rust]
 unsafe_code = "deny"
 
@@ -35,6 +35,7 @@ fnv-util = { path = "../fnv-util" }
 # The game's settings menu: its tabs, categories and row order, and the menu file it writes
 # beside NVForever.ini (src/catalog.rs), so the Settings page is the game's.
 nvf-settings-layout = { path = "../nvf-settings-layout" }
+nvf-build = { path = "../nvf-build" }
 # DLSS: NVIDIA's licence and the game's own download, checks and folder (src/dlss.rs, #2765).
 nvf-dlss-files = { path = "../nvf-dlss-files", optional = true }
 # A new install ID after "Delete them now" (src/reports.rs), as the game makes it.
@@ -51,6 +52,10 @@ eframe = { version = "0.37", default-features = false, features = ["clipboard", 
 # Pictures (the logo, the newest save's thumbnail, news images) through egui's image loader.
 egui_extras = { version = "0.37", default-features = false, features = ["image"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+# A theme's background picture is decoded into buffers the launcher allocates itself (so a
+# refused allocation is a message, not an abort), 16-bit and float ones viewed as bytes for the
+# decoder (src/theme_picture.rs). Already in the tree through image and egui. MIT/Apache-2.0/Zlib.
+bytemuck = { version = "1", default-features = false, optional = true }
 # The news posts are Markdown (the site's and the release notes). MIT/Apache-2.0.
 egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark", "load-images"], optional = true }
 # The news: HTTPS through the system's TLS, as the player reports do (engine/nvforever/Cargo.toml).
@@ -77,7 +82,8 @@ rfd = { version = "0.15", default-features = false, features = ["common-controls
 # The displays and their modes for the Resolution and Monitor lists (src/display.rs):
 # EnumDisplayDevicesW / EnumDisplaySettingsW; OpenProcess for the leftover temporary folders
 # (src/fomod.rs `process_alive`, #5395). The version winit already brings. MIT/Apache-2.0.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading"], optional = true }
+# Win32_Devices_DeviceAndDriverInstallation: the display adapters for the GPU row (src/gpu.rs, #6636).
+windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading"], optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1", optional = true }

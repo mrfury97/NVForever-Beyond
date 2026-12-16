@@ -1,0 +1,18 @@
+[[scenario]]
+name = "script-pipboy-light-is-the-flashlight"
+source = "#7045 (PR 7201; docs/design/detection.md §9; engine/nvf-play/src/flashlight.rs script_light): TogglePipBoyLight 1 and 0 switch the Pip-Boy light the player sees and detection counts, as the key does; player.GetActorLightAmount is measured every round"
+note = "detection-pipboy-light's night in Goodsprings, the light switched by the console's TogglePipBoyLight 1 at 16 s (after the add-ons' ResetPipboyManager at 5-10 s) instead of the key, read with GetActorLightAmount at 20 s, then TogglePipBoyLight 0 at 26 s. Before #7045 the script's call changed only what scripts read: no 'flashlight: on', and detection never counted the light"
+areas = ["detection", "scripts"]
+paths = ["engine/nvf-play/src/flashlight.rs", "crates/fnv-game/src/nvse_gaps.rs", "crates/fnv-game/src/nvse_jip11.rs", "crates/fnv-game/src/detection.rs", "engine/nvforever/src/detection.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "16:TogglePipBoyLight 1;16.5:close;20:player.GetActorLightAmount;20.5:close;26:TogglePipBoyLight 0;26.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "23", "--no-voice"]
+run_seconds = 32
+order = [[
+  { text = "flashlight: on", label = "the script's TogglePipBoyLight 1 lights the Pip-Boy light (#7045)" },
+  { text = "flashlight: off", label = "TogglePipBoyLight 0 puts it out" },
+]]
+expect = [
+  { re = 'console: TogglePipBoyLight 1 >> 0\b', count = 1, label = "the script turns the light on (it was off)" },
+  { re = 'detection summary: .*; the Pip-Boy light on at (?P<n>\d+) measurements', range = [20, 1000000], label = "detection counts the light a script turned on" },
+  { re = 'console: player\.GetActorLightAmount >> (?P<n>[\d.]+)', range = [1, 100], label = "player.GetActorLightAmount reads the measured light" },
+]

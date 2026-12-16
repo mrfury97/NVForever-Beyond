@@ -315,7 +315,16 @@ fn codemod_cape_runs_in_production_mirror_and_bone_override_schedule() {
         .spawn((Transform::from_xyz(0., 105., 180.), PlayerCamera));
     let root = app.world_mut().run_system_once(spawn_rig).unwrap();
     let host = nvf_play::codemods::visual_host(app.world().resource::<ScriptState>()).unwrap();
+    // This checks the schedule, not the ~1 ms tick deadline: a loaded runner that
+    // pauses the thread past it would stop the tier and fail the frames below.
+    host.lock().unwrap().set_visual_epochs(u64::MAX / 2);
     assert!(host.lock().unwrap().visual_active("cape"));
+    // This test checks the schedule, not time. The tick's wall-clock limits (1 ms of epochs
+    // on the one engine every parallel test advances, 2 ms of frame budget) stopped the cape's
+    // tick on a busy CI runner, which dropped the actor so its base pose read None (#7906).
+    // The limits have their own tests in fnv-codemod.
+    host.lock().unwrap().lift_visual_time_limit();
+    app.world_mut().resource_mut::<VisualRuntime>().budget = Duration::MAX;
     let skel = app.world().get::<LiveSkeleton>(root).unwrap();
     let anchor = skel.bone(ANCHOR).unwrap();
     let bones: [_; 4] = std::array::from_fn(|i| {

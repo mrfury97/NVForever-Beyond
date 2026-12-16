@@ -79,8 +79,20 @@ impl Roots {
     }
 }
 
-static ROOTS: Mutex<Option<Roots>> = Mutex::new(None);
+/// The roots behind an `Arc`, so a question takes a cheap shared handle instead of a copy:
+/// with a Mod Organizer 2 merge the read roots are every mod folder, and copying them
+/// (one path each) on every call was a large part of each file question's cost
+/// [observed: 2026-12-12, the script profiler, a 244-plugin load order from an MO2-style
+/// mods folder: FileExists 650 µs a call, GetINISection 250 µs, GetINIFloat 80–220 µs,
+/// each of them copying the roots first].
+static ROOTS: Mutex<Option<Arc<Roots>>> = Mutex::new(None);
 static ROOTS_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Bumped whenever NVForever itself writes, deletes or makes a file or folder on disk
+/// (`write_raw`, `delete`, `make_folder_root`), so the memos built from disk reads (the
+/// INI readers' texts, [`ModFiles::read_ini`]) forget what they saw. The folder memo
+/// ([`DiskIndex`]) forgets only the write root's folders instead ([`forget_write_root`]).
+static DISK_WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// Monotonic revision bumped whenever process-wide file roots change (`set_roots` /
 /// `update_roots`).
@@ -91,7 +103,7 @@ pub fn roots_generation() -> u64 {
 /// Set the roots for the games made after this (the engine, `fnvtool --config`).
 pub fn set_roots(r: Roots) {
     if let Ok(mut g) = ROOTS.lock() {
-        *g = Some(r);
+        *g = Some(Arc::new(r));
         ROOTS_GEN.fetch_add(1, Ordering::Release);
     }
 }
@@ -100,8 +112,31 @@ pub fn set_roots(r: Roots) {
 /// the game's Data is open).
 pub fn update_roots(f: impl FnOnce(&mut Roots)) {
     if let Ok(mut g) = ROOTS.lock() {
-        f(g.get_or_insert_with(Roots::default));
+        // A question still holding the old roots keeps its copy (`make_mut` copies then).
+        f(Arc::make_mut(g.get_or_insert_with(|| Arc::new(Roots::default()))));
         ROOTS_GEN.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Tell the file questions that something outside `mod_files` changed files under the
+/// read roots or the write root (the in-game editor saving a plugin, say): their memos are
+/// dropped, as when the roots change. NVForever's own writes through [`ModFiles`] do this
+/// already.
+pub fn files_changed() {
+    DISK_WRITES.fetch_add(1, Ordering::Release);
+    *INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// After NVForever wrote, deleted or made something under its write root: the INI texts
+/// read from disk are read again, and the folder memo forgets the write root's folders
+/// (and only those: every write goes under it, and the mod folders' memo stays, which a
+/// mod writing its INI every few frames would otherwise rebuild each time).
+fn forget_write_root() {
+    DISK_WRITES.fetch_add(1, Ordering::Release);
+    let Some(w) = roots().write.clone() else { return };
+    let mut ix = INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(ix) = ix.as_mut() {
+        ix.dirs.retain(|dir, _| !path_under(dir, &w));
     }
 }
 
@@ -205,7 +240,7 @@ fn on_disk_any_case(base: &Path, rel: &str) -> Option<PathBuf> {
 
 /// The archives the host loaded, by file name.
 pub fn archives() -> Vec<String> {
-    roots().archives
+    roots().archives.clone()
 }
 
 /// The game's Data folder, when the host gave one (the last read root).
@@ -227,7 +262,8 @@ pub fn knows_archives() -> bool {
     roots().lookup.is_some()
 }
 
-fn roots() -> Roots {
+/// The current roots, a shared handle ([`ROOTS`]).
+fn roots() -> Arc<Roots> {
     ROOTS.lock().ok().and_then(|g| g.clone()).unwrap_or_default()
 }
 
@@ -256,7 +292,28 @@ pub struct ModFiles {
     /// `&Game` readers stay allocation-free and `Send + Sync`; cleared on session writes)
     /// [design].
     ttw_karma_titles: OnceLock<crate::karma_titles::TtwKarmaTitles>,
+    /// `StewieGetValue`'s merged `nvse_stewie_tweaks.ini` + `Tweaks\INIs\*.ini` map
+    /// (`crate::stewie_inis::query_value`) with the session write [`Self::generation`] and
+    /// the [`roots_generation`] it was read at; read again when either moves [observed:
+    /// 2026-12-12, the script profiler, 244-plugin load order: `StewieGetValue` 2.9 ms a
+    /// call, every call reading and parsing every file again].
+    stewie_merged: Mutex<Option<StewieMerged>>,
+    /// The INI readers' file texts as read from disk or the host ([`ModFiles::read_ini`]).
+    /// A `Mutex` so `&self` readers can fill it and `Game` stays `Send + Sync`.
+    ini_texts: Mutex<IniTexts>,
 }
+
+/// The texts [`ModFiles::read_ini`] read, by the path as asked (`/` turned to `\`), a
+/// missing file as `None`; valid while the roots and NVForever's disk writes are as they
+/// were when it was filled (`stamp`: [`roots_generation`], [`DISK_WRITES`]).
+#[derive(Default)]
+struct IniTexts {
+    stamp: (u64, u64),
+    texts: HashMap<String, Option<String>>,
+}
+
+/// `ModFiles::stewie_merged`: (session write generation, roots generation, the map).
+type StewieMerged = (u64, u64, Arc<crate::stewie_inis::StewieIniMap>);
 
 /// The folder of NVForever's layer standing for the game's own folder.
 const GAME_ROOT: &str = "GameRoot";
@@ -277,13 +334,17 @@ fn cell_text(v: &XVal) -> String {
 /// other systems. `None` for a path that could leave `base`: one that starts at a root
 /// (`\x`), names a drive or stream (`C:\x`, any `:`), or has a `.` or `..` part. Every
 /// part must be a plain name (`Component::Normal`), so a script's path stays under the
-/// folder it is meant for (CLAUDE.md charter; PR #1291 review).
+/// folder it is meant for (CLAUDE.md charter; PR #1291 review). A part that Windows
+/// would not take as a file of that name is refused too ([`windows_safe_part`], #7911).
 fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
     if rel.starts_with(['\\', '/']) || rel.contains(':') {
         return None;
     }
     let mut p = base.to_path_buf();
     for part in rel.split(['\\', '/']).filter(|c| !c.is_empty()) {
+        if !windows_safe_part(part) {
+            return None;
+        }
         let mut c = Path::new(part).components();
         match (c.next(), c.next()) {
             (Some(Component::Normal(_)), None) => p.push(part),
@@ -291,6 +352,22 @@ fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
         }
     }
     Some(p)
+}
+
+/// Whether Windows takes `part` as a plain file or folder name: not a device name
+/// (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, any case, alone or before
+/// an extension, as `NUL.txt`) and not ending in a dot or a space, which Windows strips
+/// so that the name means another file [documented: Microsoft Learn, "Naming Files,
+/// Paths, and Namespaces"]. Checked on every system, so a script's path means the same
+/// file everywhere.
+fn windows_safe_part(part: &str) -> bool {
+    if part.ends_with(['.', ' ']) {
+        return false;
+    }
+    let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ').to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    !device
 }
 
 /// A folder under `base` by a Data-relative path, each part matched without regard to
@@ -609,6 +686,44 @@ impl ModFiles {
             .map(|b| latin1(&b))
     }
 
+    /// [`ModFiles::read`] for the INI readers (GetINIFloat, GetINIString, GetINISection,
+    /// GetINISectionNames, GetModINISetting): this session's write first, as `read`; a file
+    /// read from disk or the host is kept ([`IniTexts`]) and given again until NVForever
+    /// writes, deletes or makes a file on disk ([`DISK_WRITES`]) or the roots change.
+    /// [observed: 2026-12-12, the script profiler, a 244-plugin load order from an MO2-style
+    /// mods folder: GetINISection 250 µs a call and 9 calls a frame at the start,
+    /// GetINIString 340 µs, GetModINISetting 190 µs, each reading the file again: failed
+    /// opens in NVForever's layer and Data, then the host's read of the mod folder's copy.]
+    /// [design] A file another program changes while the game runs is read again only
+    /// after one of those; NVForever's own writers (SetINI*, SetModINISetting, the ShowOff
+    /// writers) never go stale, since their text is this session's write. The writers and
+    /// ReloadIniCache keep reading through `read`.
+    fn read_ini(&self, rel: &str) -> Option<String> {
+        if let Some(t) = self.written.get(&norm(rel)) {
+            return Some(t.clone());
+        }
+        // The stamp before the read: a change during it leaves an entry that the next
+        // call's newer stamp drops.
+        let stamp = (roots_generation(), DISK_WRITES.load(Ordering::Acquire));
+        let key = rel.replace('/', "\\");
+        {
+            let mut c = self.ini_texts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if c.stamp != stamp {
+                c.texts.clear();
+                c.stamp = stamp;
+            }
+            if let Some(t) = c.texts.get(&key) {
+                return t.clone();
+            }
+        }
+        let text = self.read(rel);
+        let mut c = self.ini_texts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if c.stamp == stamp {
+            c.texts.insert(key, text.clone());
+        }
+        text
+    }
+
     /// A file under the game's own folder (JIP's array files): this session's write,
     /// else NVForever's copy (its layer's `GameRoot` folder), else the game folder's.
     fn read_root(&self, rel: &str) -> Option<String> {
@@ -619,7 +734,7 @@ impl ModFiles {
         }
         let rel = rel.replace('/', "\\");
         let r = roots();
-        let mine = r.write.and_then(|w| on_disk(&w.join(GAME_ROOT), &rel));
+        let mine = r.write.as_ref().and_then(|w| on_disk(&w.join(GAME_ROOT), &rel));
         let game = r.read.last().and_then(|d| d.parent()).and_then(|d| on_disk(d, &rel));
         mine.into_iter().chain(game).find_map(|p| std::fs::read(p).ok()).map(|b| b.iter().map(|&c| c as char).collect())
     }
@@ -638,9 +753,14 @@ impl ModFiles {
         if rel.trim().is_empty() || on_disk(Path::new(""), rel).is_none() {
             return false;
         }
-        if let Some(w) = roots().write {
+        if let Some(w) = roots().write.clone() {
             let Some(p) = on_disk(&w.join(GAME_ROOT), rel) else { return false };
-            if !may_write(&p) || std::fs::create_dir_all(&p).is_err() {
+            if !may_write(&p) {
+                return false;
+            }
+            let made = std::fs::create_dir_all(&p).is_ok();
+            forget_write_root();
+            if !made {
                 return false;
             }
         }
@@ -660,10 +780,13 @@ impl ModFiles {
 
     /// `text` kept for this session's readers, `bytes` written to the disk copy.
     fn write_raw(&mut self, key: String, rel: &str, sub: Option<&str>, text: String, bytes: &[u8]) -> bool {
-        if let Some(w) = roots().write {
+        if let Some(w) = roots().write.clone() {
             let base = sub.map_or_else(|| w.clone(), |s| w.join(s));
             let Some(p) = on_disk(&base, rel) else { return false };
-            if !write_disk_bytes(&p, bytes) {
+            let wrote = write_disk_bytes(&p, bytes);
+            // Folders may have been made even when the write failed.
+            forget_write_root();
+            if !wrote {
                 return false;
             }
         }
@@ -701,6 +824,29 @@ impl ModFiles {
                 .map(|text| crate::karma_titles::TtwKarmaTitles::parse(&text))
                 .unwrap_or_default()
         })
+    }
+
+    /// The merged Stewie INI map `build` makes from these files, kept until a session
+    /// write or delete ([`Self::generation`]) or a change of the read roots
+    /// ([`roots_generation`]); `crate::stewie_inis::query_value` reads through it. A file
+    /// changed on disk by another program while the session runs is seen after the next
+    /// such change [design: the same rule as the other file caches here].
+    pub(crate) fn stewie_merged(&self, build: impl FnOnce(&Self) -> crate::stewie_inis::StewieIniMap) -> Arc<crate::stewie_inis::StewieIniMap> {
+        let key = (self.generation, roots_generation());
+        if let Ok(cached) = self.stewie_merged.lock() {
+            if let Some((generation, roots, map)) = cached.as_ref() {
+                if (*generation, *roots) == key {
+                    return Arc::clone(map);
+                }
+            }
+        }
+        // Read with the lock released (the build reads files); the key taken before it,
+        // so roots changed meanwhile make the next call read again.
+        let map = Arc::new(build(self));
+        if let Ok(mut cached) = self.stewie_merged.lock() {
+            *cached = Some((key.0, key.1, Arc::clone(&map)));
+        }
+        map
     }
 
     /// [`ModFiles::read_root`] for the other files of the crate.
@@ -782,9 +928,10 @@ impl ModFiles {
         self.invalidate_plugin_ini_cache(&key);
         let mut gone = self.written.remove(&key).is_some();
         gone |= self.written_bytes.remove(&key).is_some();
-        if let Some(p) = roots().write.and_then(|w| find_file(&w, rel)) {
+        if let Some(p) = roots().write.as_ref().and_then(|w| find_file(w, rel)) {
             if may_write(&p) && std::fs::remove_file(&p).is_ok() {
                 gone = true;
+                forget_write_root();
             }
         }
         if gone {
@@ -801,16 +948,16 @@ impl ModFiles {
         let key = format!("<root>\\{}", norm(rel));
         if let Some(b) = self.written_bytes.get(&key) {
             let r = roots();
-            let disk = r.write.and_then(|w| find_file(&w.join(GAME_ROOT), rel));
+            let disk = r.write.as_ref().and_then(|w| find_file(&w.join(GAME_ROOT), rel));
             return Some((b.len() as u64, disk));
         }
         if let Some(t) = self.written.get(&key) {
             let r = roots();
-            let disk = r.write.and_then(|w| find_file(&w.join(GAME_ROOT), rel));
+            let disk = r.write.as_ref().and_then(|w| find_file(&w.join(GAME_ROOT), rel));
             return Some((t.chars().count() as u64, disk));
         }
         let r = roots();
-        let mine = r.write.and_then(|w| find_file(&w.join(GAME_ROOT), rel));
+        let mine = r.write.as_ref().and_then(|w| find_file(&w.join(GAME_ROOT), rel));
         let game = r.read.last().and_then(|d| d.parent()).and_then(|d| find_file(d, rel));
         let p = mine.or(game)?;
         Some((std::fs::metadata(&p).ok()?.len(), Some(p)))
@@ -1766,7 +1913,8 @@ pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVa
         "getinifloat" | "getinistring" => {
             let Some((s, k)) = text(args, 0).as_deref().and_then(section_key) else { return Some(Ok(zero)) };
             let path = ini_path(g, text(args, 1).as_deref());
-            let v = g.mod_files.read(&path).and_then(|t| ini_get(&t, &s, &k));
+            // "Each time" as LU does, through the kept text until a write (`read_ini`).
+            let v = g.mod_files.read_ini(&path).and_then(|t| ini_get(&t, &s, &k));
             // A text value reads 0 as a number [observed].
             if name == "getinifloat" { XVal::Num(v.map_or(0.0, |v| num_of(&v))) } else { XVal::Str(v.unwrap_or_default()) }
         }
@@ -1841,13 +1989,13 @@ pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVa
             let sec = text(args, 0).unwrap_or_default().to_ascii_lowercase();
             let path = ini_path(g, text(args, 1).as_deref());
             let numeric = num(args, 2, 0.0) != 0.0;
-            let pairs = g.mod_files.read(&path).map(|t| ini_section(&t, &sec)).unwrap_or_default();
+            let pairs = g.mod_files.read_ini(&path).map(|t| ini_section(&t, &sec)).unwrap_or_default();
             let entries = pairs.into_iter().map(|(k, v)| (XKey::Str(k), if numeric { XVal::Num(num_of(&v)) } else { XVal::Str(v) })).collect();
             XVal::Array(g.ext.new_array(ArrayKind::StringMap, entries))
         }
         "getinisectionnames" => {
             let path = ini_path(g, text(args, 0).as_deref());
-            let names = g.mod_files.read(&path).map(|t| ini_sections(&t)).unwrap_or_default();
+            let names = g.mod_files.read_ini(&path).map(|t| ini_sections(&t)).unwrap_or_default();
             let entries = names.into_iter().enumerate().map(|(i, n)| (XKey::Num(i as f64), XVal::Str(n))).collect();
             XVal::Array(g.ext.new_array(ArrayKind::List, entries))
         }
@@ -2052,7 +2200,7 @@ pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVa
             let (Some(file), Some(sec), Some(key)) = (parts.next(), parts.next(), parts.next()) else { return Some(Ok(zero)) };
             let path = ini_path(g, Some(file));
             if name == "getmodinisetting" {
-                return Some(Ok(match g.mod_files.read(&path).and_then(|t| ini_get(&t, &sec.to_ascii_lowercase(), key)) {
+                return Some(Ok(match g.mod_files.read_ini(&path).and_then(|t| ini_get(&t, &sec.to_ascii_lowercase(), key)) {
                     Some(v) => match v.trim().parse::<f64>() {
                         Ok(n) => XVal::Num(n),
                         Err(_) => XVal::Str(v),
@@ -2076,11 +2224,15 @@ pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVa
         "fileexists" => {
             let p = text(args, 0).unwrap_or_default().replace('/', "\\");
             let folder = num(args, 1, 0.0) != 0.0;
-            let r = roots();
-            // The host's answer, asked once (an index lookup): 1 a loose file, 2 in an
-            // archive, 0 none.
-            let host = if folder { 0 } else { r.lookup.as_ref().map_or(0, |f| f(&p)) };
-            if fileexists_loose(&g.mod_files, &r, &p, folder, host) {
+            // The disk walks through the folder memo ([`DiskIndex::fileexists`]), the same
+            // answers as [`fileexists_loose`].
+            let (loose, host) = with_index(|ix, r| {
+                // The host's answer, asked once (an index lookup): 1 a loose file, 2 in an
+                // archive, 0 none.
+                let host = if folder { 0 } else { r.lookup.as_ref().map_or(0, |f| f(&p)) };
+                (ix.fileexists(&g.mod_files, r, &p, folder, host), host)
+            });
+            if loose {
                 XVal::Num(1.0)
             } else if !folder {
                 XVal::Num(f64::from(host))
@@ -2094,36 +2246,7 @@ pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVa
             let folders = name == "getfoldersinfolder";
             let p = text(args, 0).unwrap_or_default().replace('/', "\\");
             let filter = text(args, 1).unwrap_or_else(|| "*".into()).to_ascii_lowercase();
-            let mut names: Vec<String> = Vec::new();
-            let r = roots();
-            // The folders the host's index holds: names directly in `p` (files) or the first
-            // part of deeper paths (folders), before the disk roots add theirs.
-            if r.hosted() {
-                for rel in host_listing(&r, &p) {
-                    let n = match rel.split_once('\\') {
-                        Some((first, _)) if folders => first.to_string(),
-                        None if !folders => rel,
-                        _ => continue,
-                    };
-                    if glob(&filter, &n) && !names.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
-                        names.push(n);
-                    }
-                }
-            }
-            for root in r.disk_roots() {
-                let Some(dir) = find_dir(root, &p) else { continue };
-                if let Ok(rd) = std::fs::read_dir(dir) {
-                    for e in rd.flatten() {
-                        // The name's tests first (read with the listing), then whether it
-                        // is a folder (a system call): the same names, fewer calls.
-                        let n = e.file_name().to_string_lossy().to_string();
-                        if glob(&filter, &n.to_ascii_lowercase()) && !names.iter().any(|x| x.eq_ignore_ascii_case(&n)) && e.path().is_dir() == folders {
-                            names.push(n);
-                        }
-                    }
-                }
-            }
-            names.sort_by_key(|n| n.to_ascii_lowercase());
+            let names = with_index(|ix, r| ix.names_in_folder(r, &p, &filter, folders));
             let entries = names.into_iter().enumerate().map(|(i, n)| (XKey::Num(i as f64), XVal::Str(n))).collect();
             XVal::Array(g.ext.new_array(ArrayKind::List, entries))
         }
@@ -2140,6 +2263,11 @@ pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVa
 /// [observed: a 300+ plugin Mod Organizer 2 list's start, FileExists 652 calls in 1.7 s;
 /// design: the GameRoot\Data walk had been made on every call, even when the host's index
 /// had answered.]
+///
+/// FileExists itself now asks [`DiskIndex::fileexists`], the same answers from listings
+/// read once; this walk, every folder looked at again on each call, stays as the tests'
+/// oracle.
+#[cfg(test)]
 fn fileexists_loose(files: &ModFiles, r: &Roots, p: &str, folder: bool, host: u8) -> bool {
     fileexists_known(files, r, p, folder, host) || fileexists_on_disk(r, p, folder)
 }
@@ -2157,6 +2285,7 @@ fn fileexists_known(files: &ModFiles, r: &Roots, p: &str, folder: bool, host: u8
 
 /// The walks on disk, in any case and never outside the root (`find_dir`, `find_file`):
 /// NVForever's copy of the game's folder (`GameRoot\Data`), then the read roots.
+#[cfg(test)]
 fn fileexists_on_disk(r: &Roots, p: &str, folder: bool) -> bool {
     let found = |base: &Path| if folder { find_dir(base, p).is_some() } else { find_file(base, p).is_some() };
     r.write.as_ref().and_then(|w| find_dir(&w.join(GAME_ROOT), "Data")).is_some_and(|data_dir| found(&data_dir))
@@ -2177,9 +2306,324 @@ fn glob(pat: &str, s: &str) -> bool {
     go(pat.as_bytes(), s.as_bytes())
 }
 
+/// The folder memo of FileExists, GetFilesInFolder and GetFoldersInFolder, for the current
+/// roots ([`with_index`]).
+static INDEX: Mutex<Option<DiskIndex>> = Mutex::new(None);
+
+/// What the file questions saw on disk, so each folder is listed once instead of on every
+/// call [observed: 2026-12-12, the script profiler, a 244-plugin load order from an
+/// MO2-style mods folder: FileExists 650 µs a call on average, 161 ms the worst (the
+/// first), 9.8 calls a frame at the start; GetFilesInFolder and GetFoldersInFolder 380 µs
+/// a call. Each call looked at the same folders again: a system call per part of the path
+/// in every root, a whole listing of the parent on each miss, and for a file at Data's top
+/// level the listing of every mod folder (`Roots::disk_roots_for`)].
+///
+/// The answers are those of [`find_dir`] and [`find_file`] (parts matched without regard to
+/// case, the exact spelling first, never outside the root): a listing keeps each name as
+/// on disk and whether it is a folder or a file, links followed as `Path::is_dir` does.
+/// A part that Windows could match without it being in the listing in another case (a
+/// letter outside ASCII, a trailing dot or space, a short `~` name) is asked of the disk as
+/// before. Valid for one revision of the roots (`stamp`, [`roots_generation`]); NVForever's
+/// own writes drop the write root's folders ([`forget_write_root`]), other writers call
+/// [`files_changed`]. The host's index (`Roots::list`) does not change while the roots
+/// stay, so its listings are kept too.
+#[derive(Default)]
+struct DiskIndex {
+    stamp: u64,
+    /// Each folder looked at, by its path on disk.
+    dirs: HashMap<PathBuf, Dir>,
+    /// The host's loose files under a folder ([`host_listing`]), by [`norm`]ed folder.
+    host: HashMap<String, Arc<Vec<String>>>,
+    /// Whether the host has any loose file under a folder (FileExists's folder answer).
+    host_any: HashMap<String, bool>,
+    /// The files at Data's top level in every read root, for FileExists of a plugin or an
+    /// INI there ([`DiskIndex::top_file`]).
+    top: Option<TopFiles>,
+}
+
+/// One folder as [`Listing::read`] found it.
+#[derive(Clone)]
+enum Dir {
+    Listed(Arc<Listing>),
+    /// No such folder: nothing in it can be there either.
+    Missing,
+    /// There, maybe, but not listed (no right to): each name is asked of the disk.
+    Unreadable,
+}
+
+/// A folder's entries in the system's order, and their places by lower-case name.
+struct Listing {
+    entries: Vec<Entry>,
+    by_lower: HashMap<String, Vec<usize>>,
+}
+
+struct Entry {
+    /// The name as the walks compare it (`to_string_lossy`).
+    name: String,
+    /// The name as on disk, to join.
+    os: std::ffi::OsString,
+    dir: bool,
+    file: bool,
+}
+
+/// The lower-case names of the files at the top of the read roots, and the roots asked on
+/// each call instead: those at or around the write root (NVForever writes there), and
+/// those that could not be listed.
+struct TopFiles {
+    files: std::collections::HashSet<String>,
+    live: Vec<PathBuf>,
+}
+
+impl Listing {
+    fn read(dir: &Path) -> Dir {
+        let rd = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Dir::Missing,
+            Err(_) => return Dir::Unreadable,
+        };
+        let mut entries = Vec::new();
+        let mut by_lower: HashMap<String, Vec<usize>> = HashMap::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            // The entry's own type (no system call on most systems); a link's target's.
+            let (dir, file) = match e.file_type() {
+                Ok(t) if !t.is_symlink() => (t.is_dir(), t.is_file()),
+                _ => std::fs::metadata(e.path()).map_or((false, false), |m| (m.is_dir(), m.is_file())),
+            };
+            by_lower.entry(name.to_ascii_lowercase()).or_default().push(entries.len());
+            entries.push(Entry { name, os: e.file_name(), dir, file });
+        }
+        Dir::Listed(Arc::new(Listing { entries, by_lower }))
+    }
+
+    /// The entry `find_dir` (`dir`) or `find_file` would take for `part`: the exact
+    /// spelling when it is of the kind asked, else the first of that name in any case.
+    fn pick(&self, part: &str, dir: bool) -> Option<&std::ffi::OsStr> {
+        let at = self.by_lower.get(&part.to_ascii_lowercase())?;
+        let mut first: Option<&std::ffi::OsString> = None;
+        for &i in at {
+            let e = &self.entries[i];
+            if (dir && e.dir) || (!dir && e.file) {
+                if e.name == part {
+                    return Some(e.os.as_os_str());
+                }
+                if first.is_none() {
+                    first = Some(&e.os);
+                }
+            }
+        }
+        first.map(std::ffi::OsString::as_os_str)
+    }
+}
+
+/// Whether Windows could find `part` under a spelling the listing does not hold in any
+/// ASCII case: a letter outside ASCII in another case, a trailing dot or space (dropped),
+/// a short `~` name.
+fn may_alias(part: &str) -> bool {
+    !part.is_ascii() || part.ends_with(['.', ' ']) || part.contains('~')
+}
+
+/// Whether `path` is `dir` or under it, each part compared without regard to case.
+fn path_under(path: &Path, dir: &Path) -> bool {
+    let mut p = path.components();
+    dir.components().all(|d| p.next().is_some_and(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(&d.as_os_str().to_string_lossy())))
+}
+
+/// Run `f` with the folder memo of the current roots (made anew when the roots changed).
+fn with_index<T>(f: impl FnOnce(&mut DiskIndex, &Roots) -> T) -> T {
+    // The revision before the roots: roots that change in between leave a memo the next
+    // call's newer revision replaces.
+    let stamp = roots_generation();
+    let r = roots();
+    let mut g = INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !matches!(&*g, Some(ix) if ix.stamp == stamp) {
+        *g = Some(DiskIndex { stamp, ..DiskIndex::default() });
+    }
+    let ix = g.get_or_insert_with(DiskIndex::default);
+    f(ix, r.as_ref())
+}
+
+impl DiskIndex {
+    fn listing(&mut self, dir: &Path) -> Dir {
+        if let Some(d) = self.dirs.get(dir) {
+            return d.clone();
+        }
+        let d = Listing::read(dir);
+        self.dirs.insert(dir.to_path_buf(), d.clone());
+        d
+    }
+
+    /// One step of `find_dir` (`dir`) or `find_file`'s last: the entry of `p` named `part`.
+    fn child(&mut self, p: &Path, part: &str, dir: bool) -> Option<PathBuf> {
+        let fits = |d: &Path| if dir { d.is_dir() } else { d.is_file() };
+        match self.listing(p) {
+            Dir::Listed(l) => match l.pick(part, dir) {
+                Some(os) => Some(p.join(os)),
+                None => {
+                    let d = p.join(part);
+                    (may_alias(part) && fits(&d)).then_some(d)
+                }
+            },
+            Dir::Missing => None,
+            Dir::Unreadable => {
+                let d = p.join(part);
+                fits(&d).then_some(d)
+            }
+        }
+    }
+
+    /// [`find_dir`] from the listings.
+    fn find_dir(&mut self, base: &Path, rel: &str) -> Option<PathBuf> {
+        on_disk(base, rel)?;
+        let mut p = base.to_path_buf();
+        for part in rel.split(['\\', '/']).filter(|c| !c.is_empty()) {
+            p = self.child(&p, part, true)?;
+        }
+        Some(p)
+    }
+
+    /// Whether [`find_file`] finds the file, from the listings.
+    fn find_file(&mut self, base: &Path, rel: &str) -> bool {
+        if on_disk(base, rel).is_none() {
+            return false;
+        }
+        let (dir, name) = rel.rsplit_once(['\\', '/']).unwrap_or(("", rel));
+        let Some(d) = self.find_dir(base, dir) else { return false };
+        self.child(&d, name, false).is_some()
+    }
+
+    fn found(&mut self, base: &Path, p: &str, folder: bool) -> bool {
+        if folder { self.find_dir(base, p).is_some() } else { self.find_file(base, p) }
+    }
+
+    /// [`host_listing`], kept.
+    fn host_list(&mut self, r: &Roots, rel: &str) -> Arc<Vec<String>> {
+        let key = norm(rel);
+        if let Some(v) = self.host.get(&key) {
+            return Arc::clone(v);
+        }
+        let v = Arc::new(host_listing(r, rel));
+        self.host.insert(key, Arc::clone(&v));
+        v
+    }
+
+    /// Whether [`host_listing`] lists anything, kept (without keeping the listing: a
+    /// folder such as `meshes` holds most of the host's files).
+    fn host_has(&mut self, r: &Roots, rel: &str) -> bool {
+        let key = norm(rel);
+        if let Some(&b) = self.host_any.get(&key) {
+            return b;
+        }
+        let b = !host_listing(r, rel).is_empty();
+        self.host_any.insert(key, b);
+        b
+    }
+
+    /// FileExists's loose answer: [`fileexists_loose`]'s, the disk walks from the listings.
+    fn fileexists(&mut self, files: &ModFiles, r: &Roots, p: &str, folder: bool, host: u8) -> bool {
+        let known = if folder { r.hosted() && self.host_has(r, p) } else { fileexists_known(files, r, p, false, host) };
+        known || self.fileexists_on_disk(r, p, folder)
+    }
+
+    /// `fileexists_on_disk` from the listings: NVForever's `GameRoot\Data`, then the read
+    /// roots (every one for a file at Data's top level, [`DiskIndex::top_file`]).
+    fn fileexists_on_disk(&mut self, r: &Roots, p: &str, folder: bool) -> bool {
+        if let Some(w) = &r.write {
+            if let Some(data) = self.find_dir(&w.join(GAME_ROOT), "Data") {
+                if self.found(&data, p, folder) {
+                    return true;
+                }
+            }
+        }
+        if !folder && !p.contains(['\\', '/']) {
+            return self.top_file(r, p);
+        }
+        r.disk_roots().into_iter().any(|root| self.found(root, p, folder))
+    }
+
+    /// Whether a file at Data's top level is in any read root: one set of the names in all
+    /// of them, listed once, instead of a walk of each mod folder on every call; the roots
+    /// at the write root are asked each time (their listing is dropped on a write).
+    fn top_file(&mut self, r: &Roots, name: &str) -> bool {
+        if on_disk(Path::new(""), name).is_none() {
+            return false;
+        }
+        if may_alias(name) {
+            return r.read.iter().any(|root| self.find_file(root, name));
+        }
+        if self.top.is_none() {
+            let mut files = std::collections::HashSet::new();
+            let mut live = Vec::new();
+            for root in &r.read {
+                if r.write.as_ref().is_some_and(|w| path_under(root, w) || path_under(w, root)) {
+                    live.push(root.clone());
+                    continue;
+                }
+                match Listing::read(root) {
+                    Dir::Listed(l) => files.extend(l.entries.iter().filter(|e| e.file).map(|e| e.name.to_ascii_lowercase())),
+                    Dir::Missing => {}
+                    Dir::Unreadable => live.push(root.clone()),
+                }
+            }
+            self.top = Some(TopFiles { files, live });
+        }
+        let Some(top) = &self.top else { return false };
+        if top.files.contains(&name.to_ascii_lowercase()) {
+            return true;
+        }
+        let live = top.live.clone();
+        live.iter().any(|root| self.find_file(root, name))
+    }
+
+    /// GetFilesInFolder (`folders` false) and GetFoldersInFolder: the host's names first,
+    /// then each disk root's, a name once without regard to case, those matching `filter`
+    /// (lower case), sorted without regard to case.
+    fn names_in_folder(&mut self, r: &Roots, p: &str, filter: &str, folders: bool) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        // The folders the host's index holds: names directly in `p` (files) or the first
+        // part of deeper paths (folders), before the disk roots add theirs.
+        if r.hosted() {
+            let host = self.host_list(r, p);
+            for rel in host.iter() {
+                let n = match rel.split_once('\\') {
+                    Some((first, _)) if folders => first.to_string(),
+                    None if !folders => rel.clone(),
+                    _ => continue,
+                };
+                if glob(filter, &n) && seen.insert(n.to_ascii_lowercase()) {
+                    names.push(n);
+                }
+            }
+        }
+        for root in r.disk_roots() {
+            let Some(dir) = self.find_dir(root, p) else { continue };
+            let Dir::Listed(l) = self.listing(&dir) else { continue };
+            for e in &l.entries {
+                let lower = e.name.to_ascii_lowercase();
+                if e.dir == folders && glob(filter, &lower) && seen.insert(lower) {
+                    names.push(e.name.clone());
+                }
+            }
+        }
+        names.sort_by_key(|n| n.to_ascii_lowercase());
+        names
+    }
+}
+
 #[cfg(test)]
 mod fileexists_tests {
-    use super::{fileexists_known, fileexists_loose, find_dir, find_file, host_listing, norm, ModFiles, Roots, GAME_ROOT};
+    use super::{fileexists_known, fileexists_loose, find_dir, find_file, host_listing, norm, path_under, DiskIndex, ModFiles, Roots, GAME_ROOT};
+
+    #[test]
+    fn a_write_drops_the_write_roots_folders_in_any_case() {
+        // `forget_write_root` drops the memo's folders `path_under` the write root.
+        let w = Path::new("base").join("Layer");
+        assert!(path_under(&Path::new("base").join("layer").join("Config"), &w));
+        assert!(path_under(&w, &w));
+        assert!(!path_under(&Path::new("base").join("Layered"), &w));
+        assert!(!path_under(Path::new("base"), &w));
+    }
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -2249,10 +2693,17 @@ mod fileexists_tests {
             ("nvse\\missing", true, false),           // no such folder
             ("..\\Data", true, false),                // never outside a root
         ];
-        for (p, folder, want) in cases {
-            let h = if folder { 0 } else { host(p) };
-            assert_eq!(fileexists_loose(&files, &r, p, folder, h), want, "{p} folder={folder}");
-            assert_eq!(eager(&files, &r, p, folder), want, "oracle: {p} folder={folder}");
+        // The folder memo FileExists asks (`DiskIndex`), fresh for each case and kept over
+        // all of them, asked twice: the same answers as the walks.
+        let mut kept = DiskIndex::default();
+        for _ in 0..2 {
+            for (p, folder, want) in cases {
+                let h = if folder { 0 } else { host(p) };
+                assert_eq!(fileexists_loose(&files, &r, p, folder, h), want, "{p} folder={folder}");
+                assert_eq!(eager(&files, &r, p, folder), want, "oracle: {p} folder={folder}");
+                assert_eq!(DiskIndex::default().fileexists(&files, &r, p, folder, h), want, "fresh memo: {p} folder={folder}");
+                assert_eq!(kept.fileexists(&files, &r, p, folder, h), want, "kept memo: {p} folder={folder}");
+            }
         }
         // The archive answer is kept for the caller (FileExists gives 2).
         assert_eq!(host("meshes\\in_archive.nif"), 2);
@@ -2423,6 +2874,23 @@ mod path_tests {
         assert_eq!(on_disk(base, "Config//x.ini"), Some(base.join("Config").join("x.ini")));
         for bad in ["..\\..\\x", "../x", "Config\\..\\..\\x", "C:\\x", "C:x", "\\x", "/x", ".\\x", "x:stream", "\\\\server\\share\\x"] {
             assert_eq!(on_disk(base, bad), None, "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod on_disk_tests {
+    use super::on_disk;
+    use std::path::Path;
+
+    #[test]
+    fn refuses_device_names_and_trailing_dots_and_spaces() {
+        let base = Path::new("base");
+        for bad in ["NUL", "con", "Sound\\aux.txt", "COM1", "lpt9.log", "x\\NUL .txt", "name.", "name ", "dir.\\x.txt", "..", "C:\\x", "\\x"] {
+            assert_eq!(on_disk(base, bad), None, "{bad}");
+        }
+        for good in ["Sound\\x.wav", "COM10.txt", "console.txt", "NULL", "LPT0", "a.b.c", "Config/My Mod.ini"] {
+            assert!(on_disk(base, good).is_some(), "{good}");
         }
     }
 }

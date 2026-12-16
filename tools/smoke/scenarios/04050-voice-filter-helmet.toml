@@ -1,0 +1,13 @@
+[[scenario]]
+name = "voice-filter-helmet"
+source = "ESM audit 2026-10-24 gap 15 (docs/spec-notes/audio.md §15.5): a speaker wearing an armour with Modulates Voice (the T-45d power helmet 00014C08 given to Doc Mitchell) is heard through the voice filter"
+note = "the voice-opening setup; the console gives and equips the helmet before his first line"
+areas = ["voice", "audio"]
+paths = ["engine/nvf-play/src/voice.rs", "engine/nvf-play/src/voice_filter.rs", "engine/nvf-play/src/sfx.rs", "crates/fnv-sim/src/forms.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:DocMitchellREF.additem 00014C08 1;1.3:DocMitchellREF.equipitem 00014C08;1.6:close" }
+args = ["--play", "--new-game"]
+run_seconds = 30
+expect = [
+  { re = 'voice: playing \S+\.ogg \([\d.]+ s\) DocMitchellREF line .* through the voice filter', label = "Doc Mitchell's line is filtered" },
+  { re = 'voice summary: .* (?P<n>\d+) through the voice filter', range = [1, 1000], label = "filtered lines in the summary" },
+]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "ringo-comes-out"
+source = "playtest list 4 item 13 (docs/design/actor-behaviour.md §5.9, fnv_ai::process ProcessLevel::Coming): Ringo, sent out of the gas station by RingoTravelPackage after the player left, is moved every frame on his way into the loaded area and comes out of the door"
+note = "the player leaves through the gas station door at 7.5 s, after Ringo's greeting (the unattended run leaves his choices at about 5.2 s; while the zoomed conversation is up the view stays locked on him, #2254, so the door is faced at 6.5 s, after it); at 15 s the result script of INFO 0x00105D09 gives Ringo (0x00104C7D) RingoTravelPackage; he takes it up at his next 18 s update in the cell buffer, then walks every frame The gas station's outside door GSGasStationDoorRef 0x00109040 carries XLOC level 255 and its inside door 0x0010903F none [observed: fnvtool esm decode]; since #2538 the inside door takes its partner's lock, so Ringo would be shut in. In play a Goodsprings trigger script runs `0x00109040.unlock` before the player can enter [observed: fnvtool script decompile]; the --cell start skips it, so the run unlocks the door at 1 s."
+areas = ["ai", "process-levels"]
+paths = ["crates/fnv-ai/src/process.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/cell_buffer.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_FACE = "6.5:0010903F", NVF_PLAY_TEST_ACTIVATE = "7.5", NVF_PLAY_TEST_SCRIPT = "1:call:0x00109040:Unlock,15:info:0x00105D09", NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--hour", "10", "--npc-packages", "all,RingoRef"]
+run_seconds = 60
+order = [[
+  "RingoRef: out of the loaded area",
+  "RingoRef: on its way into the loaded area (moved every frame)",
+  "RingoRef: back in the loaded area",
+]]
+expect = [
+  { re = 'process summary: .* (?P<n>\d+) set off into the loaded area from out of it', range = [1, 100000], label = "process summary: an actor set off into the loaded area" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "helios-ceiling-turrets"
+source = "#1537 (owner's playtest 2026-11-04): HELIOS One's ceiling turrets turn to the player and fire. Three causes: no 2hr stance (no Weapon node, fixed with #1554's no_weapon_node), eyes 112 units over the origin (above the turret's own top and past the ceiling: detection.rs eyes_of now keeps eyes within the body), and a rooted (Immobile) actor never turned (fnv-ai carry.rs rooted_turn)"
+note = "HELIOSOneTower: VHeliosTurret2REF (0x00099DB8, LvlTurretCeiling2048Robot → CrTurretCeiling01, minisentryturret skeleton, TurretGunCeiling01) at (-1792, 1024, 7760) with two more; the player put on the floor below, about 400 units off"
+areas = ["combat", "creatures"]
+paths = ["crates/fnv-ai/src/carry.rs", "engine/nvforever/src/detection.rs", "engine/nvforever/src/body_weapons.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--cell", "HELIOSOneTower", "--play", "--pos=-1651,678,7600", "--heading", "337", "--no-voice"]
+run_seconds = 25
+expect = [
+  { re = 'body weapons: \S+skeleton\.nif 00099DB8 fights with TurretGunCeiling01', label = "the turret's gun is its arm (no Weapon node: #1554)" },
+  { re = 'detection: LvlTurretCeiling2048Robot 00099DB8 → the player: \S+ → detected \(.*in sight', label = "it sees the player below once turned (out of sight before: eyes past the ceiling, then out of its view)" },
+  { re = 'npc combat: VHeliosTurret2REF 0x00099DB8 opens fire on the player', label = "it fires" },
+  { re = 'npc combat summary: .*; (\d+) shots \((\d+) from a muzzle', range = [10, 1000000], label = "the turrets keep firing (834 shots on 2026-11-05, with a protectron; 0 from turrets before)" },
+]

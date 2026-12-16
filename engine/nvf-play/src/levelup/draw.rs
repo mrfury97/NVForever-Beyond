@@ -83,12 +83,20 @@ pub fn spawn(root: &mut ChildSpawnerCommands, v: &View, c: &mut Ctx) -> usize {
     let bright = amber(255.0);
     let mut most = 0;
     root.spawn(Node { width: crate::interface::u(MAIN.x), height: crate::interface::u(MAIN.y), ..default() }).with_children(|p| {
-        c.line(p, 0.0, 0.0, HEAD_LINE, THICK, bright);
-        c.fade(p, 0.0, 0.0, HEAD_CORNER, false, bright);
-        let w = c.text(p, Which::Title, &v.title, TITLE_X, TITLE_Y, Align::Left, bright);
-        let h2 = TITLE_X + w + 20.0;
-        c.line(p, h2, 0.0, MAIN.x - h2, THICK, bright);
-        c.fade(p, MAIN.x - THICK, 0.0, HEAD_CORNER, false, bright);
+        // Sharp: the headline as one drawing (`Ctx::headline`); the game's font keeps
+        // upstream's pieces.
+        if c.sharp() {
+            let w = c.text(p, Which::Title, &v.title, TITLE_X, TITLE_Y, Align::Left, bright);
+            let h2 = TITLE_X + w + 20.0;
+            c.headline(p, 0.0, 0.0, MAIN.x, (HEAD_LINE, h2), HEAD_CORNER, bright);
+        } else {
+            c.line(p, 0.0, 0.0, HEAD_LINE, THICK, bright);
+            c.fade(p, 0.0, 0.0, HEAD_CORNER, false, bright);
+            let w = c.text(p, Which::Title, &v.title, TITLE_X, TITLE_Y, Align::Left, bright);
+            let h2 = TITLE_X + w + 20.0;
+            c.line(p, h2, 0.0, MAIN.x - h2, THICK, bright);
+            c.fade(p, MAIN.x - THICK, 0.0, HEAD_CORNER, false, bright);
+        }
         list(p, c, v);
         if let Some(icon) = v.icon.as_deref() {
             let [x, y, size] = ICON;
@@ -171,12 +179,23 @@ fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &View) {
         Page::Perks => (PERK_LIST_Y, PERK_ROWS),
     };
     let h = shown as f32 * ROW_H;
+    let bar = marker(v.rows.len(), shown, v.scroll, h);
+    // Sharp: the menus' scroll bar; its ends still take the clicks.
+    let sharp = c.sharp();
+    if sharp && bar.is_some() {
+        c.sharp_scrollbar(p, LIST_X, y, BAR_W, h, bar, bright);
+    }
     p.spawn(at(LIST_X, y, LIST_W, h)).with_children(|l| {
-        if let Some((my, mh)) = marker(v.rows.len(), shown, v.scroll, h) {
-            c.image(l, "arrow_up.dds", at(0.0, 0.0, BAR_W, BAR_ARROW), bright, (Button, Part::ScrollUp));
-            c.image(l, "arrow_down.dds", at(0.0, h - BAR_ARROW, BAR_W, BAR_ARROW), bright, (Button, Part::ScrollDown));
-            if c.image(l, "vert_marker.dds", at(12.0, my, 6.0, mh), bright, ()).is_none() {
-                l.spawn((at(12.0, my, 6.0, mh), BackgroundColor(bright)));
+        if let Some((my, mh)) = bar {
+            if sharp {
+                l.spawn((at(0.0, 0.0, BAR_W, BAR_ARROW), Button, Part::ScrollUp));
+                l.spawn((at(0.0, h - BAR_ARROW, BAR_W, BAR_ARROW), Button, Part::ScrollDown));
+            } else {
+                c.image(l, "arrow_up.dds", at(0.0, 0.0, BAR_W, BAR_ARROW), bright, (Button, Part::ScrollUp));
+                c.image(l, "arrow_down.dds", at(0.0, h - BAR_ARROW, BAR_W, BAR_ARROW), bright, (Button, Part::ScrollDown));
+                if c.image(l, "vert_marker.dds", at(12.0, my, 6.0, mh), bright, ()).is_none() {
+                    l.spawn((at(12.0, my, 6.0, mh), BackgroundColor(bright)));
+                }
             }
         }
         let row_w = LIST_W - BAR_W - BOX_SHORT;
@@ -197,23 +216,45 @@ fn list(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &View) {
                         // arrow under the pointer too.
                         if r.minus {
                             let lit = v.hover == Some(Part::Minus(i));
-                            arrow(row, c, MINUS_PIC[usize::from(lit)], MINUS_X, "-", Part::Minus(i));
+                            if sharp {
+                                sharp_arrow(row, c, (lit, false), MINUS_X, Part::Minus(i));
+                            } else {
+                                arrow(row, c, MINUS_PIC[usize::from(lit)], MINUS_X, "-", Part::Minus(i));
+                            }
                         }
                         if r.plus {
                             let lit = v.hover == Some(Part::Plus(i)) || (i == v.selected && v.hover != Some(Part::Minus(i)));
-                            arrow(row, c, PLUS_PIC[usize::from(lit)], PLUS_X, "+", Part::Plus(i));
+                            if sharp {
+                                sharp_arrow(row, c, (lit, true), PLUS_X, Part::Plus(i));
+                            } else {
+                                arrow(row, c, PLUS_PIC[usize::from(lit)], PLUS_X, "+", Part::Plus(i));
+                            }
                         }
                     }
                     Page::Perks => {
                         let color = if r.dim { amber(DIM_ROW) } else { bright };
                         if r.marked {
-                            c.image(row, "square_filled.dds", at(MARK.x, MARK.y, MARK_SIZE, MARK_SIZE), color, ());
+                            if sharp {
+                                // Sharp: the picture's square in vector (`crate::vector_menu::marker`).
+                                c.drawing(row, &crate::vector_menu::marker(MARK_SIZE), MARK.x, MARK.y, color);
+                            } else {
+                                c.image(row, "square_filled.dds", at(MARK.x, MARK.y, MARK_SIZE, MARK_SIZE), color, ());
+                            }
                         }
                         c.wrapped(row, &r.text, PERK_TEXT_X, TEXT_Y, PERK_WRAP, color);
                     }
                 }
             });
         }
+    });
+}
+
+/// A row's "+" or "−" with Sharp on: the picture's shape as the menus' triangle in the
+/// picture's box (`crate::vector_menu::adjust_arrow`), filled when `lit` (the `_over` picture)
+/// and an outline otherwise, the "+" when `increase`; above the rows around it as [`arrow`].
+fn sharp_arrow(row: &mut ChildSpawnerCommands, c: &mut Ctx, (lit, increase): (bool, bool), x: f32, part: Part) {
+    row.spawn((at(x, ARROW_Y, ARROW, ARROW), Button, part, GlobalZIndex(crate::interface::TOP_MENU_Z + 1))).with_children(|a| {
+        c.drawing(a, &crate::vector_menu::adjust_arrow(ARROW, increase, lit), 0.0, 0.0, amber(255.0));
     });
 }
 
@@ -229,16 +270,26 @@ fn arrow(row: &mut ChildSpawnerCommands, c: &mut Ctx, picture: &str, x: f32, sig
     }
 }
 
+/// The description's first line shown: the scroll asked, no further than the text reaches
+/// past its box (`most`).
+pub fn first_line(text_scroll: usize, most: usize) -> usize {
+    text_scroll.min(most)
+}
+
 /// The info rectangle; how many lines its text reaches past the box.
 fn info(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &View) -> usize {
     let bright = amber(255.0);
     let x = LIST_X + LIST_W + 10.0;
     let w = MAIN.x - x;
-    let len = w - 3.0;
     let b = INFO_Y + INFO_B - THICK;
-    for y in [INFO_Y, b] {
-        c.line(p, x, y, len, THICK, bright);
-        c.fade(p, x + w - THICK, y, HEAD_CORNER, false, bright);
+    if c.sharp() {
+        c.corner_lines(p, x, INFO_Y, w, &[0.0, INFO_B - crate::vector_menu::LINE], HEAD_CORNER, bright);
+    } else {
+        let len = w - 3.0;
+        for y in [INFO_Y, b] {
+            c.line(p, x, y, len, THICK, bright);
+            c.fade(p, x + w - THICK, y, HEAD_CORNER, false, bright);
+        }
     }
     // Whole lines, wrapping where they always did, the same room above the first and
     // below the last ([`text_box`]); what does not fit is scrolled to, not drawn over
@@ -248,7 +299,7 @@ fn info(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &View) -> usize {
     let text_w = w - BAR_W - TEXT_BAR_GAP;
     let total = c.kit.body.font.lines(&v.info, Some(wrap)).len();
     let most = total.saturating_sub(tb.shown);
-    let first = v.text_scroll.min(most);
+    let first = first_line(v.text_scroll, most);
     let (ct, ch) = (tb.clip_top, tb.clip_h);
     p.spawn(Node { overflow: Overflow::clip(), ..at(x, ct, text_w, ch) }).with_children(|t| {
         c.wrapped(t, &v.info, 0.0, tb.top - ct - first as f32 * LINE_PITCH, wrap, bright);

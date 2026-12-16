@@ -1,0 +1,15 @@
+[[scenario]]
+name = "hud-menu-scale-tile-menus"
+source = "#2519: HUD 70% with tile menu 100%; the original 1100:457 tile-unit pointer must page the actual menu once"
+note = "Reads hud-menu-scale-write's home. At 100%, 1100:457 units is 825:342.75 pixels of 1280x720, or 0.64453125:0.47604167."
+areas = ["hud", "menus", "tiles", "wait"]
+paths = ["engine/nvf-play/src/menu_scale.rs", "engine/nvf-play/src/interface.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/wait_menu.rs"]
+env = { NVFOREVER_HOME = "hud-menu-scale-home", NVF_PLAY_TEST_TILE_MENUS = "SleepWaitMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_WAIT = "10:open,11:point=0.64453125:0.47604167,11.5:press,12:release", NVF_PLAY_TEST_SHOTS = "13:hud70_menu100_tiles_wait.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 16
+expect = [
+  { text = "interface: UI scale 70% (the HUD drawn at 70%, the menus at 100% of the original's size)", label = "restart retains full-size menus independently" },
+  { re = 'tiles: SleepWaitMenu drawn from tiles \(\d+ file tiles, 0 code tiles\)', label = "the actual menu tree draws" },
+  { text = "tiles: SleepWaitMenu Step(6) on its tiles", count = 1, label = "the press on the full-size page area reaches the tiles" },
+]
+manual = "hud70_menu100_tiles_wait.png: full-size centred tile wait menu at 7 hours with HUD still 70%; compare tiles_sleep_wait.png and ui_scale_70_tiles_wait.png."

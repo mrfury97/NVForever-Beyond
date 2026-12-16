@@ -1,0 +1,22 @@
+[[scenario]]
+name = "ambient-occlusion-gtao"
+source = "#2897 stage a, docs/design/graphics-enhanced.md §3.1: the ambient-occlusion switch runs the ground-truth estimate (engine/nvforever/src/ssao.wesl gtao_visibility, its plane-aware denoise) on the multisampled view, says so once, and its pipelines build and draw without a shader, pipeline or rendering error. Since stage b (§3.1.2) stage a's picture placement is NVF_PLAY_DEBUG_AO=post, the fallback: this run keeps checking it, and that post keeps the occlusion out of the lighting"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/ssao.rs", "engine/nvforever/src/ssao.wesl"]
+env = { NVF_PLAY_DEBUG_AO = "post" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "ambient-occlusion"]
+run_seconds = 14
+order = [[
+  { re = 'graphics: ambient occlusion, light glow$', label = "the switch is on from the start" },
+  { text = "ambient occlusion: ground-truth estimate (GTAO), 2 slices x 4 steps a side at half resolution, depth-aware denoise", label = "the ground-truth estimate runs, not the old one" },
+]]
+expect = [
+  { re = 'ambient occlusion: (ground-truth|old) estimate', count = 1, label = "said once: the switch stays on" },
+  { text = "depth-aware denoise, on the picture (NVF_PLAY_DEBUG_AO=post)", count = 1, label = "stage a's placement with its own strength and no remedy (nothing between the denoise and the placement)" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error with the occlusion drawn" },
+  { text = "failed and will not be tried again", label = "a pipeline (the occlusion's among them) that failed for good" },
+  { text = "Shader validation error", label = "ssao.wesl does not compile" },
+  { text = "ambient occlusion: on the ambient light in the lighting", label = "post keeps the occlusion on the picture" },
+]

@@ -529,7 +529,12 @@ fn prepare_attachment(
         return existing.clone();
     }
     let texture = device.create_texture(&descriptor);
-    CachedTexture { default_view: texture.create_view(&default()), texture }
+    CachedTexture {
+        default_view: texture.create_view(&default()),
+        depth_view: None,
+        stencil_view: None,
+        texture,
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]

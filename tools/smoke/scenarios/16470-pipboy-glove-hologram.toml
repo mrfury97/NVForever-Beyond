@@ -1,0 +1,13 @@
+[[scenario]]
+name = "pipboy-glove-hologram"
+source = "#1523 (docs/spec-notes/actors.md §2.3): the Dead Money hologram outfit declares head, hair, upper body and both hands on its own record with no addon list, and its model has finger bones; only addons pushed the Pip-Boy Glove out, so both left hands were drawn. A worn item with more slots now takes them on its own record too"
+note = "the player wears the hologram outfit (nvdlc01hologramoutfit, DeadMoney.esm 0x0100307B with FalloutNV.esm and DeadMoney.esm loaded) in Goodsprings; third person, the camera turned to the player's front at 6 s, a frame at 7 s (one left hand, the outfit's)"
+areas = ["actors", "player-body"]
+paths = ["crates/fnv-actor/src/resolve.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "0100307B", NVF_PLAY_TEST_CONTROL = "5:view,5.4:zoom=120,5.8:orbit=160:5", NVF_PLAY_TEST_SHOTS = "7:pipboy_glove_hologram.png" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm"]
+run_seconds = 9
+expect = [
+  { re = 'player body: armour drawn \[[^\]]*"nvdlc01hologramoutfit"', label = "the hologram outfit is drawn" },
+  { re = 'player body: armour drawn \[(?=[^\]]*"PipBoyGlove")(?=[^\]]*"nvdlc01hologramoutfit")', count = 0, label = "never together with the Pip-Boy Glove" },
+]

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "creature-alert-stance-ghoul"
+source = "claude/creature-alert-stance (docs/spec-notes/actors.md §8.10): a feral ghoul raises its hands when alerted and lowers them when calm"
+note = "the feral ghoul 0x000CE9E7 at its corpse idle marker about 1,000 units north of the player; nobody perceives the player (UNSEEN); SetAlert 1 at 6 s and 0 at 16 s"
+areas = ["alert", "creatures"]
+paths = ["engine/nvforever/src/creature_stance.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT = "6:call:0x000CE9E7:SetAlert:1,16:call:0x000CE9E7:SetAlert:0" }
+args = ["--pos=9244,-33900,7500", "--heading", "0", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 26
+expect = [
+  { re = 'creature stance: meshes.creatures.ghoul: clips \[Equip, Aim, Unequip\]', label = "the ghoul's stance clips" },
+]
+order = [[
+  { re = 'creature stance: LvlFeralGhoul 000CE9E7 draws \(alerted\)' },
+  { re = 'creature stance: LvlFeralGhoul 000CE9E7 Equipping' },
+  { re = 'creature stance: LvlFeralGhoul 000CE9E7 Drawn' },
+  { re = 'creature stance: LvlFeralGhoul 000CE9E7 puts away \(calm\)' },
+  { re = 'creature stance: LvlFeralGhoul 000CE9E7 Unequipping' },
+  { re = 'creature stance: LvlFeralGhoul 000CE9E7 Holstered' },
+]]

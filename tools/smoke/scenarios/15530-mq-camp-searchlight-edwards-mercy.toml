@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mq-camp-searchlight-edwards-mercy"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/camp-searchlight-edwards-mercy.actions.json: Arachnophobia (VMS43a): Private Edwards talked into ending his life (50)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/camp-searchlight-edwards-mercy.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/camp-searchlight-edwards-mercy.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS43a 10.running", equals = true, label = "camp-searchlight-edwards-mercy, milestone: VMS43a 10: running = true" },
+  { json = "observations.?label=milestone: VMS43a 10.stage", equals = 10, label = "camp-searchlight-edwards-mercy, milestone: VMS43a 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS43a 10.done.10", equals = true, label = "camp-searchlight-edwards-mercy, milestone: VMS43a 10: done.10 = true" },
+  { json = "observations.?label=final: VMS43a 50.stage", equals = 50, label = "camp-searchlight-edwards-mercy, final: VMS43a 50: stage = 50" },
+  { json = "observations.?label=final: VMS43a 50.done.50", equals = true, label = "camp-searchlight-edwards-mercy, final: VMS43a 50: done.50 = true" },
+  { json = "steps.*.error", count = 0, label = "camp-searchlight-edwards-mercy: no step fails" },
+  { json = "given_errors.*", count = 0, label = "camp-searchlight-edwards-mercy: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

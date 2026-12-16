@@ -194,6 +194,9 @@ const COVERAGE_SHADER: Handle<Shader> = uuid_handle!("5a1f8e3c-0d72-4b96-8c4e-e1
 const FIRST_PERSON_DEPTH_SHADER: Handle<Shader> = uuid_handle!("9e4a7c12-58d3-4f6b-a0e1-2c7b5d8f3a64");
 /// tone_input.wesl: the tonemapper's input, shared with nvforever's sky and clouds.
 const TONE_INPUT_SHADER: Handle<Shader> = uuid_handle!("3c8f1e5a-7b2d-4a96-9e04-d61b8a2f5c37");
+/// surface_buffer.wesl: the thin surface buffer's encoding (#6151), written here and read by
+/// nvforever's surface buffer passes.
+const SURFACE_BUFFER_SHADER: Handle<Shader> = uuid_handle!("476baed9-be27-40f6-8b96-74f27c0dccf2");
 
 /// Make a depth-only prepass pipeline of a crossfading mesh dither as the main pass does
 /// (module docs). Call from `MaterialExtension::specialize` of materials whose meshes
@@ -295,6 +298,9 @@ fn first_person_depth(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshP
     if let Some(fragment) = descriptor.fragment.as_mut() {
         fragment.shader_defs.push("FIRST_PERSON_DEPTH".into());
     }
+    // The surface buffer (#6151): the entry point that squeezes depth returns its own struct,
+    // which has the buffer's outputs under its def and writes zero there ("no data", nif_material
+    // .wesl `FirstPersonOutput`), so the arms and weapon mask what the world wrote under them.
 }
 
 /// The share of the depth range the depth of first-person shapes is squeezed into
@@ -376,9 +382,26 @@ fn prepass_coverage_applies(mesh_key: MeshPipelineKey, samples: u32) -> bool {
 /// `COVERAGE_SAMPLES_<n>`, and `extra`) returns the share of the pixel the shape covers as
 /// a sample mask (coverage.wesl), instead of testing the alpha at the cutoff. The depth
 /// buffer then holds the shape on exactly the samples it covers, so the main pass
-/// (`PREPASS_COVERAGE`) neither tests the alpha nor uses alpha to coverage: it tests depth
-/// for equality and writes none ([`depth_equal`]). Returns whether it applies; a pipeline
-/// it does not apply to is left as it was.
+/// (`PREPASS_COVERAGE`) uses no alpha to coverage: it tests depth for equality and writes
+/// none ([`depth_equal`]). Returns whether it applies; a pipeline it does not apply to is
+/// left as it was.
+///
+/// Clear texels on a surface in the same plane (#5823): the main pass also drops a fragment
+/// the prepass covered no sample of, by the prepass's own rule (`sample_mask` of
+/// `edge_share`, the sample count passed to both passes). The equality alone does not: where
+/// another surface lies in the shape's plane, the depth the prepass holds under the shape's
+/// clear texels is that surface's, equal to the shape's own, and the clear texels were drawn.
+/// The Tops' grime drips (`architecture\strip\nv_thetops-casino01.nif`, shape
+/// `NV_TheTops-Casino01:10`: `textures\decals\GrimeDecals256.dds`, DXT5, 59 % of its texels
+/// at alpha 0 and near black there; NiAlphaProperty 0x12ED, threshold 70, so alpha-tested;
+/// no decal bit) lie in the plane of the plaster wall `:7` [observed: `fnvtool nif decode`].
+/// With 4x multisampling and without the offset that draws a shape over an earlier one it
+/// lies on (`model::draw_over_earlier`, #5798, which came after 0.9.0) they stood on a black
+/// panel, as in player report R-R8YJJG7Z [observed 2026-12-10: the smoke scenario
+/// `tops-grime-decal-cutout`'s frame with that offset switched off]; the offset hid it for
+/// shapes of one model, the drop covers surfaces of other models too. Where the depths
+/// differ the drop changes nothing: those fragments failed the equality already (the
+/// Prospector Saloon at noon was the same to the pixel with and without it).
 ///
 /// Why: with alpha to coverage in the main pass, the shader had to run for every layer of
 /// overlapping cut-outs nearer than the depth the prepass wrote (the transparent texels
@@ -395,22 +418,26 @@ fn prepass_coverage(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPip
     if !prepass_coverage_applies(mesh_key, samples) {
         return false;
     }
+    let samples_def = match samples {
+        2 => "COVERAGE_SAMPLES_2",
+        4 => "COVERAGE_SAMPLES_4",
+        _ => "COVERAGE_SAMPLES_8",
+    };
     if descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
         depth_prepass_fragment(descriptor, shader);
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader_defs.push("COVERAGE_MASK".into());
-            fragment.shader_defs.push(match samples {
-                2 => "COVERAGE_SAMPLES_2",
-                4 => "COVERAGE_SAMPLES_4",
-                _ => "COVERAGE_SAMPLES_8",
-            }.into());
+            fragment.shader_defs.push(samples_def.into());
             if let Some(extra) = extra {
                 fragment.shader_defs.push(extra.into());
             }
         }
     } else {
+        // The main pass works out the prepass's samples again only to drop a fragment that
+        // has none (see "Clear texels on a surface in the same plane" above).
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader_defs.push("PREPASS_COVERAGE".into());
+            fragment.shader_defs.push(samples_def.into());
         }
         depth_equal(descriptor, mesh_key);
     }
@@ -644,14 +671,184 @@ pub fn reads_rtgi_volume(surface: &NifSurfaceKey, mesh_key: MeshPipelineKey) -> 
         && !(surface.refract || surface.first_person || surface.pipboy_screen || surface.add_linear || surface.depth_write || surface.terrain_layer)
 }
 
-/// Give a pipeline [`RTGI_VOLUME_DEF`] where [`reads_rtgi_volume`]; never in a prepass or a
-/// shadow pass.
+/// Give a pipeline [`RTGI_VOLUME_DEF`] where [`reads_rtgi_volume`] or [`reads_rtgi_ground`];
+/// never in a prepass or a shadow pass.
 fn rtgi_volume_opt_in(descriptor: &mut RenderPipelineDescriptor, surface: &NifSurfaceKey, mesh_key: MeshPipelineKey) {
-    if !reads_rtgi_volume(surface, mesh_key) || descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+    if !(reads_rtgi_volume(surface, mesh_key) || reads_rtgi_ground(surface, mesh_key)) || descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
         return;
     }
     if let Some(fragment) = descriptor.fragment.as_mut() {
         fragment.shader_defs.push(RTGI_VOLUME_DEF.into());
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The ground and the exterior window's volume (nvforever rtgi_volume.rs, #3009 exterior S3,
+// docs/design/rtgi-volume.md "The exterior window") [design].
+
+/// Whether the main-pass pipeline of a landscape NIF material (a quadrant's base where its
+/// layers are not folded in, and the layers drawn blended over it) reads the probe volume of a
+/// view that has one: so the ground beside a porch is treated as the porch is. Opaque, alpha
+/// to coverage, or blended (straight alpha, as the layers are drawn); not premultiplied (an
+/// added shape is drawn so too) or multiplied, and none of [`reads_rtgi_volume`]'s other exclusions. Only the exterior has a
+/// landscape [documented: docs/spec-notes/physics.md, "Interiors have no terrain"], so only the
+/// exterior window's volume is ever bound where one is drawn: a room's fit never reaches it.
+/// Kept apart from [`reads_rtgi_volume`], whose rule (and its tests) stand.
+pub fn reads_rtgi_ground(surface: &NifSurfaceKey, mesh_key: MeshPipelineKey) -> bool {
+    let blend = mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
+    mesh_key.contains(MeshPipelineKey::NVF_RTGI_VOLUME)
+        && surface.terrain_layer
+        && [MeshPipelineKey::BLEND_OPAQUE, MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE, MeshPipelineKey::BLEND_ALPHA].contains(&blend)
+        && !(surface.refract || surface.first_person || surface.pipboy_screen || surface.add_linear || surface.depth_write)
+}
+
+/// Give the folded landscape's pipeline (nvforever terrain.rs `TerrainLayers`, opaque, lit
+/// through the same `apply_pbr_lighting`) [`RTGI_VOLUME_DEF`] in a view with the bindings: its
+/// main pass only, never a prepass, a shadow pass or the mesh terrain blend's bake (`bake`).
+/// Its reads are moved off the surface along the shading normal (terrain.wesl keeps no face:
+/// the light takes the shading normal where it has none).
+pub fn rtgi_ground_opt_in(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, bake: bool) {
+    let blend = mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
+    if bake || !mesh_key.contains(MeshPipelineKey::NVF_RTGI_VOLUME) || blend != MeshPipelineKey::BLEND_OPAQUE || descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        fragment.shader_defs.push(RTGI_VOLUME_DEF.into());
+    }
+}
+
+/// The shader def of the RT effects' pipeline-cache spike (nvforever `rt_shadows`, slice S1a of
+/// the RT lamp shadows, docs/design/rt-shadows.md): nif_material.wesl then enables ray queries,
+/// declares the view's top level structure (group 0, binding 58) and draws, instead of the
+/// surface, the colour of a ray's answer against a one-triangle structure: [`RT_SPIKE_HIT`]
+/// where the ray is aimed at the triangle, [`RT_SPIKE_MISS`] where away from it, by 64-pixel
+/// squares of the screen. Behind the developer aid alone; every RT def begins with bevy_render's
+/// `RAY_QUERY_DEF_PREFIX`, so the pipeline list holds such recipes back where rays are off.
+pub const RT_SPIKE_DEF: &str = "NVF_RT_SPIKE";
+/// The spike's colours, before the frame's post-processing (pure green, pure magenta).
+pub const RT_SPIKE_HIT: [f32; 3] = [0.0, 1.0, 0.0];
+pub const RT_SPIKE_MISS: [f32; 3] = [1.0, 0.0, 1.0];
+
+/// The run's RT spike switch ([`set_rt_spike`]).
+static RT_SPIKE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Fix the run's RT spike switch before the first NIF pipeline is specialized (nvforever
+/// `rt_shadows`, from its aid's `spike` arm on a device with ray queries). Once a run.
+pub fn set_rt_spike(on: bool) {
+    let _ = RT_SPIKE.set(on);
+}
+
+/// Whether NIF main-pass pipelines of views with the RT effects' bindings get [`RT_SPIKE_DEF`].
+pub fn rt_spike() -> bool {
+    *RT_SPIKE.get_or_init(|| false)
+}
+
+/// The shader def of the RT lamp shadows (nvforever `rt_shadows`, slice S1b, its aid's `hard`
+/// arm): bevy_pbr's lamp loop, as nvforever rt_shadows/hook.rs patches it, takes the
+/// visibility of the view's slotted lamps from the view's RT pass (bindings 59-61).
+pub const RT_SHADOWS_DEF: &str = "NVF_RT_SHADOWS";
+const RT_BOUNCE_CONTACT_DEF: &str = "NVF_RT_BOUNCE_CONTACT";
+const RT_HALF_CONTACT_DEF: &str = "NVF_RT_HALF_CONTACT";
+const RT_CONTACT_AO_DEF: &str = "NVF_RT_CONTACT_AO";
+const RT_CONTACT_DARKER_DEF: &str = "NVF_RT_CONTACT_DARKER";
+
+/// Screen-space and half-resolution contact occlusion on the indoor probe bounce.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ContactAo {
+    Replace,
+    Darker,
+    Stack,
+}
+
+impl ContactAo {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Replace => "replace",
+            Self::Darker => "darker",
+            Self::Stack => "stack",
+        }
+    }
+}
+
+static RT_BOUNCE_CONTACT: std::sync::OnceLock<(bool, bool, ContactAo)> = std::sync::OnceLock::new();
+
+/// Enable the pronounced-look contact rays in eligible world pipelines for this run.
+pub fn set_rt_bounce_contact(on: bool, half: bool, ao: ContactAo) {
+    let _ = RT_BOUNCE_CONTACT.set((on, half, ao));
+}
+
+/// The run's RT lamp shadows switch ([`set_rt_shadows`]).
+static RT_SHADOWS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Fix the run's RT lamp shadows switch before the first NIF pipeline is specialized (nvforever
+/// `rt_shadows`, its aid's `hard` arm). Once a run.
+pub fn set_rt_shadows(on: bool) {
+    let _ = RT_SHADOWS.set(on);
+}
+
+/// Whether NIF main-pass pipelines of views with the RT effects' bindings get [`RT_SHADOWS_DEF`].
+pub fn rt_shadows() -> bool {
+    *RT_SHADOWS.get_or_init(|| false)
+}
+
+/// Whether the main-pass pipeline of a NIF surface may trace in a view with the RT effects'
+/// bindings ([`MeshPipelineKey::NVF_RT_EFFECTS`]): the surfaces that read the bounce volume
+/// ([`reads_rtgi_volume`]'s rule without its bit: opaque or alpha-tested world shapes, not
+/// blended, added, refracting, first-person, Pip-Boy or landscape ones).
+pub fn traces_rt_effects(surface: &NifSurfaceKey, mesh_key: MeshPipelineKey) -> bool {
+    let blend = mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
+    mesh_key.contains(MeshPipelineKey::NVF_RT_EFFECTS)
+        && (blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
+        && !(surface.refract || surface.first_person || surface.pipboy_screen || surface.add_linear || surface.depth_write || surface.terrain_layer)
+}
+
+/// The RT defs a NIF pipeline gets where [`traces_rt_effects`], in the main pass only (never a
+/// prepass or a shadow pass, whose views have no such bindings and whose layouts are not the
+/// mesh view's): [`RT_SPIKE_DEF`] where `spike`, else [`RT_SHADOWS_DEF`] where `shadows`.
+pub fn rt_defs(surface: &NifSurfaceKey, mesh_key: MeshPipelineKey, prepass: bool, spike: bool, shadows: bool) -> &'static [&'static str] {
+    if prepass || !traces_rt_effects(surface, mesh_key) {
+        &[]
+    } else if spike {
+        &[RT_SPIKE_DEF]
+    } else if shadows {
+        &[RT_SHADOWS_DEF]
+    } else {
+        &[]
+    }
+}
+
+/// Give a pipeline its RT defs ([`rt_defs`]); none while the spike and the shadows are off
+/// ([`rt_spike`], [`rt_shadows`]).
+fn rt_effects_opt_in(descriptor: &mut RenderPipelineDescriptor, surface: &NifSurfaceKey, mesh_key: MeshPipelineKey) {
+    let prepass = descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
+    let defs = rt_defs(surface, mesh_key, prepass, rt_spike(), rt_shadows());
+    if let (false, Some(fragment)) = (defs.is_empty(), descriptor.fragment.as_mut()) {
+        fragment.shader_defs.extend(defs.iter().map(|d| ShaderDefVal::from(*d)));
+        // Not under Physical lighting: the contact terms live in the display hook's light
+        // (nvforever rtgi_volume.wesl `nvf_rtgi_light`), which the physical light loop does not call.
+        if defs.contains(&RT_SHADOWS_DEF) && reads_rtgi_volume(surface, mesh_key) && !crate::authored::physical_pbr() {
+            if let Some((true, half, ao)) = RT_BOUNCE_CONTACT.get().copied() {
+                fragment.shader_defs.push(RT_BOUNCE_CONTACT_DEF.into());
+                if half {
+                    fragment.shader_defs.push(RT_HALF_CONTACT_DEF.into());
+                    if ao != ContactAo::Stack && fragment.shader_defs.contains(&AMBIENT_OCCLUSION_DEF.into()) {
+                        fragment.shader_defs.push(RT_CONTACT_AO_DEF.into());
+                        if ao == ContactAo::Darker {
+                            fragment.shader_defs.push(RT_CONTACT_DARKER_DEF.into());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Take the RT defs ([`rt_defs`]) from a pipeline again (the mesh terrain blend's, as
+/// [`rtgi_volume_opt_out`]).
+pub(crate) fn rt_effects_opt_out(descriptor: &mut RenderPipelineDescriptor) {
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        let defs = [RT_SPIKE_DEF, RT_SHADOWS_DEF, RT_BOUNCE_CONTACT_DEF, RT_HALF_CONTACT_DEF, RT_CONTACT_AO_DEF, RT_CONTACT_DARKER_DEF].map(ShaderDefVal::from);
+        fragment.shader_defs.retain(|d| !defs.contains(d));
     }
 }
 
@@ -672,6 +869,30 @@ fn blended_discard_applies(descriptor: &RenderPipelineDescriptor, mesh_key: Mesh
         && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
         && !descriptor.multisample.alpha_to_coverage_enabled
         && descriptor.depth_stencil.as_ref().is_none_or(|d| d.depth_write_enabled != Some(true) && !d.stencil.is_enabled())
+}
+
+/// The main pass's shader def by which every lit alpha-blended shape that
+/// [`lit_blend_display_applies`] admits has its colour scaled as an unlit one's is
+/// ([`blend_colour_scale`]), so its blend puts about what the game's display-value blend
+/// puts [hypothesis, docs/spec-notes/nif.md §6 "Alpha blend of lit glass", #5910]. Not
+/// glass alone: decals, cobwebs and any other lit SRC_ALPHA / INV_SRC_ALPHA shape take it
+/// too; only the Prospector Saloon's glasses were looked at in frames. Only with the
+/// original's lighting order (not under Physical lighting).
+pub const LIT_BLEND_DISPLAY_DEF: &str = "NVF_LIT_BLEND_DISPLAY";
+
+/// Whether a pipeline takes [`LIT_BLEND_DISPLAY_DEF`]: the main pass of a plain alpha blend
+/// (SRC_ALPHA / INV_SRC_ALPHA; not premultiplied window glass, additive or multiplied
+/// shapes), not under Physical lighting (`physical`), and not hair (its edges keep their
+/// look, nif.md §6 "Hair"), a landscape layer (its alpha is the painted opacity of one
+/// texture over another, not glass) or the Pip-Boy screen. Whether the shape is lit is
+/// read in the shader (an unlit one is scaled there already).
+fn lit_blend_display_applies(descriptor: &RenderPipelineDescriptor, mesh_key: MeshPipelineKey, key: &NifSurfaceKey, physical: bool) -> bool {
+    mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) == MeshPipelineKey::BLEND_ALPHA
+        && !physical
+        && !key.hair
+        && !key.terrain_layer
+        && !key.pipboy_screen
+        && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
 }
 
 /// Give a pipeline [`BLENDED_DEF`] where [`blended_discard_applies`]. Call last in
@@ -824,6 +1045,9 @@ pub struct NifSurface {
     pub terrain_repeat: f32,
     /// Landscape anti-tiling on (a landscape material only, with a repeat above 0).
     pub anti_tiling: bool,
+    /// Distant LOD terrain chunk material (`lod.rs`): enables world-space macro variation and
+    /// biplanar cliff strata breakup under Physical lighting (`NVF_TERRAIN_MACRO`, #6176). CPU only.
+    pub lod_terrain: bool,
     /// An authored set's metal gain (#2981, `crate::authored::AuthoredSet::metal_gain`; set by
     /// `crate::authored::apply`, 0 on every other material): in a view with a reflection
     /// cube the base colour a metal is lit with is lifted by it (nif_material.wesl
@@ -1013,6 +1237,7 @@ impl Default for NifSurface {
             shadow_both_sides: false,
             terrain_repeat: 0.0,
             anti_tiling: false,
+            lod_terrain: false,
             metal_gain: 0.0,
             legacy: None,
             actor_clip_glow_path: None,
@@ -1051,6 +1276,8 @@ pub struct NifSurfaceKey {
     /// the surface the depth prepass holds and take the ambient occlusion
     /// ([`ambient_occlusion_opt_in`]).
     pub terrain_layer: bool,
+    /// Distant LOD terrain chunk (`NifSurface::lod_terrain`, #6176).
+    pub lod_terrain: bool,
     /// Skin surface (`NifSurface::skin` or `facegen_offset`).
     pub skin: bool,
     /// Foliage surface (`NifSurface::foliage`).
@@ -1093,6 +1320,7 @@ impl NifSurfaceKey {
             pipboy_screen: surface.pipboy_screen,
             anti_tiling: surface.anti_tiling && crate::terrain_sampling::repeat_valid(surface.terrain_repeat),
             terrain_layer: crate::terrain_sampling::repeat_valid(surface.terrain_repeat),
+            lod_terrain: surface.lod_terrain,
             skin: surface.skin || surface.facegen_offset.is_some(),
             foliage: surface.foliage,
             eye: surface.eye,
@@ -1170,6 +1398,7 @@ impl MaterialExtension for NifSurface {
                 fragment.shader_defs.push("ADD_LINEAR".into());
             }
         }
+        add_display_aid_def(descriptor, key.mesh_key, add_display_aid());
         if key.bind_group_data.pipboy_screen && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push("PIPBOY_SCREEN".into());
@@ -1188,6 +1417,7 @@ impl MaterialExtension for NifSurface {
         // draws out of the depth prepass.
         apply_ambient_occlusion_policy(descriptor, &key.bind_group_data, key.mesh_key);
         rtgi_volume_opt_in(descriptor, &key.bind_group_data, key.mesh_key);
+        rt_effects_opt_in(descriptor, &key.bind_group_data, key.mesh_key);
         if key.bind_group_data.refract {
             refraction_pipeline(descriptor);
         } else if key.bind_group_data.depth_write && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
@@ -1249,10 +1479,19 @@ impl MaterialExtension for NifSurface {
         } else {
             &[]
         };
+        // World-space macro variation and biplanar cliff strata on loaded single-layer terrain
+        // and distant LOD terrain chunks under Physical lighting (#6176).
+        let terrain_macro_def: &[&str] = if crate::authored::physical_pbr()
+            && (key.bind_group_data.terrain_layer || key.bind_group_data.lod_terrain)
+        {
+            &[crate::terrain_macro::TERRAIN_MACRO_DEF]
+        } else {
+            &[]
+        };
         let view_defs = crate::authored::view().shader_defs();
-        if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && metal_def.is_empty() && physical_def.is_empty() && sss_def.is_empty() && outfit_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+        if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && metal_def.is_empty() && physical_def.is_empty() && sss_def.is_empty() && outfit_def.is_empty() && terrain_macro_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(metal_def).chain(physical_def).chain(sss_def).chain(outfit_def).map(|d| ShaderDefVal::from(*d)));
+                fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(metal_def).chain(physical_def).chain(sss_def).chain(outfit_def).chain(terrain_macro_def).map(|d| ShaderDefVal::from(*d)));
             }
         }
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {
@@ -1265,6 +1504,13 @@ impl MaterialExtension for NifSurface {
             depth_stencil.bias.constant = raster_bias(depth_stencil.bias.constant);
             if key.bind_group_data.decal {
                 depth_stencil.bias = decal_bias(depth_stencil.bias);
+            }
+        }
+        if lit_blend_display_applies(descriptor, key.mesh_key, &key.bind_group_data, crate::authored::physical_pbr()) {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(LIT_BLEND_DISPLAY_DEF));
+                static NOTED: std::sync::Once = std::sync::Once::new();
+                NOTED.call_once(|| info!("nif material: every lit alpha blend (glass and any other; not hair, landscape layers or the Pip-Boy screen) takes the display-value blend factor ({LIT_BLEND_DISPLAY_DEF}, #5910)"));
             }
         }
         // Last: it reads the depth write and alpha to coverage set above.
@@ -1509,12 +1755,95 @@ fn respecialize_on_hdr_switch(mut seen: Local<bool>, mut materials: ResMut<Asset
 /// [`TransmissionAnchor`] keeps in every view), adds in display values and returns the
 /// difference in linear light. The sum is held to [`ADD_DISPLAY_MAX`] (or the frame's
 /// own value, if brighter).
+///
+/// Values that are no numbers (NaN, ±infinity) add nothing [design, #6248]: a channel of the
+/// frame behind that is not finite gets nothing, and a colour channel or an alpha that is
+/// not finite counts as 0. Unguarded, an infinite frame value gave `inf - inf` (NaN) and a
+/// NaN one a result that depends on how the GPU's `max` treats NaN; a NaN pixel in the HDR
+/// frame then spreads through the bloom's downsampled levels as screen-aligned blocks.
+/// Finite inputs give exactly what they gave before.
 pub fn add_display(colour: Vec3, alpha: f32, behind: Vec3) -> Vec3 {
-    let behind = behind.max(Vec3::ZERO);
+    let finite = behind.is_finite_mask();
+    let colour = Vec3::select(colour.is_finite_mask(), colour, Vec3::ZERO);
+    let alpha = if alpha.is_finite() { alpha } else { 0.0 };
+    let behind = Vec3::select(finite, behind, Vec3::ZERO).max(Vec3::ZERO);
     let shown = behind.powf(1.0 / MULTIPLY_GAMMA);
     let added = colour.max(Vec3::ZERO).powf(1.0 / MULTIPLY_GAMMA) * alpha.clamp(0.0, 1.0);
     let sum = (shown + added).min(shown.max(Vec3::splat(ADD_DISPLAY_MAX)));
-    (sum.powf(MULTIPLY_GAMMA) - behind).max(Vec3::ZERO)
+    Vec3::select(finite, (sum.powf(MULTIPLY_GAMMA) - behind).max(Vec3::ZERO), Vec3::ZERO)
+}
+
+/// The developer aid that checks what additive shapes read of the frame behind them (#6248;
+/// nvforever reads it through its `dev_aids::var`, so only in a build with the aids).
+///
+/// The display-value sum ([`add_display`]) is right only where the frame it reads (Bevy's
+/// copy of the opaque frame, [`TransmissionAnchor`]) is the frame the shape is drawn over:
+/// read from a copy that differs, a white beam adds per channel what that copy's values call
+/// for, and over a copy brighter in red than the picture it draws as a red cone. `copy`
+/// draws, where an additive shape would add, the copy itself in place of the frame: a copy
+/// that matches leaves the shape invisible, and one that does not shows what it holds there.
+/// `linear` adds every additive shape's colour in linear light without reading the copy (as
+/// [`NifSurface::add_linear`] does for one shape), so a picture that comes right with it puts
+/// the fault in the copy and not in the shape's own colour, alpha or soft fade.
+pub const ADD_DISPLAY_ENV: &str = "NVF_ADD_DISPLAY";
+
+/// What [`ADD_DISPLAY_ENV`] asks of additive shapes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AddDisplayAid {
+    /// The display-value sum over the copy ([`add_display`]): the game's look.
+    #[default]
+    Off,
+    /// The colour added in linear light, the copy not read (`ADD_LINEAR`).
+    Linear,
+    /// The copy drawn in place of the frame (`NVF_ADD_SHOW_COPY`).
+    Copy,
+}
+
+impl AddDisplayAid {
+    /// The aid of the variable's text (`linear` or `copy`, any case; anything else: off).
+    pub fn parse(value: Option<&str>) -> Self {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("linear") => Self::Linear,
+            Some("copy") => Self::Copy,
+            _ => Self::Off,
+        }
+    }
+
+    /// The main-pass shader def it gives a premultiplied pipeline (the additive shapes'
+    /// and the window panes'; the shader tells them apart by the material's flags).
+    pub fn def(self) -> Option<&'static str> {
+        match self {
+            Self::Off => None,
+            Self::Linear => Some("ADD_LINEAR"),
+            Self::Copy => Some("NVF_ADD_SHOW_COPY"),
+        }
+    }
+}
+
+static ADD_DISPLAY_AID: std::sync::OnceLock<AddDisplayAid> = std::sync::OnceLock::new();
+
+/// Fix the run's [`ADD_DISPLAY_ENV`] aid before the first NIF pipeline is specialized. Once
+/// a run.
+pub fn set_add_display_aid(aid: AddDisplayAid) {
+    let _ = ADD_DISPLAY_AID.set(aid);
+}
+
+/// The run's [`ADD_DISPLAY_ENV`] aid ([`set_add_display_aid`]; off where nothing set it).
+pub fn add_display_aid() -> AddDisplayAid {
+    *ADD_DISPLAY_AID.get_or_init(AddDisplayAid::default)
+}
+
+/// Give a main-pass premultiplied pipeline the def of the run's [`AddDisplayAid`].
+fn add_display_aid_def(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, aid: AddDisplayAid) {
+    let Some(def) = aid.def() else { return };
+    if mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) != MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA
+        || descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
+    {
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(def));
+    }
 }
 
 /// The light an additive shape adds once fogged, from its colour through the view's fog
@@ -1565,10 +1894,12 @@ impl Plugin for NifMaterialPlugin {
         load_internal_asset!(app, COVERAGE_SHADER, "coverage.wesl", |s, _| Shader::from_wesl(s, "embedded://nvf_assets/coverage.wesl"));
         load_internal_asset!(app, FIRST_PERSON_DEPTH_SHADER, "first_person_depth.wesl", |s, _| Shader::from_wesl(s, "embedded://nvf_assets/first_person_depth.wesl"));
         load_internal_asset!(app, TONE_INPUT_SHADER, "tone_input.wesl", |s, _| Shader::from_wesl(s, "embedded://nvf_assets/tone_input.wesl"));
+        load_internal_asset!(app, SURFACE_BUFFER_SHADER, "surface_buffer.wesl", |s, _| Shader::from_wesl(s, "embedded://nvf_assets/surface_buffer.wesl"));
         // Landscape anti-tiling (terrain_sampling.rs), imported by nvforever's terrain.wesl
         // and by this crate's nif_material.wesl only with TERRAIN_ANTI_TILING.
         load_internal_asset!(app, crate::terrain_sampling::SAMPLING_SHADER, "terrain_sampling.wesl", |s, _| Shader::from_wesl(s, "embedded://nvf_assets/terrain_sampling.wesl"));
         load_internal_asset!(app, crate::terrain_sampling::PBR_SHADER, "terrain_pbr.wesl", |s, _| Shader::from_wesl(s, "embedded://nvf_assets/terrain_pbr.wesl"));
+        load_internal_asset!(app, crate::terrain_macro::MACRO_SHADER, "terrain_macro.wesl", |s, _| Shader::from_wesl(s, "embedded://nvf_assets/terrain_macro.wesl"));
         // Every 3D camera gets the view transmission texture, as each one had before Bevy
         // 0.20 made `ScreenSpaceTransmission` opt-in: the refraction here and the water
         // (nvforever water.rs) read it, and their shaders bind it unconditionally.
@@ -1911,6 +2242,48 @@ mod tests {
     const UPSTREAM_DEPTH: (Option<bool>, Option<CompareFunction>) = (Some(true), Some(CompareFunction::GreaterEqual));
     const EQUAL_DEPTH: (Option<bool>, Option<CompareFunction>) = (Some(false), Some(CompareFunction::Equal));
 
+    /// #3009 RT look: the RT effects' defs go to the fragment of a main-pass pipeline of a view
+    /// with their bindings, on the surfaces that trace, the spike's before the shadows'; the
+    /// blend's opt-out takes them away again.
+    #[test]
+    fn the_rt_spike_def_is_the_main_pass_fragments_alone_and_only_with_the_spike() {
+        let key = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
+        let bound = MeshPipelineKey::NVF_RT_EFFECTS;
+        let opaque = bound | MeshPipelineKey::BLEND_OPAQUE;
+        assert_eq!(rt_defs(&key, opaque, false, true, false), &[RT_SPIKE_DEF]);
+        assert!(rt_defs(&key, opaque, false, false, false).is_empty(), "the spike off: no def, the shader text as before");
+        assert!(rt_defs(&key, opaque, true, true, false).is_empty(), "never a prepass or a shadow pass");
+        assert!(rt_defs(&key, MeshPipelineKey::BLEND_OPAQUE, false, true, false).is_empty(), "a view without the bindings");
+        assert!(rt_defs(&key, MeshPipelineKey::NVF_RTGI_VOLUME, false, true, false).is_empty(), "the bounce volume's bit is not the RT bit");
+        assert!(rt_defs(&key, bound | MeshPipelineKey::BLEND_ALPHA, false, true, false).is_empty(), "a blended shape");
+        assert_eq!(rt_defs(&key, bound | MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE, false, true, false), &[RT_SPIKE_DEF], "an alpha-tested one");
+        for odd in [
+            NifSurfaceKey { refract: true, ..key },
+            NifSurfaceKey { first_person: true, ..key },
+            NifSurfaceKey { pipboy_screen: true, ..key },
+            NifSurfaceKey { terrain_layer: true, ..key },
+            NifSurfaceKey { depth_write: true, ..key },
+        ] {
+            assert!(rt_defs(&odd, opaque, false, true, false).is_empty(), "{odd:?}");
+        }
+        // Every RT def is held back by the pipeline list where rays are off.
+        assert!(RT_SPIKE_DEF.starts_with(bevy::render::render_resource::RAY_QUERY_DEF_PREFIX));
+        assert!(RT_SHADOWS_DEF.starts_with(bevy::render::render_resource::RAY_QUERY_DEF_PREFIX));
+        // The shadows' def: the same surfaces and passes; the spike wins where both are asked.
+        assert_eq!(rt_defs(&key, opaque, false, false, true), &[RT_SHADOWS_DEF]);
+        assert_eq!(rt_defs(&key, opaque, false, true, true), &[RT_SPIKE_DEF]);
+        assert!(rt_defs(&key, opaque, true, false, true).is_empty(), "never a prepass or a shadow pass");
+        assert!(rt_defs(&key, MeshPipelineKey::BLEND_OPAQUE, false, false, true).is_empty(), "a view without the bindings");
+        assert!(rt_defs(&NifSurfaceKey { first_person: true, ..key }, opaque, false, false, true).is_empty());
+        // The opt-out takes it away again.
+        let mut d = main_pipeline(1, None);
+        let main = d.clone();
+        d.fragment.as_mut().unwrap().shader_defs.push(RT_SPIKE_DEF.into());
+        d.fragment.as_mut().unwrap().shader_defs.push(RT_SHADOWS_DEF.into());
+        rt_effects_opt_out(&mut d);
+        assert_eq!(d, main);
+    }
+
     /// #3009: the bounce light's def goes to the fragment of a main-pass pipeline that reads the
     /// volume, once, and to nothing else; the blend's opt-out leaves the descriptor as it was.
     #[test]
@@ -1936,6 +2309,45 @@ mod tests {
         assert_eq!(opted(&prepass, &key, bound), prepass);
         prepass.fragment = main.fragment.clone();
         assert_eq!(opted(&prepass, &key, bound), prepass);
+    }
+
+    /// #3009 exterior S3: the landscape's NIF materials read in a view with the bindings, opaque,
+    /// alpha-tested or blended as the layers are, never added or multiplied; the folded landscape's
+    /// main pass alone takes the def, not its prepass or the blend's bake.
+    #[test]
+    fn the_ground_reads_the_exterior_window() {
+        let key = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
+        let ground = NifSurfaceKey { terrain_layer: true, ..key };
+        let bound = MeshPipelineKey::NVF_RTGI_VOLUME;
+        for blend in [MeshPipelineKey::BLEND_OPAQUE, MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE, MeshPipelineKey::BLEND_ALPHA] {
+            assert!(reads_rtgi_ground(&ground, bound | blend), "{blend:?}");
+            assert!(!reads_rtgi_ground(&ground, blend), "{blend:?}: a view without the bindings");
+            assert!(!reads_rtgi_ground(&key, bound | blend), "{blend:?}: not the landscape");
+            assert!(!reads_rtgi_volume(&ground, bound | blend), "{blend:?}: the rule of the other surfaces stands");
+        }
+        for blend in [MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, MeshPipelineKey::BLEND_MULTIPLY] {
+            assert!(!reads_rtgi_ground(&ground, bound | blend), "{blend:?}");
+        }
+        for odd in [NifSurfaceKey { refract: true, ..ground }, NifSurfaceKey { first_person: true, ..ground }, NifSurfaceKey { add_linear: true, ..ground }, NifSurfaceKey { depth_write: true, ..ground }] {
+            assert!(!reads_rtgi_ground(&odd, bound), "{odd:?}");
+        }
+        let main = main_pipeline(1, None);
+        let mut d = main.clone();
+        rtgi_volume_opt_in(&mut d, &ground, bound | MeshPipelineKey::BLEND_ALPHA);
+        assert_eq!(d.fragment.as_ref().unwrap().shader_defs, vec![ShaderDefVal::from(RTGI_VOLUME_DEF)], "a blended layer");
+        let folded = |d: &RenderPipelineDescriptor, key, bake| {
+            let mut d = d.clone();
+            rtgi_ground_opt_in(&mut d, key, bake);
+            d
+        };
+        assert_eq!(folded(&main, bound, false).fragment.unwrap().shader_defs, vec![ShaderDefVal::from(RTGI_VOLUME_DEF)]);
+        assert_eq!(folded(&main, MeshPipelineKey::NONE, false), main, "a view without the bindings");
+        assert_eq!(folded(&main, bound, true), main, "the mesh terrain blend's bake");
+        assert_eq!(folded(&main, bound | MeshPipelineKey::BLEND_ALPHA, false), main, "the folded landscape is opaque");
+        let mut prepass = prepass_pipeline(1);
+        assert_eq!(folded(&prepass, bound, false), prepass);
+        prepass.fragment = main.fragment.clone();
+        assert_eq!(folded(&prepass, bound, false), prepass);
     }
 
     /// #6502: the blended def goes to the fragment of a main-pass pipeline whose blend bits
@@ -1992,7 +2404,7 @@ mod tests {
     #[test]
     fn only_opaque_single_sampled_world_skin_takes_the_skin_split() {
         use bevy::render::render_resource::BlendState;
-        let skin = NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false };
+        let skin = NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false };
         let view = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NVF_SKIN_ALBEDO | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE;
         let main = main_pipeline(1, None);
         assert!(skin_split_applies(true, &main, view, &skin, true), "a face in the world view");
@@ -2092,6 +2504,16 @@ mod tests {
         assert!(has(&main, "PREPASS_COVERAGE") && !has(&main, "SOFT_EDGES"));
         assert!(!main.multisample.alpha_to_coverage_enabled);
         assert_eq!(depth_state(&main), EQUAL_DEPTH);
+        // The main pass knows the prepass's sample count, to drop what it covered none of (#5823).
+        for samples in [2, 4, 8] {
+            let mut prepass = prepass_pipeline(samples);
+            soft_edges(&mut prepass, key);
+            let mut main = main_pipeline(samples, None);
+            soft_edges(&mut main, key);
+            let def = ShaderDefVal::Bool(format!("COVERAGE_SAMPLES_{samples}").into(), true);
+            let defs = |d: &RenderPipelineDescriptor| d.fragment.as_ref().unwrap().shader_defs.clone();
+            assert!(defs(&prepass).contains(&def) && defs(&main).contains(&def), "{samples} samples");
+        }
         // Grass: the same, with its own share.
         let mut prepass = prepass_pipeline(8);
         assert!(grass_edges(&mut prepass, key));
@@ -2142,6 +2564,44 @@ mod tests {
         let n = (share * count as f32 + 0.5).clamp(0.0, count as f32) as u32;
         let start = (frag.0 + 2 * frag.1) % count;
         (0..n).fold(0, |mask, i| mask | 1 << ((order >> (4 * ((start + i) % count))) & 15))
+    }
+
+    /// coverage.wesl `edge_share`, in Rust (`width`: the alpha's change across a pixel).
+    fn edge_share(alpha: f32, cutoff: f32, width: f32) -> f32 {
+        ((alpha - cutoff) / width.max(0.0001) + 1.0).clamp(0.0, 1.0)
+    }
+
+    /// #5823: the main pass under prepass coverage drops a fragment the prepass covered no
+    /// sample of, by the prepass's own rule, so a clear texel never reaches a surface lying in
+    /// the shape's plane. The Tops' grime drips: NiAlphaProperty 0x12ED, threshold 70 (blend
+    /// and test GREATER, alpha-tested at 70.5/255), texels at alpha 0 and near black.
+    #[test]
+    fn prepass_coverage_main_pass_drops_what_the_prepass_left_uncovered() {
+        let cutoff = match crate::nif_spawn::alpha_mode(0x12ED, 70) {
+            AlphaMode::Mask(c) => c,
+            other => panic!("the grime drips are alpha-tested, not {other:?}"),
+        };
+        assert!((cutoff - 70.5 / 255.0).abs() < 1e-6);
+        let shader = include_str!("nif_material.wesl");
+        let drop = "if sample_mask(edge_share(prepass_alpha, pbr_input.material.alpha_cutoff), in.position.xy) == 0u";
+        assert!(shader.contains(drop), "the main pass tests the prepass's samples");
+        // On the alpha before the view-angle falloff, which the prepass leaves out
+        // (nif_prepass.wesl), so the two agree on the samples.
+        let before = shader.find("let prepass_alpha = pbr_input.material.base_color.a;").expect("the alpha is kept before the falloff");
+        let falloff = shader.find("pbr_input.material.base_color.a *= falloff;").expect("the falloff");
+        assert!(before < falloff, "the alpha the drop tests is taken before the falloff");
+        for count in [2u32, 4, 8] {
+            for frag in [(0, 0), (3, 1), (640, 400)] {
+                for width in [0.0, 0.01, 0.1] {
+                    // A clear texel, and one well below the cut: no sample, dropped.
+                    assert_eq!(sample_mask(edge_share(0.0, cutoff, width), frag, count), 0);
+                    assert_eq!(sample_mask(edge_share(cutoff - 0.2, cutoff, width), frag, count), 0);
+                    // At or above the cut: every sample, kept and shaded as before.
+                    assert_eq!(sample_mask(edge_share(cutoff, cutoff, width), frag, count), (1 << count) - 1);
+                    assert_eq!(sample_mask(edge_share(1.0, cutoff, width), frag, count), (1 << count) - 1);
+                }
+            }
+        }
     }
 
     #[test]
@@ -2276,7 +2736,7 @@ mod tests {
         // Only the switches in `NifSurfaceKey` select the pipeline; the falloff and the
         // alpha cut are uniforms.
         let mut surface = NifSurface::default();
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         assert_eq!(surface.alpha_cut, 0.0);
         assert_eq!(surface.emissive_rule, Vec4::ZERO);
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, Vec4::ZERO);
@@ -2286,19 +2746,21 @@ mod tests {
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, surface.emissive_rule);
         assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey::from(&NifSurface::default()));
         surface.decal = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.hard_edges = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.shade_light = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         // The refraction strength is a uniform; whether the shape refracts is the pipeline's.
         surface.refraction = 0.1;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.refract = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         // A FaceGen offset selects the tinting shader and also enables the skin key bit.
         surface.facegen_offset = Some(Handle::default());
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, lod_terrain: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert!(NifSurfaceKey::from(&NifSurface { lod_terrain: true, ..default() }).lod_terrain);
+        assert!(!NifSurfaceKey::from(&NifSurface::default()).lod_terrain);
         assert!(NifSurfaceKey::from(&NifSurface { skin: true, ..default() }).skin);
         assert!(NifSurfaceKey::from(&NifSurface { foliage: true, ..default() }).foliage);
         assert!(NifSurfaceKey::from(&NifSurface { eye: true, ..default() }).eye);
@@ -2568,6 +3030,95 @@ mod tests {
     }
 
     #[test]
+    fn additive_values_that_are_no_numbers_add_nothing() {
+        // #6248: the frame copy behind an additive shape, or its colour or alpha, holding NaN
+        // or infinity. Each such channel adds nothing; the finite channels are as before.
+        let white = Vec3::ONE;
+        let wall = Vec3::new(0.3, 0.2, 0.08);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let behind = Vec3::new(bad, 0.2, 0.08);
+            let added = add_display(white, 0.25, behind);
+            assert!(added.is_finite(), "{bad}: {added}");
+            assert_eq!(added.x, 0.0, "{bad}: a channel the copy does not hold gets nothing");
+            assert_eq!(added.yz(), add_display(white, 0.25, wall).yz(), "{bad}: the others as before");
+            // As a colour or alpha of 0 adds: nothing, to the rounding of the 2.2 power's round trip.
+            assert!(add_display(Vec3::new(1.0, bad, 1.0), 0.25, wall).y.abs() < 1e-6, "{bad}: a colour channel counts as 0");
+            assert!(add_display(white, bad, wall).abs().max_element() < 1e-6, "{bad}: an alpha counts as 0");
+        }
+        // Finite inputs: the same numbers as the rule without the guard.
+        let unguarded = |colour: Vec3, alpha: f32, behind: Vec3| {
+            let behind = behind.max(Vec3::ZERO);
+            let shown = behind.powf(1.0 / MULTIPLY_GAMMA);
+            let added = colour.max(Vec3::ZERO).powf(1.0 / MULTIPLY_GAMMA) * alpha.clamp(0.0, 1.0);
+            let sum = (shown + added).min(shown.max(Vec3::splat(ADD_DISPLAY_MAX)));
+            (sum.powf(MULTIPLY_GAMMA) - behind).max(Vec3::ZERO)
+        };
+        for (colour, alpha, behind) in [(white, 0.25, wall), (white, 0.1, Vec3::ZERO), (Vec3::new(0.2, 0.5, 0.9), 1.0, Vec3::splat(9.0)), (Vec3::splat(-1.0), 2.0, Vec3::splat(-0.5))] {
+            assert_eq!(add_display(colour, alpha, behind), unguarded(colour, alpha, behind));
+        }
+    }
+
+    #[test]
+    fn the_shader_guards_additive_values_as_the_cpu_does() {
+        let shader = include_str!("nif_material.wesl").replace("\r\n", "\n");
+        assert!(shader.contains("return (bitcast<vec3<u32>>(v) & vec3(0x7f800000u)) != vec3(0x7f800000u);"));
+        let body = &shader[shader.find("fn add_display(").expect("add_display")..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        for line in [
+            "let finite = finite3(behind);",
+            "let b = max(select(vec3(0.0), behind, finite), vec3(0.0));",
+            "let c = select(vec3(0.0), colour, finite3(colour));",
+            "let alpha = select(0.0, a, finite3(vec3(a)).x);",
+            "return select(vec3(0.0), max(pow(sum, vec3(2.2)) - b, vec3(0.0)), finite);",
+        ] {
+            assert!(body.contains(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_add_display_aid_reads_its_words() {
+        assert_eq!(AddDisplayAid::parse(None), AddDisplayAid::Off);
+        assert_eq!(AddDisplayAid::parse(Some("")), AddDisplayAid::Off);
+        assert_eq!(AddDisplayAid::parse(Some("0")), AddDisplayAid::Off);
+        assert_eq!(AddDisplayAid::parse(Some(" Copy ")), AddDisplayAid::Copy);
+        assert_eq!(AddDisplayAid::parse(Some("LINEAR")), AddDisplayAid::Linear);
+        assert_eq!(AddDisplayAid::Off.def(), None);
+        assert_eq!(AddDisplayAid::Linear.def(), Some("ADD_LINEAR"));
+        assert_eq!(AddDisplayAid::Copy.def(), Some("NVF_ADD_SHOW_COPY"));
+        // Off where nothing set it (the viewer, the tests).
+        assert_eq!(add_display_aid(), AddDisplayAid::Off);
+        let shader = include_str!("nif_material.wesl");
+        assert!(shader.contains("@if(!ADD_LINEAR && !NVF_ADD_SHOW_COPY) out.color = vec4(add_display(fogged, add_a, behind), 0.0);"));
+        assert!(shader.contains("@if(!ADD_LINEAR && NVF_ADD_SHOW_COPY) out.color = vec4(behind, 1.0);"));
+    }
+
+    #[test]
+    fn the_add_display_aid_goes_to_premultiplied_main_passes_only() {
+        let fragment_defs = |d: &RenderPipelineDescriptor| d.fragment.as_ref().map(|f| f.shader_defs.clone()).unwrap_or_default();
+        for aid in [AddDisplayAid::Linear, AddDisplayAid::Copy] {
+            let def = ShaderDefVal::from(aid.def().unwrap());
+            let mut added = main_pipeline(1, None);
+            add_display_aid_def(&mut added, MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, aid);
+            assert_eq!(fragment_defs(&added), vec![def.clone()], "{aid:?}: premultiplied main pass");
+            // Once, also where the shape's own `add_linear` gave the def already.
+            add_display_aid_def(&mut added, MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, aid);
+            assert_eq!(fragment_defs(&added).len(), 1, "{aid:?}: once");
+            for blend in [MeshPipelineKey::BLEND_OPAQUE, MeshPipelineKey::BLEND_ALPHA, MeshPipelineKey::BLEND_MULTIPLY, MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE] {
+                let mut other = main_pipeline(1, None);
+                add_display_aid_def(&mut other, blend, aid);
+                assert!(fragment_defs(&other).is_empty(), "{aid:?}: {blend:?}");
+            }
+            let mut prepass = main_pipeline(1, None);
+            prepass.vertex.shader_defs.push("PREPASS_PIPELINE".into());
+            add_display_aid_def(&mut prepass, MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, aid);
+            assert!(fragment_defs(&prepass).is_empty(), "{aid:?}: prepass");
+        }
+        let mut off = main_pipeline(1, None);
+        add_display_aid_def(&mut off, MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, AddDisplayAid::Off);
+        assert!(fragment_defs(&off).is_empty(), "off");
+    }
+
+    #[test]
     fn fog_dims_added_light_and_adds_no_fog_colour() {
         // Bevy's linear fog: mix(colour, fog colour, k) (bevy_pbr render/fog.wesl).
         let fog = Vec3::new(0.30, 0.18, 0.05);
@@ -2618,6 +3169,50 @@ mod tests {
         assert_eq!(blend_colour_scale(1.0), 1.0);
         assert_eq!(blend_colour_scale(0.0), 0.0);
         assert_eq!(blend_colour_scale(2.0), 1.0);
+    }
+
+    #[test]
+    fn lit_glass_blends_about_as_in_display_values() {
+        let display = |v: f32| v.powf(1.0 / MULTIPLY_GAMMA);
+        let linear = |v: f32| v.powf(MULTIPLY_GAMMA);
+        // The drinking glass of #5910 (drinkingglass01.nif, KitchenUtensils01.dds: alpha
+        // about 0.58 on the glass), lit to display 0.35 over a dark bar wall (display 0.1).
+        let (lit, a, behind) = (0.35, 0.58, 0.1);
+        let game = lit * a + behind * (1.0 - a);
+        let bevy = display(linear(lit) * a + linear(behind) * (1.0 - a));
+        let ours = display(linear(lit) * blend_colour_scale(a) * a + linear(behind) * (1.0 - a));
+        // Linear light made a film 0.03 brighter than the display-value blend; the factor
+        // brings it within 0.005.
+        assert!(bevy - game > 0.03, "{bevy} {game}");
+        assert!((ours - game).abs() < 0.005, "{ours} {game}");
+    }
+
+    #[test]
+    fn lit_blend_display_def_on_plain_blends_of_the_main_pass_only() {
+        let main = RenderPipelineDescriptor { fragment: Some(FragmentState::default()), ..default() };
+        let mut prepass = main.clone();
+        prepass.vertex.shader_defs.push("PREPASS_PIPELINE".into());
+        let glass = NifSurfaceKey::from(&NifSurface::default());
+        let blend = MeshPipelineKey::BLEND_ALPHA;
+        assert!(lit_blend_display_applies(&main, blend, &glass, false));
+        // Not glass alone: any other lit plain blend, a decal among them, takes it too
+        // (nif.md §6 "Alpha blend of lit glass").
+        assert!(lit_blend_display_applies(&main, blend, &NifSurfaceKey::from(&NifSurface { decal: true, ..default() }), false));
+        // Not in a prepass, nor under Physical lighting.
+        assert!(!lit_blend_display_applies(&prepass, blend, &glass, false));
+        assert!(!lit_blend_display_applies(&main, blend, &glass, true));
+        // Not on opaque, premultiplied (window panes), additive or multiplied draws.
+        for other in [MeshPipelineKey::BLEND_OPAQUE, MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE, MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, MeshPipelineKey::BLEND_MULTIPLY] {
+            assert!(!lit_blend_display_applies(&main, other, &glass, false), "{other:?}");
+        }
+        // Not on hair, landscape layers or the Pip-Boy screen.
+        for surface in [
+            NifSurface { hair: true, ..default() },
+            NifSurface { terrain_repeat: 256.0, ..default() },
+            NifSurface { pipboy_screen: true, ..default() },
+        ] {
+            assert!(!lit_blend_display_applies(&main, blend, &NifSurfaceKey::from(&surface), false), "{surface:?}");
+        }
     }
 
     #[test]

@@ -65,7 +65,16 @@ pub struct WgpuSettings {
     pub force_fallback_adapter: bool,
     /// The name of the adapter to use.
     pub adapter_name: Option<String>,
+    /// NVForever (#6636): picks the adapter by index among those that can draw to the window,
+    /// when no adapter name is asked for (`WGPU_ADAPTER_NAME`, `adapter_name`) and before
+    /// wgpu's own pick. `None` from it, or no function, leaves the pick to wgpu as upstream.
+    pub adapter_choice: Option<AdapterChoice>,
 }
+
+/// NVForever (#6636): [`WgpuSettings::adapter_choice`]'s function: given the adapters that
+/// can draw to the window, in wgpu's order, the index of the one to use.
+pub type AdapterChoice =
+    alloc::sync::Arc<dyn Fn(&[wgpu::AdapterInfo]) -> Option<usize> + Send + Sync>;
 
 impl Default for WgpuSettings {
     fn default() -> Self {
@@ -163,6 +172,7 @@ impl Default for WgpuSettings {
             instance_memory_budget_thresholds: MemoryBudgetThresholds::default(),
             force_fallback_adapter: false,
             adapter_name: None,
+            adapter_choice: None,
         }
     }
 }

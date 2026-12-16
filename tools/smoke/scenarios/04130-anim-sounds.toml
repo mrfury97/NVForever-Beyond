@@ -1,0 +1,14 @@
+[[scenario]]
+name = "anim-sounds"
+source = "CLAUDE.md: after changes to the sounds animations and doors name (docs/spec-notes/audio.md §10): footsteps, reload and doors"
+areas = ["anim-sounds", "audio"]
+paths = ["engine/nvforever/src/anim_sounds.rs", "crates/fnv-actor/src/anim_sounds.rs", "engine/nvf-play/src/doors.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_MOVE = "11:1:0,14:0:0", NVF_PLAY_TEST_CONTROL = "15:weapon,17:fire,17.2:fire,18:reload" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--open-doors"]
+run_seconds = 24
+expect = [
+  { re = 'anim sounds summary:.*\((?P<n>\d+) by the player', range = [3, 7], label = "about 5 footsteps by the player" },
+  { re = 'anim sounds summary:.*\b3 reload keys' },
+  { re = 'anim sounds summary:.*\b5 door sounds \(2 from door records\)', known_failing = "main 2026-10-23 (301f062d): 9 door sounds (2 from door records): --open-doors opened 10 doors, more of Goodsprings' doors are drawn in the run since the streaming changes; the door records' 2 hold" },
+  { re = 'anim sounds summary:.*\b0 keys without a SOUN' },
+]

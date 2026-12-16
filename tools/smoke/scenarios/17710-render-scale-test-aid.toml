@@ -1,0 +1,10 @@
+[[scenario]]
+name = "render-scale-test-aid"
+source = "#5424: the plain render scale (engine/nvforever/src/upscaler/scale.rs), forced on any platform by the test aid NVF_PLAY_TEST_RENDER_SCALE: the scene drawn at the asked size and stretched to the window, multisampling and TAA set aside, the ambient occlusion and the caustics ordered before the stretch (#5424 review)"
+areas = ["graphics"]
+paths = ["engine/nvforever/src/upscaler/scale.rs", "engine/nvforever/src/upscaler/prep.rs", "engine/nvforever/src/window_mode.rs", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/ssao.rs", "engine/nvforever/src/underwater_caustics.rs"]
+env = { NVF_PLAY_TEST_RENDER_SCALE = "854x480" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--msaa", "4", "--ambient-occlusion", "--no-voice", "--no-lodgen"]
+run_seconds = 18
+expect = ["window: the test aid's render scale, the scene drawn to cost 854x480 (NVF_PLAY_TEST_RENDER_SCALE)", "render scale active: 854x480 -> 1280x720"]
+forbid = ["Shader validation error", "Validation Error", "Caught rendering error"]

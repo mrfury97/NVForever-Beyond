@@ -1,0 +1,24 @@
+[[scenario]]
+name = "tiles-data-quests"
+source = "[design] pipboy.md section 5.3.1, issue 1513: with [UI] TileMenus=MapMenu the DATA page's Quests tab is drawn from map_menu.xml into the Pip-Boy's image on the device, its quests, objectives, tabs and hints through its tiles; the maps and Radio keep the whole hand-built page (Misc: tiles-data-misc); a click on a quest makes it active, a click on the Show Location hint shows the World Map (hand-built), and the page comes back from its tiles on Quests and after a reopening"
+note = "the points are canvas units on the page as run [hypothesis until the first run: the first quest's words about 200, 150 (the list at 35, 125, the rows' words 72 in and 20 down), the X hint (the first shown with the keyboard) right-justified at 905 from y 125]; VCG02's objective given at 9 s is the one quest. Shots: compare tiles_data_quests with pipboy-data-hints' and tiles-data-off's at the same time."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/map_menu.rs", "engine/nvf-play/src/pipboy/data.rs", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "9:objective:VCG02:3", NVF_PLAY_TEST_PIPBOY = "12:open,13:page=data,14:tab=2,16:point=200:150,17:click=200:150,18:point=off,19:click=860:145,21:tab=2,23:close,25:open,27:close", NVF_PLAY_TEST_TILE_MENUS = "MapMenu", NVF_PLAY_TEST_SHOTS = "15.5:tiles_data_quests.png,20:tiles_data_quests_world.png,26:tiles_data_quests_reopened.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 30
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=MapMenu \(from test aid NVF_PLAY_TEST_TILE_MENUS\): MapMenu drawn from tiles', label = "the switch is read from the test aid" },
+  { text = "tiles: MapMenu draws quests from tiles", min = 2, label = "Quests is drawn from its file, and again back from the World Map" },
+  { re = 'tiles: MapMenu page from tiles: tab quests, [1-9]\d* rows, "[^"]+" selected, [1-9]\d* objectives, hints: X Show Location \[X\], device$', min = 1, label = "the quest, its objectives and the keyboard's one hint written, on the device" },
+  { re = 'tiles: MapMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', count = 1, label = "structure only, no pixels: the menu goes to the painter once for the run: its rows outlast the tab changes and the reopening" },
+  { re = '''tiles: MapMenu set out for the Pip-Boy's image: [1-9]\d* pieces, [1-9]\d* row names''', min = 1, label = "structure only, logs cannot prove pixels (the shots do): pieces of the file go to the painter, the quests' and objectives' names among them" },
+  { text = "MapMenu drawn by hand", count = 0, label = "the file has every name the page needs" },
+  { re = 'pipboy hints: data quests: Show Location \[X\]$', min = 1, label = "the hints' rules stay the hand-built page's (#1952)" },
+  { text = "tiles: MapMenu Row(0) on its tiles", count = 1, label = "the click on the quest acted once, through its tile" },
+  { re = 'pipboy data: active quest ', min = 1, label = "the click made the quest active, the hand-built page's rule" },
+  { text = "tiles: MapMenu Button(X) on its tiles", count = 1, label = "the click on the Show Location hint, through its tile" },
+  { text = "pipboy: DATA World Map", min = 1, label = "Show Location shows the World Map" },
+  { text = "tiles: MapMenu draws world map from tiles", min = 1, label = "the World Map is drawn from its file too since #1513's World Map slice (tiles-data-world); before: it kept the hand-built page" },
+]
+order = [["tiles: MapMenu draws quests from tiles", "tiles: MapMenu Row(0) on its tiles", "tiles: MapMenu Button(X) on its tiles", "pipboy: DATA World Map", "tiles: MapMenu draws world map from tiles", "pipboy: DATA Quests", "tiles: MapMenu draws quests from tiles", "pipboy: down", "pipboy: up, page DATA tab Quests"]]

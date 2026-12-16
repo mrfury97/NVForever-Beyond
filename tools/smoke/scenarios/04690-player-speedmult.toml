@@ -1,0 +1,15 @@
+[[scenario]]
+name = "player-speedmult"
+source = "issue #1364: the player's speed follows its Speed Mult actor value and its body armour's class, as people's; issue #1742: at once, not waiting for an equipment change as the original did (owner: a bug; actors.md §8.10)"
+note = "SetAV SpeedMult 200 at 8 s, 50 at 10 s, 100 at 12 s; metal armour (ArmorMetal 0003307F, heavy: 1 - fMoveHeavyArmorPenalty 0.15) is given and put on at 14 s"
+areas = ["controls"]
+paths = ["engine/nvf-play/src/player.rs", "engine/nvf-play/src/combat.rs", "crates/fnv-game/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "8:player.setav speedmult 200;8.3:close;10:player.setav speedmult 50;10.3:close;12:player.setav speedmult 100;12.3:close;14:player.additem 0003307F 1;14.3:player.equipitem 0003307F;14.6:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+order = [[
+  { re = 'movement: Speed Mult and body armour make the player move at 200% \(armour 100%\)', label = "SpeedMult 200: twice as fast" },
+  { re = 'movement: Speed Mult and body armour make the player move at 50% \(armour 100%\)', label = "SpeedMult 50: half" },
+  { re = 'movement: Speed Mult and body armour make the player move at 100% \(armour 100%\)', label = "back to 100" },
+  { re = 'movement: Speed Mult and body armour make the player move at 85% \(armour 85%\)', label = "heavy armour on: 85%, as people's" },
+]]

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "save-theft-write"
+source = "#1608: the crime-steal theft (Chet's carton of cigarettes), karma -5, saved; save-theft-load reads it back, so run them together"
+areas = ["save", "crime", "karma"]
+paths = ["engine/nvf-play/src/crime.rs", "engine/nvf-play/src/world_sounds.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/lib.rs", "engine/nvf-play/src/save.rs"]
+env = { NVFOREVER_HOME = "save-theft-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOTO = "14:-400:540:560", NVF_PLAY_TEST_SCRIPT = "20:activate:0x00106D34", NVF_PLAY_TEST_CONSOLE = "24:player.getav karma;save smoke-theft;25:close" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 29
+order = [[{ re = 'crime: the player took .* \(0x00106D34\) x1, owned by someone else', label = "the carton taken is theft" }, { re = 'crime: karma -5 for stealing', label = "karma -5 for it" }, { re = 'console: GetActorValue on player >> -5\.00', label = "the karma before the save" }, { re = 'save: wrote .*smoke-theft\.nvfsave', label = "the save is written" }]]
+expect = [
+  { re = 'world sounds: 00106D34 .*picked up', count = 1, label = "the pick-up is heard once" },
+]

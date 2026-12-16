@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pickpocket-plant-dynamite"
+source = "#1640 (docs/spec-notes/pickpocket.md §5): a stick of dynamite placed in a pocket while sneaking goes live; the victim panics (the idle tree's root naming GetPlantedExplosive) and stands; after fProjectileInventoryGrenadeTimer it goes off and kills him (its 75 points hurt anyone); the kill is the player's and no faction turns on the player"
+note = "the pocket's rolls are seeded by the victim (NVF_PLAY_TEST_PICKPOCKET_SEED, as every opening was before #2751), so the placement goes the same way each run; Chet in the general store is held where he stands (SetRestrained 1 at 0.5 s, as in pickpocket-steal); the console sets the player's Sneak to 100 at 2 s (the placement's chance at its cap); the inventory is emptied at 6 s, after the pre-order packs' items have come, and given one stick of Dynamite at 6.5 s (value 25: a chance of 78% against Chet's Sneak 15; a Frag Grenade's value of 150 leaves 16%, and the seeded first roll, 64, would catch it); the player stands at him (NEAR), sneaks at 4 s, is put in front of him at 7 s (FACE), presses E at 8 s, moves to the player's side at 9.5 s (left), places the dynamite at 10 s (Enter; the roll is seeded by the victim, so it repeats) and closes the menu at 11 s (E); the fuse's 2 s run after. Chet, in front of the player, detects him, so the kill is seen by its victim (Goodsprings infamy, observed 2026-11-06); nobody else is in the store to turn"
+areas = ["activate", "menus", "crime", "idles"]
+paths = ["engine/nvf-play/src/pickpocket.rs", "crates/fnv-game/src/pickpocket.rs", "engine/nvforever/src/idles.rs", "crates/fnv-game/src/idles.rs"]
+env = { NVF_PLAY_TEST_PICKPOCKET_SEED = "0x5EED", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00104C79", NVF_PLAY_TEST_FACE = "7:00104C79", NVF_PLAY_TEST_CONSOLE = "2:player.setav sneak 100;2.3:close", NVF_PLAY_TEST_SCRIPT = "0.5:call:GSChetRef:SetRestrained:1,6:call:player:RemoveAllItems,6.5:call:player:AddItem:WeapNVDynamite:1", NVF_PLAY_TEST_CONTROL = "4:sneak", NVF_PLAY_TEST_KEYS = "8:e,9.5:left,10:enter,11:e" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+order = [[
+  { re = 'pickpocket: open on 0x00104C79', label = "E opens his pocket" },
+  { re = 'pickpocket: planted Dynamite x1 \(live, explosion', label = "the dynamite goes live in his pocket" },
+  { re = 'idle: GSChetRef plays PanicGrenadePlant.*\(Panic\)', label = "he panics: the idle tree's panic idle plays" },
+  { re = "pickpocket: Dynamite explodes in 0x00104C79's pocket: it dies", label = "it goes off and kills him" },
+  { re = 'crime: murder against GSChetRef 0x00104C79; seen by \[.*\]; turned on the player: \[\]', label = "the kill is the player's murder; nobody turns" },
+]]
+forbid = [{ text = "crime: the player is now an enemy of", label = "no faction turns on the player" }]

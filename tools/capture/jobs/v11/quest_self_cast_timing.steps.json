@@ -1,0 +1,192 @@
+{
+  "format": "fnv.capture.steps/1",
+  "name": "quest-self-cast",
+  "title": "Quest self-cast timing",
+  "start": "Staged original game",
+  "forms": {
+    "Phase": "NVFQuestTiming.esp:0810",
+    "Marker": "NVFQuestTiming.esp:0811",
+    "GameInline": "NVFQuestTiming.esp:0812",
+    "GameSaw": "NVFQuestTiming.esp:0813",
+    "GameCount": "NVFQuestTiming.esp:0814",
+    "GameBlock": "NVFQuestTiming.esp:0815",
+    "GameNext": "NVFQuestTiming.esp:0816",
+    "MenuInline": "NVFQuestTiming.esp:0817",
+    "MenuSaw": "NVFQuestTiming.esp:0818",
+    "MenuCount": "NVFQuestTiming.esp:0819",
+    "Quest": "NVFQuestTiming.esp:0800",
+    "GameEffect": "NVFQuestTiming.esp:0804"
+  },
+  "steps": [
+    {
+      "query": "GetActiveMenuMode",
+      "field": "beforeActiveMenu"
+    },
+    {
+      "query": "GetNumLoadedMods",
+      "field": "modCount"
+    },
+    {
+      "query": "GetNthModName 0",
+      "text": true,
+      "field": "mod0"
+    },
+    {
+      "query": "GetNthModName 1",
+      "text": true,
+      "field": "mod1"
+    },
+    {
+      "query": "GetNthModName 2",
+      "text": true,
+      "field": "mod2"
+    },
+    {
+      "query": "GetModIndex \"NVFQuestTiming.esp\"",
+      "field": "fixtureIndex"
+    },
+    {
+      "query": "GetFormIDString @Quest",
+      "text": true,
+      "field": "questID"
+    },
+    {
+      "query": "GetFormIDString (GetScript @Quest)",
+      "text": true,
+      "field": "attachedScript"
+    },
+    {
+      "frames": 180
+    },
+    {
+      "query": "Player.GetAV Health",
+      "field": "playerHealth"
+    },
+    {
+      "query": "GetFormIDString (Player.GetParentCell)",
+      "text": true,
+      "field": "startCell"
+    },
+    {
+      "query": "GetActiveMenuMode",
+      "field": "preArmMenu"
+    },
+    {
+      "query": "GetGlobalVariable @Phase",
+      "field": "beforePhase"
+    },
+    {
+      "console": "StartQuest NVFTimingQuest"
+    },
+    {
+      "console": "SetQuestDelay NVFTimingQuest 0.1"
+    },
+    {
+      "script": [
+        "SetGlobalVariable @GameBlock -1",
+        "SetGlobalVariable @GameSaw -1",
+        "SetGlobalVariable @GameNext -1",
+        "SetGlobalVariable @MenuSaw -1",
+        "SetGlobalVariable @Marker -1"
+      ]
+    },
+    {
+      "until": "(GetGlobalVariable @Phase) == 3",
+      "max_frames": 480
+    },
+    {
+      "query": "GetActiveMenuMode",
+      "field": "activeMenu"
+    },
+    {
+      "query": "GetGlobalVariable @Phase",
+      "field": "Phase"
+    },
+    {
+      "query": "GetGlobalVariable @Marker",
+      "field": "Marker"
+    },
+    {
+      "query": "GetGlobalVariable @GameInline",
+      "field": "GameInline"
+    },
+    {
+      "query": "GetGlobalVariable @GameSaw",
+      "field": "GameSaw"
+    },
+    {
+      "query": "GetGlobalVariable @GameCount",
+      "field": "GameCount"
+    },
+    {
+      "query": "GetGlobalVariable @GameBlock",
+      "field": "GameBlock"
+    },
+    {
+      "query": "GetGlobalVariable @GameNext",
+      "field": "GameNext"
+    },
+    {
+      "query": "GetGlobalVariable @MenuInline",
+      "field": "MenuInline"
+    },
+    {
+      "query": "GetGlobalVariable @MenuSaw",
+      "field": "MenuSaw"
+    },
+    {
+      "query": "GetGlobalVariable @MenuCount",
+      "field": "MenuCount"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "GetActiveMenuMode",
+      "field": "heldMenu"
+    },
+    {
+      "query": "GetGlobalVariable @MenuCount",
+      "field": "heldMenuCount"
+    },
+    {
+      "query": "GetGlobalVariable @MenuSaw",
+      "field": "heldMenuSaw"
+    },
+    {
+      "script": "ClickMenuButton \"MessageMenu#1\" 1"
+    },
+    {
+      "frames": 8
+    },
+    {
+      "script": "CloseActiveMenu"
+    },
+    {
+      "frames": 120
+    },
+    {
+      "query": "GetActiveMenuMode",
+      "field": "afterMenu"
+    },
+    {
+      "query": "GetGlobalVariable @MenuCount",
+      "field": "afterMenuCount"
+    },
+    {
+      "query": "GetGlobalVariable @MenuSaw",
+      "field": "afterMenuSaw"
+    },
+    {
+      "query": "GetGlobalVariable @GameCount",
+      "field": "afterMenuGameCount"
+    },
+    {
+      "query": "GetGlobalVariable @GameSaw",
+      "field": "afterMenuGameSaw"
+    },
+    {
+      "frames": 120
+    }
+  ]
+}

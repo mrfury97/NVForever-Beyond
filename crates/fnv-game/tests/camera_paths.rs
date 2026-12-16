@@ -181,14 +181,7 @@ fn the_tree_chooses_by_the_landed_shot_and_the_room() {
 /// under `DefaultMissCams` [observed: FalloutNV.esm's CPTH tree].
 #[test]
 fn the_masters_tree_picks_hit_and_miss_cameras() {
-    let Some(dir) = std::env::var_os("FNVLAB_DATA_DIR").map(std::path::PathBuf::from) else {
-        eprintln!("skipped: FNVLAB_DATA_DIR is not set (no game data)");
-        return;
-    };
-    if !dir.join("FalloutNV.esm").is_file() {
-        eprintln!("skipped: no FalloutNV.esm in {}", dir.display());
-        return;
-    }
+    let Some(dir) = nvf_test_data::data_dir() else { return };
     let plugins = vec![Plugin::open(dir.join("FalloutNV.esm")).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "bike-smoke-intact"
+source = "docs/spec-notes/destruction-stages.md §3 (owner report 2026-10-20): the three Motorcycle01Static bikes in front of the Prospector Saloon (00106341, 00106342, 0010750C; STAT, no DEST) never smoke: motorcycle01.nif's smoke (AddOnNode2, ADDN MPSSmokeMed01) sits under DamageStage1-3 and waits for a damage stage they never reach; frame bike_smoke_intact.png in target/smoke shows them without smoke"
+areas = ["particles", "effects", "destruction"]
+paths = ["engine/nvforever/src/world.rs", "engine/nvforever/src/particles.rs", "engine/nvf-assets/src/model.rs", "crates/fnv-game/src/combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "10:bike_smoke_intact.png" }
+args = ["--cell", "Goodsprings", "--pos=-67900,2650,8420", "--heading", "0", "--pitch", "-10", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'damage stage: 00106341 add-on node 2 waits for model stages 1-3 \(at 0\)', label = "the first bike's smoke waits for stages 1-3" },
+  { re = 'damage stage: 00106342 add-on node 2 waits for model stages 1-3 \(at 0\)', label = "the second bike's smoke waits" },
+  { re = 'damage stage: 0010750C add-on node 2 waits for model stages 1-3 \(at 0\)', label = "the third bike's smoke waits" },
+  "Screenshot saved to bike_smoke_intact.png",
+]
+forbid = [{ re = 'damage stage: 0010(6341|6342|750C) add-on node \d+ on', label = "a saloon bike starts smoking" }]

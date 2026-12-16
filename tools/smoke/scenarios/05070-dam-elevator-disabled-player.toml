@@ -1,0 +1,15 @@
+[[scenario]]
+name = "dam-elevator-disabled-player"
+source = "#2617: on the Legion route, once VHDLegionBattle.IntakeTowerStrategy is 2, VHDIntakeTowerLegionaryDespawnScript (SCPT 0013CA2C) disables whoever enters its trigger, the player too; a disabled actor's Activate does nothing, so the Power Plant 01 elevator VHDODeckElevREF (0013151C, SCPT 0014659A, OnActivate ending in a bare Activate) played its sound and never took the player through. Disable now leaves the player enabled (functions::refs::disable_ref, doors.md section 6)"
+note = "Strategy 2 by the console at 3 s (the result script of INFO 0013CA26 sets it in play); the script aid moves the player into VHDIntakeTowerLegionaryDespawnTriggerREF (0013CA72) at 5 s, back to the elevator at 11 s and activates it at 15 s as the player's own E would [observed: fnvtool script decompile, esm decode]"
+areas = ["scripts", "quests"]
+paths = ["crates/fnv-game/src/functions/refs.rs", "crates/fnv-game/src/game.rs", "engine/nvf-play/src/script.rs", "engine/nvf-play/src/script_events.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "3:set VHDLegionBattle.IntakeTowerStrategy to 2;3.3:close", NVF_PLAY_TEST_SCRIPT = "5:moveto:player:VHDIntakeTowerLegionaryDespawnTriggerREF,11:moveto:player:VHDODeckElevREF,15:activate:VHDODeckElevREF" }
+args = ["--cell", "HooverDamIntODeck", "--play", "--no-voice"]
+run_seconds = 24
+order = [[
+  { text = "script: OnTriggerEnter of FalloutNV.esm|SCPT 0x0013CA2C ran", label = "the intake tower trigger's block runs for the player" },
+  { text = "script: activating 0x0013151C runs its OnActivate block instead of the default action", label = "then the elevator's OnActivate block runs" },
+  { re = 'script: travel to Some\(1181400\) / None at', label = "and its bare Activate takes the player through the load door to HooverDamIntPowerPlant01 (001206D8)" },
+]]
+expect = [{ text = "script: Disable of the player ignored", label = "the trigger's Disable leaves the player enabled" }]

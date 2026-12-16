@@ -1,0 +1,19 @@
+[[scenario]]
+name = "pipeline-cache-read"
+source = "perf/pipeline-cache (2026-11-19): the run after pipeline-cache-write in the same home composes (almost) nothing again: the compositions it kept are used while their sources are the same (vendor bevy_shader nvf_composed.rs); the pipelines it listed are built from its start and handed to the game (vendor bevy_render nvf_manifest.rs)"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/pipeline_disk_cache.rs", "engine/vendor/bevy_shader/**", "engine/vendor/bevy_render/src/render_resource/pipeline_cache.rs", "engine/vendor/bevy_render/src/render_resource/nvf_manifest.rs"]
+env = { NVFOREVER_HOME = "pipeline-cache-home" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = 'composed shaders: (?P<n>\d+) kept at ', range = [20, 100000], label = "the compositions of the run before are read" },
+  { re = 'composed shaders: saved \d+ \(\d+ bytes; (?P<n>\d+) used again', range = [20, 100000], label = "they are used again" },
+  { re = 'composed shaders: saved \d+ \(\d+ bytes; \d+ used again and (?P<n>\d+) composed this run\)', range = [0, 10], label = "little is composed again" },
+  { re = 'pipeline list: (?P<n>\d+) pipelines from earlier runs', range = [20, 100000], label = "the pipelines the run before asked are read" },
+  { re = 'pipeline cache: read (?P<n>\d+) bytes from', range = [1, 134217728], label = "the driver's pipeline cache of the run before is read, its checksum matching" },
+  { re = 'pipeline list: \d+ listed; by the screen.s end \d+ built from it, (?P<n>\d+) of the', range = [1, 100000], label = "the start's screen takes pipelines built from the list" },
+]
+# "pipeline cache: cleared": the run before was this build and ended normally, so its stamp
+# matches and its warm-up mark is gone (#5480); a clear here would cost every start its cache.
+forbid = ["composed shaders: not saved", "pipeline cache: not saved", "pipeline list: not saved", "Caught rendering error", "Mismatched pop_error_scope", "pipeline cache: cleared"]

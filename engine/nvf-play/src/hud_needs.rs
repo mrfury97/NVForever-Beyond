@@ -20,7 +20,7 @@
 
 use crate::combat::PlayerLimbs;
 use crate::hud::{HudSet, HudView, FONT, HP_PANEL, MARGIN_X, MARGIN_Y};
-use crate::interface::{amber, bc_supported, face, plain_font, set_text, u, Face, Set};
+use crate::interface::{amber, bc_supported, letters_changed, plain_font, screen_face, set_text, u, Face, Set};
 use crate::reticle::crime_colour;
 use crate::script::{with_world, ScriptState};
 use crate::sim::SimState;
@@ -188,6 +188,8 @@ impl Plugin for HudNeedsPlugin {
 /// changes.
 fn watch(mut script: Option<ResMut<ScriptState>>, mut sim: ResMut<SimState>, limbs: Option<Res<PlayerLimbs>>, mut words: ResMut<NeedWords>, tweaks: Option<Res<crate::tweaks::TweakSettings>>) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+    let t0 = crate::hud_probe::start();
+    crate::hud_probe::add(crate::hud_probe::K::NeedPasses, 1);
     let hardcore = with_world(rt, &mut sim, |rt| rt.game.hardcore());
     let mut looks = [Look::Hidden; N];
     let mut why: [String; N] = Default::default();
@@ -236,8 +238,15 @@ fn watch(mut script: Option<ResMut<ScriptState>>, mut sim: ResMut<SimState>, lim
     if fatigue != words.fatigue {
         info!("hud needs: {FATIGUE_WORD} {} (Fatigue Indicator)", fatigue.name());
     }
+    if crate::hud_probe::on() {
+        crate::hud_probe::add(crate::hud_probe::K::NeedWhyStrings, N as u64);
+        crate::hud_probe::add(crate::hud_probe::K::NeedWhyBytes, why.iter().map(String::len).sum::<usize>() as u64);
+    }
     let now = NeedWords { looks, why, hardcore, fatigue };
-    words.set_if_neq(now);
+    if words.set_if_neq(now) {
+        crate::hud_probe::add(crate::hud_probe::K::NeedChanged, 1);
+    }
+    crate::hud_probe::time(crate::hud_probe::K::NeedNs, t0);
 }
 
 /// A word's line in its node, which stands at the word's x: right-justified, as the file
@@ -280,12 +289,15 @@ fn draw(
     mut root: Query<&mut Visibility, (With<WordsRoot>, Without<Word>)>,
     mut word_nodes: Query<(&Word, &mut Visibility), Without<WordsRoot>>,
     mut letters: Query<(&Letter, Option<&mut ImageNode>, Option<&mut TextColor>)>,
-    (roots, mut rebuild): (Query<Entity, With<WordsRoot>>, crate::interface::HudRebuild),
+    (roots, mut rebuild, mut seen): (Query<Entity, With<WordsRoot>>, crate::interface::HudRebuild, Local<u32>),
 ) {
     // The HUD's lengths at the UI scale (`crate::interface::hud_units`, #1631).
     let _hud = crate::interface::hud_units();
-    // The HUD's scale changed (split screen): the words are set out again at it.
-    if rebuild.stale() {
+    // The HUD's scale changed (split screen), or new letters
+    // (`crate::vector_font::screen_face`): the words are set out again.
+    let stale = rebuild.stale();
+    let new_letters = letters_changed(&mut seen) && *spawned;
+    if stale || new_letters {
         for e in &roots {
             commands.entity(e).try_despawn();
         }
@@ -297,7 +309,7 @@ fn draw(
         if !view.shown {
             return;
         }
-        let face_: Face = face(FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref()));
+        let face_: Face = screen_face(FONT, plain_font(36.0, 15.0), data.as_deref(), &mut images, bc_supported(formats.as_deref()));
         let font = &face_.font;
         let texts = texts(&sim);
         let (left, bottom) = piece_place();

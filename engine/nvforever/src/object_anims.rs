@@ -84,6 +84,8 @@ pub struct GroupRig {
     nodes: HashMap<String, Entity>,
     /// The group playing: its code and the index of its clip in the rig's groups.
     current: Option<(u16, usize)>,
+    /// The selected clip also stays selected when its final pose is held.
+    selected: Option<usize>,
     /// A group waiting for what plays to finish (flag 0).
     next: Option<(u16, usize)>,
     /// Sequence time and cycle count last seen, to find passed keys and cycle ends.
@@ -104,6 +106,7 @@ impl GroupRig {
             source: source.to_string(),
             nodes,
             current: None,
+            selected: None,
             next: None,
             last: None,
             run_time: false,
@@ -124,6 +127,11 @@ impl GroupRig {
     /// The model drawn (its rig's nodes and shapes).
     pub fn model(&self) -> &PreparedModel {
         &self.model
+    }
+
+    /// The sequence whose pose is shown, independent of playback time and queued requests.
+    pub(crate) fn selected_clip(&self) -> Option<usize> {
+        self.selected
     }
 
     fn clip(&self, i: usize) -> Option<&Clip> {
@@ -249,6 +257,7 @@ fn start(
     commands.entity(root).insert(p);
     rig.freq_overridden = overridden;
     rig.current = Some((group, i));
+    rig.selected = Some(i);
     rig.next = None;
     // From its start, keys at the start time included; shown at its end, none.
     rig.last = (!at_end).then_some((clip_start - 1.0, 0));
@@ -354,6 +363,7 @@ pub fn drive(
         let drawn = by_ref.get(&on.0).and_then(|&e| rigs.get_mut(e).ok());
         if let Some((root, mut rig, ..)) = drawn {
             rig.current = None;
+            rig.selected = None;
             rig.next = None;
             rig.last = None;
             commands.entity(root).remove::<Playing>();
@@ -539,10 +549,20 @@ type PosedRig = (&'static Playing, AnyOf<(&'static nvf_play::RefVisual, &'static
 pub fn publish_poses(poses: Option<ResMut<nvf_play::phys::ObjectPoses>>, rigs: Query<PosedRig, Without<nvf_play::DrawOnly>>) {
     let Some(mut poses) = poses else { return };
     let poses = &mut poses.playing;
+    let started = crate::anim_probe::on().then(std::time::Instant::now);
     poses.clear();
+    let mut bytes = 0u64;
     for (p, (visual, group)) in &rigs {
         let Some(r) = group.map(|g| g.form_id).or(visual.map(|v| v.0)) else { continue };
+        bytes += p.name.len() as u64;
         poses.insert(r, (p.name.clone(), p.sequence_time() - p.start));
+    }
+    if let Some(t) = started {
+        use crate::anim_probe::{add, K};
+        add(K::PoseNs, t.elapsed().as_nanos() as u64);
+        add(K::PosePublishes, 1);
+        add(K::PoseRigs, poses.len() as u64);
+        add(K::PoseNameBytes, bytes);
     }
 }
 
@@ -708,6 +728,7 @@ mod tests {
         assert_eq!(p.frequency, 1.25);
         assert!((p.time - 0.5).abs() < 1e-4, "expected 0.5, got {}", p.time);
         assert!(!app.world().get::<GroupRig>(root).unwrap().freq_overridden);
+        assert_eq!(app.world().get::<GroupRig>(root).unwrap().selected_clip(), Some(0));
 
         // Completes normally on next step and clears game.anims.playing.
         step_app(&mut app, 0.5);
@@ -715,6 +736,9 @@ mod tests {
         step_app(&mut app, 0.1);
         let playing = app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.anims.playing(FormId(ref_id));
         assert_eq!(playing, None);
+        let rig = app.world().get::<GroupRig>(root).unwrap();
+        assert!(rig.current.is_none());
+        assert_eq!(rig.selected_clip(), Some(0), "the final pose still belongs to Forward");
     }
 
     #[test]

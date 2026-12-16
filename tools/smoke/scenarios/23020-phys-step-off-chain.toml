@@ -1,0 +1,19 @@
+[[scenario]]
+name = "phys-step-off-chain"
+source = "PR #7573 (#2081), docs/design/frame-rate-audit.md Lead 3, docs/settings-reference.md phys-step-off-chain [design]: with the experimental Debug row on, the frame's last physics step runs on a thread of its own; every way into the world waits for it, results stay the same, and every 10 s of handed-off steps one line says what waited and where"
+note = "the row is switched on from the settings page at 9 s (pause 8-10 s); the player then walks 12-20 s. The report needs 10 s of handed-off steps (600 at the default 60 Hz, one a frame: frames with a step) and comes at the next hand-off, so 40 s leaves room on a slow frame rate. The first reader's place is not checked (file and line change with edits)"
+areas = ["physics", "settings", "profiling"]
+paths = ["engine/nvf-play/src/phys/deferred.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/collision_view.rs", "engine/nvf-play/src/activate/tests.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/detection.rs", "crates/nvf-settings-layout/src/lib.rs", "docs/settings-reference.md", "docs/design/settings-page.md", "docs/design/frame-rate-audit.md"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:10", NVF_PLAY_TEST_SETTINGS = "9:phys-step-off-chain", NVF_PLAY_TEST_MOVE = "12:1:0,20:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "14"]
+run_seconds = 40
+expect = [
+  "test aid NVF_PLAY_TEST_SETTINGS: phys-step-off-chain",
+  { re = 'settings: phys-step-off-chain on', count = 1, label = "the page switches the row on (settings.rs:1023)" },
+  { re = 'physics: step off the chain: (?P<n>\d+) steps, [\d.]+ ms a step on its thread, the frame went on [\d.]+ ms beside it, then waited [\d.]+ ms \(\d+ not waited for\); first reader most often \S+ \(\d+ of \d+\), [1-9]\d* places in all', range = [600, 1000000], min = 1, label = "10 s of handed-off steps, measured and reported (deferred.rs:118-127, 278)" },
+]
+forbid = [
+  { re = 'physics: the step thread did not start', label = "the step thread starts (deferred.rs:176)" },
+  { re = 'physics: the step thread stopped', label = "and keeps running (deferred.rs:297)" },
+  { re = 'the step off the chain panicked', label = "no step panics on its thread (deferred.rs:240)" },
+]

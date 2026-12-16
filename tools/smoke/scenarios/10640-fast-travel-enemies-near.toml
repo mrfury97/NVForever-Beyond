@@ -1,0 +1,16 @@
+[[scenario]]
+name = "fast-travel-enemies-near"
+source = "owner request 2026-10-17 (docs/spec-notes/fast-travel.md §2): no travel while in combat or with a hostile actor near; the box shows the refusal with OK"
+note = "the Very Aggressive geckos 0x00157B3D and 0x00157B3E at wait-enemies-near's spot, god mode; Goodsprings 0x000CDF51 made a travel target by ShowMap; the gecko that has noticed the player refuses it as combat, one that has not as enemies near"
+areas = ["pipboy", "fast-travel"]
+paths = ["engine/nvf-play/src/pipboy/data/travel.rs", "crates/fnv-game/src/rest.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "5:00157B3D", NVF_PLAY_TEST_SCRIPT = "4:call:-:ShowMap:0x000CDF51:1", NVF_PLAY_TEST_PIPBOY = "10:open,11:page=data,12:tab=1,13:travel=000CDF51,15:key=use,17:close" }
+args = ["--play", "--pos=-69100,-17219,9000", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  { re = 'fast travel: to Goodsprings \(0x000CDF51\) refused \((Combat|.* is hostile and within \d+ units)\)', label = "refused: in combat or a hostile actor near" },
+  'fast travel: answered "OK"',
+]]
+expect = [
+  { text = "fast travel: asks", count = 0, label = "no question was asked" },
+]

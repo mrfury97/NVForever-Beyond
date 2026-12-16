@@ -1,0 +1,12 @@
+[[scenario]]
+name = "posed-clutter-torso"
+source = "issue #1400 (docs/spec-notes/dead-on-spawn.md §5.2): a skeleton torso copied with the whole clothed skeleton's 15-entry XRGD poses from its first five entries; since #6068 (§5.4) the unlit hanging office light, one body on its root with three entries, is no longer refused"
+areas = ["world", "ragdoll", "physics"]
+paths = ["engine/nvf-play/src/clutter_pose.rs", "engine/nvforever/src/world.rs", "engine/nvf-play/src/phys/prepare.rs", "crates/fnv-world/src/xrgd.rs"]
+args = ["--cell", "BisonSteve02", "--play", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'clutter pose: 0x000EA2D1 \S*skeletontorsonaked\.nif drawn in its stored pose \(5 bodies\)', label = "the torso poses from the first five entries" },
+  { re = 'phys: 0x000EA2D1 \S*skeletontorsonaked\.nif: collision posed from XRGD \(5 bodies\)', label = "its collision lies with the drawing" },
+  { re = 'clutter pose: \S*offrmlighthangingoff01\.nif: its XRGD does not fit', count = 0, label = "a single body on the model's root with more entries is no longer refused (#6068, dead-on-spawn.md §5.4)" },
+]

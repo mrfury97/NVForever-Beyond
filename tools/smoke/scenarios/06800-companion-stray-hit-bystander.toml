@@ -1,0 +1,17 @@
+[[scenario]]
+name = "companion-stray-hit-bystander"
+source = "issue #6310 (player report R-ZR7EHJFR, 0.9.2): a stray shot by Boone, the player's teammate, on an NCR trooper turned every trooper near hostile. A teammate's hit on an actor it is not fighting counts as the player's friendly fire, judged by the victim's reaction to the player with the in-combat allowances (iFriendHitCombatAllowed, 4 in FalloutNV.esm, for a Friend or a Neutral; an Ally never turns); crates/fnv-game/src/provocation.rs module notes"
+note = "Goodsprings, as package-escort-fights: Boone is put beside the player at 2 s and hired by his recruit line (INFO 0x0015F30D, as follower-door-off-navmesh) at 3 s; a Goodsprings settler is put 300 units off at 4 s. The hit aid has Boone hit the settler for 1 point at 8, 9 and 10 s (each more than fFriendMinimumLastHitTime apart, all within fFriendHitTimer): three stray hits, each let pass. Before #6310 the first one gave the settler a grudge against Boone (by Boone's own factions, neutral to Goodsprings)"
+areas = ["followers", "combat"]
+paths = ["crates/fnv-game/src/provocation.rs", "crates/fnv-game/src/combat_group.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:moveto:CraigBooneREF:player:0:100:0,3:info:0x0015F30D:CraigBooneREF,4:moveto:GoodspringsSettler01Ref:player:300:0:0", NVF_PLAY_TEST_HIT = "8:GoodspringsSettler01Ref:1:by=CraigBooneREF,9:GoodspringsSettler01Ref:1:by=CraigBooneREF,10:GoodspringsSettler01Ref:1:by=CraigBooneREF" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = 'CraigBooneREF: package FollowersBooneFollowPlayer', label = "Boone hired: his Follow package" },
+  { re = 'provocation: GoodspringsSettler01Ref \S+ \((friend|ally|neutral), in combat\) lets a hit by CraigBooneREF \S+ pass \(3 counted', label = "the third stray hit is let pass too" },
+]
+forbid = [
+  { re = 'provocation: GoodspringsSettler01Ref \S+ .*is attacked by CraigBooneREF', label = "the settler turns on Boone over a stray hit" },
+  { re = 'npc combat: GoodspringsSettler01Ref \S+ fights', label = "the settler fights" },
+]

@@ -37,6 +37,14 @@ struct Grade {
     // Photo mode's lens blur (bokeh.rs): the aperture (0: off), the focus (game units),
     // the largest disc (a part of the screen height).
     bokeh: vec4<f32>,
+    // Code Mods 0.2 post-process overrides: x chromatic aberration (0..1),
+    // y night-vision grade intensity (0..1).
+    codemod: vec4<f32>,
+    // Visual preset split-toning (tone_presets.rs, #7524): RGB tint and strength (0 off),
+    // plus balance (-1..1 in split_params.x).
+    split_shadows: vec4<f32>,
+    split_highlights: vec4<f32>,
+    split_params: vec4<f32>,
 }
 
 @group(0) @binding(0) var screen: texture_2d<f32>;
@@ -113,6 +121,14 @@ fn radial_amount(uv: vec2<f32>, centre: vec2<f32>) -> f32 {
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let src = textureSample(screen, screen_sampler, in.uv);
     var lin = src.rgb;
+    if grade.codemod.x > 0.0 {
+        let dir = (in.uv - vec2(0.5)) * (0.012 * grade.codemod.x);
+        lin = vec3(
+            scene(in.uv + dir).r,
+            lin.g,
+            scene(in.uv - dir).b,
+        );
+    }
     let double_vision = grade.radial2.w;
     if double_vision > 0.0 || grade.radial.x > 0.0 {
         // The two copies swing between 0.2 and 1 of the strength, as a part of the screen
@@ -144,12 +160,26 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         c = mix(c, lum * grade.tint.rgb, grade.tint.a);
         c = c * grade.brightness;
         c = mix(vec3(grade.contrast_avg_lum), c, grade.contrast);
+        if grade.split_shadows.a > 0.0 || grade.split_highlights.a > 0.0 {
+            c = apply_split_tone(clamp(c, vec3(0.0), vec3(1.0)));
+        }
+        if grade.codemod.y > 0.0 {
+            let nv_lum = clamp(dot(c, vec3(0.2125, 0.7154, 0.0721)) * 2.2 + 0.08, 0.0, 1.0);
+            let nv_col = vec3(nv_lum * 0.25, nv_lum, nv_lum * 0.35);
+            c = mix(c, nv_col, clamp(grade.codemod.y, 0.0, 1.0));
+        }
         c = clamp(c, vec3(0.0), vec3(1.0));
         if has_excess {
             let le = dot(excess, vec3(0.2125, 0.7154, 0.0721));
             excess = mix(vec3(le), excess, grade.saturation);
             excess = mix(excess, le * grade.tint.rgb, grade.tint.a);
             excess = max(excess * grade.brightness, vec3(0.0));
+        }
+        if has_excess && grade.split_highlights.a > 0.0 {
+            let t = grade.split_highlights.rgb;
+            let tl = dot(t, vec3(0.2125, 0.7154, 0.0721));
+            let factor = max(vec3(1.0) + 0.5 * (t - vec3(tl)) * grade.split_highlights.a, vec3(0.0));
+            excess = excess * factor;
         }
     }
     // VATS mode: the amber grade left of the swipe's edge, the band riding the edge, the
@@ -216,6 +246,38 @@ fn photo_look(col: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
                 c = vec3(0.0);
             }
         }
+    }
+    return clamp(c, vec3(0.0), vec3(1.0));
+}
+
+// Pegtop soft-light blend: exact identity at base 0, base 1, and neutral blend 0.5 [design].
+fn soft_light(base: vec3<f32>, blend: vec3<f32>) -> vec3<f32> {
+    return (vec3(1.0) - 2.0 * blend) * base * base + 2.0 * blend * base;
+}
+
+// Luminance-preserving shadow/highlight split-toning on sRGB display values (#7524) [design]:
+// tints are centred around their own luminance so neutral grey/white is an exact no-op and
+// pure black/white stay anchored. Runs inside `if !marked` so Pip-Boy screen pixels, VATS,
+// IMAD fades and letterbox bars are untouched.
+fn apply_split_tone(col: vec3<f32>) -> vec3<f32> {
+    let sh_str = grade.split_shadows.a;
+    let hi_str = grade.split_highlights.a;
+    let lum = dot(col, vec3(0.2125, 0.7154, 0.0721));
+    let pivot = clamp(0.5 + 0.35 * grade.split_params.x, 0.15, 0.85);
+    let w_hi = smoothstep(max(pivot - 0.35, 0.0), min(pivot + 0.35, 1.0), lum);
+    let w_sh = 1.0 - w_hi;
+    var c = col;
+    if sh_str > 0.0 {
+        let t = grade.split_shadows.rgb;
+        let tl = dot(t, vec3(0.2125, 0.7154, 0.0721));
+        let chroma = clamp(vec3(0.5) + (t - vec3(tl)), vec3(0.0), vec3(1.0));
+        c = mix(c, soft_light(c, chroma), clamp(sh_str * w_sh, 0.0, 1.0));
+    }
+    if hi_str > 0.0 {
+        let t = grade.split_highlights.rgb;
+        let tl = dot(t, vec3(0.2125, 0.7154, 0.0721));
+        let chroma = clamp(vec3(0.5) + (t - vec3(tl)), vec3(0.0), vec3(1.0));
+        c = mix(c, soft_light(c, chroma), clamp(hi_str * w_hi, 0.0, 1.0));
     }
     return clamp(c, vec3(0.0), vec3(1.0));
 }

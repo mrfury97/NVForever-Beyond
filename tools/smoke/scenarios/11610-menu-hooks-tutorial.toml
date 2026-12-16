@@ -1,0 +1,26 @@
+[[scenario]]
+name = "menu-hooks-tutorial"
+source = "docs/spec-notes/tutorial-menu.md: ShowTutorialMenu HelpHealingLimbs opens the tutorial menu (MenuMode 1059) in the world and over the Pip-Boy, which is the open menu again when it closes (its page codes go on); the test aid closes it after 2 s; frames at 15 s (the menu) and 20 s (over the Pip-Boy) in target/smoke"
+areas = ["scripts", "menus", "pipboy"]
+paths = [
+  "engine/nvf-play/src/tutorial_menu.rs", "engine/nvf-play/src/script_hud.rs", "engine/nvf-play/src/script.rs",
+  "crates/fnv-game/src/functions/ui.rs", "crates/fnv-game/src/game.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "2", NVF_PLAY_TEST_SCRIPT = "14:call:-:ShowTutorialMenu:0x00072358,19:call:-:ShowTutorialMenu:0x00072358", NVF_PLAY_TEST_PIPBOY = "18:open,23:page=stats,24:close", NVF_PLAY_TEST_SHOTS = "15:tutorial_menu.png,20:tutorial_over_pipboy.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 30
+order = [[
+  "script: test aid calls ShowTutorialMenu",
+  'tutorial menu: page 1/1 "Healing Limbs"',
+  "script: menu 1059 answered (OK)",
+  "pipboy: up",
+  "script: test aid calls ShowTutorialMenu",
+  'tutorial menu: page 1/1 "Healing Limbs"',
+  "script: menu 1059 answered (OK)",
+  "pipboy: menu code 1003",
+  "pipboy: down",
+]]
+expect = [
+  { re = 'test aid: closed menu 1059 after', count = 2, label = "the tutorial menu closes twice (the aid's 2 s)" },
+  { re = 'tutorial menu: closed', count = 0, label = "no key closed it" },
+]

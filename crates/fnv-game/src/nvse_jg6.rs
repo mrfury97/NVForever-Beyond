@@ -199,8 +199,11 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // ---- actors ----
         // 0 alive, 1 dying, 2 dead, 3 unconscious, 5 restrained, 6 unconscious essential
         // [documented: GetLifeState]. An essential actor knocked down at no health reads
-        // 6, any other knock-down or SetUnconscious 3 [hypothesis]; NVForever's actors die
-        // at once, so 1 is never read [hypothesis: no dying timer, fDyingTimer unread].
+        // 6, any other knock-down or SetUnconscious 3 [hypothesis]. A dead actor reads 2
+        // while its OnDeath still waits for fDyingTimer (`Game::is_dying`, #7372): the
+        // original read 2 six harness ticks of 10 frames after a Kill, inside the 2 s
+        // before OnDeath [observed: unconscious.md, w6d7_40_set_unconscious_dead_and_get_
+        // life_state_all]; what reads 1 was not seen [hypothesis].
         "getlifestate" => {
             let Some(a) = subject else { return Some(Ok(zero)) };
             let e = g.extra.get(&a);

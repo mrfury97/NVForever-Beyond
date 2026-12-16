@@ -1,0 +1,15 @@
+[[scenario]]
+name = "repconn-load-door-lock"
+source = "[observed: capture run15b_a, 2026-11-15] #2538: RocketLabBasement tunnel load door 0x000CE1AD has no XLOC but reads its partner 0x0008F97C as locked, level 255, no key; activation is refused (docs/spec-notes/cells-refs.md section 6)"
+note = "[design, #2538] Written without running the game. Start in the tunnel 130 units in front of the door, heading 225; aim and activate it. Require the Locked level-255 result and no teleport. Pitch 0 is provisional [hypothesis]."
+areas = ["activation", "lockpick"]
+paths = ["crates/fnv-sim/src/world.rs", "crates/fnv-game/src/functions/objects.rs", "crates/fnv-game/src/functions/refs.rs", "crates/fnv-game/src/lockpick.rs", "crates/fnv-game/src/ai.rs", "crates/fnv-ai/src/carry.rs", "engine/nvf-play/src/activate.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "8:225:0", NVF_PLAY_TEST_ACTIVATE = "12" }
+args = ["--cell", "RocketLabBasement", "--pos=9902,-2414,7190", "--heading", "225", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = 'activate 0x000CE1AD .*Locked \{ level: 255 \}', label = "the tunnel door refuses activation at the partner's level" },
+]
+forbid = [
+  { re = 'activate 0x000CE1AD .*Teleported', label = "the tunnel door must not teleport the player" },
+]

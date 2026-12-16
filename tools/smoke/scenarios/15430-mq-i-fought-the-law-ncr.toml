@@ -1,0 +1,30 @@
+[[scenario]]
+name = "mq-i-fought-the-law-ncr"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/i-fought-the-law-ncr.actions.json: I Fought the Law (VMS02), the NCR's side: Eddie's jobs as far as Johnson Nash (35), Lieutenant Hayes told (40), Sergeant Lee's attack on the prison (50), Eddie killed (105)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/i-fought-the-law-ncr.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/i-fought-the-law-ncr.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS02 10.stage", equals = 10, label = "i-fought-the-law-ncr, milestone: VMS02 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS02 10.done.10", equals = true, label = "i-fought-the-law-ncr, milestone: VMS02 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS02 15.stage", equals = 15, label = "i-fought-the-law-ncr, milestone: VMS02 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS02 15.done.15", equals = true, label = "i-fought-the-law-ncr, milestone: VMS02 15: done.15 = true" },
+  { json = "observations.?label=milestone: VMS02 20.stage", equals = 20, label = "i-fought-the-law-ncr, milestone: VMS02 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS02 20.done.20", equals = true, label = "i-fought-the-law-ncr, milestone: VMS02 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS02 25.stage", equals = 25, label = "i-fought-the-law-ncr, milestone: VMS02 25: stage = 25" },
+  { json = "observations.?label=milestone: VMS02 25.done.25", equals = true, label = "i-fought-the-law-ncr, milestone: VMS02 25: done.25 = true" },
+  { json = "observations.?label=milestone: VMS02 30.stage", equals = 30, label = "i-fought-the-law-ncr, milestone: VMS02 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS02 30.done.30", equals = true, label = "i-fought-the-law-ncr, milestone: VMS02 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS02 35.stage", equals = 35, label = "i-fought-the-law-ncr, milestone: VMS02 35: stage = 35" },
+  { json = "observations.?label=milestone: VMS02 35.done.35", equals = true, label = "i-fought-the-law-ncr, milestone: VMS02 35: done.35 = true" },
+  { json = "observations.?label=milestone: VMS02 40.stage", equals = 40, label = "i-fought-the-law-ncr, milestone: VMS02 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS02 40.done.40", equals = true, label = "i-fought-the-law-ncr, milestone: VMS02 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS02 50.stage", equals = 50, label = "i-fought-the-law-ncr, milestone: VMS02 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS02 50.done.50", equals = true, label = "i-fought-the-law-ncr, milestone: VMS02 50: done.50 = true" },
+  { json = "observations.?label=final: VMS02 105.stage", equals = 105, label = "i-fought-the-law-ncr, final: VMS02 105: stage = 105" },
+  { json = "observations.?label=final: VMS02 105.done.105", equals = true, label = "i-fought-the-law-ncr, final: VMS02 105: done.105 = true" },
+  { json = "steps.*.error", count = 0, label = "i-fought-the-law-ncr: no step fails" },
+  { json = "given_errors.*", count = 0, label = "i-fought-the-law-ncr: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

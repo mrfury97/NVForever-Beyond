@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -151,6 +152,75 @@ class BundledFontLicences(unittest.TestCase):
             (fonts / "Font.ttf").write_bytes(b"font data")
             names = [n for n, _ in tpl.license_texts(pkg)]
             self.assertEqual(names, ["LICENSE-MIT", "fonts/OFL.txt"])
+
+class ScriptHostBundle(unittest.TestCase):
+    """The release file carries the embedded Luau guest's bundle (target inputs and
+    toolchain runtime), self-contained, beside the root/engine packages."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.pkgs = [package(Path(self.tmp.name) / "alpha", "alpha", "MIT", "MIT text of alpha")]
+
+    def assert_local_links(self, index: Path):
+        local = []
+        for link in re.findall(r"\]\(([^)]+)\)", index.read_text(encoding="utf-8")):
+            url = urlsplit(link)
+            if url.scheme in ("http", "https") and url.hostname:
+                continue
+            local.append(link)
+        self.assertTrue(local, "no local licence links")
+        for link in local:
+            self.assertTrue((index.parent / link).resolve().exists(), link)
+
+    def test_every_relative_link_in_the_index_resolves(self):
+        self.assert_local_links(tpl.SCRIPT_HOST_ASSETS / "SCRIPT-HOST-NOTICES.md")
+
+    def test_provenance_links_do_not_replace_local_licences(self):
+        index = Path(self.tmp.name) / "index.md"
+        remote = "[build](https://example.org/run/1) [mirror](http://example.org/run/2)"
+        index.write_text(remote, encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "no local licence links"):
+            self.assert_local_links(index)
+
+        index.write_text(remote + " [text](LICENSE)", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "LICENSE"):
+            self.assert_local_links(index)
+        (index.parent / "LICENSE").write_text("MIT", encoding="utf-8")
+        self.assert_local_links(index)
+
+    def test_the_rendered_release_notices_hold_the_guest_texts(self):
+        out, missing = tpl.render(self.pkgs, "rustc 1.0.0 (test)")
+        self.assertEqual(missing, [])
+        self.assertIn("MIT text of alpha", out, "the root/engine packages are retained")
+        self.assertIn("script-host-licenses/luau0-src-0.24.1+luau748-LICENSE", out)
+        for needle in ("Aleksandr Orlenko (luau-src crate)",
+                       "Copyright (c) 2024 Orson Peters", "Doug Lea",
+                       "Optimized by Bruce D. Evans", "lua_LICENSE.txt",
+                       "The Rust Project Contributors", "maybe-dangling 0.1.2",
+                       "lock_api 0.4.14", "parking_lot_core 0.9.12", "log 0.4.35",
+                       "scopeguard 1.2.0", "allocator-api2"):
+            self.assertIn(needle, out)
+        for needle in ("Unlicense OR MIT", "Apache-2.0 WITH LLVM-exception OR Apache-2.0\n  OR MIT",
+                       "Zlib OR MIT OR Apache-2.0", "Unicode-3.0"):
+            self.assertIn(needle.replace("\n  ", " "), out.replace("\n  ", " "))
+        # No claim of complete linked coverage beyond the link-map bounds, and no JS host.
+        self.assertIn("do not by themselves establish the contents", out)
+        self.assertIn("Completeness for", out)
+        self.assertNotIn("js_host.wasm", out)
+        self.assertNotIn("script-host-licenses/quickjs-LICENSE", out)
+
+    def test_each_bundle_file_is_labelled_and_present(self):
+        out, _ = tpl.render(self.pkgs, "rustc 1.0.0 (test)")
+        for label, text in tpl.script_host_bundle():
+            with self.subTest(label=label):
+                self.assertIn(label, out)
+                self.assertIn(text, out)
+
+    def test_referenced_sdk_texts_are_in_the_bundle_under_their_paths(self):
+        labels = {label for label, _ in tpl.script_host_bundle()}
+        self.assertIn("script host (crates/nvforever-codemod/LICENSE-MIT)", labels)
+        self.assertIn("script host (crates/nvforever-codemod/LICENSE-APACHE)", labels)
 
 
 if __name__ == "__main__":

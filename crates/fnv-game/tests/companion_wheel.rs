@@ -544,6 +544,30 @@ fn a_companion_that_was_told_to_wait_stays_waiting_when_its_leader_comes_back() 
     assert_eq!(var_of(&g, "Waiting"), 1.0);
 }
 
+/// #7370: a teammate whose `Waiting` is set stays behind at a cell change whatever its
+/// package (od_03's Boone, on PATROL with `Waiting` 1, stayed inside), and so does one
+/// a script paused with Wait.
+#[test]
+fn a_waiting_teammate_stays_behind_on_any_package() {
+    let f = fixture();
+    let mut g = game(&f);
+    let c = companion();
+    g.extra.entry(c).or_default().teammate = true;
+    g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL));
+    g.world.get(c).unwrap().cell = Some(FormId(CELL));
+    g.set_ref_var_named(c, "Waiting", 1.0);
+    assert!(g.told_to_wait(c), "Waiting 1, no Guard package");
+    assert!(!g.bring_teammates(None).contains(&c));
+    g.set_ref_var_named(c, "Waiting", 0.0);
+    assert!(!g.told_to_wait(c));
+    assert!(g.bring_teammates(None).contains(&c), "Waiting 0: it comes along");
+    // Paused by Wait in its Follow package.
+    g.extra.entry(c).or_default().current_package = Some(FormId(FOLLOW));
+    g.extra.entry(c).or_default().waiting = Some(FormId(FOLLOW));
+    assert!(g.told_to_wait(c), "waits after Wait");
+    assert!(!g.bring_teammates(None).contains(&c));
+}
+
 #[test]
 fn the_hosts_cell_change_does_not_bring_a_companion_a_guest_leads() {
     let f = fixture();

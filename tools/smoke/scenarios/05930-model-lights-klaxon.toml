@@ -1,0 +1,13 @@
+[[scenario]]
+name = "model-lights-klaxon"
+source = "docs/spec-notes/model-lights.md §1-§3: REPCONN HQ (RepconHQ01) with the first floor's alarm raised: the klaxons' script (KlaxonLightScriptRepcon) plays Left, whose keys colour the light and whose spinning Dummy turns it 224 units out; frames in target/smoke (model_lights_klaxon_N.png)"
+areas = ["effects", "lights", "scripting"]
+paths = ["engine/nvforever/src/lights.rs", "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/anim_play.rs", "engine/nvforever/src/object_anims.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "4:set RepconHQFreeform.1stFloorAlarm to 1;4.3:close", NVF_PLAY_TEST_SHOTS = "10:model_lights_klaxon_0.png,10.5:model_lights_klaxon_1.png,11:model_lights_klaxon_2.png" }
+args = ["--cell", "RepconHQ01", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  { re = 'model lights: (?P<n>\d+) following their models', range = [5, 100], label = "the klaxon lights hang from their models" },
+  { re = 'playgroup: \S+ plays Left', min = 5, label = "the alarm script spins the klaxons" },
+  { re = 'model lights: \d+ following their models, (?P<n>\d+) coloured by a playing clip', range = [5, 100], label = "the spinning klaxons take Left's colour keys" },
+]

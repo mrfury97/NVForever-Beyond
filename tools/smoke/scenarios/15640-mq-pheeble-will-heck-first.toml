@@ -1,0 +1,19 @@
+[[scenario]]
+name = "mq-pheeble-will-heck-first"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/pheeble-will-heck-first.actions.json: Pheeble Will, Heck killed before he is met (VMS25 15, 120)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/pheeble-will-heck-first.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/pheeble-will-heck-first.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS25 10.stage", equals = 10, label = "pheeble-will-heck-first, milestone: VMS25 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS25 10.done.10", equals = true, label = "pheeble-will-heck-first, milestone: VMS25 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS25 15.stage", equals = 15, label = "pheeble-will-heck-first, milestone: VMS25 15: stage = 15" },
+  { json = "observations.?label=milestone: VMS25 15.done.15", equals = true, label = "pheeble-will-heck-first, milestone: VMS25 15: done.15 = true" },
+  { json = "observations.?label=final: VMS25 120.stage", equals = 120, label = "pheeble-will-heck-first, final: VMS25 120: stage = 120" },
+  { json = "observations.?label=final: VMS25 120.done.120", equals = true, label = "pheeble-will-heck-first, final: VMS25 120: done.120 = true" },
+  { json = "observations.?label=final: VMS25 120.completed", equals = true, label = "pheeble-will-heck-first, final: VMS25 120: completed = true" },
+  { json = "steps.*.error", count = 0, label = "pheeble-will-heck-first: no step fails" },
+  { json = "given_errors.*", count = 0, label = "pheeble-will-heck-first: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

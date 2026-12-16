@@ -1,0 +1,17 @@
+[[scenario]]
+name = "script-toggle-pipboy"
+source = "#5713 (player report R-9ZZLN647: a mod's script opened menu 1002 with no Pip-Boy shown and every conversation after it held its first line): JohnnyGuitar's TogglePipBoy raises and lowers the real Pip-Boy (engine/nvf-play/src/pipboy/script_toggle.rs); called during a conversation, where no Pip-Boy comes up, its code is closed after 0.5 s and the conversation goes on"
+areas = ["pipboy", "dialogue", "scripts"]
+paths = ["engine/nvf-play/src/pipboy/script_toggle.rs", "engine/nvf-play/src/softlock.rs", "crates/fnv-game/src/nvse_jg7.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "6:call:player:TogglePipBoy:1003,8:call:player:TogglePipBoy,12:call:player:TogglePipBoy", NVF_PLAY_TEST_TALK = "10:GSChetRef=leave", NVF_PLAY_TEST_TALK_DELAY = "3" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'pipboy: a script \(no script of test aid\) raises the Pip-Boy on menu 1003', label = "TogglePipBoy 1003 asks for the Pip-Boy" },
+  { re = 'pipboy: up, page STATS', label = "the Pip-Boy comes up on the Stats page" },
+  { re = 'pipboy: a script \(no script of test aid\) lowers the Pip-Boy', label = "TogglePipBoy again lowers it" },
+  { re = 'pipboy: menu 1002 is open for the scripts with no Pip-Boy on screen for 0\.\d s: closed', label = "called in the conversation, its 1002 is closed" },
+  { re = 'GSChetRef says \[GREETING\] \S+ response 2/3', label = "and the conversation goes on" },
+  { re = 'softlock: menu_never_opens', count = 0, label = "nothing holds the conversation" },
+]
+order = [["pipboy: up, page STATS", "lowers the Pip-Boy", "pipboy: down", "conversation with GSChetRef started", "with no Pip-Boy on screen", "response 2/3"]]

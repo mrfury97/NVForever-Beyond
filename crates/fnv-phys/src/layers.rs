@@ -2,7 +2,9 @@
 //! [documented: xEdit wbDefinitionsFNV.pas REFR XTRI, via `schemas/fnv/world.json`].
 //! Collision objects of meshes carry the same numbering [hypothesis until
 //! docs/spec-notes/collision.md confirms it]. Which layers collide with which (the
-//! original's layer matrix) is not known; [`character_ignores`] is a placeholder.
+//! original's layer matrix) is not known; [`character_ignores`] and [`object_ignores`] are
+//! placeholders, except where a layer's documented description decides (Actor Zone,
+//! Invisible Wall, Transparent).
 
 /// A set of collision layers (0–255).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -139,9 +141,20 @@ pub fn actor_volumes() -> LayerSet {
     LayerSet::from_layers(&[BIPED, DEAD_BIP])
 }
 
+/// Layers that stop nothing but actors: "Actors cannot go through this, but everything
+/// else can" [documented: GECK wiki "Collision layer", ACTOR ZONE, as quoted in issue
+/// #7227]. The character controller stops at them ([`character_ignores`] leaves them out);
+/// loose bodies (`PhysWorld::insert_ref`), shots, blows, the camera and the other rays
+/// ([`object_ignores`]) pass them.
+pub fn actor_only() -> LayerSet {
+    LayerSet::from_layers(&[ACTOR_ZONE])
+}
+
 /// Layers the character controller passes through by default: volumes that are not
 /// physical obstacles by their names (triggers, zones, picks, water, the non-collidable
-/// layer, small debris) [hypothesis: the original layer matrix is unknown, physics.md §4].
+/// layer, small debris) [hypothesis: the original layer matrix is unknown, physics.md §4],
+/// less the layers that stop actors only ([`actor_only`], #7227). Use it for what an
+/// actor's body meets: the controller, arrival and safe spots, walking probes.
 pub fn character_ignores() -> LayerSet {
     LayerSet::from_layers(&[
         WATER,
@@ -149,7 +162,6 @@ pub fn character_ignores() -> LayerSet {
         NON_COLLIDABLE,
         PORTAL,
         ACOUSTIC_SPACE,
-        ACTOR_ZONE,
         PROJECTILE_ZONE,
         CLOUD_TRAP,
         GAS_TRAP,
@@ -169,12 +181,20 @@ pub fn character_ignores() -> LayerSet {
     ])
 }
 
-/// Layers a melee swing passes: what the character passes ([`character_ignores`]) and the
+/// Layers every ray and object that is not an actor's body passes: what the character
+/// passes ([`character_ignores`]) and the layers that stop actors only ([`actor_only`]).
+/// Use it for the camera, sight, item drops and the ground under things that are not
+/// actors. Before #7227 this was `character_ignores` itself.
+pub fn object_ignores() -> LayerSet {
+    character_ignores().union(actor_only())
+}
+
+/// Layers a melee swing passes: what objects pass ([`object_ignores`]) and the
 /// invisible walls, which stop actors but not bullets, lasers, thrown weapons or blows
 /// (the owner, issue #1545) [design]. Not the Transparent layer: the original's exception
 /// for it is for projectiles only (see [`shot_ignores`]), so a blow stops on it.
 pub fn melee_ignores() -> LayerSet {
-    let mut s = character_ignores();
+    let mut s = object_ignores();
     s.insert(INVISIBLE_WALL);
     s
 }
@@ -219,6 +239,20 @@ mod tests {
         assert!(melee_ignores().contains(INVISIBLE_WALL));
         assert!(character_ignores().layers().iter().all(|&l| melee_ignores().contains(l)));
         assert_eq!(shot_ignores().layers().len(), melee_ignores().layers().len() + 1);
+    }
+
+    #[test]
+    fn actor_zones_stop_characters_and_nothing_else() {
+        // "Actors cannot go through this, but everything else can" (#7227).
+        assert!(!character_ignores().contains(ACTOR_ZONE));
+        assert!(object_ignores().contains(ACTOR_ZONE));
+        assert!(melee_ignores().contains(ACTOR_ZONE) && shot_ignores().contains(ACTOR_ZONE));
+        assert_eq!(actor_only().layers(), vec![ACTOR_ZONE]);
+        // Otherwise objects pass what the character passes, no more and no less.
+        assert!(character_ignores().layers().iter().all(|&l| object_ignores().contains(l)));
+        assert_eq!(object_ignores().layers().len(), character_ignores().layers().len() + 1);
+        // The walls of the original's markers stay walls for both.
+        assert!(!object_ignores().contains(INVISIBLE_WALL) && !object_ignores().contains(STATIC));
     }
 
     #[test]

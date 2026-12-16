@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-pressing-matters"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-pressing-matters.actions.json: Pressing Matters (VMS51), the fail: VMS51 10 as in pressing-matters, then Alice McLafferty killed (VMS51 110)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-pressing-matters.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-pressing-matters.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS51 10.stage", equals = 10, label = "fail-pressing-matters, milestone: VMS51 10: stage = 10" },
+  { json = "observations.?label=final: VMS51 110.stage", equals = 110, label = "fail-pressing-matters, final: VMS51 110: stage = 110" },
+  { json = "observations.?label=final: VMS51 110.done.110", equals = true, label = "fail-pressing-matters, final: VMS51 110: done.110 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-pressing-matters: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-pressing-matters: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

@@ -54,6 +54,13 @@ Never edit goldens, scenarios, tolerances or comparators to make tests pass; nev
 special-case inputs; never read holdouts or pass `--reveal`; never run `fnvlab baseline`.
 Fix or explain every regression.
 
+## Contested rules (#7902)
+
+A rule for the original's behaviour that has flipped on a hypothesis is in
+`docs/handoff/contested-rules.md`; its code and tests carry a `contested-rule:` marker and its
+tests are fingerprinted there. Change such a test only with newer evidence written into the
+register in the same change (the guard `contested_rules` in fnv-game's tests holds this).
+
 ## Checks before every push
 
 Run only the ones your change calls for (`python tools/smoke plan` lists them; `run --checks`
@@ -73,11 +80,13 @@ cargo clippy --workspace --all-targets --release --locked -- -D warnings
 (cd engine && cargo clippy --release --locked --all-targets -- -D warnings)
 cargo deny check licenses advisories bans sources
 cargo deny --manifest-path engine/Cargo.toml check licenses advisories bans sources
+python -m unittest discover -s tools/codemod_wasm
 python -m unittest discover -s parity-lab/tests
 python -m unittest discover -s tools/capture/tests
 python -m unittest discover -s tools/smoke/tests
 python -m unittest discover -s tools/stress/tests
 python -m unittest discover -s tools/profile/tests
+python -m unittest discover -s tools/codemods/tests
 python -m unittest discover -s tools/release/tests
 ```
 
@@ -96,9 +105,9 @@ With game data available (owner's install, read-only): build `fnvtool`, set
 
 ## Smoke tests: `tools/smoke` (game runs and fnvtool checks as data)
 
-Every smoke test is a scenario in `tools/smoke/scenarios.toml`: the files that call for it,
-the test aids, the arguments and the log lines expected. Run, after building nvforever (and
-fnvtool, for the tool checks):
+Every smoke test is a scenario, a file of its own in `tools/smoke/scenarios/`: the files
+that call for it, the test aids, the arguments and the log lines expected. Run, after
+building nvforever (and fnvtool, for the tool checks):
 
 ```
 python tools/smoke run --exe <engine target>/release/nvforever.exe --data <Data> --fnvtool <root target>/release/fnvtool.exe
@@ -131,15 +140,23 @@ python tools/smoke run --exe <engine target>/release/nvforever.exe --data <Data>
 - **Stop only your own runner, by the PID you started.** Never stop processes by a
   command-line match or with `taskkill /T` on a shell you did not start: on 2026-10-24 one
   such match stopped every session's smoke runner on the machine.
+- **Main as a whole: `python tools/smoke/main_run.py`** (#7892; docs/development.md, "The run on
+  main"). It builds main's head in a checkout of its own, runs every scenario, compares with
+  the last such run and reports the new failures with the commits since. A session does not
+  start it unasked (hours of games); its issues ("Smoke on main: … newly fail at …") are
+  regressions on main and come before new work in the same area.
 - Fix or explain every FAIL. KNOWN marks a check that fails on main for a stated reason;
   it does not fail the run, and a "now passes" line says the mark can go.
-- **After merging anything into a branch: `python tools/smoke verify`** (fails when the
-  merge fused, doubled or lost scenarios in scenarios.toml). Never `merge=union` the file;
-  turn on its merge driver once per clone (tools/smoke/merge_driver.py). The script-stubs
-  totals live in `tools/smoke/expected/script-stubs.toml`.
-- **Adding a feature worth a smoke test: add a `[[scenario]]` to the file**, not prose here
-  (expectation syntax: `tools/smoke/smoke/expect.py`). Never loosen an expectation to make
-  a run pass; mark it `known_failing` with the reason instead.
+- **After merging anything into a branch: `python tools/smoke verify`** (fails when a
+  scenario file holds anything but one scenario named as the file is, a name is used twice,
+  or a merge doubled lines in one; CI's `tools` job runs it on every pull request's merge with
+  its base). A branch from before the split (#7965) that still has `tools/smoke/scenarios.toml`
+  after merging main: `python tools/smoke migrate`, then `git add -A tools/smoke`. The
+  script-stubs totals live in `tools/smoke/expected/script-stubs.toml`.
+- **Adding a feature worth a smoke test: add a file to `tools/smoke/scenarios/`**, not prose
+  here (its README.md: the file's name and number; expectation syntax:
+  `tools/smoke/smoke/expect.py`). Never loosen an expectation to make a run pass; mark it
+  `known_failing` with the reason instead.
 
 ## Player reports: never from a session's runs
 
@@ -190,6 +207,40 @@ there without their word. The layout, notes and slider checks fail when a row br
 End commit messages with the session's attribution lines and sign them off
 (`git commit -s`, the Developer Certificate of Origin; CONTRIBUTING.md). Keep commits focused; write
 what changed and what was verified.
+
+## While main is red, only the fix is merged
+
+Main has no merge queue and cannot require up-to-date branches (#7891), so two pull
+requests that each passed can break main together. **Before merging anything:
+`python tools/release/main_red.py status`** (exit code 1 and the commits since the last
+green run when main's `ci` is red). While it is red, or while an issue titled "CI: main is
+red …" is open (`.github/workflows/main-red.yml` opens and closes it), merge only the pull
+request that fixes it; find the cause among the commits the issue lists before anything
+else. A check that failed for a reason outside the code (a lost runner) is run again with
+`gh run rerun --failed`, never with an empty commit.
+
+## GitHub API: never poll in a loop
+
+GitHub suspends accounts whose API use looks like a runaway bot. In December 2026 a
+contributor's new account was suspended after a session polled main's CI while it was red:
+about 5,000 calls in a few days (#7962). This holds for every session in this repo, on any
+account.
+
+- **No polling.** No `gh run watch`, `gh pr checks --watch`, no shell loop or `sleep`
+  around `gh`, `git fetch` or `api.github.com`, and no `/loop`, ScheduleWakeup, CronCreate,
+  Monitor or scheduled task that checks CI, a pull request or an issue. Check once, when the
+  next step needs the answer. If CI is still running, do other work or end the turn and say
+  what is waiting; the desktop app's own PR monitor (Auto-fix), where offered, wakes the
+  session itself.
+- **A red main is not a reason to poll**: `main_red.py status` once before a merge (above),
+  never on a timer.
+- **Read in bulk**: one `gh pr list --json …`, `gh issue list --json …` or `gh search` call,
+  not a `gh pr view` or `gh api` call per item.
+- **Stop point**: before a run of more than about 100 GitHub calls (a merge run, a triage
+  sweep), check `gh api rate_limit` (it costs nothing). If `core.used` is over 1,000 for the
+  hour, stop the GitHub work and tell the owner.
+- **Recurring jobs** that call GitHub (a scheduled task, a cron, a loop) start only on the
+  owner's word in chat, and run at most once an hour.
 
 ## Pull requests from other people
 

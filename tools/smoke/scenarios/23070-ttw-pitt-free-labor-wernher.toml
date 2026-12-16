@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ttw-pitt-free-labor-wernher"
+kind = "tool"
+source = "issue #5334: The Pitt's Free Labor (TTW), Wernher's side, headless with no stand-ins: after Ashur's meeting (stages 20 and 22 through his intercom, #3187) the player takes Marie from her crib (a message box's second button), leaves Haven (55), Midea sends the player to Wernher (70), Wernher's talk sets 95 and 105 (the Power Plant key), the Uptown floodlight terminal sets 155 and Wernher's reward talk ends the quest (205)"
+areas = ["dialogue", "talking-activators", "quests", "mods"]
+paths = ["crates/fnv-game/walkthrough/ttw/ttw-dlc01quest03-free-labor-wernher.actions.json", "crates/fnv-game/src/talking_activators.rs", "crates/fnv-game/src/voice.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/terminal.rs"]
+requires = ["NVF_TTW_DATA"]
+note = "NVF_TTW_DATA: a Data folder holding Tale of Two Wastelands 3.4 (its masters and The Mod Configuration Menu.esp) beside the New Vegas ones (the owner's merged folder)"
+commands = [["script", "run", "{env:NVF_TTW_DATA}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "The Mod Configuration Menu.esp", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/ttw/ttw-dlc01quest03-free-labor-wernher.actions.json"]]
+expect = [
+  { json = "observations.?label=the baby taken.count", equals = 1, label = "the crib's second button gives the player Marie" },
+  { json = "observations.?label=milestone: DLC01Quest03 105, shut off Uptown's floodlights.stage", equals = 105, label = "Wernher's talk (stage 105)" },
+  { json = "observations.?label=milestone: DLC01Quest03 155, back to Wernher.stage", equals = 155, label = "the floodlight terminal (stage 155)" },
+  { json = "observations.?label=final: DLC01Quest03 completed.stage", equals = 205, label = "Wernher's ending (stage 205)" },
+  { json = "observations.*.errors", max = 0, label = "no step of the chain fails" },
+]

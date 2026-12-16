@@ -1,0 +1,18 @@
+[[scenario]]
+name = "volumetric-clouds-clear-night"
+source = "[design, 2026-12-12] docs/design/graphics-enhanced.md §3.23 (the layer rule; engine/nvforever/src/cloud_shadows.rs `cover_verdict`): started under Physical lighting with --graphics-only physical-pbr,volumetric-clouds-high at Goodsprings at 22:00 under NVWastelandClearNight, whose layer 0 names sky\\NVWastelandStarfieldSky.dds (in no archive) under three sky\\alpha.dds placeholders [observed: fnvtool esm decode, bsa list]: the starfield is left out of the volume's cover as a backdrop, the cover is composed from the placeholders alone and the weather is never declared flat. The placeholders' alpha is not quite zero, so the night's cover is a thin one (amount 0.03 in the first run, 2026-12-12; the scenario first expected an empty cover, `a clear sky: the cover is empty`, a guess from the docs calling sky\\alpha.dds transparent, which that run showed wrong) and the volume is drawn over a nearly clear sky. Before the rule every night was shown flat for that one layer (play test 2026-12-12)"
+note = "Written 2026-12-12; first run 2026-12-12 FAIL on the wrong expectation of an empty cover (the run drew the volume at amount 0.03), corrected. The evening and morning fades, which this run does not reach, keep the volume instead of dropping to the flat layers"
+areas = ["renderer", "graphics", "weather"]
+paths = ["engine/nvforever/src/cloud_shadows.rs", "engine/nvforever/src/volumetric_clouds.rs"]
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "22", "--weather", "NVWastelandClearNight", "--graphics-only", "physical-pbr,volumetric-clouds-high"]
+run_seconds = 20
+expect = [
+  { re = 'cloud shadows: sky.NVWastelandStarfieldSky\.dds: no plain 2D alpha for the volume: left out of its cover as the weather.s backdrop', label = "the starfield is left out of the cover as a backdrop" },
+  { re = 'volumetric clouds: on, slab .*placed by our own field \(amount 0\.0\d: ', label = "the night's cover is composed from its placeholder layers alone and drawn: a thin one (under 0.1), nothing of the starfield in it" },
+]
+forbid = [
+  { text = "no absolute cover, the weather is shown flat", label = "the night weather shown flat for its starfield layer (the producer refused the cover)" },
+  { text = "that is no backdrop: the weather is shown flat", label = "the night weather shown flat for its starfield layer (the volume names the refusal)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good" },
+]

@@ -122,7 +122,11 @@ is not covered: the frames show no weapon.
 - NVForever (on by default, settings page, `--no-true-iron-sights`): the arms rig's
   `Bip01 Translate` is turned about the sighting node so the barrel's axis lies along
   the view and moved so the node lands on the camera node, eased in with the zoom
-  [design]. A lever-action rifle's node is on the receiver, so with it on the eye the
+  [design]. The barrel's axis is always taken from the weapon root (`+X` of the `Weapon`
+  node, matching `Rig::weapon_aim_at`), not from `##SightingNode`'s immediate parent,
+  while the sighting point itself is evaluated along the node's path under `Weapon`
+  [design], so animated intermediate helper nodes above `##SightingNode` move the
+  sighting point without tilting the barrel axis off the weapon root. A lever-action rifle's node is on the receiver, so with it on the eye the
   gripping hand came to the eye's depth (Trail Carbine 0.35 units ahead, Cowboy
   Repeater −1.6; Varmint Rifle 14.8) [observed: the motion trace, 2026-11-17] and the
   right forearm, reaching back past the camera, filled the bottom of the view (the
@@ -139,6 +143,17 @@ is not covered: the frames show no weapon.
   [design: the owner, 2026-10-20, "check its nif for the sight node"]. The crosshair is
   hidden while the sights come up [design: the owner, 2026-10-20]. The switch is on the
   settings page's Gameplay tab.
+- A kNVSE replacement of the down-the-sights clip (a pack's `2hraimis.kf`, made for the
+  original, which has no true iron sights) whose own pose is already down the sights
+  keeps its own distance of the sights
+  from the eye when that is more than the eye relief: the barrel within 1.5° of the view
+  and the sighting node within 0.6 units of the eye's line count in full, past 3° or
+  1.2 units not at all, eased between (`iron_sights::authored_share`, `kept_relief`)
+  [design: #6373; hypothesis: that the packs' clips hold the sights on the eye's line,
+  not checked with their files]. Lined up as the stock clips, the right hand came to
+  3 units ahead of the eye, and the sleeve and hand filled the lower middle of the view
+  with `Rock_SingleShotgun` and `Rock_CaravanShotgun` [observed: player reports
+  R-H5PF2BBV, R-M8GWGC6R]. The stock clips are lined up as before, whatever their pose. Observer check `6373-knvse-pack-aim-down-sights`.
 - Built in `engine/nvforever/src/iron_sights.rs`; smoke scenarios `true-iron-sights`,
   `true-iron-sights-laser`.
 

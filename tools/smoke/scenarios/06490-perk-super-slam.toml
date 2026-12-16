@@ -1,0 +1,12 @@
+[[scenario]]
+name = "perk-super-slam"
+source = "perk audit 2026-10-23 §3.6, owner 2026-10-24: Super Slam gives melee blows a chance to knock the target down (docs/spec-notes/perk-entry-points.md §11)"
+note = "perk-unarmed-moves' NCR trooper fight with a machete (WeapNVMachete 000CE569, in WeaponListMeleeALL) and the perk SuperSlam from 3 s; plain blows from 6.9 s: each that lands rolls Super Slam's chance"
+areas = ["combat", "perks", "melee"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "000CE569", NVF_PLAY_TEST_SCRIPT = "3:perk:SuperSlam,4:combat:0x000F36F5:player,6:moveto:0x000F36F5:player:0:90:0,9:moveto:0x000F36F5:player:0:90:0,12:moveto:0x000F36F5:player:0:90:0", NVF_PLAY_TEST_CONTROL = "3:weapon,6.8:aimnpc,6.9:fire,7.5:fire,8.1:fire,9.8:aimnpc,9.9:fire,10.5:fire,11.1:fire,12.8:aimnpc,12.9:fire,13.5:fire" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--actor-weapons", "none"]
+run_seconds = 20
+expect = [
+  { re = 'combat: Knockdown Chance 0\.(15|30) \(SuperSlam', label = "Super Slam rolls its chance on a machete blow" },
+]

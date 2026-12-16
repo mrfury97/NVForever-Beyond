@@ -1,0 +1,14 @@
+[[scenario]]
+name = "ai-goal-off-navmesh-named"
+kind = "tool"
+source = "#2756: a package place with no navmesh near it is logged with its cell or worldspace. Jean-Baptiste's VFSJeanBaptisteStandInPlacePackage goes to VFSJeanBaptisteMarkerREF, placed at (0, 0, 0) in FreesideSilverRush (the data's own, 3,000 units from that cell's navmesh); without the cell the line read as a goal looked for in Freeside, where he was"
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-nav/src/path.rs"]
+commands = [
+  ["ai", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--hours", "2", "--actor", "VFSJeanBaptisteCuttingREF", "--force", "VFSJeanBaptisteCuttingREF=VFSJeanBaptisteStandInPlacePackage"],
+  ["ai", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--hours", "2", "--actor", "VHDPreBattleNCRTrooper3REF"],
+]
+expect = [
+  { json = "actors.?actor=VFSJeanBaptisteCuttingREF.events.?kind=unreachable.why", schema = "fnv.ai.run/1", equals = "no navmesh triangle near the goal (0, 0, 0) in FreesideSilverRush", label = "Jean-Baptiste's goal is named in the marker's interior" },
+  { json = "actors.?actor=VHDPreBattleNCRTrooper3REF.events.?kind=unreachable.why", schema = "fnv.ai.run/1", equals = "no navmesh triangle near the goal (66071, 18461, 4825) in WastelandNV", label = "trooper 3's barricade marker, off the navmesh, is named in WastelandNV" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "melee-chases-walking-player"
+source = "#3256 (owner's playtest 2026-11-21): a chaser faster than a player backing away at a walk stopped and set off again every quarter of a second. Its target's speed was first measured evened with the standing it began with (69 units/s read as 34.5, under the 40 that counts as moving), and after a short run from standing was not measured at all before the way ended, so the target counted as standing and the chaser held (fnv-ai alert.rs: Drift::on, the fight's keeps_pace)"
+note = "melee-chases-backing-player's ground and ghoul; from 6 s to 14 s the player walks backwards (69 units/s). On main 069ef9bde (2026-11-21): 47 stops and starts for the ghoul (76 a cazador, 78 a gecko, 56 a person with a lead pipe), 10 blows of which 9 land; with the change 3 (5, 4, 4) and 10 of 10 Since #2686 (f5ab36524, 2026-11-15) the ghoul stands about 3 s after StartCombat while it draws its stance (the roar), free to move at about 6.5 s and on the player at about 8 s; the backing away starts at 9 s, after it, for the same 8 s (#5716: started at 6 s, the player was 805 units off before the ghoul moved, 1 blow)."
+areas = ["combat", "creatures", "ai"]
+paths = ["crates/fnv-ai/src/alert.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_LOOK = "2:75:0", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:VCrTier1FeralGhoul1A:1,3.2:moveto:0xFF000000:player:580:155:0,3.5:combat:0xFF000000:player", NVF_PLAY_TEST_MOVE = "9:-1:0:walk,17:0:0" }
+args = ["--cell", "Goodsprings", "--pos=39511,-116487,6180", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { text = "test aid: movement keys forward -1 right 0", label = "the player backs away" },
+  { re = 'npc combat summary.*?(?P<n>\d+) blows', range = [7, 16], label = "the ghoul strikes about once a second while the player walks backwards (10 on main and with the change)" },
+  { re = 'npc combat summary.*the player was hit (?P<n>\d+) times', range = [7, 16], label = "and its blows land (9 on main, 10 with the change)" },
+  { re = 'VCrTier1FeralGhoul1A 0xFF000000: (runs at|stops and faces) the player', max = 12, label = "it keeps the walking player's pace instead of stopping and setting off again (47 on main, 3 with the change)" },
+]

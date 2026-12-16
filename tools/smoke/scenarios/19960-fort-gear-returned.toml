@@ -1,0 +1,22 @@
+[[scenario]]
+name = "fort-gear-returned"
+source = "[documented: #2534 owner brief, fnvtool decode/decompile, main session 2026-11-14] FortEquipmentConfiscationQuest (00164762, script 00164763, delay 0.1) returns NVCCPlayerStorageREF's items when bFortEquipmentStored and bGimme are 1, clears both flags and stops. Storage REFR 00139B6B is persistent in Cottonwood Cove."
+note = "[design, #2534] Stay in Goodsprings with Cottonwood Cove unloaded. Stop the equipment quest, clear only the test pistol from both inventories, give one pistol and confiscate weapons into remote storage. Read 0/1, seed the return flags and start the quest, then close the console so GameMode can run. Read 1/0 and the stopped quest/reset flags after the return. This isolates the quest and shared inventory; mq-fort-gear-returned covers the dialogue result scripts."
+areas = ["quests", "scripts", "inventory", "console"]
+paths = ["engine/nvf-play/src/script.rs", "engine/nvf-play/src/dialogue.rs", "engine/nvf-play/src/console.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/pipboy/items.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/items.rs", "crates/fnv-game/src/functions/quest.rs", "crates/fnv-sim/src/world.rs", "crates/fnv-sim/src/refs.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_CONSOLE = "8:StopQuest FortEquipmentConfiscationQuest;player.RemoveItem Weap10mmPistol 9999;NVCCPlayerStorageREF.RemoveItem Weap10mmPistol 9999;player.AddItem Weap10mmPistol 1;player.RemoveAllTypedItems NVCCPlayerStorageREF 1 0 40;player.GetItemCount Weap10mmPistol;NVCCPlayerStorageREF.GetItemCount Weap10mmPistol;9:set FortEquipmentConfiscationQuest.bFortEquipmentStored to 1;set FortEquipmentConfiscationQuest.bGimme to 1;StartQuest FortEquipmentConfiscationQuest;GetQuestRunning FortEquipmentConfiscationQuest;9.5:close;14:player.GetItemCount Weap10mmPistol;NVCCPlayerStorageREF.GetItemCount Weap10mmPistol;GetQuestRunning FortEquipmentConfiscationQuest;sqv FortEquipmentConfiscationQuest;14.5:close" }
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  { re = 'console: GetItemCount on player >> 0\.00', label = "pistol confiscated from player" },
+  { re = 'console: GetItemCount on NVCCPlayerStorageREF >> 1\.00', label = "remote storage holds the pistol" },
+  { re = 'console: GetQuestRunning >> 1\.00', label = "return quest started while console holds GameMode" },
+  { re = 'console: GetItemCount on player >> 1\.00', label = "quest returned the pistol to the played inventory" },
+  { re = 'console: GetItemCount on NVCCPlayerStorageREF >> 0\.00', label = "remote storage emptied" },
+  { re = 'console: GetQuestRunning >> 0\.00', label = "return quest stopped" },
+]]
+expect = [
+  { re = 'console: +bFortEquipmentStored = 0(?:\.0+)?$', label = "stored flag reset" },
+  { re = 'console: +bGimme = 0(?:\.0+)?$', label = "return flag reset" },
+]
+manual = "[design, #2534] If this passes but the reported conversation fails, run the full guard conversation in-game and inspect INFO begin/end execution and open menus; no engine cause was established by source inspection."

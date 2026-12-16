@@ -1,0 +1,20 @@
+[[scenario]]
+name = "physical-no-pack-read"
+source = "[design, #7711 undone] docs/design/graphics-enhanced.md §3.25 (engine/nvforever/src/settings.rs `physical_pbr_start`): the second half: a start in physical-no-pack-write's home reads Physical lighting on from NVForever.ini on data without a material pack, and the run starts with it on (no longer held off) and says there is no pack; the page's row is live (not greyed for a missing pack) and the test aid flips it off for the next start"
+note = "Needs a Data folder with no file under textures\\pbr\\ (the game's own data); physical-no-pack-write runs first and leaves the row on in the home's INI. Changed on purpose when Physical lighting stopped needing a pack: this run used to expect the off line and a greyed row."
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs", "engine/nvf-assets/src/data.rs"]
+env = { NVFOREVER_HOME = "physical-no-pack-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:page,13:physical-pbr" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 17
+expect = [
+  { text = "physical PBR: on (no material pack: the game's own textures)", count = 1, label = "the INI's on stays on without a pack, and the start says there is none" },
+  { text = "lights: physical PBR linear lighting installed", label = "the physical light loop is in place without a pack" },
+  { text = "settings: physical-pbr off", label = "the row is live without a pack: the test aid flips it (for the next start)" },
+]
+forbid = [
+  { text = "physical-pbr is greyed now", label = "the row greyed although Physical lighting no longer needs a pack" },
+  { text = "physical PBR: off", label = "the INI's on held off" },
+  { text = "subsurface scattering: on", label = "skin scattering, whose row is off in this home" },
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+]

@@ -1,0 +1,19 @@
+[[scenario]]
+name = "tiles-items-quantity"
+source = "[design] pipboy.md section 5.2.1, ui-tile-tree.md: with the ITEMS page drawn from its tiles the quantity prompt is drawn from QuantityMenu's, on the window, with no switch of its own; the page takes nothing under it"
+note = "nine Stimpaks are given; the drop aid opens the Pip-Boy at 25 s, turns to the Aid tab and asks; a click on a row of the page at 27.5 s acts on nothing; the prompt's A answers."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/**"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "00015169:9", NVF_PLAY_TEST_DROP = "25:00015169:ask", NVF_PLAY_TEST_PIPBOY = "27.5:click=250:151", NVF_PLAY_TEST_KEYS = "29:a", NVF_PLAY_TEST_TILE_MENUS = "InventoryMenu", NVF_PLAY_TEST_SHOTS = "27:tiles_items_quantity.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 33
+expect = [
+  { re = 'how many\? \(\d+ of \d+\)', count = 1, label = "the prompt asks once" },
+  { re = 'tiles: QuantityMenu drawn from tiles: amount \d+ of \d+', min = 1, label = "written from the model" },
+  { re = 'tiles: QuantityMenu drawn from tiles \(\d+ file tiles, 0 code tiles\)', label = "with InventoryMenu alone, the prompt's tree draws" },
+  { text = "test aid: pipboy clicked the screen", label = "the click under the prompt was made" },
+  { text = "tiles: InventoryMenu Select", count = 0, label = "no click goes past the prompt to a row" },
+  { re = 'menu: AmountOk: Dropped Stimpak x\d+', count = 1, label = "the prompt's OK drops the amount" },
+  { text = "InventoryMenu drawn by hand", count = 0, label = "the page stays from its tiles" },
+]
+order = [[{ re = 'tiles: InventoryMenu page from tiles' }, { re = 'how many\?' }, { text = "test aid: pipboy clicked the screen" }, { re = 'menu: AmountOk: Dropped' }]]

@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-new-game"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/new-game.actions.json: new-game opening: VCG00's MenuMode block sets stage 0, whose script plays the intro film and jumps to the wake-up (stage 90); the countdown to 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/new-game.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/new-game.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VCG00 0 -> 90 (the opening).stage", equals = 90, label = "new-game, milestone: VCG00 0 -> 90 (the opening): stage = 90" },
+  { json = "observations.?label=milestone: VCG00 0 -> 90 (the opening).done.0", equals = true, label = "new-game, milestone: VCG00 0 -> 90 (the opening): done.0 = true" },
+  { json = "observations.?label=milestone: VCG00 0 -> 90 (the opening).done.90", equals = true, label = "new-game, milestone: VCG00 0 -> 90 (the opening): done.90 = true" },
+  { json = "observations.?label=final: VCG00 after the countdown.stage", equals = 100, label = "new-game, final: VCG00 after the countdown: stage = 100" },
+  { json = "observations.?label=final: VCG00 after the countdown.done.95", equals = true, label = "new-game, final: VCG00 after the countdown: done.95 = true" },
+  { json = "observations.?label=final: VCG00 after the countdown.done.100", equals = true, label = "new-game, final: VCG00 after the countdown: done.100 = true" },
+  { json = "steps.*.error", count = 0, label = "new-game: no step fails" },
+  { json = "given_errors.*", count = 0, label = "new-game: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the main-quest stage-coverage report (issue #940)"

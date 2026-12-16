@@ -1,0 +1,14 @@
+[[scenario]]
+name = "house-screen-connection-lost"
+source = "#1542, owner 2026-11-05: the screen says Connection Lost once House is neutralized (GetGlobalValue VStoryEventMrHouseNeutralized > 0) and before Yes Man is uploaded: the tree's root LooseNVPHMCconnectionLost, an Idle-section idle with no children, played as the standing look"
+areas = ["idles", "actors"]
+paths = ["engine/nvforever/src/idles.rs", "crates/fnv-game/src/idles.rs", "crates/fnv-game/src/data.rs"]
+env = { NVF_PLAY_TEST_FACE = "6:001264C5", NVF_PLAY_TEST_GOTO = "7:-1290:5590:18905", NVF_PLAY_TEST_LOOK = "8:135:22", NVF_PLAY_TEST_SHOTS = "13:house_screen_lost.png", NVF_PLAY_TEST_CONSOLE = "10:set VStoryEventMrHouseNeutralized to 1" }
+args = ["--play", "--world", "Lucky38World", "--pos=-2376,6057,19200", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 15
+manual = "house_screen_lost.png: Connection Lost... on the big screen"
+order = [[
+  { re = 'idle: Lucky38MrHouseREF plays NVPHMCHouseIdle .*\(Standing\)', label = "House's face first" },
+  "console: > set VStoryEventMrHouseNeutralized to 1",
+  { re = 'idle: Lucky38MrHouseREF plays LooseNVPHMCconnectionLost .*\(Standing\)', label = "Connection Lost once House is neutralized" },
+]]

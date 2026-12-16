@@ -1,0 +1,14 @@
+[[scenario]]
+name = "qj-dead-deathclaws-settle"
+source = "#5765 (player report R-6TZB8V9L, floating dead deathclaws south of Quarry Junction): the placed corpses QJDeathclawDead 0x000E744A and 0x000E744C (Base Health 0, a stored pose XRGD) lie on the ground"
+note = "[documented: FalloutNV.esm ACRE 0x000E744A at (-23906, 16438, 5989) and 0x000E744C at (-24479, 16740, 5989), base CREA 0x000E7417 health 0, XRGD]. The player stands between them, unseen and god mode, at noon."
+areas = ["ragdoll", "deaths"]
+paths = ["engine/nvforever/src/authored_pose.rs", "engine/nvforever/src/deaths.rs", "engine/nvforever/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1" }
+args = ["--play", "--pos=-24200,16000,6200", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'ragdoll: actor 000E744A at rest at .*, trunk (?P<h>-?\d+) units over its lowest bone', range = [-1000, 60], label = "the first corpse lies down" },
+  { re = 'ragdoll: actor 000E744C at rest at .*, trunk (?P<h>-?\d+) units over its lowest bone', range = [-1000, 60], label = "the second corpse lies down" },
+]
+forbid = [{ re = 'ragdoll: actor 000E744[AC] at rest at .* after 0\.0 s of physics', label = "a corpse held in its stored pose without physics (#5765: 77 units over its lowest bone, floating)" }]

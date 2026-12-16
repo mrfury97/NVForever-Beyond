@@ -29,6 +29,9 @@
 //!   the game's hold-POV camera; design: the owner 2026-10-19, replacing playtest list 5
 //!   item 23's return to first person].
 //!   The mouse wheel zooms the third-person camera.
+//!   On a controller, Toggle POV held with the right stick pushed forward or back zooms it
+//!   instead, on to first person at the near end, and letting go switches nothing
+//!   ([`stick_zoom`]; docs/design/controller.md, #8014).
 //! - Detached camera (the settings page's Gameplay › Camera switch, off by default): 360-degree
 //!   movement in third person. The mouse turns the camera around the player, not the player,
 //!   and the player turns to run the way they are pushed, seen from the camera, playing the
@@ -94,6 +97,10 @@ pub struct Orbit {
     /// The camera is detached ([`detach_camera`]): `yaw` is where it looks off the
     /// player's heading, and it does not swing back.
     pub free: bool,
+    /// On a controller, this hold's right stick zooms the third-person camera instead of
+    /// circling it ([`stick_zoom`]), so letting go does not switch the view either
+    /// [design: #8014].
+    pub zooming: bool,
 }
 
 impl Orbit {
@@ -107,7 +114,7 @@ impl Orbit {
     /// playtest list 5 item 23's return to first person) [design: the original's hold-POV
     /// camera is not captured].
     pub fn released(self) -> Orbit {
-        Orbit { held: false, look_after: None, ..self }
+        Orbit { held: false, look_after: None, zooming: false, ..self }
     }
 
     pub(crate) fn looks_around_player(&self) -> bool {
@@ -156,8 +163,14 @@ pub struct PlayerControl {
     /// Ready Item or Holster Weapon accepted a holster this frame. Script and lock
     /// changes to weapon_out do not create this action.
     pub holstered_by_input: bool,
-    /// Block held: aiming down the sights, or blocking.
+    /// Block held: aiming down the sights, or blocking. With Aim down sights on Toggle
+    /// ([`AimMode`]) and a gun out, a press switches it on and the next off.
     pub aiming: bool,
+    /// The toggled aim is on ([`AimMode::Toggle`], [`aim_step`]).
+    pub aim_latched: bool,
+    /// Block was held last frame (a toggle switches on a new press only). Set when the aim
+    /// is dropped ([`Self::drop_aim`]), so a Block still held from before counts as no press.
+    pub aim_held: bool,
     /// Running is the default (Always Run).
     pub always_run: bool,
     /// Walking forward on its own (Auto Move).
@@ -203,6 +216,10 @@ pub struct PlayerControl {
     /// camera has travelled from its place behind the player to the first-person eye, 0 to 1.
     /// [`Self::pov`] stays the player's own.
     pub talk_camera: f32,
+    /// A conversation's free camera stands clear of the eye (`crate::dialogue_orbit`, #6623):
+    /// counted as a third-person view, so the player's body is drawn. [`Self::pov`] stays
+    /// the player's own, and [`place_camera`] places the close-up under it as before.
+    pub talk_orbit: bool,
 }
 
 impl Default for PlayerControl {
@@ -212,6 +229,8 @@ impl Default for PlayerControl {
             weapon_out: false,
             holstered_by_input: false,
             aiming: false,
+            aim_latched: false,
+            aim_held: false,
             always_run: crate::bindings::ALWAYS_RUN_BY_DEFAULT,
             auto_move: false,
             pov: Pov::First,
@@ -230,11 +249,20 @@ impl Default for PlayerControl {
             cinematic: false,
             scene_cam: false,
             talk_camera: 0.0,
+            talk_orbit: false,
         }
     }
 }
 
 impl PlayerControl {
+    /// Drops the aim, a toggled one too; Block must be let go before a press toggles it
+    /// again ([`aim_step`]).
+    pub fn drop_aim(&mut self) {
+        self.aiming = false;
+        self.aim_latched = false;
+        self.aim_held = true;
+    }
+
     /// Cancel holds owned by the previous input device without performing their tap
     /// actions. Keep intentional toggles and the camera's angles [design, #2200].
     pub(crate) fn cancel_input_holds(&mut self) {
@@ -243,7 +271,7 @@ impl PlayerControl {
         self.ready_held = None;
         self.holstered_by_input = false;
         self.reload_wait = None;
-        self.aiming = false;
+        self.drop_aim();
         self.trigger = false;
         self.sprint_held = false;
     }
@@ -258,7 +286,7 @@ impl PlayerControl {
     /// conversation's close-up has come so close that the body goes
     /// ([`TALK_CAMERA_CLOSE`]), or a camera that does (the creator's, a kill camera).
     pub fn third_person_view(&self) -> bool {
-        self.portrait.is_some() || self.cinematic || self.scene_cam || (self.own_third_person() && self.talk_camera < TALK_CAMERA_CLOSE)
+        self.portrait.is_some() || self.cinematic || self.scene_cam || self.talk_orbit || (self.own_third_person() && self.talk_camera < TALK_CAMERA_CLOSE)
     }
 
     /// The heading the view looks along for a player facing `heading`: turned by the
@@ -428,7 +456,10 @@ impl ControlLocks {
             control.holstered_by_input = false;
             control.ready_held = None;
             (control.trigger, control.aiming, control.reload, control.ammo_swap) = (false, false, false, false);
+            // A toggled aim does not come back when the controls do.
+            control.aim_latched = false;
             struck[group::FIGHTING] = *control != before;
+            control.aim_held = true;
         }
         if self.pov {
             let before = *control;
@@ -524,7 +555,7 @@ pub fn tell_scripts(mut control: ResMut<PlayerControl>, mut script: Option<ResMu
     }
     g.gaps.always_run = control.always_run;
     // The player's own view: a conversation's close-up does not change what scripts see.
-    g.set_first_person(!PlayerControl { talk_camera: 0.0, ..*control }.third_person_view());
+    g.set_first_person(!PlayerControl { talk_camera: 0.0, talk_orbit: false, ..*control }.third_person_view());
     let mut m = g.motion(fnv_sim::FormId::PLAYER_REF);
     if m.sneaking != control.sneak {
         m.sneaking = control.sneak;
@@ -591,7 +622,7 @@ pub const SPOT_SLIDER_STEP: f32 = 5.0;
 pub const SHOULDER_STEP: f32 = 25.0;
 /// How close the third-person camera may come to what is behind it, game units
 /// [engineering choice].
-const WALL_MARGIN: f32 = 8.0;
+pub(crate) const WALL_MARGIN: f32 = 8.0;
 
 /// Speed while sneaking as a fraction of walking or running: `fMoveSneakMult`, 0.57 in
 /// FalloutNV.esm (used when the plugins lack it) [observed: the player sneaking forward
@@ -785,6 +816,54 @@ type ControlContext<'w, 's> = (
     Option<Res<'w, crate::controller_aim::Gestures>>, Local<'s, bool>,
 );
 
+/// Aim down sights' row, the player's weapon and the weapon it had last frame (a swap drops a
+/// toggled aim).
+type AimContext<'w, 's> = (Option<Res<'w, AimMode>>, (Option<Res<'w, crate::combat::Combat>>, Local<'s, Option<fnv_sim::FormId>>));
+
+/// Aim down sights: held, as the original, or toggled by a press (the settings page's
+/// Gameplay › Camera row, `aim-down-sights`) [design: #5952, a player's request].
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AimMode {
+    #[default]
+    Hold,
+    Toggle,
+}
+
+impl AimMode {
+    pub const ALL: [AimMode; 2] = [AimMode::Hold, AimMode::Toggle];
+
+    /// As the page lists it.
+    pub fn name(self) -> &'static str {
+        match self {
+            AimMode::Hold => "Hold",
+            AimMode::Toggle => "Toggle",
+        }
+    }
+
+    pub fn by_name(name: &str) -> Option<AimMode> {
+        AimMode::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(name.trim()))
+    }
+}
+
+/// One frame of the aim: (aiming, toggled aim on). `held`: Block is held now; `was_held`:
+/// it was last frame ([`PlayerControl::aim_held`]); `latched`: the toggled aim was on.
+/// Hold, and Toggle without a gun out (blocking with a melee weapon or the fists), aim while
+/// Block is held, as before. Toggle with a gun: a new press switches the aim on, the next off;
+/// it drops by itself while it cannot hold (`can_hold` false: the weapon away or swapped,
+/// sprinting, the weapon wheel, V.A.T.S.). A menu, dialogue, the Pip-Boy, a load and the
+/// player's controls taken drop it through [`PlayerControl::drop_aim`]. A reload keeps it, as a
+/// held Block does (the sights come down for the reload and back up after).
+pub fn aim_step(mode: AimMode, held: bool, was_held: bool, latched: bool, gun: bool, can_hold: bool) -> (bool, bool) {
+    if mode == AimMode::Hold || !gun {
+        return (held, false);
+    }
+    if !can_hold {
+        return (false, false);
+    }
+    let on = latched ^ (held && !was_held);
+    (on, on)
+}
+
 /// The real clock for input holds and the tweaks (`crate::tweaks`).
 type HoldClock<'w> = (Option<Res<'w, Time<Real>>>, Option<Res<'w, crate::tweaks::TweakSettings>>);
 
@@ -809,12 +888,20 @@ pub fn read_controls(
     campfire: Option<Res<crate::campfire::SecondAction>>,
     weapon_wheel: Option<Res<crate::weapon_wheel::WeaponWheel>>,
     vats: Option<Res<crate::vats_mode::VatsMode>>,
+    (phase3f, phase3g): (
+        Option<Res<crate::codemod_p3f::Phase3fBridge>>,
+        Option<Res<crate::codemod_p3g::Phase3gBridge>>,
+    ),
+    aim: AimContext<'_, '_>,
 ) {
     control.holstered_by_input = false;
     if let Some(held) = held_sneak.as_deref_mut() {
         control.sneak = held.base(control.sneak);
     }
-    if *state.get() != PlayState::Playing {
+    if *state.get() != PlayState::Playing
+        || phase3f.as_deref().is_some_and(|b| b.has_modal_open())
+        || phase3g.as_deref().is_some_and(|b| b.is_devtools_open())
+    {
         if (cfg!(target_os = "android") || held_sneak.is_some()) && std::mem::take(&mut *native_sneak_hold) {
             control.sneak = false;
         }
@@ -822,7 +909,7 @@ pub fn read_controls(
             held.controller_active = false;
             control.sneak = held.apply(control.sneak, false);
         }
-        control.aiming = false;
+        control.drop_aim();
         control.trigger = false;
         control.ready_held = None;
         control.reload_wait = None;
@@ -945,11 +1032,36 @@ pub fn read_controls(
             message = Some(format!("{}: not available yet", Bindings::name(ctl)));
         }
     }
-    c.aiming = if input.controller() {
+    let held = if input.controller() {
         // A genuine mouse/key hold remains native even when pad aim is a toggle.
         controller_gestures.as_deref().map_or_else(||input.pad_pressed(Control::Block),|g|g.aim_requested)
             || (crate::bindings::keys_with_pad() && input.physical_pressed(Control::Block))
     } else {input.pressed(Control::Block)} && !c.wheel;
+    // Aim down sights, held or toggled (#5952). The port's own controller toggle
+    // (`crate::controller_aim`) already toggles a controller's aim, so it is not toggled twice.
+    let (aim_mode, (combat, mut aim_weapon)) = aim;
+    let mode = match aim_mode.as_deref() {
+        Some(m) if !(input.controller() && controller_gestures.is_some()) => *m,
+        _ => AimMode::Hold,
+    };
+    let weapon = combat.as_deref().and_then(crate::combat::Combat::player_weapon);
+    // The player's tweak "aiming draws the weapon" draws it below on this frame's aim, so a
+    // weapon a new press of Block will draw counts as out: that press is the toggling press.
+    // Only a new press: a weapon put away drops a toggled aim, it is not drawn again.
+    let draws = held && !c.aim_held && !c.weapon_out && !swapping && tweaks.as_ref().is_some_and(|t| t.aiming_draws_weapon);
+    let out = c.weapon_out || draws;
+    let gun = out && weapon.is_some() && !combat.as_deref().is_some_and(crate::combat::Combat::player_weapon_blocks);
+    // A weapon put in the hands from none (the fists, or the first frame) is no swap: there
+    // was no gun's aim to drop.
+    let before = std::mem::replace(&mut *aim_weapon, weapon);
+    let swapped = before.is_some() && before != weapon;
+    let can_hold = out && !swapping && !swapped && !c.sprint_held && !c.wheel && !vats.as_deref().is_some_and(crate::vats_mode::VatsMode::holds_input);
+    let was_latched = c.aim_latched;
+    (c.aiming, c.aim_latched) = aim_step(mode, held, c.aim_held, c.aim_latched, gun, can_hold);
+    c.aim_held = held;
+    if c.aim_latched != was_latched {
+        info!("aim: toggled {}", if c.aim_latched { "on (a press)" } else if held { "off (a press)" } else { "off (it cannot hold)" });
+    }
     // The player's tweak: aiming draws the weapon [design: docs/design/tweaks.md].
     if c.aiming && !c.weapon_out && !swapping && tweaks.as_ref().is_some_and(|t| t.aiming_draws_weapon) {
         c.weapon_out = true;
@@ -980,9 +1092,36 @@ pub fn read_controls(
     if c.orbit.look_after.is_some_and(|deadline| now >= deadline) {
         c.orbit.look_after = None;
     }
+    // On a controller, Toggle View held with the right stick pushed forward or back zooms
+    // the third-person camera as the mouse wheel does (#8014); a push to the side still
+    // circles it. Only on Toggle View's own hold (not Orbit Camera's split binding, where
+    // Toggle View switches the view as it is pressed).
+    if c.orbit.held && !orbit_split && input.controller() && !c.orbit.moved {
+        let v = crate::pad::stick(&input.pads, false);
+        let allowed = switches.as_ref().is_none_or(|s| s.vanity_wheel)
+            && !input.suppressed()
+            && !input.hold.as_deref().is_some_and(|h| h.glance)
+            && !crate::quick_loot::holds_input()
+            && !vats.as_deref().is_some_and(|v| v.holds_view());
+        if !c.orbit.zooming && allowed && stick_picks_zoom(v) {
+            c.orbit.zooming = true;
+            info!("Toggle View held: the right stick zooms the camera");
+        }
+        if c.orbit.zooming && allowed {
+            // On the game clock, as the right stick's look turns (`crate::player::mouse_look`).
+            let before = c.pov;
+            (c.pov, c.distance) = stick_zoom(c.pov, c.distance, v.y, time.delta_secs());
+            if c.pov != before {
+                info!("view: {:?} (Toggle View held, the right stick zoomed)", c.pov);
+            }
+        }
+    }
     if c.orbit.held && input.just_released(orbit_key) {
+        let zoomed = c.orbit.zooming;
         c.orbit = c.orbit.released();
-        if c.orbit.moved {
+        if zoomed {
+            // The stick zoomed: the view stays as the zoom left it.
+        } else if c.orbit.moved {
             // The player's tweak puts a first-person view back [design: docs/design/tweaks.md].
             c.pov = crate::vanity::end_view(c.pov == Pov::First, tweaks.as_ref().is_some_and(|t| t.vanity_returns_first));
         } else if !orbit_split {
@@ -1018,6 +1157,36 @@ pub fn read_controls(
 /// Third-person distance after a wheel motion (+ towards the player).
 pub fn zoom(distance: f32, wheel: f32) -> f32 {
     (distance * 0.9f32.powf(wheel)).clamp(MIN_DISTANCE, MAX_DISTANCE)
+}
+
+/// The right stick's full push zooms as fast as this many mouse-wheel lines a second, so it
+/// crosses from the farthest to the nearest third-person distance in about 2.4 s
+/// [engineering choice: #8014 asks only for the wheel's zoom on the stick].
+pub const STICK_ZOOM_LINES: f32 = 8.0;
+/// How far the right stick must be pushed (past its dead zone, 0 to 1) before a Toggle View
+/// hold decides whether it zooms or circles the camera [engineering choice: a stick at rest
+/// can drift a little either way].
+pub const STICK_PICK: f32 = 0.25;
+
+/// Whether this right-stick push, Toggle View held on a controller, zooms (mostly forward or
+/// back) rather than circles the camera (mostly to the side) [design: #8014].
+pub fn stick_picks_zoom(stick: Vec2) -> bool {
+    stick.length() >= STICK_PICK && stick.y.abs() > stick.x.abs()
+}
+
+/// One frame (`dt` seconds) of the right stick's zoom with Toggle View held: `push` forward
+/// (+) brings the camera closer as the wheel does ([`zoom`]), and once it is as close as it
+/// comes the view goes to first person; back (−) from first person comes out to the nearest
+/// third-person distance, then farther out up to [`MAX_DISTANCE`] [design: #8014, "down to
+/// first person at the end"]. Returns the view and the distance.
+pub fn stick_zoom(pov: Pov, distance: f32, push: f32, dt: f32) -> (Pov, f32) {
+    let lines = push * STICK_ZOOM_LINES * dt;
+    match pov {
+        Pov::First if lines < 0.0 => (Pov::Third, MIN_DISTANCE),
+        Pov::First => (Pov::First, distance),
+        Pov::Third if lines > 0.0 && distance <= MIN_DISTANCE => (Pov::First, MIN_DISTANCE),
+        Pov::Third => (Pov::Third, zoom(distance, lines)),
+    }
 }
 
 /// Where the third-person camera wants to be: from the pivot, offset right and up, then
@@ -1445,6 +1614,43 @@ fn pick_sneak(w: &mut World, name: &str) -> bool {
     }
 }
 
+fn pick_aim_mode(w: &mut World, name: &str) -> bool {
+    match AimMode::by_name(name) {
+        Some(m) => {
+            *w.resource_mut::<AimMode>() = m;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Aim down sights' row (Gameplay › Camera, a list: Hold or Toggle) [design: #5952].
+pub(crate) fn add_aim_mode(app: &mut App) {
+    use crate::settings::{add_choice_list, ChoiceList, Setting};
+    app.init_resource::<AimMode>();
+    add_choice_list(
+        app,
+        Setting {
+            key: "aim-down-sights",
+            group: crate::pause::GROUP_MENUS,
+            label: "Aim down sights",
+            note: "Hold: aim while the Block control is held, as in the original. Toggle: with a gun out, a press aims and the next stops; blocking stays held.",
+            switches: "",
+            get: |_| false,
+            set: |_, _| {},
+            slider: None,
+        },
+        ChoiceList {
+            names: |_| AimMode::ALL.iter().map(|m| m.name().to_string()).collect(),
+            chosen: |w| w.resource::<AimMode>().name().to_string(),
+            pick: pick_aim_mode,
+            save: |w| w.resource::<AimMode>().name().to_string(),
+            load: pick_aim_mode,
+            ask_keep: false,
+        },
+    );
+}
+
 /// The detached camera's state, its rows in the page's order (the switch, then what applies
 /// only with it on: `settings_layout::NEEDS`) and its exit summary.
 pub(crate) fn add_detached_camera(app: &mut App) {
@@ -1543,6 +1749,7 @@ pub fn place_camera(
     mut eased: Local<(Option<[f32; 3]>, Option<CameraSpot>)>,
     switches: Option<Res<crate::script_switches::ScriptSwitches>>,
     vanity: Option<Res<crate::vanity::Vanity>>,
+    cam_layers: Option<Res<crate::codemod_p2b::CameraLayerState>>,
 ) {
     // Say which line the crosshair follows when it changes (smoke tests read it).
     let third = control.crosshair.is_some();
@@ -1591,24 +1798,122 @@ pub fn place_camera(
         t.rotation = space::look_rotation(heading, pitch);
         return;
     }
-    let third_view = control.third_person_view();
+    let pose_mod = cam_layers
+        .as_deref()
+        .filter(|cl| cl.has_pose_overrides())
+        .map(|cl| cl.resolve_pose(control.distance));
+    if let Some(op) = pose_mod.and_then(|pm| pm.override_pos) {
+        // Full camera pose takeover (Photo Mode, Free-Cam, Bullet-Cam, CCTV, cutscenes):
+        // places camera directly at `override_pos` and aims at `look_at` / `world_target`.
+        t.translation = space::to_bevy(op);
+        if let Some(target) = pose_mod.and_then(|pm| pm.look_at.or(pm.world_target)) {
+            let look = [target[0] - op[0], target[1] - op[1], target[2] - op[2]];
+            let hlen = look[0].hypot(look[1]);
+            if hlen > 1e-3 || look[2].abs() > 1e-3 {
+                t.rotation = space::look_rotation(look[0].atan2(look[1]), look[2].atan2(hlen));
+            }
+        } else {
+            t.rotation = space::look_rotation(p.heading, p.pitch);
+        }
+        control.crosshair = None;
+        return;
+    }
+    // The conversation's free camera starts from the close-up placed here, as if it were not
+    // there (`crate::dialogue_orbit`).
+    let third_view = PlayerControl { talk_orbit: false, ..*control }.third_person_view();
     // On its way to or from a conversation's close-up the camera is between the two places.
     let close = control.talk_camera;
     if !third_view && (close <= 0.0 || close >= 1.0) {
-        t.rotation = p.body_view.map_or_else(|| space::look_rotation(p.heading, p.pitch), space::view_rotation);
-        t.translation = space::to_bevy(eye);
+        let pitch = match pose_mod {
+            Some(pm) => {
+                let lo = pm.pitch_min_rad.unwrap_or(-crate::player::MAX_PITCH);
+                let hi = pm.pitch_max_rad.unwrap_or(crate::player::MAX_PITCH);
+                p.pitch.clamp(lo.min(hi), lo.max(hi))
+            }
+            None => p.pitch,
+        };
+        t.rotation = if pose_mod.is_none() {
+            p.body_view.map_or_else(|| space::look_rotation(p.heading, p.pitch), space::view_rotation)
+        } else {
+            space::look_rotation(p.heading, pitch)
+        };
+        let mut cam_pos = eye;
+        if let Some(pm) = pose_mod {
+            if pm.local_offset != [0.0; 3] {
+                let (s, c) = p.heading.sin_cos();
+                let right = [c, -s, 0.0];
+                let fwd = [s, c, 0.0];
+                let want = [
+                    eye[0] + right[0] * pm.local_offset[0] + fwd[0] * pm.local_offset[1],
+                    eye[1] + right[1] * pm.local_offset[0] + fwd[1] * pm.local_offset[1],
+                    eye[2] + pm.local_offset[2],
+                ];
+                let d = [want[0] - eye[0], want[1] - eye[1], want[2] - eye[2]];
+                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let collides = switches.as_deref().is_none_or(|sw| sw.camera_collision);
+                if len > 1e-3 && collides {
+                    let filter = Filter { exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
+                    let reach = match phys.ray(eye, d, len + WALL_MARGIN, filter) {
+                        Some(h) => (h.distance - WALL_MARGIN).max(0.0).min(len),
+                        None => len,
+                    };
+                    cam_pos = [eye[0] + d[0] / len * reach, eye[1] + d[1] / len * reach, eye[2] + d[2] / len * reach];
+                } else {
+                    cam_pos = want;
+                }
+            }
+            if let Some(wt) = pm.world_target {
+                let look = [wt[0] - cam_pos[0], wt[1] - cam_pos[1], wt[2] - cam_pos[2]];
+                let hlen = look[0].hypot(look[1]);
+                if hlen > 1e-3 || look[2].abs() > 1e-3 {
+                    t.rotation = space::look_rotation(look[0].atan2(look[1]), look[2].atan2(hlen));
+                }
+            }
+        }
+        t.translation = space::to_bevy(cam_pos);
         return;
     }
     let o = control.orbit;
     let heading = control.view_heading(p.heading);
-    let pitch = (p.pitch + o.pitch).clamp(-crate::player::MAX_PITCH, crate::player::MAX_PITCH);
+    let (pitch_lo, pitch_hi) = match pose_mod {
+        Some(pm) => {
+            let lo = pm.pitch_min_rad.unwrap_or(-crate::player::MAX_PITCH);
+            let hi = pm.pitch_max_rad.unwrap_or(crate::player::MAX_PITCH);
+            (lo.min(hi), lo.max(hi))
+        }
+        None => (-crate::player::MAX_PITCH, crate::player::MAX_PITCH),
+    };
+    let pitch = (p.pitch + o.pitch).clamp(pitch_lo, pitch_hi);
     t.rotation = space::look_rotation(heading, pitch);
     // Detached, the camera keeps its shoulder wherever it looks.
     let shoulder = if o.free { shoulder } else { orbit_shoulder(shoulder, o.yaw) };
     let pivot = body.pivot.unwrap_or(eye);
-    let (base, want) = third_person_spot(pivot, heading, pitch, shoulder, distance);
+    let eff_distance = match pose_mod {
+        Some(pm) => {
+            let mut d = pm.orbit_distance.unwrap_or(distance);
+            if let Some(lo) = pm.orbit_distance_min {
+                d = d.max(lo);
+            }
+            if let Some(hi) = pm.orbit_distance_max {
+                d = d.min(hi);
+            }
+            d.clamp(MIN_DISTANCE, MAX_DISTANCE * 2.0)
+        }
+        None => distance,
+    };
+    let shoulder = match pose_mod {
+        Some(pm) => [shoulder[0] + pm.local_offset[0], shoulder[1] + pm.local_offset[2]],
+        None => shoulder,
+    };
+    let (base, mut want) = third_person_spot(pivot, heading, pitch, shoulder, eff_distance);
+    if let Some(pm) = pose_mod {
+        if pm.local_offset[1].abs() > 1e-4 {
+            let d = space::look_dir(heading, pitch);
+            want = [want[0] + d[0] * pm.local_offset[1], want[1] + d[1] * pm.local_offset[1], want[2] + d[2] * pm.local_offset[1]];
+        }
+    }
     // The camera is not pushed in by actors' hit volumes (combat C3).
-    let filter = Filter { exclude_layers: fnv_phys::layers::character_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
+    let filter = Filter { exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
     // From the pivot sideways to the shoulder, then back along the view.
     let mut from = pivot;
     let mut to = base;
@@ -1636,6 +1941,13 @@ pub fn place_camera(
         *o += (e - *o) * close;
     }
     t.translation = space::to_bevy(out);
+    if let Some(wt) = pose_mod.and_then(|pm| pm.world_target) {
+        let look = [wt[0] - out[0], wt[1] - out[1], wt[2] - out[2]];
+        let hlen = look[0].hypot(look[1]);
+        if hlen > 1e-3 || look[2].abs() > 1e-3 {
+            t.rotation = space::look_rotation(look[0].atan2(look[1]), look[2].atan2(hlen));
+        }
+    }
     // While circling, the camera does not look where the player does: aim from the eye.
     // Detached, what the player uses is what the camera looks at.
     if third_view && (!control.orbit.active() || control.orbit.free) {
@@ -1646,6 +1958,111 @@ pub fn place_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5952: Aim down sights on Hold behaves as before; on Toggle a press switches the aim of
+    /// a gun on and the next off, it drops when it can no longer hold, and blocking stays held.
+    #[test]
+    fn aim_down_sights_holds_or_toggles() {
+        use AimMode::{Hold, Toggle};
+        // Hold: aiming is Block held, whatever else.
+        for (gun, can) in [(true, true), (false, true), (true, false)] {
+            assert_eq!(aim_step(Hold, true, true, false, gun, can), (true, false));
+            assert_eq!(aim_step(Hold, false, true, false, gun, can), (false, false));
+        }
+        // Toggle with a gun, frame by frame: press, hold, let go, idle, press again.
+        let frames = [true, true, false, false, true, false, false];
+        let want = [true, true, true, true, false, false, false];
+        let (mut held_before, mut latched) = (false, false);
+        for (i, (&held, &on)) in frames.iter().zip(&want).enumerate() {
+            let (aiming, l) = aim_step(Toggle, held, held_before, latched, true, true);
+            assert_eq!(aiming, on, "frame {i}");
+            (held_before, latched) = (held, l);
+        }
+        // Drops when it cannot hold (weapon away or swapped, sprint, wheel, V.A.T.S.) and stays
+        // off when it can again.
+        assert_eq!(aim_step(Toggle, false, false, true, true, false), (false, false));
+        assert_eq!(aim_step(Toggle, false, false, false, true, true), (false, false));
+        // Melee or fists: blocking stays held.
+        assert_eq!(aim_step(Toggle, true, false, false, false, true), (true, false));
+        assert_eq!(aim_step(Toggle, false, true, false, false, true), (false, false));
+        assert_eq!(aim_step(Toggle, true, true, true, false, true), (true, false), "a latch does not carry to a melee weapon");
+        // The list's names.
+        assert_eq!(AimMode::by_name("toggle"), Some(Toggle));
+        assert_eq!(AimMode::ALL.map(AimMode::name), ["Hold", "Toggle"]);
+        assert_eq!(AimMode::by_name("Sometimes"), None);
+    }
+
+    /// #5952: a dropped toggled aim (a menu, controls taken, an input handoff) does not come
+    /// back, and Block still held from before it counts as no new press.
+    #[test]
+    fn a_dropped_toggled_aim_waits_for_a_new_press() {
+        let mut c = PlayerControl { aiming: true, aim_latched: true, aim_held: false, weapon_out: true, ..default() };
+        c.drop_aim();
+        assert!(!c.aiming && !c.aim_latched && c.aim_held);
+        // Block still held after the menu: no toggle.
+        assert_eq!(aim_step(AimMode::Toggle, true, c.aim_held, c.aim_latched, true, true), (false, false));
+        // Let go, then pressed: on.
+        assert_eq!(aim_step(AimMode::Toggle, false, true, false, true, true), (false, false));
+        assert_eq!(aim_step(AimMode::Toggle, true, false, false, true, true), (true, true));
+        // The fighting lock (DisablePlayerControls) drops it too.
+        let mut c = PlayerControl { aiming: true, aim_latched: true, weapon_out: true, ..default() };
+        let mut intent = MoveIntent::default();
+        let struck = ControlLocks::from_flags([false, false, true, false, false, false, false]).apply(&mut intent, &mut c);
+        assert!(struck.iter().any(|s| *s));
+        assert!(!c.aiming && !c.aim_latched && c.aim_held);
+        // An input handoff (`cancel_input_holds`).
+        let mut c = PlayerControl { aiming: true, aim_latched: true, ..default() };
+        c.cancel_input_holds();
+        assert!(!c.aiming && !c.aim_latched && c.aim_held);
+    }
+
+    /// #5952 (review): with Toggle and the tweak "aiming draws the weapon", the press of Block
+    /// that draws a gun is the toggling press: the aim stays up while Block is held, after it
+    /// is let go, and the next press stops it. A toggled aim dropped by holstering is not drawn
+    /// again.
+    #[test]
+    fn the_press_that_draws_a_gun_through_the_tweak_toggles_the_aim() {
+        let mut app = app();
+        app.insert_resource(AimMode::Toggle)
+            .insert_resource(crate::combat::Combat::for_test_sighted_gun(fnv_sim::FormId(5), 55.0))
+            .insert_resource(crate::tweaks::TweakSettings { aiming_draws_weapon: true, ..default() });
+        app.update();
+        assert!(!control(&app).weapon_out && !control(&app).aiming);
+        let set_block = |app: &mut App, down: bool| {
+            let mut m = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            m.clear();
+            if down { m.press(MouseButton::Right) } else { m.release(MouseButton::Right) }
+        };
+        // The press draws the gun and aims; Block held on: the aim stays up.
+        set_block(&mut app, true);
+        for frame in 0..4 {
+            app.update();
+            let c = control(&app);
+            assert!(c.weapon_out && c.aiming && c.aim_latched, "frame {frame} of the hold: {c:?}");
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
+        }
+        // Let go: still aiming (toggled).
+        set_block(&mut app, false);
+        app.update();
+        assert!(control(&app).aiming && control(&app).aim_latched);
+        // The next press stops it.
+        set_block(&mut app, true);
+        app.update();
+        assert!(!control(&app).aiming && !control(&app).aim_latched);
+        set_block(&mut app, false);
+        app.update();
+        assert!(!control(&app).aiming);
+        // Toggled on again, then the weapon put away: the aim drops and the gun stays away.
+        set_block(&mut app, true);
+        app.update();
+        set_block(&mut app, false);
+        app.update();
+        assert!(control(&app).aiming);
+        app.world_mut().resource_mut::<PlayerControl>().weapon_out = false;
+        app.update();
+        let c = control(&app);
+        assert!(!c.weapon_out && !c.aiming && !c.aim_latched, "{c:?}");
+    }
     include!("control/toggle_pov_tests.rs");
     use std::f32::consts::FRAC_PI_2;
 
@@ -1946,6 +2363,28 @@ mod tests {
     }
 
     #[test]
+    fn stick_zoom_follows_the_wheel_and_ends_in_first_person() {
+        // Forward a second at full push: as close as 8 wheel lines bring it.
+        assert_eq!(stick_zoom(Pov::Third, 170.0, 1.0, 1.0), (Pov::Third, zoom(170.0, STICK_ZOOM_LINES)));
+        assert_eq!(stick_zoom(Pov::Third, 170.0, -0.5, 0.5).1, zoom(170.0, -0.25 * STICK_ZOOM_LINES));
+        // At the near end forward goes to first person; there it stays.
+        assert_eq!(stick_zoom(Pov::Third, MIN_DISTANCE, 0.3, 0.016), (Pov::First, MIN_DISTANCE));
+        assert_eq!(stick_zoom(Pov::First, 120.0, 1.0, 0.016), (Pov::First, 120.0));
+        // Back from first person comes out to the nearest third-person distance, then the farthest.
+        assert_eq!(stick_zoom(Pov::First, 300.0, -0.3, 0.016), (Pov::Third, MIN_DISTANCE));
+        assert_eq!(stick_zoom(Pov::Third, MAX_DISTANCE, -1.0, 1.0), (Pov::Third, MAX_DISTANCE));
+        // The stick at rest changes nothing.
+        assert_eq!(stick_zoom(Pov::Third, MIN_DISTANCE, 0.0, 1.0), (Pov::Third, MIN_DISTANCE));
+    }
+
+    #[test]
+    fn the_first_firm_push_picks_zoom_only_forward_or_back() {
+        assert!(stick_picks_zoom(Vec2::new(0.1, 1.0)) && stick_picks_zoom(Vec2::new(0.0, -0.3)));
+        assert!(!stick_picks_zoom(Vec2::new(1.0, 0.9)) && !stick_picks_zoom(Vec2::new(-0.5, 0.0)));
+        assert!(!stick_picks_zoom(Vec2::new(0.0, 0.2)), "a small drift decides nothing");
+    }
+
+    #[test]
     fn settings_fall_back_to_the_masters() {
         let s = ControlSettings::from_settings(None, Some(f32::NAN), Some(-12.0));
         assert_eq!(s, ControlSettings { sneak_mult: DEFAULT_SNEAK_MULT, shoulder: [40.0, -12.0] });
@@ -2041,6 +2480,41 @@ mod tests {
 
     fn control(app: &App) -> PlayerControl {
         *app.world().resource::<PlayerControl>()
+    }
+
+    #[test]
+    fn code_mod_modal_and_devtools_drop_aim_and_require_a_new_fire_press() {
+        for devtools in [false, true] {
+            let mut app = app();
+            app.init_resource::<crate::codemod_p3f::Phase3fBridge>()
+                .init_resource::<crate::codemod_p3g::Phase3gBridge>();
+            app.world_mut().resource_mut::<PlayerControl>().weapon_out = true;
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+            app.update();
+            assert!(control(&app).trigger);
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
+            {
+                let mut c = app.world_mut().resource_mut::<PlayerControl>();
+                c.aiming = true;
+                c.aim_latched = true;
+            }
+            if devtools {
+                app.world().resource::<crate::codemod_p3g::Phase3gBridge>().set_devtools_open(true);
+            } else {
+                app.world().resource::<crate::codemod_p3f::Phase3fBridge>().set_modal_open(true);
+            }
+            app.update();
+            let c = control(&app);
+            assert!(!c.trigger && !c.aiming && !c.aim_latched, "devtools={devtools}");
+            app.world().resource::<crate::codemod_p3f::Phase3fBridge>().set_modal_open(false);
+            app.world().resource::<crate::codemod_p3g::Phase3gBridge>().set_devtools_open(false);
+            app.update();
+            assert!(!control(&app).trigger, "held fire must not resume on close");
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+            app.update();
+            assert!(control(&app).trigger, "a new fire press must work");
+        }
     }
 
     #[test]
@@ -2253,11 +2727,12 @@ mod tests {
         assert_eq!(ControlLocks { movement: true, ..Default::default() }.apply(&mut i, &mut c), [false; 7]);
         assert_eq!(i, MoveIntent { forward: 0.0, right: 0.0, jump: false, ..i0 });
         assert_eq!(c, PlayerControl { auto_move: false, ..c0 });
-        // Fighting: the weapon goes away and nothing fires.
+        // Fighting: the weapon goes away and nothing fires; a toggled aim drops and waits for
+        // Block to be let go (#5952).
         let (mut i, mut c) = (i0, c0);
         ControlLocks { fighting: true, ..Default::default() }.apply(&mut i, &mut c);
         assert_eq!(i, i0);
-        assert_eq!(c, PlayerControl { weapon_out: false, aiming: false, ready_held: None, trigger: false, reload: false, ammo_swap: false, ..c0 });
+        assert_eq!(c, PlayerControl { weapon_out: false, aiming: false, aim_latched: false, aim_held: true, ready_held: None, trigger: false, reload: false, ammo_swap: false, ..c0 });
         // POV: back to first person, the camera behind the eyes.
         let (mut i, mut c) = (i0, c0);
         ControlLocks { pov: true, ..Default::default() }.apply(&mut i, &mut c);

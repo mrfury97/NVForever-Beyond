@@ -2,6 +2,7 @@
 //! Settings use the existing INI writer. V1 keys default to the unchanged drawing;
 //! sizes change the real rendered subtree, including text and clipped compass marks.
 use crate::settings::{self, Setting, Slider};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +55,49 @@ impl HudReadability {
             Part::ActionPoints => self.action_points,
             Part::Compass => self.compass,
         })
+    }
+
+    /// Every part at its usual size: no part is transformed.
+    fn usual(self) -> bool {
+        [Part::Health, Part::ActionPoints, Part::Compass].into_iter().all(|p| self.scale(p) == 1.0)
+    }
+}
+
+/// **The size a node is drawn at by the parts' transforms** ([`transform`]), for the HUD's
+/// vector pictures while Menu Font is Sharp (`crate::vector_hud`): a picture baked at the
+/// view's pixels and then scaled by the transform is stretched over them, sampled nearest,
+/// so a line 3 pixels thick came out 4 and 5 by turns at 150% [design: Menu Font Sharp, the
+/// HUD's lines on whole pixels]. Those pictures are baked at the scale this gives and set
+/// against it (`crate::vector_hud::countered`), so they land on the screen's pixels one texel
+/// to a pixel.
+#[derive(SystemParam)]
+pub struct PartScales<'w, 's> {
+    sizes: Option<Res<'w, HudReadability>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    parts: Query<'w, 's, &'static HudSize>,
+}
+
+impl PartScales<'_, '_> {
+    /// The scale `entity` is drawn at: the product of its marked ancestors' sizes (itself
+    /// included; a tile-drawn compass sits in the health group), 1 outside them or while
+    /// every part is at its usual size.
+    pub fn of(&self, entity: Entity) -> f32 {
+        let Some(sizes) = self.sizes.as_deref().copied().filter(|s| !s.usual()) else { return 1.0 };
+        let mut k = 1.0;
+        let mut at = Some(entity);
+        while let Some(e) = at {
+            if let Ok(part) = self.parts.get(e) {
+                k *= sizes.scale(part.0);
+            }
+            at = self.parents.get(e).ok().map(|c| c.parent());
+        }
+        k
+    }
+
+    /// What [`PartScales::of`] gives depends on: the parts' sizes (all 1 without them).
+    pub fn key(&self) -> [u32; 3] {
+        let sizes = self.sizes.as_deref().copied().unwrap_or_default();
+        [Part::Health, Part::ActionPoints, Part::Compass].map(|p| sizes.scale(p).to_bits())
     }
 }
 
@@ -208,6 +252,32 @@ mod tests {
         sizes.health = 1.0;
         assert_eq!(sizes, HudReadability::default());
     }
+    #[test]
+    fn a_nodes_part_scale_is_its_marked_ancestors_product() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<f32>);
+        let mut app = App::new();
+        app.init_resource::<HudReadability>().init_resource::<Seen>();
+        let world = app.world_mut();
+        let hp = world.spawn(HudSize(Part::Health)).id();
+        let inner = world.spawn(ChildOf(hp)).id();
+        let compass = world.spawn((HudSize(Part::Compass), ChildOf(inner))).id();
+        let mark = world.spawn(ChildOf(compass)).id();
+        let loose = world.spawn_empty().id();
+        let probe = move |scales: PartScales, mut seen: ResMut<Seen>| {
+            seen.0 = [hp, inner, mark, loose].map(|e| scales.of(e)).to_vec();
+        };
+        app.add_systems(Update, probe);
+        app.update();
+        assert_eq!(app.world().resource::<Seen>().0, vec![1.0; 4], "usual sizes: 1 everywhere");
+        *app.world_mut().resource_mut::<HudReadability>() = HudReadability { health: 1.5, action_points: 1.0, compass: 1.2 };
+        app.update();
+        let seen = &app.world().resource::<Seen>().0;
+        assert_eq!(seen[..2], [1.5, 1.5]);
+        assert!((seen[2] - 1.8).abs() < 1e-6, "a compass inside the health group: both transforms");
+        assert_eq!(seen[3], 1.0, "outside the marked groups");
+    }
+
     #[test]
     fn live_subtree_scaling_keeps_bottom_anchors_and_default_geometry() {
         let mut app = App::new();

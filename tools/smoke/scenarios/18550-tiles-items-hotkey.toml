@@ -1,0 +1,24 @@
+[[scenario]]
+name = "tiles-items-hotkey"
+source = "[design] pipboy.md section 5.2.1, owner 2026-10-26: behind the switch a hotkey is still assigned by holding its key and left-clicking a row, the panel showing from the file's tiles; the same assignments and refusals as pipboy-hotkey-assign"
+note = "pipboy-hotkey-assign's steps 13 s later, the switch on. The screenshot shows the owner's panel over the tile page with key 3 held."
+areas = ["ui", "hotkeys", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/inventory_menu.rs", "engine/nvf-play/src/pipboy/hotkey_panel.rs", "engine/nvf-play/src/hotkeys.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "0008F216:1,0008ED02:24", NVF_PLAY_TEST_PIPBOY = "25:open,26:page=items,26.5:tab=0,27:point=250:151,28:hotkey=3,29:click=250:151,30.5:hotkey=4,31:click=250:151,32:hotkey=2,32.5:click=250:151,33:hotkey=off,34:tab=4,35:hotkey=5,35.5:click=250:151,36.5:hotkey=off,37:close", NVF_PLAY_TEST_HOTKEYS = "40:tap:4", NVF_PLAY_TEST_TILE_MENUS = "InventoryMenu", NVF_PLAY_TEST_SHOTS = "30:tiles_items_hotkeys.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--hour", "14", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 45
+expect = [
+  "pipboy hotkeys: key 3 held",
+  { text = "tiles: InventoryMenu hotkey panel shown, key 3", label = "the panel shows while key 3 is held" },
+  { re = 'pipboy hotkeys: panel drawn, key 3 chosen', min = 1, label = "behind the switch: the owner's own panel, over the page" },
+  { re = 'hotkeys: slot 3 holds \.357 Magnum Revolver \(0x0008F216\)', label = "behind the switch: a click with 3 held puts the revolver in slot 3" },
+  { re = 'hotkeys: slot 4 holds \.357 Magnum Revolver \(0x0008F216\) \(moved from slot 3\)', label = "behind the switch: with 4 held it moves to slot 4" },
+  { re = 'hotkeys: slot 2 is Ammo Swap: \.357 Magnum Revolver not assigned', label = "behind the switch: key 2 takes no item" },
+  { re = 'hotkeys: .* cannot be hotkeyed', label = "behind the switch: ammunition cannot be hotkeyed" },
+  "pipboy hotkeys: let go",
+  { text = "tiles: InventoryMenu hotkey panel hidden", min = 1, label = "letting go hides it" },
+  { text = "tiles: InventoryMenu Select", count = 0, label = "with a key held a click assigns, it does not select or use" },
+  { text = "InventoryMenu drawn by hand", count = 0, label = "the page stays from its tiles" },
+  { re = 'hotkeys: slot 4: equipped \.357 Magnum Revolver', label = "behind the switch: a tap of 4 after closing equips the revolver" },
+]
+order = [["pipboy hotkeys: key 3 held", "hotkeys: slot 3 holds", "moved from slot 3", "slot 2 is Ammo Swap", "cannot be hotkeyed", "hotkeys: slot 4: equipped"]]

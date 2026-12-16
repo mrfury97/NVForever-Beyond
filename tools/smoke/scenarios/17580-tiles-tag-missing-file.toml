@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-tag-missing-file"
+source = "[design] chargen.md §3.1: missing or cut file keeps the whole hand-built menu and its sheet"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/tag_menu.rs", "engine/nvf-play/src/tiles/selection_menu.rs", "engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "CharGenMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:SetTagSkills:3:0", NVF_PLAY_TEST_TAG_TILES = "0:missing", NVF_PLAY_TEST_CHARGEN = "23:pick:Guns,24:pick:Speech,25:pick:Survival,27:done", NVF_PLAY_TEST_SHOTS = "26:tiles_tag_missing-file.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 31
+expect = [
+  { re = "CharGenMenu drawn by hand: menus\\\\chargen\\\\char_gen_menu\\.xml missing", count = 1, label = "tiles-tag-missing-file: check 1" },
+  { text = "tiles: CharGenMenu drawn from tiles", count = 0, label = "tiles-tag-missing-file: check 2" },
+  { text = "tile menu blur: CharGenMenu", count = 0, label = "tiles-tag-missing-file: check 3" },
+  { text = "chargen: tag-skill menu open", count = 1, label = "tiles-tag-missing-file: check 4" },
+  { text = "chargen: done, tag skills: Guns, Speech, Survival", count = 1, label = "tiles-tag-missing-file: check 5" },
+]

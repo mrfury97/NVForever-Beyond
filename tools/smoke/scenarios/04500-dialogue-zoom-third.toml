@@ -1,0 +1,17 @@
+[[scenario]]
+name = "dialogue-zoom-third"
+source = "docs/design/dialogue-play.md §8.8: from third person the original ends in the same close-up with no player body, the camera having travelled from behind the player, and returns (observed, dialogue-play.md §8.5)"
+note = "As dialogue-zoom with the view in third person from 6 s. The crosshair's line says which view the camera is in. Shots: third_settled.png has no body, third_after.png has it again"
+areas = ["dialogue", "camera"]
+paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/control.rs", "engine/nvf-play/src/player.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONTROL = "6:view", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_SHOTS = "14:third_settled.png,38:third_after.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+run_seconds = 40
+order = [[
+  { text = "crosshair: the third-person camera's line", label = "third person before the conversation" },
+  { text = "crosshair: the eye's view", label = "the camera comes to the eye" },
+  { re = 'dialogue zoom: in on .*third person: the camera at the eye, no body', label = "in the same close-up" },
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation ends" },
+  { text = "crosshair: the third-person camera's line", label = "third person again" },
+  { re = 'dialogue zoom: out from \d+ units: the view is back at vertical (?P<n>[\d.]+)°', range = [59.8, 59.8], label = "the field of view is given back" },
+]]

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "karma-convict"
+source = "owner's playtest list 5 item 22 (killing a convict near the NCR highway patrol station took karma): in the original the player shooting an NCRCF convict dead (LvlNCRCFPowderGangerMelee, Karma -500, Evil) changed no karma (AI observer campaign player_kills 2026-10-19, docs/spec-notes/crime-karma.md §4.1); since #1131 it gives none because the kill reads its own record's karma (0), not its template's"
+note = "a placed convict (0x001543FC, LvlNCRCFPowderGangerMelee) is killed as the player by the script test aid at 14 s, the player standing 600 units away"
+areas = ["crime", "karma"]
+paths = ["crates/fnv-game/src/crime.rs", "engine/nvf-play/src/crime.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:kill:0x001543FC" }
+args = ["--world", "WastelandNV", "--pos=-34146,-28300,6000", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 24
+expect = [
+  { re = 'test aid: the player killed ', label = "the player kills the convict (Game::kill)" },
+  { re = 'crime: karma .* for killing ', count = 0, label = "no karma for killing the Evil convict, as in the original" },
+  { re = 'crime summary: .* 0 murders', label = "no murder" },
+]

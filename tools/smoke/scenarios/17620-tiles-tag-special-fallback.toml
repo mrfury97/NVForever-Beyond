@@ -1,0 +1,17 @@
+[[scenario]]
+name = "tiles-tag-special-fallback"
+source = "[design] chargen.md §3.1: AddSPECIALPoints uses the same menu code and keeps its hand-built attributes page"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/tag_menu.rs", "engine/nvf-play/src/tiles/selection_menu.rs", "engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "CharGenMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:AddSPECIALPoints:1", NVF_PLAY_TEST_CHARGEN = "22:done,23:raise:Charisma,25:done", NVF_PLAY_TEST_SHOTS = "21:tiles_tag_special_open.png,24:tiles_tag_special_done.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 29
+expect = [
+  { text = "chargen: attributes menu open", count = 1, label = "tiles-tag-special-fallback: check 1" },
+  { text = "tiles: CharGenMenu", count = 0, label = "tiles-tag-special-fallback: check 2" },
+  { text = "CharGenMenu drawn by hand", count = 0, label = "tiles-tag-special-fallback: check 3" },
+  { text = "tile menu blur:", count = 0, label = "tiles-tag-special-fallback: check 4" },
+  { text = "chargen: Done refused: 1 points left", count = 1, label = "tiles-tag-special-fallback: check 5" },
+  { text = "chargen: Charisma raised; 0 points left", count = 1, label = "tiles-tag-special-fallback: check 6" },
+  { re = "chargen: done, attributes: Charisma \\d+ -> \\d+", count = 1, label = "tiles-tag-special-fallback: check 7" },
+]

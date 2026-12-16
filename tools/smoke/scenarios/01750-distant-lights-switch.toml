@@ -1,0 +1,29 @@
+[[scenario]]
+name = "distant-lights-switch"
+source = "[design, #3013] docs/design/graphics-enhanced.md §3.22 Distant lights at night, Switching (engine/nvforever/src/distant_lights.rs): the settings page's Distant lights row switched on while the game runs at Goodsprings 22:00 turns the glows on and their pipeline compiles; switched off again later it drops them, without a rendering, validation or pipeline error; the exit summary is logged as it was on"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/distant_lights.rs", "engine/nvforever/src/distant_lights.wesl", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "10:12,22:24", NVF_PLAY_TEST_SETTINGS = "11:distant-lights,23:distant-lights" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "22"]
+run_seconds = 28
+order = [[
+  "settings: distant-lights on",
+  { text = "distant lights: on (reach 12 cells, cap 400)", label = "the row turns the distant lights on in play" },
+  "settings: distant-lights off",
+  { text = "distant lights: off", label = "and off again: the glows are dropped" },
+  { re = 'distant lights summary: (?P<n>\d+) cells listed', range = [1, 2000], label = "the exit summary: cells listed while they were on" },
+]]
+expect = [
+  { re = 'graphics: .*distant lights', label = "the graphics line names the distant lights while on" },
+  { re = 'distant lights summary: .*?, (?P<n>\d+) glow statics, ', range = [1, 100000], label = "statics whose model glows were found while the row was on" },
+  { re = 'distant lights summary: .*?, (?P<n>\d+) drawn at most', range = [1, 400], label = "glows were drawn while the row was on" },
+  { re = 'distant lights pipeline \d+ ready', label = "the glows' pipeline compiled and is ready after the row turned them on" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error while the distant lights come and go" },
+  { text = "Shader validation error", label = "a glow shader that does not validate while the distant lights come and go" },
+  { text = "Validation Error", label = "a graphics API validation error while the distant lights come and go" },
+  { text = "failed and will not be tried again", label = "the glows' pipeline failed for good while switching" },
+  { text = "panicked", label = "a panic while the distant lights come and go" },
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

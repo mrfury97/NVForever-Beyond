@@ -1,0 +1,15 @@
+[[scenario]]
+name = "voice-sloan-unrecorded"
+source = "issue #6810: the reports' missing voice files at Sloan were Snuffles' GREETING 0x00140E1F, a written dog sound, which no voice folder of the archives holds (his voice type VoiceDoNotRecordF has no folder); a response no voice has a file of is now no missing file (fnv-voice VoiceBank::recorded), and one that has a file elsewhere still is"
+note = "Sloan from the new-game state (vFreeformSloan variable 3 is 0, so Snuffles' line is the crippled one): at 3 s Snuffles says his GREETING to the player, at 8 s a quarry worker (QJWorkerCM03, MaleAdult01Default) says his; vDialogueSloanGeneric's lines are recorded for MaleAdult01Default and MaleAdult08 only"
+areas = ["audio"]
+paths = ["crates/fnv-voice/src/bank.rs", "crates/fnv-voice/src/index.rs", "crates/fnv-voice/src/path.rs", "engine/nvf-play/src/voice.rs", "engine/nvforever/src/reports/anomaly.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:say_to:QJSnufflesRef:player:GREETING,8:say_to:0x000E8577:player:GREETING" }
+args = ["--world", "WastelandNV", "--pos=-29745,7000,6200", "--heading", "0", "--play", "--hour", "12", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = 'voice: \S+ line 0x00140E1F response 1 has no recording in any voice', label = "Snuffles' GREETING (a written sound) is a line never recorded" },
+  { re = 'voice: playing \S+\\maleadult01default\\vdialogues_greeting_\S+ \(\S+ s\) 0x000E8577 line', label = "the worker's line plays from his voice's folder" },
+  { text = 'voice: no file for', count = 0, label = "no line without the file its voice has" },
+  { re = 'voice summary: \d+ responses started with a file, 0 without one, .* (?P<n>\d+) with no recording in any voice', range = [1, 100], label = "counted apart at exit" },
+]

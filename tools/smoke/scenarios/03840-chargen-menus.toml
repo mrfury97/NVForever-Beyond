@@ -1,0 +1,27 @@
+[[scenario]]
+name = "chargen-menus"
+source = "CLAUDE.md: after changes to the name, tag-skill or trait menus (docs/spec-notes/chargen.md §7)"
+areas = ["chargen", "menus"]
+paths = ["engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/chargen/name.rs", "engine/nvf-play/src/chargen/draw.rs", "crates/fnv-game/src/chargen.rs", "engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/tiles/selection_menu.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "3:menu:1051,8:menu:1048,13:menu:1084", NVF_PLAY_TEST_CHARGEN = "5:clear,5.1:done,5.2:type:Courier Six,6:done,10:pick:Lockpick,10.1:done,10.2:pick:Guns,10.3:pick:Speech,10.4:pick:Survival,10.5:pick:Lockpick,10.6:pick:Survival,11:done,15:pick:Four Eyes,15.2:pick:Early Bird,15.4:pick:Wild Wasteland,16:done" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 20
+order = [[
+  "Ok refused: no name",
+  'done, name "Courier Six"',
+  "Done refused: 1 of 3 skills tagged",
+  "Survival refused",
+  "done, tag skills: Guns, Speech, Survival",
+  "Wild Wasteland refused",
+  "done, traits: Early Bird, Four Eyes",
+]]
+expect = [
+  { text = "ui sounds: tag skills row or button picked: UIMenuPrevNext", label = "a skill tagged or untagged (list 5 item 41)" },
+  { text = "ui sounds: tag skills refused: UIMenuCancel", label = "Done or a fourth tag refused" },
+  { text = "ui sounds: tag skills accepted: UIMenuOK", label = "Done" },
+  { text = "ui sounds: traits row or button picked: UIMenuPrevNext", label = "a trait taken (list 5 item 42)" },
+  { text = "ui sounds: traits refused: UIMenuCancel", label = "a third trait refused" },
+  { text = "ui sounds: traits accepted: UIMenuOK", label = "Done" },
+]
+manual = "with the owner's load order (Old World Blues in it) the trait menu has 16 rows"

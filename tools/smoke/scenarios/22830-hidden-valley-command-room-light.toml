@@ -1,0 +1,20 @@
+[[scenario]]
+name = "hidden-valley-command-room-light"
+source = "issue #6108 (player report): McNamara's command room in the Hidden Valley bunker (room 000E3499) was lit seen from the corridor (room 000E3498) and went dark once the camera stepped in. With an authored set on the war room's metal, every authored surface reflected the camera's one cube, the analytic room of the room the eye was in: from the corridor its small lit box, from inside the large dim one. Each room near the eye now has a reflection probe of its own box and lamps (engine/nvforever/src/reflection_sky/room_probes.rs)"
+note = "HiddenValley02 0x000D7505 at 12:00, the command door 000AD632 opened by the console: the camera stands in the corridor 34 units short of the portal 000E34B0 (2336, -2144) looking south into the command room, 36 units past it with the same view, and back. NVF_PLAY_TEST_PBR_MOUNT_PACK mounts generated authored sets (no game shape uses them) so the reflection cube and the probes are made; the pictures change only with a pack on the war room's textures (2026-12-11, a local metallic set on EnclaveBase01-04Quad and EnclaveWalkways01 by --mod-layer: the lower middle of the frame, mean green 39.4 before the step and 45.4 after on main, 41.3 and 41.2 with the room probes). Frames in target/smoke"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/rooms.rs", "engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/reflection_sky/**", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvf-assets/src/reflection_room.rs"]
+env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "hv-probes-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_CONSOLE = "5:000AD632.setopenstate 1;5.3:close", NVF_PLAY_TEST_LOOK = "7.1:180:-8,10.1:180:-8,14.1:180:-8", NVF_PLAY_TEST_GOTO = "7:2336:-2110:15600,10:2336:-2180:15600,14:2336:-2110:15600", NVF_PLAY_TEST_SHOTS = "9:hv_command_corridor.png,13:hv_command_inside.png,17:hv_command_back.png" }
+args = ["--cell", "HiddenValley02", "--pos=2336,-1950,15600", "--heading", "180", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 19
+expect = [
+  { re = 'rooms: 000D7505: camera in room 000E3498', label = "the camera starts in the corridor" },
+  { re = 'rooms: 000D7505: camera in room 000E3499', label = "and steps into the command room" },
+  { re = 'reflection sky: room probes in 000D7505: \d+ rooms \(000E3498, [^)]*000E3499', label = "from the corridor the command room has a probe of its own" },
+  { re = 'reflection sky: room probes in 000D7505: \d+ rooms \(000E3499, [^)]*000E3498', label = "from inside the corridor keeps its probe" },
+  { re = 'reflection sky: room probe 000E3499 in 000D7505: box 1552 x 1552 x 832 game units', label = "the command room's probe holds the command room's box" },
+  { re = 'reflection sky summary: .*room probes: [1-9]\d* fills, at most \d+ at once', label = "the summary counts the probes' fills" },
+]
+forbid = [
+  { text = "panicked", label = "a panic" },
+]

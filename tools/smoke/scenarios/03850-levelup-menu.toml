@@ -1,0 +1,46 @@
+[[scenario]]
+name = "levelup-menu"
+source = "the level-up menu (docs/spec-notes/levelup.md §7): both pages by the test aid, Intense Training's attributes page, then advlevel at the console"
+areas = ["levelup", "menus"]
+paths = ["engine/nvf-play/src/levelup.rs", "engine/nvf-play/src/levelup/**", "crates/fnv-game/src/levelup.rs", "crates/fnv-game/src/perks.rs", "engine/nvf-play/src/chargen/lists.rs", "crates/fnv-game/src/functions/ui.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_LEVELUP = "16:advance,17:continue,17.5:raise:Science:5,18:lower:Science,18.5:lower:Barter,19:raise:Guns:30,20.5:continue,21:pick:Intense Training,21.2:pick:Intense Training,21.4:pick:Intense Training,22.5:back,23:continue,23.5:pick:Junk Rounds,23.7:pick:Intense Training,24:done,31:raise:Medicine:30,32:done", NVF_PLAY_TEST_CHARGEN = "25.5:done,26:raise:Charisma,26.3:raise:Luck,26.6:lower:Charisma,26.9:raise:Charisma,28:done", NVF_PLAY_TEST_CONSOLE = "29:advlevel", NVF_PLAY_TEST_SHOTS = "18.2:levelup_skills.png,22:levelup_perks.png,25.2:levelup_attributes.png,27.5:levelup_attributes_done.png,31.5:levelup_level3.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 35
+order = [[
+  { re = 'levelup: menu open, level 2, \d+ skill points, perk due' },
+  { re = 'levelup: Continue refused: \d+ points left' },
+  { re = 'levelup: Science \d+ -> \d+' },
+  "levelup: Barter lower refused",
+  "levelup: Guns raise refused",
+  { re = 'levelup: skills .*Science \+4.*; perks page: \d+ perks listed, \d+ can be taken' },
+  "levelup: Intense Training chosen",
+  "levelup: Intense Training given back",
+  "levelup: back to the skills",
+  "levelup: Junk Rounds refused",
+  "script: menu 1027 done; menu 1048 opened in its place",
+  { re = 'levelup: done, level 2: skills .*Science \+4.*; perk Intense Training' },
+  "script: Generic stage 101 set",
+  "chargen: attributes menu open, points: 1 (7 rows)",
+  "chargen: Done refused: 1 points left",
+  "chargen: Charisma raised; 0 points left",
+  "chargen: Luck raise refused; 0 points left",
+  "chargen: Charisma lowered; 1 points left",
+  "chargen: Charisma raised; 0 points left",
+  { re = 'chargen: done, attributes: Charisma \d+ -> \d+' },
+  { re = 'levelup: menu open, level 3, \d+ skill points, perk not due' },
+  { re = 'levelup: done, level 3: skills Medicine \+\d+; perk none' },
+]]
+expect = [
+  { text = "ui sounds: level up opened: MUSSuccess", label = "the level-up screen's music" },
+  { text = "ui sounds: level up value raised: UIMenuPrevNext", label = "a + clicked" },
+  { text = "ui sounds: level up value lowered: UIMenuPrevNext", label = "a - clicked" },
+  { text = "ui sounds: level up refused: UIMenuCancel", label = "Continue with points left" },
+  { text = "ui sounds: level up category changed: UIMenuOK", label = "Continue to the perks, Back" },
+  { text = "ui sounds: level up row or button picked: UIMenuPrevNext", label = "a perk taken" },
+  { text = "ui sounds: level up accepted: UIMenuOK", label = "Done", count = 2 },
+  { text = "ui sounds: tag skills value raised: UIMenuPrevNext", label = "an attribute's + clicked" },
+  { text = "ui sounds: tag skills accepted: UIMenuOK", label = "the attributes page's Done" },
+  { text = "console: AdvancePCLevel >> level 3", label = "advlevel at the console" },
+  { text = "levelup: menu closed", label = "the level-up menu gives way to the attributes page" },
+]
+manual = "the screenshots levelup_skills.png, levelup_perks.png, levelup_attributes.png, levelup_attributes_done.png and levelup_level3.png in the run's folder against the owner's (kept privately)"

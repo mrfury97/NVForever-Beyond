@@ -1,0 +1,65 @@
+[[scenario]]
+name = "rtgi-live-torch-sweep"
+source = "[design, #3009] 8L full lane, paced: as rtgi-live-torch-ring with a near ring of one batch (test aid NVF_PLAY_DEBUG_RTGI_LIVE_RING=1, which leaves Doc Mitchell's house a far set), a batch every 0.5 s (test aid NVF_PLAY_DEBUG_RTGI_LIVE_PACE) and the player turned 90 deg/s for 1 s from the frame the far sweep is said unfinished after the ring (test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH_TURN), the Pip-Boy light on at 6 s and off at 20 s: the far set nonempty; a turn accepted while far points are left, counted before the turn was applied; the sweep keeping its place across it, serving far points after it and finishing while the light is still on; then the closing, its check, the gate, the quiet window and the verdict as there"
+note = "needs NVF_SMOKE_DEV_AIDS and a GPU with ray queries and timestamps; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The turn's lights are many (one about every other frame while it turns): the counts of lights are not judged, the sweep's own line says how many turns it took and the far points served after the first. A run whose verdict is INCONCLUSIVE (some active frame without a plausible measure, none over 1.0 ms) is recorded as FAIL-by-timing: read its verdict line."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_collect/capture.rs", "engine/nvforever/src/rtgi_collect/assemble.rs", "engine/nvf-rtgi-live/src/**",
+  "engine/nvforever/src/flashlight.rs", "engine/nvf-play/src/flashlight.rs", "engine/nvf-play/src/player.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_LIVE_CHECK = "1", NVF_PLAY_DEBUG_RTGI_LIVE_LINES = "1", NVF_PLAY_DEBUG_RTGI_LIVE_TRANSIENT = "full", NVF_PLAY_DEBUG_RTGI_LIVE_RING = "1", NVF_PLAY_DEBUG_RTGI_LIVE_PACE = "0.5", NVF_PLAY_DEBUG_RTGI_LIVE_TORCH = "6:20", NVF_PLAY_DEBUG_RTGI_LIVE_TORCH_TURN = "90", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 70
+order = [[
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: ready', label = "the points made (sweep)" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH: [0-9A-F]{8} visit 0: the Pip-Boy light on \d', label = "the Pip-Boy light on after the points are made (sweep)" },
+], [
+  { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted, bound before the screen lifts', label = "the house lit at its entry (sweep)" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH: [0-9A-F]{8} visit 0: the Pip-Boy light on \d', label = "the Pip-Boy light on (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: light 1 accepted in frame \d+: the Pip-Boy light came, \d+ lamps', label = "light 1, accepted at once (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: light 1 \(accepted in frame \d+\) first batch in frame \d+, [0-3] frames after: [1-9]\d* ring points, \d+ far points; ring [1-9]\d* ids, far set [1-9]\d* points$', label = "its first batch within 3 real frames, the far set nonempty (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: ring of light 1 done in frame \d+; the far sweep unfinished: [1-9]\d* far points left, cursor \d+ of \d+$', label = "the ring whole, the far sweep unfinished (sweep)" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH_TURN: [0-9A-F]{8} visit 0: the far sweep unfinished after the ring: [1-9]\d* far points left', label = "the turn begins on the unfinished sweep (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: light \d+ accepted in frame \d+: the Pip-Boy light turned, ', label = "a turn accepted (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: light \d+ \(the Pip-Boy light turned\) during the sweep: [1-9]\d* far points left, cursor \d+ of \d+, pass \d+; the ring starts again', label = "the turn taken while far points were left (counted before it was applied) (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: sweep done in frame \d+: every point at light \d+, \d+ frames, \d+ passes, [1-9]\d* lights during it of which [1-9]\d* turned, [1-9]\d* far points served after the first turn$', label = "the same sweep finished, far points served after the turn (sweep)" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH: [0-9A-F]{8} visit 0: the Pip-Boy light off \d', label = "the Pip-Boy light off, after the sweep is done (sweep)" },
+  { re = "rtgi live: [0-9A-F]{8} visit 0: light \\d+ accepted in frame \\d+: the Pip-Boy light went, \\d+ lamps, the entry's light again$", label = "the light off, the entry's light again, at once (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: closing sweep begins: [1-9]\d* touched points, light \d+$', label = "the closing sweep of what was touched (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: closing sweep done in frame \d+: [1-9]\d* points in [1-9]\d* frames$', label = "the closing sweep done (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: the 20 s after the closing sweep \(light \d+\): 0 batches$', label = "no batch in the fixed 20 s after the closing sweep (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient verdict: PASS: ring check PASS, closing check PASS, budget PASS \(0 of [1-9]\d* without a measure, 0 over 1\.0 ms, max [\d.]+ ms\), quiet 0 batches \(light \d+\)$', label = "the verdict, after the checks, the drain and the window (sweep)" },
+], [
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: closing sweep done in frame \d+', label = "the closing sweep done (before its check) (sweep)" },
+  { re = "rtgi live: check: [0-9A-F]{8} visit 0 closing \\(light \\d+\\): PASS: coverage [1-9]\\d* touched, \\d+ written, 0 missed, 0 mismatched; .*the entry's light: within 1 % at p95 and 5 % at most: yes$", label = "every touched point solved again, the entry's volume again (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient verdict: ', label = "the verdict after the closing's check (sweep)" },
+]]
+expect = [
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: ready', count = 1, label = "the points made beside the texture, once (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: light 1 \(accepted in frame \d+\) first batch in frame \d+, (?P<n>\d+) frames after: ', range = [0, 3], label = "light 1's first batch within 3 real frames of its acceptance (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: light 1 \(accepted in frame \d+\) first batch .*; ring \d+ ids, far set (?P<n>\d+) points$', range = [1, 1000000], label = "the far set nonempty at the ring of one batch (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: episode begins', count = 1, label = "one episode (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient: closing sweep begins', count = 1, label = "one closing attempt (sweep)" },
+  { re = 'rtgi live: test aid NVF_PLAY_DEBUG_RTGI_LIVE_TORCH_TURN: [0-9A-F]{8} visit 0: the far sweep unfinished after the ring', count = 1, label = "the turn begun once (sweep)" },
+  { re = 'rtgi live: check: ', count = 2, label = "two checks, no other (sweep)" },
+  { re = 'rtgi live: check: [0-9A-F]{8} visit 0 ring \(light 1\): PASS: ring [1-9]\d* ids, \d+ written, 0 missed, 0 mismatched, 0 skipped, 0 stray texels, 0 fixed channels wrong, 0 not finite; near changed (?P<n>\d+) \(', range = [1, 65536], label = "every ring point written as the books say, near points changed (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient gate: ', count = 1, label = "one gate line (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient gate: PASS: [1-9]\d* active frames, GPU max [\d.]+ ms, p95 [\d.]+ ms, 0 without a timestamp, 0 over 1\.0 ms$', count = 1, label = "every active frame measured, none over 1.0 ms (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient gate: PASS: \d+ active frames, GPU max (?P<n>[\d.]+) ms', range = [0.0, 1.0], label = "the most GPU of a measured active frame (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit 0: transient verdict: ', count = 1, label = "one verdict (sweep)" },
+  { re = 'rtgi live: in this run \d+ lights accepted, 0 rounds, [1-9]\d* batches, 2 readbacks;', count = 1, label = "the exit's line: no 8a2 round, both checks read back (sweep)" },
+]
+forbid = [
+  { re = 'rtgi live: check: .*(FAIL|INCOMPLETE)', label = "a check failed or not read back (sweep)" },
+  { re = 'rtgi live: (?!.*order upload refused).*refused', label = "live updates or the transient lane refused (a refused order upload is tried again, and the gates judge the retry) (sweep)" },
+  { text = "transient gate: INCOMPLETE", label = "the visit let go before its closing (sweep)" },
+  { re = 'transient verdict: (FAIL|INCONCLUSIVE)', label = "the verdict failed, or its timing was not wholly measured (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit \d+: transient: the sweep begun at light \d+ left unfinished', label = "the sweep not finished before the light went off (sweep)" },
+  { re = 'rtgi live: [0-9A-F]{8} visit \d+: round \d+ begins', label = "an 8a2 round in the lane's episode (sweep)" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the house falls back to the stock light (sweep)" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (torch sweep)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the lane's work (torch sweep)" },
+  { text = "GPU validation error", label = "a validation error with the lane's work (torch sweep)" },
+]

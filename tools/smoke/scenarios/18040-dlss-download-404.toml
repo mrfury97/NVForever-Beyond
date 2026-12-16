@@ -1,0 +1,16 @@
+[[scenario]]
+name = "dlss-download-404"
+source = "#2250, docs/dlss.md \"Download DLSS…\": the archive's address answering 404 fails the download with the status, nothing written"
+note = "The runner's loopback server (serve) answers every request 404; NVF_DLSS_DOWNLOAD_URL points the download at it. NVF_DLSS_DIR names target/smoke-dlss-404 (no DLSS file in it). Off Windows the row does not offer it. Its own NVFOREVER_HOME"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss_download/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/settings.rs", "tools/smoke/smoke/runner.py"]
+serve = { status = 404 }
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlss-download-404-home", NVF_DLSS_DIR = "{repo}/target/smoke-dlss-404", NVF_DLSS_PRELOAD = "0", NVF_DLSS_DOWNLOAD_URL = "{serve}/streamline-sdk-v2.14.16.zip", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:20", NVF_PLAY_TEST_SETTINGS = "9:upscaler=Download DLSS...", NVF_PLAY_TEST_DLSS_DOWNLOAD = "accept" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "off", "--no-voice", "--no-lodgen"]
+run_seconds = 23
+expect = [
+  { re = '(DLSS download: licence accepted|settings: upscaler Download DLSS\.\.\. not taken)', label = "accepted (Windows)" },
+  { re = '(DLSS download: failed: the server answered HTTP 404; nothing written|settings: upscaler Download DLSS\.\.\. not taken)', label = "a 404: failed with the status, nothing written" },
+  { re = '(DLSS download: result shown \(failed\)|settings: upscaler Download DLSS\.\.\. not taken)', label = "the dialog shows the failure" },
+]
+forbid = [{ text = "DLSS download: installed in", label = "anything installed" }, { re = 'DLSS download: \d+ entries', label = "an archive read from a 404" }, { text = "is not an http address on this machine", label = "the loopback address refused" }, { text = "panicked", label = "a panic" }, { text = "Validation Error", label = "a Vulkan validation error" }]

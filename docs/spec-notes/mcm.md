@@ -182,3 +182,15 @@ at 6 s, the pointer aid (`NVF_PLAY_TEST_POINTER`, interface units) on MCM's line
   the row reads `_value 0` with its box cleared. The setting is kept in the mod's INI
   (SetModINI): the next run started from 0 and the click set 1. Smoke scenario
   `pause-mods-page-set-value` repeats this on the owner's plain MCM install.
+
+## 6. The blank Mods page's regression suite (issue #7901)
+
+The Mods page went blank nine times for nine reasons (#2298, #2944, #3283/#4722, #3916 twice,
+#5446, #5900, #6455, #6798). `engine/nvf-play/src/pause/mods_page_regressions.rs` has one
+test per reason, each asserting what the page shows (MCM's window open, the listed mods' rows,
+a mod's options on their rows, the pause column drawn). It needs no game data: the stand-in
+load order (an `MCM` quest, an MCM mod in Just Assorted Mods' way, an MCM Extender-style JSON
+loop) and the menu files (the original's start menu shape, MCM's window injected by a UIO
+list, a Vanilla UI Plus-style `_Has360Controller`) are written for the tests in the shapes
+this note describes [design]. The table at the top of that file maps each test to its report
+and the pull request that fixed it.

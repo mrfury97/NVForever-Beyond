@@ -1,0 +1,15 @@
+[[scenario]]
+name = "sharp-font-loading"
+source = "[design] docs/design/sharp-interface.md: the loading screen's tip in the sharp letters, on its band, wrapped inside the LSCT's box"
+note = "loading-screen-look's run with Menu Font Sharp set during a pause at 2-3.5 s; the door at 8.5 s, after Ringo's greeting (its line stands still through the pause, so it runs past loading-screen-look's 5 s); the door's loading screen is shot (sharp-font-loading.png) for a look by eye"
+areas = ["loading"]
+paths = ["engine/nvf-play/src/loading_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT = "1:call:0x00109040:Unlock", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "2:3.5", NVF_PLAY_TEST_SETTINGS = "2.5:menu-font=Sharp", NVF_PLAY_TEST_FACE = "7.5:0010903F", NVF_PLAY_TEST_ACTIVATE = "8.5", NVF_PLAY_TEST_LOADING_SHOT = "sharp-font-loading.png" }
+args = ["--cell", "GSGasStation", "--play", "--no-voice", "--hour", "9", "--no-dialogue-look"]
+run_seconds = 24
+order = [[
+  "settings: menu-font Sharp",
+  "loading screen up: … for worldspace 000DA726",
+  "test aid: loading screen screenshot",
+  "loading screen down after",
+]]

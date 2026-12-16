@@ -57,8 +57,48 @@ impl Cache {
     /// CacheUIRange, "Index 0 to 10"]: only the entries there, so a script's huge range
     /// costs no more than the cache holds [design].
     fn indices_in(&self, key: &str, start: f64, end: f64) -> Vec<i64> {
+        let t0 = probe::on().then(std::time::Instant::now);
         let (s, e) = (start as i64, end as i64);
-        self.indices(key).into_iter().filter(|i| (s..=e).contains(i)).collect()
+        let out: Vec<i64> = self.indices(key).into_iter().filter(|i| (s..=e).contains(i)).collect();
+        if let Some(t0) = t0 {
+            probe::count(self.entries.len(), self.entries.keys().filter(|(c, _)| c == key).count(), out.len(), t0.elapsed().as_nanos() as u64);
+        }
+        out
+    }
+}
+
+/// Range query counters for the span profile (#7561): queries, entries scanned (every
+/// cache's), entries of the asked cache, indices out, nanoseconds, and the most entries
+/// held at once. Counted only after [`probe::enable`].
+pub mod probe {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+    static ON: AtomicBool = AtomicBool::new(false);
+    pub const N: usize = 6;
+    static C: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+
+    /// Count from now on.
+    pub fn enable() {
+        ON.store(true, Relaxed);
+    }
+
+    #[inline]
+    pub fn on() -> bool {
+        ON.load(Relaxed)
+    }
+
+    pub(super) fn count(scanned: usize, own: usize, out: usize, ns: u64) {
+        C[0].fetch_add(1, Relaxed);
+        C[1].fetch_add(scanned as u64, Relaxed);
+        C[2].fetch_add(own as u64, Relaxed);
+        C[3].fetch_add(out as u64, Relaxed);
+        C[4].fetch_add(ns, Relaxed);
+        C[5].fetch_max(scanned as u64, Relaxed);
+    }
+
+    /// The sums since the last call (the last a maximum), each reset to 0.
+    pub fn take() -> [u64; N] {
+        std::array::from_fn(|i| C[i].swap(0, Relaxed))
     }
 }
 
@@ -254,4 +294,50 @@ fn queue(g: &mut Game, lname: &str, args: &[XVal]) -> Option<XVal> {
         }
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cache of `own` entries under "mine" and `other` under other caches.
+    fn filled(own: i64, other: i64) -> Cache {
+        let t = fnv_ui::Ui::new().screen();
+        let mut c = Cache::default();
+        for i in 0..own {
+            c.entries.insert(("mine".into(), i), t);
+        }
+        for i in 0..other {
+            c.entries.insert((format!("other{}", i % 16), i), t);
+        }
+        c
+    }
+
+    #[test]
+    fn a_range_holds_only_its_own_cache_in_order() {
+        let c = filled(20, 500);
+        assert_eq!(c.indices_in("mine", 5.0, 9.0), vec![5, 6, 7, 8, 9]);
+        // Reversed bounds hold nothing [design: `(s..=e)`].
+        assert!(c.indices_in("mine", 9.0, 5.0).is_empty());
+        assert!(c.indices_in("nobody", 0.0, 100.0).is_empty());
+    }
+
+    /// #7561: how a range's time grows with other caches' entries at a fixed range size.
+    /// Run: `cargo test --release -p fnv-game ui_cache::tests::range_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing printout, not a check"]
+    fn range_time_by_unrelated_entries() {
+        for other in [0, 100, 1_000, 10_000, 100_000] {
+            let c = filled(64, other);
+            let runs = 2_000;
+            let t0 = std::time::Instant::now();
+            let mut n = 0;
+            for _ in 0..runs {
+                n += std::hint::black_box(c.indices_in(std::hint::black_box("mine"), 8.0, 23.0)).len();
+            }
+            let us = t0.elapsed().as_secs_f64() * 1e6 / f64::from(runs);
+            assert_eq!(n, 16 * runs as usize);
+            println!("range of 16 in a cache of 64, {other} other entries: {us:.3} us a query");
+        }
+    }
 }

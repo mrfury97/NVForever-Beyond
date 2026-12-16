@@ -1,0 +1,14 @@
+[[scenario]]
+name = "combat-bound"
+source = "owner request 2026-10-16: melee NPCs close on a gunman from cover to cover, or charge when there is none (docs/design/combat-ai.md §14.4)"
+note = "six NCR troopers with no weapons drawn put about 2,500 units south of the player, who draws a gun at 3 s; StartCombat sets them on the player at 5 s"
+areas = ["combat"]
+paths = ["engine/nvforever/src/combat_stance.rs", "engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/combat_tactics.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "3:weapon", NVF_PLAY_TEST_SCRIPT = "3:moveto:0x000F36F5:player:-400:-2500:0,3:moveto:0x000F36F6:player:-200:-2550:0,3:moveto:0x0015CE0A:player:0:-2500:0,3:moveto:0x0015CE08:player:200:-2550:0,3:moveto:0x000FCEB1:player:400:-2500:0,3:moveto:0x000FD572:player:600:-2450:0,5:combat:0x000F36F5:player,5:combat:0x000F36F6:player,5:combat:0x0015CE0A:player,5:combat:0x0015CE08:player,5:combat:0x000FCEB1:player,5:combat:0x000FD572:player" }
+args = ["--cell", "Goodsprings", "--pos=-43200,72000,7000", "--play", "--hour", "12", "--no-voice", "--actor-weapons", "none"]
+run_seconds = 60
+expect = [
+  { re = 'npc combat: .* (bounds to cover .* nearer the player|charges the player across open ground)', label = "a trooper bounds to cover or charges the player" },
+  { re = 'npc stance summary: .*?(?P<b>\d+) bounds to cover, (?P<c>\d+) charges', label = "bounds and charges in the stance summary" },
+]
+forbid = [{ re = "npc combat: .* blocks the player's blow", label = "a fighter blocks against a gunman" }]

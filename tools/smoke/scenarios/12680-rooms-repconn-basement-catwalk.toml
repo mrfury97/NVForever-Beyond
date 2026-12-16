@@ -1,0 +1,16 @@
+[[scenario]]
+name = "rooms-repconn-basement-catwalk"
+source = "issue #6938 (player report R-3YKB37DX; docs/spec-notes/level-design.md §3.1): in the REPCONN basement the camera on the catwalk stands where the hall's room box 0008D54B and the catwalk's 000CD148 overlap; only the hall's portals were followed, so the rooms past the catwalk were culled and the fog colour showed through"
+note = "RocketLabBasement 0x0007EA61, the report's spot (-1266, -2756, 8129) looking south along the catwalk (portals 000CD162 to 000CD815 and 000CD163 to 000CD150 ahead). Before the fix the log read 'camera in room 0008D54B, 1 of 22 rooms in view'. Unseen, so the Nightkin stay where they are; one frame in target/smoke (repconn_basement_catwalk.png)"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/rooms.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SHOTS = "9:repconn_basement_catwalk.png" }
+args = ["--cell", "RocketLabBasement", "--pos=-1266,-2756,8129", "--heading", "180", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { re = 'rooms: 0007EA61: 22 rooms, \d+ portals', label = "the basement's rooms are read" },
+  { re = 'rooms: 0007EA61: camera in room 0008D54B, (?P<n>\d+) of 22 rooms in view.*, camera also in room 000CD148', range = [3, 22], label = "the camera is in the hall and the catwalk; the rooms past the catwalk are in view" },
+]
+forbid = [
+  { re = 'rooms: 0007EA61: camera in room 0008D54B, 1 of 22 rooms in view', label = "never the hall's room alone from the catwalk (#6938)" },
+]

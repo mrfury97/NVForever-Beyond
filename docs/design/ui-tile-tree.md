@@ -312,7 +312,8 @@ at the same view size). That is the work of each migration task, not guessed up 
      keep this default (owner-review.md). The policy is one constant,
      `tiles/vanilla.rs::DEFAULT_PIPBOY_MENUS`, to keep reverting it small.
      Other menus' defaults are unchanged: StartMenu's Mods page stays on unless the
-     list names `-StartMenu` (#976); the other page renderers remain opt-in.
+     list names `-StartMenu` (#976), also when it names `StartMenu` too (#7552); the other
+     page renderers remain opt-in.
      `HUDMainMenu` (T12), `MessageMenu` and `QuantityMenu` (T15a), `SleepWaitMenu` (T15b) and
      `ContainerMenu` (T15c, a candidate: barter-menu.md §8; its prompt follows from
      `QuantityMenu`'s file with no switch of its own, while the container is so drawn) are

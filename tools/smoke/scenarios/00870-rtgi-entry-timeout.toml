@@ -1,0 +1,46 @@
+[[scenario]]
+name = "rtgi-entry-timeout"
+source = "[design, #3009] docs/design/rtgi-entry.md \"Late admission\": with the entry's switch on and its hold forced to a millisecond (test aid NVF_PLAY_DEBUG_RTGI_ENTRY_LIMIT), Doc Mitchell's house is not solved within it: the screen lifts at the hold with the stock light (the warm empty texture bound under it), the solve goes on, and the volume replaces the empty texture in play and fades in from its first draw, the view keeping its bindings. Before late admission this was a refusal for the visit"
+note = "needs NVF_SMOKE_DEV_AIDS (an nvforever built with --features dev-aids reads the switch) and a GPU with ray queries; run with NVF_PIPELINE_MANIFEST=0 while the GPU crash at start stands. The refusal at the give-up limit is rtgi-entry-give-up's."
+requires = ["NVF_SMOKE_DEV_AIDS"]
+areas = ["renderer", "graphics"]
+paths = [
+  "engine/nvforever/src/rtgi_volume.rs", "engine/nvforever/src/rtgi_volume/entry*", "engine/nvforever/src/rtgi_volume/entry/**", "engine/nvforever/src/rtgi_volume/gpu.rs",
+  "engine/nvforever/src/rtgi_volume/admit.rs", "engine/nvforever/src/rtgi_volume/plan.rs", "engine/nvforever/src/rtgi_collect*", "engine/nvforever/src/rtgi_collect/**",
+  "engine/nvf-rtgi-live/src/**", "engine/nvf-play/src/loading.rs",
+]
+env = { NVF_PLAY_DEBUG_RTGI_ENTRY = "1", NVF_PLAY_DEBUG_RTGI_ENTRY_LIMIT = "0.001", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+order = [
+  [
+    "rtgi entry: on, each interior lit under its loading screen within 0.001 s",
+    { re = 'rtgi entry: [0-9A-F]{8} visit 0: the screen lifted at the limit of 0\.001 s; the room is still being solved', label = "the screen let go at the hold, still solving" },
+    { re = 'rtgi: cell [0-9A-F]{8}, revision 2: a solved texture of \[\d+, \d+, \d+\] bound', label = "the late volume replaces the empty texture" },
+    { re = 'rtgi entry: [0-9A-F]{8} visit 0: admitted late, \d+ ms after the screen lifted; fading in over 1\.50 s', label = "admitted late, drawn, fading in" },
+    { re = 'rtgi entry: [0-9A-F]{8} visit 0: faded in after [\d.]+ s \(\d+ frames\); the bounce light at full share', label = "the fade ends at full share" },
+  ],
+  [
+    { re = 'rtgi entry: [0-9A-F]{8} visit 0: the screen lifted at the limit', label = "the screen let go before it comes down (the hold forced)" },
+    "loading screen down after",
+  ],
+  [
+    { re = 'rtgi: cell [0-9A-F]{8}, revision 1: the empty texture of \[3, 3, 12\] bound', label = "the empty texture bound under the screen (the hold forced)" },
+    "loading screen down after",
+  ],
+]
+expect = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: (admitted|refused)', count = 1, label = "one line for the visit, admitted late" },
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: the screen lifted', count = 1, label = "one line for the screen let go" },
+]
+forbid = [
+  { re = 'rtgi entry: [0-9A-F]{8} visit \d+: refused', label = "the house falls back to the stock light (the hold forced)" },
+  { text = "admitted, bound", label = "the visit is lit in time with a hold of a millisecond" },
+  { text = "rtgi: unbound", label = "the view loses its bindings in play (the hold forced)" },
+  { text = "asked for with no screen up", label = "a first binding after the screen (the hold forced)" },
+  { text = "a panic in the worker", label = "a panic on the entry's thread (the limit forced)" },
+  { text = "pipelines that read the volume failed", label = "a pipeline that reads failed for good (the limit forced)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the entry's work on the queue (the limit forced)" },
+  { text = "GPU validation error", label = "a validation error with the entry's work on the queue (the limit forced)" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the limit forced)" },
+]

@@ -1634,7 +1634,8 @@ fn slew_toward(cur: f32, target: f32, dt: f32, tau: f32, max_rate: f32) -> f32 {
 ///
 /// Handles two player-facing continuity guarantees:
 /// 1. **Wait / Sleep / Fast Travel progression:** tracks continuous in-game calendar hours
-///    (`days_passed * 24 + hour`), advancing cloud drift when the
+///    (`SkyState::clock_hours`: the calendar's date, which turns at midnight, plus the hour),
+///    advancing cloud drift when the
 ///    player skips game time (while remaining 100% frozen under `NVF_PLAY_DEBUG_CLOUD_PHASE`).
 /// 2. **Organic rolling weather transitions:** rate-limits region/weather changes (e.g. walking
 ///    into Black Mountain or Searchlight) over ~20-25 s and reverses cleanly if a player straddles
@@ -1649,6 +1650,8 @@ pub(crate) struct CloudAtmosphereState {
     pub cloud_secs: f64,
     jump_offset_secs: f64,
     last_game_hours: Option<f64>,
+    /// [`crate::sky::SkyState::clock_source`] of `last_game_hours` ([`Self::follow_clock_source`]).
+    clock_source: Option<u64>,
     last_weather_id: Option<u32>,
     last_prev_id: Option<u32>,
     was_interior: bool,
@@ -1664,6 +1667,7 @@ impl Default for CloudAtmosphereState {
             cloud_secs: 0.0,
             jump_offset_secs: 0.0,
             last_game_hours: None,
+            clock_source: None,
             last_weather_id: None,
             last_prev_id: None,
             was_interior: false,
@@ -1688,6 +1692,18 @@ pub(crate) struct AtmosphereInput {
 }
 
 impl CloudAtmosphereState {
+    /// Compare game clocks only from one source ([`crate::sky::SkyState::clock_source`]): on a
+    /// change the next step takes its clock as the first, with no jump. The first calendar note
+    /// (a count from year 0 after `days_passed * 24 + hour`) and a restored save's globals, which
+    /// arrive in a new simulation world under the loading screen, are no time passing [design,
+    /// #7797].
+    pub(crate) fn follow_clock_source(&mut self, source: Option<u64>) {
+        if self.clock_source != source {
+            self.clock_source = source;
+            self.last_game_hours = None;
+        }
+    }
+
     pub(crate) fn step(&mut self, inp: AtmosphereInput) {
         if inp.interior {
             self.was_interior = true;
@@ -1813,7 +1829,12 @@ fn advance_cloud_atmosphere(
         return;
     }
     let target_amount = published.map_or(state.amount, |c| c.mean_cover.clamp(0.0, 1.0));
-    let game_hours = f64::from(sky.days_passed) * 24.0 + f64::from(sky.hour);
+    // Continuous through noon and midnight (`SkyState::clock_hours`): `days_passed * 24 + hour`
+    // stepped a day on at the hour the game began (noon in a new game) and a day back at
+    // midnight, each taken for a 24-hour wait (#7797). A script that writes the date moves this
+    // clock by whole days, and that counts as a jump, as a wait of as many days does [design].
+    state.follow_clock_source(sky.clock_source());
+    let game_hours = sky.clock_hours();
     state.step(AtmosphereInput {
         real_secs: time.elapsed_secs_f64(),
         dt_secs: time.delta_secs(),
@@ -2950,6 +2971,240 @@ mod tests {
         let f_secs = frozen.cloud_secs;
         frozen.step(AtmosphereInput { frozen_phase: Some(100.0), game_hours: 23.0, ..base });
         assert_eq!(frozen.cloud_secs, f_secs);
+    }
+
+    /// The sky as `sky_follows_game` leaves it on a frame it follows the calendar `c` of the
+    /// simulation's world numbered 1 (#7797).
+    fn note_played_clock(sky: &mut crate::sky::SkyState, c: &fnv_sim::clock::Calendar) {
+        sky.note_calendar(c, 1);
+        sky.follow_game_clock(c.hour, c.days_passed);
+    }
+
+    /// A sky as a rebuild or a load starts it, before its first calendar note.
+    fn fresh_played_sky(c: &fnv_sim::clock::Calendar) -> crate::sky::SkyState {
+        let mut sky = crate::sky::SkyState::default();
+        (sky.days_passed, sky.hour) = (c.days_passed.floor(), c.hour);
+        sky
+    }
+
+    /// A new game's calendar (the masters' globals): GameDaysPassed 5.0 at 12:00 on 18 October
+    /// 2281, so the whole part of GameDaysPassed turns at noon and the date at midnight.
+    const NEW_GAME: fnv_sim::clock::Calendar =
+        fnv_sim::clock::Calendar { year: 2281.0, month: 9.0, day: 18.0, hour: 12.0, days_passed: 5.0 };
+
+    /// #7797: the time-jump detector's clock in a played game runs on through the noons and
+    /// midnights of a new game without a jump (the old `days_passed * 24 + hour` stepped there),
+    /// and a wait of 2, 24 or 50 hours, a script setting the hour, a load and the ends of a
+    /// month and a year behave as they should.
+    #[test]
+    fn played_clock_jumps_only_when_time_is_skipped() {
+        use fnv_sim::clock::{Calendar, FineClock};
+        let base = AtmosphereInput {
+            real_secs: 0.0,
+            dt_secs: 0.016,
+            frozen_phase: None,
+            game_hours: 0.0,
+            interior: false,
+            weather_id: 1,
+            prev_id: None,
+            fade: 1.0,
+            cur_classification: 1,
+            prev_classification: None,
+            target_amount: 0.3,
+        };
+        // Walk `fine` from `c` by `hours` in steps of 0.02 h (1.2 game minutes, under the 3 a
+        // jump takes); every step must move the clock by the step and the drift by nothing.
+        let walk = |sky: &mut crate::sky::SkyState, s: &mut CloudAtmosphereState, fine: &mut FineClock, mut c: Calendar, hours: f64| {
+            let (mut old_steps, mut noons, mut midnights) = (0, 0, 0);
+            let mut real = s.cloud_secs - s.jump_offset_secs;
+            for _ in 0..(hours / 0.02).round() as usize {
+                let (before, old_before) = (sky.clock_hours(), f64::from(sky.days_passed) * 24.0 + f64::from(sky.hour));
+                let next = fine.advance(c, 0.02);
+                note_played_clock(sky, &next);
+                let offset = s.jump_offset_secs;
+                real += 0.016;
+                s.step(AtmosphereInput { real_secs: real, game_hours: sky.clock_hours(), ..base });
+                assert!((sky.clock_hours() - before - 0.02).abs() < 1e-3, "{before} -> {} at {} h", sky.clock_hours(), next.hour);
+                assert_eq!(s.jump_offset_secs, offset, "no time jump at {} h on day {}", next.hour, next.day);
+                let old = f64::from(sky.days_passed) * 24.0 + f64::from(sky.hour);
+                old_steps += usize::from((old - old_before).abs() >= GAME_TIME_JUMP_HOURS * 100.0);
+                noons += usize::from(next.days_passed.floor() != c.days_passed.floor() && next.hour > c.hour);
+                midnights += usize::from(next.hour < c.hour);
+                c = next;
+            }
+            (c, old_steps, noons, midnights)
+        };
+        let mut sky = crate::sky::SkyState::default();
+        let mut s = CloudAtmosphereState::default();
+        let mut fine = FineClock::default();
+        note_played_clock(&mut sky, &NEW_GAME);
+        let oct_18 = crate::sky::calendar_day_count(2281, 9, 18);
+        assert_eq!(sky.clock_hours(), oct_18 * 24.0 + 12.0, "the date's day count * 24 plus the hour");
+        s.step(AtmosphereInput { game_hours: sky.clock_hours(), ..base });
+        // 50 hours: two midnights and two noons, where the old clock stepped by 24 h each time.
+        let (c, old_steps, noons, midnights) = walk(&mut sky, &mut s, &mut fine, NEW_GAME, 50.0);
+        assert_eq!((noons, midnights), (2, 2), "the walk crosses both");
+        assert_eq!(old_steps, 4, "the old clock jumped at every noon and midnight");
+        // Waits and sleeps of 2, 24 and 50 hours in one frame: a jump of exactly as many hours.
+        let mut c = c;
+        for wait in [2.0, 24.0, 50.0] {
+            let (before, offset) = (sky.clock_hours(), s.jump_offset_secs);
+            c = fine.advance(c, wait);
+            note_played_clock(&mut sky, &c);
+            s.step(AtmosphereInput { real_secs: s.cloud_secs - offset + 0.016, game_hours: sky.clock_hours(), ..base });
+            assert!((sky.clock_hours() - before - wait).abs() < 1e-3, "a {wait} h wait: {before} -> {}", sky.clock_hours());
+            assert!((s.jump_offset_secs - offset - wait * GAME_HOUR_TO_CLOUD_SECS).abs() < 0.5, "a {wait} h wait moves the drift");
+        }
+        // A script sets the hour (the date stays): a jump by the hours set.
+        let before = sky.clock_hours();
+        let set = Calendar { hour: if c.hour < 12.0 { c.hour + 5.0 } else { c.hour - 5.0 }, ..c };
+        note_played_clock(&mut sky, &set);
+        assert!((sky.clock_hours() - before - f64::from(set.hour - c.hour)).abs() < 1e-3);
+        // A load (a fresh sky) at 23:30 on 31 October, GameDaysPassed's fraction unrelated to the
+        // hour, walked over the month's end: the first note reads the date, no jump after.
+        let loaded = Calendar { year: 2281.0, month: 9.0, day: 31.0, hour: 23.5, days_passed: 17.8 };
+        let mut sky = fresh_played_sky(&loaded);
+        let mut s = CloudAtmosphereState::default();
+        let mut fine = FineClock::default();
+        note_played_clock(&mut sky, &loaded);
+        assert_eq!(sky.clock_hours(), (oct_18 + 13.0) * 24.0 + 23.5);
+        s.step(AtmosphereInput { game_hours: sky.clock_hours(), ..base });
+        let (after, ..) = walk(&mut sky, &mut s, &mut fine, loaded, 1.0);
+        assert_eq!((after.month, after.day), (10.0, 1.0), "over the end of the month");
+        // The end of a year, walked.
+        let eve = Calendar { year: 2281.0, month: 11.0, day: 31.0, hour: 23.0, days_passed: 80.5 };
+        let mut sky = fresh_played_sky(&eve);
+        let mut s = CloudAtmosphereState::default();
+        let mut fine = FineClock::default();
+        note_played_clock(&mut sky, &eve);
+        s.step(AtmosphereInput { game_hours: sky.clock_hours(), ..base });
+        let (after, ..) = walk(&mut sky, &mut s, &mut fine, eve, 2.0);
+        assert_eq!((after.year, after.month, after.day), (2282.0, 0.0, 1.0), "over the end of the year");
+    }
+
+    /// #7797: a sky rebuilt in the other half of the day (a worldspace door, a script's
+    /// climate: worldspace.rs `carry_sky`) keeps the clouds' clock and its source, so it moves
+    /// the clock by nothing and a fast travel through a rebuild still counts as a jump; a sky
+    /// made afresh that notes the same calendar reads the same clock: it hangs on no session.
+    #[test]
+    fn played_clock_holds_over_sky_rebuilds() {
+        use fnv_sim::clock::FineClock;
+        // The same game on 20 October at 09:00 and at 15:00, GameDaysPassed turned at noon between.
+        let at_9 = FineClock::default().advance(NEW_GAME, 24.0 + 21.0);
+        let at_15 = FineClock::default().advance(NEW_GAME, 2.0 * 24.0 + 3.0);
+        assert_eq!((at_9.day, at_9.hour, at_15.day, at_15.hour), (20.0, 9.0, 20.0, 15.0));
+        assert_ne!(at_9.days_passed.floor(), at_15.days_passed.floor(), "the two halves of the day");
+        // Noted after noon and rebuilt before the next noon (and the reverse): no jump.
+        for (first, hours) in [(at_15, 18.0), (at_9, 6.0)] {
+            let later = FineClock::default().advance(first, hours);
+            let (date_turned, dp_turned) = (first.day != later.day, first.days_passed.floor() != later.days_passed.floor());
+            assert!(date_turned != dp_turned, "the date or GameDaysPassed turned between, not both");
+            let mut sky = fresh_played_sky(&first);
+            note_played_clock(&mut sky, &first);
+            note_played_clock(&mut sky, &later);
+            let mut s = CloudAtmosphereState::default();
+            let base = AtmosphereInput {
+                real_secs: 0.0,
+                dt_secs: 0.016,
+                frozen_phase: None,
+                game_hours: sky.clock_hours(),
+                interior: false,
+                weather_id: 1,
+                prev_id: None,
+                fade: 1.0,
+                cur_classification: 1,
+                prev_classification: None,
+                target_amount: 0.3,
+            };
+            s.follow_clock_source(sky.clock_source());
+            s.step(base);
+            let mut carried = fresh_played_sky(&later);
+            crate::worldspace::carry_climate_sky(&sky, &mut carried, |_| None);
+            assert_eq!(carried.clock_hours(), sky.clock_hours(), "carried as it stood");
+            assert_eq!(carried.clock_source(), sky.clock_source(), "and its source with it");
+            note_played_clock(&mut carried, &later);
+            assert_eq!(carried.clock_hours(), sky.clock_hours(), "the next note moves nothing");
+            s.follow_clock_source(carried.clock_source());
+            s.step(AtmosphereInput { real_secs: 0.016, game_hours: carried.clock_hours(), ..base });
+            assert_eq!(s.jump_offset_secs, 0.0, "a rebuild is no time jump");
+            // A 6-hour fast travel into another worldspace: the sky is rebuilt there and the
+            // clouds count the hours as a jump, no re-seed hiding them.
+            let arrived = FineClock::default().advance(later, 6.0);
+            let mut there = fresh_played_sky(&arrived);
+            crate::worldspace::carry_climate_sky(&carried, &mut there, |_| None);
+            note_played_clock(&mut there, &arrived);
+            assert!((there.clock_hours() - carried.clock_hours() - 6.0).abs() < 1e-3);
+            s.follow_clock_source(there.clock_source());
+            s.step(AtmosphereInput { real_secs: 0.032, game_hours: there.clock_hours(), ..base });
+            assert!((s.jump_offset_secs - 6.0 * GAME_HOUR_TO_CLOUD_SECS).abs() < 0.5, "a fast travel through a rebuild moves the drift: {}", s.jump_offset_secs);
+            let mut fresh = fresh_played_sky(&later);
+            note_played_clock(&mut fresh, &later);
+            assert_eq!(fresh.clock_hours(), carried.clock_hours(), "a fresh sky noting the same calendar reads the same clock");
+        }
+    }
+
+    /// A simulation world holding only the calendar `c` in the time globals, as the masters or
+    /// a restored save leave it.
+    fn calendar_world(c: &fnv_sim::clock::Calendar) -> nvf_play::sim::SimState {
+        use fnv_sim::clock::{GAME_DAY, GAME_DAYS_PASSED, GAME_HOUR, GAME_MONTH, GAME_YEAR};
+        let mut forms = fnv_sim::FormStore::default();
+        let values = [(GAME_YEAR, c.year), (GAME_MONTH, c.month), (GAME_DAY, c.day), (GAME_HOUR, c.hour), (GAME_DAYS_PASSED, c.days_passed)];
+        for (id, (edid, value)) in (0x200u32..).zip(values) {
+            forms.edids.insert(edid.to_ascii_lowercase(), fnv_sim::FormId(id));
+            forms.globals.insert(fnv_sim::FormId(id), value);
+        }
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::new(forms));
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::default());
+        nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) }
+    }
+
+    /// #7797: a `--load` in the order the game runs it, through the real systems
+    /// (main.rs `sky_follows_game`, then or before `advance_cloud_atmosphere`): the first frames
+    /// hold the masters' calendar (18 October, GameDaysPassed 5) with the save's hour set by hand,
+    /// the clock stands under the loading screen, and the save's calendar arrives later in a new
+    /// world (nvf-play script.rs `restore_save`). The clouds see no time jump for a save in
+    /// either half of the day; a 24-hour wait after it still is one.
+    #[test]
+    fn load_restores_under_the_loading_screen_without_a_time_jump() {
+        use clap::Parser;
+        use fnv_sim::clock::FineClock;
+        let at_9 = FineClock::default().advance(NEW_GAME, 24.0 + 21.0);
+        let at_15 = FineClock::default().advance(NEW_GAME, 2.0 * 24.0 + 3.0);
+        for save in [at_9, at_15] {
+            for clouds_first in [false, true] {
+                let mut app = App::new();
+                // The sky as startup makes it for a load: the save header's hour and days passed.
+                let mut sky = crate::sky::SkyState::default();
+                (sky.days_passed, sky.hour) = (save.days_passed.floor(), save.hour);
+                app.insert_resource(calendar_world(&NEW_GAME))
+                    .insert_resource(sky)
+                    .insert_resource(crate::Args::try_parse_from(["nvforever", "--play"]).unwrap())
+                    .insert_resource(CloudAtmosphereState::default())
+                    .insert_resource(Time::<()>::default());
+                if clouds_first {
+                    app.add_systems(Update, (advance_cloud_atmosphere, crate::sky_follows_game).chain());
+                } else {
+                    app.add_systems(Update, (crate::sky_follows_game, advance_cloud_atmosphere).chain());
+                }
+                let jumped = |app: &App| app.world().resource::<CloudAtmosphereState>().jump_offset_secs;
+                for _ in 0..4 {
+                    app.update();
+                }
+                let held = app.world().resource::<nvf_play::sim::SimState>().world.calendar().unwrap();
+                assert_eq!((held.day, held.hour), (18.0, save.hour), "the masters' date with the save's hour");
+                // The save lands, then the clock runs.
+                app.world_mut().resource_mut::<nvf_play::sim::SimState>().world = calendar_world(&save).world;
+                for _ in 0..8 {
+                    app.update();
+                    app.world_mut().resource_mut::<nvf_play::sim::SimState>().world.advance_hours(0.0005).unwrap();
+                }
+                assert_eq!(jumped(&app), 0.0, "a load at {} h (clouds first: {clouds_first}) is no time jump", save.hour);
+                app.world_mut().resource_mut::<nvf_play::sim::SimState>().world.advance_hours(24.0).unwrap();
+                app.update();
+                app.update();
+                assert!((jumped(&app) - 24.0 * GAME_HOUR_TO_CLOUD_SECS).abs() < 1.0, "a 24-hour wait after the load: {}", jumped(&app));
+            }
+        }
     }
 
     #[test]

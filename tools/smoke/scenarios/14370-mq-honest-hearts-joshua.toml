@@ -1,0 +1,31 @@
+[[scenario]]
+name = "mq-honest-hearts-joshua"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/honest-hearts-joshua.actions.json (HonestHearts.esm): the Honest Hearts chain to Gathering Storms, Joshua's path at Daniel's choice (Topic089) and Crush the White Legs to 100 by the fight at the Three Marys (kills stand in)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/honest-hearts-joshua.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "HonestHearts.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/honest-hearts-joshua.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Happy Trails Expedition done (intro slides said).found", equals = true, label = "honest-hearts-joshua milestone: Happy Trails Expedition done (intro slides said): found = true" },
+  { json = "observations.?label=milestone: Arrival at Zion done.stage", equals = 100, label = "honest-hearts-joshua milestone: Arrival at Zion done: stage = 100" },
+  { json = "observations.?label=milestone: Arrival at Zion done.completed", equals = true, label = "honest-hearts-joshua milestone: Arrival at Zion done: completed = true" },
+  { json = "observations.?label=milestone: Roadside Attraction done.stage", equals = 100, label = "honest-hearts-joshua milestone: Roadside Attraction done: stage = 100" },
+  { json = "observations.?label=milestone: Gone Fishin' done.stage", equals = 100, label = "honest-hearts-joshua milestone: Gone Fishin' done: stage = 100" },
+  { json = "observations.?label=milestone: Tourist Trap done.stage", equals = 100, label = "honest-hearts-joshua milestone: Tourist Trap done: stage = 100" },
+  { json = "observations.?label=milestone: Deliverer of Sorrows done.stage", equals = 100, label = "honest-hearts-joshua milestone: Deliverer of Sorrows done: stage = 100" },
+  { json = "observations.?label=milestone: Deliverer of Sorrows done.completed", equals = true, label = "honest-hearts-joshua milestone: Deliverer of Sorrows done: completed = true" },
+  { json = "observations.?label=milestone: The Grand Staircase done.stage", equals = 100, label = "honest-hearts-joshua milestone: The Grand Staircase done: stage = 100" },
+  { json = "observations.?label=milestone: The Grand Staircase done.completed", equals = true, label = "honest-hearts-joshua milestone: The Grand Staircase done: completed = true" },
+  { json = "observations.?label=milestone: The Advance Scouts done.found", equals = true, label = "honest-hearts-joshua milestone: The Advance Scouts done: found = true" },
+  { json = "observations.?label=milestone: The Treacherous Road done.found", equals = true, label = "honest-hearts-joshua milestone: The Treacherous Road done: found = true" },
+  { json = "observations.?label=milestone: River Monsters done.found", equals = true, label = "honest-hearts-joshua milestone: River Monsters done: found = true" },
+  { json = "observations.?label=milestone: Gathering Storms done (Joshua's path).stage", equals = 100, label = "honest-hearts-joshua milestone: Gathering Storms done (Joshua's path): stage = 100" },
+  { json = "observations.?label=milestone: Gathering Storms done (Joshua's path).completed", equals = true, label = "honest-hearts-joshua milestone: Gathering Storms done (Joshua's path): completed = true" },
+  { json = "observations.?label=milestone: Crush the White Legs started (10).stage", equals = 10, label = "honest-hearts-joshua milestone: Crush the White Legs started (10): stage = 10" },
+  { json = "observations.?label=milestone: Crush the White Legs started (10).completed", equals = false, label = "honest-hearts-joshua milestone: Crush the White Legs started (10): completed = false" },
+  { json = "observations.?label=milestone: Crush the White Legs done.stage", equals = 100, label = "honest-hearts-joshua milestone: Crush the White Legs done: stage = 100" },
+  { json = "observations.?label=milestone: Crush the White Legs done.completed", equals = true, label = "honest-hearts-joshua milestone: Crush the White Legs done: completed = true" },
+  { json = "steps.*.error", count = 0, label = "honest-hearts-joshua: no step fails" },
+  { json = "given_errors.*", count = 0, label = "honest-hearts-joshua: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the add-ons group report of issue #918 (walk4-addons)"

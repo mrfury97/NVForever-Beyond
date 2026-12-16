@@ -91,7 +91,7 @@ impl PhysState {
     /// few), as `<owner> at z <z>`; "nothing" without one. Actors (characters, hit volumes,
     /// ragdolls) and the layers the character passes through are left out, and `exclude`.
     pub fn ground_hits(&mut self, at: [f32; 3], down: f32, exclude: Option<Key>) -> String {
-        let filter = Filter { exclude: exclude.into_iter().collect(), no_actors: true, exclude_layers: fnv_phys::layers::character_ignores(), ..Default::default() };
+        let filter = Filter { exclude: exclude.into_iter().collect(), no_actors: true, exclude_layers: fnv_phys::layers::object_ignores(), ..Default::default() };
         let hits = self.ray_all(at, [0.0, 0.0, -1.0], down, filter);
         if hits.is_empty() {
             return "nothing".into();
@@ -103,7 +103,7 @@ impl PhysState {
     /// (actors, loose dynamic bodies, the layers the character passes through and `exclude`
     /// left out): a floor a body under the terrain's surface stands on.
     pub fn supported_below(&mut self, at: [f32; 3], exclude: Option<Key>) -> bool {
-        let filter = Filter { exclude: exclude.into_iter().collect(), no_actors: true, no_terrain: true, no_dynamic: true, exclude_layers: fnv_phys::layers::character_ignores() };
+        let filter = Filter { exclude: exclude.into_iter().collect(), no_actors: true, no_terrain: true, no_dynamic: true, exclude_layers: fnv_phys::layers::object_ignores() };
         self.ray(at, [0.0, 0.0, -1.0], SUPPORT_BELOW, filter).is_some()
     }
 
@@ -112,7 +112,7 @@ impl PhysState {
     /// standing on it), as its surface height, its contact shell and its name; the terrain
     /// when nothing is found, or when the ray starts inside a solid.
     pub fn surface_over(&mut self, x: f32, y: f32, t: f32, exclude: Option<Key>) -> (f32, f32, String) {
-        let filter = Filter { exclude: exclude.into_iter().collect(), no_actors: true, exclude_layers: fnv_phys::layers::character_ignores(), ..Default::default() };
+        let filter = Filter { exclude: exclude.into_iter().collect(), no_actors: true, exclude_layers: fnv_phys::layers::object_ignores(), ..Default::default() };
         match self.ray([x, y, t + LIFT_RAY_UP], [0.0, 0.0, -1.0], LIFT_RAY_UP + 1.0, filter) {
             // A hit at the ray's start is a solid it starts inside (a trunk, a pole taller than
             // the ray's start): not a surface to stand on.

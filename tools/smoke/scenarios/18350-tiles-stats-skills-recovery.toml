@@ -1,0 +1,13 @@
+[[scenario]]
+name = "tiles-stats-skills-recovery"
+source = "[design] pipboy.md section 5.1.2: a tab that failed to prepare is tried again: when its list comes back the tiles take over on the same tab, with no reopening"
+note = "NVF_PLAY_TEST_STATS_TILE_CUT ends at 33 s. Logs show the change of owner."
+areas = ["ui", "menus", "pipboy"]
+paths = ["engine/nvf-play/src/tiles/stats_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/pipboy/stats/*", "engine/nvf-play/src/pipboy/frame.rs", "engine/nvf-play/src/pipboy.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/layout.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "crates/fnv-game/src/ui_loading.rs", "crates/fnv-ui/src/tree.rs", "crates/fnv-ui/src/input.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_PIPBOY = "22:frame=screen,25:open,26:page=stats,27:tab=2,38:close", NVF_PLAY_TEST_TILE_MENUS = "StatsMenu", NVF_PLAY_TEST_STATS_TILE_CUT = "stats_skills_container@33" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--size", "1280x720"]
+run_seconds = 42
+expect = [
+  { text = "StatsMenu drawn by hand: stats_skills_container missing", count = 1, label = "the reason, once" },
+]
+order = [["StatsMenu drawn by hand: stats_skills_container missing", "test aid: NVF_PLAY_TEST_STATS_TILE_CUT over", { re = 'tiles: StatsMenu Skills from tiles: 13 rows' }, "pipboy: down"]]

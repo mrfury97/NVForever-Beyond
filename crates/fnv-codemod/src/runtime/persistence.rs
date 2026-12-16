@@ -67,21 +67,35 @@ impl Host {
         );
         for state in saved.values() {
             semver::Version::parse(&state.version).context("invalid code-mod save version")?;
+            restore_rng(&state.rng)?;
         }
-        for module in &mut self.mods {
-            if let Some(tier) = module.gameplay.as_mut() {
-                let data = tier.store.data_mut();
-                let (storage, rng) = match saved.get(&module.id) {
-                    Some(state) => (state.storage.clone(), restore_rng(&state.rng)?),
-                    None => {
-                        let mut rng = super::rng(self.save_seed, &module.id, b"gameplay");
-                        let _ = super::wasi::insecure_seed(&mut rng);
-                        (BTreeMap::new(), rng)
-                    }
-                };
-                data.storage = storage;
-                *data.rng.lock().unwrap() = rng;
+        // Stage every record before changing any state, so a bad record
+        // anywhere leaves the host exactly as it was.
+        let mut staged = Vec::with_capacity(self.mods.len());
+        for (index, module) in self.mods.iter().enumerate() {
+            if module.gameplay.is_none() {
+                continue;
             }
+            staged.push((
+                index,
+                match saved.get(&module.id) {
+                    Some(state) => (state.storage.clone(), restore_rng(&state.rng)?),
+                    None => (
+                        BTreeMap::new(),
+                        super::initial_rngs(self.save_seed, &module.id, module.runtime, false)
+                            .guest,
+                    ),
+                },
+            ));
+        }
+        // The restored game is a new session: old layers and handles refer to
+        // the previous world.
+        self.begin_session()?;
+        for (index, (storage, rng)) in staged {
+            let tier = self.mods[index].gameplay.as_mut().expect("staged live tier");
+            let data = tier.store.data_mut();
+            data.storage = storage;
+            *data.rng.lock().unwrap() = rng;
         }
         self.saved = saved;
         Ok(())

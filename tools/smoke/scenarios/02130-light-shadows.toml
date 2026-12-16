@@ -1,0 +1,25 @@
+[[scenario]]
+name = "light-shadows"
+source = "[design] docs/design/graphics-enhanced.md §3.17, engine/nvforever/src/light_shadows.rs, engine/vendor/bevy_pbr (held light shadow maps): with --light-shadows=quality in the Prospector Saloon at night the placed lights within the shadow distance take shadow maps and draw them, lights skip their fixtures (lamp models, LightFixture), without a rendering or pipeline error. [observed 2026-11-18, these arguments run by hand: 24 cast, 3 lights skipped a fixture, two 10-s summaries.] Whether walls stop their light, and the acne and near plane, are checked in pictures by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/light_shadows.rs", "engine/nvforever/src/light_shadow_casters.rs", "engine/nvforever/src/lights.rs", "engine/nvforever/src/lights/display_shader.rs", "engine/vendor/bevy_pbr/src/render/light.rs", "engine/vendor/bevy_pbr/src/render/shadow_sampling.wesl", "engine/vendor/bevy_light/src/lib.rs"]
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--hour", "22", "--light-shadows=quality"]
+env = { NVF_LIGHT_SHADOW_FIXTURES = "1" }
+run_seconds = 24
+order = [[
+  { re = 'light shadows: [1-9][0-9]* cast \([0-9]+ point, [0-9]+ spot lights\) within', label = "placed lights within the shadow distance took shadow maps" },
+  { re = 'light shadows: [0-9.]+ point lights switched on and [0-9.]+ faces drawn a frame over [0-9]+ frames \([1-9][0-9]* lights casting\)', label = "the 10-s summary: their maps were drawn" },
+]]
+expect = [
+  { re = 'light shadows: light \S+ at .* skips [0-9A-F]{8} fixture', label = "a light skipped a lamp model's shapes (NVF_LIGHT_SHADOW_FIXTURES)" },
+  { re = 'light shadows: renderer over [0-9]+ frames: light views a frame [0-9.]+ alive', label = "the renderer's 10-s line (light views, prepare_lights times)" },
+  { re = 'light shadows: performance pass over [0-9]+ frames: .*caster grid \(on\) [0-9.]+ lamps served a frame', label = "the performance pass's 10-s line, the caster grid on" },
+  { re = 'light shadows: [1-9][0-9]* cast \(.*; static shadow cache on \([0-9]+ MB\)', label = "the static shadow cache on, its memory logged" },
+  { re = 'light shadows: performance pass over [0-9]+ frames: .*static cache \(on\) [0-9.]+ static redraws \(faces\) a frame, [0-9.]+ dynamic recomposites a frame, [0-9.]+ layer copies a frame', label = "the performance pass's 10-s line gives the static cache's counts" },
+]
+forbid = [
+  { text = "DeviceLost", label = "the GPU device was lost" },
+  { text = "Caught rendering error", label = "a rendering (validation) error with the light shadow maps" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (a patched lighting or shadow shader that does not compile)" },
+  { text = "still being retried after", label = "a pipeline still retried at the cap" },
+]

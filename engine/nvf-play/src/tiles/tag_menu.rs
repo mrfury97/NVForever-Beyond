@@ -195,6 +195,7 @@ mod tests {
                 .collect(),
             selected: 0,
             scroll: 0,
+            text_scroll: 0,
             icon: Some("test.dds".into()),
             info: info.into(),
             counter: "unused counter".into(),
@@ -240,7 +241,7 @@ mod tests {
         let mut start = tags(4);
         start.tagged.extend([32, 33, 34]);
         start.locked = start.tagged.clone();
-        let mut m = ListMenu { code: codes::TAG_SKILLS, sheet: Sheet::Tags { now: start.clone(), start: start.clone() }, selected: 0, scroll: 0, hover: None };
+        let mut m = ListMenu { code: codes::TAG_SKILLS, sheet: Sheet::Tags { now: start.clone(), start: start.clone() }, selected: 0, scroll: 0, text_scroll: 0, hover: None };
         assert!(!m.toggle(), "an initial tag stays locked");
         m.select(3);
         assert!(m.toggle() && m.can_finish());
@@ -259,7 +260,7 @@ mod tests {
     #[test]
     fn the_attributes_page_is_never_a_tag_snapshot() {
         let special = fnv_game::chargen::SpecialSheet::new([5; 7]);
-        let mut m = ListMenu { code: codes::TAG_SKILLS, sheet: Sheet::Special { now: special, start: special }, selected: 0, scroll: 0, hover: None };
+        let mut m = ListMenu { code: codes::TAG_SKILLS, sheet: Sheet::Special { now: special, start: special }, selected: 0, scroll: 0, text_scroll: 0, hover: None };
         assert!(m.attributes());
         assert!(sheet(&m).is_none());
         assert!(m.tag_row(32).is_none());

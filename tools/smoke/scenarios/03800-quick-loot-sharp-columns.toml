@@ -1,0 +1,19 @@
+[[scenario]]
+name = "quick-loot-sharp-columns"
+source = "[design] #2933, docs/design/quick-loot.md: in the sharp font (Menu Font Sharp) with the Weight, Value and Value per Weight columns on, the list is laid out by that font with nothing overlapping; T opens the full container menu"
+note = "as quick-loot-container; the four rows, the Menu Font row and the background opacity (90%) set on the settings page at 10.5-11.9 s; a shot at 13.5 s (quick_loot_sharp.png); T at 15 s opens the container menu, E closes it at 17 s and the list shows again"
+areas = ["activate", "menus", "hud"]
+paths = ["engine/nvf-play/src/quick_loot.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/vector_font.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00105658", NVF_PLAY_TEST_PAUSE = "10:12.5", NVF_PLAY_TEST_SETTINGS = "10.5:quick-loot,10.8:quick-loot-weight,11:quick-loot-value,11.2:quick-loot-value-per-weight,11.6:menu-font=Sharp,11.9:quick-loot-background=0.9", NVF_PLAY_TEST_SHOTS = "13.5:quick_loot_sharp.png", NVF_PLAY_TEST_KEYS = "15:t,17:e" }
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 20
+order = [[
+  "settings: quick-loot-value-per-weight on",
+  "settings: quick-loot-background 90%",
+  { re = 'quick loot: drawn "Refrigerator" \(\d+ rows, columns Columns \{ weight: true, value: true, per_weight: true, chance: false \}, font Sharp, .*\): no overlaps', label = "drawn in the sharp font with three columns, nothing overlapping" },
+  'quick loot: the full menu on 0x00105658 "Refrigerator"',
+  'menu: open Container(0x00105658) "Refrigerator"',
+  "menu: close",
+  { re = 'quick loot: shown on 0x00105658 "Refrigerator"', label = "back in play, the list shows again" },
+]]
+forbid = [{ re = 'quick loot: drawn .*overlaps: ', label = "something overlaps" }]

@@ -1,0 +1,14 @@
+[[scenario]]
+name = "strip-gate-kill-zone-lines"
+source = "#2582: FalloutNV's Strip gate kill zone (VFSVegasAnnihilationVolumeREF, SCPT 0x00119786) SayTos VFSSecuritronKill every frame the player is inside (its target2 is never set); a script's Say/SayTo of the topic its speaker is already saying leaves that line playing (Game::say_by_script; observer batch o30, PR #2580). Before, the Securitron Gatekeeper restarted its line every frame: 2,231 lines in about 40 s"
+note = "The player starts inside the kill zone at the Freeside gate with no passport, in god mode; the zone's OnTriggerEnter sets the five gate Securitrons on the player and the Gatekeeper (VFSSecuritronGreeterREF) says its Kill lines one after another"
+areas = ["scripts", "dialogue", "combat"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/misc.rs", "engine/nvf-play/src/script_trigger.rs"]
+env = { NVF_PLAY_TEST_GOD = "1" }
+args = ["--play", "--world", "FreesideWorld", "--pos=-6300,-9700,1040", "--heading", "40", "--hour", "13", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  { text = "script: player entered trigger VFSVegasAnnihilationVolumeREF", label = "the player is in the gate's kill zone" },
+  { text = "OnStartCombat of FalloutNV.esm|SCPT 0x0017934D ran on Some(0x00119793)", label = "the Gatekeeper starts its fight" },
+  { re = 'script: VFSSecuritronGreeterREF says 0x', min = 3, max = 60, label = "the Gatekeeper says its lines one after another, not one a frame (2,231 in 40 s before #2582)" },
+]

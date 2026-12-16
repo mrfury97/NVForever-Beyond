@@ -1,0 +1,13 @@
+[[scenario]]
+name = "render-diagnostics-profile"
+source = "docs/design/frame-rate-audit.md §1 (profiling options together) and issue #1275: NVF_PLAY_TEST_PROFILE enables the profile reporting path and its render diagnostics registration"
+note = "Source-reviewed on pinned Bevy 0.20.1; profile-build startup/output verification passes; broader profiling validation remains"
+areas = ["renderer", "graphics", "profiling"]
+paths = ["engine/nvforever/src/graphics.rs", "engine/nvforever/src/profile.rs"]
+env = { NVF_PLAY_TEST_PROFILE = "2" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 15
+expect = [
+  { re = '\bprofile: \d', min = 1, label = "profile reporting is enabled" },
+  { re = '\bframe time: \d', max = 0, label = "frame-time logging remains disabled" },
+]

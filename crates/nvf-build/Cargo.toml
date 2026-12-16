@@ -1,0 +1,8 @@
+[package]
+name = "nvf-build"
+description = "Which build this is: the release version, and for a nightly its channel and build id (docs/design/nightly-channel.md section 3), shared by the game, the launcher and the tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

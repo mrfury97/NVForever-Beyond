@@ -1,0 +1,20 @@
+[[scenario]]
+name = "knockout-boxing-gloves"
+source = "owner request 2026-10-17: boxing gloves knock out by fatigue, with no corner message (docs/spec-notes/unconscious.md)"
+note = "in Goodsprings, Easy Pete (not essential) is brought 300 units north of the player at 3 s; at 6 s and 7 s the player hits him with WeapNVBoxingGloves (1 damage each): the gloves' OnHit script takes 35 Fatigue a hit, so the second (fatigue 50 - 70) knocks him out; his fatigue returns at 10 a second and his fatigue knockout lasts 30 s (a test value, unconscious.md §2.5) whatever goes on, so he gets up at about 37 s of game time (later on the clock: scripted message boxes pause game time)"
+areas = ["combat", "knockouts"]
+paths = ["crates/fnv-game/src/unconscious.rs", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/functions/actor.rs", "engine/nvf-play/src/knockouts.rs", "engine/nvforever/src/knockouts.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:player:0:300:0", NVF_PLAY_TEST_HIT = "6:EasyPeteRef:1:WeapNVBoxingGloves,7:EasyPeteRef:1:WeapNVBoxingGloves" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 85
+expect = [
+  { re = 'test aid: the player hits \S+ for 1 with \S+', count = 2, label = "two hits with the gloves" },
+  { re = 'knockout: Easy Pete \S+ knocked out \(fatigue\)', label = "Easy Pete is knocked out by fatigue" },
+  { re = 'knockout: [0-9A-F]{8} falls \(ragdoll\)', label = "he drops as a ragdoll, as a corpse does" },
+  { re = 'knockout: [0-9A-F]{8} gets up face (up|down) \([\d.]+ s clip\)', label = "he plays the get-up clip of his side" },
+  { re = 'knockout: [0-9A-F]{8} is up: it may move again \(moved (?P<n>[\d.]+) units while getting up\)', range = [0.0, 1.0], label = "he does not move until his get-up clip is over" },
+  { re = 'corner message: .*\[setting sNoTalkUnConscious\]$', count = 0, label = "no corner message for a fatigue knockout" },
+  { re = 'knockout: Easy Pete \S+ gets up \(fatigue knockout over\)', label = "he gets up after his 30 s" },
+  { re = 'combat: Easy Pete \S+ killed', count = 0, label = "he is not killed" },
+]

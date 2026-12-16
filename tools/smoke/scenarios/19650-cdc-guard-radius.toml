@@ -1,0 +1,13 @@
+[[scenario]]
+name = "cdc-guard-radius"
+source = "#2155 (docs/design/alert.md §5.2, observer check 106; crates/fnv-ai/src/alert.rs guard_holds): a melee fighter on a Guard package with Continue During Combat does not pursue a target outside the guard radius (radius × 1.5, at least 384, from its post); inside it, it fights. The original's knife trooper on EvergreenMillsSniperStayAtPosition01 stood on its post with the player 654 units off and fought at 167"
+note = "the coyote VERGSCoyote6REF 0x00157B38 (melee) is given EvergreenMillsSniperStayAtPosition01 (Guard, near editor location, radius 0, Continue During Combat, type-specific flags 2) at 2 s and walks to its editor spot; the other Goodsprings coyotes are disabled. The player is put 700 units from it at 14 s, StartCombat at 15 s; at 28 s the player is put 150 units from it"
+areas = ["combat", "alert"]
+paths = ["crates/fnv-ai/src/alert.rs", "crates/fnv-game/src/awareness.rs", "crates/fnv-game/src/package.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "1:call:VERGSCoyote1REF:Disable,1.1:call:VERGSCoyote2REF:Disable,1.2:call:VERGSCoyote3REF:Disable,1.3:call:VERGSCoyote4REF:Disable,1.4:call:VERGSCoyote5REF:Disable,2:call:VERGSCoyote6REF:AddScriptPackage:EvergreenMillsSniperStayAtPosition01,14:moveto:player:VERGSCoyote6REF:700:0:0,15:combat:VERGSCoyote6REF:player,28:moveto:player:VERGSCoyote6REF:150:0:0" }
+args = ["--play", "--pos=-59300,-753,9100", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "00157B38"]
+run_seconds = 40
+order = [[
+  { re = 'ai \[[\d:]+\] 00157B38: keeps to its package EvergreenMillsSniperStayAtPosition01 in the fight', label = "the player 700 units off: its Guard holds it" },
+  { re = 'ai \[[\d:]+\] 00157B38: is let go by its package EvergreenMillsSniperStayAtPosition01 to fight', label = "the player 150 units off: it fights" },
+]]

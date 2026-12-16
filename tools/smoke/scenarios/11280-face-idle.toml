@@ -1,0 +1,13 @@
+[[scenario]]
+name = "face-idle"
+source = "docs/spec-notes/lipsync.md §5.3 (design): drawn NPCs near the camera blink about every 3 s and their eyes move between lines"
+note = "the saloon with Sunny Smiles, Easy Pete and Trudy near the player's start"
+areas = ["lip"]
+paths = ["engine/nvforever/src/lips.rs", "engine/nvforever/src/head_look.rs"]
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice"]
+run_seconds = 30
+expect = [
+  { re = 'face idle summary: (?P<n>\d+) actors had an idle face', range = [1, 40], label = "faces near the camera were given an idle face" },
+  { re = 'face idle summary: .*; (?P<n>\d+) blinks', range = [3, 2000], label = "they blinked" },
+  { re = 'face idle summary: .* (?P<n>\d+) glances', range = [3, 2000], label = "their eyes glanced" },
+]

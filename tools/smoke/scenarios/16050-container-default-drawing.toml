@@ -1,0 +1,19 @@
+[[scenario]]
+name = "container-default-drawing"
+source = "barter-menu.md §5 and §8: without the switch the container menu is the hand-built drawing: nothing of the tile menu is written or drawn, and its keys act as before; the same views as tiles-container, for the pictures beside it"
+note = "the same give and times as tiles-container, by keys alone (the aid's pointer is the tiles'); the 20 rounds given join the start inventory's 50"
+areas = ["ui", "menu", "items"]
+paths = ["engine/nvforever/src/imagespace.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/**", "engine/nvf-play/src/tiles/container_menu.rs", "engine/nvf-play/src/tiles/item_menu.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/pad.rs"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "00004241:20,000E9C3B,0008F21A,0003307F,00015169:2,00022102,000E3778,00020423,00034045,0008C214,0008ED0B,0001519E", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_KEYS = "12:f10,14:a,16:enter,17.5:e,18:enter,18.5:a,20:d,22:a,22.2:down,22.4:down,22.6:down,22.8:down,23:down,23.2:down,23.4:down,23.6:down,25:wheel-down,25.5:wheel-up,33:r,35:f10,36.5:e", NVF_PLAY_TEST_SHOTS = "13:default_container_open.png,15:default_container_row.png,17:default_container_prompt.png,21:default_container_right.png,22.5:default_container_card_weapon.png,22.7:default_container_card_armour.png,23.1:default_container_card_aid.png,24:default_container_scrolled.png,27.5:default_container_paged.png,36:default_container_reopened.png" }
+args = ["--cell", "GSSchoolHouse", "--pos", "1000,-560,3340", "--heading", "0", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 40
+expect = [
+  { re = 'tiles: ContainerMenu', count = 0, label = "nothing of the tile menu runs without its switch" },
+  { re = 'tiles: QuantityMenu', count = 0, label = "nor is the prompt drawn from its tiles" },
+  { text = "tile menu blur:", count = 0, label = "and no tile menu's blur" },
+  { re = 'how many\? \(70 of 70\)', count = 2, label = "a stack of more than five asks" },
+  { text = "menu: AmountOk: Stored 10mm Round x70", count = 1, label = "Cancel moved nothing, Ok moved the stack" },
+  { text = "menu: TakeAll: Took everything (71 items)", count = 1, label = "the 70 and the mug come back" },
+  { text = "menu: close", count = 2, label = "R takes all and closes; E closes" },
+]
+order = [["F10: nearest container", { re = 'menu: AmountOk: ', label = "the stack moved" }, "menu: close", "menu: close"]]

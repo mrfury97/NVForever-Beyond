@@ -164,7 +164,7 @@ impl PhysWorld {
     pub fn set_script_layer(&mut self, form_id: u32, index: usize, layer: u8) -> bool {
         let Some(&h) = self.refs.get(&form_id).and_then(|v| v.get(index)) else { return false };
         let Some(b) = self.w.bodies.get_mut(h) else { return false };
-        let Some(Owner::Ref { form_id: f, object, .. }) = Owner::decode(b.user_data) else { return false };
+        let Some(Owner::Ref { form_id: f, object, layer: was }) = Owner::decode(b.user_data) else { return false };
         let owner = Owner::Ref { form_id: f, object, layer };
         b.user_data = owner.encode();
         let colliders: Vec<ColliderHandle> = b.colliders().to_vec();
@@ -172,6 +172,12 @@ impl PhysWorld {
             if let Some(c) = self.w.colliders.get_mut(c) {
                 c.user_data = owner.encode_segment(i as u16);
             }
+        }
+        // Into or out of a layer that stops actors only: loose bodies stop or start
+        // meeting it (#7227).
+        let actor_only = crate::layers::actor_only();
+        if actor_only.contains(was) != actor_only.contains(layer) {
+            self.set_actor_only_contacts(h, layer);
         }
         self.mark_dirty_bodies();
         true

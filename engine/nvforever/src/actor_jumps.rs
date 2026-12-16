@@ -127,9 +127,15 @@ fn air_changes(
             _ => None,
         };
         if let Some(change) = change {
+            crate::anim_probe::add(crate::anim_probe::K::JumpEvents, 1);
             out.write(ActorAir { actor: e, reference: rig.reference, feet, change });
         }
         seen.insert(e, now);
+    }
+    {
+        use crate::anim_probe::{add, K};
+        add(K::JumpUpdates, 1);
+        add(K::JumpTracked, seen.len() as u64);
     }
     *track = seen;
 }

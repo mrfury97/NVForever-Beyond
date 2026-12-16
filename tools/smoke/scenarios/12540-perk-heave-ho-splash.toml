@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-heave-ho-splash"
+source = "perk audit 2026-10-23 §3.5, owner 2026-10-24: Heave Ho! throws 1.5 x as fast, Splash Damage widens the player's explosions by 1.25 (docs/spec-notes/perk-entry-points.md §8)"
+note = "thrown-dynamite's setup (god mode in Goodsprings, three sticks of dynamite, one thrown at 17 s) with the perks HeaveHo and SplashDamage given by the console at 12 s"
+areas = ["combat", "perks"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-game/src/perks.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GIVE = "000BA0F3:3", NVF_PLAY_TEST_EQUIP = "000BA0F3", NVF_PLAY_TEST_CONSOLE = "12:player.addperk HeaveHo;12.3:player.addperk SplashDamage;12.6:close", NVF_PLAY_TEST_CONTROL = "14:weapon,17:fire" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 26
+order = [[
+  { re = '''combat: perks change WeapNVDynamite's projectile speed x 1\.50 \(.*HeaveHo''', label = "Heave Ho! speeds the throw" },
+  { re = '''combat: perks change \S+'s radius (?P<n>\d+) -> \d+ \(.*SplashDamage''', range = [1, 100000], label = "Splash Damage widens the dynamite's blast" },
+]]

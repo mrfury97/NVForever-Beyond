@@ -1,0 +1,13 @@
+[[scenario]]
+name = "head-look-seated"
+source = "owner report 2026-10-16: Doc Mitchell, seated in the opening, looked at the floor while saying \"Whoa, easy there\" to the player (docs/spec-notes/actors.md §12.3: the pitch limits are kept from the level, widened by the spine's lean)"
+note = "Doc sits hunched in his chair playing VCG01DocWhoaThere; speech_look forces his head onto the player's eyes for each line. The 'line over' line says how far the head ended from them: with the limits measured against the hunched spine it stayed well below"
+areas = ["head-look", "speech-look"]
+paths = ["crates/fnv-actor/src/head_look.rs", "engine/nvforever/src/head_look.rs", "engine/nvforever/src/speech_look.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--play", "--new-game", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = 'speech look: line 00104BEF over: DocMitchellREF has the player .*its head is [+-]?\d+° to the right of them and (?P<n>[+-]?\d+)° above', range = [-12, 12], label = "seated Doc Mitchell's head reaches the player's eyes up and down on \"Whoa, easy there\"" },
+  { re = 'speech look: line 00104BEF over: DocMitchellREF has the player .*its head is (?P<n>[+-]?\d+)° to the right of them', range = [-12, 12], label = "and to the side" },
+]

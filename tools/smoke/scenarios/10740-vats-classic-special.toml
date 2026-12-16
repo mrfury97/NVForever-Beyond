@@ -1,0 +1,22 @@
+[[scenario]]
+name = "vats-classic-special"
+source = "fork owner 2026-11-09: melee special attacks in the classic style, from the weapon's own record (docs/design/vats-classic.md §9)"
+note = "vats-mode-melee's setup in the classic style: a machete (WeapNVMachete 000CE569: 20 AP a swing; its VATS data: no skill needed, damage x0.7, 16 AP [observed]) among the Goodsprings dogs. V at 16 s, R (the menu file's key for its special attack button) queues the special attack at its own 16 AP, the file's button and queue row say so, E plays it: the teleport, the swing, the blow's damage times 0.7. The roll is forced to hit, as vats-mode-melee's"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/vats_classic.rs", "crates/fnv-combat/src/vats.rs", "crates/fnv-combat/src/data.rs", "engine/nvf-play/src/combat.rs", "engine/nvf-play/src/tiles/vats_menu.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player", NVF_PLAY_TEST_EQUIP = "000CE569", NVF_PLAY_TEST_VATS_ROLL = "hit", NVF_PLAY_TEST_CONTROL = "3:weapon,15.8:aimvats", NVF_PLAY_TEST_KEYS = "16:v,17:r,18:e", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 26
+order = [[
+  { re = 'vats mode: WeapNVMachete has a special attack: damage x0\.70, 16 AP', label = "the machete's special attack comes from its record" },
+  { re = 'tiles: VATSMenu drawn from tiles: [1-9]\d* parts, selected ".+" \d+, 0 queued \[\], special "special attack: damage x0\.7, 16 AP"', label = "the file's special attack button says what R queues" },
+  { re = 'vats mode: classic: mark 1 is a special attack: damage x0\.70, 16 AP', label = "R queues the special attack" },
+  { re = 'vats mode: marked .* mark 1; 16 AP reserved', label = "it reserves its own 16 AP, not the swing's 20" },
+  { re = 'tiles: VATSMenu drawn from tiles: [1-9]\d* parts, selected ".+" \d+, 1 queued \[.+ \(special\)\]', label = "its row in the file's queue says it is the special attack" },
+  "vats mode: firing 1 marked swings",
+  { re = 'vats mode: swing 1 of 1 at .*, 16 AP spent', label = "the swing spends 16 AP" },
+  { re = "combat: vats special attack: the blow's damage times 0\\.70", label = "the blow's damage is multiplied" },
+]]
+expect = [
+  { re = 'vats mode summary: entered 1 times, 1 marks, 1 shots, 16 AP spent', label = "the summary: one special attack, 16 AP" },
+]

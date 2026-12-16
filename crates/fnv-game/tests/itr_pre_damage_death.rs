@@ -148,3 +148,51 @@ End)"#, Default::default()).unwrap();
         assert!(g.limbs_gone(TARGET).is_empty());
     });
 }
+
+const ON_DEATH_HEAD: &str = r#"SetEventHandler "OnDeath" (Begin Function {ref target, ref killer}
+PrintC "head gone %g" (target.IsLimbGone 1)
+End)"#;
+
+/// #7230: where the host rolls dismemberment after the hit, a killing hit's OnDeath waits
+/// for the roll, so it sees the head the shot took (the bounty Fiends' OnDeath blocks pick
+/// the mangled head by IsLimbGone 1). The actor is dead from the hit on.
+#[test]
+fn a_killing_hits_ondeath_waits_for_its_dismemberment_roll() {
+    with_game(|g| {
+        g.cfg.resolve_scripted_dismemberment = true;
+        g.run_source(ON_DEATH_HEAD, Default::default()).unwrap();
+        assert!(g.hit(TARGET, 1000.0, HitInfo { attacker: Some(PLAYER), ..Default::default() }).died);
+        assert!(g.is_dead(TARGET));
+        assert!(g.console_out.is_empty(), "OnDeath waits for the roll: {:?}", g.console_out);
+        g.dismember(TARGET, &[(1, true)], Some(PLAYER));
+        g.run_held_deaths();
+        assert_eq!(g.console_out, ["head gone 1"]);
+        // Once only.
+        g.run_held_deaths();
+        g.tick();
+        assert_eq!(g.console_out, ["head gone 1"]);
+    });
+}
+
+/// A held OnDeath whose roll never came runs at the next frame.
+#[test]
+fn a_held_ondeath_runs_at_the_next_tick() {
+    with_game(|g| {
+        g.cfg.resolve_scripted_dismemberment = true;
+        g.run_source(ON_DEATH_HEAD, Default::default()).unwrap();
+        assert!(g.hit(TARGET, 1000.0, HitInfo { attacker: Some(PLAYER), ..Default::default() }).died);
+        assert!(g.console_out.is_empty());
+        g.tick();
+        assert_eq!(g.console_out, ["head gone 0"]);
+    });
+}
+
+/// Without the host's rolls (headless runs) OnDeath runs with the hit, as before.
+#[test]
+fn without_host_dismemberment_ondeath_runs_with_the_hit() {
+    with_game(|g| {
+        g.run_source(ON_DEATH_HEAD, Default::default()).unwrap();
+        assert!(g.hit(TARGET, 1000.0, HitInfo { attacker: Some(PLAYER), ..Default::default() }).died);
+        assert_eq!(g.console_out, ["head gone 0"]);
+    });
+}

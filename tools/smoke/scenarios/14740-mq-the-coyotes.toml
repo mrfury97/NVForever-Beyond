@@ -1,0 +1,33 @@
+[[scenario]]
+name = "mq-the-coyotes"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/the-coyotes.actions.json: The Coyotes (VMS13): Captain Parker's missing refugees, the teddy bear and Dermot's ledger, Saint James and Dermot killed, Parker told (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/the-coyotes.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/the-coyotes.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS13 10.running", equals = true, label = "the-coyotes, milestone: VMS13 10: running = true" },
+  { json = "observations.?label=milestone: VMS13 10.stage", equals = 10, label = "the-coyotes, milestone: VMS13 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS13 10.done.10", equals = true, label = "the-coyotes, milestone: VMS13 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS13 10.objective.10.displayed", equals = true, label = "the-coyotes, milestone: VMS13 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS13 20.stage", equals = 20, label = "the-coyotes, milestone: VMS13 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS13 20.done.20", equals = true, label = "the-coyotes, milestone: VMS13 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS13 20.objective.20.displayed", equals = true, label = "the-coyotes, milestone: VMS13 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMS13 20.objective.30.displayed", equals = true, label = "the-coyotes, milestone: VMS13 20: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VMS13 40.stage", equals = 40, label = "the-coyotes, milestone: VMS13 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS13 40.done.40", equals = true, label = "the-coyotes, milestone: VMS13 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS13 40.objective.20.completed", equals = true, label = "the-coyotes, milestone: VMS13 40: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VMS13 40.objective.40.displayed", equals = true, label = "the-coyotes, milestone: VMS13 40: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VMS13 40.objective.60.displayed", equals = true, label = "the-coyotes, milestone: VMS13 40: objective.60.displayed = true" },
+  { json = "observations.?label=milestone: VMS13 50.stage", equals = 50, label = "the-coyotes, milestone: VMS13 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS13 50.done.50", equals = true, label = "the-coyotes, milestone: VMS13 50: done.50 = true" },
+  { json = "observations.?label=milestone: VMS13 60.stage", equals = 60, label = "the-coyotes, milestone: VMS13 60: stage = 60" },
+  { json = "observations.?label=milestone: VMS13 60.done.60", equals = true, label = "the-coyotes, milestone: VMS13 60: done.60 = true" },
+  { json = "observations.?label=final: VMS13 100.stage", equals = 100, label = "the-coyotes, final: VMS13 100: stage = 100" },
+  { json = "observations.?label=final: VMS13 100.done.100", equals = true, label = "the-coyotes, final: VMS13 100: done.100 = true" },
+  { json = "observations.?label=final: VMS13 100.completed", equals = true, label = "the-coyotes, final: VMS13 100: completed = true" },
+  { json = "observations.?label=final: VMS13 100.objective.60.completed", equals = true, label = "the-coyotes, final: VMS13 100: objective.60.completed = true" },
+  { json = "steps.*.error", count = 0, label = "the-coyotes: no step fails" },
+  { json = "given_errors.*", count = 0, label = "the-coyotes: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fifth batch's walkthrough report (issue #932)"

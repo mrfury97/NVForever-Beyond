@@ -1,0 +1,29 @@
+[[scenario]]
+name = "settings-search-input"
+source = "#1953 point 5: Ctrl+F opens the settings page's search and what is typed goes into it, the window's text messages and the keys' presses alike: N, L, S, Q, W and S save, load, quit, rebind or change nothing; Backspace takes a letter off and does not leave the page; Esc closes the search and the page stays"
+note = "ctrl-f, type:<text> and backspace go in as real input the next frame (the window's KeyboardInput messages before Bevy reads them, so ButtonInput has the letters pressed too); nothing's words hold nlsqws"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/pad.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:tab:Gameplay", NVF_PLAY_TEST_PAUSE_MENU = "12:ctrl-f,13:type:nlsqws,14:inspect,15:backspace,16:inspect,17:back,18:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  "pause menu: tab Gameplay; selected difficulty",
+  { text = "pause menu: search open", label = "Ctrl+F opens the search" },
+  { text = 'pause menu: search "nlsqws": 0 result(s); keys', label = "the letters are the search's text" },
+  { text = "pause menu: inspect: Search, keys on the search text, selected none, lines 0-0 of 0", label = "the keys stay in the text" },
+  { re = 'pause menu: inspect: words .*\| Search: nlsqws \| No results\.', label = "the line shows the text, the page says nothing was found" },
+  { text = 'pause menu: search "nlsqw": 0 result(s); keys', label = "Backspace takes the last letter off" },
+  "pause menu: inspect: Search, keys on the search text",
+  { text = "pause menu: search closed", label = "Esc closes the search" },
+  { text = "pause menu: tab Gameplay; selected difficulty", label = "back on the tab and the row it came from" },
+  { text = "pause menu: inspect: Gameplay, keys on the rows, selected difficulty", label = "Backspace and Esc did not leave the settings page" },
+]]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+  { text = "pause menu: saving as", label = "N saves nothing" },
+  { text = "pause menu: load page", label = "L opens no load page" },
+  { text = "pause menu: quit?", label = "Q asks nothing" },
+  { text = "waits for its new", label = "no control waits for a key" },
+  { re = 'nvf_play::settings: settings: [a-zA-Z][\w-]* \S', label = "typing changes no setting (a row's change is logged `settings: <key> <state>`)" },
+]

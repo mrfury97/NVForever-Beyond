@@ -731,7 +731,7 @@ impl Game<'_> {
                     }
                 }
                 if let Some(name) = self.name_overrides.get(&source).cloned() {
-                    self.name_overrides.insert(clone, name);
+                    self.set_name_override(clone, name);
                 }
                 self.set_item_playable(clone, t.is_playable());
                 if let Some(w) = self.world.effective_weight(source) {
@@ -789,10 +789,12 @@ impl Game<'_> {
     }
 
     /// Effective armour DR/DT condition share: full at or above 50 %, falling by
-    /// `1 - (0.5 - condition) * penalty.max(0.0)` clamped at 0.0 (matching
-    /// `fnv_combat::condition::armor_mult_with`), reading [`Self::armor_condition_penalty`].
+    /// `1 - (0.5 - condition) * penalty.max(0.0) * 0.8` clamped at 0.0
+    /// (`fnv_combat::condition::armor_mult_with`, whose 0.8 is the original's observed
+    /// slope, #7272), reading [`Self::armor_condition_penalty`].
     pub fn armor_condition_mult(&self, condition: f32) -> f64 {
-        (1.0 - (0.5 - f64::from(condition).clamp(0.0, 1.0)).max(0.0) * self.armor_condition_penalty().max(0.0)).max(0.0)
+        let slope = f64::from(fnv_sim::inventory::ARMOR_CONDITION_SLOPE);
+        (1.0 - (0.5 - f64::from(condition).clamp(0.0, 1.0)).max(0.0) * self.armor_condition_penalty().max(0.0) * slope).max(0.0)
     }
 
     /// SetWeatherTransitionTimeOverride's seconds, `None` without one [documented: "no
@@ -902,7 +904,7 @@ impl Game<'_> {
             return flags & (1 << 5) != 0;
         }
         matches!(
-            self.world.forms.get(self.unclone(projectile)).map(|b| &b.data),
+            self.world.forms.get(self.unclone(projectile)).as_deref().map(|b| &b.data),
             Some(fnv_sim::forms::BaseData::Projectile { can_be_disabled: true, .. })
         )
     }

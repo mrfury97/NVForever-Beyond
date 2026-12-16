@@ -1,0 +1,19 @@
+[[scenario]]
+name = "codemod-motion-creatures"
+source = "[design] Code mods API 0.4 motion tier for creatures, M6 (docs/design/code-mods-0.4-animation.md §21) and the motion-creatures example: the gameplay instance claims the pose of the actors near the player and asks for their rigs; the motion instance is sent a creature's skeleton, finds its head bone by name and writes it over the game's pose, and the engine builds a physical rig from the creature's ragdoll"
+note = "PASS 2026-12-09 on a contributor's install (release-quick build). Build examples/codemods/motion-creatures (README) and copy motion_creatures.wasm as mod.wasm next to its codemod.toml, then set NVF_SMOKE_CODEMOD_MOTION_CREATURES=1. The spot is creature-names': the Very Aggressive geckos 0x00157B3D and 0x00157B3E, god mode so that they do not kill the player."
+requires = ["NVF_SMOKE_CODEMOD_MOTION_CREATURES"]
+areas = ["codemod", "animation", "actors"]
+paths = ["crates/fnv-codemod/src/phase4a.rs", "crates/fnv-codemod/src/runtime/motion.rs", "engine/nvf-play/src/codemod_p4a.rs", "engine/nvforever/src/codemod_motion.rs", "engine/nvforever/src/codemod_rig.rs", "examples/codemods/motion-creatures/**", "engine/nvf-assets/src/actor.rs"]
+env = { NVF_PLAY_TEST_GOD = "1" }
+args = ["--play", "--pos=-69100,-17219,9000", "--hour", "12", "--no-voice", "--no-messages", "--codemod", "{repo}/examples/codemods/motion-creatures"]
+run_seconds = 24
+expect = [
+  { re = 'codemod\[motion-creatures\]: motion-creatures: claimed 00157B3[DE]', label = "the gameplay instance claims a gecko" },
+  { re = 'codemod\[motion-creatures\]: motion-creatures: creature 00157B3[DE]: skeleton .*creatures.* of [1-9]\d* bones, head (?!none)', label = "the motion instance gets the gecko's skeleton and finds its head" },
+  { re = 'codemod\[motion-creatures\]: motion-creatures: posing the head of [0-9A-F]{8}', label = "on-pose-finalize writes a head bone" },
+  { re = 'codemod rig: actor 00157B3[DE]: [1-9]\d* bodies, [0-9]+ joints, kinematic', label = "a gecko's rig is built from its ragdoll" },
+  { re = 'codemod\[motion-creatures\]: motion-creatures: [0-9A-F]{8}: melee-start', label = "a gecko's bite reaches the motion tier as melee-start (the engine's NPC attacks, §22)" },
+  { re = 'codemod\[motion-creatures\]: motion-creatures: game clip \S+nvgecko/mtidle\.kf: \d+\.\d\d s, [1-9]\d* tracks \([1-9]\d* turning\), [1-9]\d* samples', label = "read-game-clip decodes a vanilla clip through the game's files (§25)" },
+]
+forbid = [{ re = 'codemod\[motion-creatures\]: .*?(stopped|init failed)' }, { re = 'codemod rig: actor [0-9A-F]{8}: dropped, its ragdoll was taken out', label = "the corpse system leaves living rigs alone (they were set aside and built again every frame)" }]

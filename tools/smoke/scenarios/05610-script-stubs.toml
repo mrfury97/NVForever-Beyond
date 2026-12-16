@@ -1,0 +1,11 @@
+[[scenario]]
+name = "script-stubs"
+kind = "tool"
+source = "docs/design/script-stubs.md §1-§2: the audit of the stubbed script functions over the ten masters"
+areas = ["scripts", "stubs"]
+paths = ["crates/fnv-game/src/functions/mod.rs", "crates/fnv-game/src/functions/stubs.rs", "crates/fnv-game/src/functions/fighting.rs", "crates/fnvtool/src/script_cmd.rs", "tools/smoke/expected/script-stubs.toml"]
+commands = [["script", "stubs", "{data}", "{masters}", "--schema", "schemas/fnv"]]
+# The totals live in expected/script-stubs.toml, so that every branch implementing a stub
+# changes them there and not here (crates/fnv-game/src/functions/stubs.rs checks the
+# registry's against it in cargo test).
+expect_file = "expected/script-stubs.toml"

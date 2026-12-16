@@ -1,0 +1,18 @@
+[[scenario]]
+name = "wreck-parts-fall"
+source = "docs/spec-notes/destruction-stages.md §4 (issue #1410: a blown-up car's doors and hood hung in the air): the destructible Motorcycle01 (ref 00157C97) taken by 140 damage to its destroying stage 4 is drawn and collides as Vehicles\\Motorcycle01Hulk.NIF, whose five dynamic bodies have no constraints; they become an object ragdoll and fall, then come to rest; god mode against its stage explosions; frames wreck_parts_0..1.png in target/smoke from the west of the wreck pile, before and after"
+areas = ["destruction", "physics"]
+paths = ["engine/nvforever/src/wrecks.rs", "engine/nvforever/src/destroyed.rs", "engine/nvforever/src/swing_traps.rs", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/phys/prepare.rs", "engine/nvf-assets/src/model.rs", "crates/fnv-phys/src/placed.rs", "crates/fnv-phys/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "8:prid 00157C97;8.2:damageobject 140;8.4:close", NVF_PLAY_TEST_SHOTS = "7:wreck_parts_0.png,20:wreck_parts_1.png" }
+args = ["--cell", "Goodsprings", "--pos=32550,16717,4700", "--heading", "90", "--pitch", "-10", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+order = [[
+  { re = 'destroyed: 00157C97 drawn with Vehicles\\Motorcycle01Hulk\.NIF', label = "the destroyed bike is drawn as its hulk" },
+  { re = 'wrecks: 00157C97 \S*motorcycle01hulk\.nif: 5 parts fall \(5 moving\)', label = "the hulk's five loose bodies fall as an object ragdoll" },
+  { re = 'wrecks: 00157C97 came to rest after', label = "its parts come to rest" },
+]]
+expect = [
+  { re = 'phys: 0x00157C97 collides as its destruction model Vehicles\\Motorcycle01Hulk\.NIF', label = "its collision is built from the hulk" },
+  "Screenshot saved to wreck_parts_1.png",
+]
+forbid = [{ re = 'wrecks: \S+ .*a body.s node is not drawn', label = "a wreck's body has no drawn node" }]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "end-credits"
+source = "GECK wiki ExitGame: \"plays credits and returns the game to the main menu\" (nvf-play credits.rs): the game's Credits.txt laid out by its own commands and rolled over credits_menu.xml's background (the run ends while they roll: their end starts the program again for the main menu)"
+areas = ["menus"]
+paths = ["engine/nvf-play/src/credits.rs", "engine/nvf-play/src/script.rs"]
+env = { NVF_PLAY_TEST_CREDITS = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "14:exitgame;14.3:close", NVF_PLAY_TEST_SHOTS = "30:credits.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  "script: ExitGame: the credits, then the main menu",
+  { re = 'credits: rolling (?P<n>\d+) lines and 2 pictures', range = [1000, 2000], label = "the credits' lines and the file's two pictures" },
+  { re = 'credits: (?P<n>\d+) loading screens behind them', range = [20, 2000], label = "the load order's loading screens take turns behind the credits (owner 2026-10-25)" },
+]

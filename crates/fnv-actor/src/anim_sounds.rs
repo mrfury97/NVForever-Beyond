@@ -6,6 +6,9 @@
 //! - `Sound: <SOUN editor ID> [node]` (any case) names the sound [observed: 3,530 keys
 //!   in `Fallout - Meshes.bsa`; 663 of 842 distinct names are SOUN editor IDs in
 //!   FalloutNV.esm, the rest add-on content's].
+//! - `SoundPath: <relative path>` (kNVSE, `docs/spec-notes/ext-knvse.md` §8) names a
+//!   `.wav`/`.ogg` file or a folder under `Data\Sound\` [documented: kNVSE Text keys
+//!   reference].
 //! - `Enum: Left` / `Enum: Right` are footfalls [hypothesis, actors.md §8.3]; the sound
 //!   is the footstep record `FST<material><gait><L|R>` of the ground's Havok material
 //!   [hypothesis from the record names; the table [`footstep_family`] is ours].
@@ -57,10 +60,43 @@ pub enum Side {
 pub enum KeySound<'a> {
     /// A SOUN by editor ID.
     Sound(&'a str),
+    /// A kNVSE `SoundPath:` file or folder path relative to `Data\Sound\`
+    /// (`docs/spec-notes/ext-knvse.md` §8). Normalize with [`normalize_sound_path`].
+    SoundPath(&'a str),
     /// A footfall.
     Foot(Side),
     /// The armour's rustle: armour (`Armor…`) or cloth (`Foley…`) sounds, at a gait.
     Foley { armor: bool, gait: Gait },
+}
+
+/// Normalize a kNVSE `SoundPath:` argument to a lowercase, `\`-separated path relative
+/// to `Data\Sound\` (`docs/spec-notes/ext-knvse.md` §8).
+///
+/// Converts `/` to `\`, collapses consecutive separators, trims leading and trailing
+/// separators, strips an optional single leading `data\sound\` or `sound\` prefix
+/// [design], and rejects empty paths, `:`, control characters, and `.` / `..` segments.
+pub fn normalize_sound_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(':') || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let mut norm = String::with_capacity(trimmed.len());
+    for c in trimmed.chars() {
+        let c = if c == '/' { '\\' } else { c.to_ascii_lowercase() };
+        if c == '\\' && (norm.is_empty() || norm.ends_with('\\')) {
+            continue;
+        }
+        norm.push(c);
+    }
+    let stripped = norm
+        .strip_prefix("data\\sound\\")
+        .or_else(|| norm.strip_prefix("sound\\"))
+        .unwrap_or(&norm)
+        .trim_matches('\\');
+    if stripped.is_empty() || stripped.split('\\').any(|seg| seg.is_empty() || seg == "." || seg == "..") {
+        return None;
+    }
+    Some(stripped.to_string())
 }
 
 /// Read an NVForever KF `ScriptLine: <command>` key, with a case-insensitive
@@ -80,6 +116,9 @@ pub fn parse(key: &str) -> Option<KeySound<'_>> {
     let key = key.trim();
     let (head, rest) = key.split_once(':')?;
     let rest = rest.trim();
+    if head.eq_ignore_ascii_case("soundpath") {
+        return normalize_sound_path(rest).map(|_| KeySound::SoundPath(rest));
+    }
     if head.trim().eq_ignore_ascii_case("sound") {
         // `Sound: DRSVaultGearOpenSteam01 SoundNodeSteam`: the name, then the node.
         let name = rest.split_whitespace().next()?;
@@ -494,6 +533,42 @@ mod tests {
         assert_eq!(parse("Blend: 9"), None);
         assert_eq!(parse("start"), None);
         assert_eq!(parse("Sound:"), None);
+    }
+
+    #[test]
+    fn sound_path_keys_are_parsed_and_normalized() {
+        assert_eq!(parse("SoundPath: fx\\synth\\reload_out.wav"), Some(KeySound::SoundPath("fx\\synth\\reload_out.wav")));
+        assert_eq!(parse("SoundPath:fx\\synth\\reload_in.ogg"), Some(KeySound::SoundPath("fx\\synth\\reload_in.ogg")));
+        assert_eq!(parse("soundPath: FX/Synth/Folder"), Some(KeySound::SoundPath("FX/Synth/Folder")));
+        assert_eq!(parse("SOUNDPATH: Sound\\fx\\synth\\bolt.wav"), Some(KeySound::SoundPath("Sound\\fx\\synth\\bolt.wav")));
+        assert_eq!(parse("SoundPath: fx\\synth pack\\mag click.wav\r\n"), Some(KeySound::SoundPath("fx\\synth pack\\mag click.wav")));
+
+        assert_eq!(normalize_sound_path("fx\\synth\\reload_out.wav").as_deref(), Some("fx\\synth\\reload_out.wav"));
+        assert_eq!(normalize_sound_path("FX/Synth/Folder/").as_deref(), Some("fx\\synth\\folder"));
+        assert_eq!(normalize_sound_path("Sound\\fx\\synth\\bolt.wav").as_deref(), Some("fx\\synth\\bolt.wav"));
+        assert_eq!(normalize_sound_path("Data/Sound/fx/synth/mag/").as_deref(), Some("fx\\synth\\mag"));
+        assert_eq!(normalize_sound_path("\\fx\\\\synth//take.ogg").as_deref(), Some("fx\\synth\\take.ogg"));
+        assert_eq!(normalize_sound_path("fx\\synth pack\\mag click.wav").as_deref(), Some("fx\\synth pack\\mag click.wav"));
+
+        // Colon must immediately follow SoundPath (no space before ':').
+        assert_eq!(parse("SoundPath : fx\\synth\\a.wav"), None);
+        // Empty, prefix-only, traversal, drive, and control-character paths are rejected.
+        for bad in [
+            "SoundPath:",
+            "SoundPath:   ",
+            "SoundPath: Sound\\",
+            "SoundPath: Data\\Sound\\",
+            "SoundPath: ..\\escape.wav",
+            "SoundPath: fx\\..\\escape.wav",
+            "SoundPath: Sound\\..\\escape.wav",
+            "SoundPath: .\\fx\\a.wav",
+            "SoundPath: fx\\.\\a.wav",
+            "SoundPath: C:\\Windows\\a.wav",
+            "SoundPath: fx\\bad\0.wav",
+            "SoundPath: fx\\line1\nline2.wav",
+        ] {
+            assert_eq!(parse(bad), None, "should reject {bad:?}");
+        }
     }
 
     #[test]

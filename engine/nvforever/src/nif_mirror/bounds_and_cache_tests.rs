@@ -419,3 +419,129 @@ fn load_order_without_nif_scripts_walks_no_created_actor_tree() {
     assert!(!game.scene.tells_created_trees());
     assert!(game.scene.has_tree(FormId(CREATED_ACTOR), ModelView::Reference));
 }
+
+#[allow(clippy::too_many_arguments)]
+fn produce_with_index(
+    mut game: ResMut<CacheTestGame>,
+    rigs: Rigs,
+    visuals: Visuals,
+    parents: Query<&ChildOf>,
+    nodes: NodeQuery,
+    changed_nodes: ChangedNodes,
+    mut removed_nodes: RemovedNodes,
+    commands: Commands,
+    mut memory: ResMut<CacheTestMemory>,
+    materials: Materials,
+    shapes: Shapes,
+    extra: Extra,
+    dropped: Dropped,
+    cache: Res<VisualRootCache>,
+) {
+    mirror_game_impl(
+        &mut game.0,
+        rigs,
+        visuals,
+        parents,
+        nodes,
+        Some(&changed_nodes),
+        Some(&mut removed_nodes),
+        commands,
+        &mut memory.0,
+        materials,
+        shapes,
+        extra,
+        dropped,
+        Some(&cache),
+    );
+}
+
+#[test]
+fn the_watched_references_looked_at_are_the_new_the_told_and_the_drawn() {
+    let ids = |v: Vec<FormId>| {
+        let mut v: Vec<u32> = v.into_iter().map(|r| r.0).collect();
+        v.sort_unstable();
+        v
+    };
+    let watched = |refs: &'static [u32]| refs.iter().map(|r| FormId(*r));
+    let mut w = WatchedDrawn::default();
+    // The first frame: every watched reference once; 9 is drawn and not watched.
+    assert_eq!(ids(w.candidates(1, watched(&[1, 2, 3]), 1, [2, 9].into_iter(), [3, 9].into_iter())), [1, 2, 3]);
+    assert_eq!(w.visual, [2]);
+    w.told = vec![2, 3];
+    // Nothing new: the told and the drawn ones, each once; `watched` and `marked` are not read.
+    let unread = || -> std::vec::IntoIter<u32> { panic!("read without a change") };
+    assert_eq!(ids(w.candidates(1, std::iter::from_fn(|| -> Option<FormId> { panic!("read without a change") }), 1, std::iter::from_fn(|| unread().next()), [3].into_iter())), [2, 3]);
+    // Nothing told and nothing drawn but the marked one: 1 and 3 are left alone.
+    w.told.clear();
+    assert_eq!(ids(w.candidates(1, watched(&[]), 1, [].into_iter(), [].into_iter())), [2]);
+    // The marked entities changed: 1 has one now, 2 has none.
+    assert_eq!(ids(w.candidates(1, watched(&[]), 2, [1].into_iter(), [].into_iter())), [1]);
+    // A reference newly watched is looked at once, drawn or not.
+    assert_eq!(ids(w.candidates(2, watched(&[1, 2, 3, 4]), 2, [1].into_iter(), [].into_iter())), [1, 4]);
+    assert_eq!(ids(w.candidates(2, watched(&[]), 2, [].into_iter(), [].into_iter())), [1]);
+    // Another mirror (a loaded game): its references are all new, and what the earlier
+    // one was told is not looked at.
+    w.told = vec![1];
+    assert_eq!(ids(w.candidates(7, watched(&[5]), 2, [1].into_iter(), [].into_iter())), [5]);
+}
+
+#[test]
+fn a_watched_reference_is_told_when_it_is_drawn_later_and_forgotten_when_it_goes() {
+    const DRAWN: u32 = 0x0012_4001;
+    const LATER: u32 = 0x0012_4002;
+    const NEVER: u32 = 0x0012_4003;
+    let mut app = App::new();
+    app.init_resource::<Assets<NifMaterial>>();
+    app.init_resource::<Assets<Mesh>>();
+    nvf_play::visual_root_cache::install(&mut app);
+
+    let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
+    let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
+    let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+    for r in [DRAWN, LATER, NEVER] {
+        game.scene.watch(FormId(r));
+    }
+    let model = |app: &mut App, r: u32| {
+        let root = app.world_mut().spawn((RefVisual(r), Name::new("Root"), Transform::IDENTITY, GlobalTransform::IDENTITY)).id();
+        app.world_mut().spawn((Name::new("NodeA"), Transform::IDENTITY, GlobalTransform::IDENTITY, ChildOf(root)));
+        root
+    };
+    let told = |app: &mut App, r: u32| app.world().resource::<CacheTestGame>().0.scene.has_tree(FormId(r), ModelView::Reference);
+    let looked_at = |app: &mut App| {
+        let mut v = app.world().resource::<CacheTestMemory>().0.watch.told.clone();
+        v.sort_unstable();
+        v
+    };
+    let drawn = model(&mut app, DRAWN);
+    app.insert_resource(CacheTestGame(game)).insert_resource(CacheTestMemory::default()).add_systems(Update, produce_with_index);
+
+    app.update();
+    assert!(told(&mut app, DRAWN) && !told(&mut app, LATER) && !told(&mut app, NEVER));
+    assert_eq!(looked_at(&mut app), [DRAWN]);
+    // Standing still: the same.
+    app.update();
+    assert!(told(&mut app, DRAWN));
+    assert_eq!(looked_at(&mut app), [DRAWN]);
+
+    // A watched reference drawn later is told the frame it is drawn.
+    let later = model(&mut app, LATER);
+    app.update();
+    assert!(told(&mut app, DRAWN) && told(&mut app, LATER) && !told(&mut app, NEVER));
+    assert_eq!(looked_at(&mut app), [DRAWN, LATER]);
+
+    // One that goes is forgotten, the other stays.
+    app.world_mut().entity_mut(drawn).despawn();
+    app.update();
+    app.update();
+    assert!(!told(&mut app, DRAWN) && told(&mut app, LATER));
+    assert_eq!(looked_at(&mut app), [LATER]);
+    assert!(!app.world().resource::<CacheTestMemory>().0.published_models.contains_key(&(DRAWN, ModelView::Reference)));
+
+    // And is told again when it comes back; a reference watched from now on too.
+    model(&mut app, DRAWN);
+    app.world_mut().resource_mut::<CacheTestGame>().0.scene.watch(FormId(0x0012_4004));
+    model(&mut app, 0x0012_4004);
+    app.update();
+    assert!(told(&mut app, DRAWN) && told(&mut app, LATER) && told(&mut app, 0x0012_4004));
+    let _ = later;
+}

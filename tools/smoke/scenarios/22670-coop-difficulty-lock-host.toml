@@ -1,0 +1,14 @@
+[[scenario]]
+name = "coop-difficulty-lock-host"
+source = "[design, #5979 follow-up] the host's difficulty lock (docs/design/coop-social.md, Lobby settings): in a co-op session the lobby's level is applied to the player's game over their own Difficulty row"
+areas = ["coop", "settings"]
+paths = ["engine/nvf-play/src/lobby_settings.rs", "engine/nvf-play/src/difficulty.rs", "engine/nvforever/src/coop/games.rs"]
+note = "Goodsprings outside, hosting a co-op lobby (UDP port 27971, NVF_COOP_SIGNAL=local, no guest needed) with the lobby's difficulty lock at Hard (the NVF_COOP_DIFFICULTY_LOCK test aid sets the saved choice): the game's level becomes Hard and the log says it is locked by the lobby. coop-difficulty-lock-single-player shows the same lock doing nothing outside a lobby"
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27971", NVF_COOP_SIGNAL = "local", NVF_COOP_DIFFICULTY_LOCK = "Hard" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 25
+expect = [
+  { re = 'co-op: hosting on UDP port 27971 \(encrypted', label = "the lobby opens: a co-op session" },
+  { text = "difficulty: locked by the lobby (Hard)", label = "the lobby's lock is applied" },
+  { re = 'difficulty: Hard \(3\)', label = "the game plays at Hard" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "crippled-head-perception"
+source = "crippled limbs (docs/spec-notes/crippled-limbs.md §2): Perception -4 while the head's condition is at 0, the player's by the masters' PlayerConcussed [observed: FalloutNV.esm GenericScript, SPEL 0x0006533A], other actors' by HeadCrippleEffect"
+note = "the console sets the player's Perception to 6, cripples the head, reads Perception (2), heals the head and reads it again (6); the console is closed between, as the conditions are checked in game time. The player's -4 is the masters' own PlayerConcussed (GenericScript casts it), which must lift once healed"
+areas = ["combat", "abilities"]
+paths = ["crates/fnv-game/src/abilities.rs", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/aid.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "10:player.SetAV Perception 6;10.2:player.DamageAV PerceptionCondition 1000;10.5:close;13:player.GetAV Perception;13.5:close;14:player.RestoreAV PerceptionCondition 1000;14.5:close;17:player.GetAV Perception;17.5:close" }
+args = ["--cell", "GSGeneralStore", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 20
+expect = [
+  "combat: player's head crippled",
+  { re = 'console: GetActorValue on player >> 2\.00', label = "Perception 6 - 4 with the head crippled" },
+  "combat: player's head healed",
+  { re = 'console: GetActorValue on player >> 6\.00', label = "Perception back to 6 once healed" },
+]

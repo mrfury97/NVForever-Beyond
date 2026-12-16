@@ -1,0 +1,16 @@
+[[scenario]]
+name = "missile-explosion"
+source = "explosions look like the game's (docs/spec-notes/explosion-effects.md): a missile fired at the ground by the Prospector Saloon plays its EXPL model's SpecialIdle_AreaEffect sequence (fireball meshes growing, fading, shown and hidden), the dirt impact's own controllers, and the EXPL's image space modifier for the player within its IS radius"
+areas = ["combat", "particles"]
+paths = ["engine/nvforever/src/shot_fx.rs", "engine/nvforever/src/imagespace.rs", "engine/nvf-assets/src/model.rs", "engine/nvf-assets/src/anim_play.rs", "engine/nvf-assets/src/material_anim.rs", "engine/nvforever/src/particles.rs", "engine/nvf-assets/src/particles.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "00004340", NVF_PLAY_TEST_GIVE = "00029383:4", NVF_PLAY_TEST_LOOK = "2:46:-8", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--pos=-67900,1400,8500", "--hour", "12"]
+run_seconds = 14
+expect = [
+  { re = 'combat: explosion MissileExplosion at' },
+  { re = 'shot fx: explosion meshes.effects.explosiongenericl01.nif: .*plays SpecialIdle_AreaEffect' },
+  { re = 'shot fx: impact meshes.effects.impactexplosiondirt.nif: .*plays Effect' },
+  { re = 'image space modifiers on the screen: .+' },
+  { re = 'shot fx: (?P<n>\d+) effect models played their own animation, 1 explosion screen effects', range = [2, 1000] },
+  { re = 'shot fx: 0 explosions turned to the ground under them, 1 upright', label = "MissileExplosion always uses the world's orientation (EXPL flag 1)" },
+]

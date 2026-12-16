@@ -22,6 +22,18 @@
 //! place for the chosen one. Cards, places and buttons can be clicked. Esc leaves before
 //! the game; any key goes on from the results.
 //!
+//! - **Against another player** (`crate::coop_social`, the interaction wheel's Play
+//!   Caravan): both games open this menu at the bet. The inviter proposes a stake in caps,
+//!   the other player matches it, raises it or leaves ([`crate::stake`]); every stake
+//!   starts at 0, and 0 plays for nothing, with no pot. Each game takes its own player's
+//!   stake when that player's deck goes to the other, and pays its own player the pot on a
+//!   win, so both inventories agree; leaving or forfeiting after that loses the stake. Each
+//!   deck goes to the other once built ([`PvpWire`]), and both games deal the same game
+//!   from the session's seed, the inviter's deck as side 0 (the other game swaps the sides,
+//!   so each sees itself as the player). Each sends its own moves; the other's are played
+//!   in place of the opponent's thinking. Leaving, forfeiting, a lost link or the other
+//!   player leaving tells the other, who wins.
+//!
 //! Test aid `NVF_PLAY_TEST_CARAVAN=<seconds>:<step>[,…]`: `seed:<n>` (before `open`),
 //! `caps:<n>` (the player carries that many caps), `cards:<deck hex>` (every card of a
 //! CDCK deck given to the player, as AddCardToPlayer), `open:<actor hex>:<deck hex>[:<share>]`
@@ -81,6 +93,94 @@ pub struct CaravanScreen(pub Option<Session>);
 #[derive(Resource)]
 pub struct CaravanView {
     pub image: Handle<Image>,
+}
+
+/// A game against another player, between this menu and `crate::coop_social`.
+#[derive(Resource, Default, Debug)]
+pub struct PvpWire {
+    /// Open the menu against this player (taken when it can open).
+    pub open: Option<PvpOpen>,
+    /// For the other player, in order.
+    pub out: Vec<PvpOut>,
+    /// From the other player (moves already in this game's frame).
+    pub inbox: Vec<PvpIn>,
+    /// A game against another player is open (set by the menu, cleared when it closes).
+    pub playing: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PvpOpen {
+    pub mate: u8,
+    pub name: String,
+    /// The other player's stand-in here, for the logs.
+    pub reference: FormId,
+    /// This player invited: its deck is side 0 of the dealt game, and it proposes the stake.
+    pub leads: bool,
+    pub seed: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PvpOut {
+    /// This player's caps and the stake it offers; `agreed`: the inviter's announcement.
+    Bet { funds: u32, offer: Option<u32>, agreed: bool },
+    Deck(Vec<FormId>),
+    Move(Move),
+    /// Gave up, or left before the game.
+    Forfeit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PvpIn {
+    Bet { funds: u32, offer: Option<u32>, agreed: bool },
+    Deck(Vec<FormId>),
+    Move(Move),
+    /// The other player gave up, left, or went away.
+    Forfeit,
+    /// This player's own link to the session dropped: the one who disconnects loses.
+    Dropped,
+}
+
+/// The part of a [`Session`] that is a game against another player.
+#[derive(Debug, Clone)]
+pub struct Pvp {
+    pub mate: u8,
+    pub leads: bool,
+    pub seed: u64,
+    /// This player's deck, once sent (its stake is held from then on).
+    pub mine: Option<Vec<FormId>>,
+    pub theirs: Option<Vec<FormId>>,
+    pub stake: crate::stake::Stake,
+    /// The caps taken from this player for the stake.
+    pub held: u32,
+    /// The other player was told this player left or gave up.
+    pub told: bool,
+    /// When this player first was seen to have told it: a leave or forfeit of the other
+    /// long after that is not a crossing one (the stake stays lost) [design].
+    pub told_at: Option<f32>,
+    /// The other's moves that came before the game was dealt, played once it is.
+    pub queued: Vec<Move>,
+}
+
+impl Pvp {
+    /// The other player's caps, once heard.
+    pub fn other_funds(&self) -> Option<u32> {
+        self.stake.others.get(&self.mate).and_then(|s| s.funds)
+    }
+}
+
+/// The game both players deal: the inviter's deck as side 0, from the session's seed; the
+/// other's game sees it with the sides swapped (each is its own [`PLAYER`]), and the same
+/// player moves first in both.
+pub fn deal_pvp(leads: bool, mine: Vec<Card>, theirs: Vec<Card>, seed: u64) -> Game {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    if leads {
+        Game::new(mine, theirs, &mut rng)
+    } else {
+        let mut g = Game::new(theirs, mine, &mut rng);
+        g.sides.swap(PLAYER, OPPONENT);
+        g.turn = Game::other(g.turn);
+        g
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +296,10 @@ pub struct Session {
     /// Parsed additional directional keys from `BetterCaravan.ini`.
     pub better_keys: BetterCaravanKeys,
     rng: ChaCha8Rng,
+    /// Against another player (co-op).
+    pub pvp: Option<Pvp>,
+    /// What is to go to the other player (taken by `apply`, `step` and `close`).
+    outgoing: Vec<PvpOut>,
 }
 
 /// The Caravan guide on, kept with the settings as `caravan-tips`.
@@ -298,12 +402,18 @@ impl Session {
     pub fn buttons(&self) -> Vec<(&'static str, String, CaravanInput, bool)> {
         use KeyCode::*;
         match self.stage {
-            Stage::Bet => vec![
-                (tr("Auto Match"), self.hint(&[KeyW]), CaravanInput::AutoMatch, self.bet.can_match()),
-                (tr("Raise"), self.hint(&[KeyA]), CaravanInput::Raise, self.bet.can_raise()),
-                (tr("Accept"), self.hint(&[KeyF]), CaravanInput::Accept, self.bet.can_accept()),
-                (tr("Exit"), self.hint(&[KeyR, Escape]), CaravanInput::Exit, true),
-            ],
+            Stage::Bet => {
+                let (m, r, a) = match &self.pvp {
+                    Some(p) => (p.stake.can_match(), p.stake.can_raise(), p.stake.can_accept()),
+                    None => (self.bet.can_match(), self.bet.can_raise(), self.bet.can_accept()),
+                };
+                vec![
+                    (tr("Auto Match"), self.hint(&[KeyW]), CaravanInput::AutoMatch, m),
+                    (tr("Raise"), self.hint(&[KeyA]), CaravanInput::Raise, r),
+                    (tr("Accept"), self.hint(&[KeyF]), CaravanInput::Accept, a),
+                    (tr("Exit"), self.hint(&[KeyR, Escape]), CaravanInput::Exit, true),
+                ]
+            }
             Stage::Play => {
                 let mine = self.players_turn();
                 let g = self.game.as_ref();
@@ -476,12 +586,13 @@ impl Plugin for CaravanPlugin {
         );
         app.init_resource::<CaravanScreen>()
             .init_resource::<CaravanStats>()
+            .init_resource::<PvpWire>()
             .insert_resource(CaravanAid { steps, ..default() })
             .add_message::<OpenCaravan>()
             .add_message::<CaravanInput>()
             .add_systems(
                 Update,
-                (run_aid, scripts_open, open, (keys, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), screen::draw, screen::fade)
+                (run_aid, scripts_open, open, open_pvp, (keys, buttons, apply, step, flush_out).chain().run_if(in_state(PlayState::Menu)), screen::draw, screen::fade)
                     .chain()
                     .after(crate::menu::open_menus)
                     .in_set(PlaySet::Ui),
@@ -728,7 +839,7 @@ fn pay(world: &mut fnv_sim::World<'_>, forms: &fnv_sim::forms::FormStore, holder
 /// A payment for the log: "54 caps", "18 caps, 3 x 0x0013A4D7 (change 2 caps)".
 fn payment_text(p: &Payment, forms: &fnv_sim::forms::FormStore) -> String {
     let mut parts = vec![format!("{} caps", p.caps)];
-    parts.extend(p.notes.iter().map(|&(id, n)| format!("{n} x {}", crate::menu::model::display_name(forms, id))));
+    parts.extend(p.notes.iter().map(|&(id, n)| format!("{n} x {}", crate::menu::model::record_name(forms, id))));
     let mut t = parts.join(", ");
     if p.change > 0 {
         t.push_str(&format!(" (change {} caps)", p.change));
@@ -798,7 +909,7 @@ fn open(
     // The opponent's name as shown everywhere (`SimState::ref_name`: SetActorFullName,
     // the template's name).
     let base = sim.world.get(r.opponent).map(|s| s.base).unwrap_or(r.opponent);
-    let opponent_name = sim.ref_name(Some(&rt.game), r.opponent.0).or_else(|| sim.name(base)).or_else(|| sim.name(r.opponent)).unwrap_or(tr("Opponent")).to_string();
+    let opponent_name = sim.ref_name(Some(&rt.game), r.opponent.0).or_else(|| sim.name(base)).or_else(|| sim.name(r.opponent)).as_deref().unwrap_or(tr("Opponent")).to_string();
     let forms = sim.forms;
     let purse = purse_of(&mut sim.world, forms, &[FormId::PLAYER_REF]);
     let funds = purse.worth();
@@ -876,6 +987,8 @@ fn open(
         better,
         better_keys,
         rng,
+        pvp: None,
+        outgoing: Vec::new(),
     };
     s.show_help(rt, rules::Help::Betting, &bindings);
     screen.0 = Some(s);
@@ -1045,6 +1158,9 @@ fn apply(
             }
         }
         match (s.stage, cmd) {
+            (Stage::Bet, CaravanInput::AutoMatch | CaravanInput::Raise | CaravanInput::Accept) if s.pvp.is_some() => {
+                pvp_bet(s, rt, cmd, &mut sounds, &bindings);
+            }
             (Stage::Bet, CaravanInput::AutoMatch) => {
                 if s.bet.auto_match() {
                     sound(&mut sounds, UiEvent::Value { up: true });
@@ -1066,7 +1182,10 @@ fn apply(
                 sound(&mut sounds, UiEvent::Picked);
                 s.show_help(rt, rules::Help::Deck, &bindings);
             }
-            (Stage::Bet | Stage::Deck, CaravanInput::Exit) => s.begin_leaving(now, "the player left before the game"),
+            (Stage::Bet | Stage::Deck, CaravanInput::Exit) => {
+                s.tell_left();
+                s.begin_leaving(now, "the player left before the game")
+            }
             (Stage::Deck, CaravanInput::Step(n)) => {
                 let len = s.owned.len() as i32;
                 let c = (s.cursor as i32 + n).clamp(0, (len - 1).max(0)) as usize;
@@ -1105,6 +1224,10 @@ fn apply(
                 if s.deck.len() < MIN_DECK {
                     s.status = Some(trf("Your Caravan deck needs at least {n} cards.", &[("n", &MIN_DECK)]));
                     sound(&mut sounds, UiEvent::Refused);
+                    continue;
+                }
+                if s.pvp.is_some() {
+                    send_deck(s, rt, &mut sim, &mut sounds);
                     continue;
                 }
                 start_game(s, rt, &mut sim, now, &bindings);
@@ -1179,6 +1302,427 @@ fn start_game(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimSta
     s.pick = Pick::Hand;
     s.think_until = now + think(&mut s.rng);
     s.show_help(rt, rules::Help::Starting, bindings);
+}
+
+/// A caps amount as the world's item count: never more than it can hold.
+fn caps_i32(n: u32) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// The caps the player carries (the live world is the sim's).
+fn player_caps(sim: &mut SimState) -> u32 {
+    sim.world.item_count(FormId::PLAYER_REF, CAPS).unwrap_or(0).max(0) as u32
+}
+
+impl Session {
+    /// Tell the other player, once, that this player left or gave up.
+    fn tell_left(&mut self) {
+        if let Some(p) = self.pvp.as_mut().filter(|p| !p.told) {
+            p.told = true;
+            self.outgoing.push(PvpOut::Forfeit);
+        }
+    }
+}
+
+/// What goes to the other player, sent on (the co-op layer takes it from [`PvpWire`]).
+fn flush_out(mut screen: ResMut<CaravanScreen>, mut wire: ResMut<PvpWire>) {
+    if let Some(s) = screen.0.as_mut().filter(|s| !s.outgoing.is_empty()) {
+        wire.out.append(&mut s.outgoing);
+    }
+}
+
+/// What [`open_pvp`] reads beside the screen and the scripts.
+type OpenPvpRes<'w> = (ResMut<'w, CaravanStats>, Option<ResMut<'w, crate::corner_messages::CornerMessages>>, MessageWriter<'w, UiSound>, Res<'w, crate::bindings::Bindings>, ResMut<'w, SimState>);
+
+/// The menu against another player, asked for by `crate::coop_social`: at the bet, the
+/// stake to agree ([`crate::stake`]). It waits while the player is not in the world.
+#[allow(clippy::too_many_arguments)]
+fn open_pvp(
+    mut wire: ResMut<PvpWire>,
+    state: Res<State<PlayState>>,
+    mut next: ResMut<NextState<PlayState>>,
+    mut screen: ResMut<CaravanScreen>,
+    paused: Res<Paused>,
+    mut script: Option<ResMut<ScriptState>>,
+    time: AidTime,
+    (mut stats, mut corner, mut sounds, bindings, mut sim): OpenPvpRes,
+) {
+    if wire.open.is_none() || *state.get() != PlayState::Playing || screen.0.is_some() || paused.0 {
+        return;
+    }
+    let Some(o) = wire.open.take() else { return };
+    stats.asked += 1;
+    let refuse = |wire: &mut PvpWire, why: &str| {
+        info!("caravan: the game against {} (a player) cannot open: {why}", o.name);
+        wire.out.push(PvpOut::Forfeit);
+    };
+    let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else {
+        refuse(&mut wire, "scripts are not running");
+        return;
+    };
+    let owned = rules::owned(&rt.game);
+    if owned.len() < MIN_DECK {
+        stats.refused += 1;
+        if let Some(c) = corner.as_deref_mut() {
+            c.push(refusal_line(owned.len()).into());
+        }
+        sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::Refused });
+        refuse(&mut wire, &format!("{} cards owned", owned.len()));
+        return;
+    }
+    stats.opened += 1;
+    let now = time.elapsed_secs();
+    let mut textures = HashMap::new();
+    let mut card_ranks = HashMap::new();
+    for f in &owned {
+        if let Some(d) = rt.game.data.caravan_cards.get(f) {
+            textures.insert(*f, (d.face.clone(), d.back.clone()));
+            card_ranks.insert(*f, d.rank);
+        }
+    }
+    let deck = rules::saved_deck(&rt.game);
+    let funds = player_caps(&mut sim);
+    let stake = crate::stake::Stake::new(o.leads, funds, [o.mate]);
+    wire.out.push(PvpOut::Bet { funds, offer: None, agreed: false });
+    info!("caravan: open against {} (a player, {}): {} cards owned, a saved deck of {}; {}; the player has {funds} caps to stake", o.name, o.reference, owned.len(), deck.len(), if o.leads { "this player deals and proposes the stake" } else { "the other deals and proposes the stake" });
+    rt.game.open_menu(MENU_CARAVAN);
+    let status = if o.leads { tr("Set a stake with Raise, then Accept. A stake of 0 plays for nothing.").to_string() } else { trf("Waiting for {name} to offer a stake.", &[("name", &o.name)]) };
+    let mut s = Session {
+        opponent: o.reference,
+        opponent_name: o.name.clone(),
+        deck_form: FormId(0),
+        opponent_deck: Vec::new(),
+        skill: 0.0,
+        stage: Stage::Bet,
+        bet: stake.as_bet(),
+        owned,
+        deck,
+        cursor: 0,
+        game: None,
+        hand: 0,
+        pick: Pick::Hand,
+        forfeit_armed: false,
+        record: Record::default(),
+        status: Some(status),
+        help: None,
+        queued_help: Vec::new(),
+        think_until: now,
+        over_at: None,
+        leaving: None,
+        staked: false,
+        settled: false,
+        auto: false,
+        textures,
+        card_ranks,
+        better: Default::default(),
+        better_keys: Default::default(),
+        rng: ChaCha8Rng::seed_from_u64(o.seed ^ 0x5EED),
+        pvp: Some(Pvp { mate: o.mate, leads: o.leads, seed: o.seed, mine: None, theirs: None, stake, held: 0, told: false, told_at: None, queued: Vec::new() }),
+        outgoing: Vec::new(),
+    };
+    s.show_help(rt, rules::Help::Betting, &bindings);
+    wire.playing = Some(o.mate);
+    screen.0 = Some(s);
+    sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::Opened });
+    next.set(PlayState::Menu);
+}
+
+/// Auto Match, Raise and Accept at the bet against another player ([`crate::stake`]).
+fn pvp_bet(s: &mut Session, rt: &mut crate::script::Runtime, cmd: CaravanInput, sounds: &mut MessageWriter<UiSound>, bindings: &crate::bindings::Bindings) {
+    let name = s.opponent_name.clone();
+    let Some(p) = s.pvp.as_mut() else { return };
+    let was = p.stake.agreed;
+    let event = match cmd {
+        CaravanInput::AutoMatch => p.stake.auto_match().then_some(UiEvent::Value { up: true }),
+        CaravanInput::Raise => p.stake.raise().then_some(UiEvent::Value { up: true }),
+        CaravanInput::Accept => Some(match p.stake.accept() {
+            Some(o) => {
+                // The inviter agreeing with the other's offer decides the stake, and says so.
+                s.outgoing.push(PvpOut::Bet { funds: p.stake.funds, offer: Some(o), agreed: p.stake.agreed.is_some() });
+                info!("caravan: the player offers {name} a stake of {o} caps");
+                UiEvent::Picked
+            }
+            None => UiEvent::Refused,
+        }),
+        _ => None,
+    };
+    let (agreed, sent) = (p.stake.agreed, p.stake.sent);
+    s.bet = p.stake.as_bet();
+    if let Some(event) = event {
+        sounds.write(UiSound { menu: UiMenu::Caravan, event });
+    }
+    if was.is_none() && agreed.is_some() {
+        stake_agreed(s, rt, bindings);
+    } else if let (Some(o), CaravanInput::Accept, None) = (sent, cmd, agreed) {
+        s.status = Some(trf("You offered {n} caps. Waiting for {name}.", &[("n", &o), ("name", &name)]));
+    }
+}
+
+/// The stake agreed: on to the deck builder.
+fn stake_agreed(s: &mut Session, rt: &mut crate::script::Runtime, bindings: &crate::bindings::Bindings) {
+    let ante = s.pvp.as_ref().and_then(|p| p.stake.agreed).unwrap_or(0);
+    info!("caravan: stake agreed with {}: {ante} caps each (pot {})", s.opponent_name, ante.saturating_mul(2));
+    s.stage = Stage::Deck;
+    s.status = Some(match ante {
+        0 => tr("No stake. Build your deck, then Play Caravan.").to_string(),
+        _ => trf("Stake agreed: {n} caps each. Build your deck, then Play Caravan; your stake is held from then on.", &[("n", &ante)]),
+    });
+    s.show_help(rt, rules::Help::Deck, bindings);
+}
+
+/// Play Caravan against another player: the stake held, the deck sent. The game is dealt
+/// ([`pvp_step`]) once the other's deck is in as well.
+fn send_deck(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, sounds: &mut MessageWriter<UiSound>) {
+    let name = s.opponent_name.clone();
+    let deck = s.deck.clone();
+    // The stake agreed is held in full or the deck stays unsent: the other game pays its winner
+    // from the stake this one holds, so a smaller hold would make caps [design].
+    let agreed = s.pvp.as_ref().filter(|p| p.mine.is_none()).map_or(0, |p| p.stake.agreed.unwrap_or(0));
+    if agreed > player_caps(sim) {
+        s.status = Some(trf("You no longer hold the {n} caps of the stake.", &[("n", &agreed)]));
+        return;
+    }
+    let Some(p) = s.pvp.as_mut().filter(|p| p.mine.is_none()) else { return };
+    let ante = agreed;
+    if ante > 0 {
+        with_world(rt, sim, |rt| {
+            let _ = rt.game.world.remove_item(FormId::PLAYER_REF, CAPS, caps_i32(ante));
+        });
+        p.held = ante;
+        s.staked = true;
+        info!("caravan: the player's stake of {ante} caps held; the player has {} caps", player_caps(sim));
+    }
+    p.mine = Some(deck.clone());
+    rt.game.player.caravan.deck = deck.clone();
+    info!("caravan: the player's deck of {} cards sent to {name}", deck.len());
+    s.outgoing.push(PvpOut::Deck(deck));
+    s.status = Some(trf("Waiting for {name} to build a deck.", &[("name", &name)]));
+    sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::Accepted });
+}
+
+/// What the other player sent: its stake, deck, moves and leaving; the game dealt once both
+/// decks are in.
+#[allow(clippy::too_many_arguments)]
+fn pvp_step(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, inbox: Vec<PvpIn>, now: f32, stats: &mut CaravanStats, sounds: &mut MessageWriter<UiSound>, bindings: &crate::bindings::Bindings) {
+    if let Some(p) = s.pvp.as_mut().filter(|p| p.told && p.told_at.is_none()) {
+        p.told_at = Some(now);
+    }
+    // A deck this load order cannot play (cards it has no record of, fewer than a deck needs)
+    // is no honest deck: that player gave up [design].
+    let inbox: Vec<PvpIn> = inbox
+        .into_iter()
+        .map(|m| match m {
+            PvpIn::Deck(d) if d.iter().filter(|f| rt.game.data.caravan_cards.contains_key(f)).count() < MIN_DECK || d.iter().any(|f| !rt.game.data.caravan_cards.contains_key(f)) => {
+                warn!("caravan: {}'s deck is not playable: the player gave up", s.opponent_name);
+                PvpIn::Forfeit
+            }
+            m => m,
+        })
+        .collect();
+    for m in inbox {
+        match m {
+            PvpIn::Bet { funds, offer, agreed } => {
+                let name = s.opponent_name.clone();
+                let Some(p) = s.pvp.as_mut() else { continue };
+                let was = p.stake.agreed;
+                p.stake.heard(p.mate, funds, offer, agreed);
+                if let (true, Some(v)) = (was.is_none() && p.leads, p.stake.agreed) {
+                    // The offer the inviter had out was matched: it announces the stake.
+                    s.outgoing.push(PvpOut::Bet { funds: p.stake.funds, offer: Some(v), agreed: true });
+                }
+                info!("caravan: {name} has {funds} caps{}", offer.map_or(String::new(), |o| format!(" and offers a stake of {o}")));
+                let settled_now = was.is_none() && p.stake.agreed.is_some();
+                let open_offer = offer.filter(|_| p.stake.agreed.is_none());
+                s.bet = p.stake.as_bet();
+                if s.stage == Stage::Bet {
+                    if let Some(o) = open_offer {
+                        s.status = Some(trf("{name} offers {n} caps. Match and Accept to play, Raise to ask for more, or Exit.", &[("name", &name), ("n", &o)]));
+                    }
+                    if settled_now && s.leaving.is_none() {
+                        stake_agreed(s, rt, bindings);
+                    }
+                }
+            }
+            PvpIn::Deck(d) => {
+                info!("caravan: {}'s deck of {} cards came", s.opponent_name, d.len());
+                for f in &d {
+                    if let Some(c) = rt.game.data.caravan_cards.get(f) {
+                        s.textures.entry(*f).or_insert((c.face.clone(), c.back.clone()));
+                    }
+                }
+                if let Some(p) = s.pvp.as_mut() {
+                    p.theirs = Some(d);
+                }
+            }
+            PvpIn::Move(m) => {
+                if s.game.is_none() {
+                    // Heard before the deal (it came in the same batch as the deck, or this
+                    // player has yet to press Play Caravan): kept, played once dealt.
+                    match s.pvp.as_mut().filter(|p| p.queued.len() < QUEUED_MOVES) {
+                        Some(p) => p.queued.push(m),
+                        None => warn!("caravan: {}'s move before the deal dropped: {m:?}", s.opponent_name),
+                    }
+                } else if s.game.as_ref().is_some_and(|g| g.turn == OPPONENT && g.phase != Phase::Over) {
+                    make_move(s, rt, sim, OPPONENT, m, now, stats, sounds, bindings);
+                } else {
+                    warn!("caravan: {}'s move came out of turn: {m:?}", s.opponent_name);
+                }
+            }
+            // This player already gave up or left: both did, and each stake comes back.
+            PvpIn::Forfeit if s.pvp.as_ref().is_some_and(|p| p.told && p.told_at.is_none_or(|t| now - t < CROSSING_SECONDS)) => abandoned_together(s, rt, sim, stats),
+            PvpIn::Forfeit => match s.game.as_mut() {
+                Some(g) if g.phase != Phase::Over => {
+                    g.forfeit(OPPONENT);
+                    info!("caravan: {} forfeits", s.opponent_name);
+                    settle(s, rt, sim, PLAYER, End::Forfeit, now, stats, sounds);
+                }
+                Some(_) => {}
+                None if !s.settled => {
+                    // Before the deal: a player whose deck was sent had its stake held, and
+                    // leaving loses it; this player's own comes back.
+                    s.settled = true;
+                    let (held, theirs) = s.pvp.as_ref().map_or((0, 0), |p| (p.held, if p.theirs.is_some() { p.stake.agreed.unwrap_or(0).min(p.other_funds().unwrap_or(0)) } else { 0 }));
+                    let back = held.saturating_add(theirs);
+                    if back > 0 {
+                        with_world(rt, sim, |rt| {
+                            let _ = rt.game.world.add_item(FormId::PLAYER_REF, CAPS, caps_i32(back));
+                        });
+                    }
+                    info!("caravan: {} left before the deal: the player's stake {held} back, theirs {theirs} won; the player has {} caps", s.opponent_name, player_caps(sim));
+                    let name = s.opponent_name.clone();
+                    s.status = Some(if theirs > 0 { trf("Your opponent gives up. You win {ante} caps.", &[("ante", &theirs)]) } else { trf("{name} left the game.", &[("name", &name)]) });
+                    s.begin_leaving(now + END_SECONDS - LEAVE_SECONDS, "the other player left");
+                }
+                None => {}
+            },
+            PvpIn::Dropped => match s.game.as_mut() {
+                Some(g) if g.phase != Phase::Over => {
+                    g.forfeit(PLAYER);
+                    // Tell the other game anyway: harmless if the link is dead, and when only
+                    // this side thinks so, the other does not wait for ever.
+                    s.tell_left();
+                    info!("caravan: the connection was lost: the player forfeits");
+                    settle(s, rt, sim, OPPONENT, End::Forfeit, now, stats, sounds);
+                }
+                Some(_) => {}
+                None if !s.settled => {
+                    s.settled = true;
+                    s.tell_left();
+                    let held = s.pvp.as_ref().map_or(0, |p| p.held);
+                    info!("caravan: the connection was lost before the deal: the player's stake {held} lost; the player has {} caps", player_caps(sim));
+                    s.status = Some(if held > 0 { trf("You forfeit. You lose {ante} caps.", &[("ante", &held)]) } else { tr("The connection was lost.").to_string() });
+                    s.begin_leaving(now + END_SECONDS - LEAVE_SECONDS, "the connection was lost");
+                }
+                None => {}
+            },
+        }
+    }
+    deal_when_both_decks_are_in(s, rt, sim, now, stats, sounds, bindings);
+}
+
+/// The most moves of the other's kept for before the deal: the game is turn by turn, so one
+/// is all a player can make before the reply; more is not honest play.
+const QUEUED_MOVES: usize = 4;
+
+/// Deals the game once both decks are in (whichever came last: a press of Play Caravan or
+/// the other's deck), then plays what the other sent in the meantime. Tried every frame.
+#[allow(clippy::too_many_arguments)]
+fn deal_when_both_decks_are_in(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, now: f32, stats: &mut CaravanStats, sounds: &mut MessageWriter<UiSound>, bindings: &crate::bindings::Bindings) {
+    if s.stage != Stage::Deck || s.game.is_some() || s.settled || s.leaving.is_some() {
+        return;
+    }
+    let Some(p) = s.pvp.as_mut() else { return };
+    let (Some(mine), Some(theirs)) = (p.mine.clone(), p.theirs.clone()) else { return };
+    let queued = std::mem::take(&mut p.queued);
+    let game = deal_pvp(p.leads, rules::cards_of(&rt.game, &mine), rules::cards_of(&rt.game, &theirs), p.seed);
+    info!("caravan: game against {} (a player): the player's deck {} cards, theirs {}; {} goes first", s.opponent_name, mine.len(), theirs.len(), if game.turn == PLAYER { "the player" } else { "the other" });
+    s.game = Some(game);
+    s.stage = Stage::Play;
+    s.status = None;
+    s.hand = 0;
+    s.pick = Pick::Hand;
+    s.think_until = now;
+    stats.games += 1;
+    s.show_help(rt, rules::Help::Starting, bindings);
+    for m in queued {
+        if s.game.as_ref().is_some_and(|g| g.turn == OPPONENT && g.phase != Phase::Over) {
+            make_move(s, rt, sim, OPPONENT, m, now, stats, sounds, bindings);
+        } else {
+            warn!("caravan: {}'s move came out of turn: {m:?}", s.opponent_name);
+        }
+    }
+}
+
+/// How long after telling the other that this player left, the other's leave still counts as
+/// crossing ours [design].
+const CROSSING_SECONDS: f32 = 5.0;
+
+/// Both players gave up (or left) at once, each telling the other as it did: neither wins,
+/// so each takes its own stake back.
+fn abandoned_together(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, stats: &mut CaravanStats) {
+    let Some(p) = s.pvp.as_mut() else { return };
+    let held = std::mem::take(&mut p.held);
+    if held == 0 {
+        return;
+    }
+    with_world(rt, sim, |rt| {
+        let _ = rt.game.world.add_item(FormId::PLAYER_REF, CAPS, caps_i32(held));
+    });
+    if s.game.is_some() && s.settled {
+        // The game was counted as lost with the stake.
+        s.record.losses = s.record.losses.saturating_sub(u64::from(held));
+        stats.net += i64::from(held);
+    }
+    info!("caravan: both players gave up: the player's stake {held} is back; the player has {} caps", player_caps(sim));
+    s.status = Some(trf("You both gave up. Your {ante} caps are back.", &[("ante", &held)]));
+}
+
+/// A game between players over: each game pays its own player (the stake it took, and the
+/// other's on a win), so both inventories agree; the record of this sitting.
+fn settle_pvp(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, winner: usize, end: End, stats: &mut CaravanStats, sounds: &mut MessageWriter<UiSound>) {
+    let ante = s.pvp.as_ref().and_then(|p| p.stake.agreed).unwrap_or(0);
+    let held = s.pvp.as_ref().map_or(0, |p| p.held);
+    // The winner's own stake back, and the loser's: what the loser can have held, no more
+    // than this game held itself nor the caps the other said it had (a hostile announcement
+    // of a stake cannot pay out more than was put up).
+    let won = ante.min(held).min(s.pvp.as_ref().and_then(|p| p.other_funds()).unwrap_or(0));
+    let paid = held.saturating_add(won);
+    if winner == PLAYER && paid > 0 {
+        with_world(rt, sim, |rt| {
+            let _ = rt.game.world.add_item(FormId::PLAYER_REF, CAPS, caps_i32(paid));
+        });
+    }
+    if winner == PLAYER {
+        s.record.won += 1;
+        s.record.winnings += u64::from(won);
+        s.record.biggest_pot = s.record.biggest_pot.max(won);
+        stats.won += 1;
+        stats.net += i64::from(won);
+    } else {
+        s.record.lost += 1;
+        s.record.losses += u64::from(held);
+        stats.lost += 1;
+        stats.net -= i64::from(held);
+    }
+    let with: &[(&str, &dyn std::fmt::Display)] = &[("ante", &ante)];
+    let line = match (ante, winner, end) {
+        (0, PLAYER, End::Sold) => tr("You sold two of three caravans. You win.").to_string(),
+        (0, PLAYER, End::OutOfCards) => tr("Your opponent is out of cards. You win.").to_string(),
+        (0, PLAYER, End::Forfeit) => tr("Your opponent gives up. You win.").to_string(),
+        (0, _, End::Sold) => tr("Your opponent sold two of three caravans. You lose.").to_string(),
+        (0, _, End::OutOfCards) => tr("You are out of cards. You lose.").to_string(),
+        (0, _, End::Forfeit) => tr("You forfeit. You lose.").to_string(),
+        (_, PLAYER, End::Sold) => trf("You sold two of three caravans and win {ante} caps.", with),
+        (_, PLAYER, End::OutOfCards) => trf("Your opponent is out of cards. You win {ante} caps.", with),
+        (_, PLAYER, End::Forfeit) => trf("Your opponent gives up. You win {ante} caps.", with),
+        (_, _, End::Sold) => trf("Your opponent sold two of three caravans. You lose {ante} caps.", with),
+        (_, _, End::OutOfCards) => trf("You are out of cards. You lose {ante} caps.", with),
+        (_, _, End::Forfeit) => trf("You forfeit. You lose {ante} caps.", with),
+    };
+    info!("caravan: game over against {} (a player): {} wins ({end:?}); stake {ante}, held {held}, paid {}; the player has {} caps; on screen: {line:?}", s.opponent_name, side_name(winner), if winner == PLAYER { paid } else { 0 }, player_caps(sim));
+    s.status = Some(line);
+    s.pick = Pick::Hand;
+    sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::RoundOver { won: winner == PLAYER } });
 }
 
 fn think(rng: &mut ChaCha8Rng) -> f32 {
@@ -1315,6 +1859,9 @@ fn make_move(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimStat
         }
     };
     stats.moves += 1;
+    if by == PLAYER && s.pvp.is_some() {
+        s.outgoing.push(PvpOut::Move(m));
+    }
     let values: Vec<String> = (0..2).map(|side| g.sides[side].caravans.iter().map(|c| c.value().to_string()).collect::<Vec<_>>().join("/")).collect();
     info!("caravan: {} {what}; caravans player {} opponent {}; cards left {} / {}", side_name(by), values[PLAYER], values[OPPONENT], g.sides[PLAYER].cards_left(), g.sides[OPPONENT].cards_left());
     let mut over = None;
@@ -1385,6 +1932,7 @@ fn forfeit(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState,
         return;
     }
     g.forfeit(PLAYER);
+    s.tell_left();
     info!("caravan: the player forfeits");
     settle(s, rt, sim, OPPONENT, End::Forfeit, now, stats, sounds);
 }
@@ -1397,6 +1945,10 @@ fn settle(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, 
     }
     s.settled = true;
     s.over_at = Some(now);
+    if s.pvp.is_some() {
+        settle_pvp(s, rt, sim, winner, end, stats, sounds);
+        return;
+    }
     let ante = s.bet.ante;
     let (_, stock) = caps_of(sim, s.opponent);
     let opponent = s.opponent;
@@ -1452,9 +2004,17 @@ fn settle(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, 
 /// The opponent's moves (and the player's under `auto`), the results after the game,
 /// leaving.
 #[allow(clippy::too_many_arguments)]
-fn step(time: AidTime, mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>, mut stats: ResMut<CaravanStats>, mut sounds: MessageWriter<UiSound>, mut next: ResMut<NextState<PlayState>>, bindings: Res<crate::bindings::Bindings>) {
+fn step(time: AidTime, mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>, mut stats: ResMut<CaravanStats>, mut sounds: MessageWriter<UiSound>, mut next: ResMut<NextState<PlayState>>, (bindings, mut wire): (Res<crate::bindings::Bindings>, ResMut<PvpWire>)) {
     let Some(s) = screen.0.as_mut() else { return };
     let now = time.elapsed_secs();
+    // Every frame, also while leaving or after the game: what the other said still counts
+    // (a leave that crosses ours returns the stake), and the deal waits for no message.
+    if s.pvp.is_some() {
+        if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
+            let inbox = std::mem::take(&mut wire.inbox);
+            pvp_step(s, rt, &mut sim, inbox, now, &mut stats, &mut sounds, &bindings);
+        }
+    }
     if let Some((since, why)) = s.leaving {
         if now - since >= LEAVE_SECONDS {
             info!("caravan: closed ({why})");
@@ -1493,6 +2053,10 @@ fn step(time: AidTime, mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimSta
     if by == PLAYER && !s.auto {
         return;
     }
+    // The other player moves for itself.
+    if by == OPPONENT && s.pvp.is_some() {
+        return;
+    }
     let skill = if by == PLAYER { AUTO_SKILL } else { s.skill };
     let Some(m) = rules::choose_with_config(g, by, skill, &s.better, &mut s.rng) else { return };
     if s.better.debug {
@@ -1509,12 +2073,24 @@ fn step(time: AidTime, mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimSta
     make_move(s, rt, &mut sim, by, m, now, &mut stats, &mut sounds, &bindings);
 }
 
-fn close(mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimState>, script: Option<ResMut<ScriptState>>, mut stats: ResMut<CaravanStats>, mut sounds: MessageWriter<UiSound>) {
+fn close(mut screen: ResMut<CaravanScreen>, mut sim: ResMut<SimState>, script: Option<ResMut<ScriptState>>, mut stats: ResMut<CaravanStats>, mut sounds: MessageWriter<UiSound>, mut wire: ResMut<PvpWire>) {
     let Some(mut s) = screen.0.take() else { return };
+    if s.pvp.is_some() {
+        // Closed before the game was over: the other player wins, and a stake held is lost.
+        if !s.settled {
+            s.tell_left();
+            if let Some(p) = s.pvp.as_ref().filter(|p| p.held > 0) {
+                info!("caravan: left against {} with the stake held: {} caps lost; the player has {} caps", s.opponent_name, p.held, player_caps(&mut sim));
+            }
+        }
+        wire.out.append(&mut s.outgoing);
+        wire.playing = None;
+        wire.inbox.clear();
+    }
     sounds.write(UiSound { menu: UiMenu::Caravan, event: UiEvent::Closed });
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
     // Closed in the middle of a game (not by the menu): a forfeit.
-    if s.staked && !s.settled {
+    if s.staked && !s.settled && s.pvp.is_none() {
         if let Some(g) = s.game.as_mut() {
             g.forfeit(PLAYER);
         }
@@ -1532,6 +2108,44 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<CaravanStats>) {
     }
     let s = &*stats;
     info!("caravan summary: {} asked, {} opened ({} refused); {} games: {} won, {} lost; net {}; {} moves", s.asked, s.opened, s.refused, s.games, s.won, s.lost, s.net, s.moves);
+}
+
+/// A plain session for the tests.
+#[cfg(test)]
+fn report_progress_fixture_for_tests() -> Session {
+    Session {
+        opponent: FormId(42),
+        opponent_name: "Other".into(),
+        deck_form: FormId(43),
+        opponent_deck: vec![],
+        skill: 0.5,
+        stage: Stage::Bet,
+        bet: Bet::new(100, 100, 0.5),
+        owned: vec![],
+        deck: vec![],
+        cursor: 0,
+        game: None,
+        hand: 0,
+        pick: Pick::Hand,
+        forfeit_armed: false,
+        record: Default::default(),
+        status: None,
+        help: None,
+        queued_help: vec![],
+        think_until: 0.0,
+        over_at: None,
+        leaving: None,
+        staked: false,
+        settled: false,
+        auto: false,
+        textures: Default::default(),
+        card_ranks: Default::default(),
+        better: Default::default(),
+        better_keys: Default::default(),
+        rng: ChaCha8Rng::seed_from_u64(1),
+        pvp: None,
+        outgoing: Vec::new(),
+    }
 }
 
 /// [design, #2403] Synthetic logical/ineffective states for detector regressions.
@@ -1568,12 +2182,137 @@ pub fn report_progress_fixture(step: usize) -> CaravanScreen {
         better: Default::default(),
         better_keys: Default::default(),
         rng: ChaCha8Rng::seed_from_u64(step as u64),
+        pvp: None,
+        outgoing: Vec::new(),
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A deck of 40 cards of every kind, forms from `base`.
+    fn pvp_deck(base: u32) -> Vec<Card> {
+        use fnv_game::caravan::{Rank, Suit};
+        let suits = [Suit::Hearts, Suit::Spades, Suit::Diamonds, Suit::Clubs];
+        (0..40u32)
+            .map(|i| {
+                let rank = match i % 14 {
+                    11 => Rank::Jack,
+                    12 => Rank::Queen,
+                    13 => Rank::King,
+                    n => Rank::Num((n % 10 + 1) as u8),
+                };
+                Card::new(FormId(base + i), suits[(i % 4) as usize], rank)
+            })
+            .collect()
+    }
+
+    /// Each side's own view of the same game: the inviter's, the other's.
+    fn two_games(seed: u64) -> (Game, Game) {
+        (deal_pvp(true, pvp_deck(0x100), pvp_deck(0x200), seed), deal_pvp(false, pvp_deck(0x200), pvp_deck(0x100), seed))
+    }
+
+    #[test]
+    fn both_games_deal_the_same_game_each_from_its_own_side() {
+        let (a, b) = two_games(crate::coop_social::caravan_seed(9));
+        for side in [PLAYER, OPPONENT] {
+            let other = Game::other(side);
+            assert_eq!(a.sides[side].hand, b.sides[other].hand, "one hand, seen from both ends");
+            assert_eq!(a.sides[side].deck, b.sides[other].deck, "one deck, in one order");
+        }
+        assert_eq!(a.sides[PLAYER].hand.iter().map(|c| c.form.0 & 0xF00).max(), Some(0x100), "the inviter's own cards are its own");
+        assert_eq!(b.sides[PLAYER].hand.iter().map(|c| c.form.0 & 0xF00).max(), Some(0x200));
+        assert_eq!(a.turn, Game::other(b.turn), "the same player moves first in both");
+        assert_eq!(a.turn, OPPONENT, "the one who was asked");
+        let (c, _) = two_games(crate::coop_social::caravan_seed(10));
+        assert_ne!(a.sides[PLAYER].hand, c.sides[PLAYER].hand, "another session, another deal");
+    }
+
+    /// Both games, the mover's choice carried through the wire to the other's.
+    fn play_out(mut a: Game, mut b: Game, skill: f32) -> (Game, Game) {
+        use crate::coop_social::wire::{CaravanMove, Msg};
+        let mut rng = ChaCha8Rng::seed_from_u64(3);
+        for _ in 0..3000 {
+            if a.phase == Phase::Over {
+                break;
+            }
+            let (mover, other) = if a.turn == PLAYER { (&mut a, &mut b) } else { (&mut b, &mut a) };
+            assert_eq!(mover.turn, PLAYER, "the mover is its own game's player");
+            let m = rules::choose(mover, PLAYER, skill, &mut rng).expect("a move while the game is on");
+            mover.apply(PLAYER, m).unwrap();
+            let sent = Msg::CaravanMove { nonce: 1, mv: CaravanMove::of(m).unwrap() }.encode();
+            let Some(Msg::CaravanMove { mv, .. }) = Msg::decode(&sent) else { panic!("a move comes back whole") };
+            other.apply(OPPONENT, mv.flipped()).expect("the other game takes the move");
+            assert_eq!((mover.phase, mover.turn), (other.phase, Game::other(other.turn)), "the same state after each move");
+        }
+        (a, b)
+    }
+
+    #[test]
+    fn a_scripted_game_between_two_players_ends_the_same_in_both() {
+        for seed in 1..=8u64 {
+            let (a, b) = two_games(crate::coop_social::caravan_seed(seed as u16));
+            let (a, b) = play_out(a, b, 0.3 + 0.1 * (seed % 5) as f32);
+            assert_eq!(a.phase, Phase::Over, "seed {seed}: the game ends");
+            let ((wa, ea), (wb, eb)) = (a.winner.unwrap(), b.winner.unwrap());
+            assert_eq!((wa, ea), (Game::other(wb), eb), "seed {seed}: one winner, one way to win");
+            for side in [PLAYER, OPPONENT] {
+                let (x, y) = (&a.sides[side], &b.sides[Game::other(side)]);
+                let values = |s: &rules::Side| s.caravans.iter().map(|c| c.value()).collect::<Vec<_>>();
+                assert_eq!(values(x), values(y), "seed {seed}: the same caravans");
+                assert_eq!(x.cards_left(), y.cards_left());
+            }
+        }
+    }
+
+    #[test]
+    fn a_tie_in_the_sold_range_sells_neither_caravan_in_both_games() {
+        let (mut a, mut b) = two_games(crate::coop_social::caravan_seed(2));
+        // The same track at 24 apiece, built in the inviter's frame, mirrored in the other's.
+        for (g, mine, theirs) in [(&mut a, PLAYER, OPPONENT), (&mut b, OPPONENT, PLAYER)] {
+            for side in [mine, theirs] {
+                g.sides[side].caravans[1].cards = [10u8, 8, 6].iter().enumerate().map(|(i, n)| rules::Placed { card: Card::new(FormId(0x900 + i as u32), fnv_game::caravan::Suit::Hearts, fnv_game::caravan::Rank::Num(*n)), faces: Vec::new() }).collect();
+            }
+        }
+        for g in [&a, &b] {
+            assert_eq!(g.sides[PLAYER].caravans[1].value(), 24);
+            assert_eq!(g.sides[OPPONENT].caravans[1].value(), 24);
+            assert_eq!(g.track_winner(1), None, "tied in 21 to 26: neither sells");
+        }
+    }
+
+    #[test]
+    fn a_player_who_gives_up_loses_in_both_games() {
+        let (mut a, mut b) = two_games(crate::coop_social::caravan_seed(4));
+        a.forfeit(PLAYER);
+        b.forfeit(OPPONENT);
+        assert_eq!(a.winner, Some((OPPONENT, End::Forfeit)), "the one who gave up loses in its own game");
+        assert_eq!(b.winner, Some((PLAYER, End::Forfeit)), "and the other wins in its");
+        // Dropped: the same, the dropped player's own game forfeits itself.
+        let (mut a, mut b) = two_games(crate::coop_social::caravan_seed(5));
+        b.forfeit(PLAYER);
+        a.forfeit(OPPONENT);
+        assert_eq!((a.winner.unwrap().0, b.winner.unwrap().0), (PLAYER, OPPONENT));
+    }
+
+    /// A session of a game against another player with nothing but its wire state.
+    fn pvp_session() -> Session {
+        let mut s = report_progress_fixture_for_tests();
+        s.pvp = Some(Pvp { mate: 1, leads: true, seed: 1, mine: None, theirs: None, stake: crate::stake::Stake::new(true, 50, [1]), held: 0, told: false, told_at: None, queued: Vec::new() });
+        s
+    }
+
+    #[test]
+    fn leaving_tells_the_other_player_once() {
+        let mut s = pvp_session();
+        s.tell_left();
+        s.tell_left();
+        assert_eq!(s.outgoing, vec![PvpOut::Forfeit], "once, however often it is asked");
+        let mut npc = report_progress_fixture_for_tests();
+        npc.tell_left();
+        assert!(npc.outgoing.is_empty(), "nobody to tell in a game against a character");
+    }
 
     #[test]
     fn an_ante_is_paid_in_caps_then_the_least_valued_notes() {
@@ -1800,6 +2539,8 @@ mod tests {
             better: better.clone(),
             better_keys: BetterCaravanKeys::from_config(&better),
             rng: ChaCha8Rng::seed_from_u64(1),
+            pvp: None,
+            outgoing: Vec::new(),
         };
 
         let prev = screen::active_preview(&session).expect("preview active");
@@ -1825,5 +2566,248 @@ mod tests {
         assert_eq!(screen::active_face_description(&session), Some("King doubles."));
         session.cursor = 1; // num_form
         assert_eq!(screen::active_face_description(&session), None);
+    }
+}
+
+/// The game against another player driven through the real systems (`apply`, `step`,
+/// `flush_out`) with the other's messages arriving at chosen moments.
+#[cfg(test)]
+mod pvp_flow {
+    use super::*;
+    use fnv_game::caravan::{CardDef, Suit};
+
+    const MINE: u32 = 0x100;
+    const THEIRS: u32 = 0x200;
+
+    fn defs(d: &mut fnv_game::data::GameData) {
+        let suits = [Suit::Hearts, Suit::Spades, Suit::Diamonds, Suit::Clubs];
+        for base in [MINE, THEIRS] {
+            for i in 0..40u32 {
+                let rank = match i % 14 {
+                    11 => Rank::Jack,
+                    12 => Rank::Queen,
+                    13 => Rank::King,
+                    n => Rank::Num((n % 10 + 1) as u8),
+                };
+                d.caravan_cards.insert(FormId(base + i), CardDef { name: format!("c{base:x}{i}"), suit: suits[(i % 4) as usize], rank, face: None, back: None });
+            }
+        }
+    }
+
+    fn forms(base: u32) -> Vec<FormId> {
+        (0..40).map(|i| FormId(base + i)).collect()
+    }
+
+    struct Rig {
+        app: App,
+    }
+
+    impl Rig {
+        /// A menu against another player at the deck builder, the stake `ante` agreed, the
+        /// player holding `caps`.
+        fn new(leads: bool, ante: u32, caps: i32) -> Rig {
+            let mut script = ScriptState::over_plugins_with(&[], defs);
+            let rt = script.rt.as_mut().unwrap();
+            let mut sim = crate::sim::test_world::sim(vec![crate::sim::test_world::item_base(CAPS.0)], Vec::new());
+            with_world(rt, &mut sim, |rt| {
+                let _ = rt.game.world.add_item(FormId::PLAYER_REF, CAPS, caps);
+            });
+            assert_eq!(player_caps(&mut sim), caps as u32, "the test world holds the caps");
+            let mine = if leads { MINE } else { THEIRS };
+            let mut stake = crate::stake::Stake::new(leads, caps as u32, [1]);
+            stake.others.get_mut(&1).unwrap().funds = Some(caps as u32);
+            stake.agreed = Some(ante);
+            let mut s = report_progress_fixture_for_tests();
+            s.stage = Stage::Deck;
+            s.deck = forms(mine);
+            s.owned = forms(mine);
+            s.pvp = Some(Pvp { mate: 1, leads, seed: 7, mine: None, theirs: None, stake, held: 0, told: false, told_at: None, queued: Vec::new() });
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<crate::pause::PlayClock>()
+                .init_resource::<CaravanStats>()
+                .init_resource::<PvpWire>()
+                .init_resource::<crate::bindings::Bindings>()
+                .init_resource::<NextState<PlayState>>()
+                .insert_resource(CaravanScreen(Some(s)))
+                .insert_resource(sim)
+                .insert_resource(script)
+                .add_message::<UiSound>()
+                .add_message::<CaravanInput>()
+                .add_systems(Update, (apply, step, flush_out).chain());
+            Rig { app }
+        }
+
+        fn frame(&mut self) {
+            self.app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(16));
+            self.app.update();
+        }
+
+        fn press(&mut self, c: CaravanInput) {
+            self.app.world_mut().write_message(c);
+            self.frame();
+        }
+
+        fn feed(&mut self, m: Vec<PvpIn>) {
+            self.app.world_mut().resource_mut::<PvpWire>().inbox.extend(m);
+        }
+
+        fn s(&mut self) -> &mut Session {
+            self.app.world_mut().resource_mut::<CaravanScreen>().into_inner().0.as_mut().unwrap()
+        }
+
+        fn sent(&mut self) -> Vec<PvpOut> {
+            std::mem::take(&mut self.app.world_mut().resource_mut::<PvpWire>().out)
+        }
+
+        fn caps(&mut self) -> u32 {
+            player_caps(&mut self.app.world_mut().resource_mut::<SimState>())
+        }
+
+        fn dealt(&mut self) -> bool {
+            self.s().game.is_some()
+        }
+
+        /// The first move the other makes (the asked player moves first), in this session's
+        /// frame, found on a copy of the same deal.
+        fn their_first_move(&mut self) -> Move {
+            let rt = self.app.world().resource::<ScriptState>().rt.as_ref().unwrap();
+            let g = deal_pvp(true, rules::cards_of(&rt.game, &forms(MINE)), rules::cards_of(&rt.game, &forms(THEIRS)), 7);
+            assert_eq!(g.turn, OPPONENT);
+            rules::choose(&g, OPPONENT, 0.5, &mut ChaCha8Rng::seed_from_u64(1)).expect("a first move")
+        }
+    }
+
+    #[test]
+    fn the_deck_came_first_then_play_caravan_deals() {
+        let mut r = Rig::new(false, 0, 100);
+        r.feed(vec![PvpIn::Deck(forms(MINE))]);
+        r.frame();
+        assert!(!r.dealt(), "this deck is not built yet");
+        r.press(CaravanInput::PlayDeck);
+        assert!(r.dealt(), "the press completes the pair: dealt without another message");
+        assert_eq!(r.s().stage, Stage::Play);
+        assert!(r.sent().iter().any(|o| matches!(o, PvpOut::Deck(_))), "the deck went out");
+    }
+
+    #[test]
+    fn play_caravan_first_then_the_deck_deals() {
+        let mut r = Rig::new(false, 0, 100);
+        r.press(CaravanInput::PlayDeck);
+        assert!(!r.dealt());
+        r.feed(vec![PvpIn::Deck(forms(MINE))]);
+        r.frame();
+        assert!(r.dealt());
+    }
+
+    #[test]
+    fn a_move_in_the_batch_of_the_deck_is_played_after_the_deal() {
+        let mut r = Rig::new(true, 0, 100);
+        r.press(CaravanInput::PlayDeck);
+        let m = r.their_first_move();
+        r.feed(vec![PvpIn::Deck(forms(THEIRS)), PvpIn::Move(m)]);
+        r.frame();
+        assert!(r.dealt());
+        assert_eq!(r.s().game.as_ref().unwrap().turn, PLAYER, "the other's move was played: it is this player's turn");
+        // A move that came before this player pressed Play Caravan is kept for the deal.
+        let mut r = Rig::new(true, 0, 100);
+        let m = r.their_first_move();
+        r.feed(vec![PvpIn::Deck(forms(THEIRS)), PvpIn::Move(m)]);
+        r.frame();
+        assert!(!r.dealt());
+        r.press(CaravanInput::PlayDeck);
+        assert!(r.dealt());
+        assert_eq!(r.s().game.as_ref().unwrap().turn, PLAYER, "queued, then played");
+    }
+
+    #[test]
+    fn a_lost_link_tells_the_other_game() {
+        let mut r = Rig::new(true, 0, 100);
+        r.press(CaravanInput::PlayDeck);
+        r.feed(vec![PvpIn::Deck(forms(THEIRS))]);
+        r.frame();
+        r.sent();
+        r.feed(vec![PvpIn::Dropped]);
+        r.frame();
+        assert!(r.s().settled);
+        assert_eq!(r.sent(), vec![PvpOut::Forfeit], "the forfeit is sent on a dropped link too");
+        // Before the deal as well.
+        let mut r = Rig::new(true, 0, 100);
+        r.feed(vec![PvpIn::Dropped]);
+        r.frame();
+        assert_eq!(r.sent(), vec![PvpOut::Forfeit]);
+    }
+
+    #[test]
+    fn both_forfeiting_at_once_returns_each_stake() {
+        let mut r = Rig::new(true, 40, 100);
+        r.press(CaravanInput::PlayDeck);
+        assert_eq!(r.caps(), 60, "the stake is held");
+        r.feed(vec![PvpIn::Deck(forms(THEIRS))]);
+        r.frame();
+        assert!(r.dealt());
+        r.press(CaravanInput::Forfeit);
+        assert!(r.s().settled);
+        assert_eq!(r.caps(), 60, "a forfeit loses the stake");
+        // The other forfeited at the same time: its Quit arrives after ours went out.
+        r.feed(vec![PvpIn::Forfeit]);
+        r.frame();
+        assert_eq!(r.caps(), 100, "nobody won: the stake is back");
+        assert_eq!(r.s().record.losses, 0);
+        // Told twice changes nothing.
+        r.feed(vec![PvpIn::Forfeit]);
+        r.frame();
+        assert_eq!(r.caps(), 100);
+    }
+
+    #[test]
+    fn both_leaving_the_deck_screen_returns_each_stake() {
+        let mut r = Rig::new(false, 40, 100);
+        r.press(CaravanInput::PlayDeck);
+        assert_eq!(r.caps(), 60);
+        r.press(CaravanInput::Exit);
+        assert!(r.s().leaving.is_some());
+        r.feed(vec![PvpIn::Forfeit]);
+        r.frame();
+        assert_eq!(r.caps(), 100, "the other left too, while this one was leaving");
+    }
+
+    #[test]
+    fn one_who_gives_up_alone_loses_its_stake_and_the_other_wins_it() {
+        let mut r = Rig::new(true, 40, 100);
+        r.press(CaravanInput::PlayDeck);
+        r.feed(vec![PvpIn::Deck(forms(THEIRS))]);
+        r.frame();
+        r.feed(vec![PvpIn::Forfeit]);
+        r.frame();
+        assert_eq!(r.caps(), 140, "the other gave up: its stake and this player's own");
+    }
+
+    #[test]
+    fn a_hostile_stake_never_pays_more_than_was_put_up() {
+        for ante in [1_000_000u32, u32::MAX] {
+            let mut r = Rig::new(true, 10, 20);
+            r.press(CaravanInput::PlayDeck);
+            assert_eq!(r.caps(), 10);
+            // The announced stake is rewritten (as a hostile peer's announcement could).
+            r.s().pvp.as_mut().unwrap().stake.agreed = Some(ante);
+            r.s().pvp.as_mut().unwrap().stake.others.get_mut(&1).unwrap().funds = Some(20);
+            r.feed(vec![PvpIn::Deck(forms(THEIRS))]);
+            r.frame();
+            r.feed(vec![PvpIn::Forfeit]);
+            r.frame();
+            assert_eq!(r.caps(), 30, "its own 10 back and at most the 10 it held again, not {ante}");
+        }
+        // A huge stake and funds never overflow the sums.
+        let mut r = Rig::new(true, 10, 20);
+        r.press(CaravanInput::PlayDeck);
+        r.s().pvp.as_mut().unwrap().stake.agreed = Some(u32::MAX);
+        r.s().pvp.as_mut().unwrap().stake.others.get_mut(&1).unwrap().funds = Some(u32::MAX);
+        r.s().pvp.as_mut().unwrap().held = u32::MAX;
+        r.feed(vec![PvpIn::Deck(forms(THEIRS))]);
+        r.frame();
+        r.feed(vec![PvpIn::Forfeit]);
+        r.frame();
+        assert!(r.caps() <= i32::MAX as u32);
     }
 }

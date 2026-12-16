@@ -1,0 +1,15 @@
+[[scenario]]
+name = "aggro-radius"
+source = "playtest list 4 item 18 (crates/fnv-game/src/aggro.rs, docs/design/combat-ai.md §13): an actor neutral to the player that would not attack on sight warns a player inside its aggro radius twice, 5 s apart, then attacks"
+note = "VERGSCoyote6REF 0x00157B38 (VSpawnTier1CoyoteMed: Aggressive, neutral to the player, aggro radius 1024, a sandbox package that allows it); the player starts about 600 units from it"
+areas = ["combat", "alert"]
+paths = ["crates/fnv-game/src/aggro.rs", "crates/fnv-game/src/provocation.rs", "engine/nvf-play/src/crime.rs", "engine/nvforever/src/provoked.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05" }
+args = ["--play", "--pos=-59300,-753,9100", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  { re = 'provocation: VERGSCoyote6REF 0x00157B38 warns the player inside its aggro radius \(warning 1;', label = "the coyote's first warning" },
+  { re = 'provocation: VERGSCoyote6REF 0x00157B38 warns the player inside its aggro radius \(warning 2;', label = "its second warning" },
+  { re = 'provocation: VERGSCoyote6REF 0x00157B38 attacks the player, who stayed inside its aggro radius', label = "then it attacks" },
+]]
+expect = [{ re = 'provocation summary: .*aggro radius: (?P<n>\d+) warnings, (?P<m>\d+) attacks', label = "the aggro radius in the provocation summary" }]

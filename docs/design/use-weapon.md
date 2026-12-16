@@ -226,7 +226,7 @@ melee fighters (docs/design/combat-ai.md §14.4, §15; `npc_combat`):
 - Unit tests: `fnv_game::use_weapon` (volleys and pauses), `crates/fnv-ai/tests/carry.rs`
   (a package walks to its place, faces its target, meets its goal when spent; the function
   walks the actor to its stand reference and back to its package after).
-- Smoke scenario `use-weapon` (tools/smoke/scenarios.toml): Violet fires three always-hit,
+- Smoke scenario `use-weapon` (tools/smoke/scenarios/): Violet fires three always-hit,
   harmless shots at the player from her own place; all three land, the player is not hurt,
   she goes back to her package.
 - Unit test `a_melee_use_closes_in_on_its_target_within_its_reach` (`crates/fnv-ai/tests/carry.rs`):

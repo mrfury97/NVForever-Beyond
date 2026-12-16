@@ -1,0 +1,15 @@
+[[scenario]]
+name = "grenade-launcher-arc"
+source = "#1471: the Grenade Launcher's round on the Searchlight Airport runway, first person, along the runway (heading 75), aimed level, 15 and 30 degrees up; the original's (o26_gl, combat-rules.md §5) left 110-140 units above the ground at 1,750 units/s and first hit the ground 793 / 1,944 / 2,815 units out after 0.45 / 1.16 / 1.86 s, going off there"
+note = "the radscorpions about are killed first (killall, as the original's save had them), and the giant one (0x00162975) is then disabled: its corpse lies about 1,650 units out with its trunk 160 units off the line, and the 15 degree round, 75 units over the ground there on its way down, struck its raised stinger (hit 0x00162975 on Stinger) instead of the ground (#2762); no spread (NVF_PLAY_TEST_NO_SPREAD), so each round leaves along the aim; the view is set again before each shot (the kick lifts it); each `fire` press is let go 0.1 s later"
+areas = ["combat"]
+paths = ["crates/fnv-combat/src/projectile.rs", "crates/fnv-combat/src/shot.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_EQUIP = "0007EA25", NVF_PLAY_TEST_GIVE = "0007EA26:8", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close;1.6:00162975.disable;1.9:close", NVF_PLAY_TEST_LOOK = "2:75:0,10:75:15,15:75:30", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire,6.1:fire,11:fire,11.1:fire,16:fire,16.1:fire" }
+args = ["--cell", "Goodsprings", "--pos=37000,-117160,6180", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'combat: projectile 40mmGrenLaunchProjectile left .* at 1750 units/s, -?0\.\d deg up; first touched .*, (?P<n>\d+) units across the ground', range = [760, 860], label = "aimed level it lands about as far as the original's 793 units" },
+  { re = 'combat: projectile 40mmGrenLaunchProjectile left .* at 1750 units/s, 15\.\d deg up; first touched .*, (?P<n>\d+) units across the ground', range = [1860, 2030], label = "15 degrees up: the original's 1,944 units" },
+  { re = 'combat: projectile 40mmGrenLaunchProjectile left .* at 1750 units/s, 30\.\d deg up; first touched .*, (?P<n>\d+) units across the ground', range = [2700, 2930], label = "30 degrees up: the original's 2,815 units" },
+  { re = 'combat: projectile 40mmGrenLaunchProjectile went off after [\d.]+ s at .*units across the ground from where it left$', count = 3, label = "each round goes off where it first lands, without rolling" },
+]

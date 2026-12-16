@@ -1,0 +1,14 @@
+[[scenario]]
+name = "scope-night-vision"
+source = "ESM gap audit row 10: a night-vision scope (WEAP Scope has NightVision) gives night vision at night, NightScopeISFX held on the screen (docs/spec-notes/weapon-scopes.md §4)"
+note = "Ratslayer (000E5B17, night-vision scope) drawn at 9 s, Block held 12-15 s at 23:00"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/scope_view.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "000E5B17", NVF_PLAY_TEST_GIVE = "0007EA27:20", NVF_PLAY_TEST_CONTROL = "9:weapon,12:aim,15:aim" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "23"]
+run_seconds = 20
+expect = [
+  { re = 'scope: WeapNVVarmintRifleUnique \(\S+\) up: interface.HUD.varmitscope\.NIF, sight FOV [\d.]+°, a night-vision scope', label = "Ratslayer's night-vision scope comes up" },
+  { re = 'scope: night vision NightScopeISFX on', label = "at night the scope gives night vision" },
+  { re = 'scope: night vision NightScopeISFX off', label = "and takes it away when the scope goes down" },
+]

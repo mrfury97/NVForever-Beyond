@@ -1,0 +1,17 @@
+[[scenario]]
+name = "benchmark-shared-process"
+source = "[design, #5085] docs/design/benchmark-mode.md (Shared process)"
+note = "An interior in WastelandNV, then an exterior in TheStripWorldNew, in one engine process: the second scene goes in through door travel's reset behind the black cover"
+areas = ["benchmark", "rendering"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/worldspace.rs", "tools/smoke/fixtures/benchmark-shared.toml"]
+args = ["--benchmark", "{repo}/tools/smoke/fixtures/benchmark-shared.toml", "--benchmark-process", "shared", "--size", "960x540"]
+run_seconds = 90
+ends = "benchmark complete:"
+expect = [
+  { re = '^benchmark: vanilla / ', count = 1, label = "one engine process for the preset" },
+  { re = '^benchmark: vanilla / shared-saloon, shared-strip$', label = "it runs both scenes in order" },
+  { text = "benchmark: scene 2 of 2: shared-strip", label = "the process goes on into the second scene" },
+  { re = 'render: worldspace [0-9A-F]{8} -> [0-9A-F]{8} \(TheStripWorldNew\)', count = 1, label = "the worldspace switches once, to the Strip's" },
+  { re = '^\| vanilla \| shared-saloon \| [1-9][0-9]* \|', label = "the first scene has measured frames" },
+  { re = '^\| vanilla \| shared-strip \| [1-9][0-9]* \|', label = "the second scene has measured frames" },
+]

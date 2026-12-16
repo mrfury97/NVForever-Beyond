@@ -1,0 +1,18 @@
+[[scenario]]
+name = "emote-wheel-peer-sees-sit"
+source = "the emote wheel [design]: another player's emote on their puppet (engine/nvforever/src/emote_play.rs puppets, fed by engine/nvforever/src/coop.rs peer_emotes); before, nothing fed the puppets and no player ever saw another's emote"
+areas = ["coop", "animation"]
+paths = ["engine/nvforever/src/emote_play.rs", "engine/nvforever/src/coop.rs", "engine/nvforever/src/coop/test_service.rs", "engine/nvf-play/src/emotes.rs"]
+note = "Two players in Goodsprings: the host stands still; the test guest (NVF_COOP_TEST_GUEST, no window) stands 100 units away and sits (emote 3, its loop) from 6 s to 26 s after it is welcomed, sending its emote state as a second game would. The host's puppet for the guest plays the sit's loop once and holds it until the guest stops, then ends it. Single player is unchanged: the puppets only play what a joined player sends."
+env = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27996", NVF_COOP_SIGNAL = "local", NVF_COOP_TEST_GUEST = "EmoteGuest", NVF_COOP_PASSWORD = "smoke", NVF_COOP_TEST_GUEST_EMOTE = "0xDA726,-68275,4800,8700,6,26,3,1,0", NVF_PLAY_TEST_LOBBY = "8:admit,10:admit,12:admit,14:admit,16:admit,18:admit" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 50
+expect = [
+  { re = 'co-op test guest: EmoteGuest welcomed as player 2', label = "the guest joins as player 2" },
+  { re = 'emotes: puppet [0-9A-F]{8} plays sit loop', label = "the host's puppet for the guest plays the sit's loop" },
+  { re = 'emotes: puppet [0-9A-F]{8} ended emote sit', label = "it ends when the guest stands up" },
+]
+forbid = [
+  { text = "panicked", label = "no panic" },
+  { text = "co-op test guest: EmoteGuest failed to join", label = "the guest is not refused" },
+]

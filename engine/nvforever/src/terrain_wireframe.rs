@@ -300,6 +300,12 @@ fn sync(
     }
     let mut kept: HashMap<Entity, (Entity, Handle<GizmoAsset>)> = HashMap::new();
     let redrawn: Vec<Entity> = w.cells.iter().filter(|(e, c)| c.draws() != draws_of(**e)).map(|(e, _)| *e).collect();
+    {
+        use nvf_play::perf_probe::{add, K};
+        add(K::WireSyncs, 1);
+        add(K::WireShown, shown.len() as u64);
+        add(K::WireRedrawn, redrawn.len() as u64);
+    }
     for e in redrawn {
         match w.cells.remove(&e) {
             Some(WireCell::Drawn { entity, asset, .. }) | Some(WireCell::Pending { old: Some((entity, asset)), .. }) => {

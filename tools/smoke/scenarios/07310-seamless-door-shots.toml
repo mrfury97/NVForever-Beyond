@@ -1,0 +1,23 @@
+[[scenario]]
+name = "seamless-door-shots"
+source = "#5771 (docs/design/seamless-doors.md §4; review of #6118, B1): with the Seamless doors row on, a shot in flight when the player crosses a seamless door stays behind in the place left, as at a load door (combat.rs leave_space_shots): nothing it would do lands in the place entered at the same numbers"
+note = "seamless-door-instant's door, the player 370 units in front of the Prospector Saloon's outside door 0x0010636F with the row on from the start (the saloon loaded ahead at once). A Missile Launcher (0x00004340, its missile 0x00001BB6: 1550 units/s, no gravity, 10000 units' range) drawn at 0.3 s, the view turned south and 45 degrees up at 0.2 s, one missile fired at 3.3 s into the open sky over the street; the face aid puts the player in front of the door at 3.7 s and E is pressed at 3.9 s (the saloon never drawn in the run: a held crossing), so the swap comes with the missile about 1200 units out. God mode"
+areas = ["combat", "activation"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/hitvol.rs", "engine/nvf-play/src/phys.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_EQUIP = "00004340", NVF_PLAY_TEST_GIVE = "00029383:4", NVF_PLAY_TEST_LOOK = "0.2:180:45", NVF_PLAY_TEST_CONTROL = "0.3:weapon,3.3:fire,3.4:fire", NVF_PLAY_TEST_FACE = "3.7:0010636F", NVF_PLAY_TEST_ACTIVATE = "3.9" }
+args = ["--play", "--pos=-67766,3250,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 9
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, the saloon loaded ahead (shots)" },
+  { re = 'seamless: crossed 0x0010636F into .* \(Held, ', label = "through the saloon's door: a held crossing (shots)" },
+  { re = 'combat: a seamless crossing drops [1-9]\d* shot\(s\) and blast\(s\) of the space left', label = "the missile in flight stays behind in Goodsprings (shots)" },
+  { re = 'combat: 1 shots \(.*\), \d+ projectiles, 0 actor hits, 0 world hits \(.*\), 0 explosions', label = "the one missile hits nothing and never goes off, in either place (shots)" },
+]
+order = [[
+  { re = 'seamless: door 0x0010636F holds black', label = "E holds black" },
+  { re = 'combat: a seamless crossing drops', label = "then the swap leaves the missile behind" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for interior 00106185', label = "a loading screen into the saloon (shots)" },
+  { re = 'combat: a door travel drops', label = "a travel instead of a seamless crossing (shots)" },
+]

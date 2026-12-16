@@ -1,0 +1,17 @@
+[[scenario]]
+name = "tree-distance-write"
+source = "[design, #3016] docs/design/layer3.md §2.2 (engine/nvforever/src/treelod.rs, settings.rs): the first half of the Tree distance round trip: the slider set to 10,000 units (0.08 of the far limit) in play at Goodsprings noon is kept in NVForever.ini (tree-distance-read starts in the same home)"
+areas = ["renderer", "settings"]
+paths = ["engine/nvforever/src/treelod.rs", "engine/nvforever/src/draw_distance.rs", "engine/nvforever/src/settings.rs"]
+note = "The home's INI may hold 10,000 units from an earlier run: set the row to the full part (125,000) first, then to 0.08 (as ui-scale-write does)."
+env = { NVFOREVER_HOME = "tree-distance-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:13", NVF_PLAY_TEST_SETTINGS = "10.5:tree-distance=1,11:tree-distance=0.08" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 16
+order = [[
+  "settings: tree-distance 10,000 units",
+  { text = "distant trees: reach 125000 -> 10000 units", label = "the slider shortens the billboards' reach from the full part, to be kept in the home's INI" },
+]]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error as the trees' reach is set and kept" },
+  { text = "panicked", label = "a panic as the trees' reach is set and kept" },
+]

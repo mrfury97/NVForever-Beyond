@@ -1,0 +1,63 @@
+[[scenario]]
+name = "settings-layout"
+source = "#1953 and the menu overhaul (owner 2026-11-15): the settings page's eight tabs, the original's four first, and each row's tab and category from one table (engine/nvf-play/src/settings_layout.rs; docs/design/settings-page.md); the Tweaks tab opens on its Category row (#1892's rows in groups)"
+note = "the placements checked are of rows registered in every --play run; `0 not in the table` says every row this run registers has its place"
+areas = ["settings"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/settings.rs", "engine/nvforever/src/settings.rs", "engine/nvf-play/src/tweaks.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:page,12:layout,13:tab:Tweaks", NVF_PLAY_TEST_PAUSE_MENU = "14:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 18
+expect = [
+  { text = "settings layout: tabs Gameplay, Display, Audio, Controls, Graphics, NVF Features, Tweaks, Debug", count = 1, label = "eight tabs, the original's four first" },
+  { re = 'settings layout: \d+ row\(s\) in 8 tab\(s\), 0 not in the table', label = "every registered row has its place in the table, no tab of its own" },
+  "settings layout: difficulty -> Gameplay > Game",
+  "settings layout: autosave-travel -> Gameplay > Saving",
+  "settings layout: menu-pause -> Gameplay > Dialogue",
+  "settings layout: detached-camera -> Gameplay > Camera",
+  "settings layout: advanced-movement -> NVF Features > Advanced Movement",
+  "settings layout: movement-weight -> NVF Features > Advanced Movement",
+  "settings layout: movement-inertia -> NVF Features > Gameplay",
+  "settings layout: weapon-handling -> NVF Features > Gameplay",
+  "settings layout: advanced-recoil -> NVF Features > Gameplay",
+  "settings layout: sprint -> NVF Features > Gameplay",
+  "settings layout: weapon-inertia -> NVF Features > Visual Only",
+  "settings layout: animation-smoothing -> NVF Features > Visual Only",
+  "settings layout: camera-motion -> NVF Features > Visual Only",
+  "settings layout: third-person-motion -> NVF Features > Visual Only",
+  "settings layout: third-person-interior-drop -> NVF Features > Visual Only",
+  { text = "settings layout: inertia-weight", count = 0, label = "the inertia weight is gone (owner 2026-11-15)" },
+  "settings layout: resolution -> Display > Screen",
+  "settings layout: hud-colour -> Display > Colours",
+  "settings layout: hud-red -> Display > Colours",
+  "settings layout: crosshair-style -> Display > Crosshair",
+  "settings layout: language -> Display > Interface",
+  "settings layout: fps-counter -> Display > Performance Overlay",
+  "settings layout: music -> Audio > Sound",
+  "settings layout: button-style -> Controls > Input",
+  "settings layout: aim-assist -> Controls > Aim Assist",
+  "settings layout: grade -> Graphics > Lighting and Effects",
+  "settings layout: grass -> Graphics > Detail and Distance",
+  "settings layout: sky-clock -> Graphics > World and Animation",
+  "settings layout: god-mode -> Debug",
+  "settings layout: terrain-wireframe -> Debug",
+  { text = "pause menu: tab Tweaks; selected category", label = "the Tweaks tab opens on its Category row" },
+  { re = 'pause menu: inspect: Tweaks, keys on the rows, selected category, lines 1-\d+ of \d+', label = "its group's categories under it" },
+  { re = 'pause menu: inspect: words Advanced View \| Search \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| NVF Features \| Tweaks \| Debug \| ', label = "the rail's words (the Simple view's: its View line first, #7674)" },
+  { text = "pause menu: settings window of 11 lines", count = 1, label = "the window's lines worked out from the layout, once (#2377)" },
+  { re = 'pause menu: settings list (\d+) wide from \d+ in a view \d+ wide, band \d+-\d+', label = "the list's width from the view, logged (#2377)" },
+  "pause menu: inspect: window 11 lines, 11 drawn",
+]
+order = [[
+  "settings layout: tabs Gameplay",
+  "settings layout: difficulty -> Gameplay > Game",
+  "settings layout: detached-camera -> Gameplay > Camera",
+  "settings layout: menu-pause -> Gameplay > Dialogue",
+  "settings layout: autosave-travel -> Gameplay > Saving",
+  "settings layout: resolution -> Display > Screen",
+  "settings layout: music -> Audio > Sound",
+  "settings layout: button-style -> Controls > Input",
+  "settings layout: grade -> Graphics > Lighting and Effects",
+  "settings layout: god-mode -> Debug",
+  "pause menu: tab Tweaks; selected category",
+]]
+forbid = [{ re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" }]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "perk-scribe-counter"
+source = "perk audit 2026-10-23 §3.6, owner 2026-10-24: Scribe Counter, a quick counter-attack after a block, with its clip h2hcounter (docs/spec-notes/perk-entry-points.md §11)"
+note = "perk-unarmed-moves' NCR trooper fist fight with the perk ScribeCounter from 3 s; five times the player holds Block (the right button) for 1.5 s facing the trooper while it punches, then strikes at once: a blow begun within a second of a blocked punch is the counter (a first version with one window saw no punch blocked in one of two runs, one with three 2.6 s windows struck more than a second after the last block in one of three: the block counts against a blow from the front only, and the trooper moves)"
+areas = ["combat", "perks", "melee"]
+paths = ["engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:perk:ScribeCounter,4:combat:0x000F36F5:player,6:moveto:0x000F36F5:player:0:90:0,9.5:moveto:0x000F36F5:player:0:90:0,13:moveto:0x000F36F5:player:0:90:0,16.5:moveto:0x000F36F5:player:0:90:0", NVF_PLAY_TEST_CONTROL = "3:weapon,6.4:aimnpc,8.05:fire,8.15:fire,9:aimnpc,10.65:fire,10.75:fire,11.6:aimnpc,13.25:fire,13.35:fire,14.2:aimnpc,15.85:fire,15.95:fire,16.8:aimnpc,18.45:fire,18.55:fire", NVF_PLAY_TEST_KEYS = "6.5:mouse-right:1.5,9.1:mouse-right:1.5,11.7:mouse-right:1.5,14.3:mouse-right:1.5,16.9:mouse-right:1.5" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--actor-weapons", "none"]
+run_seconds = 24
+order = [[
+  { re = '''combat: 0x00000014 blocks \S+'s blow''', label = "the player blocks a punch" },
+  { re = 'combat: Scribe Counter \(Stand power attack, unarmed\): clip counter', label = "the blow after it is Scribe Counter, with h2hcounter" },
+]]

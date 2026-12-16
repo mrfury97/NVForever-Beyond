@@ -1,0 +1,14 @@
+[[scenario]]
+name = "rooms-repconn-office-2f"
+source = "issue #7669 (player report R-NQYTHQ92, 0.9.2; docs/spec-notes/level-design.md §3.1): \"missing section of interior\" on REPCONN's office 2nd floor, the camera in room 000E8ABB at (1087, -1070, 1). On main the culled picture there is the same as with --no-room-culling at 72 views (12 headings, 3 pitches) from that spot and from the floor's door; #6342 (meshes kept in the rooms of their unplaced transform, fixed after 0.9.2) is the likely cause"
+note = "RepconHQ02 0x000E5A8D, the report's spot looking north-west: the doorways west (portal 000E8AC6 to 000E8AC1) and north (000E8AC4 and 000E8AC7 to 000E8ABC) show the rooms beyond, and those rooms' own portals on. Unseen, so the robots stay where they are; one frame in target/smoke (repconn_office_2f.png)"
+areas = ["renderer"]
+paths = ["engine/nvforever/src/rooms.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SHOTS = "9:repconn_office_2f.png" }
+args = ["--cell", "RepconHQ02", "--pos=1087,-1070,1", "--heading", "315", "--play", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  "rooms: 000E5A8D: 9 rooms, 11 portals",
+  { re = 'rooms: 000E5A8D: camera in room 000E8ABB, (?P<n>\d+) of 9 rooms in view, [1-9]\d* meshes hidden', range = [5, 9], label = "the rooms seen through the doorways west and north are drawn" },
+]
+manual = "repconn_office_2f.png: the corridor and the rooms through its doorways drawn whole; no fog colour or empty space where walls or floor should be"

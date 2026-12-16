@@ -162,7 +162,14 @@ fn resolve_at(
         None => list.chance_none as u32,
     };
     let extra = if edited.is_some() { &[][..] } else { cx.added.get(&item).map(Vec::as_slice).unwrap_or_default() };
-    let eligible: Vec<_> = list.entries.iter().chain(extra).filter(|e| e.level <= level).collect();
+    let runtime_extra = cx.forms.runtime_leveled_entries(item);
+    let eligible: Vec<_> = list
+        .entries
+        .iter()
+        .chain(extra)
+        .chain(runtime_extra.iter())
+        .filter(|e| e.level <= level)
+        .collect();
     // A list rolled for each of a huge count (a broken mod's entry or script) would
     // roll that many times: capped [hypothesis: our limit, far above any shipped count].
     let rolls = if list.each { count.min(MAX_LIST_ROLLS) } else { 1 };

@@ -5,8 +5,8 @@ hacking log. The original game's text is not copied (LEGAL.md). The game's own t
 (items, dialogue, quests) comes from the plugins of your install, so a localized install
 already shows it in its language. Only NVForever's own words need a translation, and
 this folder holds them, one file per language (#1443). Shipped (#1948): `de.toml`
-(Deutsch), `es.toml` (Español), `fr.toml` (Français), `it.toml` (Italiano), `ru.toml`
-(Русский) and `zh.toml` (简体中文).
+(Deutsch), `es.toml` (Español), `fr.toml` (Français), `it.toml` (Italiano), `pt-br.toml`
+(Português (Brasil)), `ru.toml` (Русский), `zh.toml` (简体中文) and `ko.toml` (한국어).
 
 ## A language file
 
@@ -38,6 +38,17 @@ name = "Deutsch"
   install's letters, so for a language it cannot write the menus are drawn sharp. `Stands for: {rows}.` begins the note
   of a row listed for others (its `{rows}` the rows it stands for).
 
+## Korean
+
+Korean (`ko`) uses the CJK outline fallback for Hangul. Install a font with Korean
+coverage (such as Noto Sans CJK KR), or set `[Interface] CjkFontPath` to a local
+TrueType/OpenType font. No font is included here. This interface translation is
+independent of plugin text: sufficiently strong UTF-8 plugin text can be detected
+automatically when no code page is set. Use `[Text] CodePage=65001` as an explicit
+override for short or ambiguous UTF-8 samples.
+Adding the file does not change the default language or the plugin code page.
+Choose Korean on the Language row or keep an existing `language=ko` setting.
+
 ## Where NVForever looks
 
 1. This `lang` folder beside `nvforever.exe` (the translations that come with NVForever).
@@ -66,7 +77,18 @@ still be a text NVForever writes (found in the sources), and each translation mu
 its line's `{places}`. A line whose English is changed in the code fails the check until
 the file is updated too. And each text the code hands to `tr("…")` or `trf("…")` must
 have a line in every file shipped here (#3146), so a new text cannot be left English by
-forgetting them.
+forgetting them. The same holds for NVForever's own word given to `word("sName", "…")` or
+`verb("sName", "…")` (`engine/nvf-play/src/pipboy/labels.rs`). And every file has a line for
+each English text another file here has (#5956): a line added to one language is added
+to all of them.
+
+The HUD (`HP`, `AP`, `CND`, the sneak words), the prompt under the crosshair (`Open`,
+`Take`, `Steal`, `Locked (Easy)`, `[Empty]` …), the container and barter menus (their
+list titles, `Take All`, `Accept`, `Exit`) and the dialogue box's Goodbye hint show the
+install's own word first: a localized install's language plugin defines a game setting
+for most of them (`sStatsCNDAbbrev`, `sTargetTypeOpen`, `sSneakDetected`, `sTakeAll` …),
+and a Russian install's words are drawn. Where the load order defines none (an English
+install), they are NVForever's words through these files (#5956).
 
 What goes through these files today: the main menu and the pause menu (their entries,
 Back, Defaults, the quit and keep questions), the settings page (its tabs, rows, notes,

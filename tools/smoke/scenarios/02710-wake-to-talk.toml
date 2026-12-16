@@ -1,0 +1,15 @@
+[[scenario]]
+name = "wake-to-talk"
+source = "owner's playtest list 7 item 38: talking to a sleeping actor wakes it; it gets up, then talks (Runtime::talk_when_awake, Game::wake)"
+note = "Easy Pete is put by his bed (00176ACE) at 2:00 and his Sleep package lays him on it; at 30 s the player talks to him"
+areas = ["ai", "furniture", "dialogue"]
+paths = ["engine/nvf-play/src/script.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-game/src/detection.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NEAR = "00176ACE", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:0x00176ACE:0:60:0", NVF_PLAY_TEST_TALK = "30:EasyPeteRef" }
+args = ["--cell", "GSHouseInterior03", "--play", "--hour", "2", "--npc-packages", "EasyPeteRef", "--no-voice"]
+run_seconds = 60
+order = [[
+  { text = "furniture: 00104C80 is on 00176ACE", label = "Easy Pete asleep on his bed" },
+  { re = 'dialogue: the player talks to .*, asleep: it wakes and gets up first', label = "talked to, he wakes" },
+  { text = "furniture: 00104C80 gets off 00176ACE", label = "he gets off the bed" },
+  { re = 'dialogue: .* is up after .*: the player talks to it', label = "then the conversation starts" },
+]]

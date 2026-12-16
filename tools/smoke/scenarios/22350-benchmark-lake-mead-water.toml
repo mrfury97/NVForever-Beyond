@@ -1,0 +1,11 @@
+[[scenario]]
+name = "benchmark-lake-mead-water"
+source = "[design, #5421] docs/design/benchmark-mode.md: the stock water route over west Lake Mead"
+areas = ["benchmark", "rendering"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/water*"]
+args = ["--benchmark", "lake-mead-water", "--size", "960x540"]
+run_seconds = 40
+ends = "benchmark complete:"
+expect = [
+  { re = '^\| vanilla \| lake-mead-water \| [1-9][0-9]* \|', label = "report contains measured frames for the water route" },
+]

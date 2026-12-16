@@ -81,9 +81,9 @@ pub fn player_in_combat(g: &fnv_game::Game, living: &[(u32, [f32; 3])]) -> bool 
 /// combat state in the game's awareness table, so the whole table
 /// (`fnv_game::experience::hunters`) can count fighters the player left far behind; they
 /// would hold the level-up menu shut for good (#3030).
+/// Who counts is `Game::hunts_player`'s rule, the sneak word's (#3139).
 pub fn drawn_hunters(g: &fnv_game::Game, living: &[(u32, [f32; 3])]) -> usize {
-    let player = FormId::PLAYER_REF;
-    living.iter().filter(|&&(a, _)| g.awareness.get(FormId(a)).is_some_and(|w| w.state.in_combat() && (w.targets.contains_key(&player) || w.alarms.iter().any(|x| x.owner == player)))).count()
+    living.iter().filter(|&&(a, _)| g.hunts_player(FormId(a))).count()
 }
 
 fn watch(time: Res<Time>, state: Res<State<PlayState>>, script: Option<Res<ScriptState>>, actors: Option<Res<crate::hitvol::HitVolumes>>, mut after: ResMut<AfterCombat>) {

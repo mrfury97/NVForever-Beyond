@@ -28,7 +28,7 @@ pub use buffer_vec::*;
 pub use gpu_array_buffer::*;
 pub use pipeline::*;
 pub use pipeline_cache::*;
-pub use nvf_manifest::{ManifestStats, PipelineManifest};
+pub use nvf_manifest::{Layout as PipelineRecipeLayout, ManifestStats, PipelineManifest, RayStats, Recipe as PipelineRecipe, Stage as PipelineRecipeStage, MAX_REBUILT, RAY_QUERY_DEF_PREFIX, RAY_RESERVE};
 pub use pipeline_specializer::*;
 pub use sparse_buffer_vec::*;
 pub use specializer::*;

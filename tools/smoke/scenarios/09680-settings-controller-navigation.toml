@@ -1,0 +1,31 @@
+[[scenario]]
+name = "settings-controller-navigation"
+source = "#1953: with a controller the settings page's LB/RB go from heading to heading, RT/LT to the tab after and before, Y puts the keys on the rail, the D-pad and A choose and take there: Changed and Defaults reached without a keyboard (engine/nvf-play/src/pad.rs menu_buttons)"
+note = "pad:<button> presses the key the button presses on the pause menu (no controller is needed); the Changed list lists the Input Device row (Controller is not the game's default), so A on it gives the keys to its rows and Y brings them back to the rail; a home of its own keeps the Controller choice away from the other scenarios (as controller-menu-hints)"
+areas = ["settings", "controller"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pad.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/settings.rs"]
+env = { NVFOREVER_HOME = "settings-controller-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:25", NVF_PLAY_TEST_SETTINGS = "11:device:Controller,12:tab:Gameplay", NVF_PLAY_TEST_PAUSE_MENU = "13:pad:RB,14:pad:LB,15:pad:RT,16:pad:Y,17:inspect,18:pad:D-Pad Up,19:pad:D-Pad Up,20:pad:A,21:pad:Y,22:pad:LT,23:pad:D-Pad Down,23.5:pad:A" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 27
+order = [[
+  "controls: input device Controller",
+  "pause menu: tab Gameplay; selected difficulty",
+  "pause menu: RB presses PageDown",
+  { text = "pause menu: heading Gameplay > V.A.T.S.; selected vats-style", label = "RB: the next heading" },
+  "pause menu: LB presses PageUp",
+  { text = "pause menu: heading Gameplay > Game; selected difficulty", label = "LB: the heading before" },
+  "pause menu: RT presses Tab",
+  { text = "pause menu: tab Display; selected monitor", label = "RT: the next tab" },
+  "pause menu: Y presses F6",
+  { text = "pause menu: the keys on the rail (Display)", label = "Y: the keys on the rail" },
+  "pause menu: inspect: Display, keys on the rail (Display), selected monitor",
+  "pause menu: rail Gameplay",
+  "pause menu: rail Changed",
+  { text = "pause menu: list Changed; selected device", label = "A on the rail: the Changed list, on the Input Device row (set to Controller)" },
+  { text = "pause menu: the keys on the rail (Changed)", label = "Y: the keys back on the rail" },
+  "pause menu: LT presses F1",
+  { text = "pause menu: tab Debug; selected overlay", label = "LT: the tab before, round to Debug, the keys staying on the rail" },
+  "pause menu: rail Defaults",
+  { text = "pause menu: settings back to their defaults", label = "A on Defaults: Defaults, without a keyboard" },
+]]
+forbid = [{ re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" }]

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "audio-minigun-declick"
+source = "#2217: crackle when many sounds play (packs of mantises, radscorpions, the minigun): voices cut mid-waveform at the voice limit, loops and scripts' sounds removed at once, nothing limiting the summed mix (audio_out.rs mix bus, stop counts)"
+note = "the minigun (0000433F, 600 5mm rounds) drawn at 3 s and fired into the sky above Goodsprings from 6 to 16 s (each `fire` press toggles the trigger: held, then let go), as auto-fire-burst-sound's setup; god mode. The exit report's audio mix line measures the summed mix, the sfx lines the stops and the voices"
+areas = ["audio", "combat"]
+paths = ["engine/nvf-play/src/audio_out.rs", "engine/nvf-play/src/sfx.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0000433F", NVF_PLAY_TEST_GIVE = "0006B53D:600", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire,16:fire" }
+args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--pitch", "60", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 20
+expect = [
+  { re = 'combat: (?P<n>\d+) shots \(', range = [50, 100000], label = "the minigun fires through the 10 s hold" },
+  { re = 'audio mix: pre peak [0-9.]+, \d+ samples over full scale; post peak [0-9.]+, \d+ samples over full scale; \d+ frames limited', label = "the mix bus's measurements at the end" },
+  { re = 'audio mix: .*; post peak [0-9.]+, (?P<n>\d+) samples over full scale;', range = [0, 0], all = true, label = "#2217: after the limiter no sample of the run is over full scale" },
+  { re = 'audio mix: .*; post peak (?P<n>[0-9.]+),', range = [0, 1], all = true, label = "#2217: the loudest sample after the limiter within full scale" },
+  { re = 'sfx voices: at most (?P<n>\d+) total,', range = [1, 64], all = true, label = "the voices stay within the limit" },
+  { re = 'sfx voices: at most \d+ total, (?P<n>\d+) of one SOUN;', range = [1, 8], all = true, label = "the shots stay within their SOUN's limit" },
+  { re = 'sfx hard stops: 0 steals, 0 loop stops, 0 script stops, 0 ambient stops, 0 radio stops, 0 voice stops', label = "#2217: no playing sound cut mid-waveform (each stop fades out)" },
+  { re = 'sfx declicks: \d+ steals, (?P<n>\d+) loop stops', range = [1, 100000], label = "the weapon's loop fades out when the trigger is let go" },
+  { re = 'sfx declicks: .*; (?P<n>\d+) completed', range = [1, 100000], label = "the fades play out and their sounds go" },
+]

@@ -1,0 +1,41 @@
+[[scenario]]
+name = "mq-dm-villa"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/dead-money.actions.json, Dead Money part 1: the broadcast (NVDLC01MQ00), the bunker, the opening slides, the Villa fountain, the three collars (NVDLC01MQ01a/b/c, MQ01 100), the companions' Gala posts (MQ02a/b/c) and the Gala (MQ02 50) to the lobby knockout (MQ02 100, MQ03a 5)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/dead-money.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/holotapes.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "DeadMoney.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/dead-money.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: NVDLC01MQ00 10 (broadcast heard).done.10", equals = true, label = "milestone: NVDLC01MQ00 10 (broadcast heard): done.10 = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ00 10 (broadcast heard).stage", equals = 10, label = "milestone: NVDLC01MQ00 10 (broadcast heard): stage = 10" },
+  { json = "observations.?label=milestone: NVDLC01MQ00 100 (Sierra Madre Grand Opening! done).completed", equals = true, label = "milestone: NVDLC01MQ00 100 (Sierra Madre Grand Opening! done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ00 100 (Sierra Madre Grand Opening! done).stage", equals = 100, label = "milestone: NVDLC01MQ00 100 (Sierra Madre Grand Opening! done): stage = 100" },
+  { json = "observations.?label=milestone: NVDLC01MQ01 5 (collared at the fountain).done.5", equals = true, label = "milestone: NVDLC01MQ01 5 (collared at the fountain): done.5 = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ01 5 (collared at the fountain).stage", equals = 5, label = "milestone: NVDLC01MQ01 5 (collared at the fountain): stage = 5" },
+  { json = "observations.?label=milestone: collar quests started (Dog).stage", equals = 10, label = "milestone: collar quests started (Dog): stage = 10" },
+  { json = "observations.?label=milestone: collar quests started (Dog).running", equals = true, label = "milestone: collar quests started (Dog): running = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ01a 100 (Find Collar 8: Dog done).completed", equals = true, label = "milestone: NVDLC01MQ01a 100 (Find Collar 8: Dog done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ01a 100 (Find Collar 8: Dog done).stage", equals = 100, label = "milestone: NVDLC01MQ01a 100 (Find Collar 8: Dog done): stage = 100" },
+  { json = "observations.?label=milestone: NVDLC01MQ01b 100 (Find Collar 14: Dean Domino done).done.20", equals = true, label = "milestone: NVDLC01MQ01b 100 (Find Collar 14: Dean Domino done): done.20 = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ01b 100 (Find Collar 14: Dean Domino done).completed", equals = true, label = "milestone: NVDLC01MQ01b 100 (Find Collar 14: Dean Domino done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ01c 100 (Find Collar 12: Christine done).done.40", equals = true, label = "milestone: NVDLC01MQ01c 100 (Find Collar 12: Christine done): done.40 = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ01c 100 (Find Collar 12: Christine done).completed", equals = true, label = "milestone: NVDLC01MQ01c 100 (Find Collar 12: Christine done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ01 100 (the crew assembled).stage", equals = 100, label = "milestone: NVDLC01MQ01 100 (the crew assembled): stage = 100" },
+  { json = "observations.?label=milestone: NVDLC01MQ01 100 (the crew assembled).running", equals = false, label = "milestone: NVDLC01MQ01 100 (the crew assembled): running = false" },
+  { json = "observations.?label=milestone: the three Act 2 jobs given (MQ02a 10).done.10", equals = true, label = "milestone: the three Act 2 jobs given (MQ02a 10): done.10 = true" },
+  { json = "observations.?label=milestone: the three Act 2 jobs given (MQ02a 10).stage", equals = 10, label = "milestone: the three Act 2 jobs given (MQ02a 10): stage = 10" },
+  { json = "observations.?label=milestone: NVDLC01MQ02a 100 (Fires in the Sky done).completed", equals = true, label = "milestone: NVDLC01MQ02a 100 (Fires in the Sky done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ02a 100 (Fires in the Sky done).stage", equals = 100, label = "milestone: NVDLC01MQ02a 100 (Fires in the Sky done): stage = 100" },
+  { json = "observations.?label=milestone: NVDLC01MQ02b 100 (Strike Up the Band done).completed", equals = true, label = "milestone: NVDLC01MQ02b 100 (Strike Up the Band done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ02b 100 (Strike Up the Band done).stage", equals = 100, label = "milestone: NVDLC01MQ02b 100 (Strike Up the Band done): stage = 100" },
+  { json = "observations.?label=milestone: NVDLC01MQ02c 100 (Mixed Signals done).completed", equals = true, label = "milestone: NVDLC01MQ02c 100 (Mixed Signals done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ02c 100 (Mixed Signals done).stage", equals = 100, label = "milestone: NVDLC01MQ02c 100 (Mixed Signals done): stage = 100" },
+  { json = "observations.?label=milestone: the Gala Event triggered (MQ02 50).done.50", equals = true, label = "milestone: the Gala Event triggered (MQ02 50): done.50 = true" },
+  { json = "observations.?label=milestone: the Gala Event triggered (MQ02 50).stage", equals = 50, label = "milestone: the Gala Event triggered (MQ02 50): stage = 50" },
+  { json = "observations.?label=milestone: NVDLC01MQ02 100 (Trigger the Gala Event done).completed", equals = true, label = "milestone: NVDLC01MQ02 100 (Trigger the Gala Event done): completed = true" },
+  { json = "observations.?label=milestone: NVDLC01MQ02 100 (Trigger the Gala Event done).stage", equals = 100, label = "milestone: NVDLC01MQ02 100 (Trigger the Gala Event done): stage = 100" },
+  { json = "observations.?label=milestone: Act 3 begins (MQ03a 5).done.5", equals = true, label = "milestone: Act 3 begins (MQ03a 5): done.5 = true" },
+  { json = "observations.?label=milestone: Act 3 begins (MQ03a 5).stage", equals = 5, label = "milestone: Act 3 begins (MQ03a 5): stage = 5" },
+  { json = "events.?info=0x01013C60.speaker", equals = "0x01010A0E", label = "the narrator says the second opening slide (INFO 0x01013C60, fixed speaker Elijah, no GetIsID; #965)" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls and their causes are in the Dead Money walkthrough report (addon-dm-report.md)"

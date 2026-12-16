@@ -1,0 +1,22 @@
+[[scenario]]
+name = "crime-expiry-legion-calm"
+source = "issue #2467: the crime-karl-flag-clears set-up with the clock moved on four game days after the murder (a script setting GameDaysPassed, as the console's `set` does): the flags the murder set (VCaesarsLegionFaction and ArmorVCaesarsLegionFaction) are cleared (0.18 game hours, observer check 203, owner's ruling on #2498), the crime is older than iCoolDownTimerSetting (3 days) so the witnesses forgive [documented: GECK wiki Category:Crime], and Karl at Red Rock does not fight (docs/spec-notes/crime-karma.md §3.7)"
+note = "as crime-karl-flag-clears, with `set GameDaysPassed to 34.5` at 20 s (the murder at about day 30.5); expiry is read at the next detection round's start"
+areas = ["crime"]
+paths = ["crates/fnv-game/src/crime.rs", "crates/fnv-game/src/detection.rs", "crates/fnv-game/src/rest.rs", "crates/fnv-game/src/functions/actor.rs", "engine/nvf-play/src/crime.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_FACE = "14:001364BC,30:00140E71", NVF_PLAY_TEST_SCRIPT = "18:kill:0x001364C0", NVF_PLAY_TEST_CONSOLE = "20:set GameDaysPassed to 34.5;20.3:close;22:coc 4BRRCPapasCabin;22.3:close" }
+args = ["--world", "WastelandNV", "--pos=63363,-89150,-1500", "--play", "--hour", "12", "--day", "30", "--no-voice"]
+run_seconds = 44
+order = [[
+  { re = 'detection: NVCCAurelius 0012D6E2 → the player: \w+ → detected', label = "a witness (Aurelius, who sees the murder) detects the player before the kill" },
+  { re = 'crime: the player is now an enemy of VCaesarsLegionFaction$', label = "the murder sets the Legion's own faction's flag (faction lines name the Editor ID)" },
+  { re = 'crime: the player is no longer an enemy of VCaesarsLegionFaction: the last crime against it is \d+\.\d\d game hours old', label = "four days on, the crime's flag is cleared" },
+]]
+expect = [
+  { re = 'test aid: the player killed 0x001364C0', label = "the player kills NVCCLegionary4REF (Game::kill)" },
+  { re = 'crime: the player is now an enemy of ArmorVCaesarsLegionFaction$', label = "the armour faction is flagged too, as in the original" },
+  { re = "crime: .* no longer counts the player's crimes: the last is 4\\.\\d\\d game days old", label = "the witness forgives too" },
+]
+forbid = [
+  { re = 'alert: VRRCKarl 00140E71 \w+ → (Alert|Combat)', label = "Karl stays calm at Red Rock" },
+]

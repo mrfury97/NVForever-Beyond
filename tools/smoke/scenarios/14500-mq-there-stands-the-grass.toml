@@ -1,0 +1,20 @@
+[[scenario]]
+name = "mq-there-stands-the-grass"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/there-stands-the-grass.actions.json: There Stands the Grass (VMS06): Hildern's Vault 22 data (30)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/there-stands-the-grass.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/there-stands-the-grass.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS06 10.running", equals = true, label = "there-stands-the-grass, milestone: VMS06 10: running = true" },
+  { json = "observations.?label=milestone: VMS06 10.stage", equals = 10, label = "there-stands-the-grass, milestone: VMS06 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS06 10.done.10", equals = true, label = "there-stands-the-grass, milestone: VMS06 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS06 20.stage", equals = 20, label = "there-stands-the-grass, milestone: VMS06 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS06 20.done.20", equals = true, label = "there-stands-the-grass, milestone: VMS06 20: done.20 = true" },
+  { json = "observations.?label=final: VMS06 30.stage", equals = 30, label = "there-stands-the-grass, final: VMS06 30: stage = 30" },
+  { json = "observations.?label=final: VMS06 30.done.30", equals = true, label = "there-stands-the-grass, final: VMS06 30: done.30 = true" },
+  { json = "observations.?label=final: VMS06 30.completed", equals = true, label = "there-stands-the-grass, final: VMS06 30: completed = true" },
+  { json = "steps.*.error", count = 0, label = "there-stands-the-grass: no step fails" },
+  { json = "given_errors.*", count = 0, label = "there-stands-the-grass: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the side-quest walkthrough report (batch 4, issue #918)"

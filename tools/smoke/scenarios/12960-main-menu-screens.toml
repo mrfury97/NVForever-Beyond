@@ -1,0 +1,12 @@
+[[scenario]]
+name = "main-menu-screens"
+source = "ESM full audit gap 25 (docs/spec-notes/loading-screens.md §5): the main menu shows the loading screens flagged Displays In Main Menu (33 in FalloutNV.esm), not the 196 with no location"
+areas = ["main-menu"]
+paths = ["engine/nvf-play/src/main_menu.rs", "crates/fnv-world/src/loadscreen.rs"]
+env = { NVFOREVER_HOME = "menu-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--play", "--menu"]
+run_seconds = 8
+expect = [
+  { re = 'main menu: (\d+) loading screens flagged Displays In Main Menu of \d+', range = [1, 1000], label = "flagged screens found (33 in FalloutNV.esm)" },
+  { re = 'main menu: open \((\d+) loading screens', range = [1, 33], label = "only the flagged screens' pictures (at most 33, was about 196)" },
+]

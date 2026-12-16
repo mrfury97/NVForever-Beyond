@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from smoke import cli, runner  # noqa: E402
+from smoke import cli, player, runner  # noqa: E402
 from smoke.plan import plan  # noqa: E402
 from smoke.scenarios import load_text  # noqa: E402
 
@@ -57,8 +57,16 @@ print("child receipt " + json.dumps({
     "serve": env.get("NVF_SMOKE_SELFTEST_SERVE"),
     "from_scripts": env.get("NVF_PLAY_AIDS_FROM_SCRIPTS"),
     "unrelated_aid": env.get("NVF_PLAY_TEST_UNRELATED_ENV_TEST"),
-    "source_home_optin": env.get("NVF_PLAY_TEST_INLINE_SOURCE_HOME")
+    "source_home_optin": env.get("NVF_PLAY_TEST_INLINE_SOURCE_HOME"),
+    "home_files": sorted(p.name for p in Path(env["NVFOREVER_HOME"]).iterdir())
+        if env.get("NVFOREVER_HOME") and Path(env["NVFOREVER_HOME"]).is_dir() else None,
 }, ensure_ascii=True))
+# As the game stores its settings: the switch it flipped, written into its home.
+stored = env.get("NVF_SMOKE_SELFTEST_STORE")
+if stored:
+    home = Path(env["NVFOREVER_HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "NVForever.ini").write_text(stored, encoding="utf-8")
 ''', encoding="utf-8")
         if os.name == "nt":
             self.exe = self.root / "child.cmd"
@@ -115,6 +123,118 @@ print("child receipt " + json.dumps({
         self.assertEqual(receipt["queries"], QUERY.replace("{repo}", str(self.repo)))
         # Expansion reads the parent's opt-in before inherited test aids are stripped.
         self.assertIsNone(receipt["source_home_optin"])
+
+    def test_fixture_home_is_copied_and_left_as_committed(self):
+        # #7260: a home under {repo}/tools/smoke/fixtures runs from a fresh copy in the out
+        # folder, so the run never writes into the checked-in fixture.
+        fixture = self.repo / "tools" / "smoke" / "fixtures" / "owned-home"
+        udf = fixture / UDF
+        udf.parent.mkdir(parents=True)
+        udf.write_text(OWNED_UDF, encoding="utf-8")
+        stale = self.out / "homes" / "owned-home" / "left-over.ini"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("from an earlier run", encoding="utf-8")
+        launch = self.launch({"NVFOREVER_HOME": "{repo}/tools/smoke/fixtures/owned-home"})
+        receipt = self.run_child(launch)
+        self.assertEqual(Path(receipt["home"]), self.out / "homes" / "owned-home")
+        self.assertEqual(receipt["udf"], OWNED_UDF)
+        self.assertFalse(stale.exists(), "each run starts from the fixture, not the last run's copy")
+        self.assertEqual(sorted(p.name for p in fixture.iterdir()), ["mods"])
+
+    def test_fixture_home_is_copied_once_and_shared_by_the_run(self):
+        # #7309 review: pickpocket-save-write saves into its fixture home and
+        # pickpocket-save-load, a later launch of the same run, loads that save. One copy per
+        # fixture per run, made before the first launch that uses it.
+        fixture = self.repo / "tools" / "smoke" / "fixtures" / "save-home"
+        fixture.mkdir(parents=True)
+        (fixture / "gl_plant.txt").write_text("committed", encoding="utf-8")
+        first = runner.fresh_home(str(fixture), self.env)
+        self.assertEqual(Path(first), self.out / "homes" / "save-home")
+        (Path(first) / "nvf-planted.nvfsave").write_text("written by the first launch", encoding="utf-8")
+        second = runner.fresh_home(str(fixture), self.env)
+        self.assertEqual(second, first)
+        self.assertEqual((Path(second) / "nvf-planted.nvfsave").read_text(encoding="utf-8"),
+                         "written by the first launch", "the second launch reads what the first wrote")
+        self.assertEqual(sorted(p.name for p in fixture.iterdir()), ["gl_plant.txt"])
+        # Another fixture gets its own copy; a new run (a new Env) starts afresh.
+        other = self.repo / "tools" / "smoke" / "fixtures" / "other-home"
+        other.mkdir()
+        self.assertEqual(Path(runner.fresh_home(str(other), self.env)), self.out / "homes" / "other-home")
+        rerun = runner.Env(repo=self.repo, out=self.out, exe=self.exe, data="owned data", fnvtool=None)
+        self.assertEqual(runner.fresh_home(str(fixture), rerun), first)
+        self.assertEqual(sorted(p.name for p in Path(first).iterdir()), ["gl_plant.txt"])
+
+    def test_relative_home_is_clean_at_each_run(self):
+        # #7338: a home of the scenario's own (gore-shake-on-home) is a folder of the out
+        # folder, the game's working directory. Each run starts it empty; within a run the
+        # launches sharing it read what the earlier ones stored.
+        write = self.launch({"NVFOREVER_HOME": "own-home", "NVF_SMOKE_SELFTEST_STORE": "gore-shake=on"})
+        read = self.launch({"NVFOREVER_HOME": "own-home"})
+        for run in range(2):
+            self.env = runner.Env(repo=self.repo, out=self.out, exe=self.exe, data="owned data", fnvtool=None)
+            first = self.run_child(write)
+            self.assertEqual(first["home"], "own-home", "the game gets the home as the scenario wrote it")
+            self.assertIn(first["home_files"], (None, []), f"run {run + 1} starts without the last run's files")
+            self.assertEqual((self.out / "own-home" / "NVForever.ini").read_text(encoding="utf-8"), "gore-shake=on")
+            self.assertEqual(self.run_child(read)["home_files"], ["NVForever.ini"],
+                             "a later launch of the run reads what the earlier one stored")
+
+    def test_launch_naming_no_home_gets_a_fresh_one_of_its_own(self):
+        # #4379: a launch whose scenarios set no NVFOREVER_HOME ran in the machine's own home,
+        # so the player's NVForever.ini (a stored borderless full screen) decided the run.
+        # Now it gets a home of its own beside its log (#7903: holding a fresh install's INI,
+        # remade before each launch), and the NVFOREVER_HOME of the runner's own environment
+        # never reaches the game.
+        player_home = self.root / "player home"
+        player_home.mkdir()
+        (player_home / "NVForever.ini").write_text("[Settings]\nborderless=on\n", encoding="utf-8")
+        launch = self.launch({"NVF_SMOKE_SELFTEST_STORE": "borderless=off"})
+        own = (self.out / "game-env.home").absolute()
+        with mock.patch.dict(os.environ, {"NVFOREVER_HOME": str(player_home)}):
+            for _ in range(2):
+                self.env = runner.Env(repo=self.repo, out=self.out, exe=self.exe, data="owned data", fnvtool=None)
+                receipt = self.run_child(launch)
+                self.assertEqual(Path(receipt["home"]), own, "a home of the launch's own")
+                self.assertEqual((own / "NVForever.ini").read_text(encoding="utf-8"),
+                                 "borderless=off", "the game wrote into its own home")
+        self.assertEqual((player_home / "NVForever.ini").read_text(encoding="utf-8"), "[Settings]\nborderless=on\n",
+                         "the player's home is neither read nor written")
+        self.assertEqual(sorted(p.name for p in player_home.iterdir()), ["NVForever.ini"])
+        self.assertIn(f"NVFOREVER_HOME={own}",
+                      (self.out / "game-env.cmd.txt").read_text(encoding="utf-8"), "the command file names it")
+
+    def test_launch_homes_are_not_shared_between_launches(self):
+        suite = load_text("\n".join(
+            f'[[scenario]]\nname = "{n}"\npaths = ["tools/smoke/"]\nargs = ["--play", "--x{i}"]\nrun_seconds = 1'
+            for i, n in enumerate(["one", "two"])))
+        homes = [player.launch_home(x.name, self.out, None) for x in plan(suite, suite.scenarios)]
+        self.assertEqual(homes, [(self.out / "one.home").absolute(), (self.out / "two.home").absolute()])
+
+    def test_relative_home_is_emptied_once_per_run(self):
+        home = self.out / "own-home"
+        home.mkdir()
+        (home / "NVForever.ini").write_text("from the last run", encoding="utf-8")
+        self.assertEqual(runner.fresh_home("own-home", self.env), "own-home")
+        self.assertFalse(home.exists())
+        home.mkdir()
+        (home / "save.nvfsave").write_text("this run's", encoding="utf-8")
+        self.assertEqual(runner.fresh_home("own-home", self.env), "own-home")
+        self.assertTrue((home / "save.nvfsave").is_file(), "emptied before the first launch only")
+
+    def test_empty_and_escaping_homes_are_left_alone(self):
+        (self.out / "kept.txt").write_text("out", encoding="utf-8")
+        outside = self.root / "beside-out"
+        outside.mkdir()
+        self.assertEqual(runner.fresh_home("", self.env), "")
+        self.assertEqual(runner.fresh_home("../beside-out", self.env), "../beside-out")
+        self.assertTrue((self.out / "kept.txt").is_file())
+        self.assertTrue(outside.is_dir())
+
+    def test_home_outside_fixtures_is_used_as_is(self):
+        home = self.root / "player home"
+        home.mkdir()
+        self.assertEqual(runner.fresh_home(str(home), self.env), str(home))
+        self.assertFalse((self.out / "homes").exists())
 
     def assert_refused(self, name, value):
         with mock.patch.dict(os.environ):

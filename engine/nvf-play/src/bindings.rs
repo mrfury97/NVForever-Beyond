@@ -187,6 +187,10 @@ pub enum Control {
     /// Open the emote wheel (`crate::emotes`), NVForever's own, unbound until the player
     /// binds it [design].
     Emote,
+    /// Co-op voice chat: talk while held, in Push to Talk mode (`crate::coop_voice`), NVForever's
+    /// own, bound to B by default: V, the natural key, is the original's VATS key and a binding
+    /// never shares its key, and B is free in the original's key layout [design].
+    VoicePushToTalk,
     /// Toggle the active visual preset on/off (A/B comparison against Default;
     /// `nvforever::tone_presets`), unbound until the player binds it [design].
     ToggleVisualPreset,
@@ -221,7 +225,7 @@ pub enum Control {
 /// until the player binds it under Controls, Actions (the pause menu's Photo Mode entry
 /// opens it meanwhile) [design, #3634: the maintainer's decision]; Vanity Camera on Z, Grab's
 /// key, with no controller button (module notes) [design, #6536: the owner's choice of key].
-pub const GAME_CONTROLS: [(Control, &str, u32); 72] = [
+pub const GAME_CONTROLS: [(Control, &str, u32); 73] = [
 
     (Control::Forward, "Forward", 0x0011FF13),
     (Control::Back, "Back", 0x001FFF14),
@@ -292,6 +296,7 @@ pub const GAME_CONTROLS: [(Control, &str, u32); 72] = [
     (Control::ActivateGrab, "Activate Grab", 0xFFFFFFFF),
     (Control::Ping, "Ping", 0xFFFFFFFF),
     (Control::Emote, "Emote", 0xFFFFFFFF),
+    (Control::VoicePushToTalk, "Voice: Push to Talk", 0x0030FFFF),
     (Control::ToggleVisualPreset, "Toggle Visual Preset", 0xFFFFFFFF),
     (Control::VisualPresetEditor, "Visual Preset Editor", 0xFFFFFFFF),
     // Bound by default, as before they were bindings (the keys as the INI codes them).
@@ -370,12 +375,16 @@ pub const SCREEN_CONTROLS: [Control; 17] = [
 ];
 
 /// Where the Tweaks tab's keys start in [`GAME_CONTROLS`]: none is bound unless the
-/// player binds it (`crate::tweaks`), but the console's and the screenshot's at the end
-/// ([`BOUND_EXTRA_CONTROLS`]), bound by default.
+/// player binds it (`crate::tweaks`), but Push to Talk ([`Control::VoicePushToTalk`],
+/// bound to B by default, left unbound when an INI without its line already uses B) and,
+/// at the end, the console's and the screenshot's ([`BOUND_EXTRA_CONTROLS`]), bound by
+/// default.
 pub const TWEAK_CONTROLS: usize = 35;
 
-/// The controls after the Tweaks tab's that are bound by default: the console and the
-/// screenshot ([`Control::Console`], [`Control::Screenshot`]).
+/// The controls at the very end of [`GAME_CONTROLS`] that are bound by default as before
+/// they were bindings: the console and the screenshot ([`Control::Console`],
+/// [`Control::Screenshot`]). Push to Talk, also bound by default, sits before them and is
+/// not counted here (it is new, with its own rule on load).
 pub const BOUND_EXTRA_CONTROLS: usize = 2;
 
 /// How many of [`GAME_CONTROLS`] are the game's own (the extender's control codes 0–27).
@@ -642,6 +651,10 @@ pub struct Bindings {
     /// a scope, as a multiple of the unzoomed look's; 1 leaves the look as it is unzoomed
     /// (`crate::player::aim_scale`) [design: owner 2026-11-15].
     pub aim: [f32; 2],
+    /// The Controls tab's Pixel Velocity Match of keyboard and mouse and of the controller
+    /// ([`device_slot`]): when on, scales the look while aiming by Monitor Distance 0%
+    /// (`crate::aim_zoom::AimZoom::pixel_velocity_scale`) and disables Aim Sensitivity.
+    pub aim_pixel_velocity: [bool; 2],
 }
 
 /// The place of `device` in [`Bindings::vertical`] and [`Bindings::aim`].
@@ -678,6 +691,11 @@ impl Bindings {
         self.aim[device_slot(self.device)]
     }
 
+    /// Whether Pixel Velocity Match is on for the device in use ([`Bindings::aim_pixel_velocity`]).
+    pub fn aim_pixel_velocity(&self) -> bool {
+        self.aim_pixel_velocity[device_slot(self.device)]
+    }
+
     pub fn game_defaults() -> Bindings {
         Self::game_defaults_for_platform(cfg!(target_os = "android"))
     }
@@ -701,6 +719,7 @@ impl Bindings {
             allow_duplicates: false,
             vertical: [look_sens, look_sens],
             aim: [1.0, 1.0],
+            aim_pixel_velocity: [false, false],
         }
     }
 
@@ -994,6 +1013,7 @@ pub fn label(c: Control) -> &'static str {
         ActivateGrab => "Grab (Hold)",
         Ping => "Ping",
         Emote => "Emote",
+        VoicePushToTalk => "Voice: Push to Talk",
         ToggleVisualPreset => "Toggle Visual Preset",
         VisualPresetEditor => "Visual Preset Editor",
         Console => "Console",
@@ -1158,6 +1178,9 @@ const VERTICAL_KEYS: [(&str, &str); 2] = [(SECTION, "Mouse Vertical Sensitivity"
 /// Where each device's Aim Sensitivity is kept ([`Bindings::aim`]): a multiple, two
 /// decimals, under the same name in each device's section.
 const AIM_KEYS: [(&str, &str); 2] = [(SECTION, "Mouse Aim Sensitivity"), (PAD_SECTION, "Stick Aim Sensitivity")];
+/// Where each device's Pixel Velocity Match toggle is kept ([`Bindings::aim_pixel_velocity`]):
+/// `1` or `0` in each device's section.
+const AIM_PIXEL_VELOCITY_KEYS: [(&str, &str); 2] = [(SECTION, "Mouse Aim Pixel Velocity Match"), (PAD_SECTION, "Stick Aim Pixel Velocity Match")];
 
 fn bit(on: bool) -> &'static str {
     if on {
@@ -1197,6 +1220,9 @@ pub fn with_controls(text: &str, b: &Bindings) -> String {
     for ((section, k), v) in VERTICAL_KEYS.iter().zip(b.vertical).chain(AIM_KEYS.iter().zip(b.aim)) {
         t = ini_set(&t, section, k, &format!("{v:.2}"));
     }
+    for ((section, k), on) in AIM_PIXEL_VELOCITY_KEYS.iter().zip(b.aim_pixel_velocity) {
+        t = ini_set(&t, section, k, bit(on));
+    }
     ini_set(&t, PAD_SECTION, RUMBLE_KEY, bit(b.rumble))
 }
 
@@ -1228,6 +1254,19 @@ pub fn read_controls(text: &str, b: &mut Bindings, bad: &mut Vec<String>) -> (us
         if grab != was {
             changed.push(format!("{vanity} {} -> {} (Grab's)", was.text(), grab.text()));
             b.set(Control::VanityCamera, grab);
+        }
+    }
+    // An INI from before the voice chat has no Push to Talk line, so the control keeps its
+    // default key (B). If a control of that INI already holds the key, Push to Talk stays
+    // unbound: the chat's microphone must never open on a key the player uses for
+    // something else (the lines above are applied without a swap).
+    if ini_get(text, SECTION, Bindings::name(Control::VoicePushToTalk)).is_none() {
+        if let Some(key) = b.get(Control::VoicePushToTalk).key {
+            if b.map.iter().any(|(k, x)| *k != Control::VoicePushToTalk && x.key == Some(key)) {
+                let mut x = b.get(Control::VoicePushToTalk);
+                x.key = None;
+                b.set(Control::VoicePushToTalk, x);
+            }
         }
     }
     let switch = |section: &str, key: &str, at: &mut bool, found: &mut usize, changed: &mut Vec<String>, bad: &mut Vec<String>| {
@@ -1359,6 +1398,9 @@ pub fn read_controls(text: &str, b: &mut Bindings, bad: &mut Vec<String>) -> (us
             }
         }
     }
+    for (i, (section, k)) in AIM_PIXEL_VELOCITY_KEYS.iter().enumerate() {
+        switch(section, k, &mut b.aim_pixel_velocity[i], &mut found, &mut changed, bad);
+    }
     switch(PAD_SECTION, RUMBLE_KEY, &mut b.rumble, &mut found, &mut changed, bad);
     (found, changed)
 }
@@ -1366,7 +1408,7 @@ pub fn read_controls(text: &str, b: &mut Bindings, bad: &mut Vec<String>) -> (us
 /// The number of `[Controls]` and `[Controller]` lines a full INI has: each control's key
 /// (not the controller's split holds, [`PAD_ONLY`]) and button, the switches, the look
 /// settings, and `Binding Kinds`, `Hold Time`, `Double Tap Window`, `Combo Window`.
-const LINES: usize = 2 * GAME_CONTROLS.len() - PAD_ONLY.len() + 5 + LOOK_KEYS.len() + 2 + VERTICAL_KEYS.len() + AIM_KEYS.len() + 4;
+const LINES: usize = 2 * GAME_CONTROLS.len() - PAD_ONLY.len() + 5 + LOOK_KEYS.len() + 2 + VERTICAL_KEYS.len() + AIM_KEYS.len() + AIM_PIXEL_VELOCITY_KEYS.len() + 4;
 
 /// Read the player's keys from the INI (module notes) and fill in the lines it lacks.
 pub fn apply_stored(world: &mut World) {
@@ -1774,6 +1816,19 @@ pub fn set_aim_sensitivity(world: &mut World, m: f32) {
     store(world);
 }
 
+/// Set Pixel Velocity Match for the device in use (`on` = scale ADS sensitivity by Monitor
+/// Distance 0% instead of Aim Sensitivity); acts at once.
+pub fn set_aim_pixel_velocity(world: &mut World, on: bool) {
+    let Some(mut b) = world.get_resource_mut::<Bindings>() else { return };
+    let i = device_slot(b.device);
+    if b.aim_pixel_velocity[i] == on {
+        return;
+    }
+    b.aim_pixel_velocity[i] = on;
+    info!("controls: {} aim pixel velocity match {}", if i == 1 { "stick" } else { "mouse" }, if on { "on" } else { "off" });
+    store(world);
+}
+
 /// Take the key off `c` (the Controls page's Delete), keeping its mouse button.
 pub fn clear_key(world: &mut World, c: Control) {
     if greyed(world, c) {
@@ -1829,6 +1884,7 @@ pub fn changed_controls(b: &Bindings) -> Vec<crate::settings_view::ControlRow> {
         R::Sensitivity(InputDevice::KeyboardMouse) => ((b.mouse_sensitivity - d.mouse_sensitivity) / MOUSE_SENSITIVITY).abs() <= 1e-4,
         R::Sensitivity(InputDevice::Controller) => (b.stick_sensitivity - d.stick_sensitivity).abs() <= 1e-4,
         R::Vertical(dev) => (b.vertical[device_slot(dev)] - d.vertical[device_slot(dev)]).abs() <= 1e-4,
+        R::AimPixelVelocity(dev) => b.aim_pixel_velocity[device_slot(dev)] == d.aim_pixel_velocity[device_slot(dev)],
         R::AimSensitivity(dev) => (b.aim[device_slot(dev)] - d.aim[device_slot(dev)]).abs() <= 1e-4,
         R::Rumble => b.rumble == d.rumble,
     };
@@ -1859,6 +1915,7 @@ pub fn restore_rows(world: &mut World, rows: &[crate::settings_view::ControlRow]
             R::Sensitivity(InputDevice::KeyboardMouse) => b.mouse_sensitivity = d.mouse_sensitivity,
             R::Sensitivity(InputDevice::Controller) => b.stick_sensitivity = d.stick_sensitivity,
             R::Vertical(dev) => b.vertical[device_slot(dev)] = d.vertical[device_slot(dev)],
+            R::AimPixelVelocity(dev) => b.aim_pixel_velocity[device_slot(dev)] = d.aim_pixel_velocity[device_slot(dev)],
             R::AimSensitivity(dev) => b.aim[device_slot(dev)] = d.aim[device_slot(dev)],
             R::Rumble => b.rumble = d.rumble,
         }
@@ -2008,8 +2065,9 @@ pub struct ControlInput<'w, 's> {
     pub photo: Option<Res<'w, crate::photo_mode::PhotoMode>>,
     /// A live tool has the screen (`crate::live_tool`).
     pub live_tool: Option<Res<'w, crate::live_tool::LiveTool>>,
-    /// A screen in the world has its controls' keys and buttons ([`AskHold`]).
-    pub ask: Option<Res<'w, AskHold>>,
+    /// A screen in the world has its controls' keys and buttons ([`AskHold`]), paired with
+    /// Code Mods 0.2 per-frame vanilla control intercepts ([`ControlConsumeState`]).
+    pub ask: (Option<Res<'w, AskHold>>, Option<Res<'w, crate::codemod_p2b::ControlConsumeState>>),
     /// The vanity camera's double tap on the keyboard ([`KeyTaps`]).
     pub taps: Option<Res<'w, KeyTaps>>,
 }
@@ -2332,13 +2390,19 @@ impl ControlInput<'_, '_> {
     /// A playing kill camera holds `c`: every control but those that open a menu or
     /// save, so the game can still be paused or left (`crate::kill_cam`, module notes).
     pub fn held(&self, c: Control) -> bool {
+        self.held_by_game(c) || self.ask.1.as_ref().is_some_and(|m| m.is_consumed(c))
+    }
+
+    /// [`Self::held`] but for a code mod's consumption: what holds `c` from everyone,
+    /// the mod that consumed it included.
+    fn held_by_game(&self, c: Control) -> bool {
         (self.kill_cam.as_ref().is_some_and(|k| k.active())
             && !matches!(c, Control::MenuMode | Control::Rest | Control::QuickSave | Control::QuickLoad)
             // The player's tweak leaves walking and running (docs/design/tweaks.md).
             && !(crate::kill_cam::move_during() && matches!(c, Control::Forward | Control::Back | Control::SlideLeft | Control::SlideRight | Control::Run | Control::AlwaysRun | Control::AutoMove)))
             // The glance's own buttons on a controller ([`ControlHold`]).
             || self.hold.as_ref().is_some_and(|h| h.holds(c, self.controller()))
-            || self.ask.as_ref().is_some_and(|a| a.holds(&self.bindings, c))
+            || self.ask.0.as_ref().is_some_and(|a| a.holds(&self.bindings, c))
     }
 
     /// A controller works the controls.
@@ -2406,6 +2470,27 @@ impl ControlInput<'_, '_> {
     pub fn move_stick(&self) -> Option<Vec2> {
         let on_stick = [Control::Forward, Control::Back, Control::SlideLeft, Control::SlideRight].iter().all(|&c| matches!(self.bindings.pad(c), Some(PadInput::Stick(_))));
         (self.controller() && on_stick && !self.suppressed() && !self.held(Control::Forward)).then(|| crate::pad::stick(&self.pads, true))
+    }
+
+    /// A movement key or button as a code mod's own move axes read it: a control a mod
+    /// consumed is kept from the game's walking, not from the mod (#8116).
+    pub fn digital_movement_for_mods(&self, c: Control) -> bool {
+        if !matches!(c, Control::Forward | Control::Back | Control::SlideLeft | Control::SlideRight)
+            || self.suppressed()
+            || self.held_by_game(c)
+        {
+            return false;
+        }
+        if self.controller() {
+            return self.pad_is(c, Ask::Pressed) || (keys_with_pad() && self.keys_pressed(c));
+        }
+        self.keys_pressed(c)
+    }
+
+    /// [`Self::move_stick`] as a code mod's own move axes read it (#8116).
+    pub fn move_stick_for_mods(&self) -> Option<Vec2> {
+        let on_stick = [Control::Forward, Control::Back, Control::SlideLeft, Control::SlideRight].iter().all(|&c| matches!(self.bindings.pad(c), Some(PadInput::Stick(_))));
+        (self.controller() && on_stick && !self.suppressed() && !self.held_by_game(Control::Forward)).then(|| crate::pad::stick(&self.pads, true))
     }
 
     /// Digital movement for player arbitration: analog must not quantize itself.
@@ -2749,6 +2834,55 @@ mod tests {
         assert_eq!(app.world().resource::<Bindings>().aim, [0.5, 1.0]);
     }
 
+    #[test]
+    fn pixel_velocity_match_toggles_are_kept_apart_and_round_trip() {
+        use crate::settings_view::ControlRow as R;
+        let mut b = Bindings::game_defaults();
+        assert_eq!(b.aim_pixel_velocity, [false, false]);
+        assert!(!b.aim_pixel_velocity());
+        b.aim_pixel_velocity = [true, false];
+        assert!(b.aim_pixel_velocity());
+        b.device = InputDevice::Controller;
+        assert!(!b.aim_pixel_velocity());
+
+        let text = with_controls("", &b);
+        assert_eq!(ini_get(&text, SECTION, "Mouse Aim Pixel Velocity Match").as_deref(), Some("1"), "{text}");
+        assert_eq!(ini_get(&text, PAD_SECTION, "Stick Aim Pixel Velocity Match").as_deref(), Some("0"), "{text}");
+
+        let (mut back, mut bad) = (Bindings::game_defaults(), vec![]);
+        let (found, changed) = read_controls(&text, &mut back, &mut bad);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(found, LINES);
+        assert_eq!(back.aim_pixel_velocity, [true, false]);
+        assert!(changed.contains(&"Mouse Aim Pixel Velocity Match 1".to_string()), "{changed:?}");
+
+        // Missing lines read as false.
+        let old: String = text.lines().filter(|l| !l.contains("Pixel Velocity Match")).map(|l| format!("{l}\n")).collect();
+        let mut back = Bindings::game_defaults();
+        let (found, _) = read_controls(&old, &mut back, &mut bad);
+        assert_eq!((found, back.aim_pixel_velocity), (LINES - 2, [false, false]));
+
+        // Non-0/1 values are refused.
+        let invalid = ini_set(&text, PAD_SECTION, "Stick Aim Pixel Velocity Match", "yes");
+        let mut back = Bindings::game_defaults();
+        read_controls(&invalid, &mut back, &mut bad);
+        assert_eq!(bad, ["[Controller] Stick Aim Pixel Velocity Match=yes (not 1 or 0)"]);
+
+        // Setter, changed_controls, and restore_rows act per device.
+        let mut app = App::new();
+        app.insert_resource(Bindings::game_defaults());
+        set_aim_pixel_velocity(app.world_mut(), true);
+        app.world_mut().resource_mut::<Bindings>().device = InputDevice::Controller;
+        set_aim_pixel_velocity(app.world_mut(), true);
+        assert_eq!(app.world().resource::<Bindings>().aim_pixel_velocity, [true, true]);
+        assert_eq!(
+            changed_controls(app.world().resource::<Bindings>()),
+            [R::Device, R::AimPixelVelocity(InputDevice::KeyboardMouse), R::AimPixelVelocity(InputDevice::Controller)]
+        );
+        restore_rows(app.world_mut(), &[R::AimPixelVelocity(InputDevice::Controller)]);
+        assert_eq!(app.world().resource::<Bindings>().aim_pixel_velocity, [true, false]);
+    }
+
     /// #1632: centimetres of mouse travel for a full turn at 1600 dpi, reading the
     /// sensitivity as radians a count (see `MOUSE_SENSITIVITY` above).
     fn cm_per_turn_at_1600_dpi(m: f32) -> f32 {
@@ -2838,11 +2972,44 @@ mod tests {
             assert!(x.key.is_some() || x.mouse.is_some(), "{c:?}");
         }
         let extra = GAME_CONTROLS.len() - MODE_CONTROLS - BOUND_EXTRA_CONTROLS;
-        for (c, _, _) in &GAME_CONTROLS[TWEAK_CONTROLS..extra] {
+        // Push to Talk, the voice chat's, starts on B (a key no other default binding uses).
+        for (c, _, _) in GAME_CONTROLS[TWEAK_CONTROLS..extra].iter().filter(|(c, _, _)| *c != Control::VoicePushToTalk) {
             assert_eq!(b.get(*c), Binding { key: None, mouse: None }, "{c:?}");
         }
+        assert_eq!(b.get(Control::VoicePushToTalk), Binding { key: Some(KeyCode::KeyB), mouse: None });
         assert_eq!(b.get(Control::Console), Binding { key: Some(KeyCode::Backquote), mouse: None });
         assert_eq!(b.get(Control::Screenshot), Binding { key: Some(KeyCode::F12), mouse: None });
+    }
+
+    /// An INI from before the voice chat has no Push to Talk line: the default B must not
+    /// land on a control that already uses B (read without a swap), or the microphone would
+    /// open with that control. A free B, or a line the player wrote, is kept.
+    #[test]
+    fn push_to_talk_default_never_shares_a_key() {
+        let ptt = Control::VoicePushToTalk;
+        let b_key = Binding { key: Some(KeyCode::KeyB), mouse: None };
+        // An old INI binds Jump to B and has no Push to Talk line.
+        let mut taken = Bindings::game_defaults();
+        taken.set(Control::Jump, b_key);
+        let old: String = with_controls("", &taken).lines().filter(|l| !l.starts_with("Voice: Push to Talk")).map(|l| format!("{l}
+")).collect();
+        let mut back = Bindings::game_defaults();
+        assert_eq!(back.get(ptt), b_key);
+        read_controls(&old, &mut back, &mut vec![]);
+        assert_eq!(back.get(Control::Jump), b_key);
+        assert_eq!(back.get(ptt), Binding { key: None, mouse: None });
+        // B free in the old INI: the default stays.
+        let free: String = with_controls("", &Bindings::game_defaults()).lines().filter(|l| !l.starts_with("Voice: Push to Talk")).map(|l| format!("{l}
+")).collect();
+        let mut back = Bindings::game_defaults();
+        read_controls(&free, &mut back, &mut vec![]);
+        assert_eq!(back.get(ptt), b_key);
+        // A Push to Talk line (B written by the player) is theirs, shared or not.
+        let written = with_controls("", &taken);
+        assert!(written.contains("Voice: Push to Talk="), "{written}");
+        let mut back = Bindings::game_defaults();
+        read_controls(&written, &mut back, &mut vec![]);
+        assert_eq!(back.get(ptt), b_key);
     }
 
     /// Photo Mode's one binding, its opener (#3634, the maintainer's decision): no key and no

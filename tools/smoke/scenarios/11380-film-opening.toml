@@ -1,0 +1,22 @@
+[[scenario]]
+name = "film-opening"
+source = "PlayBink (docs/spec-notes/bink-films.md): the opening's own call for the intro film (VCG00 stage 0, PlayBink \"fnvintro.bik\" 1 1 0 1) plays it full screen over the held game when no main menu showed it, then the opening goes on; test aid NVF_PLAY_TEST_FILMS=1 lets the unattended run play it"
+areas = ["film", "scripts"]
+paths = ["engine/nvf-play/src/intro.rs", "crates/fnv-game/src/functions/misc.rs", "crates/fnv-game/src/functions/ui.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_FILMS = "1", NVF_PLAY_TEST_INTRO_SHOT = "3", NVF_PLAY_TEST_INTRO_SKIP = "6" }
+args = ["--play", "--new-game", "--no-voice"]
+run_seconds = 34
+order = [[
+  { re = 'film: playing video\\fnvintro\.bik \(1280x720, \d+ frames, PlayBink, Esc ends it, letterboxed\)$', label = "the opening's call plays the intro film, interruptible, music not paused, letterboxed" },
+  { text = "pointer: hidden (a film)", label = "no mouse pointer over the film (logged as the film starts over the hidden pointer)" },
+  "film: screenshot film.png at 3 s",
+  { re = 'film: skipped at 6\.\d s \(test aid NVF_PLAY_TEST_INTRO_SKIP\)', label = "skipped (test aid) after 6 s" },
+  "film: the game goes on",
+  "image space modifiers on the screen: VCG01FadeInFromBlackISFX",
+]]
+expect = [
+  { re = 'film: .*not played', count = 0, label = "the film is not passed over" },
+  { re = 'sfx declicks: .*; \d+ holotape stops, (?P<n>\d+) film stops', range = [1, 1], label = "#2217: the skipped film's sound fades out, not cut" },
+  { re = 'sfx hard stops: .*, 0 film stops', label = "#2217: no film sound cut mid-waveform" },
+]
+manual = "film.png: the intro film's frame at 3 s fitted inside the window with black bars, nothing of the world or the HUD over it"

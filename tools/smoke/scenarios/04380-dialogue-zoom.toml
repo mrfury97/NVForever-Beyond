@@ -1,0 +1,18 @@
+[[scenario]]
+name = "dialogue-zoom"
+source = "docs/design/dialogue-play.md §8.8: a conversation narrows the view onto the speaker, the head about 0.30 of the view's height wherever the speaker stands, and gives the field of view back"
+note = "Chet in the general store at 1280x720; the talk aid starts the conversation at 11 s and says goodbye after his greeting and 4 s of choices. Vertical 59.8 is --fov 75. Shot zoom_settled.png to compare with the original's framing"
+areas = ["dialogue", "camera"]
+paths = ["engine/nvf-play/src/dialogue_zoom.rs", "engine/nvf-play/src/dialogue_look.rs", "engine/nvf-play/src/aim_zoom.rs", "engine/nvf-play/src/free_cam.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_SHOTS = "14:zoom_settled.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+run_seconds = 40
+order = [[
+  { re = 'dialogue zoom: in on \S+ \(its head as drawn\): (?P<n>\d+) units, vertical 59\.8° to', range = [10, 3000], label = "the view narrows on the drawn head" },
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation ends" },
+  { re = 'dialogue zoom: out from \d+ units: the view is back at vertical (?P<n>[\d.]+)°', range = [59.8, 59.8], label = "the field of view is given back exactly" },
+], [
+  { re = 'depth of field: strength 1\.0, distance 32, range 512, focus \d+, back \(dialogue\)', label = "what is behind the speaker is out of focus at full zoom" },
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation ends, with the blur on" },
+  { text = "depth of field: off", label = "and the blur has gone" },
+]]

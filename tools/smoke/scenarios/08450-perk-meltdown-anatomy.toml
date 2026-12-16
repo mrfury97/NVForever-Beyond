@@ -1,0 +1,15 @@
+[[scenario]]
+name = "perk-meltdown-anatomy"
+source = "perk audit 2026-10-23 §3.7, owner 2026-10-24: Living Anatomy shows the target's health and DT on its bar; Meltdown makes a foe killed by an energy weapon give off an explosion (docs/spec-notes/perk-entry-points.md §9)"
+note = "the Goodsprings dogs set on the player (god mode, no spread) with the perks LivingAnatomy and Meltdown from 3 s and a Laser Pistol (WeapLaserPistol 00004335, small energy cells 00020772); the dogs' health set to 2 at 4 s so a shot kills (a first run set 10: the laser's 6.9 left the Fiend Guard Dog at 3); aimactor and fire at 10 and 11 s. The bar names the dog with its health and DT; a kill gives off the DOBJ's Meltdown Explosion (MinePlasmaExplosion)"
+areas = ["combat", "hud", "perks"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/hud_target.rs", "engine/nvf-play/src/hud.rs", "crates/fnv-game/src/perks.rs", "crates/fnv-game/src/data.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_SCRIPT = "3:combat:0x000F573F:player,3:combat:0x0013E5BB:player,3:perk:LivingAnatomy,3:perk:Meltdown,4:set_av:0x000F573F:Health:2,4:set_av:0x0013E5BB:Health:2", NVF_PLAY_TEST_EQUIP = "00004335", NVF_PLAY_TEST_GIVE = "00020772:60", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimactor,10:fire,10.8:aimactor,11:fire", NVF_PLAY_TEST_SHOTS = "9.9:living_anatomy_bar.png" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 18
+expect = [
+  { re = 'hud: enemy health .* \(See Enemy Health: "Health \d+  DT \d+\.\d"\)', label = "Living Anatomy: the line under the name, our own form Health 250  DT 15.0 (#2984)" },
+  { re = 'combat: Meltdown: 0x[0-9A-F]{8} gives off MinePlasmaExplosion \(0x00000014.s kill with WeapLaserPistol\)', label = "a laser kill gives off the Meltdown Explosion" },
+  { re = 'combat: explosion MinePlasmaExplosion at', label = "and it goes off" },
+]
+manual = "living_anatomy_bar.png: the dog's name under the enemy bar and Health <n>  DT <n.n> centred under it, both red"

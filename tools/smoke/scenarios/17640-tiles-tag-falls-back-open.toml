@@ -1,0 +1,15 @@
+[[scenario]]
+name = "tiles-tag-falls-back-open"
+source = "[design] chargen.md §3.1: a required tile disappears after a choice, without remaking or resetting the open sheet"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/tag_menu.rs", "engine/nvf-play/src/tiles/selection_menu.rs", "engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "CharGenMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "20:call:-:SetTagSkills:3:0", NVF_PLAY_TEST_TAG_TILES = "25:cut:CGM_SelectionText", NVF_PLAY_TEST_CHARGEN = "23:pick:Guns,27:pick:Speech,28:pick:Survival,30:done", NVF_PLAY_TEST_SHOTS = "24:tiles_tag_fallback_before.png,29:tiles_tag_fallback_after.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 34
+expect = [
+  { re = "tiles: CharGenMenu drawn from tiles \\(", count = 1, label = "tiles-tag-falls-back-open: check 1" },
+  { re = "CharGenMenu drawn by hand: .*CGM_SelectionText missing", count = 1, label = "tiles-tag-falls-back-open: check 2" },
+  { text = "chargen: tag-skill menu open", count = 1, label = "tiles-tag-falls-back-open: check 3" },
+  { text = "chargen: done, tag skills: Guns, Speech, Survival", count = 1, label = "tiles-tag-falls-back-open: check 4" },
+  { text = "tile menu blur: off", min = 1, label = "tiles-tag-falls-back-open: check 5" },
+]

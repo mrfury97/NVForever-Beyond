@@ -645,8 +645,10 @@ pub fn part_uses(a: &Appearance, world: &ActorWorld, ctx: &mut ActorCtx, stats: 
         }
         // The hair model holds a `NoHat` and a `Hat` shape (actors.md §2.4).
         let mut hidden_shapes = if p.role == "hair" { vec![if a.hat { "NoHat" } else { "Hat" }.to_string()] } else { Vec::new() };
-        // The Pip-Boy light's glow shows only with the light on, which is not built, and
-        // outfits hold a left sleeve for wearing a Pip-Boy and one for not (actors.md §1.2).
+        // The Pip-Boy light's glow shows only with the light on, which only the player has
+        // (the player's third-person rig draws it then: player_body.rs `keep_light_glow`,
+        // flashlight.rs), and outfits hold a left sleeve for wearing a Pip-Boy and one for
+        // not (actors.md §1.2).
         hidden_shapes.extend(part.shapes.iter().filter_map(|s| s.name.clone().filter(|n| fnv_actor::mesh::hidden_for_pipboy(n, pipboy))));
         uses.push((pi, PartUse { meshes, part, materials, layers, hidden_shapes, by_ancestor: false, no_shadow: is_internal_head_part(&p.role) }));
     }

@@ -1,0 +1,11 @@
+[[scenario]]
+name = "bsa-check-shipped"
+kind = "tool"
+source = "owner 2026-10-25: the start-up archive check (fnv_bsa::check) passes every archive in the Data folder, the game's own and the add-ons' (a false alarm would stop the game)"
+areas = ["assets"]
+paths = ["crates/fnv-bsa/", "crates/fnvtool/src/bsa_cmd.rs"]
+commands = [["bsa", "check", "{data}/*.bsa"]]
+expect = [
+  { json = "ok", schema = "fnv.bsa.check/1", equals = true, label = "every archive passes" },
+  { json = "archives.#", schema = "fnv.bsa.check/1", range = [17, 1000], label = "the game's and the add-ons' archives were checked" },
+]

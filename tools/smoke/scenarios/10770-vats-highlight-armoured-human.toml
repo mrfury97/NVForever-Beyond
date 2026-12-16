@@ -1,0 +1,18 @@
+[[scenario]]
+name = "vats-highlight-armoured-human"
+source = "#7627: VATS on raiders (Fallout: New California's mostly) stopped the game with a wgpu validation error, the skinned mesh pipeline drawn with the model-only mesh bind group: the held weapon's copy in the lit part's mask, a skinned shape copied without its skin"
+note = "vats-classic-no-target's spot with the two dogs killed at 3 s and Violet (FiendVioletRef 0x000F570B, a Fiend in armour with her rifle; moved as melee-reach-lead-pipe moves her) put 400 units from the player and set on the player; only she runs her packages. V at 10 s in the classic style finds her, S and S again light other parts, so the mask is built three times with her weapon's and her outfit's shapes. The game must not stop on a GPU validation error. A raider of Fallout: New California would be the closer case; it needs that plugin, so a vanilla armoured human stands in"
+areas = ["combat", "vats"]
+paths = ["engine/nvforever/src/vats_highlight.rs", "engine/nvforever/src/weapons.rs", "engine/nvf-assets/src/actor.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:kill:0x000F573F,3:kill:0x0013E5BB,3:moveto:FiendVioletRef:player:400:0:0,5:combat:FiendVioletRef:player", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload,9.8:aimvats", NVF_PLAY_TEST_KEYS = "10:v,11:s,12:s", NVF_PLAY_TEST_VATS_STYLE = "classic" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F570B"]
+run_seconds = 16
+expect = [
+  { re = 'vats mode: classic: \d+ targets, 000F570B selected', label = "Violet is the VATS target" },
+  { re = 'vats highlight: 000F570B part \w+: [1-9]\d* triangles on [1-9]\d* shapes', label = "a part of hers is lit" },
+]
+forbid = [
+  { re = 'skinned_mesh_layout|model_only_mesh_bind_group', label = "a skinned pipeline drawn with an unskinned mesh bind group (#7627)" },
+  { re = 'Caught rendering error', label = "a rendering error" },
+  { text = "Validation GPU error, the game stops", label = "the game stopped on a GPU validation error" },
+]

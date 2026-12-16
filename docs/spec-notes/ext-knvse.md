@@ -236,3 +236,62 @@ or source code was inspected or consulted.
   the animation waits until the glance is put down and then plays as from the full Pip-Boy, one
   animation for any number of aid items used meanwhile. The engine holds nothing back and has no
   knowledge of the mod's folders (#5198 review). Without the mod nothing waits or plays.
+
+## 8. KF `SoundPath:` text keys (#7948)
+
+**Clean-room provenance:** Syntax and playback rules come exclusively from the official
+public **kNVSE Animation Plugin** documentation
+([Text keys reference](https://korri123.github.io/kNVSE/reference/text-keys/), linked from
+the v40–v47 changelog on Nexus Mods, mod 71336,
+<https://www.nexusmods.com/newvegas/mods/71336>). No kNVSE DLL, PDB, disassembly, or
+source code was consulted.
+
+- **Syntax and path root** [documented: kNVSE Text keys reference, *Argument syntax* and
+  *SoundPath:*]:
+  - `SoundPath:` is a colon-prefix key: `"The colon must appear immediately after the key
+    name with no space before it"` / `"The colon must immediately follow SoundPath"`.
+  - `"Plays a sound file or a random sound from a folder at the key's timestamp."`
+  - `"Paths are relative to Data\Sound\."`
+  - `"Specify a .wav or .ogg file directly, or omit the extension to treat the path as a
+    folder (kNVSE picks a random .wav or .ogg from that folder when the animation
+    starts)."`
+  - `"Timed keys trigger on playback. Keys that act at a timestamp (..., SoundPath:, ...)
+    fire when playback reaches that timestamp and fire again each time a looping animation
+    wraps around. Keys placed before the animation's starting time do not fire."`
+- **Camera view and 2D/3D positioning** [documented: kNVSE Text keys reference,
+  *SoundPath:*]:
+  - `"For the player in 1st person, the sound plays in 2D (non-positional); in 3rd person
+    and for NPCs, it plays in 3D at the actor's position. For the player, only the visible
+    camera view plays SoundPath: keys."`
+- **Prefix case and leading-prefix normalization** [hypothesis; design]:
+  - [hypothesis] The `SoundPath` prefix is matched ASCII case-insensitively (the kNVSE v17
+    Nexus changelog writes `soundPath`, while the v40+ reference writes `SoundPath:`).
+    Spaces before `:` are rejected per the documented colon-prefix rule; optional
+    whitespace after `:` is trimmed, while internal spaces in the path are preserved.
+  - [design] NVForever (`fnv_actor::anim_sounds::normalize_sound_path`) normalizes `/` to
+    `\`, collapses consecutive separators, trims leading/trailing separators, folds ASCII
+    case to lowercase, and strips a single optional leading `data\sound\` or `sound\`
+    prefix if a clip author prefixed the path with it. Empty results, paths containing `:`,
+    control characters, or `.` / `..` segments are rejected silently (`parse` returns
+    `None`) so malformed or path-traversal keys never panic, escape `Data\Sound\`, or spam
+    logs.
+- **Playback, folder pick timing, attenuation, and bounds** [design]:
+  - `engine/nvforever/src/anim_sounds.rs` emits `nvf_play::sfx::PlaySoundPath` using the
+    existing visible-rig (`PlayerBody::heard`), `ACTOR_RANGE`, `HEARD_WEIGHT`,
+    `JUST_STARTED`, and `passed` clip-tracking logic (`at: None` for `Who::Player(true)`,
+    `at: Some(feet)` for `Who::Player(false)` and `Who::Actor(_)`). Because `SoundPath:`
+    names no `SOUN` FormID, it does not publish to `IsSoundPlaying`.
+  - `engine/nvf-play/src/sfx.rs` registers each distinct normalized `SoundPath:` on first
+    use as an engine-only synthetic `Sound` in `0xFFF1_0000..0xFFF1_1000` (capped at 4,096
+    distinct paths per session; never overwriting any loaded `SOUN` record, and never
+    entering `fnv_game` or save files), using the Effects category, default attenuation
+    curve, and the same 100–2,000 unit 3D reach as `add_path_sound` (`ext-jg9.md`).
+  - For folder paths (not ending in `.wav`/`.ogg`), `Sfx` lists `.wav`/`.ogg` entries
+    directly in `sound\<rel>\` once and caches the list in `Sfx::folders`; each crossed
+    key picks a random entry from that cached list (rather than pre-picking when the
+    animation starts [design: reuses `Sfx::pick_file`]). For `.wav` paths, `pick_file`
+    falls back to `.ogg` of the same stem when only `.ogg` is present. Missing or broken
+    files and empty folders log at most once per path through `Sfx`'s existing failure
+    cache and never panic.
+  - `anim sounds summary` appends `; N sound path keys` for diagnostics without altering
+    existing counters.

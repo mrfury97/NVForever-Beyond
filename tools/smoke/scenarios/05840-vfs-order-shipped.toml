@@ -1,0 +1,12 @@
+[[scenario]]
+name = "vfs-order-shipped"
+kind = "tool"
+source = "#996: fnvtool vfs order prints the archives as the game mounts them; on the shipped data the six SArchiveList archives, then Update.bsa, then each add-on's in load order (docs/spec-notes/bsa.md)"
+areas = ["assets"]
+paths = ["crates/fnv-vfs/", "crates/fnvtool/src/bsa_cmd.rs"]
+commands = [["vfs", "order", "{data}"]]
+expect = [
+  { json = "archives.0", schema = "fnv.vfs.order/1", equals = "Fallout - Textures.bsa", label = "the SArchiveList archives first" },
+  { json = "archives.6", schema = "fnv.vfs.order/1", equals = "Update.bsa", label = "then Update.bsa" },
+  { json = "archives.7", schema = "fnv.vfs.order/1", equals = "DeadMoney - Main.bsa", label = "then the first add-on's" },
+]

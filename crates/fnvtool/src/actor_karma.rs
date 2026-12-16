@@ -247,7 +247,7 @@ fn reference_survey(g: &Game, refs: &RefTable, forms: &FormStore) -> Value {
     let mut own: BTreeMap<String, usize> = BTreeMap::new();
     let mut inherited: BTreeMap<String, usize> = BTreeMap::new();
     for (&r, p) in &refs.refs {
-        let kind = match forms.get(p.base).map(|b| &b.data) {
+        let kind = match forms.get(p.base).as_deref().map(|b| &b.data) {
             Some(BaseData::Item(_)) => "item",
             Some(BaseData::Container(_)) => "container",
             Some(BaseData::Door(_)) => "door",

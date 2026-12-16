@@ -1,0 +1,26 @@
+[[scenario]]
+name = "knockdown-off-a-ledge"
+source = "PR #5360 (part of #5331, Calvert Mansion's tribals stood up again in the ceiling): a knocked-down actor whose ragdoll falls to lower ground gets up on that ground, not at the height it fell from (engine/nvforever/src/knockouts.rs got_up_height)"
+note = "knockdown-push's script on a cliff east of Goodsprings: the player stands at (-54784, -3450) on flat ground at z ~8315 facing north; the terrain falls about 1000 units over the next 500 north of y -3200 (WastelandNV cell -14,-1, fnvtool phys cell rays). At 14 s Easy Pete is brought 250 units north of the player, to the edge; at 16 s the console pushes him north with force 20, over the edge. His ragdoll comes to rest well down the slope and he gets up there"
+areas = ["combat", "knockouts", "scripts"]
+paths = ["engine/nvforever/src/knockouts.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:moveto:EasyPeteRef:player:0:250:0", NVF_PLAY_TEST_CONSOLE = "16:player.pushactoraway EasyPeteRef 20;16.6:close" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-54784,-3450,8400", "--heading", "0", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+order = [[
+  "console: > player.pushactoraway EasyPeteRef 20",
+  "knockout: Easy Pete … knocked down (pushed)",
+  "knockout: Easy Pete … gets up (pushed knockout over)",
+]]
+expect = [
+  { re = 'knockout: Easy Pete \S+ knocked down \(pushed\)', label = "Easy Pete is knocked down by the push" },
+  { re = 'knockout: [0-9A-F]{8} falls \(ragdoll\)', label = "he drops as a ragdoll" },
+  { re = 'knockout: [0-9A-F]{8} fell (?P<n>\d+) units while it lay: it gets up at z', range = [48, 2000], label = "his body went down the cliff, and he gets up at the ground under it" },
+  { re = 'knockout: Easy Pete \S+ gets up \(pushed knockout over\)', label = "he gets up after his time down" },
+  { re = 'knockout: [0-9A-F]{8} is up: it may move again', label = "his get-up clip ends" },
+  { text = "knockout: 00104C80 takes up its package afresh where it gets up", label = "on the ground below he takes up his package afresh (#7421)" },
+]
+forbid = [
+  { text = "panicked", label = "no panic" },
+  { re = 'actor 00104C80 stuck at .*: moved on along its path', label = "he is not moved back along the walk he was on before he fell (#7421)" },
+]

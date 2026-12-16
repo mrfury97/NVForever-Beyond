@@ -1,0 +1,28 @@
+[[scenario]]
+name = "settings-custom-sliders"
+source = "#1953: the HUD's and the Pip-Boy's red, green and blue sliders are shown only while the colour is Custom; Custom is always offered and keeps the colour as it is (engine/nvf-play/src/ui_colour.rs)"
+areas = ["settings", "hud"]
+paths = ["engine/nvf-play/src/pause.rs", "engine/nvf-play/src/ui_colour.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/settings_layout.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:tab:Display,12:hud-colour=Custom,14:hud-red=0.2,16:hud-colour=Green,17:pipboy-colour=Custom", NVF_PLAY_TEST_PAUSE_MENU = "11.5:inspect,13:inspect,15:inspect,16.5:inspect,18:inspect" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'interface colours: ', count = 2, label = "only the slider and Green change a colour: Custom keeps it as it is" },
+]
+order = [[
+  { text = "pause menu: colour sliders HUD hidden, Pip-Boy hidden", label = "both colours amber: no sliders" },
+  { re = 'pause menu: inspect: rows .*\bhud-colour,pipboy-colour,fps-counter\b', label = "the lists without their sliders" },
+  "settings: hud-colour Custom",
+  { text = "pause menu: colour sliders HUD shown, Pip-Boy hidden", label = "Custom shows the HUD's sliders only" },
+  { re = 'pause menu: inspect: Display, keys on the rows, selected hud-colour, ', label = "the choice stays on the colour" },
+  { re = 'pause menu: inspect: rows .*\bhud-colour,hud-red,hud-green,hud-blue,pipboy-colour,fps-counter\b', label = "red, green and blue under the HUD's colour" },
+  "settings: hud-red 51",
+  "interface colours: HUD [51, 182, 66], Pip-Boy [255, 182, 66]",
+  "settings: hud-colour Green",
+  { text = "pause menu: colour sliders HUD hidden, Pip-Boy hidden", label = "a named colour hides them again (logged in the draw, before the recolour after PlaySet::Ui)" },
+  "interface colours: HUD [26, 255, 128], Pip-Boy [255, 182, 66]",
+  "settings: pipboy-colour Custom",
+  { text = "pause menu: colour sliders HUD hidden, Pip-Boy shown", label = "the Pip-Boy's alone" },
+  { re = 'pause menu: inspect: rows .*\bhud-colour,pipboy-colour,pipboy-red,pipboy-green,pipboy-blue,fps-counter\b' },
+]]
+forbid = [{ re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" }]

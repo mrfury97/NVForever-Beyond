@@ -1,0 +1,23 @@
+[[scenario]]
+name = "authored-reflections-off"
+source = "[design, #2981] docs/spec-notes/pbr-materials.md \"Reflections on authored materials\": the row off, no cube is made although the mount has authored sets"
+areas = ["renderer", "textures", "sky"]
+paths = ["engine/nvforever/src/reflection_sky.rs", "engine/nvforever/src/reflection_sky/", "engine/nvf-assets/src/reflection_cube.rs", "engine/nvf-assets/src/pbr_field/reflect.rs", "engine/nvf-assets/src/data.rs", "crates/fnv-vfs/src/lib.rs", "engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_PBR_MOUNT_PACK = "1", NVFOREVER_HOME = "pbr-reflect-home", NVF_PLAY_TEST_GOD = "1" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--graphics-only", "authored-materials,no-authored-reflections"]
+run_seconds = 20
+timeout = 180
+expect = [
+  { re = 'pbr mount pack: \d+ generated files written under ', count = 1, label = "the mount has authored sets, so only the row keeps the cube away" },
+  "authored materials: on",
+  { text = "authored reflections: off (setting)", count = 1 },
+  { text = "reflection sky: off (setting); no reflection cube is made", count = 1 },
+  { text = "reflection sky summary: off (setting)", count = 1 },
+]
+forbid = [
+  { re = 'pbr mount pack: FAIL' },
+  { re = 'reflection sky: first fill' },
+  { re = 'reflection cube: attached' },
+  { re = '(?i)failed to process shader|failed to create shader module|wgpu error|validation error' },
+]
+note = "The row off with the same generated sets in the mount: no cube is allocated or attached, the summary says off (setting). With the row off the NIF pipelines get no opt-in def and authored metallic stays 0, so the picture is the one before the reflections (the pull request's head a71e8f00a); that equality in pictures is the main session's check."

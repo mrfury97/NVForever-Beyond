@@ -1,0 +1,18 @@
+[[scenario]]
+name = "mq-tutorial-hints"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/tutorial-hints.actions.json: tutorial hints (CGTutorial): the hint stages for low health, a crippled limb, an addiction and a worn-out weapon (200, 210, 212, 216, 218)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/tutorial-hints.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/tutorial-hints.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: CGTutorial 200.stage", equals = 200, label = "tutorial-hints, milestone: CGTutorial 200: stage = 200" },
+  { json = "observations.?label=milestone: CGTutorial 200.done.200", equals = true, label = "tutorial-hints, milestone: CGTutorial 200: done.200 = true" },
+  { json = "observations.?label=milestone: CGTutorial 210.done.210", equals = true, label = "tutorial-hints, milestone: CGTutorial 210: done.210 = true" },
+  { json = "observations.?label=milestone: CGTutorial 216.done.216", equals = true, label = "tutorial-hints, milestone: CGTutorial 216: done.216 = true" },
+  { json = "observations.?label=milestone: CGTutorial 218.done.218", equals = true, label = "tutorial-hints, milestone: CGTutorial 218: done.218 = true" },
+  { json = "observations.?label=final: CGTutorial 212.done.212", equals = true, label = "tutorial-hints, final: CGTutorial 212: done.212 = true" },
+  { json = "steps.*.error", count = 0, label = "tutorial-hints: no step fails" },
+  { json = "given_errors.*", count = 0, label = "tutorial-hints: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage walkthrough report (issue #940)"

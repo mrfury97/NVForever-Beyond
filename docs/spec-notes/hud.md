@@ -294,7 +294,7 @@ the compass the eight directions' letters in Bevy's font.
 
 - Smoke scenarios `hud-sneak-target` (the sneak word and a bighorner's health on the
   enemy bar) and `hud-dialogue` (Trudy's lines while Sunny talks to the player are logged
-  `(not drawn: in dialogue)`), `tools/smoke/scenarios.toml`.
+  `(not drawn: in dialogue)`), `tools/smoke/scenarios/`.
 
 ## 7. Not built, and open
 
@@ -477,21 +477,39 @@ same rule, observer-checks.md P3 16]. Other actors, hostile or not, still count
 [hypothesis: a neutral seeing the player is what theft and pickpocketing care about;
 not checked in the original, observer-checks.md P3 16]. An actor with the player that
 is in Combat with the player still gives `[DANGER]` [design].
+Who counts for `[DANGER]` and `[CAUTION]` (`Game::fights_player`,
+`Game::searches_for_player`; the level-up gate, `fnv_game::experience::hunters`, by the
+same rule) [design, #3139]: only an actor alive, present (enabled, not deleted), with its
+AI running (not SetActorsAI 0, not `tai`: such an actor detects nothing and searches for
+nobody [documented: GECK wiki SetActorsAI]) and neither a fixture nor combat-disabled
+(`Game::is_fixture`, `Game::combat_disabled`). A searcher must also be one that would
+attack the player at its last settle (`Game::would_attack`, kept in
+`Awarenesses::calm_to_player`): Alert and Lost are the states of an actor that noticed or
+lost "an actor it would attack" [documented: GECK wiki Category:Detection], so an
+Unaggressive creature's search carried over in a save, which held a player's `[CAUTION]`
+and level-up menu at the Mojave Pit Stop (#3139, dead-on-spawn.md §4.1), counts no more
+[hypothesis: the original's word leaves it out too; observer check
+3139-caution-from-calm-searchers]. A fight is still a fight: an actor in Combat with
+the player gives `[DANGER]` whether or not the rule would make it hostile now.
 Logged as `hud: sneak [WORD]` on each change. (`fnv_game::detection::Band::meter`
 names the bands HIDDEN, CAUTION, DANGER for the detection log; that older mapping is not
 what the HUD shows.)
 
 ## 10. In dialogue
 
-[owner, playtest list 5, item 74] While the player is in a conversation every HUD
-element goes: the corner pieces, the enemy bar and the sneak word (`PlayState::Dialogue`
-is not `Playing`), the crosshair (`reticle.rs`), and the messages at the top left — the
-corner messages and the quest messages (`corner_messages.rs`, `quest_messages.rs`)
-wait, their time held, and come back when the conversation ends [hypothesis: whether the
+[owner, playtest list 5, item 74] While the player is in a conversation the HUD elements
+go: the corner pieces, the enemy bar and the sneak word (`PlayState::Dialogue` is not
+`Playing`), and the crosshair (`reticle.rs`). At the top left, quest lines
+(`quest_messages.rs`) stay visible during plain dialogue (`PlayState::Dialogue` without a
+blocking message box or menu) [observed: quest-messages.md §4, the "Quest added"
+screenshot], advancing on `Time<Real>` [design] (nothing observed yet establishes whether
+the original's banner clock runs during dialogue), while corner messages
+(`corner_messages.rs`) and XP lines (`xp_meter.rs`) still wait, their time held, and
+come back when the conversation ends [hypothesis, observer check 5556; whether the
 original holds them or shows them over the dialogue screen is not checked; a player
-reports the original shows them (#5556), observer check 5556-messages-in-dialogue]. Other
-actors' lines (Joe Cobb's to Trudy while the player talks to her) and the radio's are
-not drawn as subtitles; they stay in the log's `subtitle:` lines with
+reports the original shows them (#5556), observer check 5556-messages-in-dialogue].
+Other actors' lines (Joe Cobb's to Trudy while the player talks to her) and the radio's
+are not drawn as subtitles; they stay in the log's `subtitle:` lines with
 `(not drawn: in dialogue)` after them. The conversation's own line is the dialogue
 menu's (`dialogue_menu.rs`).
 
@@ -1031,6 +1049,27 @@ with the pistol drawn and three quick shots. Names from `hudtemplates.xml` and
   original's crosshair does not spread** with the 9mm pistol [observed]. NVForever's
   spreading crosshair is the owner's design, on by default, with the original's look
   when "Dynamic crosshair" is off (reticle.md §6).
+- **The crosshair copy's `alpha`** is not in the template (vanilla's
+  `template_reticle_center` and the HUD mods' copies of it leave it out) and was not
+  among the traits read in the captures above. Three mods' scripts use
+  `HUDMainMenu\ReticleCenter\reticle_center\alpha` [documented: each script's source text
+  in its plugin, read with a plugin reader, not quoted]:
+  - Just Assorted Mods (JAM), Nexus `#66666`, version 4.6, `JustAssortedMods.esp`, script
+    `JDCMainLoopEventHandler`: its crosshair reads the number every frame, copies it to its
+    own tiles' alpha and sets the copy's `visible` 0.
+  - Quick Select (the Nuclear Sunset merge, version d2026.1.24, no Nexus page of its own),
+    `NS QuickSelect.esp`, scripts `QuickSelectShowMenu` and `QuickSelectCloseMenu`: opening
+    its menu stores the number and sets it 0, and closing it puts the number back.
+  - Nuclear Sunset Hardercore (part of the Nuclear Sunset list, version d2026.1.24),
+    `NS Hardercore.esp`, script `JWHMainLoopEventHandler`: its weapon wheel puts a stored
+    number back when it closes.
+
+  So the original must give a usable number there, or JAM's crosshair would never show and
+  the other two would put an unusable number back [hypothesis: 255 while the
+  crosshair shows; whether the original fades it, with the HUD opacity or otherwise, is
+  not captured]. NVForever gives the copy an `alpha` of 255 when it is built and the
+  template has none [design]; before that the read gave -999 and, with such a mod, no
+  crosshair was drawn at all.
 
 
 ### 14.5 The compass's scale and centre (2026-10-29)
@@ -1110,6 +1149,16 @@ every mark's `x` and `visible` under `compass_window/*:k/*:m`.]
   prompt heights in one run is untested. [design] Hold until another prompt or rebuild.
   One explicit name line uses 42, more use 80 [hypothesis]; automatic wrapping and
   further lines await font layout [design].
+- [design, #6229] With the game's font read, the tile HUD writes the name's height as
+  the name tile (`Info/*:7`) draws it: measured at the tile's own `font` (7 when it sets
+  none) and `wrapwidth`, the font's tallest glyph and a line pitch for each line after
+  the first (42 and 80 for one and two lines of font 7, menu-xml.md §3.1.2 [observed]).
+  A long name the tile wraps ("Sunset Sarsaparilla Crate") is so two lines high, and
+  what stands under it by that height (`[EMPTY]`, a mod's weight row, the subtitles)
+  is clear of its second line; the rule above stays the fallback without the tile or
+  the font (`tiles::draw::FontKit::prompt_name_height`). [hypothesis: that the original
+  wraps the name at the tile's `wrapwidth` and writes that height; observer check
+  6229-long-prompt-name-height]
 - [design] `engine/nvf-play/src/tiles.rs` supplies the latest `HudView` shares and
   `CompassView` marks, current weapon/ammo, accumulated radiation actor value and
   existing activation prompt. Drawing systems are unchanged; snapshots gathered
@@ -1645,6 +1694,27 @@ width, height, alpha, visible, depth); hud_jip for the strings, §14.2]
   the crosshair reference (OnCrosshairOff/On). Before, the handler read the last frame's
   flag: a look from nothing to a door read 0 and DIP's prompt never showed. Test:
   `activate::tests::crosshair_prompt_tests::on_crosshair_on_handlers_read_the_new_targets_prompt_flag`.
+
+### 14.13 The meter-wrapper `NO_ORIGIN` gate (#7015)
+
+- **Stock shape** [documented: installed `Fallout - Misc.bsa`, sha256
+  `61A2FDCFF07EDA5A19CEEA6BB9CF661B250D36A231818E33D3D23BE94F9299C2`,
+  `menus/prefabs/hudtemplates.xml` extracted with `fnvtool`]: the stock
+  `template_meter` root is an `<image>`; both compass group rect templates
+  (`compass_icon_group`, `compass_npc_icon_group`) explicitly set
+  `<locus>1</locus>` with authored `y` 5. NVForever's runtime copies set
+  `y` 30 for the icon groups and 10 for the NPC group [observed: §14.4].
+  The installed Vanilla UI Plus meter template instead wraps
+  `<image name="meter">` in a `<rect name="meter">` that omits `<locus>`,
+  whose child copies the wrapper's parent `x`/`y` (zero DLL/source consulted).
+- **[design, #7014] Narrow NVForever policy:** only a `template_meter`
+  subtree whose rect wrapper omits `<locus>` and whose child copies the
+  wrapper's parent `x` and `y` receives `NO_ORIGIN`, so HUD additive layout
+  does not double-apply the wrapper. Explicit-locus rects keep their
+  authored behaviour, and every other copied rect — compass groups
+  included — is untouched. The HUD mod-overlay rule in `menu-xml.md`
+  §3.1.2 is unchanged. No claim is made about the original's omitted-locus
+  semantics; a native A/B fixture would be needed for that.
 
 ## 15. The grenade indicator (2026-11-13, #1891)
 

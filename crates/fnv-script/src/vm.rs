@@ -16,6 +16,7 @@ mod anh;
 mod itr;
 mod jip;
 mod quat;
+mod route;
 pub use jip::{JIP_NAMES, JIP_VERSION};
 
 /// The version NVForever reports for a supported extender plugin, matched case-insensitively.
@@ -29,7 +30,7 @@ pub fn plugin_version(name: &str) -> Option<f64> {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Value {
-    Num(f64),
+    Num(#[serde(with = "crate::float_json")] f64),
     Ref(u32),
 }
 
@@ -92,14 +93,44 @@ pub fn to_int_storage(x: f64) -> i32 {
 /// a double [observed: `set x to 3000000000` stores 2147483647 in float and integer
 /// variables alike, `3000000000.5` stores 3000000000.5 in a float; the compiler writes
 /// `-3000000000` as `3000000000 ~`, which gives −2147483647; scripts.md §4.1].
+///
+/// Every evaluation of a number token comes here, so the text is read in one pass with no
+/// second scan: it gives what `text.parse::<u64>()` after a search for `.` gave. Text with
+/// a `.` anywhere keeps `value`. Otherwise digits alone (at least one) give their number
+/// capped at 2147483647, also when they overflow a `u64`; one leading `+` before digits
+/// alone gives their number capped the same way, but `value` when they overflow (the
+/// parse failed and the text was not all digits); anything else (empty, a lone `+`, a
+/// `-`, a letter) keeps `value`. The token's text stays in the IR as it is (the
+/// decompiler and the tests read it), so the value is not stored a second time there.
 pub fn literal(text: &str, value: f64) -> f64 {
-    if text.contains('.') {
-        return value;
+    let bytes = text.as_bytes();
+    let (plus, digits) = match bytes.split_first() {
+        Some((&b'+', rest)) => (true, rest),
+        _ => (false, bytes),
+    };
+    let mut n: u64 = 0;
+    let mut overflow = false;
+    let mut digits_only = !digits.is_empty();
+    for &b in digits {
+        match b {
+            b'.' => return value,
+            b'0'..=b'9' => match n.checked_mul(10).and_then(|m| m.checked_add(u64::from(b - b'0'))) {
+                Some(m) => n = m,
+                None => overflow = true,
+            },
+            _ => digits_only = false,
+        }
     }
-    match text.parse::<u64>() {
-        Ok(v) => v.min(i32::MAX as u64) as f64,
-        Err(_) if text.bytes().all(|b| b.is_ascii_digit()) && !text.is_empty() => i32::MAX as f64,
-        Err(_) => value,
+    if !digits_only {
+        value
+    } else if overflow {
+        if plus {
+            value
+        } else {
+            i32::MAX as f64
+        }
+    } else {
+        n.min(i32::MAX as u64) as f64
     }
 }
 
@@ -161,7 +192,29 @@ pub enum VmError {
     /// class argument) [observed: w4g_05_isactordetected_and_setclass_invalid].
     #[error("{0}")]
     RuntimeAbort(String),
+    /// Statements, an expression or an array nested deeper than the VM walks
+    /// ([`VM_NESTING`], [`MAX_ARRAY_NESTING`]), or a deep copy past
+    /// [`MAX_ARRAYS_WALKED`]: the run stops instead of overflowing the stack (#7909).
+    #[error("{0}")]
+    TooDeep(&'static str),
 }
+
+/// How deep the VM follows statements inside statements and expressions inside
+/// expressions before it stops the run with [`VmError::TooDeep`]: twice
+/// [`crate::MAX_NESTING`], so whatever the compiler and the decoder let through runs, and
+/// a tree built some other way still cannot overflow the stack [decision: #7909].
+pub const VM_NESTING: usize = 2 * crate::MAX_NESTING;
+
+/// How deep `$`, Ar_DeepCopy and Ar_DeepEquals follow arrays inside arrays [decision:
+/// #7909: arrays are a script's data, not its text, so more room than
+/// [`crate::MAX_NESTING`]; maps of arrays of maps in mods go a few levels deep].
+pub const MAX_ARRAY_NESTING: usize = 256;
+
+/// The most arrays one Ar_DeepCopy makes, and one `$` or PrintVar writes out [decision:
+/// #7909]. An array met on two paths is copied and written once per path (see
+/// [`copy_array`]), so arrays that share their entries (`[b, b]`, `b = [c, c]`, …) would
+/// otherwise make 2^depth copies or pieces of text.
+pub const MAX_ARRAYS_WALKED: usize = 100_000;
 
 /// What the VM needs from the game. Every method may fail with a message; a failure
 /// aborts the running script (the host decides which problems are failures and which
@@ -206,6 +259,13 @@ pub trait Host {
     fn shared_steps(&mut self) -> Option<&mut u64> {
         None
     }
+    /// A larger step budget the host grants the run now, asked only when the count
+    /// passes [`RunOpts::max_steps`]; `None` keeps the budget and the run stops there.
+    /// The game grants one to a run that took a once-per-start branch (GetGameRestarted,
+    /// GetGameLoaded), whose loops over every loaded form are finite [design].
+    fn raised_step_budget(&mut self) -> Option<u64> {
+        None
+    }
     /// How a variable is stored (the extender's `string_var` and `array_var` hold ids).
     fn var_kind(&mut self, _var: &VarRef) -> VarKind {
         VarKind::Value
@@ -236,6 +296,12 @@ pub trait Host {
     /// GetModIndex, by the function's lower-case name) and read `answer`: for a host
     /// that keeps what the load order's scripts look for.
     fn plugin_asked(&mut self, _function: &str, _name: &str, _answer: f64) {}
+    /// Dynamic plugin version override for plugins gated on installed mod data (for example
+    /// `"yUI"` reported at `140.0` only when yUI/ySI files exist in Data, leaving unmodded
+    /// vanilla sessions unchanged) [design].
+    fn dynamic_plugin_version(&self, _name: &str) -> Option<f64> {
+        None
+    }
     /// A script error worth the console's attention: a call that crashes the original
     /// game answers its default value here and says so [decision: the owner, 2026-10-26,
     /// "scripts should never crash the game; log it on the console as a script error"].
@@ -421,6 +487,106 @@ pub enum Exit {
     Waiting,
 }
 
+/// Operands [`Vm::eval`] keeps in place before it spills to the heap. Deeper postfix
+/// stacks are rare: a condition such as `a == 1 && b == 2 || c` needs four [hypothesis:
+/// not counted over the masters; any depth stays correct, deeper ones only allocate].
+const EVAL_INLINE: usize = 16;
+
+/// The operand stack of [`Vm::eval`]: the first [`EVAL_INLINE`] values in place, the ones
+/// above them in `spill` (empty, and so never allocated, for an ordinary expression).
+/// Invariant: `spill.len() == len.saturating_sub(EVAL_INLINE)`.
+struct EvalStack {
+    inline: [Value; EVAL_INLINE],
+    len: usize,
+    spill: Vec<Value>,
+}
+
+impl EvalStack {
+    fn new() -> Self {
+        EvalStack { inline: [Value::ZERO; EVAL_INLINE], len: 0, spill: Vec::new() }
+    }
+
+    fn push(&mut self, v: Value) {
+        if self.len < EVAL_INLINE {
+            self.inline[self.len] = v;
+        } else {
+            self.spill.push(v);
+        }
+        self.len += 1;
+    }
+
+    fn pop(&mut self) -> Option<Value> {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        if self.len < EVAL_INLINE {
+            Some(self.inline[self.len])
+        } else {
+            self.spill.pop()
+        }
+    }
+}
+
+/// Arguments of a classic call [`Vm::call`] keeps in place before it uses the heap; a
+/// function of the game's takes a few (`GetAV Strength`, `SetPos z 10`, `PlaceAtMe x 1`)
+/// [hypothesis: not counted over the masters; more only allocate, as before].
+const CALL_INLINE_ARGS: usize = 8;
+
+/// The evaluated arguments of one classic call: up to [`CALL_INLINE_ARGS`] in place, more
+/// in a vector. Every classic call (each function in a condition or a `Set`, every frame)
+/// built a vector of its arguments, one allocation per call that has any [observed:
+/// 2026-12-12, the script profiler, 244-plugin load order: scripts average 2.1 ms a frame,
+/// EnhancedMovementSprintScript runs 186 times a frame at 1.6 µs a run with ~1.7 statements
+/// a run; the share of that the vector was is a hypothesis]. Safe code, unlike the
+/// `MaybeUninit` buffer of [`Vm::xcall`]: unused places hold a payload-free placeholder.
+/// Invariant: while `!spilled` the arguments are `buf[..len]` and `heap` is empty (never
+/// allocated); once `spilled` they are all in `heap`.
+struct CallArgs {
+    buf: [ArgValue; CALL_INLINE_ARGS],
+    len: usize,
+    heap: Vec<ArgValue>,
+    spilled: bool,
+}
+
+impl CallArgs {
+    /// Room for `count` arguments: in place when they fit, else on the heap from the start.
+    fn new(count: usize) -> Self {
+        let spilled = count > CALL_INLINE_ARGS;
+        CallArgs {
+            buf: [const { ArgValue::Enum(0) }; CALL_INLINE_ARGS],
+            len: 0,
+            heap: if spilled { Vec::with_capacity(count) } else { Vec::new() },
+            spilled,
+        }
+    }
+
+    /// The next argument, in order; past the room in place the arguments move to the heap.
+    fn push(&mut self, v: ArgValue) {
+        if !self.spilled {
+            if self.len < CALL_INLINE_ARGS {
+                self.buf[self.len] = v;
+                self.len += 1;
+                return;
+            }
+            self.heap.reserve(self.len + 1);
+            for a in &mut self.buf[..self.len] {
+                self.heap.push(std::mem::replace(a, ArgValue::Enum(0)));
+            }
+            self.spilled = true;
+        }
+        self.heap.push(v);
+    }
+
+    fn as_slice(&self) -> &[ArgValue] {
+        if self.spilled {
+            self.heap.as_slice()
+        } else {
+            &self.buf[..self.len]
+        }
+    }
+}
+
 /// Descent path of `(stmt_idx, arm_idx)` from a block or loop-body root to a visited `Label`.
 type LabelPath = Vec<(usize, usize)>;
 /// Dynamically visited `(label_number, path)` entries within a single block or loop-body scope.
@@ -460,6 +626,9 @@ pub struct Vm<'t, 'h> {
     /// Nesting depth inside `stray_chain` subslices; prevents a `Stmt::Label` inside a stray
     /// arm from recording a subslice-relative index into `labels` or `loop_labels`.
     in_stray_arm: u32,
+    /// Statement lists and extended expressions being run inside each other
+    /// ([`VM_NESTING`]).
+    nest: usize,
 }
 
 impl<'t, 'h> Vm<'t, 'h> {
@@ -479,6 +648,7 @@ impl<'t, 'h> Vm<'t, 'h> {
             labels: Vec::new(),
             loop_labels: Vec::new(),
             in_stray_arm: 0,
+            nest: 0,
         }
     }
 
@@ -719,8 +889,14 @@ impl<'t, 'h> Vm<'t, 'h> {
     }
 
     /// Evaluate one expression (conditions, tests).
+    ///
+    /// The operand stack lives on the Rust stack ([`EvalStack`]) and only spills to the
+    /// heap past [`EVAL_INLINE`] operands: every `Set` and every `If` arm evaluates one
+    /// expression, and a heap vector per expression was one allocation per statement
+    /// [observed: 2026-12-12, the script profiler, 244-plugin load order: about 1 µs per
+    /// statement, ~900 ns even in scripts of plain math and variables].
     pub fn eval(&mut self, e: &Expr) -> Result<Value, VmError> {
-        let mut stack: Vec<Value> = Vec::with_capacity(e.0.len());
+        let mut stack = EvalStack::new();
         for t in &e.0 {
             let v = match t {
                 Token::Num { value, text } => Value::Num(literal(text, *value)),
@@ -778,8 +954,8 @@ impl<'t, 'h> Vm<'t, 'h> {
         // script at `if GetStage Q 100 == 1` (GetStage given an extra argument, as three
         // INFO begin scripts of FalloutNV.esm are compiled), running neither arm
         // [observed 2026-10-30, capture o4_00_probe; observer-checks.md check 32].
-        match stack.len() {
-            1 => Ok(stack[0]),
+        match stack.len {
+            1 => Ok(stack.inline[0]),
             0 => Err(VmError::Expression("empty".into())),
             n => Err(VmError::Expression(format!("{n} values left on the stack"))),
         }
@@ -795,7 +971,10 @@ impl<'t, 'h> Vm<'t, 'h> {
             None => self.steps,
         };
         if used > self.opts.max_steps {
-            return Err(VmError::Budget(self.opts.max_steps));
+            match self.host.raised_step_budget() {
+                Some(raised) if raised >= used => self.opts.max_steps = raised,
+                _ => return Err(VmError::Budget(self.opts.max_steps)),
+            }
         }
         Ok(())
     }
@@ -823,6 +1002,16 @@ impl<'t, 'h> Vm<'t, 'h> {
 
     /// [`Vm::list`] from the statement at `start`.
     fn list_from(&mut self, stmts: &[Stmt], in_else: bool, start: usize) -> Result<Flow, VmError> {
+        if self.nest >= VM_NESTING {
+            return Err(VmError::TooDeep("statements nested too deep"));
+        }
+        self.nest += 1;
+        let r = self.list_from_in(stmts, in_else, start);
+        self.nest -= 1;
+        r
+    }
+
+    fn list_from_in(&mut self, stmts: &[Stmt], in_else: bool, start: usize) -> Result<Flow, VmError> {
         let mut i = start;
         while i < stmts.len() {
             self.step()?;
@@ -1092,7 +1281,7 @@ impl<'t, 'h> Vm<'t, 'h> {
             Some(r) => Some(self.host.ref_value(r).map_err(VmError::Host)?),
             None => None,
         };
-        let mut args = Vec::with_capacity(c.args.len());
+        let mut args = CallArgs::new(c.args.len());
         for a in &c.args {
             match self.arg(a)? {
                 Some(v) => args.push(v),
@@ -1106,7 +1295,7 @@ impl<'t, 'h> Vm<'t, 'h> {
                 }
             }
         }
-        self.host.call(c.opcode, on, &args).map(XVal::from_value).map_err(VmError::Host)
+        self.host.call(c.opcode, on, args.as_slice()).map(XVal::from_value).map_err(VmError::Host)
     }
 
     fn call_classic_extender(&mut self, name: String, c: &Call) -> Result<XVal, VmError> {
@@ -1190,7 +1379,7 @@ fn classic_extender_arg(arg: &Arg) -> Option<XExpr> {
 /// the [`ExtStore`]), or an array by id (B3).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum XVal {
-    Num(f64),
+    Num(#[serde(with = "crate::float_json")] f64),
     Ref(u32),
     Str(String),
     Array(u32),
@@ -1324,7 +1513,7 @@ fn clip(mut s: String) -> String {
 /// An array's key: a number (lists, maps) or a string (string maps) [documented: Ar Map].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum XKey {
-    Num(f64),
+    Num(#[serde(with = "crate::float_json")] f64),
     Str(String),
 }
 
@@ -1335,7 +1524,7 @@ impl XKey {
     fn cmp(&self, o: &XKey) -> std::cmp::Ordering {
         match (self, o) {
             (XKey::Num(a), XKey::Num(b)) => a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
-            (XKey::Str(a), XKey::Str(b)) => a.to_lowercase().cmp(&b.to_lowercase()),
+            (XKey::Str(a), XKey::Str(b)) => cmp_lowercase(a, b),
             (XKey::Num(_), XKey::Str(_)) => std::cmp::Ordering::Less,
             (XKey::Str(_), XKey::Num(_)) => std::cmp::Ordering::Greater,
         }
@@ -1349,6 +1538,23 @@ impl XKey {
             XKey::Num(x) => XVal::Num(*x),
             XKey::Str(s) => XVal::Str(s.clone()),
         }
+    }
+}
+
+/// `a.to_lowercase().cmp(&b.to_lowercase())`, without the two copies when both are ASCII
+/// (ASCII lowercases byte by byte, so comparing the lowered bytes in place gives the same
+/// order). Every string-map lookup compares keys this way at each step of its binary
+/// search, and every new string map sorts with it, so two `String`s per comparison were
+/// paid per `m->key`, per `m["key"]` and per foreach round [observed: 2026-12-12, the
+/// script profiler, 244-plugin load order: ~5.7 µs per statement in Vanilla SWEEP's
+/// GetGameRestarted foreach loop over a string map; that these copies are a large part of
+/// it is a hypothesis]. Other text keeps the full Unicode lowering (final sigma and
+/// multi-character lowercase included).
+fn cmp_lowercase(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
     }
 }
 
@@ -1455,10 +1661,17 @@ impl ExtStore {
     }
     /// One holder fewer; an array nothing holds any more is freed with what it held
     /// [documented: xNVSE 6 frees arrays by reference counting, ext-save.md].
+    ///
+    /// The array itself is taken first without a work list; the list (allocated only when a
+    /// freed array held arrays) holds the nested ones, popped in the same order as before.
+    /// Every write to an `array_var` releases its old array, foreach once per round, so a
+    /// `vec![id]` here was one allocation per such write [observed: 2026-12-12, the script
+    /// profiler: foreach over a string map ~5.7 µs per statement].
     pub fn release(&mut self, v: &XVal) {
         let XVal::Array(id) = v else { return };
-        let mut stack = vec![*id];
-        while let Some(id) = stack.pop() {
+        let mut stack: Vec<u32> = Vec::new();
+        let mut first = Some(*id);
+        while let Some(id) = first.take().or_else(|| stack.pop()) {
             let Some(a) = self.arrays.get_mut(&id) else { continue };
             a.refs = a.refs.saturating_sub(1);
             if a.refs == 0 {
@@ -1481,12 +1694,24 @@ impl ExtStore {
 
     /// Free the arrays made since the last sweep that nothing holds (the temporaries of a
     /// statement), with what only they held.
+    ///
+    /// Runs after every statement: with nothing made it returns at once, and the emptied
+    /// list goes back with its room kept (taking it dropped the buffer, so the next
+    /// statement that made an array allocated a new one).
     pub fn sweep(&mut self) {
-        for id in std::mem::take(&mut self.fresh) {
+        if self.fresh.is_empty() {
+            return;
+        }
+        let mut fresh = std::mem::take(&mut self.fresh);
+        for id in fresh.drain(..) {
             if let Some(a) = self.arrays.get_mut(&id).filter(|a| a.refs == 0) {
                 a.refs = 1;
                 self.release(&XVal::Array(id));
             }
+        }
+        // `release` makes no array, so nothing was added meanwhile; keep the check anyway.
+        if self.fresh.is_empty() {
+            self.fresh = fresh;
         }
     }
 }
@@ -1503,7 +1728,7 @@ fn key_text(k: &XKey) -> String {
 /// without regard to case; ext-arrays.md leaves it open].
 fn same(a: &XVal, b: &XVal) -> bool {
     match (a, b) {
-        (XVal::Str(x), XVal::Str(y)) => x.to_lowercase() == y.to_lowercase(),
+        (XVal::Str(x), XVal::Str(y)) => cmp_lowercase(x, y) == std::cmp::Ordering::Equal,
         (XVal::Ref(x), XVal::Ref(y)) => x == y,
         (XVal::Array(x), XVal::Array(y)) => x == y,
         (XVal::Num(x), XVal::Num(y)) => x == y,
@@ -1522,12 +1747,48 @@ mod w6d11_sv_set_tests;
 /// An array met twice on separate paths (`[b, b]`) is copied twice, so the copies stay
 /// apart, as before #1089 [documented: Ar DeepCopy, "all the way down"; hypothesis: the
 /// original also copies each entry apart, not probed].
-fn copy_array(store: &mut ExtStore, id: u32, deep: bool) -> u32 {
+///
+/// A deep copy of arrays nested deeper than [`MAX_ARRAY_NESTING`], or one that would make
+/// more than [`MAX_ARRAYS_WALKED`] arrays, is refused before anything is copied (#7909).
+fn copy_array(store: &mut ExtStore, id: u32, deep: bool) -> Result<u32, VmError> {
     if !deep {
-        let Some(a) = store.array(id).cloned() else { return 0 };
-        return store.new_array(a.kind, a.entries);
+        let Some(a) = store.array(id).cloned() else { return Ok(0) };
+        return Ok(store.new_array(a.kind, a.entries));
     }
-    deep_copy(store, id, &mut std::collections::HashMap::new())
+    deep_copy_size(store, id, &mut Vec::new(), &mut std::collections::HashMap::new())?;
+    Ok(deep_copy(store, id, &mut std::collections::HashMap::new()))
+}
+
+/// How many arrays [`deep_copy`] makes for `id` (an entry leading back to an array on
+/// `path` makes none), or the error past [`MAX_ARRAY_NESTING`] or [`MAX_ARRAYS_WALKED`].
+/// `sizes` keeps each array's count, so counting arrays that share their entries costs no
+/// more than the arrays there are. For arrays that lead back to themselves a count kept
+/// from another path is an estimate, which is all the limit needs.
+fn deep_copy_size(store: &ExtStore, id: u32, path: &mut Vec<u32>, sizes: &mut std::collections::HashMap<u32, usize>) -> Result<usize, VmError> {
+    if path.contains(&id) {
+        return Ok(0);
+    }
+    if let Some(&n) = sizes.get(&id) {
+        return Ok(n);
+    }
+    let Some(a) = store.array(id) else { return Ok(0) };
+    if path.len() >= MAX_ARRAY_NESTING {
+        return Err(VmError::TooDeep("arrays nested too deep"));
+    }
+    path.push(id);
+    let mut n = 1usize;
+    for (_, v) in &a.entries {
+        if let XVal::Array(c) = v {
+            n = n.saturating_add(deep_copy_size(store, *c, path, sizes)?);
+            if n > MAX_ARRAYS_WALKED {
+                path.pop();
+                return Err(VmError::TooDeep("a deep copy that would make too many arrays"));
+            }
+        }
+    }
+    path.pop();
+    sizes.insert(id, n);
+    Ok(n)
 }
 
 fn deep_copy(store: &mut ExtStore, id: u32, copies: &mut std::collections::HashMap<u32, u32>) -> u32 {
@@ -1560,27 +1821,46 @@ fn deep_copy(store: &mut ExtStore, id: u32, copies: &mut std::collections::HashM
 /// [documented: Ar DeepEquals].
 /// A pair of arrays met again on the way down is taken as equal, so arrays that hold
 /// themselves compare without end (#1089).
-fn deep_equal(store: &ExtStore, a: &XVal, b: &XVal) -> bool {
-    deep_equal_in(store, a, b, &mut std::collections::HashSet::new())
+/// One more array written out on `path`: the error past [`MAX_ARRAY_NESTING`] deep or
+/// [`MAX_ARRAYS_WALKED`] in all (#7909).
+fn walk_one_more(path: &[u32], walked: &mut usize) -> Result<(), VmError> {
+    if path.len() >= MAX_ARRAY_NESTING {
+        return Err(VmError::TooDeep("arrays nested too deep"));
+    }
+    *walked += 1;
+    if *walked > MAX_ARRAYS_WALKED {
+        return Err(VmError::TooDeep("an array that would write too many arrays"));
+    }
+    Ok(())
 }
 
-fn deep_equal_in(store: &ExtStore, a: &XVal, b: &XVal, seen: &mut std::collections::HashSet<(u32, u32)>) -> bool {
-    match (a, b) {
+/// Arrays nested deeper than [`MAX_ARRAY_NESTING`] are an error (#7909).
+fn deep_equal(store: &ExtStore, a: &XVal, b: &XVal) -> Result<bool, VmError> {
+    deep_equal_in(store, a, b, &mut std::collections::HashSet::new(), 0)
+}
+
+fn deep_equal_in(store: &ExtStore, a: &XVal, b: &XVal, seen: &mut std::collections::HashSet<(u32, u32)>, depth: usize) -> Result<bool, VmError> {
+    Ok(match (a, b) {
         (XVal::Array(x), XVal::Array(y)) => match (store.array(*x), store.array(*y)) {
             (None, None) => true,
             (Some(_), Some(_)) if !seen.insert((*x, *y)) => true,
+            (Some(_), Some(_)) if depth >= MAX_ARRAY_NESTING => return Err(VmError::TooDeep("arrays nested too deep")),
             (Some(p), Some(q)) => {
-                p.entries.len() == q.entries.len()
-                    && p.entries
-                        .iter()
-                        .zip(&q.entries)
-                        .all(|(e, f)| e.0.cmp(&f.0) == std::cmp::Ordering::Equal && deep_equal_in(store, &e.1, &f.1, seen))
+                if p.entries.len() != q.entries.len() {
+                    return Ok(false);
+                }
+                for (e, f) in p.entries.iter().zip(&q.entries) {
+                    if e.0.cmp(&f.0) != std::cmp::Ordering::Equal || !deep_equal_in(store, &e.1, &f.1, seen, depth + 1)? {
+                        return Ok(false);
+                    }
+                }
+                true
             }
             _ => false,
         },
         (XVal::Num(0.0), XVal::Array(y)) | (XVal::Array(y), XVal::Num(0.0)) => store.array(*y).is_none(),
         _ => a == b,
-    }
+    })
 }
 
 /// A number as `$` and ToString write it: C `%g` formatting (6 significant digits,
@@ -1922,6 +2202,16 @@ impl Vm<'_, '_> {
     /// Arrays and the extender's own functions are tasks B3 and D, and stop the statement
     /// with `NotBuilt`.
     pub fn xeval(&mut self, e: &XExpr) -> Result<XVal, VmError> {
+        if self.nest >= VM_NESTING {
+            return Err(VmError::TooDeep("an expression nested too deep"));
+        }
+        self.nest += 1;
+        let v = self.xeval_in(e);
+        self.nest -= 1;
+        v
+    }
+
+    fn xeval_in(&mut self, e: &XExpr) -> Result<XVal, VmError> {
         Ok(match e {
             XExpr::Num { value, text } => XVal::Num(literal(text, *value)),
             XExpr::Str { s } => XVal::Str(literal_codes(s)),
@@ -2113,19 +2403,21 @@ impl Vm<'_, '_> {
     /// `[hypothesis]`; cycle detection (`path.contains(inner)` -> `"array #{inner}"`) is
     /// `[design]`.
     fn stringize_array(&mut self, id: u32) -> Result<String, VmError> {
-        self.stringize_array_in(id, &mut Vec::new())
+        self.stringize_array_in(id, &mut Vec::new(), &mut 0)
     }
 
-    fn stringize_array_in(&mut self, id: u32, path: &mut Vec<u32>) -> Result<String, VmError> {
+    /// `walked`: arrays written so far ([`MAX_ARRAYS_WALKED`]).
+    fn stringize_array_in(&mut self, id: u32, path: &mut Vec<u32>, walked: &mut usize) -> Result<String, VmError> {
         let Some(arr) = self.store()?.array(id).cloned() else {
             return Ok(format!("array ID {id} (invalid)"));
         };
+        walk_one_more(path, walked)?;
         path.push(id);
         let mut parts = Vec::new();
         for (k, v) in &arr.entries {
             let vt = match v {
                 XVal::Array(inner) if path.contains(inner) => format!("array #{inner}"),
-                XVal::Array(inner) => self.stringize_array_in(*inner, path)?,
+                XVal::Array(inner) => self.stringize_array_in(*inner, path, walked)?,
                 XVal::Str(s) => format!("{s:?}"),
                 other => self.text_of(other)?,
             };
@@ -2143,17 +2435,18 @@ impl Vm<'_, '_> {
     /// array already being written further out is written `array #n`, as Ar_Dump writes a
     /// nested one, so an array holding itself ends (#1089).
     fn brief_array(&mut self, id: u32) -> Result<String, VmError> {
-        self.brief_array_in(id, &mut Vec::new())
+        self.brief_array_in(id, &mut Vec::new(), &mut 0)
     }
 
-    fn brief_array_in(&mut self, id: u32, path: &mut Vec<u32>) -> Result<String, VmError> {
+    fn brief_array_in(&mut self, id: u32, path: &mut Vec<u32>, walked: &mut usize) -> Result<String, VmError> {
         let Some(arr) = self.store()?.array(id).cloned() else { return Ok("(no array)".into()) };
+        walk_one_more(path, walked)?;
         path.push(id);
         let mut parts = Vec::new();
         for (k, v) in &arr.entries {
             let vt = match v {
                 XVal::Array(inner) if path.contains(inner) => format!("array #{inner}"),
-                XVal::Array(inner) => self.brief_array_in(*inner, path)?,
+                XVal::Array(inner) => self.brief_array_in(*inner, path, walked)?,
                 other => self.text_of(other)?,
             };
             parts.push(match (arr.kind, k) {
@@ -2240,7 +2533,7 @@ impl Vm<'_, '_> {
                     other => match (self.xeval(other)?, self.table.param_enc(opcode, k)) {
                         (XVal::Str(s), crate::table::ParamEnc::String) => ArgValue::Str(s),
                         (XVal::Str(s), crate::table::ParamEnc::Enum(kind)) => {
-                            let code = self.table.enums.get(&kind).and_then(|m| m.iter().find(|(_, n)| n.eq_ignore_ascii_case(&s)).map(|(&c, _)| c));
+                            let code = self.table.enum_code(&kind, &s);
                             ArgValue::Enum(code.ok_or_else(|| VmError::Type(format!("no {kind} named {s:?}")))?)
                         }
                         (XVal::Str(s), crate::table::ParamEnc::Axis) => match s.to_ascii_uppercase().as_str() {
@@ -2271,7 +2564,7 @@ impl Vm<'_, '_> {
                     // GetAV ($s), SetAV ("Luck") 7 and GetPos ("Z") read and set as the
                     // bare names; GetAV ("NoSuchAV") assigned nothing, #2276 job A].
                     (XVal::Str(s), crate::table::ParamEnc::Enum(kind)) => {
-                        let code = self.table.enums.get(&kind).and_then(|m| m.iter().find(|(_, n)| n.eq_ignore_ascii_case(&s)).map(|(&c, _)| c));
+                        let code = self.table.enum_code(&kind, &s);
                         ArgValue::Enum(code.ok_or_else(|| VmError::Type(format!("no {kind} named {s:?}")))?)
                     }
                     (XVal::Str(s), crate::table::ParamEnc::Axis) => match s.to_ascii_uppercase().as_str() {
@@ -2444,6 +2737,12 @@ impl Vm<'_, '_> {
     }
 
     /// The loop of [`Vm::foreach`] over array `id`, its source held by the caller.
+    ///
+    /// Each round still makes a new `{"key", "value"}` string map (its id is visible to
+    /// scripts, so it is not reused), but making it no longer copies both key strings at
+    /// every comparison of its sort ([`cmp_lowercase`]), and writing it to the variable
+    /// no longer allocates a work list to release the previous round's map
+    /// ([`ExtStore::release`]) nor copies the variable's declared type in the host.
     fn foreach_array(&mut self, var: &VarRef, id: u32, body: &[Stmt]) -> Result<Flow, VmError> {
         let mut i = 0;
         loop {
@@ -2720,7 +3019,7 @@ impl Vm<'_, '_> {
             "ar_copy" | "ar_deepcopy" => {
                 let a = val(self, 0)?;
                 let id = array_of(&a).ok_or_else(|| VmError::Type(format!("{n} of an empty array variable")))?;
-                Ok(XVal::Array(copy_array(self.store()?, id, n == "ar_deepcopy")))
+                Ok(XVal::Array(copy_array(self.store()?, id, n == "ar_deepcopy")?))
             }
             // [documented: Ar Find] optionally within a range of keys; an uninitialized
             // (`Ar_Null` / `0`) array variable returns `Ar_BadNumericIndex` (`-99999.0`)
@@ -2890,7 +3189,7 @@ impl Vm<'_, '_> {
             "ar_deepequals" => {
                 let (a, b) = (val(self, 0)?, val(self, 1)?);
                 let store = self.store()?;
-                num(if deep_equal(store, &a, &b) { 1.0 } else { 0.0 })
+                num(if deep_equal(store, &a, &b)? { 1.0 } else { 0.0 })
             }
             "ar_dump" => {
                 let a = val(self, 0)?;
@@ -3721,7 +4020,7 @@ impl Vm<'_, '_> {
             // (`jip::PLUGINS`): reported installed at the version their functions follow.
             "isplugininstalled" | "getpluginversion" => {
                 let p = text(val(self, 0)?).unwrap_or_default();
-                let found = plugin_version(&p);
+                let found = plugin_version(&p).or_else(|| self.host.dynamic_plugin_version(&p));
                 let answer = match (n, found) {
                     ("isplugininstalled", f) => f64::from(u8::from(f.is_some())),
                     (_, Some(v)) => v,
@@ -3736,18 +4035,31 @@ impl Vm<'_, '_> {
 
     /// The extender's own functions, by catalogue name (task D): the conversions of B1,
     /// the arrays of D2, the strings of D1, output and the version reports so far.
+    ///
+    /// The stages run in this order, each one only when [`route::route`] says it can take
+    /// the name: one table lookup in place of a string comparison per arm of every stage
+    /// before the host [observed: 2026-12-12, the script profiler, 244-plugin load order:
+    /// GetModelPath 3 µs a call, GetVariable 5 µs, though their bodies are field reads;
+    /// hypothesis: the arm comparisons, about 210 for such a name, were part of that].
     fn ext_function(&mut self, name: &str, c: &XCall) -> Result<XVal, VmError> {
         let lname = name.to_ascii_lowercase();
-        if let Some(v) = self.string_function(&lname, c)? {
-            return Ok(v);
+        let stages = route::route(&lname);
+        if stages & route::STRING != 0 {
+            if let Some(v) = self.string_function(&lname, c)? {
+                return Ok(v);
+            }
         }
-        // JIP LN's and lutana's functions (catalogue origins JIP, LU).
-        let origin = self.table.unnumbered.get(&lname).map(|u| u.origin.clone()).unwrap_or_default();
+        // JIP LN's and lutana's functions (catalogue origins JIP, LU). Borrowed from the
+        // table (which outlives the VM), not copied: one `String` per named call saved.
+        let table = self.table;
+        let origin: &str = table.unnumbered.get(&lname).map_or("", |u| u.origin.as_str());
         if lname == "validateregex" {
             return self.regex_function(&lname, c);
         }
-        if let Some(v) = self.quat_function(&lname, c)? {
-            return Ok(v);
+        if stages & route::QUAT != 0 {
+            if let Some(v) = self.quat_function(&lname, c)? {
+                return Ok(v);
+            }
         }
         if origin == "Anh" {
             if let Some(v) = self.anh_function(&lname, c)? {
@@ -3759,35 +4071,15 @@ impl Vm<'_, '_> {
                 return Ok(v);
             }
         }
-        // [documented: the catalogue's parameters (schemas/script/functions.json, from the
-        // pages SetUIStringEx, SetUIStringAlt, InjectUIComponent, AttachUIComponent,
-        // AddTileFromTemplate)]:
-        // the first string (AddTileFromTemplate's path) or the one after the path is a
-        // format string with its values, formatted here; the game gets the text in their
-        // place (fnv_game::ui_functions).
-        let format_at = match lname.as_str() {
-            "addtilefromtemplate" => Some(0),
-            // [documented: ShowTextInputMenu `callback width height "title" values…`,
-            // SetTextInputString `"text" values…`] (fnv_game::nvse_jip12).
-            "settextinputstring" => Some(0),
-            "showtextinputmenu" => Some(3),
-            "setuistringex" | "setuistringalt" | "injectuicomponent" | "attachuicomponent" | "modelhasblock" | "cccsetstring" => Some(1),
-            _ => None,
-        };
-        if let Some(at) = format_at {
+        // A format string with its values, formatted here; the game gets the text in their
+        // place (`format_at`).
+        let host_format = if stages & route::FORMAT_AT != 0 { format_at(&lname) } else { None };
+        if let Some(at) = host_format {
             return self.formatted_host_call(&lname, c, at)?.ok_or_else(|| VmError::NotBuilt(format!("the extender function {name}")));
         }
-        // [documented: SetFormDescription `form "format" values…`, observed: gaps6,
-        // "NVF desc %g" 3 reads "NVF desc 3"; MessageExAlt `seconds "format" values…`,
-        // the game reading the icon and sound off the front]: formatted here, done by
-        // the game.
-        // [documented: SetBipedModelPathAlt `armor slot "format" values…`; observed:
-        // gaps8, "NVF\Ground%g.nif" 7 reads NVF\Ground7.nif]: the format third.
-        // RunScriptSnippet `delay "format" values…` likewise [documented].
-        // [documented: SetObjectiveText `quest index "format" valuesâ€¦`, WriteStringToFile
-        // `path append "format" valuesâ€¦`, ModLogPrint `indent "format" valuesâ€¦`] likewise.
-        if matches!(lname.as_str(), "setformdescription" | "messageexalt" | "setbipedmodelpathalt" | "runscriptsnippet" | "setobjectivetext" | "writestringtofile" | "modlogprint") {
-            let at = if matches!(lname.as_str(), "setbipedmodelpathalt" | "setobjectivetext" | "writestringtofile") { 2 } else { 1 };
+        // A format string formatted here, the call done by the game (`formatted_at`).
+        let formatted = if stages & route::FORMATTED != 0 { formatted_at(&lname) } else { None };
+        if let Some(at) = formatted {
             let mut first = Vec::new();
             for e in c.args.iter().take(at) {
                 first.push(self.xeval(e)?);
@@ -3832,7 +4124,8 @@ impl Vm<'_, '_> {
         }
         // Functions that give their results in script variables: the host answers with an
         // array of the return value and then each output, written to the variables here.
-        if let Some(outs) = out_params(&lname) {
+        let outs = if stages & route::OUT != 0 { out_params(&lname) } else { None };
+        if let Some(outs) = outs {
             return self.out_call(&lname, c, outs);
         }
         // ShowOff's string maps live with JIP's stores (`vm::jip`).
@@ -3842,10 +4135,15 @@ impl Vm<'_, '_> {
             }
         }
         if origin == "JIP" || origin == "LU" {
-            return match self.jip_function(&lname, c)? {
+            let built = if stages & route::JIP != 0 { self.jip_function(&lname, c)? } else { None };
+            return match built {
                 Some(v) => Ok(v),
                 None => self.host_function(&lname, c)?.ok_or_else(|| VmError::NotBuilt(format!("the JIP LN function {name} (tasks J5–J10)"))),
             };
+        }
+        // None of the own arms below: straight to their `_` arm.
+        if stages & route::OWN == 0 {
+            return self.host_function(&lname, c)?.ok_or_else(|| VmError::NotBuilt(format!("the extender function {name} (tasks C, D)")));
         }
         let arg = |vm: &mut Self, k: usize| -> Result<XVal, VmError> {
             match c.args.get(k) {
@@ -3853,7 +4151,9 @@ impl Vm<'_, '_> {
                 None => Err(VmError::Expression(format!("{name} without its argument"))),
             }
         };
-        match name.to_ascii_lowercase().as_str() {
+        // `lname` is already the lowered name: no second copy per call.
+        // ext-route: the own arms begin (`route::OWN_ARM_NAMES` lists them; a test reads them here).
+        match lname.as_str() {
             // `(eval Expression)` inside an expression: coerces string and array results
             // to `1.0`/`0.0` via `xeval_truthy` [observed: 2026-11-23 & 2026-11-24,
             // GSDocMitchellHouse (0x00103DF9), Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9
@@ -4175,6 +4475,7 @@ impl Vm<'_, '_> {
                     None => Err(VmError::NotBuilt(format!("the extender function {name} (tasks C, D)"))),
                 }
             }
+            // ext-route: the own arms end.
             _ => self.host_function(&lname, c)?.ok_or_else(|| VmError::NotBuilt(format!("the extender function {name} (tasks C, D)"))),
         }
     }
@@ -4279,6 +4580,44 @@ impl Vm<'_, '_> {
             Some(r) => r.map(Some).map_err(VmError::Host),
             None => Ok(None),
         }
+    }
+}
+
+/// The argument holding the format string of a function whose text the host gets
+/// formatted.
+///
+/// Its values are replaced by the text [documented: the catalogue's parameters
+/// (schemas/script/functions.json, from the pages SetUIStringEx, SetUIStringAlt,
+/// InjectUIComponent, AttachUIComponent, AddTileFromTemplate)]: the first string
+/// (AddTileFromTemplate's path) or the one after the path (fnv_game::ui_functions).
+fn format_at(lname: &str) -> Option<usize> {
+    match lname {
+        "addtilefromtemplate" => Some(0),
+        // [documented: ShowTextInputMenu `callback width height "title" values…`,
+        // SetTextInputString `"text" values…`] (fnv_game::nvse_jip12).
+        "settextinputstring" => Some(0),
+        "showtextinputmenu" => Some(3),
+        "setuistringex" | "setuistringalt" | "injectuicomponent" | "attachuicomponent" | "modelhasblock" | "cccsetstring" => Some(1),
+        _ => None,
+    }
+}
+
+/// The argument holding the format string of a function formatted here and then done by
+/// the game, with the arguments before it.
+///
+/// [documented: SetFormDescription `form "format" values…`, observed: gaps6,
+/// "NVF desc %g" 3 reads "NVF desc 3"; MessageExAlt `seconds "format" values…`,
+/// the game reading the icon and sound off the front].
+/// [documented: SetBipedModelPathAlt `armor slot "format" values…`; observed:
+/// gaps8, "NVF\Ground%g.nif" 7 reads NVF\Ground7.nif]: the format third.
+/// RunScriptSnippet `delay "format" values…` likewise [documented].
+/// [documented: SetObjectiveText `quest index "format" values…`, WriteStringToFile
+/// `path append "format" values…`, ModLogPrint `indent "format" values…`] likewise.
+fn formatted_at(lname: &str) -> Option<usize> {
+    match lname {
+        "setbipedmodelpathalt" | "setobjectivetext" | "writestringtofile" => Some(2),
+        "setformdescription" | "messageexalt" | "runscriptsnippet" | "modlogprint" => Some(1),
+        _ => None,
     }
 }
 
@@ -4469,5 +4808,137 @@ mod tests {
         assert_eq!(binary(Op::Mod, Value::Num(7.0), Value::Num(0.0)), Value::Num(7.0));
         assert_eq!(binary(Op::Div, Value::Num(10.0), Value::Num(0.0)), Value::Num(10.0));
         assert_eq!(binary(Op::Mod, Value::Num(7.5), Value::Num(2.0)), Value::Num(1.0));
+    }
+
+    /// The allocation-free key order is the order of the lowered copies it replaced, for
+    /// ASCII and non-ASCII text alike (final sigma, multi-character lowercase, mixed).
+    #[test]
+    fn cmp_lowercase_matches_lowered_copies() {
+        let words = [
+            "", "a", "A", "b", "B", "key", "KEY", "Key", "value", "VALUE", "keys", "ke", "k_y", "k[y", "Z", "z",
+            "_", "@", "`", "{", "0", "9", "Ärger", "ärger", "ÄRGER", "äb", "ΟΔΟΣ", "οδος", "İx", "ix", "straße",
+            "STRASSE", "\u{7f}", "\u{80}",
+        ];
+        for a in words {
+            for b in words {
+                assert_eq!(cmp_lowercase(a, b), a.to_lowercase().cmp(&b.to_lowercase()), "{a:?} vs {b:?}");
+                assert_eq!(
+                    XKey::Str(a.into()).cmp(&XKey::Str(b.into())),
+                    a.to_lowercase().cmp(&b.to_lowercase()),
+                    "XKey {a:?} vs {b:?}"
+                );
+                assert_eq!(
+                    same(&XVal::Str(a.into()), &XVal::Str(b.into())),
+                    a.to_lowercase() == b.to_lowercase(),
+                    "same {a:?} vs {b:?}"
+                );
+            }
+        }
+    }
+
+    /// The in-place operand stack pops what was pushed, last first, below and above the
+    /// spill point, and reports empty the same way a vector did.
+    #[test]
+    fn eval_stack_is_a_stack_past_the_inline_part() {
+        let mut s = EvalStack::new();
+        assert_eq!(s.pop(), None);
+        let n = EVAL_INLINE * 2 + 3;
+        for i in 0..n {
+            s.push(Value::Num(i as f64));
+            assert_eq!(s.len, i + 1);
+        }
+        assert_eq!(s.spill.len(), n - EVAL_INLINE);
+        for i in (0..n).rev() {
+            assert_eq!(s.pop(), Some(Value::Num(i as f64)));
+        }
+        assert_eq!(s.pop(), None);
+        assert_eq!(s.len, 0);
+        s.push(Value::Ref(7));
+        assert_eq!(s.inline[0], Value::Ref(7));
+    }
+
+    /// A classic call's argument buffer gives its arguments back in order: in place up to
+    /// its room, on the heap when announced as more, and moved to the heap when more come
+    /// than were announced (strings and message variables kept whole).
+    #[test]
+    fn call_args_keep_their_order_in_place_and_on_the_heap() {
+        let arg = |i: usize| match i % 3 {
+            0 => ArgValue::Value(Value::Num(i as f64)),
+            1 => ArgValue::Str(format!("s{i}")),
+            _ => ArgValue::Vars(vec![Value::Ref(i as u32)]),
+        };
+        let expect = |n: usize| (0..n).map(arg).collect::<Vec<_>>();
+        for (announced, pushed) in [(0, 0), (3, 3), (CALL_INLINE_ARGS, CALL_INLINE_ARGS), (CALL_INLINE_ARGS + 4, CALL_INLINE_ARGS + 4), (2, CALL_INLINE_ARGS + 3)] {
+            let mut a = CallArgs::new(announced);
+            for i in 0..pushed {
+                a.push(arg(i));
+            }
+            assert_eq!(a.as_slice(), expect(pushed).as_slice(), "{announced} announced, {pushed} pushed");
+            assert_eq!(a.spilled, pushed > CALL_INLINE_ARGS || announced > CALL_INLINE_ARGS);
+        }
+    }
+
+    /// `literal` in one pass gives what the parse after a search for `.` gave, for every
+    /// shape of text: digits, overflow, a leading `+` (with and without overflow), a `-`,
+    /// points, exponents, hex, spaces, non-ASCII digits and empty text.
+    #[test]
+    fn literal_matches_the_two_pass_reading() {
+        fn before(text: &str, value: f64) -> f64 {
+            if text.contains('.') {
+                return value;
+            }
+            match text.parse::<u64>() {
+                Ok(v) => v.min(i32::MAX as u64) as f64,
+                Err(_) if text.bytes().all(|b| b.is_ascii_digit()) && !text.is_empty() => i32::MAX as f64,
+                Err(_) => value,
+            }
+        }
+        let texts = [
+            "", "0", "1", "42", "007", "2147483646", "2147483647", "2147483648", "3000000000",
+            "18446744073709551615", "18446744073709551616", "99999999999999999999999", "+", "+5", "+0",
+            "+2147483648", "++5", "-", "-5", "-0", "+-5", "+18446744073709551615", "+18446744073709551616",
+            "+99999999999999999999.5", "1.5", ".5", "5.", ".", "+.5", "-1.5", "3000000000.5", "19.50",
+            "1.2.3", "1e5", "1E5", "0x10", " 5", "5 ", "5\n", "abc", "1_000", "\u{0663}", "1\u{0663}",
+            "99999999999999999999x", "x99999999999999999999", "5+", "1,5",
+        ];
+        for text in texts {
+            for value in [0.0, 123.25, -7.5, 3e9, f64::INFINITY] {
+                assert_eq!(literal(text, value).to_bits(), before(text, value).to_bits(), "{text:?} with {value}");
+            }
+        }
+    }
+
+    /// Releasing an array frees it and, with it, the arrays only it held, nested deeper
+    /// than one level, and leaves an array something else still holds; a sweep after a
+    /// statement frees the unheld temporaries and keeps the held ones.
+    #[test]
+    fn release_and_sweep_free_what_nothing_holds() {
+        let mut x = ExtStore::default();
+        let inner = x.new_array(ArrayKind::List, vec![(XKey::Num(0.0), XVal::Num(1.0))]);
+        let shared = x.new_array(ArrayKind::List, Vec::new());
+        let mid = x.new_array(ArrayKind::List, vec![(XKey::Num(0.0), XVal::Array(inner))]);
+        let outer = x.new_array(
+            ArrayKind::StringMap,
+            vec![(XKey::Str("value".into()), XVal::Array(mid)), (XKey::Str("Key".into()), XVal::Array(shared))],
+        );
+        let temp = x.new_array(ArrayKind::Map, Vec::new());
+        // A variable holds `outer`, another holds `shared`.
+        x.retain(&XVal::Array(outer));
+        x.retain(&XVal::Array(shared));
+        x.sweep();
+        assert!(x.array(temp).is_none(), "an unheld temporary is swept");
+        for id in [inner, shared, mid, outer] {
+            assert!(x.array(id).is_some(), "array {id} is held");
+        }
+        assert_eq!(x.array(outer).map(|a| a.entries[0].0.clone()), Some(XKey::Str("Key".into())), "keys sorted without regard to case");
+        x.release(&XVal::Array(outer));
+        assert!(x.array(outer).is_none() && x.array(mid).is_none() && x.array(inner).is_none());
+        assert_eq!(x.array(shared).map(|a| a.refs), Some(1), "still held by its variable");
+        x.release(&XVal::Array(0));
+        x.release(&XVal::Num(3.0));
+        assert_eq!(x.arrays.len(), 1);
+        // A second statement's sweep with nothing new does nothing.
+        x.sweep();
+        assert_eq!(x.arrays.len(), 1);
     }
 }

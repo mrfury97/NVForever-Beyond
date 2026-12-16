@@ -1,0 +1,21 @@
+# Download DLSS... from the settings (#2250, docs/dlss.md): the Upscaler row's choice, NVIDIA's licence in a dialog, the
+# download of the eight files from NVIDIA's release. dlss-download-decline, -offline and -404 need no network and no NVIDIA
+# file: their NVF_DLSS_DIR names a folder under target/ that holds none (so the choice is offered), and their download address
+# is the test aid's loopback one (NVF_DLSS_DOWNLOAD_URL, taken only for http on this machine). Off Windows the choice is not
+# offered (DLSS is Windows only; picking it logs "not taken"), so each expectation takes either outcome, as dlss-no-files does. dlss-download-real and
+# -real-restart fetch the real files from GitHub (about 60 MB): only with NVF_DLSS_DOWNLOAD_REAL set.
+
+[[scenario]]
+name = "dlss-download-decline"
+source = "#2250, docs/dlss.md \"Download DLSS…\": Download DLSS... picked on the Upscaler row opens NVIDIA's licence; Cancel closes it and nothing is downloaded: no network access before I accept"
+note = "NVF_DLSS_DIR names target/smoke-dlss-decline, which holds no DLSS file, and NVF_DLSS_PRELOAD=0 keeps a preload in the runner's environment out, so DLSS is out of reach as files-missing and the row offers the download. The download address is a closed loopback port, so even a wrong acceptance would not reach the network. Off Windows the row does not offer it (the settings say it is not taken). Its own NVFOREVER_HOME: the pick is an action and writes no INI, but a run's settings stay out of the player's home all the same"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss_download/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/settings.rs", "engine/nvforever/src/upscaler*", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/pause.rs"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlss-download-decline-home", NVF_DLSS_DIR = "{repo}/target/smoke-dlss-decline", NVF_DLSS_PRELOAD = "0", NVF_DLSS_DOWNLOAD_URL = "http://127.0.0.1:9/streamline-sdk-v2.14.16.zip", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:16", NVF_PLAY_TEST_SETTINGS = "9:upscaler=Download DLSS...", NVF_PLAY_TEST_DLSS_DOWNLOAD = "cancel" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "off", "--no-voice", "--no-lodgen"]
+run_seconds = 19
+expect = [
+  { re = '(DLSS download: licence shown \(\d+ lines\)|settings: upscaler Download DLSS\.\.\. not taken)', label = "the licence shown (Windows), or not taken (DLSS is Windows only)" },
+  { re = '(DLSS download: licence not accepted; nothing downloaded|settings: upscaler Download DLSS\.\.\. not taken)', label = "Cancel closes it with nothing downloaded" },
+]
+forbid = [{ text = "DLSS download: licence accepted", label = "a download started without I accept" }, { text = "settings: upscaler Off", label = "the action taken as a change of the row (kept and stored)" }, { re = 'DLSS download: \d+ entries', label = "the archive read" }, { text = "DLSS download: failed", label = "a download tried" }, { text = "Validation Error", label = "a Vulkan validation error" }]

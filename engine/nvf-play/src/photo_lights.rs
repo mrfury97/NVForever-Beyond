@@ -62,6 +62,18 @@ pub const RANGE: (f32, f32, f32) = (100.0, 4000.0, 50.0);
 pub const WIDTH: (f32, f32, f32) = (6.0, 170.0, 2.0);
 pub const YAW: (f32, f32, f32) = (-180.0, 180.0, 5.0);
 pub const PITCH: (f32, f32, f32) = (-89.0, 89.0, 5.0);
+/// Relative pitch offset range when pinned to the camera (`world_pitch - cam_pitch`),
+/// wide enough for any world pitch (`±89°`) at any reachable camera pitch without
+/// prematurely clamping before [`PhotoLight::aim`].
+pub const PINNED_PITCH: (f32, f32, f32) = (-180.0, 180.0, 5.0);
+
+fn clamp_finite(v: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() { v.clamp(lo, hi) } else { 0.0f32.clamp(lo, hi) }
+}
+
+fn pitch_bounds(pinned: bool) -> (f32, f32, f32) {
+    if pinned { PINNED_PITCH } else { PITCH }
+}
 
 impl PhotoLight {
     /// A new light at `at`, aimed along the camera's view (`heading`, `pitch` in radians):
@@ -76,7 +88,7 @@ impl PhotoLight {
             range: 900.0,
             width: 50.0,
             yaw: wrap_deg(heading.to_degrees()),
-            pitch: pitch.to_degrees().clamp(PITCH.0, PITCH.1),
+            pitch: clamp_finite(pitch.to_degrees(), PITCH.0, PITCH.1),
             shadows: true,
             pinned: false,
             at,
@@ -92,12 +104,15 @@ impl PhotoLight {
     /// The direction it points in the world, given the camera's heading and pitch
     /// (radians) for a pinned light: heading and pitch in radians.
     pub fn aim(&self, cam_heading: f32, cam_pitch: f32) -> (f32, f32) {
-        let (y, p) = (self.yaw.to_radians(), self.pitch.to_radians());
+        let lim = PITCH.1.to_radians();
+        let y = if self.yaw.is_finite() { self.yaw.to_radians() } else { 0.0 };
+        let p = if self.pitch.is_finite() { self.pitch.to_radians() } else { 0.0 };
         if self.pinned {
-            let lim = PITCH.1.to_radians();
-            (cam_heading + y, (cam_pitch + p).clamp(-lim, lim))
+            let ch = if cam_heading.is_finite() { cam_heading } else { 0.0 };
+            let cp = if cam_pitch.is_finite() { cam_pitch } else { 0.0 };
+            (ch + y, clamp_finite(cp + p, -lim, lim))
         } else {
-            (y, p)
+            (y, clamp_finite(p, -lim, lim))
         }
     }
 
@@ -108,22 +123,34 @@ impl PhotoLight {
         if pinned == self.pinned {
             return;
         }
-        let (h, p) = (cam_heading.to_degrees(), cam_pitch.to_degrees());
+        let h = if cam_heading.is_finite() { cam_heading.to_degrees() } else { 0.0 };
+        let p = if cam_pitch.is_finite() { cam_pitch.to_degrees() } else { 0.0 };
+        let yaw = if self.yaw.is_finite() { self.yaw } else { 0.0 };
         if pinned {
-            self.yaw = wrap_deg(self.yaw - h);
-            self.pitch = (self.pitch - p).clamp(PITCH.0, PITCH.1);
+            let world_pitch = clamp_finite(self.pitch, PITCH.0, PITCH.1);
+            self.yaw = wrap_deg(yaw - h);
+            self.pitch = clamp_finite(world_pitch - p, PINNED_PITCH.0, PINNED_PITCH.1);
         } else {
-            self.yaw = wrap_deg(self.yaw + h);
-            self.pitch = (self.pitch + p).clamp(PITCH.0, PITCH.1);
+            let rel_pitch = clamp_finite(self.pitch, PINNED_PITCH.0, PINNED_PITCH.1);
+            self.yaw = wrap_deg(yaw + h);
+            self.pitch = clamp_finite(rel_pitch + p, PITCH.0, PITCH.1);
             self.at = cam_at;
         }
         self.pinned = pinned;
     }
 
-    /// Turn it (degrees), the pitch held short of straight up and down.
+    /// Turn it (degrees), the pitch held short of straight up and down (or relative to
+    /// the camera when pinned).
     pub fn turn(&mut self, d_yaw: f32, d_pitch: f32) {
-        self.yaw = wrap_deg(self.yaw + d_yaw);
-        self.pitch = (self.pitch + d_pitch).clamp(PITCH.0, PITCH.1);
+        if d_yaw.is_finite() {
+            let yaw = if self.yaw.is_finite() { self.yaw } else { 0.0 };
+            self.yaw = wrap_deg(yaw + d_yaw);
+        }
+        if d_pitch.is_finite() {
+            let (lo, hi, _) = pitch_bounds(self.pinned);
+            let pitch = if self.pitch.is_finite() { self.pitch } else { 0.0 };
+            self.pitch = clamp_finite(pitch + d_pitch, lo, hi);
+        }
     }
 
     pub fn widen(&mut self, d: f32) {
@@ -400,10 +427,19 @@ impl PhotoLights {
         }
     }
 
+    fn slider_range(&self, row: Row) -> Option<(f32, f32, f32)> {
+        if row == Row::Tilt && self.current().is_some_and(|l| l.pinned) {
+            Some(PINNED_PITCH)
+        } else {
+            row.slider()
+        }
+    }
+
     /// A slider's place along its track, 0-1.
     pub fn share(&self, row: Row) -> f32 {
-        let (Some((lo, hi, _)), Some(l)) = (row.slider(), self.current()) else { return 0.0 };
-        ((self.value(row, l) - lo) / (hi - lo)).clamp(0.0, 1.0)
+        let (Some((lo, hi, _)), Some(l)) = (self.slider_range(row), self.current()) else { return 0.0 };
+        let v = self.value(row, l);
+        if v.is_finite() { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 }
     }
 
     fn value(&self, row: Row, l: &PhotoLight) -> f32 {
@@ -422,7 +458,7 @@ impl PhotoLights {
     /// Set a slider on the current light, kept in range (the hue and the direction go
     /// round).
     pub fn set(&mut self, row: Row, v: f32) {
-        let Some((lo, hi, _)) = row.slider() else { return };
+        let Some((lo, hi, _)) = self.slider_range(row) else { return };
         let Some(l) = self.current_mut() else { return };
         if !v.is_finite() {
             return;
@@ -447,6 +483,9 @@ impl PhotoLights {
     /// Left/Right on a value row: a slider steps, a choice flips or goes round. Actions
     /// are not values (the caller acts on them).
     pub fn step(&mut self, row: Row, dir: f32) {
+        if !dir.is_finite() {
+            return;
+        }
         if row == Row::Light {
             let n = self.lights.len();
             if n > 0 && self.editing.is_none() {
@@ -454,7 +493,7 @@ impl PhotoLights {
             }
             return;
         }
-        if let Some((_, _, step)) = row.slider() {
+        if let Some((_, _, step)) = self.slider_range(row) {
             if let Some(l) = self.current() {
                 let v = self.value(row, l);
                 let v = if matches!(row, Row::Hue | Row::Direction) { v + step * dir } else { ((v + step * dir) / step).round() * step };
@@ -580,6 +619,86 @@ mod tests {
         let (h3, _) = l.aim(0.0, 0.0);
         assert!((wrap_deg(h3.to_degrees()) - wrap_deg((h0 + 1.0).to_degrees())).abs() < 1e-2, "freed where it pointed");
         assert_eq!(l.at, [4.0, 5.0, 6.0], "set down at the camera");
+    }
+
+    #[test]
+    fn pinning_preserves_aim_across_large_camera_and_light_pitch_differences() {
+        // +60° unpinned Spot + -60° stationary camera -> 120° relative pitch.
+        let cam_down = (-60.0f32).to_radians();
+        let mut l = PhotoLight::new([0.0; 3], 0.25, 60.0f32.to_radians());
+        let (h0, p0) = l.aim(0.0, 0.0);
+        l.set_pinned(true, [1.0, 2.0, 3.0], 0.25, cam_down);
+        assert!((l.pitch - 120.0).abs() < 1e-4, "relative pitch stored without premature ±89 clamp: {}", l.pitch);
+        let (h1, p1) = l.aim(0.25, cam_down);
+        assert!((h1 - h0).abs() < 1e-4 && (p1 - p0).abs() < 1e-4, "pinning preserves +60° aim on -60° camera");
+        l.set_pinned(false, [4.0, 5.0, 6.0], 0.25, cam_down);
+        assert!((l.pitch - 60.0).abs() < 1e-3, "unpinning restores +60° world pitch: {}", l.pitch);
+
+        // Reverse signs: -60° unpinned Spot + +60° stationary camera -> -120° relative pitch.
+        let cam_up = 60.0f32.to_radians();
+        let mut rev = PhotoLight::new([0.0; 3], -0.4, (-60.0f32).to_radians());
+        let (rh0, rp0) = rev.aim(0.0, 0.0);
+        rev.set_pinned(true, [0.0; 3], -0.4, cam_up);
+        assert!((rev.pitch + 120.0).abs() < 1e-4, "relative pitch -120° preserved: {}", rev.pitch);
+        let (rh1, rp1) = rev.aim(-0.4, cam_up);
+        assert!((rh1 - rh0).abs() < 1e-4 && (rp1 - rp0).abs() < 1e-4, "pinning preserves -60° aim on +60° camera");
+        rev.set_pinned(false, [0.0; 3], -0.4, cam_up);
+        assert!((rev.pitch + 60.0).abs() < 1e-3, "unpinning restores -60° world pitch: {}", rev.pitch);
+
+        // Boundary: -30° camera + +59° Spot = +89° relative pitch.
+        let cam_b = (-30.0f32).to_radians();
+        let mut bound = PhotoLight::new([0.0; 3], 0.0, 59.0f32.to_radians());
+        bound.set_pinned(true, [0.0; 3], 0.0, cam_b);
+        assert!((bound.pitch - 89.0).abs() < 1e-4);
+        let (_, bp1) = bound.aim(0.0, cam_b);
+        assert!((bp1.to_degrees() - 59.0).abs() < 1e-3);
+        bound.set_pinned(false, [0.0; 3], 0.0, cam_b);
+        assert!((bound.pitch - 59.0).abs() < 1e-3);
+
+        // Extreme reachable camera pitch (±1.45 rad ≈ ±83°) and extreme light pitch (±89°).
+        let mut ext = PhotoLight::new([0.0; 3], 0.0, 89.0f32.to_radians());
+        ext.set_pinned(true, [0.0; 3], 0.0, -1.45);
+        let (_, ep) = ext.aim(0.0, -1.45);
+        assert!((ep.to_degrees() - 89.0).abs() < 1e-3, "extreme +89°/-1.45 rad preserves exact aim");
+    }
+
+    #[test]
+    fn moving_pinned_camera_and_editing_pinned_tilt_clamp_cleanly_without_jumps() {
+        let mut s = PhotoLights::default();
+        let cam = CameraHold { heading: 0.0, pitch: (-60.0f32).to_radians(), dist: 100.0, pan: [0.0; 3], free_at: None };
+        assert!(s.add([0.0; 3], cam));
+        s.set(Row::Tilt, 60.0);
+        s.current_mut().unwrap().set_pinned(true, [0.0; 3], cam.heading, cam.pitch);
+        assert!((s.current().unwrap().pitch - 120.0).abs() < 1e-4);
+
+        // Moving the pinned camera upward clamps rendered world pitch cleanly to +89°,
+        // and moving back to -60° restores +60°.
+        let (_, p_level) = s.current().unwrap().aim(0.0, 0.0);
+        assert!((p_level.to_degrees() - PITCH.1).abs() < 1e-4);
+        let (_, p_up) = s.current().unwrap().aim(0.0, 1.45);
+        assert!((p_up.to_degrees() - PITCH.1).abs() < 1e-4);
+        let (_, p_back) = s.current().unwrap().aim(0.0, cam.pitch);
+        assert!((p_back.to_degrees() - 60.0).abs() < 1e-3);
+
+        // Slider step and Move & Aim turn adjust smoothly from 120° without snapping to 89°.
+        let share = s.share(Row::Tilt);
+        assert!((share - 300.0 / 360.0).abs() < 1e-4, "pinned tilt share uses full pinned range: {share}");
+        s.step(Row::Tilt, -1.0);
+        assert!((s.current().unwrap().pitch - 115.0).abs() < 1e-4, "step down 5° gives 115°, not 89°");
+        s.current_mut().unwrap().turn(0.0, 10.0);
+        assert!((s.current().unwrap().pitch - 125.0).abs() < 1e-4, "turn +10° gives 125°, not 89°");
+
+        // Unpinning while the camera clamps the rendered aim sets the world pitch to the clamped aim.
+        s.current_mut().unwrap().set_pinned(false, [0.0; 3], 0.0, 0.0);
+        assert_eq!(s.current().unwrap().pitch, PITCH.1);
+
+        // Non-finite inputs never poison state or rendered aim.
+        let mut nf = PhotoLight::new([0.0; 3], f32::NAN, f32::INFINITY);
+        assert!(nf.yaw.is_finite() && nf.pitch.is_finite());
+        nf.turn(f32::NAN, f32::NEG_INFINITY);
+        nf.set_pinned(true, [0.0; 3], f32::NAN, f32::INFINITY);
+        let (hy, hp) = nf.aim(f32::NAN, f32::INFINITY);
+        assert!(hy.is_finite() && hp.is_finite());
     }
 
     #[test]

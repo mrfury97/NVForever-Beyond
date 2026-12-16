@@ -1,0 +1,15 @@
+[[scenario]]
+name = "mq-fail-finger-of-suspicion"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/fail-finger-of-suspicion.actions.json: The Finger of Suspicion (VMS33), the fail: Vulpes's task (stage 10), Martina Groesbeck killed (40)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-finger-of-suspicion.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-finger-of-suspicion.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS33 10.stage", equals = 10, label = "fail-finger-of-suspicion, milestone: VMS33 10: stage = 10" },
+  { json = "observations.?label=final: VMS33 40.stage", equals = 40, label = "fail-finger-of-suspicion, final: VMS33 40: stage = 40" },
+  { json = "observations.?label=final: VMS33 40.done.40", equals = true, label = "fail-finger-of-suspicion, final: VMS33 40: done.40 = true" },
+  { json = "steps.*.error", count = 0, label = "fail-finger-of-suspicion: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-finger-of-suspicion: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

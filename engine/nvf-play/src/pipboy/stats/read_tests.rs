@@ -3,6 +3,7 @@
 
 use super::*;
 use fnv_esm::raw::{write_subrecords, Subrecord};
+use fnv_game::data::MagicEffectDef;
 
 const P: FormId = FormId::PLAYER_REF;
 const MOD_PER: u32 = 0x850;
@@ -355,4 +356,122 @@ fn pipboy_stats_reads_growing_avs_from_av_damage_pool() {
 
     gf::restore_actor_value_damage(g, P, fnv_game::aid::RAD_LEVEL, 100.0);
     assert_eq!(shown_and_permanent(g, fnv_game::aid::RAD_LEVEL), Some((150.0, 0.0)));
+}
+
+/// MGEF DATA as [`mgef`], with its archetype (0 Value Modifier, 1 Script).
+fn mgef_of(fid: u32, edid: &str, full: &str, flags: u32, archetype: u32, av: i32) -> Vec<u8> {
+    let data = [u32s(&[flags]), 0f32.to_le_bytes().to_vec(), u32s(&[0]), vec![0xFF; 8], vec![0; 4], vec![0; 4], 1f32.to_le_bytes().to_vec(), vec![0; 24], vec![0; 8], u32s(&[archetype]), av.to_le_bytes().to_vec()].concat();
+    let mut subs = vec![sub(b"EDID", z(edid))];
+    if !full.is_empty() {
+        subs.push(sub(b"FULL", z(full)));
+    }
+    subs.push(sub(b"DATA", data));
+    record(b"MGEF", fid, &subs)
+}
+
+/// SPEL of SPIT `kind` (0 Actor Effect, 1 Disease, 4 Ability) with its effects.
+fn spel(fid: u32, edid: &str, full: &str, kind: u32, effects: Vec<Vec<Subrecord>>) -> Vec<u8> {
+    let mut subs = vec![sub(b"EDID", z(edid))];
+    if !full.is_empty() {
+        subs.push(sub(b"FULL", z(full)));
+    }
+    subs.push(sub(b"SPIT", [u32s(&[kind, 0, 0]), vec![0; 4]].concat()));
+    subs.extend(effects.into_iter().flatten());
+    record(b"SPEL", fid, &subs)
+}
+
+/// EFID + EFIT as [`effect`], lasting `duration` seconds (a cast spell's effect of
+/// duration 0 is over at once).
+fn lasting(base: u32, magnitude: u32, duration: u32, av: i32, conds: Vec<Subrecord>) -> Vec<Subrecord> {
+    let mut v = vec![sub(b"EFID", base.to_le_bytes().to_vec()), sub(b"EFIT", [u32s(&[magnitude, 0, duration, 0]), av.to_le_bytes().to_vec()].concat())];
+    v.extend(conds);
+    v
+}
+
+const XP_NOTE: u32 = 0x940;
+const SILENT_SCRIPT: u32 = 0x941;
+const REDUCE_END: u32 = 0x942;
+const WELL_RESTED: u32 = 0x950;
+const RAD_POISONING: u32 = 0x951;
+const UNNAMED: u32 = 0x952;
+const SCRIPT_ONLY: u32 = 0x953;
+const ENDURANCE: u16 = 7;
+
+/// The game, sim and records over a plugin of spells shaped as #7352's: Well Rested (an
+/// actor effect whose one effect is a Script effect flagged Display Name Only, FULL
+/// "+10% XP"), a disease (Endurance -2, and Perception +4 only while Luck is 7 or more,
+/// as radiation poisoning's Regen is only with Rad Child), a spell with no name and one
+/// whose only effect is a script effect without Display Name Only.
+fn spells_game(luck: f64) -> (Forms, SimState, ScriptState) {
+    let mgefs = [
+        mgef_of(XP_NOTE, "XpNoteEffect", "+10% XP", MagicEffectDef::DISPLAY_NAME_ONLY, 1, -1),
+        mgef_of(SILENT_SCRIPT, "SilentEffect", "Silent", 0, 1, -1),
+        mgef_of(REDUCE_END, "RedEnd", "", 2 | 4, 0, ENDURANCE as i32),
+        mgef(MOD_PER, "IncPer", 2, 6),
+    ]
+    .concat();
+    let spels = [
+        spel(WELL_RESTED, "WellRestedSpell", "Well Rested", 0, vec![lasting(XP_NOTE, 0, 600, -1, vec![])]),
+        spel(RAD_POISONING, "RadPoisoning", "Radiation Poisoning", 1, vec![lasting(REDUCE_END, 2, 600, ENDURANCE as i32, vec![]), lasting(MOD_PER, 4, 600, 6, vec![luck_at_least(7.0)])]),
+        spel(UNNAMED, "HelperSpell", "", 0, vec![lasting(MOD_PER, 1, 600, 6, vec![])]),
+        spel(SCRIPT_ONLY, "ScriptOnlySpell", "Script Only", 0, vec![lasting(SILENT_SCRIPT, 0, 600, -1, vec![])]),
+    ]
+    .concat();
+    let player = record(b"NPC_", 0x7, &[sub(b"EDID", z("Player")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
+    let bytes = [tes4(), top(b"MGEF", &mgefs), top(b"SPEL", &spels), top(b"NPC_", &player)].concat();
+    let plugins: &'static [fnv_esm::Plugin] = Box::leak(Box::new([fnv_esm::Plugin::parse(&bytes, "Spells.esm".into()).unwrap()]));
+    let lo: &'static LoadOrder<'static> = Box::leak(Box::new(LoadOrder::new(plugins).unwrap()));
+    let schema: &'static Schema = Box::leak(Box::new(Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap()));
+    let forms = Forms::new(lo, schema);
+    let sim = SimState::new(lo, schema, &fnv_world::WorldIndex::default());
+    let mut script = ScriptState::over_plugins(plugins);
+    {
+        let g = &mut script.rt.as_mut().unwrap().game;
+        for (code, v) in [(PERCEPTION, 5.0), (ENDURANCE, 5.0), (LUCK, luck)] {
+            gf::set_actor_value_current(g, P, code, v).unwrap();
+        }
+        // As CastImmediateOnSelf: the spells' effects with their durations.
+        for spell in [WELL_RESTED, RAD_POISONING, UNNAMED, SCRIPT_ONLY] {
+            g.apply_magic_item(P, FormId(spell), Some(P), false);
+        }
+        assert_eq!(g.data.sig(FormId(WELL_RESTED)), Some(*b"SPEL"));
+        assert!(g.effects.iter().any(|e| e.target == P && e.source == FormId(WELL_RESTED)), "Well Rested is on the player: {:?}", g.effects);
+    }
+    (forms, sim, script)
+}
+
+/// #7352: an actor effect spell and a disease on the player are listed on EFF by the
+/// spell's name: Well Rested with its Display Name Only effect's name, the disease with
+/// its value changes; a spell with no name or nothing to show is not.
+#[test]
+fn active_spells_are_listed_on_eff() {
+    let (mut forms, mut sim, mut script) = spells_game(5.0);
+    let snap = snapshot(&mut forms, &mut sim, Some(&mut script));
+    let lines: Vec<(&str, &str)> = snap.effects.iter().map(|l| (l.name.as_str(), l.text.as_str())).collect();
+    let endurance = forms.short_name(ENDURANCE);
+    let rads = model::changes_text(&[Change { value: endurance, amount: 2.0, detrimental: true }]);
+    assert_eq!(lines, vec![("Well Rested", "+10% XP"), ("Radiation Poisoning", rads.as_str())]);
+}
+
+/// #7352's second case: an effect held inactive by its conditions (radiation poisoning's
+/// Regen without Rad Child) is not listed, and is once the condition holds.
+#[test]
+fn a_spell_effect_shows_while_its_condition_holds() {
+    let (mut forms, mut sim, mut script) = spells_game(7.0);
+    let snap = snapshot(&mut forms, &mut sim, Some(&mut script));
+    let line = snap.effects.iter().find(|l| l.name == "Radiation Poisoning").expect("the disease is listed");
+    let changes = [
+        Change { value: forms.short_name(ENDURANCE), amount: 2.0, detrimental: true },
+        Change { value: forms.short_name(PERCEPTION), amount: 4.0, detrimental: false },
+    ];
+    assert_eq!(line.text, model::changes_text(&changes));
+}
+
+#[test]
+fn only_aid_items_and_spells_are_sources_of_their_own_lines() {
+    assert!(listed_source(Some(*b"ALCH")));
+    assert!(listed_source(Some(*b"SPEL")));
+    assert!(!listed_source(Some(*b"ENCH")));
+    assert!(!listed_source(Some(*b"INGR")));
+    assert!(!listed_source(None));
 }

@@ -1,0 +1,12 @@
+[[scenario]]
+name = "bloatfly-wings"
+source = "playtest list 7 item 17 (engine/nvforever/src/locomotion.rs UNDER_LAYER): a bloatfly's wings flap while it flies, its idle laid under the movement clips that have no wing tracks"
+note = "a bloatfly (CrBloatFly 0x0009189C) placed at the player in Goodsprings at 3 s; god mode; it flies at the player"
+areas = ["creatures", "animation"]
+paths = ["engine/nvforever/src/locomotion.rs", "engine/nvf-assets/src/anim_play.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:CrBloatFly:1,4:call:player:PlaceAtMe:CrBloatFly:1" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 20
+expect = [
+  { re = 'actor idle under movement: [1-9]\d* actor frames', label = "an idle laid under a movement clip" },
+]

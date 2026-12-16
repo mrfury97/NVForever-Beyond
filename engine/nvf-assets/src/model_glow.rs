@@ -147,16 +147,38 @@ pub fn shaft_covered(sh: &Shaft, area: f32) -> bool {
 /// A model's glow: where its round glowing shapes sit (their centre weighted by the light
 /// they show, in the model's space below the root: a placed reference's transform takes it
 /// to the world), how far they reach from it, their colour (display values, brightest
-/// channel 1), how many shapes glow, and its long parts as shafts. `shafts_only`: every
-/// glowing part is a shaft, so there is no round glow.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// channel 1), calibrated relative intensity ([`model_intensity`]), how many shapes glow,
+/// and its long parts as shafts. `shafts_only`: every glowing part is a shaft, so there is
+/// no round glow.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModelGlow {
     pub centre: [f32; 3],
     pub radius: f32,
     pub colour: [f32; 3],
+    /// Relative intensity from the glowing parts' mean brightness (`1.0` at unity, `~0.45`
+    /// for dim porch cards, up to `2.0` for high-multiplier Strip neon); read under Physical lighting only
+    /// (nvforever distant_lights.rs `static_source`) [design].
+    pub intensity: f32,
     pub shapes: usize,
     pub shafts: [Option<Shaft>; MAX_SHAFTS],
     pub shafts_only: bool,
+}
+
+impl Default for ModelGlow {
+    fn default() -> Self {
+        Self { centre: [0.0; 3], radius: 0.0, colour: [0.0; 3], intensity: 1.0, shapes: 0, shafts: [None; MAX_SHAFTS], shafts_only: false }
+    }
+}
+
+/// Relative intensity for a glowing model from its parts' area-weighted mean brightness
+/// (`visible / radius²`): `1.0` at unity brightness, gently compressed across dim porch
+/// lamps (`~0.08` → `~0.45`) and high-multiplier neon signs (`~15.0` → `2.0`, matching
+/// `MERGED_MAX` so merging never dims a bright sign) [design].
+pub fn model_intensity(mean_bright: f32) -> f32 {
+    if !mean_bright.is_finite() || mean_bright <= 0.0 {
+        return 1.0;
+    }
+    mean_bright.clamp(0.05, 25.0).powf(0.35).clamp(0.45, 2.0)
 }
 
 /// The glow of a model's glowing parts; `None` without any, or when together they show less
@@ -176,16 +198,22 @@ pub fn combine(parts: &[GlowPart]) -> Option<ModelGlow> {
     }
     let round: Vec<&GlowPart> = parts.iter().filter(|p| !long.iter().any(|l| std::ptr::eq(*l, *p))).collect();
     let weight = |p: &GlowPart| p.visible.max(0.0);
+    let mean_bright = |group: &[&GlowPart], sum_vis: f32| {
+        let area: f32 = group.iter().map(|p| p.radius.max(1.0).powi(2)).sum();
+        if area > 0.0 { sum_vis / area } else { 1.0 }
+    };
     let round_total: f32 = round.iter().map(|p| p.visible.max(0.0)).sum();
     if round.is_empty() || round_total <= 0.0 {
+        let long_total: f32 = long.iter().map(|p| p.visible.max(0.0)).sum();
         let s = long.first().and_then(|p| p.shape).unwrap_or_default();
         let mid = (Vec3::from_array(s.a) + Vec3::from_array(s.b)) * 0.5;
-        return Some(ModelGlow { centre: mid.to_array(), radius: 0.0, colour: long.first().map_or([1.0; 3], |p| p.colour), shapes: parts.len(), shafts, shafts_only: true });
+        return Some(ModelGlow { centre: mid.to_array(), radius: 0.0, colour: long.first().map_or([1.0; 3], |p| p.colour), intensity: model_intensity(mean_bright(&long, long_total)), shapes: parts.len(), shafts, shafts_only: true });
     }
     let centre = round.iter().fold(Vec3::ZERO, |a, p| a + p.centre * weight(p)) / round_total;
     let radius = round.iter().map(|p| p.centre.distance(centre) + p.radius).fold(0.0f32, f32::max);
     let colour = hue(round.iter().fold(Vec3::ZERO, |a, p| a + Vec3::from_array(p.colour) * weight(p)) / round_total);
-    Some(ModelGlow { centre: centre.to_array(), radius, colour, shapes: parts.len(), shafts, shafts_only: false })
+    let intensity = model_intensity(mean_bright(&round, round_total));
+    Some(ModelGlow { centre: centre.to_array(), radius, colour, intensity, shapes: parts.len(), shafts, shafts_only: false })
 }
 
 /// The shape of a glowing part from its vertices (model space) and, when it has them, its
@@ -879,5 +907,17 @@ mod tests {
         assert!(!glow_mask_supported(true, TextureProbe::Unsupported));
         assert!(glow_mask_supported(false, TextureProbe::Unsupported));
         assert!(glow_mask_supported(true, TextureProbe::Missing));
+    }
+
+    /// Model glow intensity preserves brightness hierarchy from dim porch cards to hot neon.
+    #[test]
+    fn model_intensity_preserves_brightness_hierarchy() {
+        assert_eq!(ModelGlow::default().intensity, 1.0);
+        let dim = combine(&[part(Vec3::ZERO, 30.0, [1.0, 0.7, 0.4], 0.08)]).expect("dim card");
+        let lamp = combine(&[part(Vec3::ZERO, 10.0, [1.0, 0.8, 0.5], 1.0)]).expect("lamp");
+        let neon = combine(&[part(Vec3::ZERO, 20.0, [1.0, 0.2, 0.6], 15.0)]).expect("neon");
+        assert!(dim.intensity < 0.55 && dim.intensity >= 0.45, "dim={}", dim.intensity);
+        assert!((lamp.intensity - 1.0).abs() < 1e-6, "lamp={}", lamp.intensity);
+        assert!(neon.intensity >= 1.9 && neon.intensity <= 2.0, "neon={}", neon.intensity);
     }
 }

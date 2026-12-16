@@ -1,0 +1,17 @@
+[[scenario]]
+name = "dlss-download-offline"
+source = "#2250, docs/dlss.md \"Download DLSS…\": I accept starts the download; with no answer from the server it fails, nothing is written, and the dialog shows the result with the manual way"
+note = "NVF_DLSS_DOWNLOAD_URL is a closed port on this machine (http://127.0.0.1:9), which refuses the connection: the offline failure without the network. NVF_DLSS_DIR names target/smoke-dlss-offline (no DLSS file in it; the download writes nothing there). The aid closes the dialog a second after the result. Off Windows the row does not offer it. Its own NVFOREVER_HOME"
+areas = ["graphics", "ui"]
+paths = ["engine/nvforever/src/dlss_download/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/settings.rs", "engine/nvforever/src/upscaler*", "engine/nvf-play/src/settings.rs"]
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlss-download-offline-home", NVF_DLSS_DIR = "{repo}/target/smoke-dlss-offline", NVF_DLSS_PRELOAD = "0", NVF_DLSS_DOWNLOAD_URL = "http://127.0.0.1:9/streamline-sdk-v2.14.16.zip", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "8:22", NVF_PLAY_TEST_SETTINGS = "9:upscaler=Download DLSS...", NVF_PLAY_TEST_DLSS_DOWNLOAD = "accept" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "off", "--no-voice", "--no-lodgen"]
+run_seconds = 25
+expect = [
+  { re = '(test aid NVF_PLAY_TEST_DLSS_DOWNLOAD: I accept pressed|settings: upscaler Download DLSS\.\.\. not taken)', label = "I accept pressed on the licence (Windows)" },
+  { re = '(DLSS download: licence accepted|settings: upscaler Download DLSS\.\.\. not taken)', label = "the download starts only now" },
+  { re = '(DLSS download: failed: no answer from the server \(.+\); nothing written|settings: upscaler Download DLSS\.\.\. not taken)', label = "no answer: failed, nothing written" },
+  { re = '(DLSS download: result shown \(failed\)|settings: upscaler Download DLSS\.\.\. not taken)', label = "the dialog shows the failure and the manual way" },
+]
+order = [[{ re = '(DLSS download: licence shown|settings: upscaler Download DLSS\.\.\. not taken)' }, { re = '(DLSS download: licence accepted|settings: upscaler Download DLSS\.\.\. not taken)' }]]
+forbid = [{ text = "DLSS download: installed in", label = "anything installed" }, { re = 'DLSS download: \S+ \d+ bytes, SHA-256 ok', label = "a file fetched" }, { text = "panicked", label = "a panic" }, { text = "Validation Error", label = "a Vulkan validation error" }]

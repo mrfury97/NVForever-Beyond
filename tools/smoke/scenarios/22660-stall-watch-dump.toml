@@ -1,0 +1,16 @@
+[[scenario]]
+name = "stall-watch-dump"
+source = "#5370 (engine/nvforever/src/stall_watch.rs, exit_watch.rs): a player's main loop froze for 30 s and the run log only showed a gap. A main loop that draws no frame for 10 s is logged, the exit watcher is asked for a minidump of the game from its own process, and frames coming back are logged with the stall's length"
+note = "the main thread sleeps 13 s, 6 s after the first frame (NVF_PLAY_TEST_STALL); the dump itself lands in <home>/logs/crash-<time>-<pid>.dmp (checked by hand: 729 KB)"
+areas = ["crash"]
+paths = ["engine/nvforever/src/stall_watch.rs", "engine/nvforever/src/exit_watch.rs"]
+platforms = ["windows"]
+env = { NVF_PLAY_TEST_STALL = "6:13" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 30
+expect = [
+  "test aid NVF_PLAY_TEST_STALL: the main thread sleeps 13 s",
+  { re = 'stall: the main loop has drawn no frame for 1\d s \(after frame \d+\); the exit watcher is asked for a dump of the game \(crash-\d{8}-\d{6}-\d+\.dmp\)', label = "the stall logged, and a dump asked of the exit watcher" },
+  { re = 'stall: frames again after 1[2-4]\.\d s without one', label = "frames again, with the stall's length" },
+  "run log: the game exited normally",
+]

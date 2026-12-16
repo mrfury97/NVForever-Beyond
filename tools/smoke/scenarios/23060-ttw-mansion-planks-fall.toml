@@ -1,0 +1,20 @@
+[[scenario]]
+name = "ttw-mansion-planks-fall"
+source = "issue #7224 (Point Lookout, Tale of Two Wastelands: Calvert Mansion's ceiling planks hung under the ceiling after the gas cylinder's blast): the marker DLC04CeilingCrashMarker01 is the enable parent of DLC04CeilingCrashPlanks01REF, a moveable static whose model (dlc04fxceilingcrashplanks01.nif) is nine planks, nine dynamic bodies and no constraint; enabled at run time it is drawn with its own nodes (nvf_play::script_draw::ScriptDrawnLoose) and its bodies become an object ragdoll that falls (wrecks.rs); disabled again, its drawing and ragdoll go. The same for the east wing's DLC04CeilingCrashMarker02. Editor IDs from Fallout 3's PointLookout.esm [observed, #7224]; TTW's own plugin was not checked. Frames ttw_planks_0..1.png in target/smoke: under the ceiling at the enable, on the floor after"
+areas = ["physics", "scripts", "mods"]
+paths = ["engine/nvforever/src/wrecks.rs", "engine/nvforever/src/swing_traps.rs", "engine/nvf-play/src/script_draw.rs", "engine/nvf-play/src/phys/prepare.rs", "engine/nvf-assets/src/model.rs"]
+requires = ["NVF_SMOKE_TTW_GAME"]
+note = "NVF_SMOKE_TTW_GAME: set when the runner's --data is a Tale of Two Wastelands install (its plugins in the load order); the scenario cannot choose its own Data folder"
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "6:DLC04CeilingCrashMarker01.enable;DLC04CeilingCrashMarker02.enable;6.2:close;16:DLC04CeilingCrashMarker01.disable;16.2:close", NVF_PLAY_TEST_SHOTS = "6.4:ttw_planks_0.png,12:ttw_planks_1.png" }
+args = ["--cell", "DLC04Mansion01", "--play", "--no-voice", "--no-messages"]
+run_seconds = 20
+manual = "ttw_planks_1.png: the planks lie on the floor, none hangs under the ceiling"
+order = [[
+  { re = 'reference 0x\S+ drawn \(enabled at run time\): \S*dlc04fxceilingcrashplanks01\.nif', label = "the west wing's planks are drawn once their marker is enabled" },
+  { re = 'wrecks: \S+ \S*dlc04fxceilingcrashplanks01\.nif: 9 parts fall \(9 moving, enabled at run time\)', label = "its nine loose bodies fall as an object ragdoll" },
+  { re = 'wrecks: \S+ is no longer drawn: its ragdoll goes', label = "disabled again, its ragdoll goes with its drawing" },
+]]
+expect = [
+  { re = 'wrecks: \S+ \S*dlc04fxceilingcrashplanks0\d\.nif: \d+ parts fall \(\d+ moving, enabled at run time\)', count = 2, label = "both wings' planks fall (the east wing's model not checked)" },
+]
+forbid = [{ re = 'wrecks: \S+ .*a body.s node is not drawn', label = "a plank's body has no drawn node" }]

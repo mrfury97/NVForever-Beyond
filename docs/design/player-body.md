@@ -147,14 +147,17 @@ point].
   2026-12-08, #6536): while it turns the body to travel (`FreeMode::Travel`) with the weapon
   away, the third-person body leans about its feet: at a run, forward into a start and back
   against a stop by the change of the smoothed forward speed (full at 100 motion units/s²,
-  at most 50° ahead and 35° back; a standing start peaks at 67), and at any gait into a
-  turn by the forward speed times the turn (full at 150, at most 25°), each following its
-  target over 0.05 s, so a start shows about 29°, a stop 21° and a quarter turn at a run
-  13°. It has a fade of its own (0.2 s) and needs the player's own body in third person but
+  at most 25° ahead and 17.5° back; a standing start peaks at 67), and at any gait into a
+  turn by the forward speed times the turn (full at 150, at most 12.5°), each following its
+  target over 0.12 s, so a start shows about 12°, a stop 8° and a quick half turn at a run
+  about 12° (half the first maximums and peaks, which the owner found over-exaggerated,
+  #7657). It has a fade of its own (0.2 s) and needs the player's own body in third person but
   not Third-person body motion's switch or the Global Toggle, and adds to that motion's
-  lean when both are on (`third_motion.rs`, `ThirdMotionSettings::accel_lean`). The log
+  lean when both are on, the sum within 24° (a soft clamp from 12°, `MAX_TOTAL_LEAN`; a
+  start with both on shows about 16°, where it passed 35° before #7657) (`third_motion.rs`,
+  `ThirdMotionSettings::accel_lean`). The log
   says `detached camera lean: …` while it shows (debug) and `detached camera lean summary:
-  …` at exit [design: not in the original; the maximums from the owner's request, #6536].
+  …, in all N degrees` (the most whole lean) at exit [design: not in the original; the maximums from the owner's request, #6536].
 - Holstered spot (the settings page's Gameplay › Camera switch "Holstered camera spot",
   off by default; the owner 2026-12-07, #6536): in third person with the weapon away the
   camera sits at a shoulder offset of its own (Holstered camera sideways and height, 0
@@ -996,7 +999,11 @@ and "Body in first person" on the settings page (key `first-person-body`).
 
 - On, first person draws the third-person body too, without its head parts (head, hair,
   headgear: the `HEAD_SLOTS` rule of the stand-in body), so looking down shows the
-  chest, legs and feet in the outfit worn. The view is unchanged: the camera stays at the
+  chest, legs and feet in the outfit worn. A piece covering the upper body and a head
+  slot (the radiation suits' hood) hides its head shapes alone: the shapes of head
+  partitions (body parts 1, 2, 13 and their neck sections), split from a shape of both,
+  and a body-labelled shape weighted to the head; a shape no partition says anything of
+  goes with the head (`first_person::head_by_shape`, `head_partitions`, #6525). The view is unchanged: the camera stays at the
   arms rig's `Camera1st`.
 - The body is moved to the view, not the view to the body: each frame it stands where
   its eyes are under the camera and 4 units behind (`OWN_BODY_BACK`), feet on the
@@ -1005,7 +1012,12 @@ and "Body in first person" on the settings page (key `first-person-body`).
   in), as the arms rig alone follows the view.
 - While the arms rig's arms are up (weapon out, being drawn or put away) the body's own
   arms, hands, gloves and Pip-Boy are hidden (the shapes the arms rig draws,
-  `fnv_actor::first_person::shape_shows`), and its weapon while it is in the hand. With
+  `fnv_actor::first_person::shape_shows`), and every arm partition of worn armour that
+  overlaps the arms rig's arms, whether or not that rig draws the piece itself: a sleeve
+  by its partitions alone whole, a sleeve beside pads or a torso by its arm partitions
+  (3–6), even where a named `Arms…` shape already draws that arm, and of an outfit with no
+  `Arms…` shape every arm partition (`first_person::hidden_arm_partitions`, #5863); and
+  its weapon while it is in the hand. With
   the weapon away the body's arms hang at its sides and its weapon is in its holster.
 - On furniture the seated body is drawn without its head and the view is its eye, as
   before, and (owner decision 2026-10-10: "limited to a real person's head movement")

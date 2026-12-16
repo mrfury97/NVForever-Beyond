@@ -61,18 +61,28 @@ cargo clippy --workspace --all-targets --release --locked -- -D warnings
 (cd engine && cargo clippy --release --locked --all-targets -- -D warnings)
 cargo deny check licenses advisories bans sources
 cargo deny --manifest-path engine/Cargo.toml check licenses advisories bans sources
+python -m unittest discover -s tools/codemod_wasm
 python -m unittest discover -s parity-lab/tests
 python -m unittest discover -s tools/capture/tests
 python -m unittest discover -s tools/smoke/tests
 python -m unittest discover -s tools/stress/tests
 python -m unittest discover -s tools/profile/tests
+python -m unittest discover -s tools/codemods/tests
 python -m unittest discover -s tools/release/tests
 ```
+
+A property test (proptest) that fails writes its shrunk case's seed to a
+`*.proptest-regressions` file beside the test (`crates/fnv-esm/tests/synthetic.proptest-regressions`
+for `crates/fnv-esm/tests/synthetic.rs`), and every later run replays those seeds first.
+Commit that file with the fix, as proptest's own header in it recommends and as
+`crates/fnv-inflate/tests/vectors.proptest-regressions` and the other two are: then CI and
+every checkout replay the case that once failed (#7916). Never ignore or delete one; the
+seeds hold no game data.
 
 With the game installed, two more checks run against your own data:
 
 ```bash
-# Smoke tests: short game runs described as data in tools/smoke/scenarios.toml; picks the
+# Smoke tests: short game runs described as data in tools/smoke/scenarios/; picks the
 # scenarios your branch's changed files call for and prints one line per scenario.
 python tools/smoke plan
 python tools/smoke run --exe engine/target/release/nvforever.exe --data "$D" --fnvtool target/release/fnvtool.exe
@@ -80,6 +90,8 @@ python tools/smoke run --exe engine/target/release/nvforever.exe --data "$D" --f
 # --size 3840x2160 runs every game in that window size, --extra-args "--graphics enhanced"
 # adds arguments to every nvforever launch (not fnvtool); plan shows both, the summary and
 # summary.json record them)
+# Every scenario against main's head, compared with the last such run (below: "The run on main").
+python tools/smoke/main_run.py --worktree ../nvf-main-run --state ../nvf-main-run-state --data "$D"
 # Stress tests: long trips, every cell, big fights; crashes, hangs, memory, slow frames
 # (design/stress-tests.md).
 python tools/stress --help
@@ -88,9 +100,69 @@ cp parity-lab/lab.local.example.json parity-lab/lab.local.json   # then set your
 cd parity-lab && python -m fnvlab run                             # summary in runs/latest.md
 ```
 
+A smoke game starts as a player's fresh install does (#7903): a launch whose scenario names
+no home runs in `target/smoke/<launch>.home`, emptied before the launch, holding the
+`NVForever.ini` the launcher writes on a first start (`tools/smoke/fixtures/fresh-install.ini`,
+kept equal to `fnv_install::Config::to_ini` by a test). The game reads and writes it as a
+player's. Every way a smoke launch still differs from a player's start, and why, is listed in
+`DIFFERENCES` in `tools/smoke/smoke/player.py`.
+
 The checks every change runs before it is pushed are in [CLAUDE.md](../CLAUDE.md).
 Dependencies and the reasons for each: [design/dependencies.md](design/dependencies.md)
 and [adr/](adr/).
+
+### The run on main (#7892)
+
+CI has no game data, so no scenario runs there, and a branch's own run takes only the
+scenarios its changed files call for. `tools/smoke/main_run.py` is the run of all of them
+on main as a whole, for a machine with the game installed:
+
+```bash
+python tools/smoke/main_run.py --worktree ../nvf-main-run --state ../nvf-main-run-state --data "$D"
+```
+
+- It owns the `--worktree` checkout (made on the first run): puts it at `origin/main`,
+  builds `nvforever` and `fnvtool` there with `--release --locked` and runs that checkout's
+  `python tools/smoke run --all`, so the programs judged are the commit it names.
+- It compares with the last recorded run (`<state>/runs.jsonl`). A scenario that fails now
+  and did not then is new; new failures run once more with one game on the machine, and one
+  that passes then is listed as flaky instead.
+- `<state>/runs/<commit>/report.md` lists the new failures, main's first-parent commits
+  since the compared run and, for each failure, which of them changed a file the scenario's
+  `paths` name. Exit code 1 when there is a new failure, 2 when the run could not be made.
+- `--area nvse jip …` runs part of the scenarios (recorded apart from the full runs), for a
+  shorter check more often. `--report --issue-repo OWNER/NAME` opens an issue for new
+  failures and, with `--log-issue N`, comments each run's one-line result on that issue;
+  the report names this machine's folders as `<Data>`, `<home>` and so on.
+- The state folder holds game logs: keep it outside the repository.
+
+Once a night on Windows (Task Scheduler; the task runs as the signed-in user, since the
+games need a desktop):
+
+```
+schtasks /Create /TN "NVForever main smoke" /SC DAILY /ST 02:00 /TR "python C:\path\to\NVForever\tools\smoke\main_run.py --worktree C:\path\to\nvf-main-run --state C:\path\to\nvf-main-run-state --data \"C:\path\to\Data\" --report --issue-repo LootJunkieAzza/NVForever"
+```
+
+A stable release is cut only from a commit this run passed on (releasing.md).
+
+### Tests that need game data (#7913)
+
+About two dozen Rust test files check the engine against the game's own data (dialogue,
+caravan, radio, crippled limbs, quest markers, hit effects, the `coop_*_data` tests, the
+voice and head files). They are listed, with the command for each, in
+[game-data-tests.md](game-data-tests.md). Without game data each prints
+`game-data test skipped: <test>: <reason>` and passes, so the push checks and CI run them
+as skips. On a machine with the game, run them all with `NVF_REQUIRE_GAME_DATA=1`, which
+lets a skip fail: the commands are in [game-data-tests.md](game-data-tests.md#running-them)
+(kept there, out of this page's command blocks, which list only the push checks).
+
+**Nothing runs them on a schedule yet.** A scheduled GitHub Actions job cannot: the hosted
+runners have no game data, and the data may not be uploaded to them (the charter). The
+route proposed is the owner's machine: the nightly run on main above (`main_run.py`)
+gets a step that runs the first command of game-data-tests.md, with `NVF_REQUIRE_GAME_DATA=1`, in its worktree
+and reports a failure the way it reports a new smoke failure. A self-hosted runner on a
+machine with the game installed would do the same from a workflow; either is the owner's
+decision.
 
 ## Running
 
@@ -141,6 +213,29 @@ quicksave/quickload, Esc pause, `` ` `` console, F12 screenshot, saved as
 `nvforever-NNN.png` in the home's `screenshots` folder at the first free number); the full list is in
 [spec-notes/controls.md](spec-notes/controls.md). In the explorer:
 W/A/S/D move, Q/E down/up, Shift faster, right mouse drag look, wheel speed, `[`/`]` hour.
+
+### The script profiler
+
+Where the frames' script time goes on a mod list: set `NVF_SCRIPT_PROFILE` before a
+`--play` run. `1` logs a report every 10 s (`NVF_SCRIPT_PROFILE_SECONDS` sets another
+interval), lines starting `script profile:`; a path also writes the report there as JSON,
+replaced at each report:
+
+```powershell
+$env:NVF_SCRIPT_PROFILE = "$PWD\script-profile.json"
+cargo run --release --bin nvforever -- --data $D --play --load "Save 3"
+python ..\tools\profile\script_profile.py script-profile.json > scripts.md            # the last window
+python ..\tools\profile\script_profile.py --compare before.json after.json            # a change's effect
+```
+
+The report names, in ms a frame: the scripts by their own time (with statements a frame
+and ns a statement, the interpreter's share), the engine functions scripts call by their
+own time (the engine's hotpaths, to optimise in Rust), which script calls them, functions
+slow per call, scripts with a run of 4 ms or more, scripts run over 50 times a frame, and
+the scripts' problems (script errors such as the step budget, skipped calls of functions
+not built, failed calls); the summariser adds every plugin's scripts up. Own time leaves
+out the runs and functions underneath. Off, it costs one test a run and a call
+(`crates/fnv-game/src/script_profile.rs`).
 
 The asset viewer:
 
@@ -244,10 +339,10 @@ schemas/nif/    NIF block layouts as data (fnv.nif.schema/1)
 schemas/script/ script function catalogue as data
 parity-lab/     oracle-vs-candidate differential testing (Python stdlib)
 tools/capture/  independent readers, in-game capture plugin and jobs, xEdit export
-tools/smoke/    smoke runner: game-run scenarios as data (scenarios.toml)
+tools/smoke/    smoke runner: game-run scenarios as data (scenarios/, one file each)
 tools/stress/   stress tests: long runs looking for crashes, hangs, leaks, slow frames
 tools/play/     playtest launchers (Play.ps1: the game at named places)
-tools/release/  launchers and notes packed into the release archives
+tools/release/  launchers and notes packed into the release archives (cutting a release: docs/releasing.md)
 docs/
   spec-notes/   clean-room format/behaviour notes (tagged documented/observed/hypothesis)
   design/       per-layer and per-system designs

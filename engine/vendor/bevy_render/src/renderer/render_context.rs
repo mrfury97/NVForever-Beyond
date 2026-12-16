@@ -66,19 +66,39 @@ mod early {
     pub(super) struct EarlyFinish {
         state: Mutex<State>,
         done: Condvar,
+        /// The render system that recorded the encoder (#6165): a panic inside
+        /// `CommandEncoder::finish` on a compute thread names no caller in a release
+        /// backtrace, so the slot carries the name for the log and the submission's panic.
+        system: Cow<'static, str>,
     }
 
     /// Marks the slot taken if the finishing thread unwinds, so the submission panics
-    /// instead of waiting for ever.
+    /// instead of waiting for ever, and logs which system's encoder it was (#6165).
     struct UnwindGuard<'a>(&'a EarlyFinish, bool);
 
     impl Drop for UnwindGuard<'_> {
         fn drop(&mut self) {
             if !self.1 {
+                bevy_log::error!("{}", unwind_message(&self.0.system));
                 *self.0.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Taken;
                 self.0.done.notify_all();
             }
         }
+    }
+
+    /// The log line written when finishing an encoder panics on a compute thread.
+    pub(super) fn unwind_message(system: &str) -> String {
+        alloc::format!(
+            "finishing the command encoder recorded by `{system}` panicked on a compute \
+             thread (NVForever early finish); the panic above comes from that system's passes"
+        )
+    }
+
+    /// The submission's panic when the compute thread finishing the encoder unwound.
+    pub(super) fn taken_message(system: &str) -> String {
+        alloc::format!(
+            "finishing a command encoder failed on a compute thread (recorded by `{system}`)"
+        )
     }
 
     fn finish(
@@ -94,6 +114,7 @@ mod early {
         /// Hands `encoder` to the compute threads.
         pub(super) fn start(
             encoder: CommandEncoder,
+            system: Cow<'static, str>,
             #[cfg(feature = "trace")] name: Cow<'static, str>,
         ) -> Arc<Self> {
             let slot = Arc::new(Self {
@@ -103,6 +124,7 @@ mod early {
                     name,
                 }),
                 done: Condvar::new(),
+                system,
             });
             let task_slot = slot.clone();
             ComputeTaskPool::get()
@@ -173,10 +195,65 @@ mod early {
                         guard = self.done.wait(guard).unwrap_or_else(|e| e.into_inner());
                     }
                     State::Taken => {
-                        panic!("finishing a command encoder failed on a compute thread")
+                        panic!("{}", taken_message(&self.system))
                     }
                 }
             }
+        }
+    }
+
+    /// #6165: a compute thread that unwinds while finishing names the system that recorded
+    /// the encoder, and the submission's panic names it too. GPU-free: the slot is built
+    /// already `Running`, as a compute thread leaves it before calling `finish`.
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn running(system: &'static str) -> EarlyFinish {
+            EarlyFinish {
+                state: Mutex::new(State::Running),
+                done: Condvar::new(),
+                system: Cow::Borrowed(system),
+            }
+        }
+
+        fn panic_text(payload: Box<dyn core::any::Any + Send>) -> String {
+            match payload.downcast::<String>() {
+                Ok(text) => *text,
+                Err(payload) => (*payload.downcast::<&str>().unwrap()).into(),
+            }
+        }
+
+        #[test]
+        fn unwinding_finish_names_the_system_at_submission() {
+            let slot = Arc::new(running("demo::record_shadow_maps"));
+            let thread_slot = slot.clone();
+            let finishing = std::thread::spawn(move || {
+                let _unwind = UnwindGuard(&thread_slot, false);
+                panic!("range start index 52 out of range for slice of length 11");
+            });
+            assert!(finishing.join().is_err());
+            assert!(matches!(*slot.state.lock().unwrap(), State::Taken));
+
+            let submission = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+                drop(slot.wait());
+            }));
+            let text = panic_text(submission.unwrap_err());
+            assert!(text.starts_with("finishing a command encoder failed on a compute thread"));
+            assert!(text.contains("`demo::record_shadow_maps`"), "{text}");
+        }
+
+        #[test]
+        fn completed_finish_leaves_the_slot_alone() {
+            let slot = running("demo::system");
+            drop(UnwindGuard(&slot, true));
+            assert!(matches!(*slot.state.lock().unwrap(), State::Running));
+        }
+
+        #[test]
+        fn unwind_message_names_the_system() {
+            let text = unwind_message("demo::system");
+            assert!(text.contains("`demo::system`") && text.contains("compute thread"));
         }
     }
 }
@@ -372,9 +449,11 @@ impl SystemBuffer for RenderContextState {
         }
 
         // NVForever early finish (#1427): the system is done recording, so its encoders
-        // can be finished now, on the compute threads.
+        // can be finished now, on the compute threads. Each carries the system's name, for
+        // the log if finishing it panics there (#6165).
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let system: Cow<'static, str> = _system_meta.name().clone().into();
             inner.commands = inner
                 .commands
                 .drain(..)
@@ -385,6 +464,7 @@ impl SystemBuffer for RenderContextState {
                         name,
                     } => PendingCommandBuffer::Early(early::EarlyFinish::start(
                         encoder,
+                        system.clone(),
                         #[cfg(feature = "trace")]
                         name,
                     )),

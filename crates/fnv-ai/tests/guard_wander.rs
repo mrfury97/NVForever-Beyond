@@ -80,6 +80,7 @@ fn placed(sig: &[u8; 4], fid: u32, edid: &str, base: u32, pos: [f32; 3]) -> Vec<
 
 // Package types [documented: xEdit PACK type enum].
 const TRAVEL: u8 = 6;
+const SANDBOX: u8 = 12;
 const GUARD: u8 = 14;
 // Location types [documented: xEdit PACK PLDT]: near reference 0, near current 2.
 const NEAR_REF: i32 = 0;
@@ -109,6 +110,8 @@ const P_GUARD_1: u32 = 0x82B;
 const P_GUARD_15: u32 = 0x82C;
 const P_GUARD_16: u32 = 0x82D;
 const P_GUARD_EDITOR: u32 = 0x82E;
+const P_SANDBOX: u32 = 0x82F;
+const P_SANDBOX_HERE: u32 = 0x830;
 
 const N_GUARD: u32 = 0x840;
 const N_ZERO: u32 = 0x841;
@@ -126,6 +129,8 @@ const N_TINY_15: u32 = 0x84C;
 const N_TINY_16: u32 = 0x84D;
 /// Never placed: created at run time (#2278).
 const N_SPAWNED: u32 = 0x84E;
+const N_SANDBOXER: u32 = 0x84F;
+const N_SANDBOX_HERE: u32 = 0x850;
 
 const YARD: u32 = 0x860;
 const WALLED: u32 = 0x861;
@@ -155,6 +160,8 @@ const R_IN_CELL: u32 = 0x88B;
 const R_TINY_1: u32 = 0x88C;
 const R_TINY_15: u32 = 0x88D;
 const R_TINY_16: u32 = 0x88E;
+const R_SANDBOXER: u32 = 0x88F;
+const R_SANDBOX_HERE: u32 = 0x890;
 /// The yard's door to the shed (in its far corner) and the shed's back to the yard.
 const DOOR_YARD: u32 = 0x8D0;
 const DOOR_SHED: u32 = 0x8D1;
@@ -169,6 +176,10 @@ const GUARD_RADIUS: i32 = 600;
 const WALL_POST: [f32; 3] = [11050.0, 1000.0, 0.0];
 const WALL_RADIUS: f32 = 250.0;
 const TINY_POST: [f32; 3] = [20025.0, 20025.0, 0.0];
+/// The location radius of the sandboxes (#5543).
+const SANDBOX_RADIUS: f32 = 300.0;
+/// Of the six behaviours only wandering, so that the walks are the sandbox's own.
+const ONLY_WANDERING: u16 = type_flags::NO_EATING | type_flags::NO_SLEEPING | type_flags::NO_CONVERSATION | type_flags::NO_IDLE_MARKERS | type_flags::NO_FURNITURE;
 
 fn plugin_bytes() -> Vec<u8> {
     let globs = [
@@ -200,6 +211,9 @@ fn plugin_bytes() -> Vec<u8> {
         pack(P_GUARD_15, "GuardThePostAlmost", GUARD, 0, (NEAR_REF, MARK_POST, 15), None),
         pack(P_GUARD_16, "GuardThePostJust", GUARD, 0, (NEAR_REF, MARK_POST, 16), None),
         pack(P_GUARD_EDITOR, "GuardWhereItWasMade", GUARD, 0, (NEAR_EDITOR, 0, RADIUS as i32), None),
+        // Sandboxes round the post and round where the actor stands (#5543).
+        pack(P_SANDBOX, "SandboxAtThePost", SANDBOX, ONLY_WANDERING, (NEAR_REF, MARK_POST, SANDBOX_RADIUS as i32), None),
+        pack(P_SANDBOX_HERE, "SandboxWhereItStands", SANDBOX, ONLY_WANDERING, (NEAR_CURRENT, 0, SANDBOX_RADIUS as i32), None),
     ]
     .concat();
     let npcs = [
@@ -219,6 +233,8 @@ fn plugin_bytes() -> Vec<u8> {
         npc(N_TINY_15, "AlmostGuard", &[P_GUARD_15]),
         npc(N_TINY_16, "JustGuard", &[P_GUARD_16]),
         npc(N_SPAWNED, "SpawnedGuard", &[P_GUARD_EDITOR]),
+        npc(N_SANDBOXER, "Sandboxer", &[P_SANDBOX]),
+        npc(N_SANDBOX_HERE, "HereSandboxer", &[P_SANDBOX_HERE]),
     ]
     .concat();
     // A chair (marker flags bit 30), a bed (bit 31) and an idle marker inside the post's
@@ -249,6 +265,8 @@ fn plugin_bytes() -> Vec<u8> {
         placed(b"ACHR", R_TINY_1, "SpotGuardRef", N_TINY_1, POST),
         placed(b"ACHR", R_TINY_15, "AlmostGuardRef", N_TINY_15, POST),
         placed(b"ACHR", R_TINY_16, "JustGuardRef", N_TINY_16, POST),
+        placed(b"ACHR", R_SANDBOXER, "SandboxerRef", N_SANDBOXER, [1020.0, 1000.0, 0.0]),
+        placed(b"ACHR", R_SANDBOX_HERE, "HereSandboxerRef", N_SANDBOX_HERE, [500.0, 1500.0, 0.0]),
         // The door the graph's door link names, placed so the game knows it.
         placed(b"REFR", DOOR_YARD, "YardDoor", STAT, [1950.0, 1950.0, 0.0]),
     ]
@@ -701,7 +719,7 @@ fn fled_through_the_door_and_back(actor: u32) {
     a.settle(guard, now, &t, true);
     assert_eq!(a.state, State::Combat);
     a.combat_began = Some(now - fnv_ai::alert::COMBAT_REACTION_SECONDS - 1.0);
-    s.game.awareness.tactics.flights.insert(guard, Flight { from: FormId::PLAYER_REF, from_at: threat, since: now, spot: None, arrived: None, forced: false });
+    s.game.awareness.tactics.flights.insert(guard, Flight { from: FormId::PLAYER_REF, from_at: threat, since: now, spot: None, arrived: None, cornered: None, forced: false });
     s.run(15.0);
     assert!(s.events(actor).iter().any(|e| matches!(e, AiEvent::Flee { how: FleeBy::Door { door }, .. } if door.0 == DOOR_YARD)), "{actor:X}: {:?}", s.events(actor));
     assert_eq!(s.ai.agents[&guard].walker.space, Space::Interior(SHED), "{actor:X} fled into the shed: {:?}", s.events(actor));
@@ -824,4 +842,55 @@ fn a_created_actor_keeps_where_it_was_made_across_a_save_and_load() {
     assert!(!format!("{events:?}").contains("no editor location"), "{events:?}");
     let sb = legacy.ai.agents[&made].sandbox.as_ref().expect("the older save's guard wander");
     assert_eq!(sb.area(), (saved_place, RADIUS));
+}
+
+/// A Sandbox that fled through a door (#5543): in the shed it chooses nothing round the
+/// yard's coordinates, and when the fight is over it gives the sandbox up, goes back
+/// through the door to its area and sandboxes there again. Near the post, and "near
+/// current location", which keeps the area it began in, not the shed.
+#[test]
+fn a_sandboxer_that_fled_through_a_door_goes_back_to_its_area() {
+    for actor in [R_SANDBOXER, R_SANDBOX_HERE] {
+        fled_through_the_door_and_back(actor);
+    }
+}
+
+/// A Sandbox pushed outside its circle (#5543): it walks back into the area when the push
+/// is over and sandboxes there again, instead of choosing spots round the centre from
+/// outside it.
+#[test]
+fn a_sandboxer_pushed_out_of_its_radius_goes_back() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SANDBOXER]);
+    let actor = FormId(R_SANDBOXER);
+    s.run(30.0);
+    let (centre, radius) = s.ai.agents[&actor].sandbox.as_ref().expect("sandboxing").area();
+    assert_eq!((centre.space, radius), (Space::Interior(YARD), SANDBOX_RADIUS));
+    // Pushed, standing, well outside its circle, towards the yard's near corner.
+    let mut pushed = 0.0;
+    for _ in 0..240 {
+        if s.stopped(R_SANDBOXER) && pushed == 0.0 {
+            let feet = s.feet(R_SANDBOXER);
+            pushed = s.ai.push(&mut s.game, &s.nav, actor, [200.0 - feet[0], 200.0 - feet[1]]);
+            break;
+        }
+        s.run(0.5);
+    }
+    assert!(pushed > 0.0, "never stood to be pushed: {:?}", s.events(R_SANDBOXER));
+    let out = dist(s.feet(R_SANDBOXER), centre.pos);
+    assert!(out > radius + 200.0, "pushed only {out} from the centre");
+    let before = doings(&s, R_SANDBOXER).len();
+    s.run(30.0);
+    let ev = s.events(R_SANDBOXER);
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::PushedBack { .. })), "{ev:?}");
+    let mut farthest = 0.0f32;
+    for _ in 0..120 {
+        s.run(0.5);
+        farthest = farthest.max(dist(s.feet(R_SANDBOXER), centre.pos));
+    }
+    assert!(farthest <= radius + 1.0, "went {farthest} from its area's centre");
+    assert!(doings(&s, R_SANDBOXER)[before..].iter().filter(|d| **d == Doing::Wandering).count() >= 3, "{:?}", &doings(&s, R_SANDBOXER)[before..]);
+    let again = s.ai.agents[&actor].sandbox.as_ref().expect("sandboxing again").area();
+    assert_eq!(again.0.space, centre.space);
+    assert!(dist(again.0.pos, centre.pos) < 1.0 && again.1 == radius, "{again:?} against {centre:?}, {radius}");
 }

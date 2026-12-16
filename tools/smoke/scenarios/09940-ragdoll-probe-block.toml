@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ragdoll-probe-block"
+source = "#2083 probe (round 1): corpses falling together with nobody left to shoot them, against Goodsprings' residents falling alone, to tell contacts from hits (engine/nvforever/src/ragdoll.rs probe, fnv_phys PhysWorld::ragdoll_contacts)"
+note = "the battle aid places nine NCR troopers in a 3x3 block 140 units apart on the Goodsprings road spot and one Legion raider 3,000 units north (the aid needs two groups); `killall` at 8 s kills them all at once with the town's residents (essential ones knocked out), so no shooter is left to strike a corpse; the block's corpses fall on and beside each other, the residents' alone. A findings probe: the checks only show the lines are there"
+areas = ["ragdoll", "physics"]
+paths = ["engine/nvforever/src/ragdoll.rs", "crates/fnv-phys/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_RAGDOLL_PROBE = "1", NVF_PLAY_TEST_BATTLE = "5;LvlNCRTrooper:9:-68375:4800;LvlLegionRaiderMelee:1:-68375:7800", NVF_PLAY_TEST_CONSOLE = "8:killall;8.5:close" }
+args = ["--cell", "Goodsprings", "--pos=-68375,4300,9000", "--heading", "0", "--hour", "12", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 30
+expect = [
+  { re = 'stress battle: 2 groups, (?P<n>\d+) fighters', range = [6, 10], label = "the block is placed" },
+  { re = 'KillAllActors >> (?P<n>\d+) killed', range = [6, 1000], label = "the block and the town die at once" },
+  { re = 'ragdoll probe: actor [0-9A-F]{8} (slept|held still|held calm after settling|held moving at its time limit|held calm at its time limit|held calm in slow motion) \(', min = 6, label = "a probe line for each ragdoll set at rest" },
+  { re = 'ragdoll probe summary: ', label = "the probe's totals at exit, block" },
+  { re = 'ragdolls: .* held at their time limit after settling: \d+ still moving, \d+ of them crowded to 3 s, and \d+ calm by then;', label = "the exit report splits the holds at the time limit into still moving and calm by then (#2083), block" },
+]

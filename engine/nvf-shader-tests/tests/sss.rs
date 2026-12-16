@@ -91,40 +91,58 @@ fn skin_sss_compiles_across_both_lighting_modes() {
 
 /// The screen-space skin scattering's skin (`NVF_SKIN_SPLIT`, physical PBR only; nvforever
 /// sss/screen.rs): the diffuse light kept apart per light composes with the image-based
-/// light on and off and the ambient occlusion on and off, baked curvature or not. The split
-/// needs a depth prepass and the skin's colour buffer (nvf_assets nif_material.rs
-/// `skin_split_applies`), which its fragments write at bindings 50-51.
+/// light on and off and the ambient occlusion on and off, baked curvature or not, with the
+/// distance fog and without (#6854: the fog goes on the recombined colour, nvforever sss.wesl
+/// `nvf_skin_split_fogged`), and with the Physical aerial perspective LUT in the fog's
+/// place. The split needs a depth prepass and the skin's colour buffer (nvf_assets
+/// nif_material.rs `skin_split_applies`), which its fragments write at bindings 51-52.
 #[test]
 fn split_skin_composes_with_its_diffuse_share() {
     let mut compiler = Compiler::with_sss(true);
     let split = ["NVF_SKIN_SSS", "NVF_SKIN_SPLIT", "DEPTH_PREPASS", "NVF_SKIN_ALBEDO"];
     for base in [&split[..], &[&split[..], &["VERTEX_UVS_B", "FACEGEN_TINT"][..]].concat()[..]] {
-        for env_map in [false, true] {
-            for ao in [false, true] {
-                let mut defs = base.to_vec();
-                defs.push("NVF_PHYSICAL_PBR");
-                if env_map {
-                    defs.push("ENVIRONMENT_MAP");
-                }
-                if ao && PHYSICAL_OCCLUSION {
-                    defs.push("NVF_AMBIENT_OCCLUSION");
-                }
-                let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
-                assert!(
-                    compiled.module.global_variables.iter().any(|(_, g)| g.name.as_deref().is_some_and(|n| n.contains("nvf_skin_last_diffuse"))),
-                    "{defs:?}: the diffuse share is kept"
-                );
-                assert!(has_fn(&compiled, "nvf_skin_transmittance_profile"), "{defs:?}: transmittance kept");
-                assert!(has_fn(&compiled, "nvf_skin_post_scatter"), "{defs:?}: the colour split");
-                assert!(has_fn(&compiled, "skin_strand_noise"), "{defs:?}: the hairline's strand noise");
-                assert!(binds(&compiled, 51), "{defs:?}: the skin's colour buffer");
-                assert!(binds(&compiled, 52), "{defs:?}: the skin's specular buffer");
-                assert_eq!(has_fn(&compiled, "nvf_skin_sky"), env_map, "{defs:?}: the sky's light on skin");
+        for (env_map, ao, fog) in (0..8).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0)) {
+            let mut defs = base.to_vec();
+            defs.push("NVF_PHYSICAL_PBR");
+            if env_map {
+                defs.push("ENVIRONMENT_MAP");
             }
+            if ao && PHYSICAL_OCCLUSION {
+                defs.push("NVF_AMBIENT_OCCLUSION");
+            }
+            if fog {
+                defs.push("DISTANCE_FOG");
+            }
+            let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+            assert!(
+                compiled.module.global_variables.iter().any(|(_, g)| g.name.as_deref().is_some_and(|n| n.contains("nvf_skin_last_diffuse"))),
+                "{defs:?}: the diffuse share is kept"
+            );
+            assert!(has_fn(&compiled, "nvf_skin_transmittance_profile"), "{defs:?}: transmittance kept");
+            assert!(has_fn(&compiled, "nvf_skin_post_scatter"), "{defs:?}: the colour split");
+            assert!(has_fn(&compiled, "skin_strand_noise"), "{defs:?}: the hairline's strand noise");
+            assert!(binds(&compiled, 51), "{defs:?}: the skin's colour buffer");
+            assert!(binds(&compiled, 52), "{defs:?}: the skin's specular buffer");
+            assert_eq!(has_fn(&compiled, "nvf_skin_sky"), env_map, "{defs:?}: the sky's light on skin");
+            assert!(has_fn(&compiled, "nvf_skin_split_fogged"), "{defs:?}: the fog on the recombined colour");
         }
+        // The aerial perspective LUT (nvforever physical_aerial_hook.rs), which compiles
+        // its call in place of the game fog's: the split's fog step goes through it alike.
+        let defs = [base, &["NVF_PHYSICAL_PBR", "DISTANCE_FOG", "NVF_AERIAL_LUT"][..]].concat();
+        let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+        assert!(has_fn(&compiled, "nvf_skin_split_fogged"), "{defs:?}: the fog on the recombined colour");
+        assert!(has_fn(&compiled, "nvf_apply_physical_aerial"), "{defs:?}: the aerial perspective LUT");
+        assert!(binds(&compiled, 51) && binds(&compiled, 52) && binds(&compiled, 53), "{defs:?}: the skin's buffers and the aerial LUT");
     }
-    let unsplit = compiler.compile("nvf_assets/nif_material.wesl", &["NVF_SKIN_SSS", "NVF_PHYSICAL_PBR", "DEPTH_PREPASS"]);
-    assert!(!binds(&unsplit, 51) && !binds(&unsplit, 52) && !has_fn(&unsplit, "nvf_skin_post_scatter"), "no colour buffer without the split");
+    for fog in [false, true] {
+        let mut defs = vec!["NVF_SKIN_SSS", "NVF_PHYSICAL_PBR", "DEPTH_PREPASS"];
+        if fog {
+            defs.push("DISTANCE_FOG");
+        }
+        let unsplit = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+        assert!(!binds(&unsplit, 51) && !binds(&unsplit, 52) && !has_fn(&unsplit, "nvf_skin_post_scatter"), "{defs:?}: no colour buffer without the split");
+        assert!(!has_fn(&unsplit, "nvf_skin_split_fogged"), "{defs:?}: no split fog without the split");
+    }
 }
 
 /// Hair in a view with the skin's colour buffer marks its pixels for the hairline's shade

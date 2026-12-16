@@ -1,0 +1,16 @@
+[[scenario]]
+name = "tiles-hud-reticle-alpha"
+source = "PR #7497, docs/spec-notes/hud.md §14.4 [design]: the crosshair copy HUDMainMenu/ReticleCenter/reticle_center gets an alpha of 255 when it is built and its template has none (vanilla's template_reticle_center leaves it out), so a mod crosshair that copies that alpha to its own tiles every frame shows; before, the read gave -999 and such a crosshair never drew"
+note = "the console read is the mod's own read of the trait (a main-loop script reading reticle_center/alpha); the whole HUD is drawn from tiles, the PR's case. Where the mod tiles stand under the whole HUD (draw.rs Select::Whole) is not logged: the frame is for the eye, the unit test in tiles/draw.rs checks the places"
+areas = ["ui", "hud"]
+paths = ["crates/fnv-game/src/ui_hud/copies.rs", "crates/fnv-game/tests/ui_hud.rs", "engine/nvf-play/src/tiles/draw.rs", "docs/spec-notes/hud.md", "docs/spec-notes/menu-xml.md"]
+env = { NVF_PLAY_TEST_TILE_MENUS = "HUDMainMenu", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = '10:PrintC "nvf reticle alpha %g", (GetUIFloat "HUDMainMenu/ReticleCenter/reticle_center/alpha");10.4:close', NVF_PLAY_TEST_SHOTS = "14:tiles_hud_reticle_alpha.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--size", "1280x800"]
+run_seconds = 16
+expect = [
+  { re = 'tiles: HUDMainMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\); hand-built HUD hidden', label = "the whole HUD tree draws" },
+  { re = 'script: print "nvf reticle alpha 255"', count = 1, label = "the crosshair copy has an alpha to read (255), not -999" },
+]
+forbid = [
+  { re = 'script: print "nvf reticle alpha -999"', label = "the absent trait's value" },
+]

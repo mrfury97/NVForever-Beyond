@@ -1,0 +1,15 @@
+[[scenario]]
+name = "terrain-wireframe-stored"
+source = "[design, #2149] pass 2: --terrain-wireframe with smoothing off outlines the stored LAND triangles (engine/nvforever/src/terrain_wireframe.rs)"
+note = "on from the start, smoothing off: 33 x 33 vertices a cell, 3,136 edges each"
+areas = ["rendering", "terrain"]
+paths = ["engine/nvforever/src/terrain_wireframe.rs", "engine/nvf-play/src/smooth_terrain.rs"]
+args = ["--play", "--cell", "Goodsprings", "--no-voice", "--no-messages", "--no-smooth-terrain", "--terrain-wireframe"]
+run_seconds = 20
+expect = [
+  { text = "terrain wireframe: on (mode=stored subdiv=1 bound=0 land-shift=0)", count = 1, label = "on from the start, on the stored triangles" },
+  { re = 'terrain wireframe: (\d+) cells outlined', range = [9, 100000], label = "the loaded cells are outlined" },
+  { re = 'terrain wireframe: \d+ cells outlined, (\d+) edges', range = [28224, 100000000], label = "3,136 edges a cell" },
+  { re = 'player placed: feet \(', label = "the player is placed on the ground" },
+]
+forbid = [{ text = "terrain wireframe: off", label = "it stays on" }, { text = "player fell through", label = "the collision is where the ground is" }, { text = "panicked", label = "no panic" }, { text = "Caught rendering error", label = "no rendering (validation) error" }]

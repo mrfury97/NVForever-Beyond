@@ -1,0 +1,15 @@
+[[scenario]]
+name = "freeside-fort-residents-door"
+source = "issue #2434 (engine/nvforever/src/residents.rs newly_loaded): the Old Mormon Fort (FreesideFortWorld) lies on the grid squares of Freeside's north side (FreesideNorthWorld) it is entered from; its residents join on the first entry, are drawn and see the player. With the squares remembered by grid alone (before #2239) none joined: 0 drawn, no Follower detected"
+note = "the player beside the fort's door (0x00133966) in FreesideNorthWorld at noon; the aid activates the door at 8 s"
+areas = ["ai"]
+paths = ["engine/nvforever/src/residents.rs", "engine/nvforever/src/world.rs", "engine/nvforever/src/worldspace.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "8:activate:0x00133966" }
+args = ["--play", "--world", "FreesideNorthWorld", "--pos=6450,3550,1013", "--heading", "135", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "all"]
+run_seconds = 40
+expect = [
+  { re = 'render: worldspace 0012D94D -> 0012D94E \(FreesideFortWorld\)', label = "the door takes the player into the fort" },
+  { re = 'detection: VFSFollowers(Guard|Doctor)\d [0-9A-F]{8} → the player', min = 3, label = "the Followers' guards and doctors are there and look at the player (2026-11-14: 5; 0 without the fix)" },
+  { re = 'detection: VFSJulieFarkas 00115C5F → the player', label = "Julie Farkas is there" },
+  { re = 'ai summary at .*, (?P<n>\d+) drawn;', range = [6, 1000], label = "the fort's residents are drawn (2026-11-14: 14; 0 without the fix)" },
+]

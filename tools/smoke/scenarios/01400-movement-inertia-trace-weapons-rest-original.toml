@@ -1,0 +1,12 @@
+[[scenario]]
+name = "movement-inertia-trace-weapons-rest-original"
+source = "the reference for movement-inertia-trace-weapons-rest: the same draws and put-aways with the Advanced Movement main switch off (--no-advanced-movement), the clips at the original's pace and blending, to tell a clip's own second movements from ours. owner 2026-11-15 (engine/nvforever/src/player_body.rs MotionTrace; \"check them all while skipping weapons that reuse the same one - 1 test for every unique animation\"): as movement-inertia-trace-weapons for the four first-person draw and put-away clip pairs it leaves out, one weapon each: an automatic rifle (Assault Carbine, `2ha`), a launcher (Missile Launcher, `2hl`, Lonesome Road's clips when it is loaded), a land mine (Frag Mine, `1lm`) and a mine drop (Bottlecap Mine, `1md`); drawn at 5/13/25.5/33.5 s, put away at 9/19/29.5/37.5 s (the launcher's put-away takes 4 s) (tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-assets/src/anim_blend.rs", "engine/nvf-play/src/inertia.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-weapons-rest-original.csv", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:WeapNVAssaultCarbine:1,2:call:player:AddItem:WeapMissileLauncher:1,2:call:player:AddItem:WeapMineFrag:3,2:call:player:AddItem:WeapMineBottlecap:3,4:call:player:EquipItem:WeapNVAssaultCarbine,12:call:player:EquipItem:WeapMissileLauncher,24.5:call:player:EquipItem:WeapMineFrag,32.5:call:player:EquipItem:WeapMineBottlecap", NVF_PLAY_TEST_CONTROL = "5:weapon,9:weapon,13:weapon,19:weapon,25.5:weapon,29.5:weapon,33.5:weapon,37.5:weapon" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--no-advanced-movement", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 45
+expect = [
+  { re = 'motion trace: writing', label = "the trace of the four weapons is written, Advanced Movement off" },
+  { re = 'player body summary: weapon sway on', label = "the four weapons: the run reached its end" },
+]

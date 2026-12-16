@@ -1,0 +1,14 @@
+[[scenario]]
+name = "sneak-sound-cover"
+source = "#2688 (docs/design/detection.md §11): the sounds of the world heard at the player cover its noise; the player sneaks in Goodsprings at noon with the gauges on, the placed sounds there are noted and measured as cover, and the gauges' cover mark shows"
+areas = ["detection", "hud", "audio"]
+paths = ["engine/nvf-play/src/sound_cover.rs", "engine/nvf-play/src/sneak_gauges.rs", "engine/nvforever/src/detection.rs", "crates/fnv-game/src/detection.rs", "engine/nvf-play/src/ambient.rs", "engine/nvf-play/src/voice.rs", "engine/nvf-play/src/radio.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_PAUSE = "4:5", NVF_PLAY_TEST_SETTINGS = "4.5:sneak-gauges", NVF_PLAY_TEST_CONTROL = "8:sneak" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-messages"]
+run_seconds = 26
+expect = [
+  { re = 'sound cover summary: on true, (?P<n>\d+) sounds noted', range = [1, 100000000], label = "placed sounds are noted at the player" },
+  { re = 'sound cover summary: .*, (?P<n>\d+) measurements', range = [10, 1000], label = "the cover is measured with detection" },
+  { re = 'sound cover summary: .*most cover (?P<n>\d+)', range = [1, 100], label = "some sound of the world is heard" },
+  { re = 'sneak gauges summary: .*cover mark (?P<n>[\d.]+) s', range = [1, 30], label = "the noise bar shows the cover mark" },
+]

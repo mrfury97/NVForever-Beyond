@@ -1,0 +1,12 @@
+[[scenario]]
+name = "code-page-65001"
+source = "docs/spec-notes/fonts.md §2.1: explicit UTF-8 starts the engine with code page 65001"
+areas = ["main-menu", "settings"]
+paths = ["crates/fnv-util/src/lib.rs", "crates/fnv-esm/src/encode.rs", "engine/nvforever/src/setup.rs"]
+env = { NVFOREVER_HOME = "code-page-65001-home", NVF_CODE_PAGE = "65001" }
+args = ["--play", "--menu", "--no-voice"]
+run_seconds = 8
+order = [[
+  "setup: game text read as UTF-8 (65001)",
+  { re = 'main menu: open \(', label = "the main menu opens with UTF-8" },
+]]

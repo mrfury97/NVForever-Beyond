@@ -1,0 +1,16 @@
+[[scenario]]
+name = "photo-mode-folder"
+source = "[design] Photo Mode's Save tab: a chosen photo folder is kept in NVForever's settings, a path that is not a full path is refused, and a photo whose chosen folder is missing goes to the default folder with a notice (docs/design/photo-mode.md \"The photo folder\", #6639)"
+areas = ["ui"]
+paths = ["engine/nvf-play/src/photo_folder.rs", "engine/nvf-play/src/photo_mode.rs", "crates/fnv-install/src/lib.rs"]
+env = { NVFOREVER_HOME = "photo-folder-home", NVF_PLAY_TEST_PHOTO = "10:open,10.5:tab=5,11:folder=set=Shots,12:folder=set={repo}/target/smoke-missing-photo-folder-6639,13:shot,16:folder=default,17:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 20
+expect = [
+  "photo folder: refused: Not a full path: Shots",
+  { re = 'photo folder: photos go to .*smoke-missing-photo-folder-6639', label = "an absolute folder is chosen and kept" },
+  { re = 'photo folder: .*smoke-missing-photo-folder-6639 cannot be used \(.*missing\); this photo goes to .*Photos', label = "the missing folder falls back to the default" },
+  { re = 'photo mode: photo saved: .*Photos.*\.png', label = "the photo is written to the default folder" },
+  { re = 'photo folder: photos go to the default', label = "Default Folder goes back to the default" },
+  "photo mode: closed, the view is back on the player",
+]

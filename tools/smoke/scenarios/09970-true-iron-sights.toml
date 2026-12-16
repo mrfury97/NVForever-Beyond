@@ -1,0 +1,16 @@
+[[scenario]]
+name = "true-iron-sights"
+source = "owner 2026-10-20 (screenshots of the Varmint Rifle and Weathered 10mm aimed with and without true iron sights): aimed, the arms rig lines the gun's ##SightingNode up with the eye and the crosshair goes (engine/nvforever/src/iron_sights.rs)"
+note = "the 10mm pistol (0000434F) drawn at 9 s, Block held 12-15 s; screenshot at 14 s"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/iron_sights.rs", "engine/nvforever/src/player_body.rs", "engine/nvf-play/src/aim_zoom.rs", "engine/nvf-play/src/reticle.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "9:weapon,12:aim,15:aim", NVF_PLAY_TEST_SHOTS = "14" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--hour", "12"]
+run_seconds = 20
+expect = [
+  { re = 'true iron sights: the sights are on the eye', label = "aimed, the pistol's sights come onto the eye" },
+  { re = 'true iron sights: off the eye', label = "letting go of Block lowers the pistol again" },
+  { re = 'player weapon model \(First person\): a sighting node: aimed with the down-the-sights clips', label = "the pistol still plays its down-the-sights clips" },
+  { re = 'crosshair: hidden down the true iron sights', label = "no crosshair down the sights" },
+  { re = 'crosshair: shown again', label = "the crosshair is back after aiming" },
+]

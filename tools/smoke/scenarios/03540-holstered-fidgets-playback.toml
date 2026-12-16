@@ -1,0 +1,22 @@
+[[scenario]]
+name = "holstered-fidgets-playback"
+source = "#2026, docs/spec-notes/idles.md §11.4: the general fidgets' clips play on an NPC in GeneralIdleFaction, not only their pick. Test aid NVF_PLAY_TEST_HOLSTERED_ROLL=0: every GetRandomPercent in the walks for fidgets with the weapon away reads 0, so each random branch passes and the walk takes the first leaf whose other conditions pass (the production chances are not changed; the aid touches no other roll)"
+note = "as in the capture: the player by Easy Pete's porch chair (00106349) at 11:00, unseen. An NCR trooper, a travelling merchant and a settler are PlaceAtMe'd at 3-4 s (PlaceAtMe puts each at the player's own spot, its distance and direction do nothing: crates/fnv-game/src/functions/objects.rs), moved 200 units apart at 4.5-4.7 s and given DefaultSandboxNoMoveCurrentLocation200 at 5-5.4 s. The script aid names them by the IDs PlaceAtMe gives in order, 0xFF000000-02: the first three expectations check that they got those IDs (each created actor's residents line names its base and its ID), so a shifted allocation fails there and not as a wrong fidget count. The run summary names each NPC looked at and the fidgets it began. With every roll 0 the merchant's first pick is Swatting (NPCGeneralIdles' first leaf; IsLastIdlePlayed Swatting != 1), then, Swatting held 300 s, PickingNose and the rest by their replay delays; the trooper smokes first (NPCSmokingIdle before NPCGeneralIdles); the settler, in neither faction, still gets none. A fidget is counted in the summary only once its clip loaded, bound to the skeleton and started"
+areas = ["idles"]
+paths = ["engine/nvforever/src/idles.rs", "crates/fnv-game/src/idles.rs", "crates/fnv-game/src/functions/misc.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_NEAR = "00106349", NVF_PLAY_TEST_HOLSTERED_ROLL = "0", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:SpawnOVSewerNCRTrooper1Gun:1,3.5:call:player:PlaceAtMe:NVMerchantMale:1,4:call:player:PlaceAtMe:GSSettlerAAM:1,4.5:moveto:0xFF000000:player:200:0:0,4.6:moveto:0xFF000001:player:-200:0:0,4.7:moveto:0xFF000002:player:0:-200:0,5:call:0xFF000000:AddScriptPackage:DefaultSandboxNoMoveCurrentLocation200,5.2:call:0xFF000001:AddScriptPackage:DefaultSandboxNoMoveCurrentLocation200,5.4:call:0xFF000002:AddScriptPackage:DefaultSandboxNoMoveCurrentLocation200" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "11", "--no-voice", "--no-messages"]
+run_seconds = 90
+expect = [
+  { re = 'ai \[[^\]]*\] SpawnOVSewerNCRTrooper1Gun 0xFF000000: created by a script \(PlaceAtMe\)', label = "precondition of the playback run: the trooper is the first created reference, 0xFF000000" },
+  { re = 'ai \[[^\]]*\] NVMerchantMale 0xFF000001: created by a script \(PlaceAtMe\)', label = "precondition of the playback run: the merchant is 0xFF000001" },
+  { re = 'ai \[[^\]]*\] GSSettlerAAM 0xFF000002: created by a script \(PlaceAtMe\)', label = "precondition of the playback run: the settler is 0xFF000002" },
+  "test aid: GetRandomPercent reads 0 in the walks for fidgets with the weapon away",
+  { re = 'idle: 0xFF000001 plays Swatting \(.*\(HolsteredFidget\)', label = "the merchant's general fidget clip starts (Swatting.kf)" },
+  { re = 'holstered fidgets: NVMerchantMale 0xFF000001: (?P<n>\d+) started \(.*Swatting 1', range = [1, 1000], label = "the merchant (GeneralIdleFaction) plays its general fidgets" },
+  { re = 'holstered fidgets: NVMerchantMale 0xFF000001: .*NPCSmokingIdle', max = 0, label = "the merchant (not in SmokerFaction) never smokes, even with every roll passing" },
+  { re = 'holstered fidgets: SpawnOVSewerNCRTrooper1Gun 0xFF000000: \d+ started \(.*NPCSmokingIdle', label = "the trooper smokes" },
+  { re = 'holstered fidgets: GSSettlerAAM 0xFF000002: (?P<n>\d+) started', range = [0, 0], all = true, label = "the settler (neither faction) begins none, even with every roll passing" },
+  { re = 'idle: .* cannot play (Swatting|PickingNose|PickingNose02|BitingNails|ScratchingSelf|ScratchingSelf02|NPCSmokingIdle) ', max = 0, label = "no fidget clip fails to load" },
+]
+forbid = [{ text = "reports: sent", label = "a test run sent a report" }]

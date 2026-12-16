@@ -1,0 +1,18 @@
+[[scenario]]
+name = "ringo-gas-station-owned"
+source = "issue #6692: the player report's set-up rebuilt: GSGasStation given to GoodspringsRingoFaction (as that player's load order did) makes Ringo warn twice, 5 s apart, then attack (crime-karma.md §3.3; whether the original does is observer checks 10 and 297)"
+note = "ringo-gas-station-calm's set-up with SetCellOwnership GSGasStation GoodspringsRingoFaction at 5 s; the player stands about 300 units from Ringo from 8 s (GOD)"
+areas = ["crime"]
+paths = ["crates/fnv-game/src/crime.rs", "engine/nvf-play/src/crime.rs", "crates/fnv-game/src/functions/objects.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOTO = "8:512:-5950:7560", NVF_PLAY_TEST_SCRIPT = "3:start:VMS16,5:call:-:SetCellOwnership:GSGasStation:GoodspringsRingoFaction" }
+args = ["--cell", "GSGasStation", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 40
+order = [[
+  { re = 'crime: the player trespasses in GSGasStation \(owned by GoodspringsRingoFaction\)', label = "the owned gas station is trespass" },
+  { re = 'RingoRef .*warns the trespassing player \(warning 1\)', label = "Ringo's first warning" },
+  { re = 'RingoRef .*warns the trespassing player \(warning 2\)', label = "Ringo's second warning" },
+]]
+expect = [
+  { re = 'crime: trespassing against GoodspringsRingoFaction .*turned on the player: \[RingoRef', label = "then Ringo turns on the player" },
+]
+forbid = [{ re = 'the player died', label = "the player dies" }]

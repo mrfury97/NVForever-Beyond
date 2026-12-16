@@ -1,0 +1,20 @@
+[[scenario]]
+name = "ghost-people-armed"
+source = "owner's report 2026-10-23: a Dead Money ghost person showed no weapon; ghost people should hold spears. Harvesters carry a spear and throwing spears; the weapon choice took the throwing spear (more damage) though thrown weapons are not thrown by NPCs, so the hand weapon now comes first (fnv_sim::World::equipment, fnv_actor::weapon::choose_weapon; docs/spec-notes/actors.md §9.3, §10.6)"
+note = "Dead Money's NVDLC01stealthTest cell: harvesters 0x0100F422 and 0x0100F425 (NVDLC01CrGhostHarvesterWT: a spear and throwing spears from leveled lists) and seeker 0x0100F423 (a spear and gas bombs) take up their spears; at 6 s two are set on the player (god mode)"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/outfits.rs", "engine/nvforever/src/actors.rs", "crates/fnv-sim/src/world.rs", "crates/fnv-sim/src/forms.rs", "crates/fnv-actor/src/weapon.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "6:combat:0x0100F422:player,6:combat:0x0100F423:player" }
+args = ["--cell", "NVDLC01stealthTest", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  { re = 'creature weapons: 0100F422 \(.*ghosts.*\) holds NVDLC01WeapKnifeSpearGhost\d+ 0x\w+ \(Melee \(2 Hand\)\)', label = "a harvester takes up its spear" },
+  { re = 'creature weapons: 0100F425 \(.*ghosts.*\) holds NVDLC01WeapKnifeSpearGhost\d+ 0x\w+ \(Melee \(2 Hand\)\)', label = "the other harvester takes up its spear" },
+  { re = 'creature weapons: 0100F423 \(.*ghosts.*\) holds NVDLC01WeapKnifeSpearGhost\d+ 0x\w+ \(Melee \(2 Hand\)\)', label = "the seeker takes up its spear, not a gas bomb" },
+  { re = 'npc combat: \S+ 0x0100F422 fights the player with NVDLC01WeapKnifeSpearGhost\d+ \(melee\)', label = "the harvester fights with its spear" },
+]
+forbid = [
+  { re = 'creature weapons: 0100F42[235] .*(ThrowingSpear|GasBomb)', label = "a ghost holds a thrown weapon it cannot throw" },
+  { re = 'creature weapons: 0100F42[235] .*no stance', label = "a ghost's skeleton lacks the stance of its weapon" },
+  { re = 'npc combat: \S+ 0x0100F42[23] fights the player with its own attack', label = "a ghost fights with its own attack" },
+]

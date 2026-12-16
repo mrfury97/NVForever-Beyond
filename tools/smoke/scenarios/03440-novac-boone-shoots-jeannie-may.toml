@@ -1,0 +1,19 @@
+[[scenario]]
+name = "novac-boone-shoots-jeannie-may"
+source = "issue #5175 (quest pilot: Jeannie May never reached the dinosaur): One for My Baby's shot. Her line INFO 0x0008E1D1's end script gives her VFreeformNovacMoveToSniperTarget (0x000B8340: Travel to VNovacSniperTargetREF, Must Complete, 2 h duration) and sets nAccusedIndex 1; the package's end script sets bTargetIsWaiting; her own script (SCPT 0x0008E236) counts 10 s, then Boone kills her if the player stands in SniperVictimTriggerREF (0x000CD08D) wearing his beret (0x000B7F53) with her and Boone is in his nest; otherwise it takes the package off and she goes home [documented: FalloutNV.esm]"
+note = "Novac at 22:00 (Boone in the dinosaur's mouth), base game only, god mode. Stand-ins for Boone's talk: VMS53 started with objective 30 shown, VFreeformNovac.nSnipersRevengeStage 10 (the package's conditions want 10 to 19), the beret added and worn. At 4 s her line's end script runs (the info aid) and the player is put in the victim's trigger; she walks out of the motel (Speed Mult 175, her line's) towards the marker and, as she steps into the trigger, its script gives Boone VNovacBooneRevengeJeannieMay (Use Weapon); his shot kills her and her OnHit block completes VMS53 objective 30 and shows 40 (about 28 s after her line on the owner's machine)"
+areas = ["quests", "ai"]
+paths = ["crates/fnv-game/src/ai.rs", "crates/fnv-game/src/functions/misc.rs", "crates/fnv-ai/src/process.rs", "crates/fnv-game/walkthrough/companion-boone.actions.json"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:start:VMS53,2:objective:VMS53:30,2:var:VFreeformNovac:nSnipersRevengeStage:10,4:info:0x0008E1D1:JeannieMayCrawfordREF,4:walk:SniperVictimTriggerREF", NVF_PLAY_TEST_CONSOLE = "3:player.additem 000B7F53 1;3.2:player.equipitem 000B7F53;3.5:close;100:JeannieMayCrawfordREF.getdead;100.5:close" }
+args = ["--play", "--plugins", "FalloutNV.esm", "--world", "WastelandNV", "--pos=26560,-33488,7200", "--hour", "22", "--no-voice", "--no-messages"]
+run_seconds = 110
+order = [[
+  { text = "script: VMS53 objective 30 displayed true", label = "One for My Baby shows its objective" },
+  { re = 'test aid: script Walk\("SniperVictimTriggerREF"\)', label = "the player stands in the victim's zone with the beret on" },
+  { text = "script: VMS53 objective 30 completed true", label = "Boone takes his shot: objective 30 done" },
+  { text = "script: VMS53 objective 40 displayed true", label = "and the return to Boone shown" },
+  { re = 'console: GetDead on .*>> 1\.00', label = "Jeannie May is dead" },
+]]
+expect = [
+  { text = "script: VMS53 objective 30 completed true", count = 1, label = "the shot is taken once" },
+]

@@ -1,0 +1,16 @@
+[[scenario]]
+name = "body-weapons-sentry-turns"
+source = "#2739, observer check 221: in the original a sentry bot fires one missile, then takes up its gun, and the two take turns (CrSentryBotGLHard: launcher turns of about 4.6 s with one missile each, gatling turns of about 5.7 s). Ours fired a missile every 0.97 s and kept the launcher. A creature that can use several gun arms now gives each a magazine and hands the turn on when it is spent (fnv_combat::body_weapon::next_turn) [hypothesis]"
+note = "body-weapons-sentry-blast's setup with CrSentryBotGLHard (SentryBotMissileLauncher2HL, clip 1, blast 1000; SentryBotGatling2HH, clip 40) brought 1,300 units north of the player at 15 s, outside the launcher's blast as in the observer's runs (1,500 units, held at 1,100-1,330); god mode, the coyotes disabled"
+areas = ["combat", "creatures"]
+paths = ["engine/nvforever/src/body_weapons.rs", "crates/fnv-combat/src/body_weapon.rs", "engine/nvforever/src/npc_combat.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT = "2:call:VERGSCoyote1REF:Disable,2.1:call:VERGSCoyote2REF:Disable,2.2:call:VERGSCoyote3REF:Disable,2.3:call:VERGSCoyote4REF:Disable,2.4:call:VERGSCoyote5REF:Disable,2.5:call:VERGSCoyote6REF:Disable,3:call:0x00122CCA:PlaceAtMe:CrSentryBotGLHard:1,6:combat:0xFF000000:player,15:moveto:0xFF000000:player:0:1300:0,15.5:combat:0xFF000000:player" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 45
+expect = [
+  { re = 'body weapons: \S+ switches from SentryBotMissileLauncher2HL to SentryBotGatling2HH, .*\(its turn: the magazine is spent\)', label = "after its missile it takes up its gatling" },
+  { re = 'body weapons: \S+ switches from SentryBotGatling2HH to SentryBotMissileLauncher2HL, .*\(its turn: the magazine is spent\)', label = "and after the gatling's magazine the launcher again" },
+]
+forbid = [
+  { text = "panicked", label = "no panic" },
+]

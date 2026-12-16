@@ -1,0 +1,15 @@
+[[scenario]]
+name = "benchmark-shared-bad-weather"
+source = "[design, #5085] docs/design/benchmark-mode.md (Shared process): every scene's sky is checked before the window opens"
+note = "The second scene of the route names a weather no load order has; a shared run must fail on it at validation, not measure it under the first scene's sky"
+areas = ["benchmark"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/worldspace.rs", "tools/smoke/fixtures/benchmark-shared-bad-weather.toml"]
+args = ["--benchmark", "{repo}/tools/smoke/fixtures/benchmark-shared-bad-weather.toml", "--benchmark-process", "shared", "--size", "960x540"]
+run_seconds = 60
+exit = 1
+ends = "benchmark: vanilla-shared exited with"
+expect = [
+  { text = "error: shared-strip: sky: no weather NVFSmokeNoSuchWeather", count = 1, label = "the later scene's sky fails the run by its scene's name" },
+  { text = "benchmark: scene 2 of 2", count = 0, label = "no scene was run after the first" },
+  { text = "benchmark shared-saloon: load", count = 0, label = "nothing was measured" },
+]

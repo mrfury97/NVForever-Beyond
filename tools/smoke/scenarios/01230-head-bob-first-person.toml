@@ -1,0 +1,11 @@
+[[scenario]]
+name = "head-bob-first-person"
+source = "owner 2026-11-07 (engine/nvforever/src/head_bob.rs): a head bob in first person, none in third; running in first person the camera and arms dip at each footfall"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/head_bob.rs", "engine/nvforever/src/view_sway.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_MOVE = "5:1:0,10:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 12
+expect = [
+  { re = 'player body summary: head bob on, deepest first-person dip (?P<n>[\d.]+) units', range = [2.5, 5.26], label = "running bobs the first-person view, within the 5.25 unit dip" },
+]

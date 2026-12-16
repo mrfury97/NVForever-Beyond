@@ -1,0 +1,26 @@
+[[scenario]]
+name = "knockout-essential"
+source = "owner request 2026-10-17: an essential NPC beaten to 0 health is knocked out, not killed, shows \"<Name> is unconscious\" and gets up (docs/spec-notes/unconscious.md)"
+note = "in Goodsprings, away from the Fiends and their dogs, Sunny Smiles is made essential (SetActorRefEssential) and brought 300 units north of the player at 3 s, Ringo 600 units north; at 6 s the player hits her for 1,000 and Ringo starts fighting the player; she drops as a ragdoll exactly as a corpse does and stays down while Ringo fights (past her 10 s); at 40 s Ringo stops (scripted message boxes pause game time, so her 10 s take longer than that on the clock), and she plays her get-up clip from where the ragdoll lies"
+areas = ["combat", "knockouts"]
+paths = ["crates/fnv-game/src/unconscious.rs", "crates/fnv-game/src/combat.rs", "engine/nvf-play/src/knockouts.rs", "engine/nvforever/src/knockouts.rs", "engine/nvforever/src/ragdoll.rs", "engine/nvforever/src/deaths.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:call:SunnyRef:SetActorRefEssential:1,3:moveto:SunnyRef:player:0:300:0,3:moveto:RingoRef:player:0:600:0,6:combat:RingoRef:player,40:call:RingoRef:StopCombat", NVF_PLAY_TEST_HIT = "6:SunnyRef:1000" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice"]
+messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
+run_seconds = 60
+order = [[
+  "knockout: Sunny Smiles … knocked out (essential)",
+  "knockout: Sunny Smiles … stays down: a fight goes on near it",
+  "knockout: Sunny Smiles … gets up (essential knockout over)",
+  "knockout: 00104E85 is up: it may move again",
+]]
+expect = [
+  { re = 'knockout: Sunny Smiles \S+ knocked out \(essential\)', label = "Sunny is knocked out as an essential actor" },
+  { re = 'knockout: Sunny Smiles \S+ stays down: a fight goes on near it', label = "she stays down while Ringo fights" },
+  { re = 'corner message: "Sunny Smiles [^"]+" .*\[setting sNoTalkUnConscious\]$', label = "the corner says she is unconscious (her name, then sNoTalkUnConscious)" },
+  { re = 'knockout: [0-9A-F]{8} falls \(ragdoll\)', label = "she drops as a ragdoll" },
+  { re = 'knockout: Sunny Smiles \S+ gets up', label = "she gets up again" },
+  { re = 'knockout: [0-9A-F]{8} gets up face (up|down) \([\d.]+ s clip\)', label = "with the get-up clip of her side" },
+  { re = 'knockout: 00104E85 is up: it may move again \(moved (?P<n>[\d.]+) units while getting up\)', range = [0.0, 1.0], label = "she does not move until her get-up clip is over" },
+  { re = 'combat: Sunny Smiles \S+ killed', count = 0, label = "she is not killed" },
+]

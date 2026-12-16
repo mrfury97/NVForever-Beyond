@@ -1,0 +1,16 @@
+[[scenario]]
+name = "frag-grenade-roll"
+source = "#1785: a thrown frag grenade on the Searchlight Airport runway, aimed level along the runway; the original's (o26_gl frag0, combat-rules.md §5) landed 513 units out after 0.58 s and rolled on to about 1,200 units by its fuse (2.5 s); launcher rounds do not roll (owner)"
+note = "the radscorpions about are killed first (killall); first person; one grenade thrown at 6 s (the attack held 0.5 s, the original's 30 loops)"
+areas = ["combat"]
+paths = ["crates/fnv-combat/src/projectile.rs", "engine/nvf-play/src/combat.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_NO_SPREAD = "1", NVF_PLAY_TEST_EQUIP = "00004330", NVF_PLAY_TEST_GIVE = "00004330:3", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_LOOK = "2:75:0", NVF_PLAY_TEST_CONTROL = "3:weapon,6:fire,6.5:fire" }
+args = ["--cell", "Goodsprings", "--pos=37000,-117160,6180", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 13
+expect = [
+  { re = 'combat: WeapGrenadeFrag thrown after a hold of 0\.[45]\d s of its 0\.87 s wind-up: x (?P<n>[\d.]+) of its speed', range = [0.76, 0.80], label = "held 0.5 s of its 0.87 s wind-up, it leaves at about 0.78 of its speed (the original's 30 loops: 0.76-0.79, #1785)" },
+  { re = 'combat: projectile GrenadeFragProjectile left \S+ \S+ \S+ at (?P<n>\d+) units/s', range = [900, 980], label = "it leaves at the original's speed for that hold (912-952 units/s, o32_throw, #1785)" },
+  { re = 'combat: projectile GrenadeFragProjectile left .*first touched .* after (?P<n>[\d.]+) s', range = [0.5, 0.7], label = "it lands after about as long as the original's (0.55-0.58 s)" },
+  { re = 'combat: projectile GrenadeFragProjectile left .*first touched .* after [\d.]+ s, (?P<n>\d+) units across the ground', range = [480, 600], label = "it first touches down about as far out as the original's (513-514 units; 553 on 2026-11-28)" },
+  { re = 'combat: projectile GrenadeFragProjectile went off after 2\.\d+ s .*, (?P<n>\d+) units across the ground from where it left, after rolling', range = [1150, 1500], label = "it rolls on and goes off on its fuse about as far out as the original's 30-loop throws (1,267-1,313 units, o32_throw; ours 1,403 on 2026-11-28)" },
+]

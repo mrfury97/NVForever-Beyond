@@ -1,0 +1,16 @@
+[[scenario]]
+name = "creature-weapons-audit"
+kind = "tool"
+source = "owner's request 2026-10-23: audit every creature type for the weapons it carries and whether it can hold them (fnvtool actor creature-weapons, docs/spec-notes/actors.md §10.6); NPCs hold a hand weapon before a thrown one (fnvtool actor weapons, §9.3)"
+areas = ["creatures", "combat"]
+paths = ["crates/fnvtool/src/actor_creature_weapons.rs", "crates/fnvtool/src/actor_weapons.rs", "crates/fnv-actor/src/weapon.rs", "crates/fnv-actor/src/records.rs", "crates/fnv-sim/src/forms.rs"]
+commands = [
+  ["actor", "creature-weapons", "{data}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "--schema", "schemas/fnv"],
+  ["actor", "weapons", "{data}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "--schema", "schemas/fnv"],
+]
+expect = [
+  { json = "summary.placed", schema = "fnv.actor.creature_weapons/1", equals = 3739, label = "every placed creature is looked at" },
+  { json = "summary.weapon_rows_by_status.drawable", schema = "fnv.actor.creature_weapons/1", equals = 313, label = "creature weapons drawable in the hands (super mutants, ghost people, aliens)" },
+  { json = "summary.weapon_rows_by_status.embedded (part of the body)", schema = "fnv.actor.creature_weapons/1", equals = 560, label = "creature weapons that are part of the body" },
+  { json = "summary.by_anim_type.Thrown (1 Hand)", schema = "fnv.actor.weapons/1", equals = 8, label = "only NPCs carrying nothing but thrown weapons hold one" },
+]

@@ -1,0 +1,20 @@
+[[scenario]]
+name = "tiles-trait-default-drawing"
+source = "chargen.md §4 and §4.1: without the switch the trait menu is the hand-built drawing: nothing of the tile menu runs, and it acts as before; the same views as tiles-trait-menu, for the pictures beside it"
+note = "the same picks and times as tiles-trait-menu's, the keys alone"
+areas = ["ui", "menus", "chargen"]
+paths = ["engine/nvf-play/src/tiles/trait_menu.rs", "engine/nvf-play/src/chargen.rs", "engine/nvf-play/src/chargen/lists.rs", "engine/nvf-play/src/chargen/draw.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/selection_menu.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_CONSOLE = "18:player.setav perception 10", NVF_PLAY_TEST_SCRIPT = "20:menu:1084", NVF_PLAY_TEST_CHARGEN = "23:pick:Four Eyes,24:pick:Kamikaze,25:pick:Small Frame,26:pick:Wild Wasteland,27:pick:Kamikaze,28:reset,29:pick:Small Frame", NVF_PLAY_TEST_KEYS = "39:down,48:down,52:a", NVF_PLAY_TEST_SHOTS = "22:tiles_trait_off_open.png,25.5:tiles_trait_off_taken.png" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 56
+expect = [
+  { re = 'tiles: TraitMenu', count = 0, label = "nothing of the tile menu runs without its switch" },
+  { text = "TraitMenu drawn by hand", count = 0, label = "nor does it say it fell back" },
+  { text = "tile menu blur:", count = 0, label = "and no tile menu's blur" },
+  { text = "Four Eyes refused", count = 1 },
+  { text = "Wild Wasteland refused", count = 1 },
+  { text = "Kamikaze given back", count = 1 },
+  { text = "chargen: reset", count = 1 },
+  { text = "chargen: done, traits: Small Frame", count = 1 },
+  { text = "ui sounds: traits accepted: UIMenuOK", count = 1 },
+]

@@ -1,0 +1,13 @@
+[[scenario]]
+name = "package-escort"
+source = "Escort packages (fnv-ai errand.rs; docs/spec-notes/packages.md §3.1): GomezEscortToAtrium given to a Goodsprings settler"
+note = "the settler is put 256 units from the player and given GomezEscortToAtrium (lead the player to its editor location, escort distance 300); the player stands still, so it walks off and stops to wait about 300 units away"
+areas = ["ai", "packages"]
+paths = ["crates/fnv-ai/src/errand.rs", "crates/fnv-ai/src/goal.rs", "crates/fnv-ai/src/carry.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:GoodspringsSettler01Ref:player:256:0:0,4:call:GoodspringsSettler01Ref:AddScriptPackage:GomezEscortToAtrium" }
+args = ["--cell", "Goodsprings", "--pos=-71400,3600,8352", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "GoodspringsSettler01Ref"]
+run_seconds = 40
+expect = [
+  "GoodspringsSettler01Ref: package GomezEscortToAtrium",
+  { re = 'GoodspringsSettler01Ref: escorts 0x00000014: waits, it is (?P<n>\d+) units behind', range = [300, 420], label = "it waits about the escort distance (300) ahead of the player" },
+]

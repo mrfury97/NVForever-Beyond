@@ -1,0 +1,20 @@
+[[scenario]]
+name = "sandbox-combat-recovery-control"
+source = "docs/design/alert.md §5: #1497 uninterrupted scene control"
+note = "The same phase-gated pending walk, same actor, package and scene as sandbox-combat-recovery, without combat. Requires the originally selected object activity to complete, not merely a path-choice event or a replacement choice."
+areas = ["ai"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/sandbox.rs", "engine/nvforever/src/residents/sandbox_interrupt.rs"]
+args = ["--cell", "GSGeneralStore", "--play", "--npc-packages", "GSChetRef", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720"]
+env = { RUST_LOG = "info", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SANDBOX_INTERRUPT = "GSChetRef:pending:player:control" }
+run_seconds = 190
+expect = [
+  { re = 'sandbox interruption: precondition .*phase=Some\(ToObject\).*activity=Some\(Travelling\) follower=true', count = 1, label = "matched pending walk control" },
+  { re = 'sandbox interruption: PASS .*mode=Control', count = 1, label = "uninterrupted object activity completes" },
+  { re = 'sandbox interruption: (FAIL|invalid|StartCombat|StopCombat)', count = 0, label = "control has no combat intervention" },
+]
+order = [[
+  'sandbox interruption: precondition',
+  'sandbox interruption: control continues without combat',
+  'sandbox interruption: recovered',
+  'sandbox interruption: PASS',
+]]

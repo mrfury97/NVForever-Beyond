@@ -1,0 +1,17 @@
+[[scenario]]
+name = "corpse-stays-down-after-travel"
+source = "#2753: player report ed1c6222 (build 0.9.2): three Van Graff thugs killed in the Silver Rush were logged 'fell through, back above the ground' the moment the player stepped out into Freeside (their x and y lie under Freeside's land, z 1000, 290 units over them) and lay at z 1024, under the ceiling, when the player came back in"
+note = "VFSVanGraffThug05REF is killed in FreesideSilverRush and left to rest; the player goes out through the Silver Rush door (0x00111510 outside) and back to the body. Its ragdoll is set aside while the player is outside, not lifted, and the body is still on the floor (z under 800) after the return"
+areas = ["ragdoll", "physics"]
+paths = ["engine/nvforever/src/ragdoll.rs"]
+env = { NVFOREVER_HOME = "corpse-travel-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "6:player.moveto 001183B0;6.5:close;8:001183B0.kill;8.5:close;22:player.moveto 00111510;22.5:close;40:player.moveto 001183B0;40.5:close;55:001183B0.getpos z;55.5:close" }
+args = ["--cell", "FreesideSilverRush", "--play", "--no-voice", "--no-messages"]
+run_seconds = 65
+expect = [
+  { re = 'ragdoll: actor 001183B0 at rest at \(\S+, \S+, [67]\d\d\)', label = "the body comes to rest on the Silver Rush floor" },
+  { text = "ragdoll: actor 001183B0 set aside: the player left the place it lies in", label = "set aside when the player steps out into Freeside" },
+  { re = 'GetPos on VFSVanGraffThug05REF >> [67]\d\d\.', label = "on the floor still after the player comes back" },
+]
+forbid = [
+  { text = "ragdoll: actor 001183B0 fell through", label = "an interior corpse measured against Freeside's land" },
+]

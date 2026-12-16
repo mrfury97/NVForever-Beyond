@@ -1,0 +1,23 @@
+[[scenario]]
+name = "mesh-terrain-blend-goodsprings"
+source = "[design] #2661: the test aid's world-space landscape colour cache (engine/nvforever/src/mesh_terrain_blend.rs, terrain_surface.rs)"
+areas = ["rendering", "terrain"]
+paths = ["engine/nvforever/src/mesh_terrain_blend.rs", "engine/nvforever/src/terrain_surface.*", "engine/nvforever/src/terrain_surface_mips.wgsl", "engine/nvforever/src/terrain_capture.wesl", "engine/nvforever/src/terrain.*", "engine/nvforever/src/world.rs", "engine/nvf-assets/src/nif_material.*", "engine/nvf-assets/src/nif_surface_bindings.wesl", "engine/nvf-assets/src/nif_surface_blend.rs", "engine/nvforever/src/mesh_blend_shader_tests.rs", "engine/nvforever/src/fade.rs", "engine/nvforever/src/draw_distance.rs", "engine/nvforever/src/door_fade.rs", "engine/nvforever/src/texture_swap.rs", "engine/nvforever/src/effect_shaders.rs", "engine/nvforever/src/shadow_thin.rs", "engine/nvforever/src/nif_mirror.rs", "engine/nvf-play/src/fade.rs"]
+env = { RUST_LOG = "info,nvforever::mesh_terrain_blend=debug", NVF_PLAY_TEST_MESH_BLEND = "24:surface", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "14:mesh_terrain_blend_goodsprings.png" }
+args = ["--play", "--cell", "Goodsprings", "--hour", "12.5", "--no-voice", "--no-messages"]
+run_seconds = 20
+manual = "[design] Value syntax [band:]view[:shape[:resolution[:shading[:flat,steep]]]], defaults 8, height, 512, full (24:surface here: band 24, the rest defaults; docs/design/graphics-enhanced.md §3.14). Shoot 8:status:hybrid:1024:full first: magenta out of range, red invalid height, orange invalid colour quadrant, cyan rejected bilinear footprint, green success (brightness follows weight); weight, normal and status draw unlit. Inspect publication grids, quadrant paths, exclusions and probe-normal. A comparison sheet: aid absent, 24:surface:height:512:albedo, 8:surface:height:512:albedo, 8:surface:hybrid:512:albedo, 8:surface:hybrid:512:full, 8:surface:hybrid:1024:full at one road view, then the last and aid absent at a rock foot and a cliff base. No golden updates."
+expect = [
+  { re = 'mesh terrain blend: start band=24 variant=surface resolution=512 noise=0 shape=height shading=full', label = "the effective aid configuration (the defaults: height shape, resolution 512, full shading)" },
+  { re = 'mesh terrain blend: colour atlas resolution=512 atlas=1536x1536 rgba16f colour-mib=24 levels=10 ', label = "the default atlas fits the device (512 texels per cell, its mip chain down to one texel per cell)" },
+  { re = 'mesh terrain blend: ready eligible-shapes=([1-9][0-9]*) resident-cells=[1-9] generation=[0-9]+', range = [1, 1000000], label = "nonzero eligible shapes and a published resident cache" },
+  { re = 'mesh terrain blend: publication generation=[0-9]+ origin=.* resident=.* excluded=.* probe-cell=.* probe-height-bytes=.* probe-status=.* colour=.* height=', label = "publication reports coverage, probe bytes and image identities" },
+  { re = 'mesh terrain blend: publication .*height-only:', max = 0, label = "every resident quadrant's colour is captured, layered and fallback stacks included" },
+  { re = 'mesh terrain blend: start band=24 variant=surface resolution=512 noise=0 shape=height shading=full weight-version=1', label = "the default height shape (weight version 1, no hybrid widths)" },
+  { re = 'mesh terrain blend: ready eligible-shapes=[0-9]+ resident-cells=[1-9] generation=[0-9]+ variant=surface shape=height resolution=512 shading=full weight-version=1 stat-shapes=([1-9][0-9]*) excluded-shapes=[0-9]+ pending-material-shapes=[0-9]+ excluded-world=[0-9]+ ', range = [1, 1000000], label = "the census counts resident STAT shapes after the publication fields, in the default height shape" },
+  { re = 'mesh terrain blend: ready .* admitted-blend=[0-9]+ admitted-bias=[0-9]+ admitted-decal=[0-9]+ admitted-mask=[0-9]+ admitted-alpha-cut=[0-9]+', label = "the ready line ends with the admitted material counts" },
+  { re = 'mesh terrain blend: census-shape ref=0x[0-9A-F]{8} base=0x[0-9A-F]{8} model=.+ shape=[0-9]+ status=eligible first-reason=none reasons=none', label = "per-shape census lines name eligible shapes" },
+  { re = 'mesh terrain blend: census-shape ref=0x[0-9A-F]{8} base=0x[0-9A-F]{8} model=.+ shape=[0-9]+ status=(eligible|excluded) first-reason=[a-z-]+ reasons=[a-z+-]+', max = 2048, label = "per-shape census lines stay within their cap" },
+  { re = 'test aid: screenshot .*mesh_terrain_blend_goodsprings\.png', label = "the contact frame is saved" },
+  { re = '(?i)(shader.*error|error.*shader|validation error)', max = 0, label = "no shader or GPU validation errors" },
+]

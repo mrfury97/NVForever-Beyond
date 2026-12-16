@@ -69,7 +69,8 @@ No NVForever row counts for these, so a preset leaves them unused:
   (16x on, 8x off), and the presets never touch those.
 - `[Display] iMaxDecalsPerFrame`, `fDecalLOD1`, `fDecalLOD2`: the impact decals have no
   settings row (impact-decals.md).
-- `[Display] iTexMipMapSkip`, `iTexMipMapMinimum`: no row sets a texture size.
+- `[Display] iTexMipMapSkip`, `iTexMipMapMinimum`: not read. The Texture size row
+  (`texture-size`, #3780) is NVForever's own, and no preset sets it.
 - `[Display] iActorShadowCountInt`, `iActorShadowCountExt`, `iShadowMapResolution`: no
   row counts actors' shadows; the sun's shadow map size is the Shadow resolution row's
   (`shadow-resolution`, #2843), which no preset sets until the maintainer decides how the
@@ -109,7 +110,70 @@ A key that is in neither list is logged as not known and left unused.
 - Defaults unchanged: nothing changes until the player takes a preset. With the owner's
   install, today's defaults (sun shadows on, Smooth filtering, light glow and mirrored water
   on, every distance at 100%) read as `Very High`.
-- It never touches the enhanced effects, the anti-aliasing or FSR.
+- It never turns an effect on, and leaves the anti-aliasing and FSR to their rows. Every
+  other Graphics row is in the Look by Quality table below or left out with its reason.
+
+## The Look by Quality table (#6473)
+
+[design: #6473, step 2 of #5197] One table of NVForever's own (`quality::TABLE`) says, for
+each tier (Low, Medium, High, Very High, Steam Deck) and each look (Vanilla, Enhanced), what
+every Graphics row is set to. **This first slice lowers no row** (owner decision
+2026-12-13 on #7813): every tier's most is "no limit" in the Enhanced look, so taking a tier
+does what it did before the table (the files' rows and Smooth terrain). The table, the test
+that every Graphics row is in it and the lowering below are in place so that the second
+slice changes only values. Each row is one of:
+
+- **The files' rows**: the nine mapped rows above and Smooth terrain (`OWN`), set to their
+  value as before, the same in both looks.
+- **At most** (`Entry::AtMost`): the most each tier allows, the same in both looks; no limit
+  at any tier in this slice.
+- **An effect** (`Entry::Effect`), an addition of NVForever's: the most each tier allows in
+  each look. In the Vanilla look it is Off at every tier, so taking a tier in that look turns
+  no effect on and the vanilla picture does not change; the look is Vanilla only while every
+  effect is Off, so that lowers nothing. In the Enhanced look, no limit in this slice.
+
+Once a tier has a most (the second slice), taking it lowers each row above its most to it, as a pick on the page would (rows that
+need another first, so each still takes the edit), and never turns a row up. The look is
+read from the rows before anything changes: Enhanced while any effect row is above Off, else
+Vanilla (no row holds the look since the Look row went, #5814). The Quality row reads a tier
+only while its files' rows hold and every capped row is at or under the tier's most; a
+greyed row is not asked (what it holds draws nothing, and it takes no edit). The log says
+`quality presets: Low (Enhanced look): lowered full-detail Off, …` and then `… <n> row(s)
+set, <m> lowered`. A benchmark's `--benchmark-quality` sets the same rows (a row its command
+line gives is kept), and so does a Steam Deck's first start (a capped row the INI or the
+command line already sets keeps its value).
+
+The caps proposed for the second slice, beside each line of the table ("Slice 2: …"), chosen
+conservatively [design]:
+
+- High and Very High limit nothing: they do what they did before the table, so a fresh
+  install still reads Very High.
+- Low, Medium and Steam Deck cap a row at a fresh install's value in that look where its cost
+  is not measured: what draws by default stays, anything turned up beyond it comes down.
+  Rows off in both looks (the experimental additions) are off at those tiers.
+- Below the default only where a cost is measured on more than one machine class: the GTX
+  1050 at 1920x1080 (docs/design/frame-rate-audit.md §14) and the Radeon 780M at 1280x800
+  (#5229's sweep, posted on #5197) [observed: both]. Two rows, in the Enhanced look at Low and
+  Steam Deck: the full-detail ring Off (9 x 9 +9.1 ms on the GTX 1050, +5.4 ms GPU on the
+  780M; 7 x 7 +2.0 ms GPU on the 780M) and ambient occlusion Performance at most (Quality
+  +5.1 and Performance +4.0 ms on the GTX 1050). Medium keeps the ring at 7 x 7 at most.
+- Steam Deck takes Low's caps: its GPU is of the 780M's class.
+- Each row's line in the table cites its measured cost, or says it is unmeasured.
+
+A unit test lays these caps for three rows on a table of its own, so the lowering is tested
+while `TABLE` lowers nothing.
+
+Left out (`quality::LEFT_OUT`), each with its reason: the bounce light's look, the
+tonemapping preset and the colour grade (looks, not costs), Authored materials (content),
+head tracking, feet following the ground and the sky following the clock (not costs of the
+picture), and Texture streaming (opt-in and read once at the start; it moves video memory to
+what is on screen rather than costing frame time). A unit test fails while a Graphics row is in neither list, so a row added later
+has to say what each tier does with it.
+
+Open for the maintainer (#5197's questions 2 and 4): NVForever's own values in place of
+the files', and whether the Enhanced look's Low takes its effects at their cheapest. Low and
+Medium lowered further from sweep runs on a handheld-class and a desktop GPU are #6473's
+second slice.
 
 ## The Enhanced effects row [design: #1966]
 
@@ -131,8 +195,10 @@ switch, so the INI read never reports one overridden.
 - `NVF_PLAY_TEST_QUALITY_PRESETS=<folder>` reads the preset files from that folder instead
   of the game folder.
 - `quality presets: Low, Medium, High, Very High from <folder>; 9 key(s) set rows, 32 not
-  used` at the start; `quality presets: <name> from <folder>: <n> row(s) set` when one is
-  taken; `quality presets: the Quality row reads <name>` and `… the Enhanced effects row
+  used` and `quality presets: the Look by Quality table gives 53 Graphics row(s) a value or
+  a most per tier; 7 left out` at the start; `quality presets: <name> from <folder>: <n>
+  row(s) set, <m> lowered`
+  when one is taken; `quality presets: the Quality row reads <name>` and `… the Enhanced effects row
   reads <name>` at the start and whenever it changes while the pause menu is open.
 - Smoke: `settings-quality-presets`, `settings-quality-presets-missing`,
   `settings-quality-presets-part`, `settings-enhanced-effects`.
@@ -236,7 +302,7 @@ The other fields describe work during the interval, including unrelated work:
 - `ini_write_attempts`: writes of the settings file actually made, including failed
   ones; a held change (a preset and the rows it sets) writes once (`StoreHold`, below).
 
-[design, #2248: tools/smoke/scenarios.toml] `quality-main-menu-measure` opens
+[design, #2248: tools/smoke/scenarios/] `quality-main-menu-measure` opens
 Settings from the main menu, takes all four made-up preset fixtures, and then
 edits each of the nine mapped rows alone, eight seconds apart. Stage 1 required
 the thirteen summary lines, with no frame-time limits or zero-load expectations;

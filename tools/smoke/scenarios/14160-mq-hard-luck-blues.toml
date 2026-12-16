@@ -1,0 +1,27 @@
+[[scenario]]
+name = "mq-hard-luck-blues"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/hard-luck-blues.actions.json: Hard Luck Blues (VES34Vault): the pump station, Vault 34's reactor shut down from the master override (stage 30, completed at 50)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/hard-luck-blues.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/hard-luck-blues.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VES34Vault 10.stage", equals = 10, label = "hard-luck-blues, milestone: VES34Vault 10: stage = 10" },
+  { json = "observations.?label=milestone: VES34Vault 10.var.hasquest", equals = 1.0, label = "hard-luck-blues, milestone: VES34Vault 10: var.hasquest = 1.0" },
+  { json = "observations.?label=milestone: VES34Vault 10.objective.10.displayed", equals = true, label = "hard-luck-blues, milestone: VES34Vault 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VES34Vault 20.stage", equals = 20, label = "hard-luck-blues, milestone: VES34Vault 20: stage = 20" },
+  { json = "observations.?label=milestone: VES34Vault 20.var.foundrads", equals = 1.0, label = "hard-luck-blues, milestone: VES34Vault 20: var.foundrads = 1.0" },
+  { json = "observations.?label=milestone: VES34Vault 20.objective.20.displayed", equals = true, label = "hard-luck-blues, milestone: VES34Vault 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VES34Vault 25.stage", equals = 25, label = "hard-luck-blues, milestone: VES34Vault 25: stage = 25" },
+  { json = "observations.?label=milestone: VES34Vault 25.objective.30.displayed", equals = true, label = "hard-luck-blues, milestone: VES34Vault 25: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VES34Vault 25.objective.40.displayed", equals = true, label = "hard-luck-blues, milestone: VES34Vault 25: objective.40.displayed = true" },
+  { json = "observations.?label=milestone: VES34Vault 25.var.blearnssurvivors", equals = 1.0, label = "hard-luck-blues, milestone: VES34Vault 25: var.blearnssurvivors = 1.0" },
+  { json = "observations.?label=final: VES34Vault 50.stage", equals = 50, label = "hard-luck-blues, final: VES34Vault 50: stage = 50" },
+  { json = "observations.?label=final: VES34Vault 50.done.30", equals = true, label = "hard-luck-blues, final: VES34Vault 50: done.30 = true" },
+  { json = "observations.?label=final: VES34Vault 50.done.50", equals = true, label = "hard-luck-blues, final: VES34Vault 50: done.50 = true" },
+  { json = "observations.?label=final: VES34Vault 50.completed", equals = true, label = "hard-luck-blues, final: VES34Vault 50: completed = true" },
+  { json = "observations.?label=final: VES34Vault 50.var.savedcrops", equals = 1.0, label = "hard-luck-blues, final: VES34Vault 50: var.savedcrops = 1.0" },
+  { json = "steps.*.error", count = 0, label = "hard-luck-blues: no step fails" },
+  { json = "given_errors.*", count = 0, label = "hard-luck-blues: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

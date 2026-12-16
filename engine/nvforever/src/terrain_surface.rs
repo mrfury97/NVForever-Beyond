@@ -205,7 +205,8 @@ pub enum CaptureDraw { Folded(Box<TerrainMaterial>), Single(SurfaceCaptureMateri
 /// without the normal maps, which that colour never reads, so a removed normal map (a
 /// detail dependency, which masks and rebakes the cell) cannot keep the copy from being
 /// prepared and the replacement's receipt from ever arriving. #3322: without the height maps
-/// and parallax for the same reason; the bake keeps the unshifted surface.
+/// and parallax for the same reason; the bake keeps the unshifted surface (#7342: so the
+/// parallax depth's factor goes back to its default too, and #7403's contrast).
 fn bake_copy(material: &mut TerrainMaterial) {
     let e = &mut material.extension;
     e.surface_bake = true;
@@ -217,6 +218,8 @@ fn bake_copy(material: &mut TerrainMaterial) {
     e.alpha_heights = 0;
     e.height_base = None;
     e.base_depth = 0.0;
+    e.parallax_depth = crate::terrain::TerrainParallaxDepth::default();
+    e.parallax_contrast = crate::terrain::TerrainParallaxContrast::default();
     material.base.fog_enabled = false;
     material.base.normal_map_texture = None;
 }
@@ -1403,6 +1406,7 @@ fn assemble_atlas(
         }
         if let Some(filter) = filter { filter.record(device.wgpu_device(), &mut encoder, &destination.texture, &plan.baked, plan.resolution); }
         queue.submit([encoder.finish()]);
+        crate::rtgi_volume::outside_frame_gpu();
         view.complete.store(true, Ordering::Release);
     }
 }

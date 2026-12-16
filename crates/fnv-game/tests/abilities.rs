@@ -1056,3 +1056,99 @@ fn set_object_effect_isolates_temp_clones_and_persists_base_overrides_in_session
 }
 
 mod add_spell_reentrancy;
+
+const SET_AV: u16 = 0x100F;
+const MOD_AV: u16 = 0x1010;
+const ADD_ITEM: u16 = 0x1002;
+const GET_ITEM_COUNT: u16 = 0x102F;
+const KILL_ACTOR: u16 = 0x108B;
+const RESURRECT_ACTOR: u16 = 0x108C;
+const STRENGTH: u16 = 5;
+const ENDURANCE: u16 = 7;
+
+/// A spawned Mutant (its record: S.P.E.C.I.A.L. 5, no item list, TOUGHNESS) given what
+/// #7395's capture t4b_07 gave two spawned settlers: a SetAV, a ModAV of Strength, an
+/// item and an AddSpell'd ability; then killed.
+fn given_and_killed(g: &mut Game) -> FormId {
+    let r = g.create_at(FormId(MUTANT), Some(FormId(CELL)), [0.0; 3], [0.0; 3]).unwrap();
+    g.tick();
+    assert_eq!(target(g, r, TOUGHNESS), 1.0);
+    call(g, r, SET_AV, &[code(DAMAGE_THRESHOLD), ArgValue::Value(Value::Num(7.0))]);
+    call(g, r, SET_AV, &[code(ENDURANCE), ArgValue::Value(Value::Num(9.0))]);
+    call(g, r, MOD_AV, &[code(STRENGTH), ArgValue::Value(Value::Num(3.0))]);
+    call(g, r, ADD_ITEM, &[form(HAT), ArgValue::Value(Value::Num(1.0))]);
+    call(g, r, ADD_SPELL, &[form(RAD_IMMUNITY)]);
+    assert_eq!(call(g, r, GET_BASE_AV, &[code(DAMAGE_THRESHOLD)]), 7.0);
+    assert_eq!(av(g, r, ENDURANCE), 9.0);
+    assert_eq!(av(g, r, STRENGTH), 8.0);
+    assert_eq!(call(g, r, GET_ITEM_COUNT, &[form(HAT)]), 1.0);
+    assert_eq!(target(g, r, RAD_IMMUNITY), 1.0);
+    call(g, r, KILL_ACTOR, &[]);
+    assert!(g.is_dead(r));
+    r
+}
+
+/// #7395: `ResurrectActor 0` is a full reset [observed: w6d7_38, ModAV and items; o43,
+/// #7739, SetAV Variable05 1 to 0; hypothesis: reported in #7395 from t4b_07,
+/// IsSpellTarget JasonBrightGlowSpell 1 to 0]: the SetAV,
+/// the ModAV, the added item and the added ability go; what the record gives stays.
+#[test]
+fn resurrect_actor_0_takes_back_what_scripts_gave() {
+    let f = fixture();
+    let mut g = game(&f);
+    let r = given_and_killed(&mut g);
+    let dt_record = {
+        let fresh = g.create_at(FormId(MUTANT), Some(FormId(CELL)), [0.0; 3], [0.0; 3]).unwrap();
+        call(&mut g, fresh, GET_BASE_AV, &[code(DAMAGE_THRESHOLD)])
+    };
+    call(&mut g, r, RESURRECT_ACTOR, &[ArgValue::Value(Value::Num(0.0))]);
+    g.tick();
+    assert!(!g.is_dead(r));
+    assert_eq!(call(&mut g, r, GET_BASE_AV, &[code(DAMAGE_THRESHOLD)]), dt_record, "the SetAV is gone");
+    assert_eq!(av(&mut g, r, ENDURANCE), 5.0, "the SetAV of an attribute is gone");
+    assert_eq!(av(&mut g, r, STRENGTH), 5.0, "the ModAV is gone");
+    assert_eq!(call(&mut g, r, GET_PERMANENT_AV, &[code(STRENGTH)]), 5.0);
+    assert_eq!(call(&mut g, r, GET_ITEM_COUNT, &[form(HAT)]), 0.0, "the added item is gone");
+    assert_eq!(target(&mut g, r, RAD_IMMUNITY), 0.0, "the added ability is gone");
+    assert!(!g.effects.iter().any(|e| e.target == r && e.source == FormId(RAD_IMMUNITY)));
+    assert_eq!(target(&mut g, r, TOUGHNESS), 1.0, "its record's ability stays");
+    assert_eq!(g.rolls(r), 1);
+    // Frames after do not give the ability back (AddSpell put it on the base too).
+    g.tick();
+    assert_eq!(target(&mut g, r, RAD_IMMUNITY), 0.0);
+}
+
+/// #7395: `ResurrectActor 1` keeps the actor as it was [observed: w6d7_38, ModAV and the
+/// added items kept; hypothesis: reported in #7395 from t4b_07, Variable05 2 to 2,
+/// Strength 8 to 8, Caps 131 to 131, IsSpellTarget JasonBrightGlowSpell 1 to 1]: nothing
+/// goes, and nothing is rolled again [hypothesis: observer check 7395-resurrect-actor-items-and-picks].
+#[test]
+fn resurrect_actor_1_keeps_what_scripts_gave_and_rolls_nothing() {
+    let f = fixture();
+    let mut g = game(&f);
+    let r = given_and_killed(&mut g);
+    call(&mut g, r, RESURRECT_ACTOR, &[ArgValue::Value(Value::Num(1.0))]);
+    g.tick();
+    assert!(!g.is_dead(r));
+    assert_eq!(call(&mut g, r, GET_BASE_AV, &[code(DAMAGE_THRESHOLD)]), 7.0);
+    assert_eq!(av(&mut g, r, ENDURANCE), 9.0);
+    assert_eq!(av(&mut g, r, STRENGTH), 8.0);
+    assert_eq!(call(&mut g, r, GET_ITEM_COUNT, &[form(HAT)]), 1.0);
+    assert_eq!(target(&mut g, r, RAD_IMMUNITY), 1.0);
+    assert_eq!(target(&mut g, r, TOUGHNESS), 1.0);
+    assert_eq!(g.rolls(r), 0, "not rolled again");
+    let raised = g.take_resurrections();
+    assert_eq!((raised.len(), raised[0].animate, raised[0].regenerated, raised[0].rolls), (1, true, true, 0));
+
+    // A placed leveled actor keeps its pick: no roll, its pick's abilities as they were.
+    let p = FormId(LIST_PICK_REF);
+    let pick = g.record_abilities(p);
+    for rolls in 0..8 {
+        g.extra.entry(p).or_default().rolls = rolls;
+        g.extra.get_mut(&p).unwrap().dead = true;
+        call(&mut g, p, RESURRECT_ACTOR, &[ArgValue::Value(Value::Num(1.0))]);
+        assert_eq!(g.rolls(p), rolls, "ResurrectActor 1 rolls nothing");
+    }
+    g.extra.get_mut(&p).unwrap().rolls = 0;
+    assert_eq!(g.record_abilities(p), pick);
+}

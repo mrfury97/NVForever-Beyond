@@ -1,0 +1,21 @@
+[[scenario]]
+name = "effect-shaders"
+source = "docs/spec-notes/effect-shaders.md: PlayMagicShaderVisuals draws NightkinCloakFXShader on Sunny until StopMagicShaderVisuals and effectAlienDisintegration for 2 s, which ends by itself; SetActorAlpha 0.5 and back to 1 (the test aid call:); frames at 9 s (shaders) and 14 s (alpha) in target/smoke"
+areas = ["scripts", "effect-shaders"]
+paths = [
+  "engine/nvforever/src/effect_shaders.rs", "crates/fnv-world/src/effect_shader.rs", "schemas/fnv/effects.json",
+  "engine/nvforever/src/texture_swap.rs", "engine/nvforever/src/object_anims.rs", "crates/fnv-game/src/functions/misc.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_FACE = "5:00104E85", NVF_PLAY_TEST_SCRIPT = "6:call:SunnyRef:PlayMagicShaderVisuals:0x0007EA60,7:call:SunnyRef:PlayMagicShaderVisuals:0x0005C6C0:2,12:call:SunnyRef:SetActorAlpha:0.5,16:call:SunnyRef:SetActorAlpha:1,18:call:SunnyRef:StopMagicShaderVisuals:0x0007EA60", NVF_PLAY_TEST_SHOTS = "9:effect_shaders.png,14:actor_alpha.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages"]
+run_seconds = 24
+order = [[
+  { re = 'effect shader: NightkinCloakFXShader on .* \(fill and edge, until stopped\)', label = "effect shader: the cloak on Sunny until stopped" },
+  { re = 'effect shader: NightkinCloakFXShader covers (\d+) meshes', range = [3, 100], label = "effect shader: the cloak covers Sunny's meshes" },
+  { re = 'effect shader: effectAlienDisintegration on .* \(fill and edge, for 2\.0 s\)', label = "effect shader: the alien disintegration glow for 2 s" },
+  { re = 'effect shader: effectAlienDisintegration on .* ends \(its time is up\)', label = "effect shader: the alien disintegration glow ends by itself" },
+  { re = 'actor alpha: .* 0\.50 \((\d+) meshes\)', range = [3, 100], label = "actor alpha: Sunny at 0.5" },
+  { re = 'actor alpha: .* 1\.00 \(\d+ meshes\)', label = "actor alpha: Sunny back to 1" },
+  { re = 'effect shader: NightkinCloakFXShader on .* ends \(stopped\)', label = "effect shader: the cloak stopped" },
+]]
+expect = ["effect shaders summary: 2 played, 2 ended"]

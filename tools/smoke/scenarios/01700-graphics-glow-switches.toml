@@ -1,0 +1,17 @@
+[[scenario]]
+name = "graphics-glow-switches"
+source = "docs/spec-notes/world.md §6 \"HDR and bloom\", \"Eye adaptation\" (owner 2026-10-25: the HDR effects as settings switches): the settings page's Eye adaptation and Neon glow switches, and the light glow (HDR) they need, change while the game runs, without a rendering error"
+areas = ["renderer", "graphics", "settings"]
+paths = ["engine/nvforever/src/graphics.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/post.rs", "engine/nvforever/src/eye_adapt.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:17", NVF_PLAY_TEST_SETTINGS = "11:eye-adaptation,12:neon-glow,13:glow,14:glow,15:eye-adaptation,16:neon-glow" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 19
+order = [[
+  { re = 'graphics: light glow, no eye adaptation$' },
+  { re = 'graphics: light glow, no eye adaptation, no neon glow$' },
+  { re = 'graphics: vanilla \(no engine-level improvements\)$' },
+  { re = 'graphics: light glow, no eye adaptation, no neon glow$' },
+  { re = 'graphics: light glow, no neon glow$' },
+  { re = 'graphics: light glow$' },
+]]
+forbid = [{ text = "Caught rendering error", label = "a rendering (validation) error while the HDR view's parts come and go" }]

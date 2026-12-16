@@ -66,7 +66,7 @@ pub struct Lead {
 
 #[derive(Resource)]
 pub struct NavState {
-    pub graph: NavGraph,
+    pub graph: std::sync::Arc<NavGraph>,
     pub travellers: Vec<Traveller>,
     pub show: bool,
     pub follow: bool,
@@ -77,6 +77,136 @@ pub struct NavState {
     travel_asked: bool,
     /// What building found, logged once the app's logger runs ([`log_startup`]).
     startup: Vec<(bool, String)>,
+}
+
+impl NavState {
+    /// Construct a lightweight `NavState` wrapper sharing `graph` via `Arc` (zero-copy).
+    pub(crate) fn from_graph(graph: std::sync::Arc<NavGraph>) -> Self {
+        Self {
+            graph,
+            travellers: Vec::new(),
+            show: false,
+            follow: false,
+            lead: None,
+            cam: None,
+            travel_asked: false,
+            startup: Vec::new(),
+        }
+    }
+
+    /// Exclusive mutable access to the live `NavGraph` when no transient read-only
+    /// `Phase2bNavSlot` handle is held (always `Some` outside `PlaySet::Scripts`).
+    pub fn graph_mut(&mut self) -> Option<&mut NavGraph> {
+        std::sync::Arc::get_mut(&mut self.graph)
+    }
+
+    /// Plan a deterministic navmesh path within `space` from `from` to `to` via
+    /// [`NavGraph::find_path`] (Code Mods 0.2 Phase 2B — `spatial-query.find-navmesh-path`).
+    pub fn find_navmesh_path(
+        &self,
+        space: Space,
+        from: [f32; 3],
+        to: [f32; 3],
+    ) -> Result<Vec<[f32; 3]>, String> {
+        if !from.iter().all(|v| v.is_finite()) || !to.iter().all(|v| v.is_finite()) {
+            return Err("non-finite navmesh path coordinates".to_string());
+        }
+        let path = self
+            .graph
+            .find_path(Place { space, pos: from }, Place { space, pos: to }, &PathParams::default())
+            .map_err(|e| e.to_string())?;
+        let mut points = Vec::new();
+        for leg in path.legs {
+            for pt in leg.points {
+                if points.last().copied() != Some(pt) {
+                    points.push(pt);
+                }
+            }
+        }
+        Ok(points)
+    }
+}
+
+struct ActiveNavSnapshot {
+    state: NavState,
+    space: Space,
+}
+
+/// Zero-copy thread-safe slot sharing `Arc<NavGraph>` with `Phase2bBridge` during
+/// `PlaySet::Scripts` so `spatial-query.find-navmesh-path` queries the live navmesh
+/// without cloning the ~77 MB graph AND without ever emptying `NavState::graph` for
+/// concurrent or unordered `Res<NavState>` readers (`npc_combat::fight`,
+/// `coop::replication::replicate`, etc.).
+#[derive(Resource, Default, Clone)]
+pub struct Phase2bNavSlot {
+    active: std::sync::Arc<std::sync::RwLock<Option<ActiveNavSnapshot>>>,
+}
+
+impl Phase2bNavSlot {
+    /// Build the thread-safe `NavPathProvider` callback backed by this slot.
+    pub fn provider(&self) -> nvf_play::codemod_p2b::NavPathProvider {
+        let active = self.active.clone();
+        std::sync::Arc::new(move |from, to| {
+            let guard = active
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(snap) = guard.as_ref() else {
+                return Ok(Vec::new());
+            };
+            snap.state.find_navmesh_path(snap.space, from, to)
+        })
+    }
+
+    pub(crate) fn publish(&self, nav: &NavState, space: Space) {
+        let mut guard = self
+            .active
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(ActiveNavSnapshot {
+            state: NavState::from_graph(std::sync::Arc::clone(&nav.graph)),
+            space,
+        });
+    }
+
+    pub(crate) fn clear(&self) {
+        let mut guard = self
+            .active
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = None;
+    }
+}
+
+/// Register the live navmesh pathfinder callback on `Phase2bBridge` at startup.
+pub fn install_phase2b_nav_provider(
+    bridge: Option<Res<nvf_play::codemod_p2b::Phase2bBridge>>,
+    slot: Res<Phase2bNavSlot>,
+) {
+    if let Some(bridge) = bridge {
+        bridge.set_nav_path_provider(Some(slot.provider()));
+    }
+}
+
+/// Publish an `Arc` handle to `NavState::graph` into `Phase2bNavSlot` right before
+/// `PlaySet::Scripts` (O(1) refcount bump; `nav.graph` stays live and non-empty).
+pub fn publish_phase2b_nav_graph(
+    nav: Res<NavState>,
+    slot: Res<Phase2bNavSlot>,
+    location: Option<Res<nvf_play::Location>>,
+    world: Res<WorldData>,
+    streamer: Res<Streamer>,
+) {
+    let space = match location {
+        Some(loc) => loc.interior.map(Space::Interior).unwrap_or(Space::World(loc.world)),
+        None => drawn_space(&world, &streamer),
+    };
+    slot.publish(&nav, space);
+}
+
+/// Drop the transient `Arc<NavGraph>` handle in `Phase2bNavSlot` immediately after
+/// `PlaySet::Scripts` so `residents::drive` gets zero-copy `&mut NavGraph` access.
+pub fn clear_phase2b_nav_graph(slot: Res<Phase2bNavSlot>) {
+    slot.clear();
 }
 
 pub(crate) fn space_of_cell(world: &WorldData, cell: u32) -> Option<Space> {
@@ -217,7 +347,7 @@ impl NavState {
                 });
             }
         }
-        Ok(NavState { graph, travellers, show, follow, lead: None, cam: None, travel_asked: false, startup })
+        Ok(NavState { graph: std::sync::Arc::new(graph), travellers, show, follow, lead: None, cam: None, travel_asked: false, startup })
     }
 
     /// No nav graph: split screen's player 2's game is a
@@ -229,7 +359,7 @@ impl NavState {
     /// navmesh view is asked for there (main.rs).
     pub fn without_graph() -> NavState {
         let startup = vec![(true, "nav: no graph in player 2's game of split screen (a co-op guest: the host's AI walks the actors)".to_string())];
-        NavState { graph: NavGraph::default(), travellers: Vec::new(), show: false, follow: false, lead: None, cam: None, travel_asked: false, startup }
+        NavState { graph: std::sync::Arc::new(NavGraph::default()), travellers: Vec::new(), show: false, follow: false, lead: None, cam: None, travel_asked: false, startup }
     }
 }
 
@@ -598,14 +728,19 @@ fn step_motion(step: Vec2, turned: f32, heading: f32, scale: f32, dt: f32, movin
     }
     let speed = if dt > 0.0 && moving { step.length() / dt } else { 0.0 };
     let velocity = if strafe && speed > 0.0 {
-        // The step in the body's axes (x right, y forward; heading 0 faces +y).
-        let (s, c) = heading.sin_cos();
-        let v = step / dt / scale;
-        [v.x * c - v.y * s, v.x * s + v.y * c]
+        body_velocity(step / dt, heading, scale)
     } else {
         [0.0, speed / scale]
     };
     Some((velocity, if dt > 0.0 { -turned / dt } else { 0.0 }))
+}
+
+/// A velocity in game axes (units a second, x east, y north) in a body's own axes and
+/// `scale` (x right, y forward; heading 0 faces +y), as the locomotion takes it.
+pub(crate) fn body_velocity(v: Vec2, heading: f32, scale: f32) -> [f32; 2] {
+    let (s, c) = heading.sin_cos();
+    let v = v / scale;
+    [v.x * c - v.y * s, v.x * s + v.y * c]
 }
 
 /// `--follow-npc`: the camera behind the first traveller, a little above, looking at it.
@@ -760,5 +895,190 @@ mod tests {
             let t = Transform::from_rotation(Quat::from_rotation_z(-h));
             assert!((tr_heading(&t) - h).abs() < 1e-5, "{h}");
         }
+    }
+
+    #[test]
+    fn phase2b_nav_slot_shares_arc_without_emptying_navgraph_for_concurrent_readers() {
+        use fnv_nav::{NavMeshRecord, Triangle};
+        use nvf_play::codemod_p2a::fnv_codemod::phase2b::Phase2bHost;
+
+        let cell = 0x0001_0001u32;
+        let space = Space::Interior(cell);
+        let mesh = NavMeshRecord {
+            form_id: 0x0002_0001,
+            vertices: vec![
+                [0.0, 0.0, 0.0],
+                [200.0, 0.0, 0.0],
+                [200.0, 200.0, 0.0],
+                [0.0, 200.0, 0.0],
+            ],
+            triangles: vec![
+                Triangle {
+                    v: [0, 1, 2],
+                    edges: [-1, -1, 1],
+                    flags: 0,
+                    cover: 0,
+                },
+                Triangle {
+                    v: [0, 2, 3],
+                    edges: [0, -1, -1],
+                    flags: 0,
+                    cover: 0,
+                },
+            ],
+            ..Default::default()
+        };
+        let graph = NavGraph::assemble(&[(&mesh, Some(cell), Some(space))]);
+        assert_eq!(graph.tris.len(), 2);
+
+        let mut nav = NavState::from_graph(std::sync::Arc::new(graph));
+        let slot = Phase2bNavSlot::default();
+        let bridge = nvf_play::codemod_p2b::Phase2bBridge::default();
+        bridge.set_nav_path_provider(Some(slot.provider()));
+
+        // Before publish: cleanly returns empty path, and `nav.graph` is live.
+        assert_eq!(
+            bridge.find_navmesh_path([20.0, 20.0, 0.0], [180.0, 180.0, 0.0]),
+            Ok(Vec::new())
+        );
+        assert_eq!(nav.graph.tris.len(), 2);
+
+        // While published (during PlaySet::Scripts): BOTH `Phase2bBridge::find_navmesh_path`
+        // AND any concurrent/unordered `Res<NavState>` reader (`npc_combat::fight`,
+        // `coop::replication::replicate`) observe the full non-empty 2-triangle `NavGraph`!
+        slot.publish(&nav, space);
+        assert_eq!(
+            nav.graph.tris.len(),
+            2,
+            "NavState::graph must NEVER be emptied while Phase2bNavSlot is active"
+        );
+        let pts = bridge
+            .find_navmesh_path([20.0, 20.0, 0.0], [180.0, 180.0, 0.0])
+            .expect("live navmesh path should succeed");
+        assert!(pts.len() >= 2, "expected start/end waypoints, got {pts:?}");
+        assert!((pts[0][0] - 20.0).abs() < 1.0 && (pts[0][1] - 20.0).abs() < 1.0);
+        let last = pts.last().copied().unwrap();
+        assert!((last[0] - 180.0).abs() < 1.0 && (last[1] - 180.0).abs() < 1.0);
+
+        // After clear: slot is empty, `nav.graph` still intact, and `graph_mut()` succeeds
+        // with strong_count == 1 (zero-copy exclusive access for `residents::drive`).
+        slot.clear();
+        assert_eq!(nav.graph.tris.len(), 2);
+        assert!(
+            nav.graph_mut().is_some(),
+            "clear_phase2b_nav_graph must restore exclusive Arc ownership for residents::drive"
+        );
+        assert_eq!(
+            bridge.find_navmesh_path([20.0, 20.0, 0.0], [180.0, 180.0, 0.0]),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn phase2b_nav_schedule_preserves_non_empty_graph_for_npc_combat_and_coop_readers() {
+        use fnv_nav::{NavMeshRecord, Triangle};
+        use nvf_play::codemod_p2a::fnv_codemod::phase2b::Phase2bHost;
+        use nvf_play::PlaySet;
+
+        #[derive(Resource, Default)]
+        struct ObservedCounts {
+            coop_tris: Vec<usize>,
+            npc_combat_tris: Vec<usize>,
+            codemod_waypoints: Vec<usize>,
+            residents_got_mut: Vec<bool>,
+        }
+
+        let cell = 0x0001_0001u32;
+        let space = Space::Interior(cell);
+        let mesh = NavMeshRecord {
+            form_id: 0x0002_0001,
+            vertices: vec![
+                [0.0, 0.0, 0.0],
+                [200.0, 0.0, 0.0],
+                [200.0, 200.0, 0.0],
+                [0.0, 200.0, 0.0],
+            ],
+            triangles: vec![
+                Triangle {
+                    v: [0, 1, 2],
+                    edges: [-1, -1, 1],
+                    flags: 0,
+                    cover: 0,
+                },
+                Triangle {
+                    v: [0, 2, 3],
+                    edges: [0, -1, -1],
+                    flags: 0,
+                    cover: 0,
+                },
+            ],
+            ..Default::default()
+        };
+        let graph = NavGraph::assemble(&[(&mesh, Some(cell), Some(space))]);
+
+        let mut app = App::new();
+        app.configure_sets(
+            Update,
+            (
+                PlaySet::Input,
+                PlaySet::Physics,
+                PlaySet::Activation,
+                PlaySet::Scripts,
+                PlaySet::Ui,
+                PlaySet::Sync,
+            )
+                .chain(),
+        );
+        app.insert_resource(NavState::from_graph(std::sync::Arc::new(graph)))
+            .init_resource::<Phase2bNavSlot>()
+            .init_resource::<nvf_play::codemod_p2b::Phase2bBridge>()
+            .init_resource::<ObservedCounts>()
+            .add_systems(Startup, install_phase2b_nav_provider)
+            .add_systems(
+                Update,
+                (
+                    // Mirrors `nav::publish_phase2b_nav_graph` before `PlaySet::Scripts`.
+                    (move |nav: Res<NavState>, slot: Res<Phase2bNavSlot>| {
+                        slot.publish(&nav, space);
+                    })
+                    .after(PlaySet::Activation)
+                    .before(PlaySet::Scripts),
+                    // Mirrors `PlaySet::Scripts` code-mod query.
+                    (|bridge: Res<nvf_play::codemod_p2b::Phase2bBridge>,
+                      mut obs: ResMut<ObservedCounts>| {
+                        let pts = bridge
+                            .find_navmesh_path([20.0, 20.0, 0.0], [180.0, 180.0, 0.0])
+                            .expect("codemod navmesh query must succeed");
+                        obs.codemod_waypoints.push(pts.len());
+                    })
+                    .in_set(PlaySet::Scripts),
+                    // Mirrors `coop::replication::replicate`: ONLY `.after(PlaySet::Physics)`!
+                    (|nav: Res<NavState>, mut obs: ResMut<ObservedCounts>| {
+                        obs.coop_tris.push(nav.graph.tris.len());
+                    })
+                    .after(PlaySet::Physics),
+                    // Mirrors `npc_combat::fight`: ONLY `.after(PlaySet::Scripts)`!
+                    (|nav: Res<NavState>, mut obs: ResMut<ObservedCounts>| {
+                        obs.npc_combat_tris.push(nav.graph.tris.len());
+                    })
+                    .after(PlaySet::Scripts),
+                    // Mirrors `clear_phase2b_nav_graph` before `residents::drive`.
+                    clear_phase2b_nav_graph.after(PlaySet::Scripts),
+                    // Mirrors `residents::drive` calling `nav.graph_mut()`.
+                    (|mut nav: ResMut<NavState>, mut obs: ResMut<ObservedCounts>| {
+                        obs.residents_got_mut.push(nav.graph_mut().is_some());
+                    })
+                    .after(clear_phase2b_nav_graph),
+                ),
+            );
+
+        for _ in 0..3 {
+            app.update();
+        }
+        let obs = app.world().resource::<ObservedCounts>();
+        assert_eq!(obs.coop_tris, vec![2, 2, 2], "coop::replication must always see full NavGraph");
+        assert_eq!(obs.npc_combat_tris, vec![2, 2, 2], "npc_combat::fight must always see full NavGraph");
+        assert!(obs.codemod_waypoints.iter().all(|&n| n >= 2), "codemod find_navmesh_path must return waypoints");
+        assert_eq!(obs.residents_got_mut, vec![true, true, true], "residents::drive must get zero-copy &mut NavGraph");
     }
 }

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pause-mods-added-load"
+source = "issue #2944: the second half: --load the save pause-mods-added-save made, with MCM and Just Assorted Mods added since. MCM's quest is start-game-enabled and the save has no entry for it; the load starts it, as a new game does, so its GameMode and MenuMode blocks run and its window opens on the Mods page (the owner's saves of 2026-11-11 to 13 loaded with MCM's quest stopped and the page empty)"
+note = "needs MCM and Just Assorted Mods in Data, as pause-mods-page-jam; pause_mods.png shows the page"
+areas = ["ui", "menus", "scripts", "save"]
+paths = ["engine/nvf-play/src/tiles/mods.rs", "engine/nvf-play/src/script.rs", "crates/fnv-game/src/game.rs"]
+env = { NVFOREVER_HOME = "mcm-added-home", NVF_PLAY_TEST_PAUSE = "10:24", NVF_PLAY_TEST_PAUSE_MENU = "11:mods,16:shot,18:back", NVF_PLAY_TEST_CONSOLE = "8:PrintC \"nvf mcm running %g\" (GetQuestRunning MCM);8.5:close" }
+args = ["--play", "--load", "smoke-no-mcm", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "The Mod Configuration Menu.esp", "JustAssortedMods.esp"]
+data_files = ["JustAssortedMods.esp"]
+run_seconds = 26
+expect = [
+  { re = 'load: restored .*smoke-no-mcm\.nvfsave', label = "the save from before MCM is loaded" },
+  { text = "nvf mcm running 1", label = "MCM's start-game-enabled quest runs after the load" },
+  { text = "tiles: MCM's window is open on the Mods page", label = "MCM's window opens on the save from before MCM" },
+  { text = "MCM's window did not open", count = 0, label = "no click is lost" },
+]
+order = [["load: restored", "nvf mcm running 1", "pause menu: mods page", "tiles: MCM's window is open", "pause menu: mods page closed"]]

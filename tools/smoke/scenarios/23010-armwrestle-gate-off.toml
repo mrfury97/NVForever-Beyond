@@ -1,0 +1,18 @@
+[[scenario]]
+name = "armwrestle-gate-off"
+source = "Arm wrestling is an Extra co-op game (engine/nvf-play/src/extra_games.rs), off by default: in the Prospector Saloon with the row never turned on no table or chairs are made, nothing is found or offered, and the player cannot sit where they would be"
+areas = ["minigames", "furniture", "coop"]
+paths = ["crates/fnv-game/src/armwrestle_table.rs", "engine/nvf-play/src/armwrestle.rs", "engine/nvf-play/src/extra_games.rs"]
+env = { NVFOREVER_HOME = "armwrestle-gate-off-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "1:350:190:3457,3:315:260:3457", NVF_PLAY_TEST_LOOK = "4:0:-20,5.5:0:-45", NVF_PLAY_TEST_ACTIVATE = "8", NVF_PLAY_TEST_ARMWRESTLE = "9:2" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { text = "arm wrestle: the extra co-op games are off; the table is not made", count = 1, label = "off: said once" },
+]
+forbid = [
+  { re = 'armwrestle: made ', label = "no table or chair is made while the games are off" },
+  { text = "arm wrestle: the table found", label = "no table is found" },
+  { text = "arm wrestle: seated on chair", label = "no chair to sit on" },
+  { text = "armwrestle: GSSettlerCM is called", label = "the settler is not called to a table" },
+]
+note = "Checks that with the Extra co-op games off (the default) the arm wrestling table is not made and sitting nowhere starts a match."

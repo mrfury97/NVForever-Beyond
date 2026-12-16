@@ -1,0 +1,22 @@
+[[scenario]]
+name = "dialogue-zoom-own-body"
+source = "docs/design/dialogue-play.md §8.8 (the player's own body and view): the body drawn in first person (--first-person-body) is not seen in the close-up, from the frame the zoom is wanted until it has eased out (#6134)"
+note = "As dialogue-zoom with --first-person-body, in first person. The hide line comes in the zoom's first frame, so before the ease in ends; the line giving the body back comes in the frame the zoom is all the way out, the same frame as the field of view's line, so the two are not ordered. Shot own_body_settled.png: no chest, arms or legs of the player in the close-up"
+areas = ["dialogue", "camera", "player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-play/src/dialogue_zoom.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_TALK = "11:GSChetRef=", NVF_PLAY_TEST_TALK_DELAY = "4", NVF_PLAY_TEST_SHOTS = "14:own_body_settled.png" }
+args = ["--cell", "GSGeneralStore", "--play", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75", "--first-person-body"]
+run_seconds = 40
+order = [[
+  { text = "player body: the dialogue zoom hides the body drawn in first person", label = "the body drawn in first person goes as the close-up starts" },
+  { re = 'dialogue zoom: in on \S+ \(its head as drawn\)', label = "the close-up is in, the body hidden" },
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation ends" },
+  { text = "player body: the dialogue zoom no longer hides the body drawn in first person", label = "the body is drawn again once the zoom is out" },
+], [
+  { re = 'dialogue: conversation with GSChetRef ended', label = "the conversation with Chet ends" },
+  { re = 'dialogue zoom: out from \d+ units: the view is back at vertical (?P<n>[\d.]+)°', range = [59.8, 59.8], label = "the field of view is given back" },
+]]
+expect = [
+  { text = "player body: the dialogue zoom hides the body drawn in first person", count = 1, label = "hidden once in the one conversation, without flicker" },
+  { text = "player body: the dialogue zoom no longer hides the body drawn in first person", count = 1, label = "given back once" },
+]

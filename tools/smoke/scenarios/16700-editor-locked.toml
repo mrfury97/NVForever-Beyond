@@ -1,0 +1,12 @@
+[[scenario]]
+name = "editor-locked"
+source = "owner 2026-11-01 (docs/design/editor.md §21.2): editor mode is locked behind editor=1 in NVForever.ini; without it the console says how to turn it on"
+areas = ["editor"]
+paths = ["engine/nvf-play/src/editor.rs"]
+env = { NVFOREVER_HOME = "editor-home-locked", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "16:editor;16.5:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 19
+expect = [
+  "editor: Editor mode is locked: add editor=1 under [Settings] in NVForever.ini",
+  { re = 'editor: on', count = 0, label = "and it stays off" },
+]

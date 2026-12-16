@@ -1,0 +1,13 @@
+[[scenario]]
+name = "incinerator-hurts-player"
+source = "owner's playtest list 7 items 29 and 19: an NPC's Incinerator did the player no harm, nor did mines: its damage is in its explosion (NVIncineratorFireBurst, 20 within 212), and blasts never reached the player, who has no hit volume (combat.rs view)"
+note = "God mode, the player put 500 units in front of Cook-Cook (FiendCookCookRef 000F5704), who draws his Incinerator (actors.md §9.3) and fires at the player; the flame globs' blasts now catch the player"
+areas = ["combat"]
+paths = ["engine/nvf-play/src/combat.rs", "crates/fnv-combat/src/projectile.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "5:moveto:player:0x000F5704:0:500:0,6:combat:0x000F5704:player" }
+args = ["--cell", "Goodsprings", "--pos=-43200,73000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 40
+expect = [
+  { re = 'combat: explosion NVIncineratorFireBurst at', label = "the Incinerator's flame globs burst" },
+  { re = 'combat: blast NVIncineratorFireBurst on 0x00000014 at \d+', label = "a burst catches the player" },
+]

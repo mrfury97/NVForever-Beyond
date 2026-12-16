@@ -64,7 +64,7 @@ fn draw_art(size: u32, atlas: Option<bool>, page: PageArt, tga: bool) -> Drawn {
         let mut view = StatsView { reputation: matches!(page, PageArt::Reputation), ..Default::default() }; let mut snap = Snapshot::default();
         match page {
             PageArt::List => snap.skills.push(Row { name: "Owned skill".into(), icon: Some(path.clone()), ..default() }),
-            PageArt::Reputation => { snap.standings.push(Standing { form: fnv_sim::FormId(1), name: "Owned town".into(), title: "Known", fame: 0.0, infamy: 0.0, icon: Some(path.clone()) }); }
+            PageArt::Reputation => { snap.standings.push(Standing { form: fnv_sim::FormId(1), name: "Owned town".into(), title: "Known".into(), fame: 0.0, infamy: 0.0, icon: Some(path.clone()) }); }
             PageArt::Karma => snap.karma = Some((0.0, "Neutral", "owned")),
         }
         commands.spawn(Node::default()).with_children(|p| match page {

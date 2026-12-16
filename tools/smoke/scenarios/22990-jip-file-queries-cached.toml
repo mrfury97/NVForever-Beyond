@@ -1,0 +1,19 @@
+[[scenario]]
+name = "jip-file-queries-cached"
+source = "[design] #7585: RefreshAnimData rescans the actor's animation folders, reading chances.txt only where the listing has one (nvse_anim_folders::scan_folder_listing); ModelHasBlock's file fallback keeps each (mesh, name) answer until the read roots change (nif_blocks::mesh_file_has_block); StewieGetValue reads a kept merged INI map (ModFiles::stewie_merged)"
+note = "Vanilla Data has no AnimGroupOverride folders and no Stewie INIs. This pins the commands' results, not the chances.txt partition, which needs a fixture home with an AnimGroupOverride folder holding a chances.txt (none exists in tools/smoke/fixtures). Ringo's base is a base form, so ModelHasBlock takes the file fallback. Whether its model names 'Bip01 Head' is data [hypothesis], so only 'same answer twice' is checked"
+areas = ["scripts", "extender", "actors"]
+paths = ["crates/fnv-game/src/nvse_anim_folders.rs", "crates/fnv-game/src/nif_blocks.rs", "crates/fnv-game/src/stewie_inis.rs", "crates/fnv-game/src/mod_files.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_CONSOLE = "9:RingoRef.MoveTo player 0 200 0;10:PrintC \"nvf refresh %g\", (RingoRef.RefreshAnimData);11:PrintC \"nvf set %g\", (RingoRef.SetActorAnimationPath 0 1 \"characters\\_male\\locomotion\\mtidle.kf\");12:PrintC \"nvf mhb %g %g %g\", (ModelHasBlock (RingoRef.GetBaseObject) \"Bip01 Head\"), (ModelHasBlock (RingoRef.GetBaseObject) \"Bip01 Head\"), (ModelHasBlock (RingoRef.GetBaseObject) \"nvf_no_such_block\");12.5:PrintC \"nvf stew %g %g\", (StewieGetValue \"bNvfNoSuchKey:Tweaks\"), (StewieGetValue \"bNvfNoSuchKey:Tweaks\");13:close" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice"]
+run_seconds = 16
+expect = [
+  { re = 'script: print "nvf refresh 0"', label = "RefreshAnimData runs and gives 0 (nvse_unlisted.rs refreshanimdata)" },
+  { re = 'script: print "nvf set 1"', label = "after the rescan the kNVSE setter still finds the file" },
+  { re = 'anim paths: 00104C7D plays 1 replaced move', label = "and Ringo plays the replaced Idle (as knvse-anim-replace)" },
+  { re = 'script: print "nvf mhb ([01]) \1 0"', label = "ModelHasBlock's file answer is the same from the cache; a name the file lacks is 0" },
+  { re = 'script: print "nvf stew 0 0"', label = "a key no Stewie INI has gives 0, from the read and from the kept map" },
+]
+forbid = [
+  { re = 'script error in ', label = "no script error" },
+]

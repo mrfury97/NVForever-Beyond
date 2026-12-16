@@ -1,0 +1,17 @@
+[[scenario]]
+name = "main-menu-no-3d"
+source = "#4918 (player report R-5NDGPRFB): the main menu draws no 3D behind its slideshow; the world camera over the held new game is off while it is open (engine/nvforever/src/menu_view.rs) and on again once New Game closes it, with no render error. On the bench (RTX 4070, 2026-11-28) the menu's private memory went from 2.42-2.45 GB to 1.94 GB and its GPU memory from 1.93-2.02 GB to 1.65-1.69 GB"
+areas = ["main-menu"]
+paths = ["engine/nvforever/src/menu_view.rs"]
+env = { NVFOREVER_HOME = "menu-no-3d-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MAIN_MENU = "6:new", NVF_PLAY_TEST_INTRO_SKIP = "8" }
+args = ["--play", "--menu", "--no-voice"]
+run_seconds = 20
+expect = [
+  { text = "main menu: 3D view off (1 cameras)", label = "the world camera is off behind the menu" },
+  { text = "main menu: 3D view on again (1 cameras)", label = "New Game switches it on again" },
+  "intro: the opening begins",
+]
+order = [["main menu: 3D view off (1 cameras)", "main menu: New Game", "main menu: 3D view on again (1 cameras)", "intro: the opening begins"]]
+forbid = [
+  { re = 'ERROR .*(InvalidViewQuery|panic)', label = "no render error when the 3D view comes back" },
+]

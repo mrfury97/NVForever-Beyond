@@ -1,0 +1,27 @@
+[[scenario]]
+name = "stick-vigor-pad"
+source = "issue #2313: with a controller the left stick raises and lowers the Vigor Tester's attribute and chooses its review row, as the menu file's increase_value/decrease_value tiles (the left stick's picture) say; the D-pad on an attribute page too (pad.rs menu_stick, menu_keys)"
+note = "Controller chosen in the settings at 2 s; the Vigor Tester opened at 7 s. RT turns to Strength (10 s); the left stick right raises it (12.5 s), a push held a second raises it once more and does not repeat (13.5 s), left lowers it (15.5 s), D-pad right raises it again (16.5 s). The vigor aid turns to the review page (12 s after the menu opened); the stick down chooses a row (26 s) and right raises it (27 s). Before the fix no stick push changed a value"
+areas = ["chargen", "vigor", "menus", "controller"]
+paths = ["engine/nvf-play/src/pad.rs", "engine/nvf-play/src/chargen/vigor*"]
+env = { NVFOREVER_HOME = "stick-vigor-pad-home", NVF_PLAY_TEST_PAUSE = "1:4", NVF_PLAY_TEST_SETTINGS = "2:device:Controller", NVF_PLAY_TEST_SCRIPT_MENUS = "off", NVF_PLAY_TEST_SCRIPT = "7:menu:1074", NVF_PLAY_TEST_VIGOR = "12:page:review", NVF_PLAY_TEST_KEYS = "10:pad-RT,12.5:pad-Left Stick Right,13.5:pad-Left Stick Right:1.0,15.5:pad-Left Stick Left,16.5:pad-D-Pad Right,26:pad-Left Stick Down,27:pad-Left Stick Right" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 30
+expect = [
+  { text = "test aid: real input Stick(Right) pressed", count = 3, label = "three left-stick pushes right" },
+  { text = "test aid: real input Pad(DPadRight) pressed", count = 1, label = "one D-pad right press" },
+  { re = 'vigor tester: Strength \d+, \d+ points remaining \(key\)', count = 4, label = "four Strength changes: the held push is one step" },
+]
+order = [[
+  { re = 'vigor tester: page Strength \(sequence \w+, key\)', label = "RT turns to Strength" },
+  { text = "vigor tester: Strength 6, 4 points remaining (key)", label = "the stick right raises Strength" },
+  { text = "vigor tester: Strength 7, 3 points remaining (key)", label = "a held push raises it once" },
+  { text = "vigor tester: Strength 6, 4 points remaining (key)", label = "the stick left lowers it" },
+  { text = "vigor tester: Strength 7, 3 points remaining (key)", label = "the D-pad right raises it on the attribute page" },
+  { re = 'vigor tester: page Review', label = "the review page" },
+  { re = 'vigor tester: row \w+ chosen \(key\)', label = "the stick down chooses a row" },
+  { re = 'vigor tester: \w+ \d+, 2 points remaining \(key\)', label = "the stick right raises the chosen row" },
+]]
+forbid = [
+  { text = "vigor tester: Strength 8", label = "a held push repeating" },
+]

@@ -6,9 +6,9 @@
 //! docs/spec-notes/jip-physics-13.md].
 //!
 //! The engine's physics answers through a view of the references the scripts asked about
-//! ([`Game::phys_watched`], [`Game::set_phys_view`]): a reference's first ask finds
-//! nothing and the view follows from the next frame [hypothesis: as the node functions'
-//! scene mirror, `crate::nif_blocks`]. What scripts change goes to the engine as requests
+//! ([`Game::phys_watched`], [`Game::set_phys_view`]); a reference's first ask is answered
+//! at once by the engine's lent answerer (`crate::phys_ask`, #7900), and without one it
+//! finds nothing and the view follows from the next frame. What scripts change goes to the engine as requests
 //! ([`Game::take_phys_requests`]).
 
 use crate::game::{Game, RunCtx};
@@ -261,7 +261,13 @@ impl Game<'_> {
     }
 
     fn view(&mut self, r: FormId) -> Option<&PhysView> {
-        self.other.jip13.watched.insert(r);
+        // The first question about `r`: the engine's answerer, when one is lent, tells its
+        // physics now, so the answer does not wait for the next frame (#7900).
+        if self.other.jip13.watched.insert(r) && !self.other.jip13.views.contains_key(&r) {
+            if let Some(Some(v)) = crate::phys_ask::view(r) {
+                self.other.jip13.views.insert(r, v);
+            }
+        }
         self.other.jip13.views.get(&r)
     }
 

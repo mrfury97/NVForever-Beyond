@@ -663,6 +663,34 @@ mod tests {
         assert_eq!(idle_clips(Stance::Stand), [r"locomotion\mtidle.kf", "mtidle.kf"]);
     }
 
+    /// #7866: every weapon kind's standing movement looks for its own clip first, then the
+    /// unarmed ones, ending with the first-person folder's `locomotion\mt{,fast}<dir>.kf`
+    /// (the folder has movement clips only for `1hp` and `1hm` [documented: animation.md
+    /// §9.5]), so a two-handed weapon's arms rig always has a movement clip to play.
+    #[test]
+    fn every_weapon_kind_falls_back_to_the_unarmed_movement() {
+        for p in ["1hp", "1hm", "h2h", "2hr", "2ha", "2hh", "2hm", "2hl", "1gt", "1md", "1lm"] {
+            for fast in [false, true] {
+                let f = if fast { "fast" } else { "" };
+                for dir in [Dir::Forward, Dir::Backward, Dir::Left, Dir::Right] {
+                    let d = dir.name();
+                    let c = move_clips(Stance::Stand, false, fast, dir, Some(p));
+                    assert_eq!(c[0], format!(r"locomotion\{p}{f}{d}.kf"), "{p} {d} {fast}: its own first");
+                    assert_eq!(c.last().unwrap(), &format!(r"locomotion\mt{f}{d}.kf"), "{p} {d} {fast}: the first-person unarmed clip last");
+                    assert!(c.contains(&format!(r"locomotion\male\mt{f}{d}.kf")), "{p} {d} {fast}: the third-person unarmed clip");
+                }
+            }
+            // Sneaking the posture's own clip follows the weapon's.
+            assert_eq!(move_clips(Stance::Sneak, false, true, Dir::Forward, Some(p)), [format!("sneak{p}fastforward.kf"), "sneakmtfastforward.kf".into(), "sneakmtforward.kf".into()]);
+        }
+        // The two-handed guns walking ahead in first person: no clip of their own there,
+        // so `locomotion\mtforward.kf`, the clip a holstered weapon walks with.
+        for p in ["2hr", "2ha", "2hh"] {
+            assert_eq!(move_clips(Stance::Stand, false, false, Dir::Forward, Some(p)), [format!(r"locomotion\{p}forward.kf"), r"locomotion\male\mtforward.kf".into(), r"locomotion\mtforward.kf".into()]);
+        }
+        assert_eq!(move_clips(Stance::Stand, false, false, Dir::Forward, None), [r"locomotion\male\mtforward.kf", r"locomotion\mtforward.kf"]);
+    }
+
     #[test]
     fn weapon_files() {
         assert_eq!(aim_clips(Stance::Sneak, "1hp", Aim::Up, false), ["sneak1hpaimup.kf", "1hpaimup.kf"]);

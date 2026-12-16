@@ -1,0 +1,30 @@
+[[scenario]]
+name = "tiles-repair-services"
+source = "[design] repair.md section 3.1, issue #1468: the vendor's repair services menu from its file, its rows, labels, cards, buttons and blur, the model's rules and sounds unchanged; the worn weapons of repair-services"
+note = "The points are the capture's at 1280x720, rows at x 528, y 226 and 278 in tile units [observed: private job run07_repair_services], the buttons added up from their parents [hypothesis until a run of the clicks: Repair All 1263:238, Done 1314:285]. The pointer comes onto the second row, clicks the first to choose it and again to repair it; that leaves too few caps for what is left, so a click on Repair All acts on nothing, and Done closes. The aid's keys move the selection between. All aids use the start clock. Shots: the open menu, the second row chosen, the figures after a repair."
+areas = ["ui", "repair", "menus"]
+paths = ["engine/nvf-play/src/tiles/repair_services_menu.rs", "engine/nvf-play/src/tiles/repair_cards.rs", "engine/nvf-play/src/tiles/list.rs", "engine/nvf-play/src/tiles/item_menu.rs", "engine/nvf-play/src/tiles/input.rs", "engine/nvf-play/src/tiles/draw.rs", "engine/nvf-play/src/tiles/mod.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/tiles/vanilla.rs", "engine/nvf-play/src/repair.rs", "crates/fnv-game/src/repair.rs", "engine/nvforever/src/imagespace.rs"]
+env = { NVF_PLAY_AIDS_FROM_SCRIPTS = "0", NVF_PLAY_TEST_TILE_MENUS = "RepairServicesMenu", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "10:call:player:AddItem:Caps001:150,10.2:call:player:AddItemHealthPercent:WeapNV9mmPistol:1:0.35,10.4:call:player:AddItemHealthPercent:WeapNVVarmintRifle:1:0.34,10.6:call:player:AddItem:WeapNVStraightRazor:1,11:call:RaulREF:ShowRepairMenu", NVF_PLAY_TEST_POINTER = "14:528:226,15:528:278,16:528:226:click,18:528:226:click,22:1263:238,22.5:1263:238:click,24:1314:285,24.5:1314:285:click,25:off", NVF_PLAY_TEST_REPAIR = "20:down,21:up", NVF_PLAY_TEST_SHOTS = "13:tiles_repair_open.png,15.5:tiles_repair_row.png,19:tiles_repair_repaired.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 29
+expect = [
+  { re = 'tiles: \[UI\] TileMenus=RepairServicesMenu .*RepairServicesMenu drawn from tiles', label = "opt-in switch" },
+  { re = 'tiles: RepairServicesMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\)', label = "file with code rows" },
+  { text = "RepairServicesMenu drawn by hand:", count = 0, label = "complete file" },
+  { re = 'tiles: RepairServicesMenu drawn from tiles: 2 rows, [0-2] ready; selected "(9mm Pistol|Varmint Rifle)"', label = "the two worn weapons, the razor at full condition not" },
+  { text = "tiles: RepairServicesMenu Select(0) on its tiles", count = 1, label = "a click on another row chooses it" },
+  { text = "tiles: RepairServicesMenu Repair on its tiles", count = 1, label = "a click on the selected row repairs it, once" },
+  { re = 'repair menu: repaired 9mm Pistol 35% -> \d+% for \d+ caps', label = "the model repairs on a tiled menu" },
+  { text = "ui sounds: repair services row or button picked: UIRepairWeapon", label = "with the model's sound" },
+  { text = "tiles: RepairServicesMenu All on its tiles", count = 0, label = "a Repair All that cannot be paid takes no click" },
+  { text = "tiles: RepairServicesMenu Done on its tiles", count = 1, label = "Done closes it, once" },
+  "repair menu: done",
+  "repair menu: closed",
+  { re = 'tiles: RepairServicesMenu drawn from tiles: .*repair all ready false \(\d+ caps\)', label = "the total goes with Repair All" },
+  "tile menu blur: RepairServicesMenu radius 3",
+  "tile menu blur: off",
+  { text = "tiles: RepairServicesMenu Hover(1) on its tiles", label = "the pointer comes onto the second row" },
+  { text = "tiles: RecipeMenu", count = 0, label = "repair only" },
+  { text = "tiles: BarterMenu", count = 0, label = "repair only" },
+]
+order = [["repair menu: open", "tiles: RepairServicesMenu drawn from tiles:", "tiles: RepairServicesMenu Select(0) on its tiles", "tiles: RepairServicesMenu Repair on its tiles", "repair menu: repaired 9mm Pistol", "tiles: RepairServicesMenu Done on its tiles", "repair menu: done", "repair menu: closed"]]

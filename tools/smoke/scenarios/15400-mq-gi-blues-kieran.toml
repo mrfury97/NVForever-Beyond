@@ -1,0 +1,22 @@
+[[scenario]]
+name = "mq-gi-blues-kieran"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/gi-blues-kieran.actions.json: G.I. Blues (VMS19), the NCR's peace: the King's jobs to the supply drop (10-50), Elizabeth Kieran's word (objective 101), the King told (101)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/gi-blues-kieran.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/gi-blues-kieran.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS19 10.stage", equals = 10, label = "gi-blues-kieran, milestone: VMS19 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS19 10.done.10", equals = true, label = "gi-blues-kieran, milestone: VMS19 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS19 30.stage", equals = 30, label = "gi-blues-kieran, milestone: VMS19 30: stage = 30" },
+  { json = "observations.?label=milestone: VMS19 30.done.30", equals = true, label = "gi-blues-kieran, milestone: VMS19 30: done.30 = true" },
+  { json = "observations.?label=milestone: VMS19 40.stage", equals = 40, label = "gi-blues-kieran, milestone: VMS19 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS19 40.done.40", equals = true, label = "gi-blues-kieran, milestone: VMS19 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS19 50.stage", equals = 50, label = "gi-blues-kieran, milestone: VMS19 50: stage = 50" },
+  { json = "observations.?label=milestone: VMS19 50.done.50", equals = true, label = "gi-blues-kieran, milestone: VMS19 50: done.50 = true" },
+  { json = "observations.?label=final: VMS19 101.stage", equals = 101, label = "gi-blues-kieran, final: VMS19 101: stage = 101" },
+  { json = "observations.?label=final: VMS19 101.done.101", equals = true, label = "gi-blues-kieran, final: VMS19 101: done.101 = true" },
+  { json = "steps.*.error", count = 0, label = "gi-blues-kieran: no step fails" },
+  { json = "given_errors.*", count = 0, label = "gi-blues-kieran: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the stage-coverage report (issue #940, faction branches and fails)"

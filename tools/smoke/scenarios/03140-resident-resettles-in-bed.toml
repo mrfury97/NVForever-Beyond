@@ -1,0 +1,16 @@
+[[scenario]]
+name = "resident-resettles-in-bed"
+source = "issue #2013 (packages.md): Easy Pete asleep under his Sleep package (in cell) is drawn into a fight with a spawned gecko, which gets him off his bed; the gecko is taken away (disabled) and, his search over anywhere in the cell, his package's place, he lies down again instead of standing in the room until the package's hours end [design; the original's bed case is not settled by the 2026-11-10 capture]"
+note = "Easy Pete is put by his bed (00176ACE) at 2:00 as in wake-to-talk; a gecko is set on him at 20 s and disabled at 26 s"
+areas = ["ai", "residents", "furniture"]
+paths = ["crates/fnv-ai/src/carry.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00176ACE", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:0x00176ACE:0:60:0,20:call:EasyPeteRef:PlaceAtMe:NVCrGecko:1:150:0,20.5:combat:EasyPeteRef:0xFF000000,20.6:combat:0xFF000000:EasyPeteRef,26:call:0xFF000000:Disable,75:call:EasyPeteRef:GetSleeping" }
+args = ["--cell", "GSHouseInterior03", "--play", "--hour", "2", "--npc-packages", "EasyPeteRef", "--no-voice", "--no-messages"]
+run_seconds = 80
+order = [[
+  { text = "furniture: 00104C80 is on 00176ACE", label = "Easy Pete asleep on his bed" },
+  { text = "furniture: 00104C80 gets off 00176ACE", label = "the fight gets him up" },
+  { re = 'EasyPeteRef: is back in the place of \S+: settles there again', label = "his search over in the cell, he settles again (#2013)" },
+  { text = "furniture: 00104C80 is on 00176ACE", label = "back on his bed" },
+  { text = "script: test aid calls GetSleeping on EasyPeteRef = 3", label = "asleep" },
+]]

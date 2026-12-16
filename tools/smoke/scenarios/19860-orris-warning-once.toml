@@ -1,0 +1,17 @@
+[[scenario]]
+name = "orris-warning-once"
+source = "[design, #2724] Game::open_dialogue consumes a pending walk-up when a repeated StartConversation opens the conversation sooner. [documented: issue #2724 supplied record analysis] VFSOrrisConcernedTriggerREF (0x00118AA5) repeats StartConversation until warning INFO 0x00118A72 ends and sets detourstage 1."
+note = "[design / file refs] Hire setup follows orris-escort-thugs; script.rs/script_events.rs provide MoveTo and walk aids. At 1 s move the player 2000 units from the trigger before hiring; at 5 s put Orris 600 units from its centre, then at 6 s walk the player into it. Do not set detourstage. The walk-up distance expectation proves the initial separation exceeds 300; count=1 counts say lines over the entire run. [hypothesis] Placement and timing await runtime smoke."
+areas = ["ai", "dialogue", "scripts"]
+paths = ["crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/functions/misc.rs", "crates/fnv-ai/src/carry.rs", "crates/fnv-ai/tests/talk.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GIVE = "0000000F:200", NVF_PLAY_TEST_SCRIPT = "1:moveto:player:VFSOrrisConcernedTriggerREF:0:2000:0,2:start:VMS19,2.5:stage:VMS19:10,3:moveto:VFSOrrisREF:player:150:0:0,4:info:0x00115C2C:VFSOrrisREF,5:moveto:VFSOrrisREF:VFSOrrisConcernedTriggerREF:600:0:0,6:walk:VFSOrrisConcernedTriggerREF" }
+args = ["--play", "--world", "FreesideWorld", "--pos=1700,-7000,1030", "--heading", "200", "--hour", "14", "--no-voice", "--no-messages", "--npc-packages", "all,VFSOrrisREF"]
+run_seconds = 60
+expect = [
+  { re = 'VFSOrrisREF: walks up to the player for a script.s StartConversation: (?P<n>\d+) units away', range = [301, 3000], label = "Orris starts the warning walk beyond WALK_UP_REACH" },
+  { text = "script: VFSOrrisREF says 0x00118A72", count = 1, label = "the warning is said exactly once, including after dialogue ends" },
+]
+order = [[
+  { text = "VFSOrrisREF: walks up to the player for a script", label = "a pending walk exists before the warning" },
+  "script: VFSOrrisREF says 0x00118A72",
+]]

@@ -1,0 +1,17 @@
+[[scenario]]
+name = "pause-mods-json-menu"
+source = "issue #5900 (crates/fnv-game/src/game.rs Game::page_tick, jip_events.rs run_main_loop; docs/spec-notes/mcm.md §2.5): MCM Extender's JSON menus are filled by its MenuLoop, a SetGameMainLoopCallback of menu mode (SGMLC … 1 1 10, its OnPauseMenuOpen.gek); the Mods page's frames ran none, so a JSON menu's mod was listed and chosen but its options panel stayed empty with _Reset 1 (the owner's VNV profile 2026-12-04: radical! and Into the Rough - NVSE)"
+note = "needs MCM in Data, MCM Extender's loose files (its NVSE user-defined functions, Script Runner files and UIO list) and Into the Rough - NVSE's JSON menu (MCM/itr-nvse.json; its loose files, no plugin). The JSON menus are MCM's whole list and Into the Rough's is its first line, at (338, 205) in interface units [observed: the owner's VNV profile with radical! too, 2026-12-04]; pause_mods.png shows its Gameplay page"
+areas = ["ui", "menus", "scripts", "nvse"]
+paths = ["crates/fnv-game/src/game.rs", "crates/fnv-game/src/jip_events.rs", "crates/fnv-game/src/delayed.rs", "engine/nvf-play/src/tiles/mods.rs"]
+env = { NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_PAUSE = "14:32", NVF_PLAY_TEST_PAUSE_MENU = "15:mods,27:shot,30:back", NVF_PLAY_TEST_POINTER = "21:338:205,21.5:338:205:click,25:900:700" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "The Mod Configuration Menu.esp"]
+data_files = ["The Mod Configuration Menu.esp", "NVSE/user_defined_functions/MCMExtender/MenuLoop.gek", "MCM/itr-nvse.json"]
+run_seconds = 34
+expect = [
+  { text = "tiles: MCM's window is open on the Mods page", label = "MCM opens with MCM Extender's JSON menus in its list" },
+  { text = "tiles: clicked StartMenu/MCM/MCM_ModList/Mod1", label = "the pointer chooses Into the Rough's line" },
+  { re = "MCM _ActiveMod 255,", label = "MCM chose a JSON menu (a clone's mod index, 255)" },
+  { re = 'Option1 "Combat Helpers" .*_Reset 0,', label = "MCM Extender's loop ran on the page: it took _Reset and filled the options from the JSON" },
+]
+order = [["tiles: clicked StartMenu/MCM/MCM_ModList/Mod1", "MCM _ActiveMod 255,", 'Option1 "Combat Helpers"']]

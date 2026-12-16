@@ -1,0 +1,19 @@
+[[scenario]]
+name = "difficulty-script-kept"
+source = "#3569: a script's SetGameDifficulty (JIP) was put back by the engine's own level on the next frame; it is kept as the chosen level now (docs/spec-notes/difficulty.md §4)"
+note = "in Goodsprings, Easy Pete is brought 300 units north of the player at 3 s; at 8 s the console's eval runs SetGameDifficulty 0 through the script engine (not the console's by-name word); four and five seconds later the hit aid's 10-point hits still go by Very Easy (the player takes 5, deals 20), and GetGameDifficulty still answers 0. Before the fix the hits were Normal's 10"
+areas = ["combat", "scripts"]
+paths = ["crates/fnv-game/src/difficulty.rs", "engine/nvf-play/src/difficulty.rs", "crates/fnv-game/src/nvse_jip4.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:moveto:EasyPeteRef:player:0:300:0", NVF_PLAY_TEST_CONSOLE = "8:eval SetGameDifficulty 0;8.3:close;15:GetGameDifficulty;15.3:close", NVF_PLAY_TEST_HIT = "12:player:10:by=EasyPeteRef,13:EasyPeteRef:10" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice"]
+run_seconds = 18
+expect = [
+  { text = "difficulty: a script chose Very Easy (0); kept as the chosen level", count = 1, label = "the script's level is taken as the chosen one" },
+  { re = 'difficulty: Normal \(2\)', count = 0, label = "Normal is not handed back" },
+  { text = "console: GetGameDifficulty >> 0.00", label = "GetGameDifficulty still answers Very Easy" },
+]
+order = [[
+  { text = "difficulty: a script chose Very Easy (0)" },
+  { re = 'test aid: 0x[0-9A-F]{8} hits 0x00000014 for 5: health', label = "four seconds later Pete's 10-point hit takes Very Easy's 5" },
+  { re = 'test aid: the player hits 0x[0-9A-F]{8} for 20: health', label = "and the player's does Very Easy's 20" },
+]]

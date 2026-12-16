@@ -5,6 +5,8 @@
 
 #[path = "errands/ambush_trigger.rs"]
 mod ambush_trigger;
+#[path = "errands/find_kinds.rs"]
+mod find_kinds;
 
 use fnv_ai::errand::{Act, Errand};
 use fnv_ai::{Activity, Ai, AiConfig, AiEvent};
@@ -117,6 +119,7 @@ const P_USE_NAMED: u32 = 0x82C;
 const P_FIND_CHAIR: u32 = 0x82D;
 const P_FIND_NPCS: u32 = 0x82E;
 const P_FIND_ACTORS: u32 = 0x82F;
+const P_ESCORT_PLAYER: u32 = 0x830;
 // Bases.
 const N_LEADER: u32 = 0x840;
 const N_GUEST: u32 = 0x841;
@@ -185,6 +188,8 @@ fn plugin_bytes() -> Vec<u8> {
     let packs = [
         // Lead the guest to the far marker, waiting when it is more than 200 behind.
         pack(P_ESCORT, "EscortGuest", 0, ESCORT, 0, Some((0, MARK_FAR, 0)), None, Some((0, R_GUEST, 0)), Some(200)),
+        // The same, leading the player (given as a script package, #7047).
+        pack(P_ESCORT_PLAYER, "EscortPlayer", flags::MUST_COMPLETE, ESCORT, 0, Some((0, MARK_FAR, 0)), None, Some((0, 0x14, 0)), Some(200)),
         // Find one bottle within 1500 of where it stands.
         pack(P_FIND, "FindBottle", flags::MUST_COMPLETE, FIND, 0, Some((2, 0, 1500)), None, Some((1, BOTTLE, 1)), None),
         // Find meat, which only an owned stack is: left alone without Allow Stealing,
@@ -449,6 +454,69 @@ fn an_escort_waits_for_the_one_it_leads_and_goes_on_when_it_comes_up() {
     assert!(s.goal_met(R_LEADER));
 }
 
+/// Put the player at `at` in the cell.
+fn put_player(s: &mut Sim<'_>, at: [f32; 3]) {
+    let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+    (p.cell, p.pos, p.rot) = (Some(FormId(CELL)), at, [0.0; 3]);
+}
+
+/// The leader on an Escort package that leads the player to the far marker (a script
+/// package, so the fixture's own lists stay as they are), the player at `at`.
+fn escorting_the_player(f: &Fixture, at: [f32; 3]) -> Sim<'_> {
+    let mut s = sim(f, &[R_LEADER]);
+    put_player(&mut s, at);
+    let leader = FormId(R_LEADER);
+    s.game.extra.entry(leader).or_default().script_package = Some(FormId(P_ESCORT_PLAYER));
+    s.game.evaluate_package(leader);
+    s
+}
+
+/// The player it leads is already near the destination, far more than the escort
+/// distance from the escort: it does not stand to wait, it walks there (#7047).
+#[test]
+fn an_escort_goes_on_when_the_player_it_leads_is_ahead() {
+    let f = fixture();
+    let mut s = escorting_the_player(&f, [1700.0, 250.0, 0.0]);
+    s.run(25.0);
+    let ev = s.events(R_LEADER);
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::Package { package: Some(p) } if p.0 == P_ESCORT_PLAYER)), "{ev:?}");
+    // (Arrived, its script package is over and its own list's escort takes over: only
+    // this package's waits count.)
+    assert!(!ev.iter().any(|e| matches!(e, AiEvent::EscortWaits { package, .. } if package.0 == P_ESCORT_PLAYER)), "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::Arrived { package, .. } if package.0 == P_ESCORT_PLAYER)), "{ev:?}");
+    assert!(dist(s.feet(R_LEADER), [1850.0, 150.0, 0.0]) < 40.0, "{:?}", s.feet(R_LEADER));
+}
+
+/// The player ahead of the escort, then behind it once it has passed: it goes on while
+/// the player is nearer the destination, waits as before once the player lags more than
+/// the escort distance behind (packages.md §3.1), and goes on again when the player runs
+/// ahead of it (#7047).
+#[test]
+fn an_escort_waits_for_the_player_only_when_the_player_lags_behind() {
+    let f = fixture();
+    let mut s = escorting_the_player(&f, [1000.0, 250.0, 0.0]);
+    s.run(2.0);
+    // Ahead of it at the start: it sets off at once.
+    let ev = s.events(R_LEADER);
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::Trip { .. })), "{ev:?}");
+    assert!(!ev.iter().any(|e| matches!(e, AiEvent::EscortWaits { .. })), "{ev:?}");
+    // It passes the player, who stands: once more than 200 behind, it waits.
+    s.run(20.0);
+    let ev = s.events(R_LEADER);
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::EscortWaits { target, away: Some(a), .. } if *target == FormId::PLAYER_REF && *a > 199.0 && *a < 260.0)), "{ev:?}");
+    let waited_at = s.feet(R_LEADER);
+    assert!(waited_at[0] > 1100.0, "{waited_at:?}");
+    assert_eq!(s.ai.agents[&FormId(R_LEADER)].errand, Some(Errand::Escort { waiting: true }));
+    assert!(!s.goal_met(R_LEADER));
+    // The player goes past it towards the destination: it goes on and arrives.
+    put_player(&mut s, [1700.0, 250.0, 0.0]);
+    s.run(15.0);
+    let ev = s.events(R_LEADER);
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::EscortOn { .. })), "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::Arrived { .. })), "{ev:?}");
+    assert!(s.goal_met(R_LEADER));
+}
+
 #[test]
 fn a_find_package_goes_to_the_item_and_takes_it() {
     let f = fixture();
@@ -636,29 +704,43 @@ fn a_sprung_ambusher_goes_back_to_its_wait_location_after_the_fight() {
     assert!(!ev[over..].iter().any(|e| matches!(e, AiEvent::AmbushWaits { .. })), "not re-armed: {ev:?}");
 }
 
+/// What a script reads of `actor` (`GetCurrentAIPackage`, `GetCurrentAIProcedure`,
+/// `IsFleeing`).
+fn reads(s: &mut Sim, editor_id: &str) -> [f64; 3] {
+    ["GetCurrentAIPackage", "GetCurrentAIProcedure", "IsFleeing"].map(|f| {
+        match s.game.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({editor_id}.{f})\nEnd\n"), Default::default()) {
+            Ok(fnv_script::vm::XVal::Num(x)) => x,
+            other => panic!("{editor_id}.{f}: {other:?}"),
+        }
+    })
+}
+
 #[test]
 fn a_flee_package_runs_from_its_target_until_it_is_far_enough() {
+    // The guest is no enemy, and still the package's target: it runs from it at once
+    // (#7392: Freeside's Stacey runs from Max, neither hostile to the other), reading
+    // the original's run-time flee package, 10 FLEE / 16 FLEE, and IsFleeing 1.
     let f = fixture();
     let mut s = sim(&f, &[R_COWARD]);
-    // The guest is no enemy: it stands, and nothing threatens it.
-    s.run(2.0);
-    assert!(dist(s.feet(R_COWARD), [450.0, 150.0, 0.0]) < 1.0);
-    assert!(s.events(R_COWARD).iter().any(|e| matches!(e, AiEvent::FleeSafe { from: None, .. })), "{:?}", s.events(R_COWARD));
-    // The guest turns on it.
-    s.game.start_combat(FormId(R_GUEST), FormId(R_COWARD));
+    assert!(!s.game.would_attack(FormId(R_GUEST), FormId(R_COWARD)) && !s.game.would_attack(FormId(R_COWARD), FormId(R_GUEST)));
     s.run(1.0);
     assert!(s.events(R_COWARD).iter().any(|e| matches!(e, AiEvent::FleeRuns { from, .. } if from.0 == R_GUEST)), "{:?}", s.events(R_COWARD));
+    assert_eq!(s.game.extra[&FormId(R_COWARD)].ai_phase, Some(fnv_game::ai::AiPhase::Fleeing));
+    assert_eq!(reads(&mut s, "CowardRef"), [10.0, 16.0, 1.0]);
     s.run(10.0);
     assert!(dist(s.feet(R_COWARD), [150.0, 150.0, 0.0]) > 600.0, "{:?}", s.feet(R_COWARD));
     assert!(s.events(R_COWARD).iter().any(|e| matches!(e, AiEvent::FleeSafe { .. })));
     assert!(s.goal_met(R_COWARD));
     assert!(!s.game.awareness.state(FormId(R_COWARD)).in_combat(), "it does not fight");
+    // Far enough: its own package again, done, and no longer fleeing.
+    assert_eq!(reads(&mut s, "CowardRef"), [18.0, 17.0, 0.0]);
     // The guest comes near again: it runs again.
     let at = s.feet(R_COWARD);
     s.put(R_GUEST, [at[0] - 100.0, at[1], 0.0]);
     s.run(2.0);
     let runs = s.events(R_COWARD).iter().filter(|e| matches!(e, AiEvent::FleeRuns { .. })).count();
     assert_eq!(runs, 2, "{:?}", s.events(R_COWARD));
+    assert_eq!(reads(&mut s, "CowardRef"), [10.0, 16.0, 1.0]);
 }
 
 #[test]
@@ -674,6 +756,105 @@ fn a_flee_package_with_a_location_runs_there_and_one_with_no_threat_stands() {
     assert!(s.events(R_CALM).iter().any(|e| matches!(e, AiEvent::FleeSafe { from: None, .. })), "{:?}", s.events(R_CALM));
     assert!(s.goal_met(R_CALM));
     assert_eq!(s.ai.agents[&FormId(R_CALM)].activity, Activity::There);
+    assert_eq!(reads(&mut s, "CalmRef"), [18.0, 17.0, 0.0], "nothing to flee: DONE, not fleeing");
+}
+
+/// The homebody's package with a location radius of 500 around the home marker
+/// (150, 1850), the homebody standing at `feet` and the guest, its enemy, at `guest`.
+fn flee_inside_its_area(f: &mut Fixture, feet: [f32; 3], guest: [f32; 3]) -> Sim<'_> {
+    f.data.package_defs.get_mut(&FormId(P_FLEE_HOME)).unwrap().location.as_mut().unwrap().radius = 500;
+    let mut s = sim(f, &[R_HOMEBODY]);
+    s.put(R_HOMEBODY, feet);
+    s.ai.agents.get_mut(&FormId(R_HOMEBODY)).unwrap().walker.feet = feet;
+    s.put(R_GUEST, guest);
+    s.game.start_combat(FormId(R_GUEST), FormId(R_HOMEBODY));
+    s
+}
+
+/// Already inside its location's radius, with an enemy within the flee distance, it
+/// keeps away from the threat within that area instead of stopping there (#7049)
+/// [documented: GECK wiki Flee not Combat Package, "The actor will continue to try to
+/// maintain the distance from the flee target"].
+#[test]
+fn a_flee_package_inside_its_location_area_runs_away_within_it() {
+    let mut f = fixture();
+    let home = [150.0, 1850.0, 0.0];
+    let guest = [50.0, 1950.0, 0.0];
+    let mut s = flee_inside_its_area(&mut f, home, guest);
+    s.run(2.0);
+    let ev = s.events(R_HOMEBODY);
+    let runs = ev.iter().position(|e| matches!(e, AiEvent::FleeRuns { from, .. } if from.0 == R_GUEST)).unwrap_or_else(|| panic!("it runs: {ev:?}"));
+    assert!(!ev[..runs].iter().any(|e| matches!(e, AiEvent::FleeSafe { .. })), "not there at once: {ev:?}");
+    s.run(10.0);
+    let at = s.feet(R_HOMEBODY);
+    assert!(dist(at, guest) > 500.0, "{at:?}");
+    assert!(dist(at, home) <= 500.0, "it stays in the area: {at:?}");
+    assert!(s.goal_met(R_HOMEBODY));
+    // At the far side of the area it stands: no second run.
+    s.run(5.0);
+    let runs = s.events(R_HOMEBODY).iter().filter(|e| matches!(e, AiEvent::FleeRuns { .. })).count();
+    assert_eq!(runs, 1, "{:?}", s.events(R_HOMEBODY));
+}
+
+/// Inside its location's area with no spot of it farther from the threat (the threat
+/// at the area's middle, the actor near its edge), it stands where it is, its goal met.
+#[test]
+fn a_flee_package_boxed_in_its_location_area_stands_and_its_goal_is_met() {
+    let mut f = fixture();
+    let feet = [475.0, 1525.0, 0.0];
+    let mut s = flee_inside_its_area(&mut f, feet, [150.0, 1850.0, 0.0]);
+    s.run(3.0);
+    let ev = s.events(R_HOMEBODY);
+    assert!(!ev.iter().any(|e| matches!(e, AiEvent::FleeRuns { .. })), "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::FleeSafe { from: Some(from), .. } if from.0 == R_GUEST)), "{ev:?}");
+    assert!(dist(s.feet(R_HOMEBODY), feet) < 1.0);
+    assert_eq!(s.ai.agents[&FormId(R_HOMEBODY)].activity, Activity::There);
+    assert!(s.goal_met(R_HOMEBODY));
+}
+
+/// A flee package whose location is its own interior cell keeps away from the threat
+/// within the cell, as inside a location's radius, instead of standing with its goal met
+/// next to it (#7049).
+#[test]
+fn a_flee_package_in_its_location_cell_runs_away_within_it() {
+    let mut f = fixture();
+    f.data.package_defs.get_mut(&FormId(P_FLEE_HOME)).unwrap().location.as_mut().unwrap().kind = fnv_game::package::LocationKind::InCell(Some(FormId(CELL)));
+    let (feet, guest) = ([450.0, 250.0, 0.0], [350.0, 250.0, 0.0]);
+    let mut s = flee_inside_its_area(&mut f, feet, guest);
+    s.run(2.0);
+    let ev = s.events(R_HOMEBODY);
+    let runs = ev.iter().position(|e| matches!(e, AiEvent::FleeRuns { from, .. } if from.0 == R_GUEST)).unwrap_or_else(|| panic!("it runs: {ev:?}"));
+    assert!(!ev[..runs].iter().any(|e| matches!(e, AiEvent::FleeSafe { .. })), "not there at once: {ev:?}");
+    s.run(10.0);
+    let at = s.feet(R_HOMEBODY);
+    assert!(dist(at, guest) > 600.0, "{at:?}");
+    assert_eq!(s.ai.agents[&FormId(R_HOMEBODY)].walker.space, C);
+    assert!(s.goal_met(R_HOMEBODY));
+}
+
+/// Arriving at its spot with the threat still within the flee distance (the guest stands
+/// beside it), it runs on and its goal is not met until it is out of reach (#7049).
+#[test]
+fn a_flee_package_arriving_with_the_threat_near_runs_on() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_COWARD]);
+    s.game.start_combat(FormId(R_GUEST), FormId(R_COWARD));
+    // It runs from the guest at (150, 150) towards (1006, 150); the guest waits beside
+    // that spot.
+    s.run(1.0);
+    assert!(s.events(R_COWARD).iter().any(|e| matches!(e, AiEvent::FleeRuns { .. })), "{:?}", s.events(R_COWARD));
+    let guest = [1006.0, 400.0, 0.0];
+    s.put(R_GUEST, guest);
+    for _ in 0..40 {
+        s.run(0.5);
+        if s.goal_met(R_COWARD) {
+            assert!(dist(s.feet(R_COWARD), guest) > 600.0, "goal met with the threat near: {:?} {:?}", s.feet(R_COWARD), s.events(R_COWARD));
+        }
+    }
+    let runs = s.events(R_COWARD).iter().filter(|e| matches!(e, AiEvent::FleeRuns { .. })).count();
+    assert!(runs >= 2, "{:?}", s.events(R_COWARD));
+    assert!(dist(s.feet(R_COWARD), guest) > 600.0, "{:?}", s.feet(R_COWARD));
+    assert!(s.goal_met(R_COWARD));
 }
 
 #[test]
@@ -811,4 +992,26 @@ impl FurnitureFacts for NoChair {
     fn fit(&self, _: ActorKind, _: &str, _: FormId) -> Fit {
         Fit::Unsupported
     }
+}
+
+/// A Use Item At whose thing is an idle marker: there, the actor faces the marker's way
+/// and stands at it for the engine's idles (`Ai::idle_marker`, #5544).
+#[test]
+fn use_item_at_an_idle_marker_stands_at_it() {
+    let mut f = fixture();
+    let marker_base = FormId(0x9F0);
+    f.data.idle_markers.insert(marker_base, fnv_game::package::IdleCollection::default());
+    let r = f.refs.refs.get_mut(&FormId(R_CHAIR)).unwrap();
+    r.base = marker_base;
+    r.rot[2] = 1.5;
+    let mut s = sim(&f, &[R_SITTER_NAMED]);
+    let actor = FormId(R_SITTER_NAMED);
+    assert_eq!(s.ai.idle_marker(&s.game, actor), None);
+    s.run(15.0);
+    assert!(s.events(R_SITTER_NAMED).iter().any(|e| matches!(e, AiEvent::UsesAt { thing: Some(t), .. } if t.0 == R_CHAIR)), "{:?}", s.events(R_SITTER_NAMED));
+    assert_eq!(s.ai.agents[&actor].using, None);
+    // Turned to the marker's way (`face_to`, cleared once the turn is done).
+    let heading = s.ai.agents[&actor].walker.heading;
+    assert!((heading - 1.5).abs() < 0.01, "{heading}");
+    assert_eq!(s.ai.idle_marker(&s.game, actor), Some(FormId(R_CHAIR)));
 }

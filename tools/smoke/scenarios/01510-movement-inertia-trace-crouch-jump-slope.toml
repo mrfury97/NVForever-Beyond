@@ -1,0 +1,13 @@
+[[scenario]]
+name = "movement-inertia-trace-crouch-jump-slope"
+source = "owner 2026-11-17 (video: \"player character teleports to the ground while crouch walking forward and jumping\"; engine/nvforever/src/player_body.rs MotionTrace): a frame-by-frame trace of crouched jumps while walking west up Goodsprings' sloped road by the house west of the cell's start (the place in the video), the rifle out, physics at 144 Hz and the body in first person as in the video, for finding the view snapping down at a touchdown (tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvf-play/src/phys/step_lift.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/inertia.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-crouch-jump-slope.csv", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_LOOK = "1:270:0", NVF_PLAY_TEST_CONTROL = "4:weapon,6:sneak,9:jump,10.6:jump,12.2:jump,13.8:jump,15.4:jump", NVF_PLAY_TEST_MOVE = "8:1:0,17:0:0", NVF_PLAY_TEST_SHOTS = "7.5:crouch_slope_ahead.png,13:crouch_slope_mid.png" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob", "--first-person-body", "--physics-hz", "144"]
+run_seconds = 19
+expect = [
+  { re = 'motion trace: writing', label = "the trace of the crouched jumps on the slope is written" },
+  { re = 'player view: landed at', label = "a crouched jump on the slope landed" },
+  { re = 'player body summary: weapon sway on', label = "the crouched jumps on the slope: the run reached its end" },
+]

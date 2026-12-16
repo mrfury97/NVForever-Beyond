@@ -1,0 +1,14 @@
+[[scenario]]
+name = "controls-write"
+source = "owner 2026-10-16: keys are mapped in the INI's [Controls] and rebound on the settings page's Controls tab; the first half of the round trip (controls-read starts in the same home), run them together"
+areas = ["main-menu", "save"]
+paths = ["engine/nvf-play/src/bindings.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/settings.rs", "engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs"]
+env = { NVFOREVER_HOME = "controls-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:controls,12:bind:Jump=J,13:bind:Activate=F", NVF_PLAY_TEST_PAUSE_MENU = "11.5:defaults" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700"]
+run_seconds = 18
+expect = [
+  { text = "controls: every control back to the game's keys", label = "Defaults on the Controls tab puts back the game's keys (what an earlier run stored is undone)" },
+  { text = "controls: Jump bound to J (was Space)", label = "a free key is bound" },
+  { text = "controls: Activate bound to F (was E) (Toggle POV now E, Middle Mouse)", label = "a key another control had is swapped" },
+]
+order = [["controls: every control back to the game's keys", "controls: Jump bound to J", "controls: Activate bound to F"]]

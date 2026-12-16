@@ -1,0 +1,26 @@
+# ------------------------------------------------------------------ texture swaps
+
+[[scenario]]
+name = "alt-textures"
+kind = "tool"
+source = "ESM gap audit row 18 (docs/spec-notes/texture-swaps.md): records' alternate textures (MODS/MO2S/MO3S/MO4S) and the shapes they go to"
+areas = ["texture-swaps", "world"]
+paths = ["crates/fnv-world/src/alt_textures.rs", "crates/fnvtool/src/world_alt_textures.rs", "crates/fnv-nif/src/scene.rs", "schemas/fnv/common.json", "crates/fnv-esm/src/decode.rs", "crates/fnv-esm/src/schema.rs"]
+commands = [["world", "alt-textures", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--edid", "BillboardAtomicWranglerNV", "--edid", "CSArmorRadiationSuit", "--edid", "OutfitPrewarCasualwear2Dirty"]]
+# texture-swaps.md §1, §2: FalloutNV.esm's 433 records, 1,838 entries, 1,679 with their
+# named shape at the 3D Index; the Atomic Wrangler billboard's one shape; the radiation
+# suit's female model has two UpperBody shapes, each listed with its own index. The
+# index decides over a stale name: Jeannie May Crawford's dirty relaxedwear lists
+# `pipboyoff` at 9, the female model's UpperBody (her dress), which takes the brown
+# texture set like her arms (owner, 2026-10-26).
+expect = [
+  { json = "summary.records", equals = 433 },
+  { json = "summary.entries", equals = 1838 },
+  { json = "summary.matched.name_and_index", equals = 1679 },
+  { json = "summary.models_missing", equals = 0 },
+  { json = "records.?edid=BillboardAtomicWranglerNV.models.*.entries.*.diffuse", equals = 'textures\clutter\billboards\atomicwrangler_billboard.dds' },
+  { json = "records.?edid=BillboardAtomicWranglerNV.models.*.entries.*.match", equals = "name_and_index" },
+  { json = "records.?edid=CSArmorRadiationSuit.models.?sub=MOD3.entries.?shape=UpperBody.match", equals = "name_and_index", count = 2 },
+  { json = "records.?edid=OutfitPrewarCasualwear2Dirty.models.?sub=MOD3.entries.?index=9.targets.*.0", equals = "UpperBody", label = "the index decides: the dress gets the dirty texture set (§2)" },
+  { json = "records.?edid=OutfitPrewarCasualwear2Dirty.models.?sub=MOD3.entries.*.match", equals = "index_only", count = 1 },
+]

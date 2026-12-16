@@ -1,5 +1,5 @@
 # The totals `fnvtool script sweep <Data> <the ten masters> --schema schemas/fnv` must
-# print (its "summary"): the smoke scenario script-sweep (tools/smoke/scenarios.toml)
+# print (its "summary"): the smoke scenario script-sweep (tools/smoke/scenarios/)
 # expects each value below, by its JSON path, to equal the run's
 # (docs/handoff/mq-walkthrough-2026-10-27.md §7).
 #

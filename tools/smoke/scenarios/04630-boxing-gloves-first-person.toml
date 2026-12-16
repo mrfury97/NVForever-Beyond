@@ -1,0 +1,16 @@
+[[scenario]]
+name = "boxing-gloves-first-person"
+source = "issue #5859 (fnv_actor::first_person::model_is_own_addon, engine/nvforever/src/player_body.rs; docs/spec-notes/actors.md §9.2): the boxing gloves (WeapNVBoxingGloves 0x000E5391: MODL boxingglovelt.NIF, BIPL 0x000E5740 -> ARMABoxingGlovesRT Right Hand, ARMABoxingGloves Left Hand boxingglovelt.NIF) were drawn on the third-person body only; in first person the arms had bare hands and the left glove's model hung from the right forearm. The arms now wear both gloves and the weapon model is not drawn there"
+note = "the player wears PreordArmorLeather (0x001735E0, its gloves LeatherArmorGloveR/L), is given the boxing gloves at 2 s, equips them at 3 s, draws at 4 s and punches at 6 and 7 s"
+areas = ["actors", "weapons"]
+paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_EQUIP = "001735E0", NVF_PLAY_TEST_SCRIPT = "2:call:player:AddItem:WeapNVBoxingGloves:1,3:call:player:EquipItem:WeapNVBoxingGloves", NVF_PLAY_TEST_CONTROL = "4:weapon,6:fire,7:fire" }
+args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 12
+expect = [
+  { re = 'player body: armour drawn \[[^\]]*"ARMABoxingGlovesRT"[^\]]*"ARMABoxingGloves"', label = "the third-person body wears both gloves" },
+  { re = 'player body: .*first-person rig \d+ nodes from \S+, wearing \[[^\]]*000E5391[^\]]*\] with the addons \[[^\]]*"ARMABoxingGlovesRT"[^\]]*\]', label = "the first-person rig drew the right glove" },
+  { re = 'player body: .*first-person rig \d+ nodes from \S+, wearing \[[^\]]*000E5391[^\]]*\] with the addons \[[^\]]*"ARMABoxingGloves"[,\]]', label = "and the left glove" },
+  { text = "player weapon model (First person): not drawn, its model is one of its own addons the arms wear", label = "the left glove's model is not hung from the forearm a second time" },
+  { re = 'combat: WeapNVBoxingGloves swing ', label = "the gloves punch while worn" },
+]

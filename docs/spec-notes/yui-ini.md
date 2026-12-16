@@ -37,8 +37,9 @@ gating detail beyond what those INI files say is explicitly marked `[design]`
   endings, `;`/`#` comments, ASCII case-insensitive section/key matching, and finite
   numeric or `true`/`false`/`yes`/`no`/`on`/`off` boolean parsing) [design: NVForever's
   own parser].
-- This slice does **not** raise `GetPluginVersion "yUI"` (`docs/spec-notes/ext-version.md`
-  remains truthful).
+- When `NVSE\Plugins\yUI.ini`, `menus\ySI\ySI.ini`, or `menus\ySI\ySI.xml` is installed,
+  `Game::yui_installed()` reports `"yUI"` at `140.0` (`docs/spec-notes/ext-version.md`
+  §5), while unmodded vanilla sessions without yUI/ySI files remain at `0` / `-1.0`.
 
 ## Wired sections and keys
 

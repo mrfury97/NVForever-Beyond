@@ -1,0 +1,13 @@
+[[scenario]]
+name = "force-greet-after-loading"
+source = "owner's playtest list 7 item 24: no AI acts under a loading screen (Game::loading held by nvf_play::script while the screen is up)"
+note = "Primm: the player goes in through the Vikki and Vance casino door at 14 s; Johnson Nash's Dialogue package (activate distance 1024, trigger box by the door) greets the player, only once the screen is down"
+areas = ["ai", "dialogue-packages", "loading"]
+paths = ["engine/nvf-play/src/script.rs", "engine/nvf-play/src/loading.rs", "engine/nvforever/src/residents.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "14:activate:0x000E2888" }
+args = ["--play", "--world", "WastelandNV", "--pos=-53600,-51296,5815", "--heading", "270", "--hour", "12", "--npc-packages", "PrimmJohnsonNashRef", "--no-voice"]
+run_seconds = 50
+order = [[
+  { re = 'loading screen down after', label = "the casino's loading screen comes down" },
+  { re = 'dialogue: conversation with PrimmJohnsonNashRef started', label = "then Johnson Nash greets the player" },
+]]

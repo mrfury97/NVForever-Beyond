@@ -1,0 +1,15 @@
+[[scenario]]
+name = "death-cam-first-looking-down"
+source = "issue #5840 (player report R-9JWG569P: \"When dying, the head disappears\"): the first-person death view is fixed to the head, and the body is drawn without its head, so a view that looked down the falling body showed the cut at the neck. Owner 2026-12-04: the view cannot turn to certain angles, never down or back into the body (engine/nvforever/src/death_cam.rs OFF_BODY, keep_off_body)"
+note = "First person on the Goodsprings road (death-cam-first's spot); the player looks 70 degrees down at 6 s and is killed at 10 s. Frames death_down_0..2.png (10.5, 11.2, 12 s) are before the fade to black: no collar, shoulders or neck of the body round the hidden head [manual]"
+areas = ["combat", "camera"]
+paths = ["engine/nvforever/src/death_cam.rs", "engine/nvforever/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_GOTO = "1:-68375:4800:8600", NVF_PLAY_TEST_LOOK = "6:0:-70", NVF_PLAY_TEST_CONSOLE = "10:player.killactor;11:close", NVF_PLAY_TEST_SHOTS = "10.5:death_down_0.png,11.2:death_down_1.png,12:death_down_2.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages"]
+run_seconds = 22
+expect = [
+  "death camera: the player died in first person: the body drops as a ragdoll, the view stays on its head",
+  { re = 'death camera: the picture.s nearest corner stayed (?P<n>[\d.]+) degrees or more off the way into the body \(the view kept off it in [1-9]\d* frames\)', range = [94.9, 180], label = "looking down at the death, the view is turned off the body: no part of the picture comes within 95 degrees of the way into it while the ragdoll falls" },
+]
+forbid = ["Caught rendering error"]
+manual = "death_down_0.png, death_down_1.png, death_down_2.png: no headless neck, collar or shoulders seen from inside the head"

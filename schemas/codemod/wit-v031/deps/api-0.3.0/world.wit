@@ -1,0 +1,817 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Code-mod API 0.3. The frozen 0.1 and 0.2 packages are the checked copies
+// under deps/api-0.1.0 and deps/api-0.2.0 and stay byte-identical to
+// schemas/codemod/wit/world.wit and schemas/codemod/wit-v02/world.wit.
+package nvforever:api@0.3.0;
+
+// Gated by `net.sync` (api = "0.3").
+interface coop-net {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/vehicles@0.2.0.{quat};
+
+    enum net-handle-kind {
+        replicated-entity,
+    }
+
+    record owned-handle {
+        token: u64,
+        kind: net-handle-kind,
+    }
+
+    enum mod-sync-status {
+        matching,
+        missing,
+        version-mismatch,
+    }
+
+    record peer-info {
+        peer-id: u32,
+        name: string,
+        is-host: bool,
+        ping-ms: u32,
+    }
+
+    record mod-sync-entry {
+        peer-id: u32,
+        mod-id: string,
+        version: string,
+        sha256: string,
+        status: mod-sync-status,
+    }
+
+    record lobby-status {
+        connected: bool,
+        is-host: bool,
+        local-peer-id: u32,
+        peers: list<peer-info>,
+        mod-sync: list<mod-sync-entry>,
+    }
+
+    enum replicated-entity-kind {
+        weather,
+        quest,
+        vehicle,
+        prop,
+        custom,
+    }
+
+    record replicated-entity-spec {
+        entity-key: string,
+        kind: replicated-entity-kind,
+        pos: vec3,
+        rot: quat,
+        vel: vec3,
+        meta: list<u8>,
+    }
+
+    record replicated-entity-state {
+        entity-key: string,
+        owner-mod: string,
+        kind: replicated-entity-kind,
+        pos: vec3,
+        rot: quat,
+        vel: vec3,
+        meta: list<u8>,
+        seq: u32,
+    }
+
+    get-lobby-status: func() -> lobby-status;
+    send-to-peer: func(peer-id: u32, channel: string, payload: list<u8>, reliable: bool) -> result<_, error>;
+    send-to-host: func(channel: string, payload: list<u8>, reliable: bool) -> result<_, error>;
+    broadcast: func(channel: string, payload: list<u8>, reliable: bool) -> result<_, error>;
+
+    set-replicated-state: func(table-key: string, entry-key: string, value: list<u8>) -> result<_, error>;
+    delete-replicated-state: func(table-key: string, entry-key: string) -> result<_, error>;
+    get-replicated-state: func(table-key: string, entry-key: string) -> option<list<u8>>;
+    list-replicated-keys: func(table-key: string) -> list<string>;
+
+    register-replicated-entity: func(spec: replicated-entity-spec) -> result<owned-handle, error>;
+    update-replicated-entity: func(handle: owned-handle, pos: vec3, rot: quat, vel: vec3, meta: option<list<u8>>) -> result<_, error>;
+    remove-replicated-entity: func(handle: owned-handle) -> result<_, error>;
+    get-replicated-entity: func(entity-key: string) -> option<replicated-entity-state>;
+    list-replicated-entities: func() -> list<replicated-entity-state>;
+}
+
+// Gated by `world.build` (api = "0.3").
+interface world-builder {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/hud-overlay@0.2.0.{rgba};
+
+    enum world-handle-kind {
+        interior-cell,
+        door-portal,
+        navmesh-region,
+    }
+
+    record owned-handle {
+        token: u64,
+        kind: world-handle-kind,
+    }
+
+    record spawn-point {
+        pos: vec3,
+        yaw: f32,
+    }
+
+    record interior-cell-spec {
+        cell-key: string,
+        name: string,
+        bounds-min: vec3,
+        bounds-max: vec3,
+        ambient-color: rgba,
+        ambient-intensity: f32,
+        fog-color: rgba,
+        fog-near: f32,
+        fog-far: f32,
+        ambient-audio: option<string>,
+        default-spawn: spawn-point,
+        shell-asset: option<string>,
+        allow-fast-travel: bool,
+    }
+
+    record door-portal-spec {
+        portal-key: string,
+        src-cell: option<string>,
+        src-pos: vec3,
+        src-radius: f32,
+        src-ref: option<u32>,
+        dst-cell: option<string>,
+        dst-pos: vec3,
+        dst-yaw: f32,
+        prompt-text: string,
+        visual-asset: option<string>,
+    }
+
+    record navmesh-quad {
+        p0: vec3,
+        p1: vec3,
+        p2: vec3,
+        p3: vec3,
+    }
+
+    record navmesh-region-spec {
+        region-key: string,
+        cell: option<string>,
+        bounds-min: vec3,
+        bounds-max: vec3,
+        surfaces: list<navmesh-quad>,
+    }
+
+    enum terrain-brush-kind {
+        raise,
+        lower,
+        flatten,
+        smooth,
+    }
+
+    record terrain-sculpt-spec {
+        brush: terrain-brush-kind,
+        center: vec3,
+        radius: f32,
+        delta-height: f32,
+        falloff: f32,
+        splat-color: option<rgba>,
+    }
+
+    define-interior-cell: func(spec: interior-cell-spec) -> result<owned-handle, error>;
+    register-door-portal: func(spec: door-portal-spec) -> result<owned-handle, error>;
+    teleport-to-interior: func(cell-key: string, pos: option<vec3>, yaw: option<f32>) -> result<_, error>;
+    exit-interior: func() -> result<_, error>;
+    bake-navmesh-region: func(spec: navmesh-region-spec) -> result<owned-handle, error>;
+    clear-navmesh-region: func(handle: owned-handle) -> result<_, error>;
+    set-terrain-sculpt-layer: func(layer: string, spec: terrain-sculpt-spec) -> result<_, error>;
+    clear-terrain-sculpt-layer: func(layer: string) -> result<_, error>;
+}
+
+// Per-member gates: render.rtt for cameras, render.material for materials.
+// Post-shader members require API 0.3.1 and the separate render.shader grant.
+interface render-fx {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/modifier-types@0.2.0.{owned-handle as mesh-owned-handle};
+    use nvforever:api/vehicles@0.2.0.{quat};
+    use nvforever:api/hud-overlay@0.2.0.{rgba};
+
+    enum render-fx-handle-kind {
+        post-shader,
+        render-camera,
+        hud-rtt,
+    }
+
+    record owned-handle {
+        token: u64,
+        kind: render-fx-handle-kind,
+    }
+
+    record post-shader-spec {
+        shader-key: string,
+        wgsl-source: string,
+        priority: s32,
+        params: list<f32>,
+    }
+
+    record render-camera-spec {
+        camera-key: string,
+        pos: vec3,
+        rot: quat,
+        fov-deg: f32,
+        width: u32,
+        height: u32,
+        update-hz: f32,
+    }
+
+    record hud-rtt-spec {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        border-color: option<rgba>,
+        border-width: f32,
+        z-order: s32,
+        label: option<string>,
+    }
+
+    variant material-target {
+        world-ref(u32),
+        mesh-handle(mesh-owned-handle),
+        form(u32),
+        global-wetness,
+    }
+
+    record material-override-spec {
+        target: material-target,
+        roughness-scale: option<f32>,
+        metallic-override: option<f32>,
+        wetness: option<f32>,
+        snow-amount: option<f32>,
+        emissive-color: option<rgba>,
+        emissive-pulse-hz: option<f32>,
+        hologram-dissolve: option<f32>,
+    }
+
+    register-post-shader: func(spec: post-shader-spec) -> result<owned-handle, error>;
+    update-post-shader-uniforms: func(handle: owned-handle, params: list<f32>, enabled: bool) -> result<_, error>;
+    remove-post-shader: func(handle: owned-handle) -> result<_, error>;
+
+    create-render-camera: func(spec: render-camera-spec) -> result<owned-handle, error>;
+    update-render-camera: func(handle: owned-handle, pos: vec3, rot: quat, fov-deg: f32, enabled: bool) -> result<_, error>;
+    bind-render-camera-to-hud: func(cam-handle: owned-handle, rect: hud-rtt-spec) -> result<owned-handle, error>;
+    bind-render-camera-to-mesh: func(cam-handle: owned-handle, mesh-handle: mesh-owned-handle, part-name: option<string>) -> result<_, error>;
+    destroy-render-camera: func(handle: owned-handle) -> result<_, error>;
+
+    set-material-override-layer: func(layer: string, spec: material-override-spec) -> result<_, error>;
+    clear-material-override-layer: func(layer: string) -> result<_, error>;
+}
+
+// Gated by `interop.export` and `interop.call` (api = "0.3").
+interface mod-interop {
+    use nvforever:api/types@0.1.0.{error};
+
+    record exported-fn-info {
+        mod-id: string,
+        fn-name: string,
+        schema-hint: string,
+    }
+
+    record loaded-mod-info {
+        mod-id: string,
+        version: string,
+        api: string,
+    }
+
+    export-function: func(fn-name: string, schema-hint: string) -> result<_, error>;
+    unexport-function: func(fn-name: string) -> result<_, error>;
+    publish-topic: func(topic: string, payload: list<u8>) -> result<u32, error>;
+    subscribe-topic: func(publisher-mod-id: string, topic: string) -> result<_, error>;
+    unsubscribe-topic: func(publisher-mod-id: string, topic: string) -> result<_, error>;
+    call-mod: func(target-mod-id: string, fn-name: string, payload: list<u8>) -> result<list<u8>, error>;
+    list-mod-exports: func(target-mod-id: option<string>) -> list<exported-fn-info>;
+    list-loaded-mods: func() -> list<loaded-mod-info>;
+}
+
+// Gated by `anim.rig` (api = "0.3").
+interface anim-ik {
+    use nvforever:api/types@0.1.0.{vec3, error};
+    use nvforever:api/vehicles@0.2.0.{quat};
+
+    enum anim-ik-handle-kind {
+        skinned-rig,
+    }
+
+    record owned-handle {
+        token: u64,
+        kind: anim-ik-handle-kind,
+    }
+
+    record skinned-rig-spec {
+        asset-path: string,
+        pos: vec3,
+        rot: quat,
+        scale: f32,
+        initial-clip: option<string>,
+        looping: bool,
+        speed: f32,
+    }
+
+    enum ik-solver {
+        two-bone,
+        fabrik,
+    }
+
+    enum ik-limb {
+        left-arm,
+        right-arm,
+        left-leg,
+        right-leg,
+        head-look,
+        custom-chain,
+    }
+
+    variant ik-subject {
+        actor(u32),
+        rig(owned-handle),
+    }
+
+    record ik-target-spec {
+        subject: ik-subject,
+        solver: ik-solver,
+        limb: ik-limb,
+        chain-bones: list<string>,
+        target-pos: vec3,
+        pole-vec: option<vec3>,
+        weight: f32,
+        iterations: u32,
+    }
+
+    enum ragdoll-bone-group {
+        upper-body,
+        head,
+        left-arm,
+        right-arm,
+        torso,
+        full-body,
+    }
+
+    record active-ragdoll-spec {
+        actor: u32,
+        bone-group: ragdoll-bone-group,
+        blend-weight: f32,
+        stiffness: f32,
+        damping: f32,
+        max-angle-deg: f32,
+    }
+
+    spawn-skinned-rig: func(spec: skinned-rig-spec) -> result<owned-handle, error>;
+    set-rig-transform: func(handle: owned-handle, pos: vec3, rot: quat, scale: f32) -> result<_, error>;
+    play-rig-clip: func(handle: owned-handle, clip-name: string, weight: f32, speed: f32, looping: bool, blend-secs: f32) -> result<_, error>;
+    stop-rig-clip: func(handle: owned-handle, clip-name: string, blend-out-secs: f32) -> result<_, error>;
+    set-rig-joint-override: func(handle: owned-handle, joint-name: string, rot-euler-deg: vec3, pos-offset: vec3, weight: f32) -> result<_, error>;
+    clear-rig-joint-override: func(handle: owned-handle, joint-name: string) -> result<_, error>;
+    destroy-skinned-rig: func(handle: owned-handle) -> result<_, error>;
+
+    set-ik-target: func(layer: string, spec: ik-target-spec) -> result<_, error>;
+    clear-ik-target: func(layer: string) -> result<_, error>;
+    clear-all-ik-targets: func() -> result<_, error>;
+
+    set-active-ragdoll: func(layer: string, spec: active-ragdoll-spec) -> result<_, error>;
+    impulse-active-ragdoll: func(actor: u32, bone-group: ragdoll-bone-group, impulse: vec3, duration-secs: f32) -> result<_, error>;
+    clear-active-ragdoll: func(layer: string) -> result<_, error>;
+}
+
+// Gated by `ui.menus` (api = "0.3").
+interface ui-menus {
+    use nvforever:api/types@0.1.0.{error};
+    use nvforever:api/hud-overlay@0.2.0.{rgba, text-align};
+
+    enum ui-handle-kind {
+        ui-panel,
+    }
+
+    record owned-handle {
+        token: u64,
+        kind: ui-handle-kind,
+    }
+
+    enum ui-layout-mode {
+        flex-column,
+        flex-row,
+        grid,
+    }
+
+    record ui-panel-spec {
+        panel-key: string,
+        title: string,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        modal: bool,
+        layout: ui-layout-mode,
+        grid-columns: u32,
+        bg-color: rgba,
+        border-color: rgba,
+        accent-color: rgba,
+        visible: bool,
+    }
+
+    record ui-label-spec {
+        text: string,
+        font-size: f32,
+        color: rgba,
+        align: text-align,
+    }
+
+    record ui-tabs-spec {
+        labels: list<string>,
+        active-index: u32,
+    }
+
+    record ui-button-spec {
+        label: string,
+        enabled: bool,
+        accent: bool,
+    }
+
+    record ui-slider-spec {
+        label: string,
+        min: f32,
+        max: f32,
+        step: f32,
+        value: f32,
+    }
+
+    record ui-toggle-spec {
+        label: string,
+        checked: bool,
+    }
+
+    record ui-text-input-spec {
+        label: string,
+        placeholder: string,
+        text: string,
+        max-len: u32,
+    }
+
+    record ui-list-item {
+        id: string,
+        label: string,
+        sublabel: option<string>,
+        badge: option<string>,
+    }
+
+    record ui-scroll-list-spec {
+        items: list<ui-list-item>,
+        selected-id: option<string>,
+        max-height-px: f32,
+    }
+
+    record ui-grid-slot {
+        index: u32,
+        item-id: string,
+        label: string,
+        count: u32,
+        icon-path: option<string>,
+        tint: option<rgba>,
+    }
+
+    record ui-inventory-grid-spec {
+        cols: u32,
+        rows: u32,
+        slots: list<ui-grid-slot>,
+    }
+
+    record ui-preview-3d-spec {
+        asset-path: string,
+        width-px: u32,
+        height-px: u32,
+        yaw-deg: f32,
+        pitch-deg: f32,
+        zoom: f32,
+        auto-spin-deg-per-sec: f32,
+        bg-color: rgba,
+    }
+
+    variant ui-widget-kind {
+        label(ui-label-spec),
+        tabs(ui-tabs-spec),
+        button(ui-button-spec),
+        slider(ui-slider-spec),
+        toggle(ui-toggle-spec),
+        text-input(ui-text-input-spec),
+        scroll-list(ui-scroll-list-spec),
+        inventory-grid(ui-inventory-grid-spec),
+        preview-3d(ui-preview-3d-spec),
+    }
+
+    record ui-widget-spec {
+        widget-id: string,
+        kind: ui-widget-kind,
+        parent-tab: option<u32>,
+        order: s32,
+        grid-span: u32,
+    }
+
+    record ui-preview-angles {
+        yaw-deg: f32,
+        pitch-deg: f32,
+        zoom: f32,
+    }
+
+    variant ui-widget-value {
+        text(string),
+        slider(f32),
+        toggle(bool),
+        active-tab(u32),
+        list-selection(option<string>),
+        grid-slots(list<ui-grid-slot>),
+        preview-angles(ui-preview-angles),
+    }
+
+    enum ui-menu-event-kind {
+        clicked,
+        tab-changed,
+        slider-changed,
+        toggle-changed,
+        text-changed,
+        text-submitted,
+        list-selected,
+        grid-dropped,
+        panel-closed,
+    }
+
+    record ui-menu-event {
+        panel: owned-handle,
+        panel-key: string,
+        widget-id: string,
+        kind: ui-menu-event-kind,
+        int-value: s32,
+        float-value: f32,
+        text-value: string,
+        from-slot: u32,
+        to-slot: u32,
+    }
+
+    create-panel: func(spec: ui-panel-spec) -> result<owned-handle, error>;
+    set-panel-visible: func(panel: owned-handle, visible: bool) -> result<_, error>;
+    upsert-widget: func(panel: owned-handle, widget: ui-widget-spec) -> result<_, error>;
+    remove-widget: func(panel: owned-handle, widget-id: string) -> result<_, error>;
+    set-widget-value: func(panel: owned-handle, widget-id: string, value: ui-widget-value) -> result<_, error>;
+    destroy-panel: func(panel: owned-handle) -> result<_, error>;
+}
+
+// Gated by `world.sim` (api = "0.3").
+interface world-sim {
+    use nvforever:api/types@0.1.0.{error, ref-id, vec3};
+
+    type world-ref = ref-id;
+
+    enum world-sim-handle-kind {
+        sim-agent,
+    }
+
+    record owned-handle {
+        token: u64,
+        kind: world-sim-handle-kind,
+    }
+
+    enum sim-agent-kind {
+        caravan,
+        squad,
+        creature,
+        vehicle,
+        economy-node,
+    }
+
+    enum sim-agent-state {
+        virtual-offscreen,
+        materialized-online,
+    }
+
+    record sim-agent-spec {
+        agent-key: string,
+        kind: sim-agent-kind,
+        world-id: u32,
+        pos: vec3,
+        route: list<vec3>,
+        speed: f32,
+        stream-in-radius: f32,
+        stream-out-radius: f32,
+        tick-interval-secs: f32,
+        faction-id: option<u32>,
+        actor-form: option<u32>,
+        payload: list<u8>,
+    }
+
+    record sim-agent-snapshot {
+        handle: owned-handle,
+        agent-key: string,
+        kind: sim-agent-kind,
+        state: sim-agent-state,
+        world-id: u32,
+        pos: vec3,
+        yaw: f32,
+        waypoint-index: u32,
+        materialized-ref: option<world-ref>,
+        payload: list<u8>,
+    }
+
+    record sim-agent-event {
+        handle: owned-handle,
+        agent-key: string,
+        kind: sim-agent-kind,
+        state: sim-agent-state,
+        pos: vec3,
+        yaw: f32,
+        waypoint-index: u32,
+        materialized-ref: option<world-ref>,
+        payload: list<u8>,
+    }
+
+    enum reverb-zone-shape {
+        box,
+        sphere,
+    }
+
+    enum reverb-preset {
+        none,
+        cave,
+        canyon,
+        metal-vault,
+        stone-corridor,
+        sewer-pipe,
+        auditorium,
+        hangar,
+        underwater,
+        mountains,
+        city,
+        small-room,
+        large-room,
+    }
+
+    record reverb-zone-spec {
+        world-id: u32,
+        cell-id: option<u32>,
+        center: vec3,
+        half-extents: vec3,
+        shape: reverb-zone-shape,
+        preset: reverb-preset,
+        wet-scale: f32,
+        occlusion-boost: f32,
+        priority: s32,
+        fade-distance: f32,
+    }
+
+    record active-reverb-info {
+        mod-id: string,
+        layer: string,
+        preset: reverb-preset,
+        wet-scale: f32,
+        occlusion-boost: f32,
+        blend-factor: f32,
+    }
+
+    register-sim-agent: func(spec: sim-agent-spec) -> result<owned-handle, error>;
+    update-sim-agent: func(
+        handle: owned-handle,
+        pos: option<vec3>,
+        route: option<list<vec3>>,
+        speed: option<f32>,
+        payload: option<list<u8>>,
+    ) -> result<_, error>;
+    get-sim-agent: func(handle: owned-handle) -> option<sim-agent-snapshot>;
+    list-sim-agents: func() -> list<sim-agent-snapshot>;
+    unregister-sim-agent: func(handle: owned-handle) -> result<_, error>;
+
+    set-reverb-zone: func(layer: string, spec: reverb-zone-spec) -> result<_, error>;
+    clear-reverb-zone: func(layer: string) -> result<_, error>;
+    clear-all-reverb-zones: func() -> result<_, error>;
+    get-active-reverb-zone: func() -> option<active-reverb-info>;
+}
+
+// Gated by `events` (api = "0.3").
+interface events-v03 {
+    use coop-net.{peer-info, replicated-entity-state};
+    use ui-menus.{ui-menu-event};
+    use world-sim.{sim-agent-event};
+
+    enum event-kind-v03 {
+        net-message,
+        replicated-state-changed,
+        replicated-entity-updated,
+        peer-joined,
+        peer-left,
+        portal-traversed,
+        interop-topic,
+        ui-menu,
+        sim-agent-tick,
+        sim-agent-materialized,
+        sim-agent-dematerialized,
+    }
+
+    record net-message-info {
+        sender-peer: u32,
+        channel: string,
+        payload: list<u8>,
+        reliable: bool,
+    }
+
+    record replicated-state-changed-info {
+        table-key: string,
+        entry-key: string,
+        value: option<list<u8>>,
+    }
+
+    record replicated-entity-updated-info {
+        entity-key: string,
+        removed: bool,
+        state: option<replicated-entity-state>,
+    }
+
+    record peer-joined-info {
+        peer: peer-info,
+    }
+
+    record peer-left-info {
+        peer-id: u32,
+    }
+
+    record portal-traversed-info {
+        portal-handle: u64,
+        actor: u32,
+        dst-cell: option<string>,
+    }
+
+    record interop-topic-event {
+        publisher-mod-id: string,
+        topic: string,
+        payload: list<u8>,
+    }
+
+    variant event-v03 {
+        net-message(net-message-info),
+        replicated-state-changed(replicated-state-changed-info),
+        replicated-entity-updated(replicated-entity-updated-info),
+        peer-joined(peer-joined-info),
+        peer-left(peer-left-info),
+        portal-traversed(portal-traversed-info),
+        interop-topic(interop-topic-event),
+        ui-menu(ui-menu-event),
+        sim-agent-tick(sim-agent-event),
+        sim-agent-materialized(sim-agent-event),
+        sim-agent-dematerialized(sim-agent-event),
+    }
+
+    subscribe-v03: func(kind: event-kind-v03);
+    unsubscribe-v03: func(kind: event-kind-v03);
+}
+
+// Gated by `input.bind` (api = "0.3", #8003). The controller beyond
+// input-camera's move and look axes: trigger pressure, both sticks whatever the
+// device, and every reading of a stick since the last frame, so a flick that
+// springs back between two frames is not lost. All zero / empty while mod input
+// is not allowed (a menu, an unfocused window) or the keyboard is in use.
+interface pad-input {
+    enum pad-axis-kind { left-x, left-y, right-x, right-y, left-trigger, right-trigger }
+    enum pad-stick { left, right }
+
+    record stick-sample { x: f32, y: f32 }
+
+    // Whether the controller is the device in use this frame.
+    pad-active: func() -> bool;
+    // The axis as the game reads it: sticks -1..1 with the game's dead zones
+    // (y up), triggers 0..1.
+    pad-axis: func(axis: pad-axis-kind) -> f32;
+    // The stick's raw readings (no dead zone, y up) since the last frame, oldest
+    // first, at most 32 (the newest kept). Empty when it did not move.
+    stick-samples: func(stick: pad-stick) -> list<stick-sample>;
+}
+
+// Host link surface. Optional exports are resolved separately.
+world code-mod-host-v03 {
+    include nvforever:api/code-mod-host-v02@0.2.0;
+    import coop-net;
+    import world-builder;
+    import render-fx;
+    import mod-interop;
+    import anim-ik;
+    import ui-menus;
+    import world-sim;
+    import pad-input;
+    import events-v03;
+}
+
+world code-mod-v03 {
+    include nvforever:api/code-mod-v02@0.2.0;
+    import coop-net;
+    import world-builder;
+    import render-fx;
+    import mod-interop;
+    import anim-ik;
+    import ui-menus;
+    import world-sim;
+    import pad-input;
+    import events-v03;
+    use nvforever:api/types@0.1.0.{error};
+    use events-v03.{event-v03};
+    export on-event-v03: func(e: event-v03);
+    export on-interop-call: func(caller-mod-id: string, fn-name: string, payload: list<u8>) -> result<list<u8>, error>;
+}

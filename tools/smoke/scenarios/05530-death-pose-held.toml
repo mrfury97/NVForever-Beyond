@@ -1,0 +1,13 @@
+[[scenario]]
+name = "death-pose-held"
+source = "issue #1391 (engine/nvf-assets/src/anim_play.rs BlendPlayer::pose_held, engine/nvforever/src/locomotion.rs): a corpse holding a finished death clip is not sampled every frame"
+note = "the player stands in square (-17, 7), its physics squares reach x -18 (engine/nvf-play/src/phys/cells.rs RADIUS), and nothing moves them there; ten of the tribal village's corpses (TCFiend0?DEAD, TCGreatKhan0?DEAD, male skeleton, 0x001578F7 among them) lie in square (-19, 7), two squares off: drawn (--radius 2), dead from the start, on ground not loaded, so their ragdolls should not start and, predicted from that, they hold the end of a death pose for the rest of the run (docs/spec-notes/dead-on-spawn.md §3; ragdoll.rs start); the checks below read sums over all dead actors, not these ten, so they do not show it per corpse"
+areas = ["combat", "deaths", "animation"]
+paths = ["engine/nvf-assets/src/anim_play.rs", "engine/nvforever/src/locomotion.rs", "engine/nvforever/src/deaths.rs", "engine/nvforever/src/ragdoll.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1" }
+args = ["--play", "--pos=-67584,30720,10300", "--heading", "270", "--hour", "12", "--no-voice"]
+run_seconds = 40
+expect = [
+  { re = "death poses: \\d+ actor frames held without sampling \\((?P<n>\\d+) at the clip's end\\)", range = [100, 1000000000], label = "death poses: at least 100 actor frames in all held at the clip's end without sampling (a sum over all dead actors; says nothing of which)" },
+  { re = "death poses: .*\\), (?P<n>\\d+) more at the clip's end sampled", range = [1, 1000000000], label = "death poses: at least one actor frame in all sampled at the clip's end (a sum; not one per corpse)" },
+]

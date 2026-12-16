@@ -1,0 +1,10 @@
+[[scenario]]
+name = "windows-console-redirection"
+source = "[design] #4982: the Windows GUI executable preserves the smoke runner's redirected output with --console"
+areas = ["main-menu", "release"]
+paths = ["engine/nvforever/src/bin/nvforever.rs", "engine/nvforever/src/launch_console.rs"]
+platforms = ["windows"]
+env = { NVFOREVER_HOME = "windows-console-home" }
+args = ["--console", "--no-voice"]
+run_seconds = 10
+expect = [{ re = 'main menu: open \(\d+ loading screens, \d+ saves\)', label = "the main menu opens and tracing reaches the redirected log" }]

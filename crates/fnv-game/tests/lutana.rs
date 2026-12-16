@@ -42,6 +42,14 @@ const NOTE2: u32 = 0x921;
 const ROOM: u32 = 0x930;
 const TERM_REF: u32 = 0x931;
 const LIGHT_REF: u32 = 0x932;
+/// #7032: a placed creature whose base takes its AI data from a leveled list's pick, as
+/// `VERGSCoyote6REF` -> `VSpawnTier1CoyoteMed` -> LVLC `VEncTier1CoyoteMed` -> `CrCoyote`.
+const CREATURE: u32 = 0x940;
+const CREATURE_LIST: u32 = 0x941;
+const SPAWN: u32 = 0x942;
+const SPAWN_REF: u32 = 0x943;
+/// ACBS template flag "AI Data" (bit 4) [documented: schemas/fnv/gameplay.json].
+const USE_AI_DATA: u16 = 0x10;
 
 fn le(v: u32) -> Vec<u8> {
     v.to_le_bytes().to_vec()
@@ -53,6 +61,11 @@ fn f32b(v: f32) -> Vec<u8> {
 
 fn edid(sig: &[u8; 4], fid: u32, name: &str, rest: &[fnv_esm::raw::Subrecord]) -> Vec<u8> {
     record(sig, 0, fid, &[vec![sub(b"EDID", z(name))], rest.to_vec()].concat())
+}
+
+/// ACBS: flags, the 16 bytes up to the template flags, then those flags.
+fn acbs(template_flags: u16) -> fnv_esm::raw::Subrecord {
+    sub(b"ACBS", [vec![0; 20], vec![0; 2], template_flags.to_le_bytes().to_vec()].concat())
 }
 
 fn plugin_bytes() -> Vec<u8> {
@@ -74,6 +87,17 @@ fn plugin_bytes() -> Vec<u8> {
     let npc = edid(b"NPC_", NPC, "TestNPC", &[sub(b"AIDT", aidt), sub(b"ZNAM", le(CSTY))]);
     let npc_player = record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]);
     let csty = edid(b"CSTY", CSTY, "TestStyle", &[]);
+    // The creature's AI data: services Food (16), aggro behaviour on, radius 1024; the
+    // spawn base's own: no services, behaviour off, radius 0.
+    let creature_aidt = [vec![0, 0, 50, 50, 0, 0, 0, 0], le(16), vec![0, 0, 0, 1], le(1024)].concat();
+    let spawn_aidt = [vec![0; 8], le(0), vec![0; 4], le(0)].concat();
+    let creatures = [
+        edid(b"CREA", CREATURE, "TestCoyote", &[acbs(0), sub(b"AIDT", creature_aidt)]),
+        edid(b"CREA", SPAWN, "TestSpawnCoyote", &[acbs(USE_AI_DATA), sub(b"AIDT", spawn_aidt), sub(b"TPLT", le(CREATURE_LIST))]),
+    ]
+    .concat();
+    // LVLO: level 1, unused, the creature, count 1, unused.
+    let lvlc = edid(b"LVLC", CREATURE_LIST, "TestEncCoyote", &[sub(b"LVLD", vec![0]), sub(b"LVLF", vec![0]), sub(b"LVLO", [1i16.to_le_bytes().to_vec(), vec![0; 2], le(CREATURE), 1i16.to_le_bytes().to_vec(), vec![0; 2]].concat())]);
     // PERK DATA: trait, min level, ranks, playable, hidden.
     let perks = [edid(b"PERK", PERK_TRAIT, "TestTrait", &[sub(b"DATA", vec![1, 1, 1, 1, 0])]), edid(b"PERK", PERK, "TestPerk", &[sub(b"DATA", vec![0, 2, 1, 0, 0])])].concat();
     // ECZN DATA: owner, rank, minimum level, flags (Never Resets), unused.
@@ -98,7 +122,8 @@ fn plugin_bytes() -> Vec<u8> {
     let ligh = edid(b"LIGH", LIGH, "TestLight", &[sub(b"DATA", [le(0), le(200), vec![255, 255, 255, 0], le(0), f32b(1.0), f32b(90.0), le(0), f32b(0.0)].concat())]);
     let term_ref = edid(b"REFR", TERM_REF, "TestTerminalRef", &[sub(b"NAME", le(TERM)), sub(b"DATA", vec![0; 24])]);
     let light_ref = edid(b"REFR", LIGHT_REF, "TestLightRef", &[sub(b"NAME", le(LIGH)), sub(b"DATA", vec![0; 24])]);
-    let cell = [edid(b"CELL", ROOM, "TestRoom", &[sub(b"DATA", vec![1])]), group(ROOM.to_le_bytes(), 6, &group(ROOM.to_le_bytes(), 9, &[term_ref, light_ref].concat()))].concat();
+    let spawn_ref = edid(b"ACRE", SPAWN_REF, "TestCoyoteRef", &[sub(b"NAME", le(SPAWN)), sub(b"DATA", vec![0; 24])]);
+    let cell = [edid(b"CELL", ROOM, "TestRoom", &[sub(b"DATA", vec![1])]), group(ROOM.to_le_bytes(), 6, &group(ROOM.to_le_bytes(), 9, &[term_ref, light_ref, spawn_ref].concat()))].concat();
     let cells = top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell)));
     [
         tes4(),
@@ -110,6 +135,8 @@ fn plugin_bytes() -> Vec<u8> {
         top(b"HAIR", &hair),
         top(b"CSTY", &csty),
         top(b"NPC_", &[npc_player, npc].concat()),
+        top(b"CREA", &creatures),
+        top(b"LVLC", &lvlc),
         top(b"ACTI", &acti),
         top(b"TACT", &tact),
         top(b"TERM", &term),
@@ -336,6 +363,29 @@ SetServiceFlag TestNPC 16 0");
     assert_eq!(n(&mut g, "GetCombatStyle TestNPC"), f64::from(CSTY));
     // Explicit non-actor-base argument (e.g., placed ref) returns 0 [observed: w6d6p3_35_combat_style_precedence].
     assert_eq!(n(&mut g, "GetCombatStyle PlayerREF"), 0.0);
+}
+
+#[test]
+fn ai_data_of_a_placed_leveled_spawn_is_its_picks() {
+    // #7032: the placed reference's AI data comes from the creature its base's leveled
+    // template picked for it, as `Game::aggro_radius` reads it [observed: FNV 1.4.0.525 +
+    // JIP LN 57.30, w7_s4_01_aggro_radius_and_ally_call_radius: VERGSCoyote6REF aggr=1024].
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(n(&mut g, "LNGetAggroRadius TestCoyoteRef"), 1024.0);
+    assert_eq!(n(&mut g, "TestCoyoteRef.LNGetAggroRadius"), 1024.0);
+    assert_eq!(g.aggro_radius(FormId(SPAWN_REF)), Some(1024.0));
+    assert_eq!(n(&mut g, "GetServiceFlag TestCoyoteRef 16"), 1.0);
+    // The base alone, with no reference to pick for, stops at the list and reads its own.
+    assert_eq!(n(&mut g, "LNGetAggroRadius TestSpawnCoyote"), 0.0);
+    // LNSetAggroRadius still changes the reference's base record, which the getter and
+    // the aggro checks read from then on.
+    q(&mut g, "LNSetAggroRadius 300 TestCoyoteRef");
+    assert_eq!(n(&mut g, "LNGetAggroRadius TestCoyoteRef"), 300.0);
+    assert_eq!(n(&mut g, "LNGetAggroRadius TestSpawnCoyote"), 300.0);
+    assert_eq!(g.aggro_radius(FormId(SPAWN_REF)), Some(300.0));
+    // A plain base reads its own AI data.
+    assert_eq!(n(&mut g, "LNGetAggroRadius TestCoyote"), 1024.0);
 }
 
 #[test]

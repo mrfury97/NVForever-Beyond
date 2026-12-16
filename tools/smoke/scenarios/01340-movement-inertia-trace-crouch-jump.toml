@@ -1,0 +1,12 @@
+[[scenario]]
+name = "movement-inertia-trace-crouch-jump"
+source = "owner 2026-11-14 (engine/nvforever/src/player_body.rs MotionTrace; tenth playtest: \"when crouched and walking forward and pressing jump, the character sometimes still does the weird stand/jump movement\"): a frame-by-frame trace of crouched jumps while walking ahead, with the rifle out and with it put away, for finding the eye rising off the feet (tools/smoke/motion_trace.py reads it)"
+areas = ["player-body"]
+paths = ["engine/nvforever/src/player_body.rs", "engine/nvforever/src/view_sway.rs", "engine/nvforever/src/head_bob.rs", "engine/nvf-play/src/inertia.rs"]
+env = { NVF_PLAY_TEST_MOTION_TRACE = "movement-inertia-trace-crouch-jump.csv", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_GIVE = "0008ED03:50", NVF_PLAY_TEST_CONTROL = "4:weapon,7:sneak,10:jump,12.4:jump,14.9:jump,17.2:jump,20:weapon,24:jump,26.5:jump,29:jump", NVF_PLAY_TEST_MOVE = "9:1:0,19:0:0,23:1:0,31:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 33
+expect = [
+  { re = 'motion trace: writing', label = "the trace of the crouched jumps is written" },
+  { re = 'player body summary: weapon sway on', label = "the crouched jumps: the run reached its end" },
+]

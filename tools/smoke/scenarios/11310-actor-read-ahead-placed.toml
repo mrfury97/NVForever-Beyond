@@ -1,0 +1,12 @@
+[[scenario]]
+name = "actor-read-ahead-placed"
+source = "docs/design/streaming-hitches.md §2: cells loaded after the start draw their placed actors once their parts are read (world::draw_waiting_actors), most of them read ahead"
+note = "as actor-read-ahead, without residents: the cells draw their actors"
+areas = ["actors", "renderer"]
+paths = ["engine/nvforever/src/readahead.rs", "engine/nvforever/src/world.rs", "engine/nvf-assets/src/actor.rs"]
+args = ["--cell", "Goodsprings", "--pos=-67900,-14984,9000", "--hour", "12", "--auto-fly", "700"]
+run_seconds = 35
+expect = [
+  { re = 'actor read-ahead summary: .* (?P<n>\d+) prepared ahead', range = [5, 5000], label = "parts prepared ahead" },
+  { re = 'actor read-ahead summary: .* (?P<n>\d+) ready at once', range = [5, 5000], label = "placed actors drawn at once when their cells loaded" },
+]

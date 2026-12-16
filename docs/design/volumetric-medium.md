@@ -467,15 +467,19 @@ sort keys and would change the flat sky with the row off, so it is left for an i
 
 ## Known limits of stage 1
 
-- **An opaque-only BC1 cloud texture shows its weather flat.** Of the base game's and the DLCs'
+- **An opaque-only BC1 cloud texture shows its weather flat, unless it is a backdrop.** Of the base game's and the DLCs'
   sky textures, the one DXT1 file a weather names as a cloud layer is
   `textures\nvdlc04\sky\nvdlc04cloudovercast.dds` (Lonesome Road, 1024x1024; none of its
   65,536 blocks has a transparent texel), named in one cloud layer by 7 of LonesomeRoad.esm's 15
   weathers: NVDLC04HRWeatherFoggy, NVDLC04NukedWeather, NVDLC04LRInt02Weather,
   NVDLC04LRIntWeather, NVDLC04DivideVistaBWeather, NVDLC04HRWeatherClear and
-  NVDLC04LRWeatherFoggy. Where that layer is active these weathers are shown flat (before this
-  rule the volume would have made them a featureless full deck and lost the texture's painted
-  pattern). No weather of FalloutNV.esm (63), DeadMoney.esm (8), HonestHearts.esm (9) or
+  NVDLC04LRWeatherFoggy. The volume never makes it a featureless full deck (before this rule it would
+  have, and lost the texture's painted pattern). In six of them it is layer 0, under
+  `sky\wastelandcloudcloudylower01.dds` on layer 3 [observed: fnvtool esm decode, 2026-12-12]: a
+  backdrop since 2026-12-12 (graphics-enhanced.md §3.23, the layer rule), left out of the cover and
+  kept flat behind the volume, which draws the layer-3 clouds. In NVDLC04NukedWeather it is layer 3, in
+  front of three transparent placeholders, so that weather is still shown flat. Neither was looked at in
+  a run. No weather of FalloutNV.esm (63), DeadMoney.esm (8), HonestHearts.esm (9) or
   OldWorldBlues.esm (3) names a DXT1 cloud texture, so nothing there changes [documented: the
   plugins' WTHR records and the archives' DDS headers and blocks, read on
   2026-11-19; not yet looked at in a run]. The code keys nothing to these weathers or this

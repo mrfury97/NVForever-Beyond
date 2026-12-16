@@ -72,6 +72,19 @@
 //!   gun is kept out along the view so the sights come no nearer the eye than where they
 //!   are held, less [`KICK_BACK`]; the clip's turn of the gun and its moves up and aside
 //!   still play.
+//! - **A pose already down the sights** [design: #6373; hypothesis, not checked with the
+//!   packs]: kNVSE animation packs (`Rock_SingleShotgun`, `Rock_CaravanShotgun`) replace
+//!   `2hraimis.kf` with a pose made for the original, which has no true iron sights, so
+//!   [hypothesis] the pack itself holds the sights on the eye's line with the eye some
+//!   way behind them (on the stock). Lined up as the stock clips are, the gun came back
+//!   until the right hand was [`MIN_GRIP_AHEAD`] ahead of the eye, and with such a pose's
+//!   forearm running back level under the line of sight, the sleeve and hand filled the
+//!   lower middle of the view with only the sights or the barrel's tip above them
+//!   [observed: player reports R-H5PF2BBV and R-M8GWGC6R, screenshots]. While a kNVSE
+//!   replacement of the down-the-sights clip is in (`player_body.rs`,
+//!   `Rig::replaced_aim_in`) and its pose already lies on the eye's line
+//!   ([`authored_share`]), the gun keeps the clip's own distance from the eye when that is
+//!   more than the eye relief ([`kept_relief`]). The stock clips are lined up as before.
 //! - While the sights are on the eye (any share of the way) the crosshair is not drawn
 //!   (`nvf_play::aim_zoom::TrueSights`) [design: the owner, 2026-10-20].
 //! - A switch of the settings page's Gameplay tab, on by default
@@ -105,6 +118,44 @@ pub const KICK_BACK: f32 = 0.5;
 pub fn eye_relief(sight: Vec3, barrel: Vec3, grip: Vec3) -> f32 {
     let Some(barrel) = barrel.try_normalize() else { return 0.0 };
     (MIN_GRIP_AHEAD - (grip - sight).dot(barrel)).max(0.0)
+}
+
+/// How far off the eye's line, in degrees between the barrel and the view, a clip's own
+/// pose may hold the gun and still count in full as already down the sights, and from
+/// how far it no longer counts ([`authored_share`]) [design: #6373; the stock
+/// `2hraimis.kf` holds the rear sight 60–85 px below the middle of a 720-line frame,
+/// several degrees off].
+pub const AUTHORED_DEGREES: (f32, f32) = (1.5, 3.0);
+/// The same for the sighting point's distance from the eye's line, units [design].
+pub const AUTHORED_OFFSET: (f32, f32) = (0.6, 1.2);
+
+/// How much (0–1) the clip's own pose already holds the gun down its sights: the barrel
+/// along the view and the sighting point on the eye's line, ahead of the eye. 1 within
+/// the first of [`AUTHORED_DEGREES`] and [`AUTHORED_OFFSET`], 0 past the second of
+/// either, eased between, so a clip fading in moves the gun smoothly.
+pub fn authored_share(eye: Vec3, view: Vec3, sight: Vec3, barrel: Vec3) -> f32 {
+    let (Some(view), Some(barrel)) = (view.try_normalize(), barrel.try_normalize()) else { return 0.0 };
+    let to = sight - eye;
+    let depth = to.dot(view);
+    if depth <= 0.0 {
+        return 0.0;
+    }
+    let off = (to - view * depth).length();
+    let angle = barrel.angle_between(view).to_degrees();
+    let within = |x: f32, (full, none): (f32, f32)| 1.0 - ease((x - full) / (none - full));
+    within(angle, AUTHORED_DEGREES).min(within(off, AUTHORED_OFFSET))
+}
+
+/// How far past the eye along the line of sight the sighting point goes: the eye relief
+/// ([`eye_relief`]), or, as far as the clip's own pose is already down the sights
+/// ([`authored_share`]), the clip's own distance of the point ahead of the eye when that
+/// is more. The gun is then never pulled back towards the eye past where a pose made for
+/// aiming holds it (#6373).
+pub fn kept_relief(eye: Vec3, view: Vec3, sight: Vec3, barrel: Vec3, grip: Option<Vec3>) -> f32 {
+    let relief = grip.map_or(0.0, |g| eye_relief(sight, barrel, g));
+    let Some(v) = view.try_normalize() else { return relief };
+    let own = (sight - eye).dot(v);
+    relief + (own - relief).max(0.0) * authored_share(eye, view, sight, barrel)
 }
 
 /// The share of the way (0–1, not eased) after `dt` seconds, going up while `aimed`.
@@ -205,6 +256,83 @@ mod tests {
         assert!((rear - eye).normalize().dot(view) > 0.99999 && (front - eye).normalize().dot(view) > 0.99999);
         // A rifle whose hand is well ahead is left where it was.
         assert_eq!(eye_relief(sight, barrel, sight + barrel.normalize() * 27.0), 0.0);
+    }
+
+    /// A shotgun's right hand under the sights, 9 units behind the sighting point, and its
+    /// forearm running back level below the line of sight (synthetic; the shape of a pack
+    /// pose made for aiming, #6373).
+    fn shouldered(eye: Vec3, view: Vec3, ahead: f32, drop: f32, tilt: f32) -> (Vec3, Vec3, Vec3) {
+        let view = view.normalize();
+        let down = Vec3::new(0.0, 0.0, -1.0);
+        let barrel = (Quat::from_rotation_x(tilt.to_radians()) * view).normalize();
+        let sight = eye + view * ahead + down * drop;
+        let grip = sight - barrel * 9.0 + down * 2.5;
+        (sight, barrel, grip)
+    }
+
+    #[test]
+    fn a_pose_already_down_the_sights_keeps_its_own_distance_from_the_eye() {
+        let (eye, view) = (Vec3::new(0.0, -3.7, 118.0), Vec3::Y);
+        let (sight, barrel, grip) = shouldered(eye, view, 14.0, 0.0, 0.0);
+        assert_eq!(authored_share(eye, view, sight, barrel), 1.0);
+        // The stock relief alone would bring the hand to 3 units ahead of the eye: the
+        // sight to 12 units out, 2 nearer than the pack holds it.
+        assert!((eye_relief(sight, barrel, grip) - (MIN_GRIP_AHEAD + 9.0)).abs() < 1e-3);
+        let kept = kept_relief(eye, view, sight, barrel, Some(grip));
+        assert!((kept - 14.0).abs() < 1e-3, "{kept}");
+        // Lined up with it, the pose is left as the clip has it.
+        let m = correction(eye + view * kept, view, sight, barrel, 1.0);
+        for p in [sight, grip, grip - barrel * 20.0] {
+            assert!((m.transform_point3(p) - p).length() < 1e-3, "{p}");
+        }
+    }
+
+    #[test]
+    fn a_pose_already_down_the_sights_with_the_eye_on_the_stock_keeps_the_hand_out_of_the_eye() {
+        // The pack holds the sight 5 units out, so the hand is 4 units behind the eye:
+        // the eye relief (the hand 3 units ahead, the sight 12 out) is the larger and wins.
+        let (eye, view) = (Vec3::new(0.0, -3.7, 118.0), Vec3::Y);
+        let (sight, barrel, grip) = shouldered(eye, view, 5.0, 0.0, 0.0);
+        let kept = kept_relief(eye, view, sight, barrel, Some(grip));
+        assert!((kept - eye_relief(sight, barrel, grip)).abs() < 1e-3, "{kept}");
+        assert!(kept > 5.0);
+    }
+
+    #[test]
+    fn the_stock_low_hold_is_lined_up_as_before() {
+        // The stock `2hraimis.kf`: the gun low, the rear sight well below the eye's line.
+        let (eye, view) = (Vec3::new(0.0, -3.7, 118.0), Vec3::Y);
+        let (sight, barrel, grip) = shouldered(eye, view, 18.0, 4.0, 2.0);
+        assert_eq!(authored_share(eye, view, sight, barrel), 0.0);
+        assert_eq!(kept_relief(eye, view, sight, barrel, Some(grip)), eye_relief(sight, barrel, grip));
+        // Off by the angle alone, or by the offset alone, is enough.
+        let (s, b, _) = shouldered(eye, view, 18.0, 0.0, AUTHORED_DEGREES.1 + 0.5);
+        assert_eq!(authored_share(eye, view, s, b), 0.0);
+        let (s, b, _) = shouldered(eye, view, 18.0, AUTHORED_OFFSET.1 + 0.2, 0.0);
+        assert_eq!(authored_share(eye, view, s, b), 0.0);
+        // A sighting point behind the eye is no pose down the sights.
+        let (s, b, _) = shouldered(eye, view, -2.0, 0.0, 0.0);
+        assert_eq!(authored_share(eye, view, s, b), 0.0);
+    }
+
+    #[test]
+    fn the_kept_distance_comes_in_smoothly_as_the_pose_nears_the_line() {
+        let (eye, view) = (Vec3::new(0.0, -3.7, 118.0), Vec3::Y);
+        let mut last = None;
+        // A clip fading in: the sight rising from 1.2 units below the line onto it.
+        for i in 0..=48 {
+            let drop = AUTHORED_OFFSET.1 * (1.0 - i as f32 / 48.0);
+            let (sight, barrel, grip) = shouldered(eye, view, 14.0, drop, 0.0);
+            let kept = kept_relief(eye, view, sight, barrel, Some(grip));
+            if let Some(l) = last {
+                assert!(kept >= l - 1e-4 && kept - l < 0.25, "{l} -> {kept} at step {i}");
+            }
+            last = Some(kept);
+        }
+        assert!((last.unwrap() - 14.0).abs() < 1e-3);
+        // Without a hand to measure, the clip's own distance still holds.
+        let (sight, barrel, _) = shouldered(eye, view, 14.0, 0.0, 0.0);
+        assert!((kept_relief(eye, view, sight, barrel, None) - 14.0).abs() < 1e-3);
     }
 
     #[test]

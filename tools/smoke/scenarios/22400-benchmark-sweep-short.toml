@@ -1,0 +1,28 @@
+[[scenario]]
+name = "benchmark-sweep-short"
+source = "[design, #5229] docs/design/benchmark-mode.md (Settings sweep): the short run measures each row changed alone at Goodsprings by day against repeated baselines and writes sweep.json and sweep.md"
+note = "Limited to two rows (--benchmark-sweep-rows bloom,anti-aliasing) so it takes about a minute; a fresh install's baseline, so the fixture home's made-up INI is not read. The reports pile up under the fixture's benchmarks/ (ignored)"
+areas = ["benchmark", "settings"]
+paths = ["engine/nvforever/src/benchmark/**", "engine/nvforever/src/settings.rs", "engine/nvforever/src/main.rs", "engine/nvforever/src/pipeline_gate.rs", "engine/nvf-play/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs", "tools/smoke/smoke/runner.py"]
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/benchmark-stored-settings-home" }
+args = ["--benchmark-sweep", "--benchmark-sweep-rows", "bloom,anti-aliasing", "--size", "960x540"]
+run_seconds = 60
+ends = "benchmark sweep complete:"
+expect = [
+  { re = "^benchmark sweep: short run, baseline defaults ", count = 1, label = "the driver says what it measures" },
+  { re = 'benchmark sweep: [1-9]\d* variants, [2-9]\d* baselines, [1-9]\d* rows or choices left out; each window 3 s', count = 1, label = "the plan, limited to the two rows" },
+  { re = 'benchmark sweep: baseline 1: frame [\d.]+ ms, GPU \S+ ms, main thread \S+ ms, render thread \S+ ms over [1-9]\d* frames', label = "the first baseline is measured" },
+  { re = 'benchmark sweep: variant \d+ \(bloom = (On|Off)\): frame [\d.]+ ms', label = "the Bloom switch is measured, flipped" },
+  { re = 'benchmark sweep: done: [1-9]\d* of \d+ variants measured in \d+ s', count = 1, label = "the engine process ends the sweep" },
+  { re = '^# Settings sweep$', count = 1, label = "sweep.md is printed" },
+  { re = '^\| 1 \| ', label = "the table ranks at least one row" },
+  { re = '^- the long run \(--benchmark-sweep long\): ', label = "what this slice does not measure is said" },
+  { re = '^benchmark sweep complete: [1-9]\d* rows measured, \d+ not measured, \d+ s: .*benchmarks', count = 1, label = "sweep.json and sweep.md written into the output folder" },
+]
+order = [["benchmark sweep: baseline 1:", "benchmark sweep: done:", "# Settings sweep", "benchmark sweep complete:"]]
+forbid = [
+  { re = 'settings: \d+ of \d+ switch\(es\) read from', label = "an INI was read for a fresh install's baseline" },
+  { text = "benchmark complete:", label = "a benchmark report instead of a sweep" },
+  { text = "could not be put back", label = "a row was not restored" },
+  { text = "panicked", label = "a panic" },
+]

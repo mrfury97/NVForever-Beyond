@@ -1,0 +1,14 @@
+[[scenario]]
+name = "frame-telemetry-frames"
+source = "docs/design/frame-telemetry.md sections 1-5 and issue #1276: log checks for a frames-only start and a complete duration-limit summary with nonzero frames and a gameplay p50; does not validate JSONL or plugin registration"
+areas = ["renderer", "graphics", "profiling"]
+paths = ["engine/nvforever/src/frame_telemetry/", "engine/nvforever/build.rs", "engine/nvforever/src/main.rs"]
+env = { NVF_PLAY_TEST_FRAME_TELEMETRY = "18", NVF_PLAY_TEST_FRAME_TELEMETRY_GPU = "0" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages"]
+run_seconds = 25
+expect = [
+  { re = 'frame telemetry: capturing 18 s to .* \(frames\)', count = 1, label = "one frames-only capture starts" },
+  { re = 'frame telemetry: .* complete \(duration_limit\), [1-9]\d* frames, gameplay p50 \d', count = 1, label = "log reports complete duration stop, nonzero frames and a gameplay p50" },
+  { re = 'frame telemetry: .*render timings', max = 0, label = "no render timings in the telemetry log lines" },
+  { re = 'frame telemetry: .*flush unconfirmed', max = 0, label = "no unconfirmed final flush is reported" },
+]

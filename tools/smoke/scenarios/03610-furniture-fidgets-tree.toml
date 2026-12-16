@@ -1,0 +1,20 @@
+[[scenario]]
+name = "furniture-fidgets-tree"
+kind = "tool"
+source = "docs/spec-notes/furniture.md §8: the IDLE tree's fidgets on furniture, headless: a man on a chair relaxes (SitChairRelaxIdleA/B/C), a woman sits as women do (ChairFemaleSittingA), the player in third person has the player's relax idles and none in first person, a man in bed stirs (BedStirInSleepA/B/C), a bar stool gives none (the tree has only talk, food and gambling there). 2026-10-23 (list 7 W9): Chet, not Easy Pete: since the AI procedure codes (2026-10-18) Easy Pete's fresh-game package reads GetCurrentAIProcedure 10 (eating), so the tree takes its SitChairFood branch (SitChairEatB, SitStoolEatGeneric at every check), as the original would for an eating actor"
+areas = ["idles", "furniture"]
+paths = ["crates/fnv-game/src/idles.rs", "crates/fnv-game/src/data.rs", "crates/fnv-game/src/functions/furniture.rs", "crates/fnvtool/src/actor_fidgets.rs"]
+commands = [
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "GSChetRef", "--actor", "SunnyRef", "--actor", "player", "--furniture", "0010634A:14"],
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "GSChetRef", "--actor", "player", "--furniture", "00176ACE:1"],
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "GSChetRef", "--furniture", "00106194:15"],
+  ["actor", "fidgets", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actor", "player", "--furniture", "0010634A:14", "--first-person"],
+]
+expect = [
+  { json = "actors.?actor=GSChetRef.by_idle.SitChairRelaxIdleA", schema = "fnv.actor.fidgets/1", range = [300, 600], label = "a man on a chair: relaxing A (the first of three, 45%)" },
+  { json = "actors.?actor=GSChetRef.by_idle.SitChairRelaxIdleC", schema = "fnv.actor.fidgets/1", range = [100, 300], label = "a man on a chair: relaxing C (what A and B leave)" },
+  { json = "actors.?actor=SunnyRef.by_idle.ChairFemaleSittingA", schema = "fnv.actor.fidgets/1", equals = 1000, label = "a woman on a chair: the female sitting idle at every check" },
+  { json = "actors.*.by_idle.PlayerSitChairRelaxIdleB", schema = "fnv.actor.fidgets/1", range = [200, 500], count = 1, label = "the player on a chair in third person: the player's relax idles" },
+  { json = "actors.*.by_idle.BedStirInSleepB", schema = "fnv.actor.fidgets/1", range = [250, 550], count = 2, label = "a man and the player in bed: stirring" },
+  { json = "actors.*.fidgets", schema = "fnv.actor.fidgets/1", equals = 0, count = 2, label = "none on a bar stool, none for the player in first person" },
+]

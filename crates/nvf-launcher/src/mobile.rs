@@ -1,7 +1,7 @@
 //! Android launcher requests. SAF and HTTPS use Android APIs; the launcher owns decisions and files.
 
 use crate::{catalog, display, launch, news, start, theme};
-use fnv_install::{ini_get, ini_pairs, ini_set, plugins, EngineHome, GameInstall};
+use fnv_install::{ini_get, ini_set, plugins, EngineHome, GameInstall};
 use nvf_settings_layout::menu;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -389,8 +389,9 @@ fn safe_value(value: &str) -> bool {
 fn allowed_row(key: &str) -> bool {
     // Android has no player-report controls. Desktop controls and in-game
     // actions do not represent editable Android INI settings. Split screen
-    // (`split-layout`) shares a desktop screen between two windows: desktop only.
-    !matches!(key, "monitor" | "resolution" | "borderless" | "split-layout" | "dlss-model" | "frame-generation-frames"
+    // (`split-layout`) shares a desktop screen between two windows: desktop only. The GPU
+    // row (#6636) chooses among a desktop's graphics cards.
+    !matches!(key, "monitor" | "gpu" | "resolution" | "borderless" | "split-layout" | "dlss-model" | "frame-generation-frames"
         | "send-reports" | "reports-delete" | "touch-layout-editor-v1" | "touch-practice-v1"
         | "touch-tray-editor-v1" | "mobile-thermal-status")
 }
@@ -410,7 +411,7 @@ fn display_choices(key: &str, home: &Path) -> Option<Vec<display::Choice>> {
 fn settings(path: &Path, ini: &str, edits: &BTreeMap<String, String>) -> Value {
     let catalog = catalog::Catalog::load_mobile(Some(path), &TABS);
     let home = path.parent().unwrap_or(path);
-    let stored: BTreeMap<_, _> = ini_pairs(ini, "Settings").into_iter().collect();
+    let stored = catalog::stored_rows(ini);
     let current = |key: &str| edits.get(key).or_else(|| stored.get(key)).map(String::as_str);
     let holds = |rule: &menu::Rule| {
         let parent = catalog.rows.iter().find(|row| row.key == rule.parent);

@@ -1,0 +1,11 @@
+[[scenario]]
+name = "automated-fps-benchmark"
+source = "[design, #4973] docs/design/benchmark-mode.md"
+areas = ["benchmark", "rendering"]
+paths = ["engine/nvforever/src/benchmark/**"]
+args = ["--benchmark", "saloon-interior", "--size", "960x540"]
+run_seconds = 24
+ends = "benchmark complete:"
+expect = [
+  { re = '^\| vanilla \| saloon-interior \| [1-9][0-9]* \|', label = "report contains measured frames for the requested scene" },
+]

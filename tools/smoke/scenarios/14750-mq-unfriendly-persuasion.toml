@@ -1,0 +1,28 @@
+[[scenario]]
+name = "mq-unfriendly-persuasion"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/unfriendly-persuasion.actions.json: Unfriendly Persuasion (VMS50): Jacobstown's mercenaries bought off with Marcus' caps (stage 40), Marcus told (100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/unfriendly-persuasion.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/unfriendly-persuasion.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: VMS50 10.running", equals = true, label = "unfriendly-persuasion, milestone: VMS50 10: running = true" },
+  { json = "observations.?label=milestone: VMS50 10.stage", equals = 10, label = "unfriendly-persuasion, milestone: VMS50 10: stage = 10" },
+  { json = "observations.?label=milestone: VMS50 10.done.10", equals = true, label = "unfriendly-persuasion, milestone: VMS50 10: done.10 = true" },
+  { json = "observations.?label=milestone: VMS50 10.objective.10.displayed", equals = true, label = "unfriendly-persuasion, milestone: VMS50 10: objective.10.displayed = true" },
+  { json = "observations.?label=milestone: VMS50 20.stage", equals = 20, label = "unfriendly-persuasion, milestone: VMS50 20: stage = 20" },
+  { json = "observations.?label=milestone: VMS50 20.done.20", equals = true, label = "unfriendly-persuasion, milestone: VMS50 20: done.20 = true" },
+  { json = "observations.?label=milestone: VMS50 20.objective.20.displayed", equals = true, label = "unfriendly-persuasion, milestone: VMS50 20: objective.20.displayed = true" },
+  { json = "observations.?label=milestone: VMS50 20.objective.30.displayed", equals = true, label = "unfriendly-persuasion, milestone: VMS50 20: objective.30.displayed = true" },
+  { json = "observations.?label=milestone: VMS50 20.var.NortonBuyout", equals = 1.0, label = "unfriendly-persuasion, milestone: VMS50 20: var.NortonBuyout = 1.0" },
+  { json = "observations.?label=milestone: VMS50 40.stage", equals = 40, label = "unfriendly-persuasion, milestone: VMS50 40: stage = 40" },
+  { json = "observations.?label=milestone: VMS50 40.done.40", equals = true, label = "unfriendly-persuasion, milestone: VMS50 40: done.40 = true" },
+  { json = "observations.?label=milestone: VMS50 40.objective.20.completed", equals = true, label = "unfriendly-persuasion, milestone: VMS50 40: objective.20.completed = true" },
+  { json = "observations.?label=milestone: VMS50 40.objective.40.displayed", equals = true, label = "unfriendly-persuasion, milestone: VMS50 40: objective.40.displayed = true" },
+  { json = "observations.?label=final: VMS50 100.stage", equals = 100, label = "unfriendly-persuasion, final: VMS50 100: stage = 100" },
+  { json = "observations.?label=final: VMS50 100.done.100", equals = true, label = "unfriendly-persuasion, final: VMS50 100: done.100 = true" },
+  { json = "observations.?label=final: VMS50 100.running", equals = false, label = "unfriendly-persuasion, final: VMS50 100: running = false" },
+  { json = "steps.*.error", count = 0, label = "unfriendly-persuasion: no step fails" },
+  { json = "given_errors.*", count = 0, label = "unfriendly-persuasion: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fifth batch's walkthrough report (issue #932)"

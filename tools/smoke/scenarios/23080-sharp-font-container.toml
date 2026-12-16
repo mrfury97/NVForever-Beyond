@@ -1,0 +1,17 @@
+[[scenario]]
+name = "sharp-font-container"
+source = "[design] docs/design/sharp-interface.md: with Menu Font Sharp the container menu (headings, cards, condition meter, marks) and its How many? prompt, drawn from QuantityMenu by default, in the Sharp design"
+note = "container-default-drawing's give and keys at 1920x1080 with the default tile menus (the prompt from its file) and Menu Font Sharp set during a pause at 4-6 s; shots for a look by eye"
+areas = ["menus"]
+paths = ["engine/nvf-play/src/menu/look.rs", "engine/nvf-play/src/tiles/menus.rs", "engine/nvf-play/src/vector_menu.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "4:6", NVF_PLAY_TEST_SETTINGS = "4.5:menu-font=Sharp", NVF_PLAY_TEST_GIVE = "00004241:20,000E9C3B,0008F21A,0003307F,00015169:2,00022102,000E3778,00020423,00034045,0008C214,0008ED0B,0001519E", NVF_PLAY_TEST_EQUIP = "000E3778", NVF_PLAY_TEST_KEYS = "12:f10,14:a,16:enter,17.5:e,18:enter,18.5:a,20:d,22:a,22.2:down,22.4:down,22.6:down,22.8:down,23:down,23.2:down,23.4:down,23.6:down,25:wheel-down,25.5:wheel-up,33:r,35:f10,36.5:e", NVF_PLAY_TEST_SHOTS = "13:sharp_container_open.png,17:sharp_container_prompt.png,21:sharp_container_right.png,22.5:sharp_container_card_weapon.png,22.7:sharp_container_card_armour.png,23.1:sharp_container_card_aid.png" }
+args = ["--cell", "GSSchoolHouse", "--pos", "1000,-560,3340", "--heading", "0", "--play", "--no-voice", "--no-messages", "--size", "1920x1080"]
+run_seconds = 40
+order = [[
+  "settings: menu-font Sharp",
+  { re = 'interface: the HUD, menus and minigames in the sharp \(Roboto Condensed\) font', label = "the screens follow the row to Sharp" },
+  "F10: nearest container",
+  { re = 'how many\? \(70 of 70\)', label = "the prompt asks" },
+  { re = 'menu: AmountOk: ', label = "the stack moved" },
+  "menu: close",
+]]

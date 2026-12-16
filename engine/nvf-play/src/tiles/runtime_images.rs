@@ -148,16 +148,17 @@ impl RuntimeImages {
     }
 
     /// The texels of `name`'s texture changed in place (the same handle): a new revision.
-    /// False when there is no such entry.
+    /// False when there is no such entry, and then nothing changes: [`Self::revision`] counts
+    /// entries added, updated or removed, so a name with no entry does not move it (#7555).
     pub fn touch(&mut self, name: &str) -> bool {
-        let revision = self.next();
-        match self.entries.get_mut(&key(name)) {
-            Some(entry) => {
-                entry.revision = revision;
-                true
-            }
-            None => false,
+        if !self.entries.contains_key(&key(name)) {
+            return false;
         }
+        let revision = self.next();
+        if let Some(entry) = self.entries.get_mut(&key(name)) {
+            entry.revision = revision;
+        }
+        true
     }
 
     /// Take `name`'s entry away: its tiles draw nothing. False when there was none.

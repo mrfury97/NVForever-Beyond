@@ -1,0 +1,20 @@
+Source-file attribution for the dlmalloc component named in the pinned
+wasi-libc license overview (wasi-LICENSE), taken from the header of
+dlmalloc/src/malloc.c at wasi-libc revision
+2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13:
+
+  This is a version (aka dlmalloc) of malloc/free/realloc written by
+  Doug Lea and released to the public domain, as explained at
+  http://creativecommons.org/publicdomain/zero/1.0/ Send questions,
+  comments, complaints, performance data, etc to dl@cs.oswego.edu
+
+This attribution is confirmed for the test fixture, whose retained
+function names include dlmalloc, malloc and free from the pinned
+libc.a. The hash-matched Rust 1.100.1 self-contained WASI libc.a
+(SHA-256 1087f58858769919ab507f8e20dd811dad6d9baf34f0bcec287ab3d7853d82a3,
+878 members) also contains dlmalloc.c.obj, so Doug Lea's CC0 dlmalloc
+notice is a plausible shipped input for the Luau guest as well. That
+does not assert that the shipped script-host components retain any
+particular allocator member; final retention requires linker evidence.
+The Rust crate named dlmalloc in Rust's pinned library lock is a
+separate crate and does not establish use in either component.

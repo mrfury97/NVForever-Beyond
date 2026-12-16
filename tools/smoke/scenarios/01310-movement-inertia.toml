@@ -1,0 +1,16 @@
+[[scenario]]
+name = "movement-inertia"
+source = "owner 2026-11-13 (engine/nvf-play/src/inertia.rs, engine/nvforever/src/player_body.rs, view_sway.rs; docs/design/player-body.md §1.4a.2): the player speeds up over a moment and glides to a stop, the first-person view eases into a crouch and out, the weapon dips on a jump and a landing"
+areas = ["player-body"]
+paths = ["engine/nvf-play/src/inertia.rs", "engine/nvf-play/src/ease.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/aim_zoom.rs", "engine/nvforever/src/view_sway.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_MOVE = "5:1:0,8:0:0", NVF_PLAY_TEST_CONTROL = "10:sneak,12:sneak,14:jump" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--movement-inertia", "--weapon-handling", "--animation-smoothing", "--weapon-sway", "--head-bob"]
+run_seconds = 17
+expect = [
+  { re = 'movement inertia: up to [\d.]+ units/s in (?P<n>[\d.]+)s', range = [0.4, 0.7], label = "from standing to speed in about 0.5 s (inertia weight 1)" },
+  { re = 'movement inertia: glided (?P<n>[\d.]+) units', range = [25, 50], label = "letting go of the key glides the player on, about half a metre from a run (2 × speed / the spring rate)" },
+  { re = 'movement inertia: glided [\d.]+ units in (?P<n>[\d.]+)s', range = [0.3, 1.0], label = "and the glide eases to rest" },
+  { text = "player view: crouched (eased crouch)", label = "the view eases down into the crouch" },
+  { text = "player view: standing (eased crouch)", label = "and up out of it" },
+  { re = 'player body summary: weapon sway on, .*deepest jump or landing dip (?P<n>[\d.]+) units', range = [0.3, 3.51], label = "the jump dips the weapon, within the 3.5 unit limit" },
+]

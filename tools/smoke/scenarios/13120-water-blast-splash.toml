@@ -1,0 +1,15 @@
+[[scenario]]
+name = "water-blast-splash"
+source = "owner 2026-10-25: an explosion within fExplosionSplashRadius of water throws it up instead of its own fireball, as an original-game recording of 40mm grenades in Lake Mead showed: WaterSurfaceExplosion01.nif on the surface (engine/nvf-play/src/combat.rs water_thrown_up, WATER_SURFACE_EXPLOSION)"
+note = "as water-shot-splash with the grenade launcher (as explosion-ground-orientation): the grenade goes into the lake and goes off on its bed"
+areas = ["combat", "particles"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvforever/src/shot_fx.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "0007EA25", NVF_PLAY_TEST_GIVE = "0007EA26:4", NVF_PLAY_TEST_LOOK = "4:90:-12", NVF_PLAY_TEST_CONTROL = "3:weapon,7:fire" }
+args = ["--play", "--pos=56992,37536,2745", "--heading", "90", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'combat: explosion 40mmGrenadeExplosion throws up water at' },
+  { re = 'combat: .* water splashes, 1 water blasts', label = "one blast threw up water" },
+  { re = 'shot fx: 1 explosions in water drawn as 1 water surfaces thrown up', label = "the water thrown up shows instead of the grenade's fireball" },
+  { re = 'particles: born in \S*watersurfaceexplosion01\.nif: Drops [1-9]', label = "the column's drops fall" },
+]

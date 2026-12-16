@@ -1,0 +1,11 @@
+[[scenario]]
+name = "benchmark-tops-casino"
+source = "[design, #5421] docs/design/benchmark-mode.md: the stock heavy interior, the Tops casino floor"
+areas = ["benchmark", "rendering"]
+paths = ["engine/nvforever/src/benchmark/**"]
+args = ["--benchmark", "tops-casino", "--size", "960x540"]
+run_seconds = 40
+ends = "benchmark complete:"
+expect = [
+  { re = '^\| vanilla \| tops-casino \| [1-9][0-9]* \|', label = "report contains measured frames for the Tops casino route" },
+]

@@ -1,0 +1,15 @@
+[[scenario]]
+name = "vats-mode-aim-realtime"
+source = "#6873 (owner): while VATS mode marks, the player's own aim down the sights runs on real time, not the slowed clock, for long shots and scopes (docs/design/vats-mode.md §4, §11.5)"
+note = "vats-mode-unmark's setup (a .357 among the Goodsprings dogs on their packages, god mode), first person, no mark: V at 10 s; the right button goes down at 10.25 (after the swipe, on the 0.05 clock) and is held 0.1 s of game time (2 s real, past the 0.25 s tap), so the aim is taken while marking; V at 10.4 leaves. The sights (aim clips, zoom, true iron sights) must be up within the usual raise time in real seconds: on the slowed clock it took 20 times as long (4 s and more)"
+areas = ["combat", "vats"]
+paths = ["engine/nvf-play/src/vats_mode.rs", "engine/nvf-play/src/aim_zoom.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/scope_view.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_EQUIP = "0008F216", NVF_PLAY_TEST_GIVE = "0008ED02:24", NVF_PLAY_TEST_CONTROL = "3:weapon,4.5:reload", NVF_PLAY_TEST_KEYS = "10:v,10.25:mouse-right:0.1,10.4:v", NVF_PLAY_TEST_VATS_STYLE = "dead-eye" }
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--play", "--hour", "12", "--no-voice", "--no-messages", "--npc-packages", "000F573F,0013E5BB"]
+run_seconds = 22
+order = [[
+  { re = 'vats mode: on \(WeapNV357Revolver', label = "V enters VATS mode, first person" },
+  { re = 'vats mode: sights up while marking in (?P<n>[\d.]+) s real time \(\S+ s game time, first person\)', range = [0, 1.5], label = "the sights come up at their usual pace in real time while marking" },
+  { re = 'vats mode: off \(0 shots fired', label = "V leaves without firing" },
+]]
+forbid = [{ re = 'vats mode: unmarked', label = "a held right click is no unmark" }]

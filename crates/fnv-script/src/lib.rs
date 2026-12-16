@@ -18,12 +18,26 @@ pub mod check;
 pub mod compile;
 pub mod decode;
 pub mod decompile;
+pub mod float_json;
 pub mod ir;
 pub mod keys;
 pub mod resolve;
 pub mod table;
 pub mod unit;
 pub mod vm;
+
+/// How deep a script may nest: brackets and operators in one expression (as a tree's
+/// depth), blocks (`If`, `While`, `ForEach`, NVSEScript's braces) inside each other, and
+/// lambdas inside lambdas. A unit nested deeper fails to compile with a `nested_too_deep`
+/// error, the decoder keeps statements past it undecoded, and the VM stops a run that
+/// reaches it, instead of the process ending with a stack overflow (#7909).
+///
+/// 128 [decision: #7909]: the deepest nesting in this repository's script fixtures is
+/// about 5 brackets and 7 blocks. An expression is held to a tree under 128 levels: the
+/// decoder reads an extended expression back from JSON, and serde_json stops reading at
+/// 128 levels [observed: #7909, a chain of 127 `XExpr::Unary` reads back, one of 128 does
+/// not], so a deeper one never decoded anyway.
+pub const MAX_NESTING: usize = 128;
 
 pub use decode::{decode, Decoded, Issue, Report};
 pub use ir::{Arg, Arm, Block, Call, Expr, Marker, Op, Program, RefIndex, Stmt, Token, VarLetter, VarRef, VarSlot};

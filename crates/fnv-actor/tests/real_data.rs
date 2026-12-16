@@ -13,8 +13,7 @@ use fnv_vfs::Vfs;
 use std::path::PathBuf;
 
 fn data_dir() -> Option<PathBuf> {
-    let dir = ["NVFOREVER_DATA", "FNVLAB_DATA_DIR"].iter().find_map(std::env::var_os).map(PathBuf::from)?;
-    dir.join("FalloutNV.esm").is_file().then_some(dir)
+    nvf_test_data::data_dir()
 }
 
 /// The sixteen mouth shapes, as the head files label them.
@@ -22,10 +21,7 @@ const PHONEMES: [&str; 16] = ["Aah", "BigAah", "BMP", "ChJSh", "DST", "Ee", "Eh"
 
 #[test]
 fn every_tri_file_parses_and_the_heads_carry_the_mouth_shapes() {
-    let Some(dir) = data_dir() else {
-        eprintln!("every_tri_file_parses_and_the_heads_carry_the_mouth_shapes: skipped (no game data: set NVFOREVER_DATA to the game's Data folder)");
-        return;
-    };
+    let Some(dir) = data_dir() else { return };
     let vfs = Vfs::open_default(&dir).unwrap();
     let mut paths = vfs.paths(|p| p.ends_with(".tri"));
     paths.sort();

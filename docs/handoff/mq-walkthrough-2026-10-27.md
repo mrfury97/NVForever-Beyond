@@ -2,7 +2,7 @@
 
 This is item 3 of project-audit-2026-10-23.md §7: one `fnvtool script run` action chain for
 each main-quest chain past Novac, in `crates/fnv-game/walkthrough/`, and a smoke scenario
-for each (`mq-*` in tools/smoke/scenarios.toml). Each chain starts from a `given` state
+for each (`mq-*` in tools/smoke/scenarios/). Each chain starts from a `given` state
 (the earlier quests' stages, globals and items). It drives the quests by the game's own
 means where the runner has them: the player's dialogue picks, terminals, activations,
 triggers, deaths, AI package events and message box buttons. Then it reads the stages the

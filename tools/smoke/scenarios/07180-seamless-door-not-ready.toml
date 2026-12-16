@@ -1,0 +1,31 @@
+[[scenario]]
+name = "seamless-door-not-ready"
+source = "#5771 (docs/design/seamless-doors.md §5): with the Seamless doors row on, E on a load door whose far side is not loaded yet (another door's is) turns the screen black and holds it black until the far side is in and drawn, swaps there at full black and clears the black: never a loading screen, never a grey frame"
+note = "seamless-door-instant's start: 120 units in front of the Prospector Saloon's outside door 0x0010636F, facing it, the row on from the start, the aids counting from when the game is fully loaded with the saloon loaded ahead. The face aid puts the player 100 units in front of the General Store's outside door 0x00106373 (about 1500 units west; its far side GSGeneralStore 0x001057F1) at 0.2 s, facing it, and E is pressed at 0.45 s: before the selection's dwell (0.5 s) could move the loading ahead to that door, so the saloon is still the place loaded ahead. Frames every 0.25 s from 0.6 s to 3.6 s, each judged for a flat bright view"
+areas = ["activation", "loading"]
+paths = ["engine/nvf-play/src/seamless.rs", "engine/nvf-play/src/seamless/**", "engine/nvf-play/src/phys.rs", "engine/nvf-play/src/activate.rs", "engine/nvforever/src/world.rs", "engine/nvforever/src/place_layers.rs", "engine/nvforever/src/pipeline_prewarm.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_START_SETTINGS = "seamless-doors", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_SHOT_FLATNESS = "1", NVF_PLAY_TEST_FACE = "0.2:00106373", NVF_PLAY_TEST_ACTIVATE = "0.45", NVF_PLAY_TEST_SHOTS = "0.6:seamless_not_ready_01.png,0.85:seamless_not_ready_02.png,1.1:seamless_not_ready_03.png,1.35:seamless_not_ready_04.png,1.6:seamless_not_ready_05.png,1.85:seamless_not_ready_06.png,2.1:seamless_not_ready_07.png,2.35:seamless_not_ready_08.png,2.6:seamless_not_ready_09.png,2.85:seamless_not_ready_10.png,3.1:seamless_not_ready_11.png,3.35:seamless_not_ready_12.png,3.6:seamless_not_ready_13.png" }
+args = ["--play", "--pos=-67766,3498,8500", "--heading", "0", "--pitch", "0", "--hour", "12", "--no-voice", "--no-messages", "--no-npc-packages"]
+run_seconds = 6
+manual = "seamless_not_ready_*.png: black, the store clearing out of it, or the store drawn whole, never grey or half drawn"
+expect = [
+  { re = 'test aid: ready after [\d.]+ s .*staged .*, ready\)', label = "the aids start once the game is fully loaded, the saloon loaded ahead (not ready)" },
+  { re = 'seamless: door 0x00106373 holds black into .* \(another door staged\)', label = "E on the store's door holds black: the saloon, not the store, was loaded ahead (not ready)" },
+  { re = 'seamless: released .*: another door taken', label = "the saloon is let go for the store (not ready)" },
+  { re = 'seamless: staging .* for door 0x00106373', label = "the store is loaded at once (not ready)" },
+  { re = 'seamless: crossed 0x00106373 into .* \(Held, \d+ frames and (?P<n>[\d.]+) s from E\)', range = [0.15, 600], label = "the swap waits for full black and the store, however long the store takes on a busy machine (not ready)" },
+  { re = 'seamless: 0x00106373 into .*: faded \(another door staged\), black \d+ ms: (?P<n>\d+) ms to the swap, then \d+ ms (?:for pipelines \d+ compiling, cells \d+ streaming|with nothing to wait for)', range = [180, 600000], label = "the swap at full black (the fade-out at least), then the black clears once the store is drawn, the counts it waited for logged (not ready)" },
+  { re = 'seamless_not_ready_.*\.png: \d+ % of the view is one colour', count = 13, label = "every frame was judged (not ready)" },
+]
+order = [[
+  { re = 'seamless: door 0x00106373 holds black', label = "E holds black" },
+  { re = 'seamless: staged .* ready in', label = "then the store is ready" },
+  { re = 'seamless: crossed 0x00106373 into', label = "then the swap" },
+  { re = 'seamless: 0x00106373 into .*: faded', label = "then the store is drawn and the black clears" },
+]]
+forbid = [
+  { re = 'loading screen up: .* for interior 001057F1', label = "a loading screen into the store (not ready)" },
+  { re = 'seamless: still black for door 0x00106373 after \d+ s, waiting for its staging to begin', label = "the store's staging never began, whatever the machine's load (not ready)" },
+  { re = 'seamless: door 0x00106373 cuts to', label = "a cut to a place not loaded ahead (not ready)" },
+  { re = 'seamless_not_ready_.*\.png: (?P<n>\d+) % of the view is one colour \(level (?:6[4-9]|[7-9]\d|1\d\d|2\d\d) of 255\)', range = [41, 100], label = "a grey frame: the world not drawn into the view (not ready)" },
+]

@@ -1,0 +1,38 @@
+[[scenario]]
+name = "dlssg-switch"
+source = "#2317, docs/design/dlss-frame-generation.md \"Switching it on and off\": Frame generation Off then DLSS again on the settings page during play: each time DLSS-G's mode off and presented, the GPU drained, the swapchain released, slSetFeatureLoaded, the swapchain made again in the same frame; generated frames again after"
+note = "needs NVF_DLSS_DIR with the frame generation files; front = true as dlssg-on. Streamline's own lines around each switch (sl.dlss_g unloaded and loaded, the proxy swapchain made again) are worth a look by eye."
+areas = ["graphics", "settings"]
+paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/settings.rs", "engine/nvforever/src/gpu_poll.rs", "engine/vendor/bevy_render/src/view/window/**"]
+requires = ["NVF_DLSS_DIR"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-switch-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "12:20", NVF_PLAY_TEST_SETTINGS = "13:frame-generation=Off,16:frame-generation=DLSS" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--no-voice", "--no-lodgen"]
+run_seconds = 42
+expect = [
+  { text = "settings: frame-generation Off", label = "Off picked on the page" },
+  { text = "settings: frame-generation DLSS", label = "DLSS picked again" },
+  { text = "DLSS-G: switch: frame generation off asked (the Frame generation row)" },
+  { re = "DLSS-G: switch: frame generation off: GPU drained \\(ok\\), the swapchain released, slFreeResources\\(DLSS-G, viewport 0\\) eOk, slSetFeatureLoaded\\(DLSS-G, false\\) eOk, the swapchain made again this frame \\(native\\)", label = "off: the swapchain released, DLSS-G freed and unloaded, made again" },
+  { text = "DLSS-G: switch: frame generation on asked (the Frame generation row)" },
+  { re = "DLSS-G: switch: frame generation on: GPU drained \\(ok\\), the swapchain released, slSetFeatureLoaded\\(DLSS-G, true\\) eOk, the swapchain made again this frame \\(Streamline's proxy\\)", label = "on: the swapchain released, DLSS-G loaded, made again" },
+  { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok through both switches" },
+]
+order = [[
+  { re = 'DLSS-G: options: mode On, ', label = "on at the start" },
+  { re = 'DLSS-G: switch: frame generation off: ' },
+  { re = 'DLSS-G: switch: frame generation on: ' },
+  { re = 'DLSS-G: options: mode On, ', label = "on again after the switch and the pause menu" },
+  { re = 'DLSS-G: 1\d\.\d s: \d+ real frames, \d+ presented \((1\.[89]|2\.[0-2])\d* per real frame\), status eOk', label = "about two presented per real frame after" },
+]]
+forbid = [
+  { re = '\]\[streamline\]\[error\]', label = "an error from Streamline in dlssg-switch (e.g. a tagged image's format it cannot read)" },
+  { text = "slEvaluateFeature: ", label = "a failed evaluate" },
+  { text = "Validation Error", label = "a Vulkan validation error" },
+  { text = "Couldn't get swap chain texture", label = "an acquire timeout or failure" },
+  { text = "DLSS-G: status ", label = "a DLSS-G status other than eOk" },
+  { re = 'present and acquire errors since last: [1-9]', label = "a VkResult error from DLSS-G's error callback" },
+  { re = 'slSetFeatureLoaded\(DLSS-G, (true|false)\) e(?!Ok)', label = "slSetFeatureLoaded refused" },
+  { text = "DLSS-G: switch: no window surface", label = "a switch with no surface to make again" },
+  { text = "frame generation: presenting on a thread of its own", label = "FSR's presenter started in a DLSS session" },
+]

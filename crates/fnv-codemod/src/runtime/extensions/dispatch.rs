@@ -23,9 +23,13 @@ impl Host {
         }
         let mut remaining = game_api::MAX_QUEUED_GAMEPLAY_EVENTS;
         self.drain_events(game, &mut remaining);
+        self.drain_phase2b_events(Some(game));
+        self.drain_interop_topic_events(Some(game));
         if let Some(dt) = dt {
             self.deliver_event(game, Event::Tick(dt));
             self.drain_events(game, &mut remaining);
+            self.drain_phase2b_events(Some(game));
+            self.drain_interop_topic_events(Some(game));
         }
         game.finish_code_mod_stage();
     }
@@ -37,6 +41,20 @@ impl Host {
             };
             *remaining -= 1;
             self.deliver_event(game, event);
+        }
+    }
+
+    pub(in crate::runtime) fn deliver_game_loaded_to(&mut self, game: &mut Game<'_>, id: &str) {
+        let Some(index) = self.mods.iter().position(|m| m.id == id) else { return };
+        let Some(tier) = self.mods[index].gameplay.as_ref() else { return };
+        let (kind, subject, form) = event_key(Event::GameLoaded);
+        let data = tier.store.data();
+        let interested = tier.on_event.is_some() && data.permissions.contains("events")
+            && data.extensions.filters.iter().any(|f| f.kind == kind
+                && f.subject.is_none_or(|v| Some(v) == subject)
+                && f.form.is_none_or(|v| Some(v) == form));
+        if interested {
+            let _ = self.run_gameplay(index, Some(game), GuestCall::Event(event_payload(Event::GameLoaded, kind)));
         }
     }
 

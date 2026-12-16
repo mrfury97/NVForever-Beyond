@@ -1,0 +1,21 @@
+[[scenario]]
+name = "crosshair-style-dot"
+source = "owner 2026-12-07, #6663: crosshair customisation: a Dot style, the look rows, an opacity of its own, what shows down the sights, and a preview beside the rows' note on the settings page (engine/nvf-play/src/reticle/look.rs, docs/spec-notes/reticle.md §8)"
+note = "The settings page picks Dot at 6 s (its row chosen, so the preview shows), then Cyan, the outline, Own opacity at 55% and a dot down the sights, before the 10mm Pistol (which has a sighting node) is drawn; at the hip the dot takes the arrows' place, and down the true iron sights a dot stays where the crosshair used to go"
+areas = ["hud", "settings"]
+paths = ["engine/nvf-play/src/reticle.rs", "engine/nvf-play/src/reticle/look.rs", "engine/nvf-play/src/pause.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_PAUSE = "5:9", NVF_PLAY_TEST_SETTINGS = "6:crosshair-style=Dot,6.4:crosshair-colour=Cyan,6.8:crosshair-outline,7.2:crosshair-own-opacity,7.6:crosshair-opacity=55%,8:crosshair-aim-first-person=Dot", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:50", NVF_PLAY_TEST_CONTROL = "10:weapon,12.00:fire,12.40:fire,14:aim" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-69850,5700,8650", "--hour", "12", "--size", "1280x720"]
+run_seconds = 18
+order = [[
+  "reticle: crosshair style Cross",
+  { re = 'settings: crosshair preview Dot: size Medium, thickness Medium, gap Normal, colour HUD colour, opacity HUD, outline off', label = "the preview shows the Dot once it is picked" },
+  { re = 'settings: crosshair preview Dot: .*colour Cyan, opacity 55%, outline on', label = "the preview follows the colour, the opacity and the outline" },
+  "reticle: crosshair style Dot",
+  "reticle: gun dot",
+  { text = "reticle: dot", label = "down the true iron sights the dot stays" },
+]]
+forbid = [
+  { text = "reticle: gun cross (four bars)", label = "no gun cross with the Dot style" },
+  { text = "crosshair: hidden down the true iron sights", label = "the aiming row keeps a dot down the sights" },
+]

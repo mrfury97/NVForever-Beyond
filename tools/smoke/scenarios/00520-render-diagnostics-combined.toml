@@ -1,0 +1,13 @@
+[[scenario]]
+name = "render-diagnostics-combined"
+source = "docs/design/frame-rate-audit.md §1 (profiling options together) and issue #1275: profile reporting and --log-frame-times must share one safe RenderDiagnosticsPlugin registration"
+note = "Source-reviewed on pinned Bevy 0.20.1; combined startup/output verification passes; NVIDIA RTX 5070 Ti Vulkan GPU samples are nonzero in validation; broader profiling validation remains"
+areas = ["renderer", "graphics", "profiling"]
+paths = ["engine/nvforever/src/graphics.rs", "engine/nvforever/src/profile.rs"]
+env = { NVF_PLAY_TEST_PROFILE = "2" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--no-messages", "--log-frame-times", "2"]
+run_seconds = 15
+expect = [
+  { re = '\bprofile: \d', min = 1, label = "profile reporting remains enabled" },
+  { re = '\bframe time: \d', min = 1, label = "frame-time logging remains enabled" },
+]

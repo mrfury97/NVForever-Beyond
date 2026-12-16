@@ -1,0 +1,20 @@
+[[scenario]]
+name = "device-lost-report"
+source = "#2934 (player report panic-18a26827d78d01c8): a lost graphics device ends the run as a lost device, not as the wgpu panic that follows it: the crash report is the loss's and the run stops there (engine/nvforever/src/crash.rs)"
+note = "The test aid destroys the device 10 s in; the next frames fail as in the player's log. wgpu does not announce a loss for a device destroyed this way, so the aid logs Bevy's loss line itself; the line's form is from the player's log (unit test a_lost_device_is_read_from_bevys_line_and_named_in_the_report). The message box is not shown in unattended runs."
+areas = ["crash"]
+paths = ["engine/nvforever/src/crash.rs"]
+env = { NVF_PLAY_TEST_DEVICE_LOST = "10" }
+args = ["--cell", "Goodsprings"]
+run_seconds = 30
+exit = 1
+# Since #5336 the loss stops the game through Bevy's error handler: no panic follows it, and
+# the run ends at the loss's crash report.
+ends = "render: crash report written to"
+expect = [
+  "test aid: destroying the graphics device (NVF_PLAY_TEST_DEVICE_LOST)",
+  { re = 'render: DeviceLost GPU error, the game stops', count = 1, label = "the game stops at the loss, once" },
+  { re = 'render: crash report written to .*crash-\d{8}-\d{6}-\d+\.txt', count = 1, label = "one crash report, written for the loss" },
+  { text = "panicked at", max = 0, label = "no panic follows the loss" },
+  { text = "run log: the game exited normally", max = 0, label = "the run stops at the loss" },
+]

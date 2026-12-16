@@ -1,0 +1,18 @@
+[[scenario]]
+name = "aid-stealth-boy"
+source = "aid leftovers (docs/spec-notes/aid-items.md §2): the sneaking player is noticed by a settler in Goodsprings at noon; a Stealth Boy hides the player (no visual term) and draws the body see-through"
+note = "The settler GoodspringsSettler03Ref is held at (-71477, 4009) (SetRestrained, SetPos) and turned south (SetAngle z 180 at 7.5 s); the sneaking player is put about 1500 units south of it at 8 s, in its sight. Left to its sandbox package it walked behind a building before the Stealth Boy was used, and was already hidden from the player then (#951)"
+areas = ["aid", "detection"]
+paths = ["crates/fnv-game/src/aid.rs", "crates/fnv-game/src/detection.rs", "engine/nvforever/src/stealth_field.rs", "engine/nvforever/src/player_body.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "00043E94:1", NVF_PLAY_TEST_SCRIPT = "0.5:call:0x00104F0A:SetRestrained:1,0.6:call:0x00104F0A:SetPos:x:-71477,0.7:call:0x00104F0A:SetPos:y:4009,7.5:call:0x00104F0A:SetAngle:z:180", NVF_PLAY_TEST_CONTROL = "6:view,7:sneak", NVF_PLAY_TEST_GOTO = "8:-71477:2500:8450", NVF_PLAY_TEST_DROP = "21:00043E94:use" }
+args = ["--cell", "Goodsprings", "--play", "--hour", "12", "--no-voice"]
+run_seconds = 32
+expect = [
+  { re = 'stealth field: on \(Chameleon 75\): [1-9]\d* meshes see-through' },
+]
+order = [[
+  { re = 'detection: GSSettlerAM 00104F0A → the player: hidden → noticed .*sneaking' },
+  "aid: the player used StealthBoy (potency 1.00): Chameleon +75.0 while it lasts (120 s), Sneak +100.0 while it lasts (120 s)",
+  { re = 'detection: GSSettlerAM 00104F0A → the player: (noticed|detected) → hidden \(value -?[\d.]+: sound [\d.]+, visual 0\.0, .*sneaking' },
+]]
+manual = "a shot after 22 s shows the player's body refracting what lies behind it (third person)"

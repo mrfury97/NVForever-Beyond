@@ -1,0 +1,17 @@
+[[scenario]]
+name = "mq-team-spirit"
+kind = "tool"
+source = "headless walkthrough crates/fnv-game/walkthrough/team-spirit.actions.json: Team Spirit (vFreeformForlornHope03): thirty Legion ears for Sergeant Sexton (stage 100)"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/team-spirit.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/game.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/team-spirit.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: vFreeformForlornHope03 10.running", equals = true, label = "team-spirit, milestone: vFreeformForlornHope03 10: running = true" },
+  { json = "observations.?label=milestone: vFreeformForlornHope03 10.stage", equals = 10, label = "team-spirit, milestone: vFreeformForlornHope03 10: stage = 10" },
+  { json = "observations.?label=final: vFreeformForlornHope03 100.stage", equals = 100, label = "team-spirit, final: vFreeformForlornHope03 100: stage = 100" },
+  { json = "observations.?label=final: vFreeformForlornHope03 100.done.100", equals = true, label = "team-spirit, final: vFreeformForlornHope03 100: done.100 = true" },
+  { json = "observations.?label=final: vFreeformForlornHope03 100.var.LegionEarTotal", equals = 30.0, label = "team-spirit, final: vFreeformForlornHope03 100: var.LegionEarTotal = 30.0" },
+  { json = "steps.*.error", count = 0, label = "team-spirit: no step fails" },
+  { json = "given_errors.*", count = 0, label = "team-spirit: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; the stalls are in the fac2 walkthrough report (issue #918)"

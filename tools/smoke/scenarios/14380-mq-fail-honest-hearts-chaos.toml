@@ -1,0 +1,23 @@
+[[scenario]]
+name = "mq-fail-honest-hearts-chaos"
+kind = "tool"
+source = "the headless add-on walkthrough crates/fnv-game/walkthrough/fail-honest-hearts-chaos.actions.json (HonestHearts.esm): Daniel killed before Gathering Storms, the death tracker's Chaos in Zion 10, the map from his container, the door to the Mojave, the end slides and Chaos in Zion 100"
+areas = ["quests", "scripts", "dialogue"]
+paths = ["crates/fnv-game/walkthrough/fail-honest-hearts-chaos.actions.json", "crates/fnv-game/src/runner.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/dialogue.rs"]
+commands = [["script", "run", "{data}", "FalloutNV.esm", "HonestHearts.esm", "--schema", "schemas/fnv", "--actions", "crates/fnv-game/walkthrough/fail-honest-hearts-chaos.actions.json"]]
+expect = [
+  { json = "observations.?label=milestone: Happy Trails Expedition done (intro slides said).found", equals = true, label = "fail-honest-hearts-chaos milestone: Happy Trails Expedition done (intro slides said): found = true" },
+  { json = "observations.?label=milestone: Arrival at Zion done.stage", equals = 100, label = "fail-honest-hearts-chaos milestone: Arrival at Zion done: stage = 100" },
+  { json = "observations.?label=milestone: Arrival at Zion done.completed", equals = true, label = "fail-honest-hearts-chaos milestone: Arrival at Zion done: completed = true" },
+  { json = "observations.?label=milestone: Roadside Attraction done.stage", equals = 100, label = "fail-honest-hearts-chaos milestone: Roadside Attraction done: stage = 100" },
+  { json = "observations.?label=milestone: Gone Fishin' done.stage", equals = 100, label = "fail-honest-hearts-chaos milestone: Gone Fishin' done: stage = 100" },
+  { json = "observations.?label=milestone: Tourist Trap done.stage", equals = 100, label = "fail-honest-hearts-chaos milestone: Tourist Trap done: stage = 100" },
+  { json = "observations.?label=milestone: Deliverer of Sorrows done.stage", equals = 100, label = "fail-honest-hearts-chaos milestone: Deliverer of Sorrows done: stage = 100" },
+  { json = "observations.?label=milestone: Deliverer of Sorrows done.completed", equals = true, label = "fail-honest-hearts-chaos milestone: Deliverer of Sorrows done: completed = true" },
+  { json = "observations.?label=milestone: Chaos in Zion started (10).stage", equals = 10, label = "fail-honest-hearts-chaos milestone: Chaos in Zion started (10): stage = 10" },
+  { json = "observations.?label=milestone: Chaos in Zion started (10).completed", equals = false, label = "fail-honest-hearts-chaos milestone: Chaos in Zion started (10): completed = false" },
+  { json = "observations.?label=milestone: Chaos in Zion done (end slides said).found", equals = true, label = "fail-honest-hearts-chaos milestone: Chaos in Zion done (end slides said): found = true" },
+  { json = "steps.*.error", count = 0, label = "fail-honest-hearts-chaos: no step fails" },
+  { json = "given_errors.*", count = 0, label = "fail-honest-hearts-chaos: no given fails" },
+]
+manual = "on a failure, the chain's notes say what each step stands for; stand-ins and stalls are in the add-ons group report of issue #918 (walk4-addons)"

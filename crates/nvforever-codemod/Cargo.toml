@@ -1,0 +1,18 @@
+[package]
+name = "nvforever-codemod"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Rust guest SDK for NVForever WebAssembly code mods"
+repository = "https://github.com/LootJunkieAzza/NVForever"
+include = ["Cargo.toml", "README.md", "LICENSE-*", "src/**", "wit/**", "wit-v02/**", "wit-v03/**", "wit-v031/**", "wit-v04/**"]
+
+[dependencies]
+wit-bindgen = "=0.64.0"
+
+[features]
+default = ["v02", "v03"]
+v02 = []
+v03 = ["v02"]
+v031 = ["v03"]
+v04 = ["v03"]
