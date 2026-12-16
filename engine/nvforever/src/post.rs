@@ -538,6 +538,7 @@ fn prepare<C: Component>(
     cache: Res<PipelineCache>,
     mut pipelines: ResMut<PostPipelines>,
     mut textures: ResMut<TextureCache>,
+    mut transient: Option<ResMut<crate::vram_transient::TransientAliasCache>>,
     device: Res<RenderDevice>,
     views: Query<(Entity, &ExtractedView), With<C>>,
 ) {
@@ -559,19 +560,20 @@ fn prepare<C: Component>(
         };
         let size = (view.viewport.zw() / 4).max(UVec2::ONE);
         let mut quarter = |label: &'static str| {
-            textures.get(
-                &device,
-                TextureDescriptor {
-                    label: Some(label),
-                    size: Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format: GLOW_FORMAT,
-                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-            )
+            let desc = TextureDescriptor {
+                label: Some(label),
+                size: Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: GLOW_FORMAT,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            };
+            match transient.as_deref_mut() {
+                Some(alias) => alias.get(&device, &mut textures, crate::vram_transient::TransientPassGroup::PostGlow, desc),
+                None => textures.get(&device, desc),
+            }
         };
         let a = quarter("post_glow_a");
         let b = quarter("post_glow_b");

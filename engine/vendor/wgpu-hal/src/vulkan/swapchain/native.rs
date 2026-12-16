@@ -588,6 +588,7 @@ impl Swapchain for NativeSwapchain {
                 drop_guard: None,
                 memory: crate::vulkan::TextureMemory::External,
                 pool: crate::vulkan::VramPoolKind::RenderTargets,
+                is_aliased: false,
                 format: self.config.format,
                 copy_size: crate::CopyExtent {
                     width: self.config.extent.width,

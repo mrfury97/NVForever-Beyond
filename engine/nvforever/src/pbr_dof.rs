@@ -936,6 +936,7 @@ fn prepare_pbr_dof(
     cache: Res<PipelineCache>,
     mut pipelines: ResMut<PbrDofPipelines>,
     mut textures: ResMut<TextureCache>,
+    mut transient: Option<ResMut<crate::vram_transient::TransientAliasCache>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     globals: Res<ExtractedPbrDof>,
@@ -1005,23 +1006,24 @@ fn prepare_pbr_dof(
             && cache.get_render_pipeline(combine_pipeline).is_some();
 
         let mut tex = |label: &'static str, sz: UVec2, extra: TextureUsages| {
-            textures.get(
-                &device,
-                TextureDescriptor {
-                    label: Some(label),
-                    size: Extent3d {
-                        width: sz.x,
-                        height: sz.y,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format: HDR_FORMAT,
-                    usage: TextureUsages::TEXTURE_BINDING | extra,
-                    view_formats: &[],
+            let desc = TextureDescriptor {
+                label: Some(label),
+                size: Extent3d {
+                    width: sz.x,
+                    height: sz.y,
+                    depth_or_array_layers: 1,
                 },
-            )
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: TextureUsages::TEXTURE_BINDING | extra,
+                view_formats: &[],
+            };
+            match transient.as_deref_mut() {
+                Some(alias) => alias.get(&device, &mut textures, crate::vram_transient::TransientPassGroup::PbrDof, desc),
+                None => textures.get(&device, desc),
+            }
         };
 
         let rw = TextureUsages::STORAGE_BINDING;

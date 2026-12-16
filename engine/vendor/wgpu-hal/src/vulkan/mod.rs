@@ -37,7 +37,7 @@ mod swapchain;
 mod vram_pools;
 
 pub use adapter::PhysicalDeviceFeatures;
-pub use vram_pools::{VramPoolKind, VramPoolSnapshot, VramPoolsReport};
+pub use vram_pools::{TransientAliasStats, VramPoolKind, VramPoolSnapshot, VramPoolsReport};
 
 use alloc::{boxed::Box, ffi::CString, sync::Arc, vec::Vec};
 use core::{borrow::Borrow, ffi::CStr, fmt, marker::PhantomData, mem, num::NonZeroU32};
@@ -632,6 +632,7 @@ impl Drop for DeviceShared {
 )]
 pub struct Device {
     mem_allocator: vram_pools::VramPoolAllocator,
+    transient_heap: vram_pools::TransientAliasHeap,
     desc_allocator: Mutex<descriptor::DescriptorAllocator>,
     valid_ash_memory_types: u32,
     naga_options: naga::back::spv::Options<'static>,
@@ -896,6 +897,7 @@ pub struct Texture {
     raw: vk::Image,
     memory: TextureMemory,
     pool: VramPoolKind,
+    is_aliased: bool,
     format: wgt::TextureFormat,
     copy_size: crate::CopyExtent,
     identity: ResourceIdentity<vk::Image>,

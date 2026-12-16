@@ -320,6 +320,7 @@ fn prepare(
     cache: Res<PipelineCache>,
     mut pipelines: ResMut<ShaftsPipelines>,
     mut textures: ResMut<TextureCache>,
+    mut transient: Option<ResMut<crate::vram_transient::TransientAliasCache>>,
     device: Res<RenderDevice>,
     views: Query<(Entity, &ExtractedView, &Msaa, &LightShafts)>,
 ) {
@@ -361,19 +362,20 @@ fn prepare(
         let targets = if shafts.sun.z.is_finite() && shafts.sun.z > 0.0 {
             let size = UVec2::new(view.viewport.z.div_ceil(4), view.viewport.w.div_ceil(4)).max(UVec2::ONE);
             let mut quarter = |label: &'static str| {
-                textures.get(
-                    &device,
-                    TextureDescriptor {
-                        label: Some(label),
-                        size: Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: TextureDimension::D2,
-                        format: RAYS_FORMAT,
-                        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-                        view_formats: &[],
-                    },
-                )
+                let desc = TextureDescriptor {
+                    label: Some(label),
+                    size: Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: RAYS_FORMAT,
+                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                };
+                match transient.as_deref_mut() {
+                    Some(alias) => alias.get(&device, &mut textures, crate::vram_transient::TransientPassGroup::Shafts, desc),
+                    None => textures.get(&device, desc),
+                }
             };
             Some((quarter("shafts_a"), quarter("shafts_b")))
         } else {

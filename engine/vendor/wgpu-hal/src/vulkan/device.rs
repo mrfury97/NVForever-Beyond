@@ -312,6 +312,7 @@ impl super::Device {
             drop_guard,
             memory,
             pool: super::vram_pools::classify_texture_pool(desc.usage),
+            is_aliased: false,
             format: desc.format,
             copy_size: desc.copy_extent(),
             identity,
@@ -322,6 +323,85 @@ impl super::Device {
     /// and `VK_EXT_memory_priority` / `VK_EXT_pageable_device_local_memory` status).
     pub fn vram_pools_report(&self) -> super::VramPoolsReport {
         self.mem_allocator.vram_pools_report()
+    }
+
+    /// Telemetry snapshot for Phase 2 transient render-target aliasing.
+    pub fn transient_alias_stats(&self) -> super::TransientAliasStats {
+        self.transient_heap.stats()
+    }
+
+    /// Whether Phase 2 transient render-target aliasing is enabled (`NVF_VRAM_TRANSIENT_ALIAS!=0`).
+    pub fn transient_alias_enabled(&self) -> bool {
+        self.transient_heap.enabled()
+    }
+
+    /// Update the tracked virtual footprint and aliased image count from the high-level planner.
+    pub fn record_transient_alias_footprint(&self, virtual_bytes: u64, aliased_images: u32) {
+        self.transient_heap
+            .record_virtual_footprint(virtual_bytes, aliased_images);
+    }
+
+    /// Allocate a transient render target bound at `slot_offset` inside the shared high-priority
+    /// Vulkan aliasing slab (`VK_IMAGE_CREATE_ALIAS_BIT`). Returns `(texture, aligned_offset, size)`.
+    ///
+    /// # Safety
+    /// The caller must guarantee that no two passes concurrently read/write images whose memory
+    /// ranges `[aligned_offset, aligned_offset + size)` overlap inside the same frame.
+    pub unsafe fn create_aliased_texture(
+        &self,
+        desc: &crate::TextureDescriptor,
+        slot_offset: u64,
+    ) -> Result<(super::Texture, u64, u64), crate::DeviceError> {
+        let image = self.create_image_without_memory_with_tiling(
+            desc,
+            vk::ImageTiling::OPTIMAL,
+            None,
+            None,
+            vk::ImageCreateFlags::ALIAS,
+        )?;
+        let req = image.requirements;
+        let mem_type_index = self
+            .find_memory_type_index(
+                req.memory_type_bits & self.valid_ash_memory_types,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            )
+            .ok_or_else(|| {
+                unsafe { self.shared.raw.destroy_image(image.raw, None) };
+                crate::DeviceError::OutOfMemory
+            })? as u32;
+        let align = req.alignment.max(1);
+        let aligned_offset = slot_offset.div_ceil(align) * align;
+        let end_offset = aligned_offset
+            .checked_add(req.size)
+            .ok_or(crate::DeviceError::OutOfMemory)?;
+        let slab = self
+            .transient_heap
+            .ensure_slab(&self.shared, &self.mem_allocator, mem_type_index, end_offset)
+            .inspect_err(|_| {
+                unsafe { self.shared.raw.destroy_image(image.raw, None) };
+            })?;
+        unsafe {
+            self.shared
+                .raw
+                .bind_image_memory(image.raw, slab.memory, aligned_offset)
+        }
+        .map_err(super::map_host_device_oom_err)
+        .inspect_err(|_| {
+            unsafe { self.shared.raw.destroy_image(image.raw, None) };
+        })?;
+        let raw_img = image.raw;
+        let shared = Arc::clone(&self.shared);
+        let drop_cb: crate::DropCallback = alloc::boxed::Box::new(move || {
+            // Destroy the VkImage first, then drop `slab` (`Arc<TransientSlab>`) so backing
+            // VkDeviceMemory strictly outlives every aliased image bound to it.
+            unsafe { shared.raw.destroy_image(raw_img, None) };
+            drop(slab);
+        });
+        let mut tex = unsafe {
+            self.texture_from_raw(raw_img, desc, Some(drop_cb), super::TextureMemory::External)
+        };
+        tex.is_aliased = true;
+        Ok((tex, aligned_offset, req.size))
     }
 
     fn find_memory_type_index(
@@ -359,6 +439,7 @@ impl super::Device {
             vk::ImageTiling::OPTIMAL,
             external_memory_image_create_info,
             None,
+            vk::ImageCreateFlags::empty(),
         )
     }
 
@@ -368,10 +449,11 @@ impl super::Device {
         tiling: vk::ImageTiling,
         external_memory_image_create_info: Option<&mut vk::ExternalMemoryImageCreateInfo>,
         drm_modifier_info: Option<&mut vk::ImageDrmFormatModifierExplicitCreateInfoEXT>,
+        extra_flags: vk::ImageCreateFlags,
     ) -> Result<ImageWithoutMemory, crate::DeviceError> {
         let copy_size = desc.copy_extent();
 
-        let mut raw_flags = vk::ImageCreateFlags::empty();
+        let mut raw_flags = extra_flags;
         if desc.dimension == wgt::TextureDimension::D3
             && desc.usage.contains(wgt::TextureUses::COLOR_TARGET)
         {
@@ -580,6 +662,7 @@ impl super::Device {
             vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
             Some(&mut external_memory_image_info),
             Some(&mut drm_modifier_info),
+            vk::ImageCreateFlags::empty(),
         )?;
 
         // Convert to raw fd. We must close it ourselves if any operation below

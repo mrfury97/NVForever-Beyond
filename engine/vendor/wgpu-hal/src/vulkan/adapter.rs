@@ -3049,6 +3049,7 @@ impl super::Adapter {
         let device = super::Device {
             shared,
             mem_allocator,
+            transient_heap: super::vram_pools::TransientAliasHeap::new(),
             desc_allocator: Mutex::new(desc_allocator),
             valid_ash_memory_types,
             naga_options,
