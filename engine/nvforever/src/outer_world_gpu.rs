@@ -2503,7 +2503,6 @@ struct OuterWorldCullPipeline {
 struct OuterWorldMainPipeline {
     mesh_pipeline: MeshPipeline,
     draw_layout: BindGroupLayoutDescriptor,
-    mip_feedback_enabled: bool,
 }
 
 #[derive(Resource)]
@@ -2745,9 +2744,6 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
         };
 
         let mut fragment_defs = shader_defs.clone();
-        if self.mip_feedback_enabled {
-            fragment_defs.push("NVF_GPU_MIP_FEEDBACK".into());
-        }
         let mut targets = vec![Some(ColorTargetState {
             format: key.target_format,
             blend: None,
@@ -3090,59 +3086,14 @@ pub(crate) fn init_outer_world_gpu(
         ..default()
     });
 
-    // Compute cull bind group layouts.
-    let cull_layout_ro = BindGroupLayoutDescriptor::new(
-        "nvf_outer_world_cull_ro",
-        &BindGroupLayoutEntries::sequential(
-            ShaderStages::COMPUTE,
-            (
-                uniform_buffer_sized(
-                    false,
-                    std::num::NonZeroU64::new(std::mem::size_of::<OuterCullUniforms>() as u64),
-                ),
-                storage_buffer_read_only_sized(false, None),
-                storage_buffer_read_only_sized(false, None),
-                texture_2d(TextureSampleType::Float { filterable: false }),
-            ),
-        ),
-    );
-    let cull_layout_rw = BindGroupLayoutDescriptor::new(
-        "nvf_outer_world_cull_rw",
-        &BindGroupLayoutEntries::sequential(
-            ShaderStages::COMPUTE,
-            (
-                storage_buffer_sized(false, None),
-                storage_buffer_sized(false, None),
-                storage_buffer_sized(false, None),
-            ),
-        ),
-    );
-    let cull_rw_layout_gpu = pipeline_cache.get_bind_group_layout(&cull_layout_rw);
-    let cull_bg_rw = device.create_bind_group(
-        "nvf_outer_world_cull_bg_rw",
-        &cull_rw_layout_gpu,
-        &BindGroupEntries::sequential((
-            bucket_counts_buffer.as_entire_binding(),
-            indirect_args_buffer.as_entire_binding(),
-            compacted_draws_buffer.as_entire_binding(),
-        )),
-    );
-    let cull_pipe = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
-        label: Some("nvf_outer_world_cull_pipeline".into()),
-        layout: vec![cull_layout_ro.clone(), cull_layout_rw.clone()],
-        shader: OUTER_WORLD_CULL_SHADER,
-        entry_point: Some("cs_cull".into()),
-        ..default()
-    });
-
     // Phase 4 GPU Mip-Feedback atomic SSBO + double-buffered non-blocking MAP_READ buffers.
-    let mip_feedback_env = std::env::var("NVF_GPU_MIP_FEEDBACK")
+    // Written inside `outer_world_cull.wgsl` (compute stage) so fragment shaders remain purely
+    // read-only and keep 100% hardware Early-Z rejection.
+    let mip_feedback_enabled = std::env::var("NVF_GPU_MIP_FEEDBACK")
         .ok()
         .as_deref()
         .map(str::trim)
         != Some("0");
-    let mip_feedback_enabled = mip_feedback_env
-        && device.limits().max_storage_buffers_per_shader_stage >= 8;
     let mip_feedback_bytes = (bindless_capacity as u64).max(16) * 4;
     let mip_feedback_gpu = device.create_buffer(&BufferDescriptor {
         label: Some("nvf_outer_world_mip_feedback_gpu"),
@@ -3165,24 +3116,70 @@ pub(crate) fn init_outer_world_gpu(
         }),
     ];
 
-    // Draw `@group(2)` layout shared by prepass, main pass, and Phase 3 static shadows.
-    // Binding 6 is fragment-stage read-write storage for GPU mip-feedback (only statically used
-    // in main pass when `NVF_GPU_MIP_FEEDBACK` is defined).
+    // Compute cull bind group layouts (with read-only material table + writable mip-feedback SSBO).
+    let cull_layout_ro = BindGroupLayoutDescriptor::new(
+        "nvf_outer_world_cull_ro",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                uniform_buffer_sized(
+                    false,
+                    std::num::NonZeroU64::new(std::mem::size_of::<OuterCullUniforms>() as u64),
+                ),
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                storage_buffer_read_only_sized(false, None),
+            ),
+        ),
+    );
+    let cull_layout_rw = BindGroupLayoutDescriptor::new(
+        "nvf_outer_world_cull_rw",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
+                storage_buffer_sized(false, None),
+            ),
+        ),
+    );
+    let cull_rw_layout_gpu = pipeline_cache.get_bind_group_layout(&cull_layout_rw);
+    let cull_bg_rw = device.create_bind_group(
+        "nvf_outer_world_cull_bg_rw",
+        &cull_rw_layout_gpu,
+        &BindGroupEntries::sequential((
+            bucket_counts_buffer.as_entire_binding(),
+            indirect_args_buffer.as_entire_binding(),
+            compacted_draws_buffer.as_entire_binding(),
+            mip_feedback_gpu.as_entire_binding(),
+        )),
+    );
+    let cull_pipe = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("nvf_outer_world_cull_pipeline".into()),
+        layout: vec![cull_layout_ro.clone(), cull_layout_rw.clone()],
+        shader: OUTER_WORLD_CULL_SHADER,
+        entry_point: Some("cs_cull".into()),
+        ..default()
+    });
+
+    // Draw `@group(2)` layout shared by prepass, main pass, and Phase 3 static shadows (100% read-only).
     let draw_bind_group_layout = BindGroupLayoutDescriptor::new(
         "nvf_outer_world_draw_group2",
-        &[
-            storage_buffer_read_only_sized(false, None).build(0, ShaderStages::VERTEX_FRAGMENT),
-            storage_buffer_read_only_sized(false, None).build(1, ShaderStages::VERTEX_FRAGMENT),
-            storage_buffer_read_only_sized(false, None).build(2, ShaderStages::VERTEX_FRAGMENT),
-            sampler(SamplerBindingType::Filtering).build(3, ShaderStages::VERTEX_FRAGMENT),
-            texture_2d(TextureSampleType::Float { filterable: true })
-                .count(NonZeroU32::new(bindless_capacity).expect("bindless capacity > 0"))
-                .build(4, ShaderStages::VERTEX_FRAGMENT),
-            texture_cube(TextureSampleType::Float { filterable: true })
-                .count(NonZeroU32::new(MAX_BINDLESS_CUBES).expect("cube capacity > 0"))
-                .build(5, ShaderStages::VERTEX_FRAGMENT),
-            storage_buffer_sized(false, None).build(6, ShaderStages::FRAGMENT),
-        ],
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::VERTEX_FRAGMENT,
+            (
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
+                sampler(SamplerBindingType::Filtering),
+                texture_2d(TextureSampleType::Float { filterable: true })
+                    .count(NonZeroU32::new(bindless_capacity).expect("bindless capacity > 0")),
+                texture_cube(TextureSampleType::Float { filterable: true })
+                    .count(NonZeroU32::new(MAX_BINDLESS_CUBES).expect("cube capacity > 0")),
+            ),
+        ),
     );
 
     let partial_bindless = device
@@ -3207,7 +3204,6 @@ pub(crate) fn init_outer_world_gpu(
     commands.insert_resource(OuterWorldMainPipeline {
         mesh_pipeline: mesh_pipeline.clone(),
         draw_layout: draw_bind_group_layout.clone(),
-        mip_feedback_enabled,
     });
     commands.insert_resource(OuterWorldPrepassPipeline {
         prepass_pipeline: prepass_pipeline.clone(),
@@ -3721,10 +3717,6 @@ fn prepare_outer_world_gpu(
                     binding: 5,
                     resource: BindingResource::TextureViewArray(&cube_views),
                 },
-                BindGroupEntry {
-                    binding: 6,
-                    resource: bufs.mip_feedback_gpu.as_entire_binding(),
-                },
             ],
         );
         bufs.draw_bind_group = Some(bg);
@@ -3924,8 +3916,15 @@ fn outer_world_cull_for_view(world: &World, ctx: &mut RenderContext, view_entity
     };
     drop(state);
 
+    let mip_proj_scale = if outer_view.is_primary && bufs.mip_feedback_enabled {
+        let vh = extracted_view.viewport.w as f32;
+        let fy = extracted_view.clip_from_view.y_axis.y.abs();
+        if vh > 0.0 && fy > 0.0 { vh * fy } else { 0.0 }
+    } else {
+        0.0
+    };
     let uniforms = OuterCullUniforms {
-        cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 0.0],
+        cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, mip_proj_scale],
         hiz_params,
         counts: [
             bufs.instance_high_water,
@@ -3955,6 +3954,7 @@ fn outer_world_cull_for_view(world: &World, ctx: &mut RenderContext, view_entity
             bufs.instance_buffer.as_entire_binding(),
             bufs.cell_buffer.as_entire_binding(),
             hiz_view,
+            bufs.material_buffer.as_entire_binding(),
         )),
     );
 

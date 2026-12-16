@@ -98,15 +98,18 @@ pub const TEXELS_PER_PIXEL: f32 = 2.0;
 /// Seconds a target must stay sharper than the level loaded before a promotion. [design: long
 /// enough that a glance across a room does not start reloads, short against the reload's own
 /// 150-850 ms]
+#[allow(dead_code)]
 pub const PROMOTE_AFTER_SECS: f64 = 0.5;
 
 /// Seconds a target must stay blurrier than the level loaded before a demotion, while memory
 /// is tight. [design: turning around and back within this keeps the texture]
+#[allow(dead_code)]
 pub const DEMOTE_AFTER_SECS: f64 = 10.0;
 
 /// Reloads in flight at most. [design: the cache lands the reloads asked together in one frame;
 /// 8 largest textures cost 6-17 ms over about five frames when measured, so 4 keeps a landing
 /// under that]
+#[allow(dead_code)]
 pub const MAX_IN_FLIGHT: usize = 4;
 
 /// Seconds between two sweeps while a sweep finds no shapes. [design: nothing is drawn then,
@@ -115,6 +118,7 @@ pub const EMPTY_SWEEP_SECS: f64 = 0.25;
 
 /// Reloads started per frame at most. [design: spreads the read pool's work and the frame's
 /// cost of asking]
+#[allow(dead_code)]
 pub const MAX_STARTS_PER_FRAME: usize = 2;
 
 /// Seconds between two reloads of the same texture at least. [design: no texture flickers
@@ -359,6 +363,7 @@ pub struct StreamPolicy {
 }
 
 impl StreamPolicy {
+    #[allow(dead_code)]
     pub const LEGACY: Self = Self {
         promote_after_secs: PROMOTE_AFTER_SECS,
         demote_after_secs: DEMOTE_AFTER_SECS,
@@ -472,6 +477,7 @@ impl<K: Copy + Eq + Hash> Tracker<K> {
 
     /// The reloads to start now (module notes, "Promotion and demotion"), at most
     /// [`MAX_STARTS_PER_FRAME`] and no more than leave [`MAX_IN_FLIGHT`] in flight.
+    #[allow(dead_code)]
     pub fn choose(&self, now: f64, gate: Gate) -> Vec<Pick<K>> {
         self.choose_with_policy(now, gate, StreamPolicy::LEGACY)
     }

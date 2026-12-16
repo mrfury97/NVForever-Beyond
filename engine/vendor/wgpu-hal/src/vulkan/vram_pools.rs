@@ -445,8 +445,8 @@ impl TransientAliasHeap {
                 return Ok(Arc::clone(existing));
             }
         }
-        let step = 16 * MB;
-        let alloc_size = needed_size.max(32 * MB).div_ceil(step) * step;
+        let step = 4 * MB;
+        let alloc_size = needed_size.max(4 * MB).div_ceil(step) * step;
         let info = vk::MemoryAllocateInfo::default()
             .allocation_size(alloc_size)
             .memory_type_index(mem_type_index);
