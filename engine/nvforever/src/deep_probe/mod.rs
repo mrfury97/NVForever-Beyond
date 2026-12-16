@@ -1780,12 +1780,12 @@ fn collect_forever_telemetry(
     actors: &Query<&GlobalTransform, With<ActorRig>>,
     outer_gpu: Option<&crate::outer_world_gpu::OuterWorldGpuState>,
 ) -> ForeverTelemetry {
-    let (vram_used_mb, vram_budget_mb, vram_pressed, ram_share_pct) = t
+    let (vram_used_mb, vram_budget_mb, vram_pressed, vram_domains, ram_share_pct) = t
         .0
         .as_deref()
-        .map_or((None, None, false, None), |b| {
+        .map_or((None, None, false, Default::default(), None), |b| {
             let (u, bud) = b.vram_use_mb.map_or((None, b.vram_mb), |(u, bud)| (Some(u), Some(bud)));
-            (u, bud, b.pressed, b.ram_share.map(|s| s * 100.0))
+            (u, bud, b.pressed, b.domains, b.ram_share.map(|s| s * 100.0))
         });
 
     let (grass_active_cells, grass_bucket_count, grass_lod_enabled, grass_lod_dist, grass_shadows, grass_density_pct, grass_spacing) =
@@ -1893,6 +1893,7 @@ fn collect_forever_telemetry(
         vram_used_mb,
         vram_budget_mb,
         vram_pressed,
+        vram_domains,
         ram_used_mb: process_ram_mb(),
         ram_share_pct,
         loaded_mesh_assets: t.12.as_deref().map_or(0, |a| a.len()),

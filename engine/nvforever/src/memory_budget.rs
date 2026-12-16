@@ -356,6 +356,91 @@ pub struct MemoryBudget {
     shed_before: Option<(Shed, u64)>,
     /// A travel's load watched, and the most one added (#7877).
     pub travel: TravelWatch,
+    /// Phase 3 domain-partitioned VRAM telemetry & hard streaming pool budget.
+    pub domains: VramDomainSnapshot,
+}
+
+/// Phase 3: Live per-domain VRAM allocation breakdown (from Phase 1 segregated Vulkan pools
+/// + Phase 2 transient aliasing heap) and dynamic streaming texture pool budget.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VramDomainSnapshot {
+    pub pools: Option<wgpu::hal::vulkan::VramPoolsReport>,
+    pub transient_alias: Option<wgpu::hal::vulkan::TransientAliasStats>,
+    pub budget: Option<VramDomainBudget>,
+}
+
+/// Dynamic domain budget computed from `VK_EXT_memory_budget::heapBudget` minus OS reserve
+/// and fixed render-target / buffer / mega-buffer footprints.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VramDomainBudget {
+    pub heap_budget_mb: u64,
+    pub os_reserve_mb: u64,
+    pub fixed_footprint_mb: u64,
+    pub texture_pool_budget_mb: u64,
+    pub texture_pool_used_mb: u64,
+    pub texture_pool_share: f64,
+}
+
+impl VramDomainBudget {
+    /// Target share of `texture_pool_budget_mb` above which streaming proactively demotes
+    /// off-screen/coldest mips (well before the 85% `GPU_PRESSURE` or 95% warning thresholds).
+    pub const DEMOTE_SHARE: f64 = 0.78;
+    /// Hard ceiling share above which new mip promotions pause until demotions free headroom.
+    pub const PROMOTE_CEILING_SHARE: f64 = 0.86;
+
+    pub fn compute(heap_budget_mb: u64, pools: &wgpu::hal::vulkan::VramPoolsReport, transient_phys_bytes: u64) -> Self {
+        let os_reserve_mb = (heap_budget_mb / 10).max(512).min(heap_budget_mb / 2);
+        let safe_total_mb = heap_budget_mb.saturating_sub(os_reserve_mb);
+        let fixed_bytes = pools
+            .render_targets
+            .reserved_bytes
+            .saturating_add(pools.buffers.reserved_bytes)
+            .saturating_add(transient_phys_bytes);
+        let fixed_footprint_mb = fixed_bytes / MB;
+        let max_tex_cap = (safe_total_mb * 78) / 100;
+        let remaining = safe_total_mb.saturating_sub(fixed_footprint_mb);
+        let texture_pool_budget_mb = remaining.min(max_tex_cap).max(256.min(safe_total_mb.max(1)));
+        let texture_pool_used_mb = pools.sampled_textures.reserved_bytes / MB;
+        let texture_pool_share = texture_pool_used_mb as f64 / texture_pool_budget_mb.max(1) as f64;
+        Self {
+            heap_budget_mb,
+            os_reserve_mb,
+            fixed_footprint_mb,
+            texture_pool_budget_mb,
+            texture_pool_used_mb,
+            texture_pool_share,
+        }
+    }
+
+    /// True when the streamed texture pool should proactively demote cold/off-screen mips.
+    pub fn should_demote(&self) -> bool {
+        self.texture_pool_share > Self::DEMOTE_SHARE
+    }
+
+    /// True when the streamed texture pool still has headroom for promoting sharper mips.
+    pub fn can_promote(&self) -> bool {
+        self.texture_pool_share < Self::PROMOTE_CEILING_SHARE
+    }
+}
+
+/// Sample Phase 1 segregated pool counters and Phase 2 transient aliasing stats from Vulkan HAL.
+pub fn sample_vram_domains(device: Option<&RenderDevice>, heap_budget_mb: Option<u64>) -> VramDomainSnapshot {
+    let Some(device) = device else {
+        return VramDomainSnapshot::default();
+    };
+    let wgpu_device = device.wgpu_device();
+    let (pools, transient_alias) = unsafe {
+        match wgpu_device.as_hal::<wgpu::hal::api::Vulkan>() {
+            Some(hal) => (Some(hal.vram_pools_report()), Some(hal.transient_alias_stats())),
+            None => (None, None),
+        }
+    };
+    let transient_phys = transient_alias.map_or(0, |t| t.physical_bytes);
+    let budget = match (heap_budget_mb.filter(|&b| b > 0), pools.as_ref()) {
+        (Some(b), Some(p)) => Some(VramDomainBudget::compute(b, p, transient_phys)),
+        _ => None,
+    };
+    VramDomainSnapshot { pools, transient_alias, budget }
 }
 
 pub struct MemoryBudgetPlugin;
@@ -954,7 +1039,18 @@ fn read_budgets(mut commands: Commands, device: Option<Res<RenderDevice>>, adapt
         .filter(|v| cfg!(target_os = "android") && v.used_mb.is_none())
         .map(|v| v.budget_mb);
     let ram_in_use = ram.map(|r| ram_share(r, aid_ram));
-    *budget = MemoryBudget { vram_mb, vram_use_mb, vram_capacity_mb, ram_share: ram_in_use, aid_vram, aid_ram, base, pressed: false, told: false, vram_peak_mb: vram_use_mb.map_or(0, |u| u.0), ..default() };
+    let domains = sample_vram_domains(device.as_deref(), vram_mb);
+    if let Some(p) = domains.pools {
+        info!(
+            "memory budget: VRAM pools segregated={} | VK_EXT_memory_priority={} | pageable={} (tagged={} blocks) | tex_pool_budget={} MB",
+            p.segregated,
+            p.memory_priority_enabled,
+            p.pageable_memory_enabled,
+            p.blocks_tagged_priority,
+            domains.budget.map_or(0, |b| b.texture_pool_budget_mb),
+        );
+    }
+    *budget = MemoryBudget { vram_mb, vram_use_mb, vram_capacity_mb, ram_share: ram_in_use, aid_vram, aid_ram, base, pressed: false, told: false, vram_peak_mb: vram_use_mb.map_or(0, |u| u.0), domains, ..default() };
     commands.insert_resource(base);
     commands.insert_resource(bound);
 }
@@ -990,6 +1086,8 @@ fn watch_use(
     }).and_then(|v| v.used_mb.map(|used| (capped(Some(v.budget_mb), budget.aid_vram).unwrap_or(v.budget_mb), used)));
     let ram = read_ram();
     budget.vram_use_mb = gpu.map(|(b, used)| (used, b));
+    let eff_budget_mb = gpu.map(|(b, _)| b).or(budget.vram_mb);
+    budget.domains = sample_vram_domains(device.as_deref(), eff_budget_mb);
     let tight_travel = budget.travel.tight();
     if let Some(end) = budget.travel.check(now, gpu.map(|(_, used)| used), loading_now) {
         let b = gpu.map_or(budget.vram_mb.unwrap_or(0), |(b, _)| b);

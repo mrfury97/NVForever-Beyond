@@ -413,6 +413,7 @@ pub struct ForeverTelemetry {
     pub vram_used_mb: Option<u64>,
     pub vram_budget_mb: Option<u64>,
     pub vram_pressed: bool,
+    pub vram_domains: crate::memory_budget::VramDomainSnapshot,
     pub ram_used_mb: Option<u64>,
     pub ram_share_pct: Option<f64>,
     pub loaded_mesh_assets: usize,
@@ -778,6 +779,56 @@ pub fn format_full_report(s: &ProbeSummary) -> String {
         "Memory     : VRAM {vram_str} | RAM {ram_str} | Mesh assets: {} | Image assets: {} | Grass GPU: {:.1} MB",
         f.loaded_mesh_assets, f.loaded_image_assets, f.est_grass_gpu_mb
     );
+    if let Some(p) = f.vram_domains.pools {
+        let mb = 1024.0 * 1024.0;
+        let fmt_pool = |name: &str, s: wgpu::hal::vulkan::VramPoolSnapshot, extra: &str| {
+            let alloc = s.allocated_bytes as f64 / mb;
+            let res = s.reserved_bytes as f64 / mb;
+            let slack_pct = if s.reserved_bytes > 0 {
+                s.slack_bytes() as f64 * 100.0 / s.reserved_bytes as f64
+            } else {
+                0.0
+            };
+            format!(
+                "  {name:<15}: {:>6.1} / {:>6.1} MB (slack {:>4.1}%) [{:>3} blks, {:>5} allocs, prio {:.2}]{extra}",
+                alloc, res, slack_pct, s.block_count, s.allocation_count, s.priority
+            )
+        };
+        let _ = writeln!(
+            out,
+            "VRAM Pools : Segregated={} | MemPriority={} | Pageable={} (tagged={} blks) | Total: {:.1}/{:.1} MB",
+            if p.segregated { "ON" } else { "OFF" },
+            if p.memory_priority_enabled { "ON" } else { "OFF" },
+            if p.pageable_memory_enabled { "ON" } else { "OFF" },
+            p.blocks_tagged_priority,
+            p.total_allocated_bytes() as f64 / mb,
+            p.total_reserved_bytes() as f64 / mb,
+        );
+        let _ = writeln!(out, "{}", fmt_pool("RenderTargets", p.render_targets, ""));
+        let _ = writeln!(out, "{}", fmt_pool("Buffers/Mega", p.buffers, ""));
+        let tex_extra = f.vram_domains.budget.map_or_else(String::new, |b| {
+            format!(
+                " | Pool Budget: {} MB ({:.0}%)",
+                b.texture_pool_budget_mb,
+                b.texture_pool_share * 100.0
+            )
+        });
+        let _ = writeln!(out, "{}", fmt_pool("SampledTextures", p.sampled_textures, &tex_extra));
+        let _ = writeln!(out, "{}", fmt_pool("Staging", p.staging, ""));
+    }
+    if let Some(ta) = f.vram_domains.transient_alias {
+        let mb = 1024.0 * 1024.0;
+        let _ = writeln!(
+            out,
+            "TransientRT: Alias={} | Virtual: {:.1} MB -> Physical: {:.1} MB (Saved: {:.1} MB, {} imgs, {} slab)",
+            if ta.enabled { "ON" } else { "OFF" },
+            ta.virtual_bytes as f64 / mb,
+            ta.physical_bytes as f64 / mb,
+            ta.saved_bytes as f64 / mb,
+            ta.aliased_images,
+            ta.slab_count,
+        );
+    }
     let _ = writeln!(
         out,
         "GPU Grass  : {} | Cells: {}/{} | Pool cap: {} | Buckets: {} | Density: {:.0}% | Spacing: {:.0} | LOD: {} ({:.0}u) | Shadows: {}",
