@@ -311,10 +311,17 @@ impl super::Device {
             raw: vk_image,
             drop_guard,
             memory,
+            pool: super::vram_pools::classify_texture_pool(desc.usage),
             format: desc.format,
             copy_size: desc.copy_extent(),
             identity,
         }
+    }
+
+    /// Snapshot of all segregated Vulkan VRAM pools (allocated vs reserved bytes, block counts,
+    /// and `VK_EXT_memory_priority` / `VK_EXT_pageable_device_local_memory` status).
+    pub fn vram_pools_report(&self) -> super::VramPoolsReport {
+        self.mem_allocator.vram_pools_report()
     }
 
     fn find_memory_type_index(
@@ -1061,19 +1068,23 @@ impl crate::Device for super::Device {
                 .max(self.shared.private_caps.scratch_buffer_alignment as u64);
         }
 
+        let pool = super::vram_pools::classify_buffer_pool(location);
         let allocation = self
             .mem_allocator
-            .lock()
-            .allocate(&gpu_allocator::vulkan::AllocationCreateDesc {
-                name,
-                requirements: vk::MemoryRequirements {
-                    memory_type_bits: requirements.memory_type_bits & self.valid_ash_memory_types,
-                    ..requirements
+            .allocate(
+                pool,
+                &gpu_allocator::vulkan::AllocationCreateDesc {
+                    name,
+                    requirements: vk::MemoryRequirements {
+                        memory_type_bits: requirements.memory_type_bits
+                            & self.valid_ash_memory_types,
+                        ..requirements
+                    },
+                    location,
+                    linear: true, // Buffers are always linear
+                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
                 },
-                location,
-                linear: true, // Buffers are always linear
-                allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
-            })
+            )
             .inspect_err(|_| {
                 unsafe { self.shared.raw.destroy_buffer(raw, None) };
             })?;
@@ -1098,7 +1109,7 @@ impl crate::Device for super::Device {
         Ok(super::Buffer {
             raw,
             ownership: super::BufferOwnership::Managed(Mutex::new(
-                super::BufferMemoryBacking::Managed(allocation),
+                super::BufferMemoryBacking::Managed { allocation, pool },
             )),
         })
     }
@@ -1109,8 +1120,8 @@ impl crate::Device for super::Device {
                 let allocation = allocation.into_inner();
                 self.counters.buffer_memory.sub(allocation.size() as isize);
                 match allocation {
-                    super::BufferMemoryBacking::Managed(allocation) => {
-                        let result = self.mem_allocator.lock().free(allocation);
+                    super::BufferMemoryBacking::Managed { allocation, pool } => {
+                        let result = self.mem_allocator.free(pool, allocation);
                         if let Err(err) = result {
                             log::warn!("Failed to free buffer allocation: {err}");
                         }
@@ -1145,7 +1156,10 @@ impl crate::Device for super::Device {
             crate::hal_usage_error("tried to map external buffer")
         };
         let mut allocation = allocation.lock();
-        let super::BufferMemoryBacking::Managed(ref mut allocation) = *allocation else {
+        let super::BufferMemoryBacking::Managed {
+            ref mut allocation, ..
+        } = *allocation
+        else {
             crate::hal_usage_error("tried to map externally created buffer")
         };
         let is_coherent = allocation
@@ -1220,21 +1234,24 @@ impl crate::Device for super::Device {
         })?;
 
         let name = desc.label.unwrap_or("Unlabeled texture");
+        let pool = super::vram_pools::classify_texture_pool(desc.usage);
 
         let allocation = self
             .mem_allocator
-            .lock()
-            .allocate(&gpu_allocator::vulkan::AllocationCreateDesc {
-                name,
-                requirements: vk::MemoryRequirements {
-                    memory_type_bits: image.requirements.memory_type_bits
-                        & self.valid_ash_memory_types,
-                    ..image.requirements
+            .allocate(
+                pool,
+                &gpu_allocator::vulkan::AllocationCreateDesc {
+                    name,
+                    requirements: vk::MemoryRequirements {
+                        memory_type_bits: image.requirements.memory_type_bits
+                            & self.valid_ash_memory_types,
+                        ..image.requirements
+                    },
+                    location: gpu_allocator::MemoryLocation::GpuOnly,
+                    linear: false,
+                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
                 },
-                location: gpu_allocator::MemoryLocation::GpuOnly,
-                linear: false,
-                allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
-            })
+            )
             .inspect_err(|_| {
                 unsafe { self.shared.raw.destroy_image(image.raw, None) };
             })?;
@@ -1269,7 +1286,7 @@ impl crate::Device for super::Device {
         match texture.memory {
             super::TextureMemory::Allocation(allocation) => {
                 self.counters.texture_memory.sub(allocation.size() as isize);
-                let result = self.mem_allocator.lock().free(allocation);
+                let result = self.mem_allocator.free(texture.pool, allocation);
                 if let Err(err) = result {
                     log::warn!("Failed to free texture allocation: {err}");
                 }
@@ -2871,14 +2888,17 @@ impl crate::Device for super::Device {
 
             let allocation = self
                 .mem_allocator
-                .lock()
-                .allocate(&gpu_allocator::vulkan::AllocationCreateDesc {
-                    name,
-                    requirements,
-                    location: gpu_allocator::MemoryLocation::GpuOnly,
-                    linear: true, // Buffers are always linear
-                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
-                })
+                .allocate(
+                    super::VramPoolKind::Buffers,
+                    &gpu_allocator::vulkan::AllocationCreateDesc {
+                        name,
+                        requirements,
+                        location: gpu_allocator::MemoryLocation::GpuOnly,
+                        linear: true, // Buffers are always linear
+                        allocation_scheme:
+                            gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
+                    },
+                )
                 .inspect_err(|_| {
                     self.shared.raw.destroy_buffer(raw_buffer, None);
                 })?;
@@ -2964,8 +2984,7 @@ impl crate::Device for super::Device {
                 .destroy_buffer(acceleration_structure.buffer, None);
             let result = self
                 .mem_allocator
-                .lock()
-                .free(acceleration_structure.allocation);
+                .free(super::VramPoolKind::Buffers, acceleration_structure.allocation);
             if let Err(err) = result {
                 log::warn!("Failed to free buffer acceleration structure: {err}");
             }
@@ -2984,36 +3003,7 @@ impl crate::Device for super::Device {
     }
 
     fn generate_allocator_report(&self) -> Option<wgt::AllocatorReport> {
-        let gpu_allocator::AllocatorReport {
-            allocations,
-            blocks,
-            total_allocated_bytes,
-            total_capacity_bytes,
-        } = self.mem_allocator.lock().generate_report();
-
-        let allocations = allocations
-            .into_iter()
-            .map(|alloc| wgt::AllocationReport {
-                name: alloc.name,
-                offset: alloc.offset,
-                size: alloc.size,
-            })
-            .collect();
-
-        let blocks = blocks
-            .into_iter()
-            .map(|block| wgt::MemoryBlockReport {
-                size: block.size,
-                allocations: block.allocations.clone(),
-            })
-            .collect();
-
-        Some(wgt::AllocatorReport {
-            allocations,
-            blocks,
-            total_allocated_bytes,
-            total_reserved_bytes: total_capacity_bytes,
-        })
+        Some(self.mem_allocator.generate_combined_report())
     }
 
     fn tlas_instance_to_bytes(&self, instance: TlasInstance) -> Vec<u8> {
