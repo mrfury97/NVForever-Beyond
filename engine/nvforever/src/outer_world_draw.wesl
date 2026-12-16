@@ -112,6 +112,8 @@ const MAT_FLAG_UV_XFORM: u32 = 1u << 20u;
 @group(2) @binding(3) var outer_sampler: sampler;
 @group(2) @binding(4) var outer_textures: binding_array<texture_2d<f32>>;
 @group(2) @binding(5) var outer_cubes: binding_array<texture_cube<f32>>;
+@if(!PREPASS_PIPELINE && NVF_GPU_MIP_FEEDBACK)
+@group(2) @binding(6) var<storage, read_write> outer_mip_feedback: array<atomic<u32>>;
 
 struct OuterVertexInput {
     @location(0) pos: vec3<f32>,
@@ -433,6 +435,22 @@ fn outer_steep_parallax_uv(
     return mix(cur_uv, prev_uv, w);
 }
 
+@if(!PREPASS_PIPELINE && NVF_GPU_MIP_FEEDBACK)
+fn outer_record_mip_feedback(tex_idx: u32, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) {
+    if tex_idx < 3u || tex_idx >= arrayLength(&outer_mip_feedback) {
+        return;
+    }
+    // `max(dims) / rho` equals the full texture side (in texels) needed for ~1:1 screen pixel
+    // coverage and is invariant to which mip level is currently loaded on the GPU.
+    let dims = vec2<f32>(textureDimensions(outer_textures[tex_idx], 0));
+    let dx_t = ddx_uv * dims;
+    let dy_t = ddy_uv * dims;
+    let rho_sq = max(dot(dx_t, dx_t), dot(dy_t, dy_t));
+    let rho = sqrt(max(rho_sq, 1e-6));
+    let needed_side = u32(clamp(max(dims.x, dims.y) / max(rho, 0.0625), 1.0, 16384.0));
+    atomicMax(&outer_mip_feedback[tex_idx], needed_side);
+}
+
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(
@@ -504,6 +522,31 @@ fn fragment(
         base_color.a = 1.0;
     } else {
         base_color.a = 1.0;
+    }
+
+    // Phase 4 GPU Mip-Feedback: record exact required texel resolution for every visible
+    // bindless texture on 1/16th of shaded pixels (after Early-Z depth prepass & alpha discard).
+    @if(NVF_GPU_MIP_FEEDBACK) {
+        if has_uv && ((u32(in.clip_position.x) & 3u) == 0u) && ((u32(in.clip_position.y) & 3u) == 0u) {
+            if (mat.flags & MAT_FLAG_HAS_BASE_TEX) != 0u {
+                outer_record_mip_feedback(mat.base_tex_idx, ddx_uv, ddy_uv);
+            }
+            if !is_unlit && (mat.flags & MAT_FLAG_HAS_NORMAL_TEX) != 0u {
+                outer_record_mip_feedback(mat.normal_tex_idx, ddx_uv, ddy_uv);
+            }
+            if !is_unlit && (mat.flags & MAT_FLAG_HAS_ORM_TEX) != 0u {
+                outer_record_mip_feedback(mat.orm_tex_idx, ddx_uv, ddy_uv);
+            }
+            if !is_unlit && (mat.flags & MAT_FLAG_HAS_EMISSIVE_TEX) != 0u {
+                outer_record_mip_feedback(mat.emissive_tex_idx, ddx_uv, ddy_uv);
+            }
+            if !is_unlit && (mat.flags & MAT_FLAG_HAS_DEPTH_TEX) != 0u {
+                outer_record_mip_feedback(mat.depth_tex_idx, ddx_uv, ddy_uv);
+            }
+            if !is_unlit && (mat.flags & MAT_FLAG_HAS_ENV_MASK) != 0u {
+                outer_record_mip_feedback(mat.env_mask_tex_idx, ddx_uv, ddy_uv);
+            }
+        }
     }
 
     var pbr_input: PbrInput = pbr_types::pbr_input_new();

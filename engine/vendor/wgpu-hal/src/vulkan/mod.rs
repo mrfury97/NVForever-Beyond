@@ -582,6 +582,11 @@ struct DeviceShared {
     family_index: u32,
     queue_index: u32,
     raw_queue: vk::Queue,
+    /// Optional dedicated Vulkan transfer queue family & handle (Phase 4 DMA upload readiness).
+    #[allow(dead_code)]
+    transfer_queue_family: Option<u32>,
+    #[allow(dead_code)]
+    raw_transfer_queue: Option<vk::Queue>,
     instance: Arc<InstanceShared>,
     physical_device: vk::PhysicalDevice,
     enabled_extensions: Vec<&'static CStr>,

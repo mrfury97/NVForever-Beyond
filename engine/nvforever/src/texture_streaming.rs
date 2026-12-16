@@ -171,12 +171,12 @@ fn decide(aid: Option<&str>, stored: Option<bool>) -> (bool, Source) {
 }
 
 /// Whether this run streams textures, and what decided it: the test aid when set, else the
-/// saved row (only for a `--play` run, `read_ini`, as for Occlusion culling), else off.
-/// Decided at the first call.
+/// saved row (only for a `--play` run, `read_ini`, as for Occlusion culling), else ON by
+/// default on bindless Vulkan (Phase 4 VRAM streaming). Decided at the first call.
 pub fn wanted(read_ini: bool) -> (bool, Source) {
     *RUN.get_or_init(|| {
         let stored = if read_ini { crate::settings::stored_at_start(KEY).and_then(|v| nvf_play::settings::parse_switch(&v)) } else { None };
-        decide(std::env::var(ENV).ok().as_deref(), stored)
+        decide(std::env::var(ENV).ok().as_deref(), stored.or(Some(true)))
     })
 }
 
@@ -187,10 +187,10 @@ pub struct TextureStreamingRow(pub bool);
 /// Registers the Texture streaming row (Graphics › Detail and Distance; nvf-settings-layout
 /// places it after Texture size). [design: an On/Off switch, as Occlusion culling, the other
 /// row of that category read once at the start; the launcher keeps it as `1` or `0`] Its value
-/// before the INI is read is the default (off, or the test aid's): what Defaults puts back.
+/// before the INI is read is the default (on, or the test aid's): what Defaults puts back.
 /// The INI's saved value replaces it at PostStartup.
 pub fn add_row(app: &mut App, group: &'static str) {
-    app.insert_resource(TextureStreamingRow(decide(std::env::var(ENV).ok().as_deref(), None).0));
+    app.insert_resource(TextureStreamingRow(decide(std::env::var(ENV).ok().as_deref(), Some(true)).0));
     nvf_play::settings::add_setting(
         app,
         nvf_play::settings::Setting {
@@ -225,23 +225,28 @@ fn blurriest(floor: u32, file_levels: u32) -> u32 {
     file_levels.saturating_sub(MIN_LEVELS).max(floor)
 }
 
-/// The level a texture whose file's largest side is `file_side` texels wants for an object of
-/// `px` pixels on screen (`None`: the camera is inside it, [`projected_px`]): the wanted side
-/// is [`TEXELS_PER_PIXEL`] × `px`, the level `floor(log2(file_side / wanted_side))`, clamped to
-/// `[floor ..= file_levels - 3]`.
-pub fn wanted_level(px: Option<f32>, file_side: u32, floor: u32, file_levels: u32) -> u32 {
+/// The level a texture whose file's largest side is `file_side` texels wants when the GPU
+/// fragment shader reports `needed_side` texels required (`max(dims) / rho` from UV derivatives).
+pub fn wanted_level_from_side(needed_side: f32, file_side: u32, floor: u32, file_levels: u32) -> u32 {
     let most = blurriest(floor, file_levels);
-    let Some(px) = px else { return floor };
-    let wanted_side = TEXELS_PER_PIXEL * px;
-    if wanted_side.is_nan() || wanted_side <= 0.0 {
+    if !needed_side.is_finite() || needed_side <= 0.0 {
         return most;
     }
-    let level = (file_side as f32 / wanted_side).log2().floor();
+    let level = (file_side as f32 / needed_side).log2().floor();
     if level <= floor as f32 {
         floor
     } else {
         (level as u32).min(most)
     }
+}
+
+/// The level a texture whose file's largest side is `file_side` texels wants for an object of
+/// `px` pixels on screen (`None`: the camera is inside it, [`projected_px`]): the wanted side
+/// is [`TEXELS_PER_PIXEL`] × `px`, the level `floor(log2(file_side / wanted_side))`, clamped to
+/// `[floor ..= file_levels - 3]`.
+pub fn wanted_level(px: Option<f32>, file_side: u32, floor: u32, file_levels: u32) -> u32 {
+    let Some(px) = px else { return floor };
+    wanted_level_from_side(TEXELS_PER_PIXEL * px, file_side, floor, file_levels)
 }
 
 /// What the cache says of a streamed texture ([`StreamedTexture`] without its image).
@@ -341,6 +346,55 @@ pub struct Gate {
     pub tight: bool,
 }
 
+/// Phase 4 streaming responsiveness & hard domain-budget ceiling policy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StreamPolicy {
+    pub promote_after_secs: f64,
+    pub demote_after_secs: f64,
+    pub max_in_flight: usize,
+    pub max_starts_per_frame: usize,
+    /// When false (texture pool >= `VramDomainBudget::PROMOTE_CEILING_SHARE`), new promotions
+    /// pause while restores and demotions continue freeing headroom.
+    pub can_promote: bool,
+}
+
+impl StreamPolicy {
+    pub const LEGACY: Self = Self {
+        promote_after_secs: PROMOTE_AFTER_SECS,
+        demote_after_secs: DEMOTE_AFTER_SECS,
+        max_in_flight: MAX_IN_FLIGHT,
+        max_starts_per_frame: MAX_STARTS_PER_FRAME,
+        can_promote: true,
+    };
+
+    pub const fn phase4_fast(can_promote: bool) -> Self {
+        Self {
+            promote_after_secs: 0.10,
+            demote_after_secs: 4.0,
+            max_in_flight: 10,
+            max_starts_per_frame: 5,
+            can_promote,
+        }
+    }
+}
+
+/// Live snapshot exposed to `deep_probe` Section 7.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextureStreamingTelemetry {
+    pub tracked: usize,
+    pub in_flight: usize,
+    pub below_target: usize,
+    pub promoted: u64,
+    pub demoted: u64,
+    pub restored: u64,
+    pub failed: u64,
+    pub mean_wait_ms: f64,
+    pub gpu_feedback_slots: usize,
+    pub gpu_feedback_readbacks: u64,
+    pub budget_tight: bool,
+    pub can_promote: bool,
+}
+
 /// What streaming did over the run.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Counters {
@@ -397,6 +451,15 @@ impl<K: Copy + Eq + Hash> Tracker<K> {
         t.sweep_px = t.sweep_px.max(px.unwrap_or(f32::INFINITY));
     }
 
+    /// Phase 4 GPU Mip-Feedback: a visible bindless fragment reported exact `needed_side` texels
+    /// (from screen-space UV derivatives after Early-Z & alpha discard).
+    pub fn see_needed_side(&mut self, key: K, needed_side: f32) {
+        let Some(t) = self.tracked.get_mut(&key) else { return };
+        let level = wanted_level_from_side(needed_side, t.info.file_side, t.info.floor, t.info.file_levels);
+        t.sweep = Some(t.sweep.map_or(level, |l| l.min(level)));
+        t.sweep_px = t.sweep_px.max((needed_side / TEXELS_PER_PIXEL).max(0.0));
+    }
+
     /// A sweep ended: each texture's sharpest wanted level becomes its target (its blurriest
     /// level when no seen shape used it), and the next sweep starts empty.
     pub fn end_sweep(&mut self, now: f64) {
@@ -410,7 +473,12 @@ impl<K: Copy + Eq + Hash> Tracker<K> {
     /// The reloads to start now (module notes, "Promotion and demotion"), at most
     /// [`MAX_STARTS_PER_FRAME`] and no more than leave [`MAX_IN_FLIGHT`] in flight.
     pub fn choose(&self, now: f64, gate: Gate) -> Vec<Pick<K>> {
-        let slots = MAX_IN_FLIGHT.saturating_sub(self.in_flight.len()).min(MAX_STARTS_PER_FRAME);
+        self.choose_with_policy(now, gate, StreamPolicy::LEGACY)
+    }
+
+    /// Budget-governed reload selection using an explicit [`StreamPolicy`] (Phase 4).
+    pub fn choose_with_policy(&self, now: f64, gate: Gate, policy: StreamPolicy) -> Vec<Pick<K>> {
+        let slots = policy.max_in_flight.saturating_sub(self.in_flight.len()).min(policy.max_starts_per_frame);
         if !gate.open || slots == 0 {
             return Vec::new();
         }
@@ -429,9 +497,9 @@ impl<K: Copy + Eq + Hash> Tracker<K> {
                     return (t.loaded > t.info.floor).then_some((0, 0, 0.0, Pick { key, level: t.info.floor, kind: Kind::Restore }));
                 }
                 let target = t.target?;
-                if target < t.loaded && since(t.sharper_since, PROMOTE_AFTER_SECS) {
+                if policy.can_promote && target < t.loaded && since(t.sharper_since, policy.promote_after_secs) {
                     Some((1, t.loaded - target, t.px, Pick { key, level: target, kind: Kind::Promote }))
-                } else if gate.tight && target > t.loaded && since(t.blurrier_since, DEMOTE_AFTER_SECS) {
+                } else if gate.tight && target > t.loaded && since(t.blurrier_since, policy.demote_after_secs) {
                     Some((2, 0, -t.px, Pick { key, level: t.loaded + 1, kind: Kind::Demote }))
                 } else {
                     None
@@ -526,6 +594,32 @@ pub struct Streaming {
     swept_at: f64,
     /// When the last debug line was written (real seconds).
     last_debug: f64,
+    /// Phase 4 GPU mip-feedback & domain budget diagnostics.
+    last_gpu_feedback_slots: usize,
+    last_gpu_feedback_readbacks: u64,
+    last_budget_tight: bool,
+    last_can_promote: bool,
+}
+
+impl Streaming {
+    pub fn telemetry(&self) -> TextureStreamingTelemetry {
+        let (tracked, in_flight, below_target) = self.tracker.tally();
+        let c = self.tracker.counters;
+        TextureStreamingTelemetry {
+            tracked,
+            in_flight,
+            below_target,
+            promoted: c.promoted,
+            demoted: c.demoted,
+            restored: c.restored,
+            failed: c.failed,
+            mean_wait_ms: self.tracker.mean_wait_ms(),
+            gpu_feedback_slots: self.last_gpu_feedback_slots,
+            gpu_feedback_readbacks: self.last_gpu_feedback_readbacks,
+            budget_tight: self.last_budget_tight,
+            can_promote: self.last_can_promote,
+        }
+    }
 }
 
 /// The plugin; `read_ini`: a `--play` run, whose saved row counts ([`wanted`]).
@@ -647,6 +741,7 @@ fn stream(
     (data, formats): (Option<Res<nvf_assets::GameData>>, Option<Res<CompressedImageFormatSupport>>),
     (streamer, loading): (Option<Res<crate::world::Streamer>>, Option<Res<nvf_play::loading::Loading>>),
     (budget, ledger, bound): MemoryState,
+    outer_feedback: Option<Res<crate::outer_world_gpu::OuterMipFeedbackBridge>>,
     cameras: PlayCameras,
     swept: Query<Entity, SweptShapes>,
     shapes: Query<ShapeItem>,
@@ -655,11 +750,26 @@ fn stream(
     let now = real.elapsed_secs_f64();
     let state = &mut *state;
 
-    // The sweep: its end, then this frame's shapes. A sweep that found no shapes (a loading
-    // screen, the main menu) waits [`EMPTY_SWEEP_SECS`] before the next looks again, rather
-    // than ending a sweep and taking the cache's census every frame.
-    let empty_wait = state.list.is_empty() && now - state.swept_at < EMPTY_SWEEP_SECS;
+    let has_gpu_feedback = outer_feedback
+        .as_deref()
+        .and_then(|b| b.0.lock().ok())
+        .is_some_and(|fb| !fb.demands.is_empty());
+
+    // The sweep: its end, then this frame's shapes. A sweep that found no ECS shapes waits
+    // `EMPTY_SWEEP_SECS` unless GPU mip-feedback from `OuterWorldGpu` has active visible textures
+    // (in which case sweeps tick at ~6 Hz so entity-less outer-world scenes stay crisp).
+    let empty_interval = if has_gpu_feedback { 0.15 } else { EMPTY_SWEEP_SECS };
+    let empty_wait = state.list.is_empty() && now - state.swept_at < empty_interval;
     if state.cursor >= state.list.len() && !empty_wait {
+        if let Some(ref bridge) = outer_feedback {
+            if let Ok(fb) = bridge.0.lock() {
+                state.last_gpu_feedback_slots = fb.last_nonzero_slots;
+                state.last_gpu_feedback_readbacks = fb.readbacks_completed;
+                for (&img_id, &needed_side) in &fb.demands {
+                    state.tracker.see_needed_side(img_id, needed_side);
+                }
+            }
+        }
         state.swept_at = now;
         state.tracker.end_sweep(now);
         let census = cache.stream_census(&images);
@@ -697,11 +807,20 @@ fn stream(
         }
     }
 
-    // The reloads to start.
+    // Phase 3+4: Hard domain VRAM budget governs proactive demotion (>78% texture pool)
+    // and promotion ceiling (<86% texture pool), well ahead of 85%/95% global VRAM pressure.
     let pressed = budget.as_deref().is_some_and(|b| b.pressed);
+    let domain_budget = budget.as_deref().and_then(|b| b.domains.budget);
+    let tight = memory_tight(pressed, ledger.as_deref(), bound.as_deref())
+        || domain_budget.is_some_and(|b| b.should_demote());
+    let can_promote = domain_budget.is_none_or(|b| b.can_promote());
+    state.last_budget_tight = tight;
+    state.last_can_promote = can_promote;
+
     let open = streamer.as_deref().is_some_and(|s| s.settled) && !loading.as_deref().is_some_and(nvf_play::loading::Loading::active);
-    let gate = Gate { open, tight: memory_tight(pressed, ledger.as_deref(), bound.as_deref()) };
-    for pick in state.tracker.choose(now, gate) {
+    let gate = Gate { open, tight };
+    let policy = StreamPolicy::phase4_fast(can_promote);
+    for pick in state.tracker.choose_with_policy(now, gate, policy) {
         let Some((path, usage)) = state.tracker.key_of(pick.key).map(|(p, u)| (p.to_string(), u)) else { continue };
         match cache.reload_at(&path, usage, pick.level, &data, &images, formats.as_deref()) {
             Ok(_) => state.tracker.started(&pick, now),
@@ -985,5 +1104,44 @@ mod tests {
         assert!(settings.applies_at_start(KEY));
         (row.set)(app.world_mut(), true);
         assert!(app.world().resource::<TextureStreamingRow>().0);
+    }
+
+    #[test]
+    fn gpu_mip_feedback_side_drives_exact_wanted_level_and_promotion() {
+        let mut t = Tracker::default();
+        t.refresh([(10u32, info(2)), (11u32, info(2))], none(), 0.0);
+        // GPU shader measured 2048 texels needed on slot 10 (mip 0), 1024 on slot 11 (mip 1).
+        t.see_needed_side(10, 2048.0);
+        t.see_needed_side(11, 1024.0);
+        t.end_sweep(0.0);
+        let policy = StreamPolicy::phase4_fast(true);
+        assert!(t.choose_with_policy(0.05, OPEN, policy).is_empty(), "waits 100ms");
+        let picks = t.choose_with_policy(0.11, OPEN, policy);
+        assert_eq!(
+            picks,
+            vec![
+                Pick { key: 10, level: 0, kind: Kind::Promote },
+                Pick { key: 11, level: 1, kind: Kind::Promote },
+            ]
+        );
+    }
+
+    #[test]
+    fn budget_ceiling_pauses_promotions_while_allowing_demotions_and_restores() {
+        let mut t = Tracker::default();
+        t.refresh([(1u32, info(2)), (2u32, info(1))], [(3u32, info(2))], 0.0);
+        t.see_needed_side(1, 2048.0); // wants promote to 0
+        // key 2 not seen -> wants demote from 1 -> 2
+        t.end_sweep(0.0);
+        let ceiling_hit = StreamPolicy::phase4_fast(false);
+        let picks = t.choose_with_policy(5.0, TIGHT, ceiling_hit);
+        assert_eq!(
+            picks,
+            vec![
+                Pick { key: 3, level: 0, kind: Kind::Restore },
+                Pick { key: 2, level: 2, kind: Kind::Demote },
+            ],
+            "promotions pause at hard budget ceiling while restores & demotions proceed"
+        );
     }
 }

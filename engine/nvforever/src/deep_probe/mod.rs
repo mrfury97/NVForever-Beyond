@@ -551,6 +551,7 @@ fn process_actions_and_tick(
         Query<AncestorCensusItem>,
     ),
     outer_gpu: Option<Res<crate::outer_world_gpu::OuterWorldGpuState>>,
+    tex_streaming: Option<Res<crate::texture_streaming::Streaming>>,
 ) {
     let tick_start = Instant::now();
 
@@ -685,8 +686,13 @@ fn process_actions_and_tick(
         && state.active_tab == ProbeTab::Forever
         && state.last_ui_refresh.is_none_or(|t| t.elapsed() >= Duration::from_millis(400));
     if should_refresh_forever {
-        state.latest_forever =
-            collect_forever_telemetry(&sweep_res, &telemetry_res, &census_q.7, outer_gpu.as_deref());
+        state.latest_forever = collect_forever_telemetry(
+            &sweep_res,
+            &telemetry_res,
+            &census_q.7,
+            outer_gpu.as_deref(),
+            tex_streaming.as_deref(),
+        );
         state.last_ui_refresh = Some(Instant::now());
         state.ui_rev = state.ui_rev.wrapping_add(1);
     }
@@ -760,6 +766,7 @@ fn process_actions_and_tick(
             &telemetry_res,
             &census_q.7,
             outer_gpu.as_deref(),
+            tex_streaming.as_deref(),
         );
         cap.census_done = true;
     }
@@ -958,6 +965,7 @@ fn process_actions_and_tick(
             &telemetry_res,
             &census_q.7,
             outer_gpu.as_deref(),
+            tex_streaming.as_deref(),
         );
 
             let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
@@ -990,6 +998,7 @@ fn process_actions_and_tick(
             &telemetry_res,
             &census_q.7,
             outer_gpu.as_deref(),
+            tex_streaming.as_deref(),
         );
         let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
         let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.4.as_deref(), telemetry_res.6.as_deref());
@@ -1779,6 +1788,7 @@ fn collect_forever_telemetry(
     ),
     actors: &Query<&GlobalTransform, With<ActorRig>>,
     outer_gpu: Option<&crate::outer_world_gpu::OuterWorldGpuState>,
+    tex_streaming: Option<&crate::texture_streaming::Streaming>,
 ) -> ForeverTelemetry {
     let (vram_used_mb, vram_budget_mb, vram_pressed, vram_domains, ram_share_pct) = t
         .0
@@ -1894,6 +1904,7 @@ fn collect_forever_telemetry(
         vram_budget_mb,
         vram_pressed,
         vram_domains,
+        tex_stream: tex_streaming.map(crate::texture_streaming::Streaming::telemetry),
         ram_used_mb: process_ram_mb(),
         ram_share_pct,
         loaded_mesh_assets: t.12.as_deref().map_or(0, |a| a.len()),

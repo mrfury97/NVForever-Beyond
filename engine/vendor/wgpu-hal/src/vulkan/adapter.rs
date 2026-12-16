@@ -2636,6 +2636,34 @@ impl super::Adapter {
         family_index: u32,
         queue_index: u32,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
+        unsafe {
+            self.device_from_raw_with_transfer(
+                raw_device,
+                drop_callback,
+                enabled_extensions,
+                features,
+                limits,
+                memory_hints,
+                family_index,
+                queue_index,
+                None,
+            )
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn device_from_raw_with_transfer(
+        &self,
+        raw_device: ash::Device,
+        drop_callback: Option<crate::DropCallback>,
+        enabled_extensions: &[&'static CStr],
+        features: wgt::Features,
+        limits: &wgt::Limits,
+        memory_hints: &wgt::MemoryHints,
+        family_index: u32,
+        queue_index: u32,
+        transfer_queue_family: Option<u32>,
+    ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
         let mem_properties = {
             profiling::scope!("vkGetPhysicalDeviceMemoryProperties");
             unsafe {
@@ -2938,6 +2966,9 @@ impl super::Adapter {
             profiling::scope!("vkGetDeviceQueue");
             unsafe { raw_device.get_device_queue(family_index, queue_index) }
         };
+        let raw_transfer_queue = transfer_queue_family.map(|tf| unsafe {
+            raw_device.get_device_queue(tf, 0)
+        });
 
         let driver_version = self
             .phd_capabilities
@@ -2965,6 +2996,8 @@ impl super::Adapter {
             family_index,
             queue_index,
             raw_queue,
+            transfer_queue_family,
+            raw_transfer_queue,
             drop_guard,
             instance: Arc::clone(&self.instance),
             physical_device: self.raw,
@@ -3036,6 +3069,7 @@ impl super::Adapter {
             memory_hints,
             memory_priority_enabled,
             pageable_fn,
+            transfer_queue_family,
         )?;
 
         let desc_allocator = super::descriptor::DescriptorAllocator::new(
@@ -3085,6 +3119,53 @@ impl super::Adapter {
             .queue_priorities(&[1.0]);
         let mut family_infos = Vec::from([family_info]);
 
+        // Phase 4: discover and open a dedicated Vulkan DMA transfer queue family when available
+        // (strictly non-graphics TRANSFER queue, preferring dedicated transfer-only over compute).
+        const TRANSFER_QUEUE_PRIORITIES: [f32; 1] = [0.5];
+        let want_transfer_queue = std::env::var("NVF_VRAM_TRANSFER_QUEUE")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            != Some("0");
+        let transfer_queue_family = if want_transfer_queue {
+            let props = unsafe {
+                self.instance
+                    .raw
+                    .get_physical_device_queue_family_properties(self.raw)
+            };
+            let pure_transfer = props.iter().enumerate().find_map(|(i, p)| {
+                let idx = i as u32;
+                let f = p.queue_flags;
+                (idx != family_index
+                    && p.queue_count > 0
+                    && f.contains(vk::QueueFlags::TRANSFER)
+                    && !f.contains(vk::QueueFlags::GRAPHICS)
+                    && !f.contains(vk::QueueFlags::COMPUTE))
+                .then_some(idx)
+            });
+            let non_gfx_transfer = pure_transfer.or_else(|| {
+                props.iter().enumerate().find_map(|(i, p)| {
+                    let idx = i as u32;
+                    let f = p.queue_flags;
+                    (idx != family_index
+                        && p.queue_count > 0
+                        && f.contains(vk::QueueFlags::TRANSFER)
+                        && !f.contains(vk::QueueFlags::GRAPHICS))
+                    .then_some(idx)
+                })
+            });
+            if let Some(tf) = non_gfx_transfer {
+                family_infos.push(
+                    vk::DeviceQueueCreateInfo::default()
+                        .queue_family_index(tf)
+                        .queue_priorities(&TRANSFER_QUEUE_PRIORITIES),
+                );
+            }
+            non_gfx_transfer
+        } else {
+            None
+        };
+
         let mut pre_info = vk::DeviceCreateInfo::default();
 
         if let Some(callback) = callback {
@@ -3130,7 +3211,7 @@ impl super::Adapter {
         }
 
         unsafe {
-            self.device_from_raw(
+            self.device_from_raw_with_transfer(
                 raw_device,
                 None,
                 &enabled_extensions,
@@ -3139,6 +3220,7 @@ impl super::Adapter {
                 memory_hints,
                 family_info.queue_family_index,
                 0,
+                transfer_queue_family,
             )
         }
     }

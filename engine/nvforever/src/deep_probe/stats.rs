@@ -414,6 +414,7 @@ pub struct ForeverTelemetry {
     pub vram_budget_mb: Option<u64>,
     pub vram_pressed: bool,
     pub vram_domains: crate::memory_budget::VramDomainSnapshot,
+    pub tex_stream: Option<crate::texture_streaming::TextureStreamingTelemetry>,
     pub ram_used_mb: Option<u64>,
     pub ram_share_pct: Option<f64>,
     pub loaded_mesh_assets: usize,
@@ -794,13 +795,17 @@ pub fn format_full_report(s: &ProbeSummary) -> String {
                 alloc, res, slack_pct, s.block_count, s.allocation_count, s.priority
             )
         };
+        let tq = p
+            .transfer_queue_family
+            .map_or_else(|| "none".to_string(), |f| format!("fam {f}"));
         let _ = writeln!(
             out,
-            "VRAM Pools : Segregated={} | MemPriority={} | Pageable={} (tagged={} blks) | Total: {:.1}/{:.1} MB",
+            "VRAM Pools : Segregated={} | MemPriority={} | Pageable={} (tagged={} blks) | TransferQ={} | Total: {:.1}/{:.1} MB",
             if p.segregated { "ON" } else { "OFF" },
             if p.memory_priority_enabled { "ON" } else { "OFF" },
             if p.pageable_memory_enabled { "ON" } else { "OFF" },
             p.blocks_tagged_priority,
+            tq,
             p.total_allocated_bytes() as f64 / mb,
             p.total_reserved_bytes() as f64 / mb,
         );
@@ -827,6 +832,23 @@ pub fn format_full_report(s: &ProbeSummary) -> String {
             ta.saved_bytes as f64 / mb,
             ta.aliased_images,
             ta.slab_count,
+        );
+    }
+    if let Some(ts) = f.tex_stream {
+        let _ = writeln!(
+            out,
+            "TexStream  : ON | Tracked: {} (Below: {}, InFlight: {}) | Promoted: {} | Demoted: {} | Failed: {} | Wait: {:.0} ms | GPU Feedback: {} slots ({} reads) | Tight={} | PromoteOK={}",
+            ts.tracked,
+            ts.below_target,
+            ts.in_flight,
+            ts.promoted,
+            ts.demoted,
+            ts.failed,
+            ts.mean_wait_ms,
+            ts.gpu_feedback_slots,
+            ts.gpu_feedback_readbacks,
+            if ts.budget_tight { "YES" } else { "no" },
+            if ts.can_promote { "yes" } else { "CEILING" },
         );
     }
     let _ = writeln!(

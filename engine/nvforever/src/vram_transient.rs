@@ -393,14 +393,17 @@ mod tests {
     #[test]
     fn alignment_is_strictly_honored() {
         let specs = [
-            TransientSlotSpec { id: 0, size_bytes: 1000, alignment: 65536, first_pass: 1, last_pass: 2 },
-            TransientSlotSpec { id: 1, size_bytes: 2000, alignment: 262144, first_pass: 1, last_pass: 2 },
+            TransientSlotSpec { id: 0, size_bytes: 1000, alignment: 262144, first_pass: 1, last_pass: 2 },
+            TransientSlotSpec { id: 1, size_bytes: 2000, alignment: 65536, first_pass: 1, last_pass: 2 },
         ];
         let plan = pack_transient_intervals(&specs);
         for (spec, &off) in specs.iter().zip(plan.offsets.iter()) {
             assert_eq!(off % spec.alignment, 0);
         }
-        assert!(plan.physical_bytes >= 262144 + 1000);
+        // Larger slot (id=1) placed at 0; smaller slot (id=0) must align up to 262144.
+        assert_eq!(plan.offsets[1], 0);
+        assert_eq!(plan.offsets[0], 262144);
+        assert_eq!(plan.physical_bytes, 262144 + 1000);
     }
 
     #[test]

@@ -133,6 +133,8 @@ pub struct VramPoolsReport {
     pub memory_priority_enabled: bool,
     pub pageable_memory_enabled: bool,
     pub blocks_tagged_priority: u64,
+    /// Dedicated Vulkan transfer queue family index, if opened by the device (Phase 4).
+    pub transfer_queue_family: Option<u32>,
     pub render_targets: VramPoolSnapshot,
     pub buffers: VramPoolSnapshot,
     pub sampled_textures: VramPoolSnapshot,
@@ -140,6 +142,9 @@ pub struct VramPoolsReport {
 }
 
 impl VramPoolsReport {
+    pub fn has_dedicated_transfer_queue(&self) -> bool {
+        self.transfer_queue_family.is_some()
+    }
     pub fn total_allocated_bytes(&self) -> u64 {
         self.render_targets.allocated_bytes
             + self.buffers.allocated_bytes
@@ -177,6 +182,7 @@ pub(super) struct VramPoolAllocator {
     memory_priority_enabled: bool,
     pageable_fn: Option<ext::pageable_device_local_memory::Device>,
     blocks_tagged_priority: AtomicU64,
+    transfer_queue_family: Option<u32>,
 }
 
 impl VramPoolAllocator {
@@ -188,6 +194,7 @@ impl VramPoolAllocator {
         memory_hints: &wgt::MemoryHints,
         memory_priority_enabled: bool,
         pageable_fn: Option<ext::pageable_device_local_memory::Device>,
+        transfer_queue_family: Option<u32>,
     ) -> Result<Self, gpu_allocator::AllocationError> {
         let segregated = std::env::var("NVF_VRAM_POOLS")
             .ok()
@@ -234,6 +241,7 @@ impl VramPoolAllocator {
             memory_priority_enabled,
             pageable_fn,
             blocks_tagged_priority: AtomicU64::new(0),
+            transfer_queue_family,
         })
     }
 
@@ -357,6 +365,7 @@ impl VramPoolAllocator {
             memory_priority_enabled: self.memory_priority_enabled,
             pageable_memory_enabled: self.pageable_fn.is_some(),
             blocks_tagged_priority: self.blocks_tagged_priority.load(Ordering::Relaxed),
+            transfer_queue_family: self.transfer_queue_family,
             render_targets: snap(VramPoolKind::RenderTargets),
             buffers: snap(VramPoolKind::Buffers),
             sampled_textures: snap(VramPoolKind::SampledTextures),
