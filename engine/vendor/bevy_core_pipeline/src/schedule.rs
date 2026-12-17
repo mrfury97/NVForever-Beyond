@@ -163,7 +163,11 @@ pub fn camera_driver(
 
     let mut camera_windows = EntityHashSet::default();
 
-    let diagnostics_enabled = world.contains_resource::<DiagnosticsRecorder>();
+    let has_auxiliary_views = root_views
+        .iter()
+        .any(|v| matches!(v, RootView::Auxiliary(_)));
+    let diagnostics_enabled =
+        has_auxiliary_views && world.contains_resource::<DiagnosticsRecorder>();
     let mut reached_root_camera = false;
     if diagnostics_enabled {
         let device = world.resource::<RenderDevice>().clone();
@@ -284,9 +288,13 @@ pub(crate) fn submit_pending_command_buffers(
     let (mut pending, queue) = state.get_mut(world).unwrap();
     #[cfg(feature = "trace")]
     let buffer_count = pending.len();
-    let mut buffers = pending.finish().peekable();
+    let buffers: Vec<_> = {
+        let _finish_span = bevy_log::info_span!("rgraph::SubmitFinish").entered();
+        pending.finish().collect()
+    };
 
-    if buffers.peek().is_some() {
+    if !buffers.is_empty() {
+        let _queue_span = bevy_log::info_span!("rgraph::SubmitQueue").entered();
         #[cfg(feature = "trace")]
         let _span = info_span!("queue_submit", count = buffer_count).entered();
         queue.submit(buffers);
