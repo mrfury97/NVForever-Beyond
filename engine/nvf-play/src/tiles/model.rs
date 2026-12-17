@@ -123,6 +123,9 @@ pub(crate) fn spawn(p: &mut ChildSpawnerCommands, node: Node, tile: TileId, prep
 /// Show each drawn model's pieces at its tile's place in its sequence ([`FRACTION`]), and
 /// tell how many show when that changes.
 pub(crate) fn animate(script: Res<ScriptState>, models: Query<(&TileModel, &Children)>, mut parts: Query<(&ModelPart, &mut Visibility)>, mut told: Local<HashMap<TileId, usize>>) {
+    if models.is_empty() && told.is_empty() {
+        return;
+    }
     let Some(ui) = script.rt.as_ref().map(|rt| &rt.game.ui_tree) else { return };
     let mut seen = Vec::new();
     for (drawn, children) in &models {

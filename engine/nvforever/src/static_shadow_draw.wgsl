@@ -21,6 +21,16 @@ struct ShadowDrawUniforms {
     // y: emulate_unclipped_depth (1 when device lacks DEPTH_CLIP_CONTROL & directional),
     // z, w: unused
     flags: vec4<u32>,
+    // Shadow light view right (+X) and up (+Y) basis vectors in Bevy world space for leaf cards.
+    view_right: vec4<f32>,
+    view_up: vec4<f32>,
+}
+
+struct OuterTreeWind {
+    wind: vec4<f32>,
+    previous_wind: vec4<f32>,
+    time_info: vec4<f32>,
+    frame_info: vec4<u32>,
 }
 
 struct GpuOuterInstance {
@@ -64,10 +74,19 @@ struct GpuOuterMaterial {
 
 const VERT_FLAG_HAS_UV: u32 = 1u << 0u;
 const VERT_FLAG_HAS_COLOR: u32 = 1u << 2u;
+const VERT_FLAG_HAS_LEAF_CORNER: u32 = 1u << 3u;
+
+const INST_FLAG_TREE_WIND: u32 = 1u << 7u;
 
 const MAT_FLAG_HAS_BASE_TEX: u32 = 1u << 0u;
 const MAT_FLAG_ALPHA_MASK: u32 = 1u << 8u;
 const MAT_FLAG_UV_XFORM: u32 = 1u << 20u;
+const MAT_FLAG_TREE_BARK: u32 = 1u << 21u;
+const MAT_FLAG_TREE_LEAVES: u32 = 1u << 22u;
+
+const OUTER_TREE_ROCK: f32 = 0.25;
+const OUTER_TREE_FLUTTER: f32 = 0.08;
+const OUTER_TREE_TILT: f32 = 0.35;
 
 @group(0) @binding(0) var<uniform> view_u: ShadowDrawUniforms;
 @group(0) @binding(1) var<storage, read> compacted_instance_ids: array<u32>;
@@ -76,6 +95,7 @@ const MAT_FLAG_UV_XFORM: u32 = 1u << 20u;
 @group(1) @binding(1) var<storage, read> outer_materials: array<GpuOuterMaterial>;
 @group(1) @binding(3) var outer_sampler: sampler;
 @group(1) @binding(4) var outer_textures: binding_array<texture_2d<f32>>;
+@group(1) @binding(6) var<storage, read> outer_tree_wind: OuterTreeWind;
 
 struct ShadowVertexInput {
     @location(0) pos: vec3<f32>,
@@ -100,13 +120,60 @@ struct AlphaShadowOut {
     @location(4) unclipped_depth: f32,
 }
 
-fn transform_world_pos(inst: GpuOuterInstance, local_pos: vec3<f32>) -> vec3<f32> {
-    let p4 = vec4<f32>(local_pos, 1.0);
-    return vec3<f32>(
+fn outer_tree_rock(
+    inst_origin: vec3<f32>,
+    scale: f32,
+    local_pos: vec3<f32>,
+    motion: vec4<f32>,
+    wind: vec4<f32>,
+    time: f32,
+) -> vec3<f32> {
+    let height = max(motion.w, 1e-4);
+    let h = clamp(local_pos.z / height, 0.0, 1.5);
+    let phase = dot(inst_origin.xz, vec2<f32>(0.0131, 0.0173));
+    let t = time * motion.y;
+    let swing = 0.5 + 0.35 * sin(t + phase) + 0.15 * sin(2.31 * t + 1.7 * phase);
+    return wind.xyz * (wind.w * OUTER_TREE_ROCK * h * h * height * scale * swing);
+}
+
+fn transform_world_pos(inst: GpuOuterInstance, v: ShadowVertexInput) -> vec3<f32> {
+    let p4 = vec4<f32>(v.pos, 1.0);
+    var world_pos = vec3<f32>(
         dot(inst.world_row0, p4),
         dot(inst.world_row1, p4),
         dot(inst.world_row2, p4),
     );
+    let inst_flags = bitcast<u32>(inst.world_aabb_max.w);
+    if (inst_flags & INST_FLAG_TREE_WIND) != 0u {
+        let mat = outer_materials[inst.material_id];
+        let inst_origin = vec3<f32>(inst.world_row0.w, inst.world_row1.w, inst.world_row2.w);
+        let col0 = vec3<f32>(inst.world_row0.x, inst.world_row1.x, inst.world_row2.x);
+        let tree_scale = length(col0);
+        world_pos += outer_tree_rock(
+            inst_origin,
+            tree_scale,
+            v.pos,
+            mat.env_params,
+            outer_tree_wind.wind,
+            outer_tree_wind.time_info.x,
+        );
+        if (mat.flags & MAT_FLAG_TREE_LEAVES) != 0u && (v.v_flags & VERT_FLAG_HAS_LEAF_CORNER) != 0u {
+            let corner_uv = unpack2x16float(v.tangent_snorm8x4);
+            let phase = dot(v.pos, vec3<f32>(311.7, 173.3, 237.1));
+            let r = sin(outer_tree_wind.time_info.x * mat.env_params.z + phase);
+            let a = outer_tree_wind.wind.w * OUTER_TREE_TILT * r;
+            let c = cos(a);
+            let sn = sin(a);
+            let corner = vec2<f32>(
+                c * corner_uv.x - sn * corner_uv.y,
+                sn * corner_uv.x + c * corner_uv.y,
+            );
+            let size = length(corner_uv);
+            world_pos += (view_u.view_right.xyz * corner.x + view_u.view_up.xyz * corner.y) * tree_scale;
+            world_pos += outer_tree_wind.wind.xyz * (outer_tree_wind.wind.w * OUTER_TREE_FLUTTER * size * tree_scale * r);
+        }
+    }
+    return world_pos;
 }
 
 @vertex
@@ -116,7 +183,7 @@ fn vs_shadow_opaque(
 ) -> @builtin(position) vec4<f32> {
     let inst_id = compacted_instance_ids[draw_slot];
     let inst = outer_instances[inst_id];
-    let world_pos = transform_world_pos(inst, v.pos);
+    let world_pos = transform_world_pos(inst, v);
     return view_u.clip_from_world * vec4<f32>(world_pos, 1.0);
 }
 
@@ -127,7 +194,7 @@ fn vs_shadow_opaque_emulated(
 ) -> OpaqueShadowOut {
     let inst_id = compacted_instance_ids[draw_slot];
     let inst = outer_instances[inst_id];
-    let world_pos = transform_world_pos(inst, v.pos);
+    let world_pos = transform_world_pos(inst, v);
     var clip = view_u.clip_from_world * vec4<f32>(world_pos, 1.0);
     let unclipped_z = clip.z;
     if view_u.flags.y != 0u {
@@ -151,7 +218,7 @@ fn vs_shadow_alpha(
 ) -> AlphaShadowOut {
     let inst_id = compacted_instance_ids[draw_slot];
     let inst = outer_instances[inst_id];
-    let world_pos = transform_world_pos(inst, v.pos);
+    let world_pos = transform_world_pos(inst, v);
     var clip = view_u.clip_from_world * vec4<f32>(world_pos, 1.0);
     let unclipped_z = clip.z;
     if view_u.flags.y != 0u {

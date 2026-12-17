@@ -171,6 +171,42 @@ mod early {
             Some(buffer)
         }
 
+        /// Whether another compute thread is currently running `finish` on this slot.
+        pub(super) fn is_running(&self) -> bool {
+            matches!(
+                *self.state.lock().unwrap_or_else(|e| e.into_inner()),
+                State::Running
+            )
+        }
+
+        /// Claim and finish the encoder immediately if still `Waiting`, or take it if `Done`.
+        /// Returns `None` without blocking if another thread is currently `Running` it.
+        pub(super) fn try_finish_if_waiting(&self) -> Option<CommandBuffer> {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            match core::mem::replace(&mut *guard, State::Taken) {
+                State::Waiting {
+                    encoder,
+                    #[cfg(feature = "trace")]
+                    name,
+                } => {
+                    drop(guard);
+                    Some(finish(
+                        encoder,
+                        #[cfg(feature = "trace")]
+                        &name,
+                    ))
+                }
+                State::Done(buffer) => Some(buffer),
+                State::Running => {
+                    *guard = State::Running;
+                    None
+                }
+                State::Taken => {
+                    panic!("{}", taken_message(&self.system))
+                }
+            }
+        }
+
         /// The command buffer: finished here if no compute thread has started on it,
         /// else waited for.
         pub(super) fn wait(&self) -> CommandBuffer {
@@ -341,17 +377,30 @@ fn finish_parallel(
     commands: impl Iterator<Item = PendingCommandBuffer>,
 ) -> impl Iterator<Item = CommandBuffer> {
     let mut command_buffers = Vec::with_capacity(commands.size_hint().0);
+    let mut running_early = Vec::new();
     let mut finished_encoders = ComputeTaskPool::get().scope(|scope| {
         for (index, command) in commands.into_iter().enumerate() {
             match command {
                 PendingCommandBuffer::Buffer(command_buffer) => {
                     command_buffers.push((index, command_buffer));
                 }
-                // NVForever early finish (#1427): most are done by now.
-                PendingCommandBuffer::Early(slot) => match slot.try_take() {
-                    Some(command_buffer) => command_buffers.push((index, command_buffer)),
-                    None => scope.spawn(async move { (index, slot.wait()) }),
-                },
+                // NVForever early finish (#1427): most are done by now. Never block a
+                // ComputeTaskPool worker on a Condvar for an already-Running slot — leave
+                // Running slots for the render thread to wait on after the scope drains.
+                PendingCommandBuffer::Early(slot) => {
+                    if let Some(command_buffer) = slot.try_take() {
+                        command_buffers.push((index, command_buffer));
+                    } else if slot.is_running() {
+                        running_early.push((index, slot));
+                    } else {
+                        scope.spawn(async move {
+                            match slot.try_finish_if_waiting() {
+                                Some(cb) => (index, Ok(cb)),
+                                None => (index, Err(slot)),
+                            }
+                        });
+                    }
+                }
                 PendingCommandBuffer::Encoder {
                     encoder,
                     #[cfg(feature = "trace")]
@@ -361,14 +410,22 @@ fn finish_parallel(
                         #[cfg(feature = "trace")]
                         let _span =
                             info_span!("finish_command_buffer", system = name.as_ref()).entered();
-                        (index, encoder.finish())
+                        (index, Ok(encoder.finish()))
                     });
                 }
             }
         }
     });
 
-    command_buffers.append(&mut finished_encoders);
+    for (index, result) in finished_encoders.drain(..) {
+        match result {
+            Ok(cb) => command_buffers.push((index, cb)),
+            Err(slot) => running_early.push((index, slot)),
+        }
+    }
+    for (index, slot) in running_early {
+        command_buffers.push((index, slot.wait()));
+    }
     command_buffers.sort_unstable_by_key(|(index, _)| *index);
     command_buffers
         .into_iter()
@@ -495,6 +552,7 @@ fn encoder_spans_on() -> bool {
 impl Drop for RenderContext<'_, '_> {
     fn drop(&mut self) {
         self.end_encoder_span();
+        self.flush_encoder_early();
     }
 }
 
@@ -585,6 +643,38 @@ impl<'w, 's> RenderContext<'w, 's> {
         TrackedRenderPass::new(&self.render_device, render_pass)
     }
 
+    /// Flush the current encoder and immediately dispatch it to `EarlyFinish` on the compute
+    /// pool so `CommandEncoder::finish()` overlaps with subsequent `Core3d` systems instead of
+    /// piling up until `apply_final_deferred` right before `RenderGraphSystems::Submit`.
+    fn flush_encoder_early(&mut self) {
+        if let Some(encoder) = self.state.0.command_encoder.take() {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let system: Cow<'static, str> = self.system_name.as_str().to_owned().into();
+                #[cfg(feature = "trace")]
+                let name = system.clone();
+                let slot = early::EarlyFinish::start(
+                    encoder,
+                    system,
+                    #[cfg(feature = "trace")]
+                    name,
+                );
+                self.state
+                    .0
+                    .commands
+                    .push(PendingCommandBuffer::Early(slot));
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.state.0.commands.push(PendingCommandBuffer::Encoder {
+                    encoder,
+                    #[cfg(feature = "trace")]
+                    name: self.system_name.as_str().to_owned().into(),
+                });
+            }
+        }
+    }
+
     /// NVForever split encoders (2026-11-25, engine/vendor/README.md "hosted shadow views"):
     /// what the system records from here goes into a new command encoder, submitted after
     /// the one so far. A system's encoders are finished side by side on the compute threads
@@ -592,13 +682,13 @@ impl<'w, 's> RenderContext<'w, 's> {
     /// not have the submission wait for one long encoder.
     pub fn nvf_split_encoder(&mut self) {
         self.end_encoder_span();
-        self.state.flush_encoder();
+        self.flush_encoder_early();
     }
 
     /// Adds a finished command buffer to be submitted later.
     pub fn add_command_buffer(&mut self, command_buffer: CommandBuffer) {
         self.end_encoder_span();
-        self.state.flush_encoder();
+        self.flush_encoder_early();
         self.state
             .0
             .commands

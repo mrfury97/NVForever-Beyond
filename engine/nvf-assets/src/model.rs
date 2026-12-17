@@ -49,11 +49,16 @@ pub struct StaticShapeCpu {
     pub uvs: Option<Vec<[f32; 2]>>,
     pub colors: Option<Vec<[f32; 4]>>,
     pub tangents: Option<Vec<[f32; 4]>>,
+    /// SpeedTree leaf card corner offsets (`UV_1`, local card-plane `[cx, cy]`) when
+    /// offloaded to `OuterWorldGpu` (packed as f16x2 into `tangent_snorm8x4`).
+    pub leaf_corners: Option<Vec<[f32; 2]>>,
     pub indices: Vec<u32>,
     /// Un-transformed local centroid (midpoint of AABB) for O(1) cell-quadrant bucketing.
     pub center: Vec3,
     /// Un-transformed local bounding sphere radius (half AABB diagonal) for shadow culling.
     pub radius: f32,
+    /// Local-space AABB padding (tree sway / leaf-card reach) applied in `compute_world_bounds`.
+    pub bounds_pad: f32,
 }
 
 impl StaticShapeCpu {
@@ -112,9 +117,11 @@ impl StaticShapeCpu {
             uvs,
             colors,
             tangents,
+            leaf_corners: None,
             indices,
             center: (lo + hi) * 0.5,
             radius: (hi - lo).length() * 0.5,
+            bounds_pad: 0.0,
         }))
     }
 }

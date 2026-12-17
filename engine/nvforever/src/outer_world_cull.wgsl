@@ -98,6 +98,9 @@ const INST_FLAG_CAST_SHADOW: u32 = 1u << 2u;
 const INST_FLAG_ACTIVE: u32 = 1u << 3u;
 const INST_FLAG_FLIP_WINDING: u32 = 1u << 4u;
 const INST_FLAG_SHADOW_ONLY: u32 = 1u << 5u;
+const INST_FLAG_TERRAIN_BLEND: u32 = 1u << 6u;
+const INST_FLAG_TREE_WIND: u32 = 1u << 7u;
+const INST_FLAG_LEAF_ORDERS: u32 = 1u << 8u;
 
 const CELL_FLAG_ACTIVE: u32 = 1u << 0u;
 const CELL_FLAG_HIDDEN: u32 = 1u << 1u;
@@ -338,12 +341,22 @@ fn cs_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
+    var first_index = inst.first_index;
+    if (inst_flags & INST_FLAG_LEAF_ORDERS) != 0u {
+        let d_cam = u.cam_pos.xyz - inst_origin;
+        let col0 = vec3<f32>(inst.world_row0.x, inst.world_row1.x, inst.world_row2.x);
+        let col1 = vec3<f32>(inst.world_row0.y, inst.world_row1.y, inst.world_row2.y);
+        let a = atan2(dot(d_cam, col1), dot(d_cam, col0));
+        let k = u32((i32(round(a * (8.0 / 6.28318530718))) % 8 + 8) % 8);
+        first_index = inst.first_index + k * inst.index_count;
+    }
+
     let global_slot = bucket * u.counts.y + local_slot;
     compacted_draws[global_slot] = GpuCompactedDraw(idx, dither_level);
     indirect_args[global_slot] = DrawIndexedIndirectArgs(
         inst.index_count,
         1u,
-        inst.first_index,
+        first_index,
         inst.vertex_offset,
         global_slot,
     );

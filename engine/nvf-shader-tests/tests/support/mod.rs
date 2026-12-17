@@ -379,12 +379,15 @@ impl Compiler {
     }
 
     pub fn compile(&mut self, name: &str, extra: &[&'static str]) -> Arc<Compiled> {
+        self.compile_with_vals(name, extra, &[])
+    }
+
+    #[allow(dead_code)]
+    pub fn compile_with_vals(&mut self, name: &str, extra: &[&'static str], vals: &[ShaderDefVal]) -> Arc<Compiled> {
         // Representative storage-buffer mesh view; constants are the renderer's
         // specialization inputs, not substitute shader declarations.
         let prepass =
             name == "bevy_pbr/prepass/prepass.wesl" || extra.contains(&"PREPASS_PIPELINE");
-        // PrepassPipeline::specialize only supplies normal/tangent attributes for
-        // normal/deferred prepasses; the depth-only morph vertex has neither field.
         let normal_attributes = !prepass || extra.contains(&"NORMAL_PREPASS_OR_DEFERRED_PREPASS");
         let mut definitions: Vec<ShaderDefVal> = [
             "VERTEX_POSITIONS",
@@ -428,6 +431,7 @@ impl Compiler {
             ShaderDefVal::UInt("MAX_DIRECTIONAL_LIGHTS".into(), 10),
             ShaderDefVal::UInt("MAX_RECT_LIGHTS".into(), 1),
         ]);
+        definitions.extend(vals.iter().cloned());
         self.cache
             .get(0, *self.shaders.get(name).unwrap_or_else(|| panic!("{name}: no such shader registered")), &definitions)
             .unwrap_or_else(|error| panic!("{name}, {extra:?}: {error}"))

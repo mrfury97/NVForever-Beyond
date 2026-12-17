@@ -1893,6 +1893,8 @@ fn spawn_refs(commands: &mut Commands, ctx: &SpawnCtx, st: &mut DistantState, sp
                         material: item.material.clone(),
                         transform: item.transform,
                         cast_shadow: false,
+                        blend_eligible: false,
+                        tree: None,
                     });
                     submit_orig.push(item);
                 } else {

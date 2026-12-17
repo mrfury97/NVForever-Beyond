@@ -338,6 +338,10 @@ pub(crate) fn hud_subtitle_texts(hud: &ScriptHud, game: &fnv_game::Game<'_>, sim
 fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Option<&crate::player::Player>) -> Subtitles {
     let t0 = crate::hud_probe::start();
     crate::hud_probe::add(crate::hud_probe::K::SubCalls, 1);
+    if g.speech.is_empty() && g.dialogue.is_none() {
+        crate::hud_probe::time(crate::hud_probe::K::SubNs, t0);
+        return Subtitles::default();
+    }
     let mut subs = Vec::new();
     let mut on_screen = Vec::new();
     // In a conversation with the player only the dialogue menu's own line is on screen.

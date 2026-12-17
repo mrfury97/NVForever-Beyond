@@ -936,6 +936,8 @@ fn run_grass_scatter(
     mut prev_cam: Local<Option<(Mat4, Vec3, Vec3, u64)>>,
     mut scatter_tick: Local<u64>,
     mut logged: Local<bool>,
+    mut bg_ro_cache: Local<Option<((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::TextureViewId), bevy::render::render_resource::BindGroup)>>,
+    mut bg_rw_cache: Local<Option<((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup)>>,
 ) {
     *scatter_tick = scatter_tick.wrapping_add(1);
     let cur_tick = *scatter_tick;
@@ -1121,36 +1123,49 @@ fn run_grass_scatter(
         pod_slice_bytes(&zero_tail),
     );
 
-    let layout_ro = pipeline_cache.get_bind_group_layout(&pipelines.layout_ro);
-    let layout_rw = pipeline_cache.get_bind_group_layout(&pipelines.layout_rw);
-
-    let bg_ro = device.create_bind_group(
-        "nvf_grass_scatter_bg_ro",
-        &layout_ro,
-        &BindGroupEntries::sequential((
-            bufs.uniform_buf.as_entire_binding(),
-            bufs.cell_lookup_buf.as_entire_binding(),
-            bufs.cells_buf.as_entire_binding(),
-            bufs.pairs_buf.as_entire_binding(),
-            bufs.types_buf.as_entire_binding(),
-            bufs.buckets_buf.as_entire_binding(),
-            bufs.height_grid_buf.as_entire_binding(),
-            bufs.cov_grid_buf.as_entire_binding(),
-            burn_view,
-            hiz_view,
-        )),
-    );
-    let bg_rw = device.create_bind_group(
-        "nvf_grass_scatter_bg_rw",
-        &layout_rw,
-        &BindGroupEntries::sequential((
-            bufs.indirect_args_buf.as_entire_binding(),
-            bufs.scratch_plants_buf.as_entire_binding(),
-            bufs.scratch_slots_buf.as_entire_binding(),
-            bufs.meta_buf.as_entire_binding(),
-            visible_buf.as_entire_binding(),
-        )),
-    );
+    let ro_key = (bufs.uniform_buf.id(), bufs.cells_buf.id(), burn_view.id(), hiz_view.id());
+    let bg_ro = match bg_ro_cache.as_ref() {
+        Some((k, bg)) if *k == ro_key => bg,
+        _ => {
+            let layout_ro = pipeline_cache.get_bind_group_layout(&pipelines.layout_ro);
+            let bg = device.create_bind_group(
+                "nvf_grass_scatter_bg_ro",
+                &layout_ro,
+                &BindGroupEntries::sequential((
+                    bufs.uniform_buf.as_entire_binding(),
+                    bufs.cell_lookup_buf.as_entire_binding(),
+                    bufs.cells_buf.as_entire_binding(),
+                    bufs.pairs_buf.as_entire_binding(),
+                    bufs.types_buf.as_entire_binding(),
+                    bufs.buckets_buf.as_entire_binding(),
+                    bufs.height_grid_buf.as_entire_binding(),
+                    bufs.cov_grid_buf.as_entire_binding(),
+                    burn_view,
+                    hiz_view,
+                )),
+            );
+            &bg_ro_cache.insert((ro_key, bg)).1
+        }
+    };
+    let rw_key = (bufs.indirect_args_buf.id(), visible_buf.id());
+    let bg_rw = match bg_rw_cache.as_ref() {
+        Some((k, bg)) if *k == rw_key => bg,
+        _ => {
+            let layout_rw = pipeline_cache.get_bind_group_layout(&pipelines.layout_rw);
+            let bg = device.create_bind_group(
+                "nvf_grass_scatter_bg_rw",
+                &layout_rw,
+                &BindGroupEntries::sequential((
+                    bufs.indirect_args_buf.as_entire_binding(),
+                    bufs.scratch_plants_buf.as_entire_binding(),
+                    bufs.scratch_slots_buf.as_entire_binding(),
+                    bufs.meta_buf.as_entire_binding(),
+                    visible_buf.as_entire_binding(),
+                )),
+            );
+            &bg_rw_cache.insert((rw_key, bg)).1
+        }
+    };
 
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
@@ -1161,8 +1176,8 @@ fn run_grass_scatter(
             label: Some("nvf_grass_scatter_pass"),
             timestamp_writes: None,
         });
-        pass.set_bind_group(0, &bg_ro, &[]);
-        pass.set_bind_group(1, &bg_rw, &[]);
+        pass.set_bind_group(0, bg_ro, &[]);
+        pass.set_bind_group(1, bg_rw, &[]);
 
         pass.set_pipeline(scatter_pipe);
         pass.dispatch_workgroups(((lattice_w as u32) + 7) / 8, ((lattice_h as u32) + 7) / 8, 1);
@@ -1186,8 +1201,8 @@ fn run_grass_scatter(
             label: Some("nvf_grass_compact_pass"),
             timestamp_writes: None,
         });
-        pass.set_bind_group(0, &bg_ro, &[]);
-        pass.set_bind_group(1, &bg_rw, &[]);
+        pass.set_bind_group(0, bg_ro, &[]);
+        pass.set_bind_group(1, bg_rw, &[]);
         pass.set_pipeline(compact_pipe);
         pass.dispatch_workgroups_indirect(&bufs.dispatch_buf, 0);
     }

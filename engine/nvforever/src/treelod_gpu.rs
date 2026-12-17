@@ -1051,6 +1051,8 @@ fn run_treelod_cull(
     gpu_buffers: Res<RenderAssets<GpuShaderBuffer>>,
     mut ctx: RenderContext,
     mut logged: Local<bool>,
+    mut bg_ro_cache: Local<Option<((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup)>>,
+    mut bg_rw_cache: Local<Option<((bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup)>>,
 ) {
     if !extracted.enabled
         || extracted.instance_count == 0
@@ -1102,28 +1104,46 @@ fn run_treelod_cull(
     let zero_meta = [0u32; 4];
     queue.write_buffer(&bufs.meta_buf, 0, pod_slice_bytes(&zero_meta));
 
-    let layout_ro = pipeline_cache.get_bind_group_layout(&pipelines.layout_ro);
-    let layout_rw = pipeline_cache.get_bind_group_layout(&pipelines.layout_rw);
-
-    let bg_ro = device.create_bind_group(
-        "nvf_treelod_cull_bg_ro",
-        &layout_ro,
-        &BindGroupEntries::sequential((
-            bufs.uniform_buf.as_entire_binding(),
-            bufs.instances_buf.as_entire_binding(),
-            bufs.cell_fade_buf.as_entire_binding(),
-        )),
+    let ro_key = (bufs.uniform_buf.id(), bufs.instances_buf.id(), bufs.cell_fade_buf.id());
+    let bg_ro = match bg_ro_cache.as_ref() {
+        Some((k, bg)) if *k == ro_key => bg,
+        _ => {
+            let layout_ro = pipeline_cache.get_bind_group_layout(&pipelines.layout_ro);
+            let bg = device.create_bind_group(
+                "nvf_treelod_cull_bg_ro",
+                &layout_ro,
+                &BindGroupEntries::sequential((
+                    bufs.uniform_buf.as_entire_binding(),
+                    bufs.instances_buf.as_entire_binding(),
+                    bufs.cell_fade_buf.as_entire_binding(),
+                )),
+            );
+            &bg_ro_cache.insert((ro_key, bg)).1
+        }
+    };
+    let rw_key = (
+        bufs.indirect_args_buf.id(),
+        bufs.scratch_buf.id(),
+        bufs.meta_buf.id(),
+        visible_buf.id(),
     );
-    let bg_rw = device.create_bind_group(
-        "nvf_treelod_cull_bg_rw",
-        &layout_rw,
-        &BindGroupEntries::sequential((
-            bufs.indirect_args_buf.as_entire_binding(),
-            bufs.scratch_buf.as_entire_binding(),
-            bufs.meta_buf.as_entire_binding(),
-            visible_buf.as_entire_binding(),
-        )),
-    );
+    let bg_rw = match bg_rw_cache.as_ref() {
+        Some((k, bg)) if *k == rw_key => bg,
+        _ => {
+            let layout_rw = pipeline_cache.get_bind_group_layout(&pipelines.layout_rw);
+            let bg = device.create_bind_group(
+                "nvf_treelod_cull_bg_rw",
+                &layout_rw,
+                &BindGroupEntries::sequential((
+                    bufs.indirect_args_buf.as_entire_binding(),
+                    bufs.scratch_buf.as_entire_binding(),
+                    bufs.meta_buf.as_entire_binding(),
+                    visible_buf.as_entire_binding(),
+                )),
+            );
+            &bg_rw_cache.insert((rw_key, bg)).1
+        }
+    };
 
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
@@ -1134,8 +1154,8 @@ fn run_treelod_cull(
             label: Some("nvf_treelod_cull_pass"),
             timestamp_writes: None,
         });
-        pass.set_bind_group(0, &bg_ro, &[]);
-        pass.set_bind_group(1, &bg_rw, &[]);
+        pass.set_bind_group(0, bg_ro, &[]);
+        pass.set_bind_group(1, bg_rw, &[]);
 
         pass.set_pipeline(cull_pipe);
         pass.dispatch_workgroups(extracted.instance_count.div_ceil(64), 1, 1);
@@ -1157,8 +1177,8 @@ fn run_treelod_cull(
             label: Some("nvf_treelod_compact_pass"),
             timestamp_writes: None,
         });
-        pass.set_bind_group(0, &bg_ro, &[]);
-        pass.set_bind_group(1, &bg_rw, &[]);
+        pass.set_bind_group(0, bg_ro, &[]);
+        pass.set_bind_group(1, bg_rw, &[]);
         pass.set_pipeline(compact_pipe);
         pass.dispatch_workgroups_indirect(&bufs.dispatch_buf, 0);
     }

@@ -1269,21 +1269,27 @@ fn publish_menu_picks(
     modding: Option<Res<crate::pipboy::item_mod::PipItemMod>>,
     repairing: Option<Res<crate::pipboy::repair::PipRepair>>,
     script: Option<ResMut<crate::script::ScriptState>>,
+    mut was_open: Local<bool>,
 ) {
     use fnv_game::game::MenuPicks;
+    let is_open = active.0.as_ref().is_some_and(|m| !m.coop)
+        || modding.as_deref().is_some_and(|m| m.is_open())
+        || repairing.as_deref().is_some_and(|r| r.is_open());
+    if !is_open && !*was_open {
+        return;
+    }
+    *was_open = is_open;
     let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) else { return };
-    let mut picks: Vec<(u16, MenuPicks)> = [crate::script::MENU_CONTAINER, crate::script::MENU_INVENTORY, crate::script::MENU_BARTER]
-        .into_iter()
-        .map(|c| (c, MenuPicks::default()))
-        .collect();
-    let mut put = |code: u16, p: MenuPicks| {
+    let mut picks: [(u16, MenuPicks); 3] = [
+        (crate::script::MENU_CONTAINER, MenuPicks::default()),
+        (crate::script::MENU_INVENTORY, MenuPicks::default()),
+        (crate::script::MENU_BARTER, MenuPicks::default()),
+    ];
+    if let Some(m) = active.0.as_ref().filter(|m| !m.coop) {
+        let (code, p) = active_menu_picks(m);
         if let Some(e) = picks.iter_mut().find(|(c, _)| *c == code) {
             e.1 = p;
         }
-    };
-    if let Some(m) = active.0.as_ref().filter(|m| !m.coop) {
-        let (code, p) = active_menu_picks(m);
-        put(code, p);
     }
     for (code, p) in picks {
         rt.game.set_menu_picks(code, p);

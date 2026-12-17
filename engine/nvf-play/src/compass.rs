@@ -1016,12 +1016,18 @@ fn draw(
         for (&(mark, entity, bar), &(_, x)) in spawned.0.iter().zip(&view.0) {
             let picture = image_of(mark).is_some();
             let left = mark_left(mark, x, picture, sharp);
+            let want_left = u(left);
             if let Ok(mut node) = nodes.get_mut(entity) {
-                node.left = u(left);
+                if node.left != want_left {
+                    node.left = want_left;
+                }
             }
             if let Some((r, bar)) = bar {
+                let want_bar_left = u(rise_bar_at(left, r, mark, sharp && picture).0);
                 if let Ok(mut node) = nodes.get_mut(bar) {
-                    node.left = u(rise_bar_at(left, r, mark, sharp && picture).0);
+                    if node.left != want_bar_left {
+                        node.left = want_bar_left;
+                    }
                 }
             }
         }

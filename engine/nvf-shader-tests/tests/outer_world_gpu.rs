@@ -110,10 +110,12 @@ fn outer_world_draw_main_pass_validates_in_display_and_physical_pbr() {
                             "NVF_GI_RADIANCE",
                             "NVF_RTGI_VOLUME",
                             "NVF_AERIAL_LUT",
+                            "NVF_CROWN_SHADOW",
                         ];
                         if physical {
                             defs.push("NVF_PHYSICAL_PBR");
                             defs.push("NVF_PBR_METAL");
+                            defs.push("NVF_CANOPY");
                         }
                         if reflection_gate {
                             defs.push("NVF_PBR_REFLECT");
@@ -168,5 +170,78 @@ fn outer_world_draw_main_pass_validates_in_display_and_physical_pbr() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn outer_world_draw_terrain_blend_validates() {
+    use bevy_shader::ShaderDefVal;
+
+    let mut compiler = Compiler::with_all_hooks_bindless(true, true);
+    for sub in [1u32, 2u32] {
+        let grid = 32u32;
+        let h_grid = grid * sub;
+        let tile_w = h_grid * 6;
+        let tile_h = h_grid + 1;
+        let vals = vec![
+            ShaderDefVal::UInt("MESH_TERRAIN_GRID".into(), grid),
+            ShaderDefVal::UInt("MESH_TERRAIN_SUB".into(), sub),
+            ShaderDefVal::Bool("MESH_TERRAIN_SUBDIVIDED".into(), sub > 1),
+            ShaderDefVal::UInt("MESH_TERRAIN_HEIGHT_TILE_WIDTH".into(), tile_w),
+            ShaderDefVal::UInt("MESH_TERRAIN_HEIGHT_TILE_HEIGHT".into(), tile_h),
+            ShaderDefVal::UInt("MESH_TERRAIN_CELL_SIZE".into(), 4096),
+            ShaderDefVal::UInt("MESH_TERRAIN_SPACING".into(), 128),
+            ShaderDefVal::UInt("MESH_TERRAIN_COS_FULL_E6".into(), 819_152),
+            ShaderDefVal::UInt("MESH_TERRAIN_COS_NONE_E6".into(), 965_926),
+            ShaderDefVal::UInt("MESH_TERRAIN_PENETRATION_E6".into(), 2_000_000),
+            ShaderDefVal::UInt("MESH_TERRAIN_V2_COS_PARALLEL_E6".into(), 996_195),
+            ShaderDefVal::UInt("MESH_TERRAIN_V2_COS_STEEP_E6".into(), 258_819),
+            ShaderDefVal::UInt("MESH_TERRAIN_STEEP_COS_FULL_E6".into(), 500_000),
+            ShaderDefVal::UInt("MESH_TERRAIN_STEEP_COS_NONE_E6".into(), 173_648),
+            ShaderDefVal::UInt("MESH_TERRAIN_ROUGHNESS_E6".into(), 950_000),
+            ShaderDefVal::UInt("MESH_TERRAIN_REFLECTANCE_E6".into(), 200_000),
+            ShaderDefVal::UInt("MESH_TERRAIN_HEIGHT_WIDTH".into(), 3 * tile_w),
+            ShaderDefVal::UInt("MESH_TERRAIN_DETAIL_ROW".into(), 3 * tile_h),
+            ShaderDefVal::UInt("MESH_TERRAIN_DETAIL_QUADRANT_WORDS".into(), 32),
+            ShaderDefVal::UInt("MESH_TERRAIN_DETAIL_VERTEX_WORDS".into(), 11),
+            ShaderDefVal::UInt("MESH_TERRAIN_DETAIL_QUADRANTS".into(), 36),
+            ShaderDefVal::UInt("MESH_TERRAIN_QUAD_VERTICES".into(), 289),
+            ShaderDefVal::UInt("MESH_TERRAIN_DETAIL_MAX_OVERLAYS".into(), 12),
+            ShaderDefVal::UInt("MESH_TERRAIN_PALETTE_IMAGES".into(), 384),
+            ShaderDefVal::UInt("MESH_TERRAIN_PALETTE_ENTRIES".into(), 400),
+            ShaderDefVal::UInt("MESH_TERRAIN_DETAIL_NEAR".into(), 2048),
+            ShaderDefVal::UInt("MESH_TERRAIN_DETAIL_FAR".into(), 4096),
+            ShaderDefVal::UInt("MESH_TERRAIN_FLAG_TWO_COMPONENT".into(), 1 << 9),
+            ShaderDefVal::UInt("MESH_TERRAIN_FLAG_FLIP_Y".into(), 1 << 10),
+        ];
+        let defs = [
+            "DEPTH_PREPASS",
+            "DISTANCE_FOG",
+            "ENVIRONMENT_MAP",
+            "MULTIPLE_LIGHT_PROBES_IN_ARRAY",
+            "NVF_PHYSICAL_PBR",
+            "NVF_PBR_METAL",
+            "NVF_PBR_REFLECT",
+            "NVF_CANOPY",
+            "NVF_CROWN_SHADOW",
+            "NVF_AMBIENT_OCCLUSION",
+            "NVF_BEND_SHADOWS",
+            "NVF_GI_RADIANCE",
+            "NVF_RTGI_VOLUME",
+            "NVF_AERIAL_LUT",
+            "MESH_TERRAIN_BLEND",
+            "OUTER_TERRAIN_BLEND",
+            "BINDLESS",
+            "OUTER_ALPHA_OR_DITHER",
+        ];
+        let compiled = compiler.compile_with_vals("nvforever/outer_world_draw.wesl", &defs, &vals);
+        assert!(
+            compiled
+                .module
+                .entry_points
+                .iter()
+                .any(|e| e.stage == naga::ShaderStage::Fragment && e.name == "fragment"),
+            "terrain blend sub={sub}: missing fragment entry point"
+        );
     }
 }

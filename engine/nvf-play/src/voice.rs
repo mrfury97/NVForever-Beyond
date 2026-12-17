@@ -664,8 +664,12 @@ fn play(
 ) {
     let (player, second) = (player.as_deref(), second.as_deref());
     let st = &mut *state;
-    let (Some(bank), Some(rt)) = (st.bank.clone(), script.rt.as_ref()) else { return };
+    let Some(rt) = script.rt.as_ref() else { return };
     let g = &rt.game;
+    if g.speech.is_empty() && g.dialogue.is_none() && st.playing.is_empty() {
+        return;
+    }
+    let Some(bank) = st.bank.clone() else { return };
     let now = time.elapsed_secs_f64();
     let mut sounds = sounds;
     let said_now = said_now(g, &sim);

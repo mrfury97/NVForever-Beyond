@@ -297,6 +297,7 @@ fn aim(
     combat: Option<Res<Combat>>,
     (pick, locks, tweaks, vats): (Option<Res<crate::activate::Target>>, Option<Res<crate::control::ControlLocks>>, Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::vats_mode::VatsMode>>),
     mut memory: Local<Memory>,
+    mut fighters_scratch: Local<Vec<(u32, f32)>>,
 ) {
     // [design, #2659] Classic also holds the playback attack's actor via bar_target.
     // The classic VATS style's selected target has the bar while targets are chosen,
@@ -357,17 +358,19 @@ fn aim(
         });
         // In order ([`candidates`]).
         let away = |at: Option<[f32; 3]>| at.map_or(f32::INFINITY, |p| ((p[0] - eye[0]).powi(2) + (p[1] - eye[1]).powi(2) + (p[2] - eye[2]).powi(2)).sqrt());
-        let fighters: Vec<(u32, f32)> = rt
-            .game
-            .awareness
-            .actors
-            .iter()
-            .filter(|(id, a)| **id != FormId::PLAYER_REF && a.combat_target().is_some_and(|(t, _)| t == FormId::PLAYER_REF))
-            .map(|(id, a)| (id.0, away(a.at)))
-            .collect();
-        let order = candidates(aimed, hit_last, &fighters, kept.map(|h| h.0));
+        fighters_scratch.clear();
+        for (id, a) in &rt.game.awareness.actors {
+            if *id != FormId::PLAYER_REF && a.combat_target().is_some_and(|(t, _)| t == FormId::PLAYER_REF) {
+                fighters_scratch.push((id.0, away(a.at)));
+            }
+        }
+        let order = if chosen.is_none() && aimed.is_none() && hit_last.is_none() && kept.is_none() && fighters_scratch.is_empty() {
+            Vec::new()
+        } else {
+            candidates(aimed, hit_last, &fighters_scratch, kept.map(|h| h.0))
+        };
         trace.builds += 1;
-        trace.fighters_sorted += fighters.iter().filter(|f| f.1 <= AIM_RANGE).count() as u64;
+        trace.fighters_sorted += fighters_scratch.iter().filter(|f| f.1 <= AIM_RANGE).count() as u64;
         let first = chosen.or(order.first().copied());
         let found = chosen.into_iter().chain(order).find_map(|id| {
             let r = FormId(id);
@@ -431,7 +434,16 @@ fn aim(
         let after = in_sight.filter(|(a, d)| *a == form_id && *d > 0.0 && health > 0.0 && hp > 0.0).map(|(_, d)| ((hp - d) / (hp / health)).clamp(0.0, 1.0));
         TargetHealth { form_id, name, health, hostile, anatomy: dt.map(|dt| (hp, dt)), anatomy_dr, after }
     });
-    let key = |t: &Option<TargetHealth>| t.as_ref().map(|t| (t.form_id, (t.health * 100.0).round() as i32, t.anatomy_line()));
+    let key = |t: &Option<TargetHealth>| {
+        t.as_ref().map(|t| {
+            (
+                t.form_id,
+                (t.health * 100.0).round() as i32,
+                t.anatomy.map(|(hp, dt)| (hp.round() as i32, dt.round() as i32)),
+                t.anatomy_dr.map(|dr| dr.round() as i32),
+            )
+        })
+    };
     // The damage in sight, told when it changes by a whole percent.
     let sight = |t: &Option<TargetHealth>| t.as_ref().and_then(|t| t.after.map(|a| (t.form_id, (a * 100.0).round() as i32)));
     if sight(&target.0) != sight(&now) {

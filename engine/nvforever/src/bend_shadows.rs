@@ -398,6 +398,7 @@ fn bend_shadows_pass(
     queue: Res<RenderQueue>,
     mut ctx: RenderContext,
     mut logged: Local<bool>,
+    mut bg_cache: Local<Option<((usize, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::TextureViewId, bevy::render::render_resource::BufferId), bevy::render::render_resource::BindGroup)>>,
 ) {
     let (extracted_view, bend, jitter, prepass) = view.into_inner();
     let cfg = *tuning;
@@ -487,20 +488,27 @@ fn bend_shadows_pass(
     }
     queue.write_buffer(&bend.uniform_buffer, 0, &staging[..list.count * UNIFORM_STRIDE]);
 
-    let layout = cache.get_bind_group_layout(&pipelines.layouts[idx]);
-    let bind_group = device.create_bind_group(
-        "nvf_bend_shadows_bg",
-        &layout,
-        &BindGroupEntries::sequential((
-            depth_view,
-            &bend.mask.default_view,
-            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer: &bend.uniform_buffer,
-                offset: 0,
-                size: core::num::NonZeroU64::new(80),
-            }),
-        )),
-    );
+    let bg_key = (idx, depth_view.id(), bend.mask.default_view.id(), bend.uniform_buffer.id());
+    let bind_group = match bg_cache.as_ref() {
+        Some((k, bg)) if *k == bg_key => bg,
+        _ => {
+            let layout = cache.get_bind_group_layout(&pipelines.layouts[idx]);
+            let bg = device.create_bind_group(
+                "nvf_bend_shadows_bg",
+                &layout,
+                &BindGroupEntries::sequential((
+                    depth_view,
+                    &bend.mask.default_view,
+                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &bend.uniform_buffer,
+                        offset: 0,
+                        size: core::num::NonZeroU64::new(80),
+                    }),
+                )),
+            );
+            &bg_cache.insert((bg_key, bg)).1
+        }
+    };
 
     let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor {
         label: Some("nvf_bend_shadows"),
@@ -508,7 +516,7 @@ fn bend_shadows_pass(
     });
     pass.set_pipeline(pipeline);
     for (i, dd) in list.slice().iter().enumerate() {
-        pass.set_bind_group(0, &bind_group, &[(i * UNIFORM_STRIDE) as u32]);
+        pass.set_bind_group(0, bind_group, &[(i * UNIFORM_STRIDE) as u32]);
         pass.dispatch_workgroups(dd.wave_count[0], dd.wave_count[1], dd.wave_count[2]);
     }
     drop(pass);

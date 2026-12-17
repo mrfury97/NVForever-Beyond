@@ -1685,6 +1685,7 @@ fn pips(
     mut ticks: Query<(&Pip, &mut Visibility, Option<&mut ImageNode>, Option<&mut BackgroundColor>)>,
     real: Res<Time<Real>>,
     mut set_for: Local<Option<((f32, f32, u32), [u32; 3])>>,
+    mut last_pips: Local<Option<(usize, usize, (usize, usize), bool, bool, Option<(usize, usize)>)>>,
     mut tick: Local<Option<Option<Handle<Image>>>>,
     (tweaks, mut rebuild, mut vector_ticks): (Option<Res<crate::tweaks::TweakSettings>>, crate::interface::HudRebuild, Local<std::collections::HashMap<[u32; 4], Handle<Image>>>),
     (row_places, holders, parts): (Query<(&Node, &ChildOf), With<PipRow>>, Query<&SharpPips>, crate::hud_readability::PartScales),
@@ -1692,6 +1693,7 @@ fn pips(
     // The HUD made again (`draw`): its new rows get their ticks.
     if rebuild.stale() {
         *set_for = None;
+        *last_pips = None;
         return;
     }
     if !view.shown && !view.enemy_shown {
@@ -1782,6 +1784,7 @@ fn pips(
             });
         }
         *set_for = Some((key, sizes));
+        *last_pips = None;
         return;
     }
     let enemy = target.0.as_ref().map_or(0.0, |t| t.health);
@@ -1792,6 +1795,14 @@ fn pips(
     // In VATS the ticks the damage in sight would take are faint (`TargetHealth::after`):
     // the bar empties towards its middle, so they are its outer lit ticks.
     let after = target.0.as_ref().and_then(|t| t.after).map(|a| lit_middle(a, ENEMY_PIPS));
+    let hp_lit = lit(view.health, PIPS);
+    let ap_lit = lit(view.action_points, PIPS);
+    let enemy_range = lit_middle(enemy, ENEMY_PIPS);
+    let pip_state = (hp_lit, ap_lit, enemy_range, hp_red, ap_red, after);
+    if after.is_none() && !view.is_changed() && !target.is_changed() && tweaks.as_ref().is_none_or(|t| !t.is_changed()) && *last_pips == Some(pip_state) {
+        return;
+    }
+    *last_pips = Some(pip_state);
     for (pip, mut v, mut image, mut fill) in &mut ticks {
         let red = match pip.bar {
             Bar::Health => Some(hp_red),
@@ -1802,12 +1813,9 @@ fn pips(
             set_tick_colour(image.as_deref_mut(), fill.as_deref_mut(), if red { crime_colour() } else { amber(METER_BRIGHTNESS) });
         }
         let on = match pip.bar {
-            Bar::Health => pip.index < lit(view.health, PIPS),
-            Bar::ActionPoints => PIPS - 1 - pip.index < lit(view.action_points, PIPS),
-            Bar::Enemy => {
-                let (from, to) = lit_middle(enemy, ENEMY_PIPS);
-                (from..to).contains(&pip.index)
-            }
+            Bar::Health => pip.index < hp_lit,
+            Bar::ActionPoints => PIPS - 1 - pip.index < ap_lit,
+            Bar::Enemy => (enemy_range.0..enemy_range.1).contains(&pip.index),
         };
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
         if pip.bar == Bar::Enemy {
@@ -1978,10 +1986,17 @@ fn texts(
 fn enemy_colours(
     target: Res<HudTarget>,
     enemy: Query<Entity, With<EnemyPiece>>,
+    added_enemy: Query<(), Or<(Added<EnemyPiece>, Added<Pip>)>>,
     children: Query<&Children>,
     mut ink: Query<(Option<&mut ImageNode>, Option<&mut TextColor>, Option<&mut BackgroundColor>, Has<Pip>)>,
+    mut last_hostile: Local<Option<bool>>,
 ) {
-    let full = if target.0.as_ref().is_some_and(|t| t.hostile) { crime_colour() } else { amber(255.0) };
+    let hostile = target.0.as_ref().is_some_and(|t| t.hostile);
+    if *last_hostile == Some(hostile) && !target.is_changed() && added_enemy.is_empty() {
+        return;
+    }
+    *last_hostile = Some(hostile);
+    let full = if hostile { crime_colour() } else { amber(255.0) };
     let meter = at_brightness(full, METER_BRIGHTNESS);
     for root in &enemy {
         for entity in children.iter_descendants(root) {
