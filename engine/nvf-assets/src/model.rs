@@ -525,12 +525,10 @@ impl Rig {
         self.groups.iter().any(|c| !NOT_SCRIPT_GROUPS.iter().any(|n| c.name.eq_ignore_ascii_case(n)))
     }
 
-    /// Return the set of NIF shape block IDs (`RigShape::block`) that are animated, morphing,
-    /// skinned, or descend from any node targeted by a clip transform/visibility track, hidden
-    /// flag, or billboard. Any shape whose block is NOT in this set is strictly static and can
-    /// be safely offloaded to static batching / GPU outer-world / GPU static shadows while
-    /// keeping the animated sub-tree on the ECS rig.
-    pub fn animated_shape_blocks(&self) -> std::collections::HashSet<u32> {
+    /// Per-node mask of rig nodes that are dynamic: hidden, billboarded, or targeted by any clip
+    /// transform/visibility track. Shared between [`Self::animated_shape_blocks`] and model
+    /// preparation so static sibling shapes on multi-shape rigged NIFs still build `static_cpu`.
+    pub(crate) fn dynamic_node_mask(&self) -> Vec<bool> {
         let mut anim_names: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut collect_clip = |clip: &Clip| {
             for (name, _) in &clip.tracks {
@@ -560,8 +558,7 @@ impl Rig {
             collect_clip(c);
         }
 
-        let node_dynamic: Vec<bool> = self
-            .nodes
+        self.nodes
             .iter()
             .map(|n| {
                 n.hidden
@@ -570,27 +567,37 @@ impl Rig {
                         .as_deref()
                         .is_some_and(|name| anim_names.contains(&name.to_ascii_lowercase()))
             })
-            .collect();
+            .collect()
+    }
 
+    /// Whether `node` or any of its ancestors in `self.nodes` is flagged in `node_dynamic`.
+    pub(crate) fn node_is_dynamic(&self, node: usize, node_dynamic: &[bool]) -> bool {
+        let mut cur = Some(node);
+        let mut hops = 0usize;
+        while let Some(idx) = cur {
+            if node_dynamic.get(idx).copied().unwrap_or(false) {
+                return true;
+            }
+            cur = self.nodes.get(idx).and_then(|n| n.parent);
+            hops += 1;
+            if hops > 128 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Return the set of NIF shape block IDs (`RigShape::block`) that are animated, morphing,
+    /// skinned, or descend from any node targeted by a clip transform/visibility track, hidden
+    /// flag, or billboard. Any shape whose block is NOT in this set is strictly static and can
+    /// be safely offloaded to static batching / GPU outer-world / GPU static shadows while
+    /// keeping the animated sub-tree on the ECS rig.
+    pub fn animated_shape_blocks(&self) -> std::collections::HashSet<u32> {
+        let node_dynamic = self.dynamic_node_mask();
         let mut blocks = std::collections::HashSet::new();
         for s in &self.shapes {
-            if s.animated || s.morph.is_some() || s.skin.is_some() {
+            if s.animated || s.morph.is_some() || s.skin.is_some() || self.node_is_dynamic(s.node, &node_dynamic) {
                 blocks.insert(s.block);
-                continue;
-            }
-            let mut cur = Some(s.node);
-            let mut hops = 0usize;
-            while let Some(idx) = cur {
-                if node_dynamic.get(idx).copied().unwrap_or(false) {
-                    blocks.insert(s.block);
-                    break;
-                }
-                cur = self.nodes.get(idx).and_then(|n| n.parent);
-                hops += 1;
-                if hops > 128 {
-                    blocks.insert(s.block);
-                    break;
-                }
             }
         }
         blocks
@@ -2633,6 +2640,10 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
         Some((Rig { nodes, shapes: Vec::new(), idle, door, groups, effect }, index))
         })
         .flatten();
+    // Precompute dynamic rig nodes before building shapes so static sibling shapes in rigged
+    // or particle-bearing NIFs still populate `static_cpu`/`trans_cpu` for Phase 2 per-node
+    // offload while animated/hidden/billboard sub-trees skip CPU geometry retention.
+    let rig_node_dynamic = rig.as_ref().map(|(r, _)| r.dynamic_node_mask());
 
     // Alternate textures: the texture set each shape (by block) takes, entries later in
     // the list winning (texture-swaps.md §2).
@@ -2786,12 +2797,23 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
         if skin.is_some() {
             out.skinned += 1;
         }
-        let static_eligible_base = rig.is_none()
+        let shape_on_dynamic_rig_node = match (&rig, &rig_node_dynamic) {
+            (Some((r, index)), Some(mask)) => match index.get(&o.block) {
+                Some(&node) => r.node_is_dynamic(node, mask),
+                // Unreachable from rig root: treat as dynamic so static_batch skips it.
+                None => true,
+            },
+            _ => false,
+        };
+        let static_eligible_base = !shape_on_dynamic_rig_node
             && skin.is_none()
             && morph.is_none()
+            && managed_morph.is_none()
+            && !animated_shapes.contains(&shape_name)
+            && !props.animated_emissive
+            && !props.animated_alpha
             && !hidden
             && !first_person
-            && !out.particles
             && !out.jointed
             && !out.loose
             && !material.extension.refract
@@ -3513,6 +3535,11 @@ mod bc5_model_tests {
             groups: Vec::new(),
             effect: None,
         };
+        let mask = rig.dynamic_node_mask();
+        assert!(!rig.node_is_dynamic(1, &mask), "WallNode must not be dynamic");
+        assert!(rig.node_is_dynamic(2, &mask), "SpinFan must be dynamic");
+        assert!(rig.node_is_dynamic(3, &mask), "FanBlade child of SpinFan must be dynamic");
+        assert!(rig.node_is_dynamic(4, &mask), "HiddenNode must be dynamic");
         let anim = rig.animated_shape_blocks();
         assert!(!anim.contains(&10), "static wall sibling must stay static");
         assert!(anim.contains(&20), "descendant of animated SpinFan node must be marked animated");
