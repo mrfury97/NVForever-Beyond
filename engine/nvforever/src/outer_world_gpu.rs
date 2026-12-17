@@ -126,6 +126,8 @@ pub const FIRST_DYNAMIC_CUBE_SLOT: u32 = 1;
 pub const VERT_FLAG_HAS_UV: u32 = 1 << 0;
 pub const VERT_FLAG_HAS_TANGENT: u32 = 1 << 1;
 pub const VERT_FLAG_HAS_COLOR: u32 = 1 << 2;
+/// Leaf card corner offset (`UV_1`, `[cx, cy]`) packed as `f16x2` inside `tangent_snorm8x4`.
+pub const VERT_FLAG_HAS_LEAF_CORNER: u32 = 1 << 3;
 
 // Instance flags (`GpuOuterInstance::world_aabb_max[3]` bitcast).
 pub const INST_FLAG_ALPHA_TEST: u32 = 1 << 0;
@@ -137,6 +139,12 @@ pub const INST_FLAG_FLIP_WINDING: u32 = 1 << 4;
 /// so it never double-draws in the main camera prepass or opaque pass, while participating in
 /// GPU-culled static shadow passes (`static_shadow_cull.wgsl`).
 pub const INST_FLAG_SHADOW_ONLY: u32 = 1 << 5;
+/// Active exterior `STAT`/`SCOL` eligible for GPU mesh-terrain blending (`@group(3)`).
+pub const INST_FLAG_TERRAIN_BLEND: u32 = 1 << 6;
+/// SpeedTree bark or leaf-card instance animated by `outer_tree_wind`.
+pub const INST_FLAG_TREE_WIND: u32 = 1 << 7;
+/// SpeedTree leaf-card instance whose index buffer packs 8 heading-sorted slices contiguously.
+pub const INST_FLAG_LEAF_ORDERS: u32 = 1 << 8;
 
 // Cell flags (`GpuOuterCell::flags`).
 pub const CELL_FLAG_ACTIVE: u32 = 1 << 0;
@@ -172,6 +180,8 @@ pub const MAT_FLAG_HAS_DEPTH_TEX: u32 = 1 << 17;
 pub const MAT_FLAG_HAS_ENV_CUBE: u32 = 1 << 18;
 pub const MAT_FLAG_HAS_ENV_MASK: u32 = 1 << 19;
 pub const MAT_FLAG_UV_XFORM: u32 = 1 << 20;
+pub const MAT_FLAG_TREE_BARK: u32 = 1 << 21;
+pub const MAT_FLAG_TREE_LEAVES: u32 = 1 << 22;
 
 const OUTER_WORLD_CULL_SHADER: Handle<Shader> =
     uuid_handle!("5d2e9a41-7b83-4c16-a9e4-3f6c8d12b05a");
@@ -307,6 +317,25 @@ pub struct OuterCullUniforms {
     pub prev_clip_from_world: [[f32; 4]; 4],
 }
 
+/// 64-byte global SpeedTree wind uniform at `@group(2) @binding(6)` (shared with static shadows).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OuterTreeWindUniform {
+    pub wind: [f32; 4],
+    pub previous_wind: [f32; 4],
+    pub time_info: [f32; 4],
+    pub frame_info: [u32; 4],
+}
+
+/// 48-byte mesh-terrain-blend uniform at `@group(3) @binding(0)` matching `OuterTerrainBlendUniform`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OuterTerrainBlendUniform {
+    pub mesh_terrain: [f32; 4],
+    pub mesh_terrain_origin: [f32; 4],
+    pub mesh_terrain_widths: [f32; 4],
+}
+
 unsafe impl GpuPod for u32 {}
 unsafe impl GpuPod for GpuOuterVertex {}
 unsafe impl GpuPod for GpuOuterInstance {}
@@ -315,6 +344,8 @@ unsafe impl GpuPod for GpuOuterCell {}
 unsafe impl GpuPod for GpuCompactedDraw {}
 unsafe impl GpuPod for DrawIndexedIndirectArgs {}
 unsafe impl GpuPod for OuterCullUniforms {}
+unsafe impl GpuPod for OuterTreeWindUniform {}
+unsafe impl GpuPod for OuterTerrainBlendUniform {}
 
 // ---------------------------------------------------------------------------
 // Vertex packing / unpacking helpers (exact WGSL counterparts)
@@ -424,22 +455,28 @@ pub fn unpack_unorm4x8(packed: u32) -> [f32; 4] {
 pub fn pack_static_shape_vertices(geom: &StaticShapeCpu) -> Vec<GpuOuterVertex> {
     let n = geom.positions.len();
     let has_uv = geom.uvs.is_some();
-    let has_tangent = geom.tangents.is_some();
+    let has_leaf_corner = geom.leaf_corners.is_some();
+    let has_tangent = !has_leaf_corner && geom.tangents.is_some();
     let has_color = geom.colors.is_some();
     let flags = (u32::from(has_uv) * VERT_FLAG_HAS_UV)
         | (u32::from(has_tangent) * VERT_FLAG_HAS_TANGENT)
-        | (u32::from(has_color) * VERT_FLAG_HAS_COLOR);
+        | (u32::from(has_color) * VERT_FLAG_HAS_COLOR)
+        | (u32::from(has_leaf_corner) * VERT_FLAG_HAS_LEAF_CORNER);
 
     let default_tangent = pack_snorm4x8([1.0, 0.0, 0.0, 1.0]);
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let uv_f16x2 = geom.uvs.as_ref().map_or(0, |u| pack_f16x2(u[i]));
         let normal_oct = encode_oct_normal(geom.normals[i]);
-        let tangent_snorm8x4 = geom.tangents.as_ref().map_or(default_tangent, |t| {
-            let dir = Vec3::new(t[i][0], t[i][1], t[i][2]).normalize_or(Vec3::X);
-            let w = if t[i][3] < 0.0 { -1.0 } else { 1.0 };
-            pack_snorm4x8([dir.x, dir.y, dir.z, w])
-        });
+        let tangent_snorm8x4 = if let Some(corners) = geom.leaf_corners.as_ref() {
+            pack_f16x2(corners[i])
+        } else {
+            geom.tangents.as_ref().map_or(default_tangent, |t| {
+                let dir = Vec3::new(t[i][0], t[i][1], t[i][2]).normalize_or(Vec3::X);
+                let w = if t[i][3] < 0.0 { -1.0 } else { 1.0 };
+                pack_snorm4x8([dir.x, dir.y, dir.z, w])
+            })
+        };
         let color_rgba8 = geom
             .colors
             .as_ref()
@@ -468,6 +505,14 @@ fn compute_world_bounds(geom: &StaticShapeCpu, world: Affine3A) -> (Vec3, Vec3, 
     if !lo.is_finite() || !hi.is_finite() {
         let c = Vec3::from(world.translation);
         return (c, c, 0.0);
+    }
+    if geom.bounds_pad > 0.0 {
+        let sx = world.matrix3.x_axis.length();
+        let sy = world.matrix3.y_axis.length();
+        let sz = world.matrix3.z_axis.length();
+        let pad = Vec3::splat(geom.bounds_pad * sx.max(sy).max(sz));
+        lo -= pad;
+        hi += pad;
     }
     let radius = (hi - lo).length() * 0.5;
     (lo, hi, radius)
@@ -736,6 +781,17 @@ pub struct ActiveRtgiInstance {
     pub base_tex_id: Option<AssetId<Image>>,
 }
 
+/// Optional SpeedTree GPU offload parameters attached to a submitted tree part.
+#[derive(Clone, Copy, Debug)]
+pub struct OuterTreeParams {
+    pub is_leaves: bool,
+    pub has_leaf_orders: bool,
+    /// `[0.0, rock_angular_speed, rustle_angular_speed, tree_height]` stored in `env_params`.
+    pub motion: [f32; 4],
+    /// `[cx, cy, cz, radius]` crown sphere in tree-local units stored in `env_how`.
+    pub crown: [f32; 4],
+}
+
 /// One static shape submitted to [`OuterWorldGpuState::add_cell_items`].
 pub struct OuterSubmitItem {
     pub ref_id: u32,
@@ -745,6 +801,10 @@ pub struct OuterSubmitItem {
     /// Game-space transform relative to the cell's south-west origin (same as `BatchItem::transform`).
     pub transform: Affine3A,
     pub cast_shadow: bool,
+    /// True for active exterior `STAT`/`SCOL` shapes eligible for GPU mesh-terrain blending.
+    pub blend_eligible: bool,
+    /// SpeedTree bark / leaf-card wind & crown metadata (`None` for regular static meshes).
+    pub tree: Option<OuterTreeParams>,
 }
 
 /// Session-wide counters explaining why items fell back from `OuterWorldGpuState` to CPU ECS.
@@ -845,6 +905,7 @@ struct MatSlotEntry {
     env_cube_slot: Option<u32>,
     base_tex_id: Option<AssetId<Image>>,
     normal_tex_id: Option<AssetId<Image>>,
+    tree: Option<OuterTreeParams>,
     ref_count: u32,
 }
 
@@ -1001,9 +1062,10 @@ impl OuterWorldGpuState {
 
     /// Compute the safe runtime bindless texture capacity from detected device limits.
     pub fn compute_bindless_capacity(caps: &GpuOffloadCaps) -> u32 {
+        let blend_reserve = nvf_assets::nif_surface_blend::PALETTE_IMAGES as u32 + 2;
         let limit = caps.max_binding_array_elements.min(
             caps.max_sampled_textures
-                .saturating_sub(VIEW_SAMPLED_TEXTURE_HEADROOM + MAX_BINDLESS_CUBES),
+                .saturating_sub(VIEW_SAMPLED_TEXTURE_HEADROOM + MAX_BINDLESS_CUBES + blend_reserve),
         );
         limit.min(DEFAULT_MAX_BINDLESS_TEXTURES).max(MIN_BINDLESS_TEXTURE_SLOTS)
     }
@@ -1237,10 +1299,16 @@ impl OuterWorldGpuState {
                 if (flags & INST_FLAG_ACTIVE) == 0 || (flags & INST_FLAG_SHADOW_ONLY) != 0 {
                     continue;
                 }
-                let (base_color, emissive, base_tex_id) = rec
+                let mat_entry = rec
                     .mat_slot
-                    .and_then(|ms| self.mat_slots.get(ms as usize).and_then(Option::as_ref))
-                    .map_or(([0.5, 0.5, 0.5], [0.0, 0.0, 0.0], None), |m| {
+                    .and_then(|ms| self.mat_slots.get(ms as usize).and_then(Option::as_ref));
+                // Leaf-card vertices collapse to point centers until expanded in the vertex
+                // shader (0-area triangles in static BLAS); skip leaves, keep bark trunks.
+                if mat_entry.is_some_and(|m| (m.gpu.flags & MAT_FLAG_TREE_LEAVES) != 0) {
+                    continue;
+                }
+                let (base_color, emissive, base_tex_id) =
+                    mat_entry.map_or(([0.5, 0.5, 0.5], [0.0, 0.0, 0.0], None), |m| {
                         (
                             [m.gpu.base_color[0], m.gpu.base_color[1], m.gpu.base_color[2]],
                             [m.gpu.emissive[0], m.gpu.emissive[1], m.gpu.emissive[2]],
@@ -1383,12 +1451,13 @@ impl OuterWorldGpuState {
 
             let is_alpha_mask_mat = matches!(mat.base.alpha_mode, AlphaMode::Mask(_));
             // Opaque shadow-only instances never sample materials or bindless textures, so skip
-            // material/texture allocation to preserve bindless slot headroom for visible outer cells.
+            // material/texture allocation to preserve bindless slot headroom for visible outer cells
+            // (tree instances always need their material slot for wind motion params).
             let (mat_slot_opt, is_alpha_mask, is_double_sided) =
-                if shadow_only && !is_alpha_mask_mat {
+                if shadow_only && !is_alpha_mask_mat && item.tree.is_none() {
                     (None, false, mat.base.double_sided || mat.base.cull_mode.is_none())
                 } else {
-                    match self.acquire_material(&item.material, mat) {
+                    match self.acquire_material(&item.material, mat, item.tree) {
                         Ok((slot, alpha, dbl)) => (Some(slot), alpha, dbl),
                         Err(err) => {
                             match err {
@@ -1432,6 +1501,22 @@ impl OuterWorldGpuState {
             if shadow_only {
                 flags |= INST_FLAG_SHADOW_ONLY;
             }
+            if item.blend_eligible {
+                flags |= INST_FLAG_TERRAIN_BLEND;
+            }
+            let mut draw_index_count = idx_count;
+            if let Some(tp) = item.tree {
+                flags |= INST_FLAG_TREE_WIND;
+                if tp.has_leaf_orders {
+                    let orders = crate::tree::LEAF_ORDERS as u32;
+                    if idx_count >= orders && idx_count % orders == 0 {
+                        draw_index_count = idx_count / orders;
+                        if crate::tree::leaf_orders_on() {
+                            flags |= INST_FLAG_LEAF_ORDERS;
+                        }
+                    }
+                }
+            }
 
             let m = bevy_world.matrix3;
             let t = bevy_world.translation;
@@ -1442,7 +1527,7 @@ impl OuterWorldGpuState {
                 world_aabb_min: [aabb_min.x, aabb_min.y, aabb_min.z, world_radius],
                 world_aabb_max: [aabb_max.x, aabb_max.y, aabb_max.z, f32::from_bits(flags)],
                 first_index: idx_offset,
-                index_count: idx_count,
+                index_count: draw_index_count,
                 vertex_offset: vert_offset as i32,
                 material_id: mat_slot_opt.unwrap_or(0),
                 cell_slot: cell.0,
@@ -1573,6 +1658,7 @@ impl OuterWorldGpuState {
         let Some(existing) = self.mat_slots[slot as usize].as_ref() else {
             return;
         };
+        let tree = existing.tree;
         let old_slots = (
             existing.base_slot,
             existing.normal_slot,
@@ -1637,6 +1723,7 @@ impl OuterWorldGpuState {
             depth_slot,
             env_mask_slot,
             env_cube_slot,
+            tree,
         );
         let base_tex_id = mat.base.base_color_texture.as_ref().map(Handle::id);
         let normal_tex_id = mat.base.normal_map_texture.as_ref().map(Handle::id);
@@ -1855,6 +1942,7 @@ impl OuterWorldGpuState {
         &mut self,
         handle: &Handle<NifMaterial>,
         mat: &NifMaterial,
+        tree: Option<OuterTreeParams>,
     ) -> Result<(u32, bool, bool), MatAcquireErr> {
         let id = handle.id();
         if let Some(&slot) = self.mat_by_id.get(&id) {
@@ -1957,6 +2045,7 @@ impl OuterWorldGpuState {
             depth_slot,
             env_mask_slot,
             env_cube_slot,
+            tree,
         );
         let base_tex_id = mat.base.base_color_texture.as_ref().map(Handle::id);
         let normal_tex_id = mat.base.normal_map_texture.as_ref().map(Handle::id);
@@ -1976,6 +2065,7 @@ impl OuterWorldGpuState {
             env_cube_slot,
             base_tex_id,
             normal_tex_id,
+            tree,
             ref_count: 1,
         });
         self.pending.get_mut().unwrap().mat_updates.push((slot, gpu, normal_tex_id));
@@ -2005,6 +2095,7 @@ impl OuterWorldGpuState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pack_gpu_material(
     mat: &NifMaterial,
     base_slot: Option<u32>,
@@ -2014,6 +2105,7 @@ fn pack_gpu_material(
     depth_slot: Option<u32>,
     env_mask_slot: Option<u32>,
     env_cube_slot: Option<u32>,
+    tree: Option<OuterTreeParams>,
 ) -> GpuOuterMaterial {
     let b = &mat.base;
     let e = &mat.extension;
@@ -2086,6 +2178,16 @@ fn pack_gpu_material(
     let em = b.emissive;
     let m = b.uv_transform.matrix2;
     let t = b.uv_transform.translation;
+    let (env_params, env_how) = if let Some(tp) = tree {
+        flags |= if tp.is_leaves {
+            MAT_FLAG_TREE_LEAVES
+        } else {
+            MAT_FLAG_TREE_BARK
+        };
+        (tp.motion, tp.crown)
+    } else {
+        (e.env.to_array(), e.env_how.to_array())
+    };
     GpuOuterMaterial {
         base_tex_idx: base_slot.unwrap_or(TEX_SLOT_WHITE),
         normal_tex_idx: normal_slot.unwrap_or(TEX_SLOT_FLAT_NORMAL),
@@ -2110,8 +2212,8 @@ fn pack_gpu_material(
             b.parallax_depth_scale,
             b.max_parallax_layer_count.clamp(4.0, 32.0),
         ],
-        env_params: e.env.to_array(),
-        env_how: e.env_how.to_array(),
+        env_params,
+        env_how,
         env_mask_tex_idx: env_mask_slot.unwrap_or(TEX_SLOT_WHITE),
         env_cube_idx: env_cube_slot.unwrap_or(CUBE_SLOT_BLACK),
         _pad0: 0,
@@ -2200,6 +2302,25 @@ fn view_place_slot_mask(layers: Option<&bevy::camera::visibility::RenderLayers>)
     if mask == 0 { 1u32 } else { mask }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OuterTerrainBlendKey {
+    revision: u64,
+    coverage: u32,
+    controls_bits: [u32; 4],
+    widths_bits: [u32; 4],
+    sub: u8,
+}
+
+#[derive(Clone)]
+struct ExtractedOuterTerrainBlend {
+    key: OuterTerrainBlendKey,
+    uniform: OuterTerrainBlendUniform,
+    colour: AssetId<Image>,
+    height: AssetId<Image>,
+    palette_images: Vec<Option<AssetId<Image>>>,
+    palette_samplers: Vec<Option<AssetId<Image>>>,
+}
+
 #[derive(Resource, Default)]
 struct ExtractedOuterWorldGpu {
     enabled: bool,
@@ -2216,6 +2337,11 @@ struct ExtractedOuterWorldGpu {
     inst_updates: Vec<(u32, GpuOuterInstance)>,
     cell_updates: Vec<(u32, GpuOuterCell)>,
     shadow_casters_upload: Option<Vec<u32>>,
+    wind_vec: [f32; 4],
+    wind_time: f32,
+    wind_delta: f32,
+    wind_frame: u32,
+    terrain_blend: Option<ExtractedOuterTerrainBlend>,
 }
 
 /// Persistent render-world GPU buffers and bindless texture heap for static outer-world
@@ -2267,6 +2393,8 @@ struct OuterCullFrameState {
     prev_primary_cam: Option<(Mat4, Vec3, Vec3, u64)>,
     primary_tick: u64,
     last_culled_view: Option<Entity>,
+    cull_bg_ro_primary: Option<(TextureViewId, BindGroup)>,
+    cull_bg_ro_secondary: Option<(TextureViewId, BindGroup)>,
 }
 
 #[derive(Resource)]
@@ -2295,6 +2423,19 @@ pub struct OuterWorldGpuBuffers {
     texture_sampler: Sampler,
     bindless_capacity: u32,
     partial_bindless: bool,
+
+    /// Global SpeedTree wind uniform buffer bound at `@group(2) @binding(6)`.
+    tree_wind_buffer: Buffer,
+    tree_wind: OuterTreeWindUniform,
+
+    /// Dedicated mesh-terrain-blend `@group(3)` uniform buffer and cached bind group.
+    blend_uniform_buffer: Buffer,
+    blend_uniform: OuterTerrainBlendUniform,
+    blend_bind_group_layout: BindGroupLayoutDescriptor,
+    blend_bind_group: Option<BindGroup>,
+    blend_state_key: Option<OuterTerrainBlendKey>,
+    blend_view_ids: Vec<Option<TextureViewId>>,
+    blend_active_sub: u8,
 
     /// Slot table mapping bindless slot -> `(ImageId, TexRole)`.
     slot_images: Vec<Option<(AssetId<Image>, TexRole)>>,
@@ -2410,6 +2551,20 @@ impl OuterWorldGpuBuffers {
         self.draw_bind_group.is_some() && self.instance_high_water > 0 && self.active_instances > 0
     }
 
+    #[inline]
+    fn blend_bind_group(&self) -> Option<&BindGroup> {
+        self.blend_bind_group.as_ref()
+    }
+
+    #[inline]
+    fn blend_active_sub(&self) -> u8 {
+        if self.blend_bind_group.is_some() {
+            self.blend_active_sub
+        } else {
+            0
+        }
+    }
+
     /// Hardware vertex buffer layout matching `GpuOuterVertex` (32 bytes/vert).
     pub fn vertex_buffer_layout() -> VertexBufferLayout {
         VertexBufferLayout {
@@ -2503,6 +2658,7 @@ struct OuterWorldCullPipeline {
 struct OuterWorldMainPipeline {
     mesh_pipeline: MeshPipeline,
     draw_layout: BindGroupLayoutDescriptor,
+    blend_layout: BindGroupLayoutDescriptor,
 }
 
 #[derive(Resource)]
@@ -2520,6 +2676,8 @@ struct OuterMainPipelineKey {
     hdr_output: bool,
     reflect_enabled: bool,
     target_format: TextureFormat,
+    /// `0` = mesh-terrain-blend off, `1..=4` = active `HeightLayout::sub()`.
+    mesh_terrain_blend_sub: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2547,6 +2705,7 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
         if key.physical_pbr {
             shader_defs.push("NVF_PHYSICAL_PBR".into());
             shader_defs.push("NVF_PBR_METAL".into());
+            shader_defs.push("NVF_CANOPY".into());
         }
         if key.reflect_enabled {
             shader_defs.push("NVF_PBR_REFLECT".into());
@@ -2744,6 +2903,22 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
         };
 
         let mut fragment_defs = shader_defs.clone();
+        fragment_defs.push("NVF_CROWN_SHADOW".into());
+        let mut layout = vec![
+            view_layout.main_layout.clone(),
+            view_layout.binding_array_layout.clone(),
+            self.draw_layout.clone(),
+        ];
+        if key.mesh_terrain_blend_sub > 0 {
+            let height_layout = nvf_assets::nif_surface_blend::HeightLayout::new(
+                key.mesh_terrain_blend_sub as usize,
+            );
+            fragment_defs.push("MESH_TERRAIN_BLEND".into());
+            fragment_defs.push("OUTER_TERRAIN_BLEND".into());
+            fragment_defs.push("BINDLESS".into());
+            fragment_defs.extend(nvf_assets::nif_surface_blend::blend_shader_defs(height_layout));
+            layout.push(self.blend_layout.clone());
+        }
         let mut targets = vec![Some(ColorTargetState {
             format: key.target_format,
             blend: None,
@@ -2753,11 +2928,7 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
 
         RenderPipelineDescriptor {
             label: Some(format!("nvf_outer_world_main_b{}", key.bucket).into()),
-            layout: vec![
-                view_layout.main_layout.clone(),
-                view_layout.binding_array_layout.clone(),
-                self.draw_layout.clone(),
-            ],
+            layout,
             vertex: VertexState {
                 shader: OUTER_WORLD_DRAW_SHADER,
                 shader_defs,
@@ -2910,6 +3081,7 @@ impl SpecializedRenderPipeline for OuterWorldPrepassPipeline {
 struct OuterWorldViewPipelines {
     main_buckets: [CachedRenderPipelineId; OUTER_BUCKET_COUNT],
     prepass_buckets: Option<[CachedRenderPipelineId; OUTER_BUCKET_COUNT]>,
+    blend_active: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -3178,9 +3350,49 @@ pub(crate) fn init_outer_world_gpu(
                     .count(NonZeroU32::new(bindless_capacity).expect("bindless capacity > 0")),
                 texture_cube(TextureSampleType::Float { filterable: true })
                     .count(NonZeroU32::new(MAX_BINDLESS_CUBES).expect("cube capacity > 0")),
+                storage_buffer_read_only_sized(
+                    false,
+                    std::num::NonZeroU64::new(std::mem::size_of::<OuterTreeWindUniform>() as u64),
+                ),
             ),
         ),
     );
+    let tree_wind_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_tree_wind"),
+        size: std::mem::size_of::<OuterTreeWindUniform>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+
+    // Dedicated `@group(3)` layout for GPU mesh-terrain-blend on `OuterWorldMainPipeline`.
+    let blend_bind_group_layout = BindGroupLayoutDescriptor::new(
+        "nvf_outer_world_terrain_blend_group3",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                storage_buffer_read_only_sized(
+                    false,
+                    std::num::NonZeroU64::new(std::mem::size_of::<OuterTerrainBlendUniform>() as u64),
+                ),
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                texture_2d(TextureSampleType::Float { filterable: true }).count(
+                    NonZeroU32::new(nvf_assets::nif_surface_blend::PALETTE_IMAGES as u32)
+                        .expect("palette images > 0"),
+                ),
+                sampler(SamplerBindingType::Filtering).count(
+                    NonZeroU32::new(nvf_assets::nif_surface_blend::PALETTE_SAMPLERS as u32)
+                        .expect("palette samplers > 0"),
+                ),
+            ),
+        ),
+    );
+    let blend_uniform_buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_outer_world_terrain_blend_uniform"),
+        size: std::mem::size_of::<OuterTerrainBlendUniform>() as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
 
     let partial_bindless = device
         .features()
@@ -3204,6 +3416,7 @@ pub(crate) fn init_outer_world_gpu(
     commands.insert_resource(OuterWorldMainPipeline {
         mesh_pipeline: mesh_pipeline.clone(),
         draw_layout: draw_bind_group_layout.clone(),
+        blend_layout: blend_bind_group_layout.clone(),
     });
     commands.insert_resource(OuterWorldPrepassPipeline {
         prepass_pipeline: prepass_pipeline.clone(),
@@ -3233,6 +3446,15 @@ pub(crate) fn init_outer_world_gpu(
         texture_sampler,
         bindless_capacity,
         partial_bindless,
+        tree_wind_buffer,
+        tree_wind: OuterTreeWindUniform::default(),
+        blend_uniform_buffer,
+        blend_uniform: OuterTerrainBlendUniform::default(),
+        blend_bind_group_layout,
+        blend_bind_group: None,
+        blend_state_key: None,
+        blend_view_ids: Vec::new(),
+        blend_active_sub: 0,
         slot_images: vec![None; bindless_capacity as usize],
         slot_view_ids: vec![None; bindless_capacity as usize],
         pending_tex_slots: Vec::new(),
@@ -3262,11 +3484,16 @@ pub(crate) fn init_outer_world_gpu(
     });
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn extract_outer_world_gpu(
     mut commands: Commands,
     mut extracted: ResMut<ExtractedOuterWorldGpu>,
     main_state: Extract<Option<Res<OuterWorldGpuState>>>,
+    sky: Extract<Option<Res<crate::sky::SkyState>>>,
+    time: Extract<Option<Res<Time>>>,
+    frame_count: Extract<Option<Res<bevy::diagnostic::FrameCount>>>,
+    blend_state: Extract<Option<Res<crate::mesh_terrain_blend::BlendState>>>,
+    surface_cache: Extract<Option<Res<crate::terrain_surface::SurfaceCache>>>,
     primary_cam: Extract<
         Query<
             (
@@ -3297,6 +3524,74 @@ fn extract_outer_world_gpu(
             is_primary: false,
             slot_mask: view_place_slot_mask(layers),
         });
+    }
+
+    extracted.wind_vec = sky
+        .as_deref()
+        .map_or([0.0; 4], |s| crate::tree::wind_vector(s).to_array());
+    if let Some(t) = time.as_deref() {
+        extracted.wind_time = t.elapsed_secs_wrapped();
+        extracted.wind_delta = t.delta_secs();
+    }
+    if let Some(fc) = frame_count.as_deref() {
+        extracted.wind_frame = fc.0;
+    }
+
+    match (
+        blend_state.as_deref().and_then(|s| s.active),
+        surface_cache.as_deref(),
+    ) {
+        (Some(cfg), Some(cache)) => {
+            if let Some(pub_surf) = cache.published.as_ref() {
+                let coverage = cache.coverage_for(pub_surf);
+                let controls = cfg.controls().to_array();
+                let widths = cfg.width_controls().to_array();
+                let key = OuterTerrainBlendKey {
+                    revision: pub_surf.revision,
+                    coverage,
+                    controls_bits: controls.map(f32::to_bits),
+                    widths_bits: widths.map(f32::to_bits),
+                    sub: pub_surf.layout.sub() as u8,
+                };
+                let unchanged = extracted
+                    .terrain_blend
+                    .as_ref()
+                    .is_some_and(|cur| cur.key == key);
+                if !unchanged {
+                    let palette = pub_surf.live_palette(coverage);
+                    extracted.terrain_blend = Some(ExtractedOuterTerrainBlend {
+                        key,
+                        uniform: OuterTerrainBlendUniform {
+                            mesh_terrain: controls,
+                            mesh_terrain_origin: [
+                                pub_surf.origin.0 as f32,
+                                pub_surf.origin.1 as f32,
+                                coverage as f32,
+                                0.0,
+                            ],
+                            mesh_terrain_widths: widths,
+                        },
+                        colour: pub_surf.colour.id(),
+                        height: pub_surf.height.id(),
+                        palette_images: palette
+                            .images
+                            .iter()
+                            .map(|opt| opt.as_ref().map(Handle::id))
+                            .collect(),
+                        palette_samplers: palette
+                            .samplers
+                            .iter()
+                            .map(|opt| opt.as_ref().map(Handle::id))
+                            .collect(),
+                    });
+                }
+            } else {
+                extracted.terrain_blend = None;
+            }
+        }
+        _ => {
+            extracted.terrain_blend = None;
+        }
     }
 
     let Some(state) = main_state.as_deref() else {
@@ -3422,6 +3717,24 @@ fn prepare_outer_world_gpu(
 
     bufs.instance_high_water = extracted.instance_high_water;
     bufs.active_instances = extracted.active_instances;
+
+    // Upload global SpeedTree wind uniform once per frame (`@group(2) @binding(6)`).
+    {
+        let prev_unwrapped = extracted.wind_time - extracted.wind_delta;
+        let prev_time = if prev_unwrapped < 0.0 {
+            prev_unwrapped + 3600.0
+        } else {
+            prev_unwrapped
+        };
+        if bufs.tree_wind.wind != extracted.wind_vec {
+            bufs.tree_wind.previous_wind = bufs.tree_wind.wind;
+            bufs.tree_wind.wind = extracted.wind_vec;
+            bufs.tree_wind.frame_info[1] = extracted.wind_frame;
+        }
+        bufs.tree_wind.time_info = [extracted.wind_time, prev_time, 0.0, 0.0];
+        bufs.tree_wind.frame_info[0] = extracted.wind_frame;
+        queue.write_buffer(&bufs.tree_wind_buffer, 0, pod_bytes(&bufs.tree_wind));
+    }
     if let Some(casters) = extracted.shadow_casters_upload.take() {
         bufs.shadow_caster_count = casters.len() as u32;
         if !casters.is_empty() {
@@ -3717,10 +4030,140 @@ fn prepare_outer_world_gpu(
                     binding: 5,
                     resource: BindingResource::TextureViewArray(&cube_views),
                 },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: bufs.tree_wind_buffer.as_entire_binding(),
+                },
             ],
         );
         bufs.draw_bind_group = Some(bg);
         bufs.draw_bg_dirty = false;
+    }
+
+    // 6. Prepare dedicated `@group(3)` bind group for GPU mesh-terrain-blend on active statics.
+    if let Some(tb) = extracted.terrain_blend.as_ref() {
+        if let (Some(colour_img), Some(height_img)) =
+            (gpu_images.get(tb.colour), gpu_images.get(tb.height))
+        {
+            if bufs.blend_uniform != tb.uniform {
+                bufs.blend_uniform = tb.uniform;
+                queue.write_buffer(&bufs.blend_uniform_buffer, 0, pod_bytes(&bufs.blend_uniform));
+            }
+            let total_tracked = 2 + tb.palette_images.len() + tb.palette_samplers.len();
+            let mut need_rebuild =
+                bufs.blend_bind_group.is_none() || bufs.blend_state_key.as_ref() != Some(&tb.key);
+            if !need_rebuild && bufs.blend_view_ids.len() != total_tracked {
+                need_rebuild = true;
+            }
+            if !need_rebuild {
+                let c_vid = Some(colour_img.texture_view.id());
+                let h_vid = Some(height_img.texture_view.id());
+                if bufs.blend_view_ids[0] != c_vid || bufs.blend_view_ids[1] != h_vid {
+                    need_rebuild = true;
+                } else {
+                    for (idx, opt_id) in tb.palette_images.iter().enumerate() {
+                        let vid = opt_id.and_then(|id| gpu_images.get(id).map(|g| g.texture_view.id()));
+                        if bufs.blend_view_ids[2 + idx] != vid {
+                            need_rebuild = true;
+                            break;
+                        }
+                    }
+                    if !need_rebuild {
+                        let s_base = 2 + tb.palette_images.len();
+                        for (idx, opt_id) in tb.palette_samplers.iter().enumerate() {
+                            let vid = opt_id.and_then(|id| gpu_images.get(id).map(|g| g.texture_view.id()));
+                            if bufs.blend_view_ids[s_base + idx] != vid {
+                                need_rebuild = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if need_rebuild {
+                let pal_img_len = if bufs.partial_bindless {
+                    tb.palette_images
+                        .len()
+                        .clamp(1, nvf_assets::nif_surface_blend::PALETTE_IMAGES)
+                } else {
+                    nvf_assets::nif_surface_blend::PALETTE_IMAGES
+                };
+                let pal_smp_len = if bufs.partial_bindless {
+                    tb.palette_samplers
+                        .len()
+                        .clamp(1, nvf_assets::nif_surface_blend::PALETTE_SAMPLERS)
+                } else {
+                    nvf_assets::nif_surface_blend::PALETTE_SAMPLERS
+                };
+                let mut pal_views: Vec<&wgpu::TextureView> = Vec::with_capacity(pal_img_len);
+                for i in 0..pal_img_len {
+                    let v: &wgpu::TextureView = tb
+                        .palette_images
+                        .get(i)
+                        .and_then(|o| *o)
+                        .and_then(|id| gpu_images.get(id))
+                        .map_or(&bufs.fallback_white_view, |g| &g.texture_view);
+                    pal_views.push(v);
+                }
+                let mut pal_samplers: Vec<&wgpu::Sampler> = Vec::with_capacity(pal_smp_len);
+                for j in 0..pal_smp_len {
+                    let s: &wgpu::Sampler = tb
+                        .palette_samplers
+                        .get(j)
+                        .and_then(|o| *o)
+                        .and_then(|id| gpu_images.get(id))
+                        .map_or(&bufs.texture_sampler, |g| &g.sampler);
+                    pal_samplers.push(s);
+                }
+                let layout = pipeline_cache.get_bind_group_layout(&bufs.blend_bind_group_layout);
+                let bg = device.create_bind_group(
+                    "nvf_outer_world_terrain_blend_bg",
+                    &layout,
+                    &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: bufs.blend_uniform_buffer.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: BindingResource::TextureView(&colour_img.texture_view),
+                        },
+                        BindGroupEntry {
+                            binding: 2,
+                            resource: BindingResource::TextureView(&height_img.texture_view),
+                        },
+                        BindGroupEntry {
+                            binding: 3,
+                            resource: BindingResource::TextureViewArray(&pal_views),
+                        },
+                        BindGroupEntry {
+                            binding: 4,
+                            resource: BindingResource::SamplerArray(&pal_samplers),
+                        },
+                    ],
+                );
+                bufs.blend_bind_group = Some(bg);
+                bufs.blend_state_key = Some(tb.key.clone());
+                bufs.blend_active_sub = tb.key.sub;
+                bufs.blend_view_ids.clear();
+                bufs.blend_view_ids.reserve(total_tracked);
+                bufs.blend_view_ids.push(Some(colour_img.texture_view.id()));
+                bufs.blend_view_ids.push(Some(height_img.texture_view.id()));
+                for opt_id in &tb.palette_images {
+                    bufs.blend_view_ids
+                        .push(opt_id.and_then(|id| gpu_images.get(id).map(|g| g.texture_view.id())));
+                }
+                for opt_id in &tb.palette_samplers {
+                    bufs.blend_view_ids
+                        .push(opt_id.and_then(|id| gpu_images.get(id).map(|g| g.texture_view.id())));
+                }
+            }
+        }
+    } else if bufs.blend_bind_group.is_some() || bufs.blend_active_sub != 0 {
+        bufs.blend_bind_group = None;
+        bufs.blend_state_key = None;
+        bufs.blend_view_ids.clear();
+        bufs.blend_active_sub = 0;
     }
 }
 
@@ -3756,6 +4199,7 @@ fn prepare_outer_world_pipelines(
         With<OuterWorldView>,
     >,
     view_key_cache: Res<ViewKeyCache>,
+    bufs: Option<Res<OuterWorldGpuBuffers>>,
     main_pipeline: Option<Res<OuterWorldMainPipeline>>,
     prepass_pipeline: Option<Res<OuterWorldPrepassPipeline>>,
     mut main_specializer: ResMut<SpecializedRenderPipelines<OuterWorldMainPipeline>>,
@@ -3768,6 +4212,7 @@ fn prepare_outer_world_pipelines(
     let physical_pbr = nvf_assets::authored::physical_pbr();
     let reflect_enabled = nvf_assets::reflection_cube::enabled();
     let hdr_output = bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Ordering::Relaxed);
+    let mesh_terrain_blend_sub = bufs.as_deref().map_or(0, OuterWorldGpuBuffers::blend_active_sub);
 
     for (entity, view, target, msaa, prepass_tex, has_normal, has_mv) in &views {
         let Some(&view_key) = view_key_cache.get(&view.retained_view_entity) else {
@@ -3786,6 +4231,7 @@ fn prepare_outer_world_pipelines(
                     hdr_output,
                     reflect_enabled,
                     target_format,
+                    mesh_terrain_blend_sub,
                 },
             )
         });
@@ -3807,6 +4253,7 @@ fn prepare_outer_world_pipelines(
         commands.entity(entity).insert(OuterWorldViewPipelines {
             main_buckets,
             prepass_buckets,
+            blend_active: mesh_terrain_blend_sub > 0,
         });
     }
 }
@@ -3945,18 +4392,50 @@ fn outer_world_cull_for_view(world: &World, ctx: &mut RenderContext, view_entity
     };
     queue.write_buffer(uniform_buf, 0, pod_bytes(&uniforms));
 
-    let layout_ro = pipeline_cache.get_bind_group_layout(&cull_pipe.layout_ro);
-    let bg_ro = device.create_bind_group(
-        "nvf_outer_world_cull_bg_ro",
-        &layout_ro,
-        &BindGroupEntries::sequential((
-            uniform_buf.as_entire_binding(),
-            bufs.instance_buffer.as_entire_binding(),
-            bufs.cell_buffer.as_entire_binding(),
-            hiz_view,
-            bufs.material_buffer.as_entire_binding(),
-        )),
-    );
+    let hiz_vid = hiz_view.id();
+    let bg_ro = {
+        let mut st = bufs.cull_state.lock().unwrap();
+        let slot = if outer_view.is_primary {
+            &mut st.cull_bg_ro_primary
+        } else {
+            &mut st.cull_bg_ro_secondary
+        };
+        if let Some((cached_vid, bg)) = slot.as_ref() {
+            if *cached_vid == hiz_vid {
+                bg.clone()
+            } else {
+                let layout_ro = pipeline_cache.get_bind_group_layout(&cull_pipe.layout_ro);
+                let bg = device.create_bind_group(
+                    "nvf_outer_world_cull_bg_ro",
+                    &layout_ro,
+                    &BindGroupEntries::sequential((
+                        uniform_buf.as_entire_binding(),
+                        bufs.instance_buffer.as_entire_binding(),
+                        bufs.cell_buffer.as_entire_binding(),
+                        hiz_view,
+                        bufs.material_buffer.as_entire_binding(),
+                    )),
+                );
+                *slot = Some((hiz_vid, bg.clone()));
+                bg
+            }
+        } else {
+            let layout_ro = pipeline_cache.get_bind_group_layout(&cull_pipe.layout_ro);
+            let bg = device.create_bind_group(
+                "nvf_outer_world_cull_bg_ro",
+                &layout_ro,
+                &BindGroupEntries::sequential((
+                    uniform_buf.as_entire_binding(),
+                    bufs.instance_buffer.as_entire_binding(),
+                    bufs.cell_buffer.as_entire_binding(),
+                    hiz_view,
+                    bufs.material_buffer.as_entire_binding(),
+                )),
+            );
+            *slot = Some((hiz_vid, bg.clone()));
+            bg
+        }
+    };
 
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
@@ -4075,6 +4554,12 @@ fn outer_world_main_opaque_draw_hook<'a>(
     );
     pass.set_bind_group(1, &mesh_view_bind_group.binding_array, &[]);
     pass.set_bind_group(2, draw_bg, &[]);
+    if view_pipelines.blend_active {
+        let Some(blend_bg) = bufs.blend_bind_group() else {
+            return;
+        };
+        pass.set_bind_group(3, blend_bg, &[]);
+    }
     pass.set_vertex_buffer(0, bufs.vertex_buffer.slice(..));
     pass.set_index_buffer(bufs.index_buffer.slice(..), IndexFormat::Uint32);
 
@@ -4167,9 +4652,11 @@ mod tests {
             uvs: Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
             colors: Some(vec![[1.0, 0.5, 0.25, 1.0]; 4]),
             tangents: Some(vec![[1.0, 0.0, 0.0, 1.0]; 4]),
+            leaf_corners: None,
             indices: vec![0, 1, 2, 0, 2, 3],
             center: Vec3::new(offset + 5.0, 5.0, 0.0),
             radius: 7.07,
+            bounds_pad: 0.0,
         })
     }
 
@@ -4187,6 +4674,10 @@ mod tests {
         assert_eq!(size_of::<DrawIndexedIndirectArgs>(), 20);
         assert_eq!(size_of::<OuterCullUniforms>(), 208);
         assert_eq!(size_of::<OuterCullUniforms>() % 16, 0);
+        assert_eq!(size_of::<OuterTreeWindUniform>(), 64);
+        assert_eq!(size_of::<OuterTreeWindUniform>() % 16, 0);
+        assert_eq!(size_of::<OuterTerrainBlendUniform>(), 48);
+        assert_eq!(size_of::<OuterTerrainBlendUniform>() % 16, 0);
     }
 
     #[test]
@@ -4327,6 +4818,8 @@ mod tests {
                             Vec3::new(k as f32 * 50.0, cell_i as f32 * 100.0, 0.0),
                         ),
                         cast_shadow: false,
+                        blend_eligible: false,
+                        tree: None,
                     })
                     .collect();
                 let fb = state.add_cell_items(cid, Vec3::ZERO, &items, &materials);
@@ -4464,6 +4957,8 @@ mod tests {
                 material: mat_ok.clone(),
                 transform: Affine3A::IDENTITY,
                 cast_shadow: false,
+                blend_eligible: false,
+                tree: None,
             });
         }
         // Add an ineligible env-mapped item to verify material fallback classification.
@@ -4474,6 +4969,8 @@ mod tests {
             material: mat_env,
             transform: Affine3A::IDENTITY,
             cast_shadow: false,
+            blend_eligible: false,
+            tree: None,
         });
 
         let fb = state.add_cell_items(cid, Vec3::ZERO, &items, &materials);
@@ -4527,6 +5024,8 @@ mod tests {
                 material: m1,
                 transform: Affine3A::IDENTITY,
                 cast_shadow: false,
+                blend_eligible: false,
+                tree: None,
             },
             OuterSubmitItem {
                 ref_id: 2,
@@ -4535,6 +5034,8 @@ mod tests {
                 material: m2,
                 transform: Affine3A::IDENTITY,
                 cast_shadow: true,
+                blend_eligible: false,
+                tree: None,
             },
         ];
         let fb = state.add_cell_items(cid, Vec3::ZERO, &items, &materials);
@@ -4564,6 +5065,8 @@ mod tests {
             material: mat,
             transform: Affine3A::IDENTITY,
             cast_shadow: true,
+            blend_eligible: false,
+            tree: None,
         };
         let fb = state.add_active_cell_items(cid, Vec3::ZERO, &[item], &materials);
         assert!(fb.is_empty());

@@ -33,6 +33,12 @@
 @if(!PREPASS_PIPELINE && NVF_RTGI_VOLUME) import nvforever::rtgi_volume::nvf_rtgi_face;
 @if(!PREPASS_PIPELINE && (NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP) import bevy_pbr::render::mesh_view_bindings::light_probes;
 @if(!PREPASS_PIPELINE) import nvf_assets::tone_input::tony_inverse_each;
+@if(!PREPASS_PIPELINE && MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) import nvf_assets::nif_surface_bindings::{
+    LOOKUP_SUCCESS, LAND_ROUGHNESS, LAND_REFLECTANCE, MeshTerrainInputs,
+    mesh_terrain_lookup, mesh_terrain_view, mesh_terrain_shading, mesh_terrain_unlit_view,
+    mesh_terrain_diagnostic, mesh_terrain_target_colour, mesh_terrain_target_normal,
+    mesh_terrain_blend_normal, mesh_terrain_face_up,
+};
 
 enable wgpu_binding_array;
 
@@ -83,6 +89,10 @@ struct GpuCompactedDraw {
 const VERT_FLAG_HAS_UV: u32 = 1u << 0u;
 const VERT_FLAG_HAS_TANGENT: u32 = 1u << 1u;
 const VERT_FLAG_HAS_COLOR: u32 = 1u << 2u;
+const VERT_FLAG_HAS_LEAF_CORNER: u32 = 1u << 3u;
+
+const INST_FLAG_TERRAIN_BLEND: u32 = 1u << 6u;
+const INST_FLAG_TREE_WIND: u32 = 1u << 7u;
 
 const MAT_FLAG_HAS_BASE_TEX: u32 = 1u << 0u;
 const MAT_FLAG_HAS_NORMAL_TEX: u32 = 1u << 1u;
@@ -105,6 +115,19 @@ const MAT_FLAG_HAS_DEPTH_TEX: u32 = 1u << 17u;
 const MAT_FLAG_HAS_ENV_CUBE: u32 = 1u << 18u;
 const MAT_FLAG_HAS_ENV_MASK: u32 = 1u << 19u;
 const MAT_FLAG_UV_XFORM: u32 = 1u << 20u;
+const MAT_FLAG_TREE_BARK: u32 = 1u << 21u;
+const MAT_FLAG_TREE_LEAVES: u32 = 1u << 22u;
+
+struct OuterTreeWind {
+    wind: vec4<f32>,
+    previous_wind: vec4<f32>,
+    time_info: vec4<f32>,
+    frame_info: vec4<u32>,
+}
+
+const OUTER_TREE_ROCK: f32 = 0.25;
+const OUTER_TREE_FLUTTER: f32 = 0.08;
+const OUTER_TREE_TILT: f32 = 0.35;
 
 @group(2) @binding(0) var<storage, read> outer_instances: array<GpuOuterInstance>;
 @group(2) @binding(1) var<storage, read> outer_materials: array<GpuOuterMaterial>;
@@ -112,6 +135,7 @@ const MAT_FLAG_UV_XFORM: u32 = 1u << 20u;
 @group(2) @binding(3) var outer_sampler: sampler;
 @group(2) @binding(4) var outer_textures: binding_array<texture_2d<f32>>;
 @group(2) @binding(5) var outer_cubes: binding_array<texture_cube<f32>>;
+@group(2) @binding(6) var<storage, read> outer_tree_wind: OuterTreeWind;
 
 struct OuterVertexInput {
     @location(0) pos: vec3<f32>,
@@ -134,6 +158,23 @@ struct OuterVertexOutput {
     @location(6) @interpolate(flat) dither_level: i32,
     @location(7) @interpolate(flat) v_flags: u32,
     @location(8) @interpolate(flat) instance_id: u32,
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) @location(9) previous_world_position: vec3<f32>,
+}
+
+fn outer_tree_rock(
+    inst_origin: vec3<f32>,
+    scale: f32,
+    local_pos: vec3<f32>,
+    motion: vec4<f32>,
+    wind: vec4<f32>,
+    time: f32,
+) -> vec3<f32> {
+    let height = max(motion.w, 1e-4);
+    let h = clamp(local_pos.z / height, 0.0, 1.5);
+    let phase = dot(inst_origin.xz, vec2<f32>(0.0131, 0.0173));
+    let t = time * motion.y;
+    let swing = 0.5 + 0.35 * sin(t + phase) + 0.15 * sin(2.31 * t + 1.7 * phase);
+    return wind.xyz * (wind.w * OUTER_TREE_ROCK * h * h * height * scale * swing);
 }
 
 fn decode_oct_normal(packed: u32) -> vec3<f32> {
@@ -155,11 +196,12 @@ fn vertex(
     let inst = outer_instances[cd.instance_id];
 
     let pos4 = vec4<f32>(v.pos, 1.0);
-    let world_pos = vec3<f32>(
+    let base_world_pos = vec3<f32>(
         dot(inst.world_row0, pos4),
         dot(inst.world_row1, pos4),
         dot(inst.world_row2, pos4),
     );
+    var world_pos = base_world_pos;
 
     // Columns of the 3x3 linear transform from the stored 3x4 rows.
     let col0 = vec3<f32>(inst.world_row0.x, inst.world_row1.x, inst.world_row2.x);
@@ -177,7 +219,7 @@ fn vertex(
     let local_n = decode_oct_normal(v.normal_oct);
     let wn_raw = (cof0 * local_n.x + cof1 * local_n.y + cof2 * local_n.z) * det_sign;
     let wn_len_sq = dot(wn_raw, wn_raw);
-    let world_normal = select(vec3<f32>(0.0, 1.0, 0.0), wn_raw * inverseSqrt(wn_len_sq), wn_len_sq > 1e-12);
+    var world_normal = select(vec3<f32>(0.0, 1.0, 0.0), wn_raw * inverseSqrt(wn_len_sq), wn_len_sq > 1e-12);
 
     let t4 = unpack4x8snorm(v.tangent_snorm8x4);
     let t_len_sq = dot(t4.xyz, t4.xyz);
@@ -188,6 +230,75 @@ fn vertex(
     let t_hand = select(-1.0, 1.0, t4.w >= 0.0) * det_sign;
 
     let mat = outer_materials[inst.material_id];
+    let is_tree_bark = (mat.flags & MAT_FLAG_TREE_BARK) != 0u;
+    let is_tree_leaves = (mat.flags & MAT_FLAG_TREE_LEAVES) != 0u;
+    let is_tree = is_tree_bark || is_tree_leaves;
+    var prev_world_pos = base_world_pos;
+    if is_tree {
+        let inst_origin = vec3<f32>(inst.world_row0.w, inst.world_row1.w, inst.world_row2.w);
+        let tree_scale = length(col0);
+        world_pos += outer_tree_rock(
+            inst_origin,
+            tree_scale,
+            v.pos,
+            mat.env_params,
+            outer_tree_wind.wind,
+            outer_tree_wind.time_info.x,
+        );
+        if is_tree_leaves && (v.v_flags & VERT_FLAG_HAS_LEAF_CORNER) != 0u {
+            let corner_uv = unpack2x16float(v.tangent_snorm8x4);
+            let phase = dot(v.pos, vec3<f32>(311.7, 173.3, 237.1));
+            let r = sin(outer_tree_wind.time_info.x * mat.env_params.z + phase);
+            let a = outer_tree_wind.wind.w * OUTER_TREE_TILT * r;
+            let c = cos(a);
+            let sn = sin(a);
+            let corner = vec2<f32>(
+                c * corner_uv.x - sn * corner_uv.y,
+                sn * corner_uv.x + c * corner_uv.y,
+            );
+            let size = length(corner_uv);
+            let right = view.world_from_view[0].xyz;
+            let up = view.world_from_view[1].xyz;
+            world_pos += (right * corner.x + up * corner.y) * tree_scale;
+            world_pos += outer_tree_wind.wind.xyz * (outer_tree_wind.wind.w * OUTER_TREE_FLUTTER * size * tree_scale * r);
+            @if(!PREPASS_PIPELINE && NVF_CANOPY) {
+                world_normal = normalize(world_normal + (right * corner.x + up * corner.y) * (0.28 / max(size, 1.0)));
+            }
+        }
+        @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) {
+            let prev_wind = select(
+                outer_tree_wind.wind,
+                outer_tree_wind.previous_wind,
+                outer_tree_wind.frame_info.x == outer_tree_wind.frame_info.y,
+            );
+            let prev_time = outer_tree_wind.time_info.y;
+            prev_world_pos = base_world_pos + outer_tree_rock(
+                inst_origin,
+                tree_scale,
+                v.pos,
+                mat.env_params,
+                prev_wind,
+                prev_time,
+            );
+            if is_tree_leaves && (v.v_flags & VERT_FLAG_HAS_LEAF_CORNER) != 0u {
+                let corner_uv = unpack2x16float(v.tangent_snorm8x4);
+                let pv = prepass_bindings::previous_view_uniforms.view_from_world;
+                let rot = transpose(mat3x3<f32>(pv[0].xyz, pv[1].xyz, pv[2].xyz));
+                let phase = dot(v.pos, vec3<f32>(311.7, 173.3, 237.1));
+                let r = sin(prev_time * mat.env_params.z + phase);
+                let a = prev_wind.w * OUTER_TREE_TILT * r;
+                let c = cos(a);
+                let sn = sin(a);
+                let prev_corner = vec2<f32>(
+                    c * corner_uv.x - sn * corner_uv.y,
+                    sn * corner_uv.x + c * corner_uv.y,
+                );
+                prev_world_pos += (rot[0] * prev_corner.x + rot[1] * prev_corner.y) * tree_scale;
+                prev_world_pos += prev_wind.xyz * (prev_wind.w * OUTER_TREE_FLUTTER * length(corner_uv) * tree_scale * r);
+            }
+        }
+    }
+
     var clip_pos = position_world_to_clip(world_pos);
     if (mat.flags & MAT_FLAG_DECAL) != 0u {
         // Reverse-Z proportional camera-ward bias (matches `decal_bias` in both prepass and main pass).
@@ -217,6 +328,7 @@ fn vertex(
     out.dither_level = cd.dither_level;
     out.v_flags = v.v_flags;
     out.instance_id = cd.instance_id;
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) out.previous_world_position = prev_world_pos;
     return out;
 }
 
@@ -312,11 +424,11 @@ fn fragment(
         out.normal = vec4<f32>(wn * 0.5 + vec3<f32>(0.5), 1.0);
     }
     @if(MOTION_VECTOR_PREPASS) {
-        // Static outer-world geometry never moves: previous_world_position == world_position.
         let wp = vec4<f32>(in.world_position, 1.0);
+        let prev_wp = vec4<f32>(in.previous_world_position, 1.0);
         let clip_t = view.unjittered_clip_from_world * wp;
         let clip_xy = clip_t.xy / clip_t.w;
-        let prev_t = prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * wp;
+        let prev_t = prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * prev_wp;
         let prev_xy = prev_t.xy / prev_t.w;
         out.motion_vector = (clip_xy - prev_xy) * vec2<f32>(0.5, -0.5);
     }
@@ -445,6 +557,10 @@ fn fragment(
     let mip_scale = exp2(view.mip_bias);
     let ddx_uv = dpdx(in.uv) * mip_scale;
     let ddy_uv = dpdy(in.uv) * mip_scale;
+    @if(MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) let terrain_wdx = dpdx(in.world_position);
+    @if(MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) let terrain_wdy = dpdy(in.world_position);
+    @if(MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) let terrain_dx = vec2<f32>(terrain_wdx.x, -terrain_wdx.z);
+    @if(MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) let terrain_dy = vec2<f32>(terrain_wdy.x, -terrain_wdy.z);
 
     @if(OUTER_ALPHA_OR_DITHER) outer_dither(in.clip_position, in.dither_level);
 
@@ -453,9 +569,11 @@ fn fragment(
     let has_tangent = (in.v_flags & VERT_FLAG_HAS_TANGENT) != 0u;
     let has_color = (in.v_flags & VERT_FLAG_HAS_COLOR) != 0u;
     let double_sided = (mat.flags & MAT_FLAG_DOUBLE_SIDED) != 0u;
-    let is_unlit = (mat.flags & MAT_FLAG_UNLIT) != 0u;
+    var is_unlit = (mat.flags & MAT_FLAG_UNLIT) != 0u;
     let is_alpha_mask = (mat.flags & MAT_FLAG_ALPHA_MASK) != 0u;
     let is_authored = (mat.flags & MAT_FLAG_AUTHORED) != 0u;
+    let is_tree_leaves = (mat.flags & MAT_FLAG_TREE_LEAVES) != 0u;
+    let is_tree = is_tree_leaves || ((mat.flags & MAT_FLAG_TREE_BARK) != 0u);
     let is_ortho = view.clip_from_view[3].w == 1.0;
     let view_vec = pbr_functions::calculate_view(vec4<f32>(in.world_position, 1.0), is_ortho);
 
@@ -507,7 +625,7 @@ fn fragment(
     }
 
     var pbr_input: PbrInput = pbr_types::pbr_input_new();
-    pbr_input.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
+    pbr_input.flags = select(MESH_FLAGS_SHADOW_RECEIVER_BIT, 0u, is_tree_leaves);
     pbr_input.is_orthographic = is_ortho;
     pbr_input.world_position = vec4<f32>(in.world_position, 1.0);
     pbr_input.frag_coord = in.clip_position;
@@ -588,7 +706,7 @@ fn fragment(
         let desert_dndx = dpdx(pbr_input.N);
         let desert_dndy = dpdy(pbr_input.N);
         let desert_n_var = dot(desert_dndx, desert_dndx) + dot(desert_dndy, desert_dndy);
-        if !is_authored && !is_unlit && pbr_input.material.metallic < 0.05 {
+        if !is_authored && !is_unlit && !is_tree && pbr_input.material.metallic < 0.05 {
             var r_cal = pbr_input.material.perceptual_roughness;
             if (mat.flags & MAT_FLAG_SPEC_IN_NORMAL_ALPHA) != 0u && has_uv {
                 let mask_r = mix(0.94, r_cal, smoothstep(0.10, 0.85, normal_spec_alpha));
@@ -598,6 +716,57 @@ fn fragment(
             let a_filtered = sqrt(clamp(a_aa * a_aa + clamp(0.25 * desert_n_var, 0.0, 0.18), 0.002, 1.0));
             pbr_input.material.perceptual_roughness = clamp(sqrt(a_filtered), r_cal, 0.98);
             pbr_input.material.reflectance = min(pbr_input.material.reflectance, vec3<f32>(0.38));
+        }
+    }
+
+    // Mesh terrain blend (`nif_surface_bindings.wesl` @group(3)) for eligible active exterior
+    // statics, matching `nif_material.wesl:1425-1464`.
+    @if(NVF_PBR_REFLECT) var reflect_share = 1.0;
+    @if(NVF_PBR_REFLECT && ENVIRONMENT_MAP) let reflect_occ = pbr_input.diffuse_occlusion.x;
+    var terrain_emissive_keep = 1.0;
+    @if(MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) {
+        let inst_flags_tb = bitcast<u32>(outer_instances[in.instance_id].world_aabb_max.w);
+        if (inst_flags_tb & INST_FLAG_TERRAIN_BLEND) != 0u {
+            let terrain_view = mesh_terrain_view(0u);
+            let terrain_unlit = mesh_terrain_unlit_view(terrain_view);
+            let terrain_inputs = MeshTerrainInputs(
+                distance(view.world_position, in.world_position),
+                terrain_dx,
+                terrain_dy,
+                view.mip_bias,
+                mesh_terrain_shading(0u),
+                mesh_terrain_face_up(terrain_wdx, terrain_wdy, pbr_input.world_normal),
+            );
+            let terrain = mesh_terrain_lookup(0u, in.world_position, pbr_input.world_normal, terrain_inputs);
+            if terrain_unlit {
+                pbr_input.material.base_color = vec4<f32>(
+                    mesh_terrain_diagnostic(terrain_view, terrain, pbr_input.material.base_color.rgb),
+                    pbr_input.material.base_color.a,
+                );
+                pbr_input.material.flags = (pbr_input.material.flags | pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) & ~pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+                is_unlit = true;
+                terrain_emissive_keep = 0.0;
+            } else if terrain_view == 3u {
+                pbr_input.material.base_color = vec4<f32>(
+                    mesh_terrain_diagnostic(terrain_view, terrain, pbr_input.material.base_color.rgb),
+                    pbr_input.material.base_color.a,
+                );
+            } else if terrain.status == LOOKUP_SUCCESS && terrain.weight > 0.0 {
+                let w = terrain.weight;
+                pbr_input.material.base_color = vec4<f32>(
+                    mix(pbr_input.material.base_color.rgb, mesh_terrain_target_colour(terrain), w),
+                    pbr_input.material.base_color.a,
+                );
+                if mesh_terrain_shading(0u) == 1u {
+                    pbr_input.N = mesh_terrain_blend_normal(pbr_input.N, mesh_terrain_target_normal(terrain), w);
+                    pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, LAND_ROUGHNESS, w);
+                    pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(LAND_REFLECTANCE), w);
+                    pbr_input.material.metallic = mix(pbr_input.material.metallic, 0.0, w);
+                    terrain_emissive_keep = 1.0 - w;
+                    pbr_input.diffuse_occlusion = mix(pbr_input.diffuse_occlusion, vec3<f32>(1.0), w);
+                    @if(NVF_PBR_REFLECT) reflect_share = 1.0 - w;
+                }
+            }
         }
     }
 
@@ -614,8 +783,7 @@ fn fragment(
         }
     }
     @if(NVF_PBR_REFLECT && ENVIRONMENT_MAP) {
-        let reflect_occ = pbr_input.diffuse_occlusion.x;
-        let reflect_weight = select(0.0, reflect_occ, is_authored && outer_view_has_cube());
+        let reflect_weight = select(0.0, reflect_occ * reflect_share, is_authored && outer_view_has_cube());
         pbr_input.specular_occlusion = pbr_input.specular_occlusion * reflect_weight;
     }
 
@@ -628,7 +796,33 @@ fn fragment(
     }
     let emissive_scale = select(outer_view_emissive_scale(), 1.0, (mat.flags & MAT_FLAG_EMISSIVE_BYPASS) != 0u);
     let e_scaled = emissive.rgb * emissive_scale;
-    pbr_input.material.emissive = vec4<f32>(e_scaled * pbr_input.material.base_color.rgb, mat.emissive_exposure_weight);
+    pbr_input.material.emissive = vec4<f32>(e_scaled * pbr_input.material.base_color.rgb * terrain_emissive_keep, mat.emissive_exposure_weight);
+
+    // Leaf cards take the sun's shadow outside the rocking crown sphere (matches `tree.wesl:269-275`).
+    @if(NVF_CROWN_SHADOW) {
+        if is_tree_leaves && mat.env_how.w > 0.0 {
+            let inst_c = outer_instances[in.instance_id];
+            let crown_local = mat.env_how.xyz;
+            let crown_p4 = vec4<f32>(crown_local, 1.0);
+            let crown_world = vec3<f32>(
+                dot(inst_c.world_row0, crown_p4),
+                dot(inst_c.world_row1, crown_p4),
+                dot(inst_c.world_row2, crown_p4),
+            );
+            let inst_origin = vec3<f32>(inst_c.world_row0.w, inst_c.world_row1.w, inst_c.world_row2.w);
+            let col0 = vec3<f32>(inst_c.world_row0.x, inst_c.world_row1.x, inst_c.world_row2.x);
+            let tree_scale = length(col0);
+            let centre = crown_world + outer_tree_rock(
+                inst_origin,
+                tree_scale,
+                crown_local,
+                mat.env_params,
+                outer_tree_wind.wind,
+                outer_tree_wind.time_info.x,
+            );
+            pbr_input.nvf_crown = vec4<f32>(centre, mat.env_how.w * tree_scale);
+        }
+    }
 
     @if((NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP) {
         if is_authored && outer_view_has_cube() {

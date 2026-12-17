@@ -279,13 +279,17 @@ pub struct ShadowCullView {
     pub flags: [u32; 4],
 }
 
-/// 80-byte draw uniform matching `ShadowDrawUniforms` in `static_shadow_draw.wgsl`.
+/// 112-byte draw uniform matching `ShadowDrawUniforms` in `static_shadow_draw.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ShadowDrawUniforms {
     pub clip_from_world: [[f32; 4]; 4],
     /// `x`: `is_directional`, `y`: `emulate_unclipped_depth`, `z, w`: unused.
     pub flags: [u32; 4],
+    /// Shadow light view `+X` (right) basis vector in Bevy world space (for SpeedTree leaf cards).
+    pub view_right: [f32; 4],
+    /// Shadow light view `+Y` (up) basis vector in Bevy world space (for SpeedTree leaf cards).
+    pub view_up: [f32; 4],
 }
 
 #[inline]
@@ -812,6 +816,7 @@ fn static_shadow_cull_batch_hook(
             params,
             flags: [packed_flags, 0, 0, 0],
         });
+        let wfv = extracted_light_view.world_from_view.to_matrix();
         draw_uniforms.push(ShadowDrawUniforms {
             clip_from_world: clip_from_world.to_cols_array_2d(),
             flags: [
@@ -820,6 +825,8 @@ fn static_shadow_cull_batch_hook(
                 0,
                 0,
             ],
+            view_right: wfv.x_axis.to_array(),
+            view_up: wfv.y_axis.to_array(),
         });
         active_input_indices.push(input_idx);
     }
@@ -1007,7 +1014,7 @@ mod tests {
         assert_eq!(size_of::<ShadowCullView>(), 144);
         assert_eq!(size_of::<ShadowCullView>() % 16, 0);
 
-        assert_eq!(size_of::<ShadowDrawUniforms>(), 80);
+        assert_eq!(size_of::<ShadowDrawUniforms>(), 112);
         assert_eq!(size_of::<ShadowDrawUniforms>() % 16, 0);
         assert!(size_of::<ShadowDrawUniforms>() <= 256);
     }
@@ -1123,9 +1130,11 @@ mod tests {
             uvs: Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
             colors: None,
             tangents: None,
+            leaf_corners: None,
             indices: vec![0, 1, 2, 0, 2, 3],
             center: Vec3::new(25.0, 25.0, 0.0),
             radius: 35.35,
+            bounds_pad: 0.0,
         });
         let tex_opaque = images.add(Image::default());
         let tex_alpha = images.add(Image::default());
@@ -1150,6 +1159,8 @@ mod tests {
                     material: mat_opaque.clone(),
                     transform: Affine3A::IDENTITY,
                     cast_shadow: true,
+                    blend_eligible: false,
+                    tree: None,
                 },
                 OuterSubmitItem {
                     ref_id: 1002,
@@ -1158,6 +1169,8 @@ mod tests {
                     material: mat_alpha.clone(),
                     transform: Affine3A::from_translation(Vec3::new(100.0, 0.0, 0.0)),
                     cast_shadow: true,
+                    blend_eligible: false,
+                    tree: None,
                 },
             ];
             let fb = gpu.add_shadow_only_cell_items(cid, Vec3::ZERO, &items, &materials);
@@ -1255,9 +1268,11 @@ mod tests {
             uvs: None,
             colors: None,
             tangents: None,
+            leaf_corners: None,
             indices: vec![0, 1, 2],
             center: Vec3::ZERO,
             radius: 10.0,
+            bounds_pad: 0.0,
         });
 
         let cid = {
@@ -1270,6 +1285,8 @@ mod tests {
                 material: mat,
                 transform: Affine3A::IDENTITY,
                 cast_shadow: true,
+                blend_eligible: false,
+                tree: None,
             };
             assert!(gpu.add_shadow_only_cell_items(cid, Vec3::ZERO, &[item], &materials).is_empty());
             cid

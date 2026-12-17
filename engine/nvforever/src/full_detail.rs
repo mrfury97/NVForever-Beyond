@@ -904,7 +904,7 @@ fn spawn_refs(
         let mut kept = Kept { refs: &mut sp.kept, trees: &mut sp.trees_kept };
         let prev_len = sp.batch_items.len();
         let batch_out = sp.enable_batch.then_some(&mut sp.batch_items);
-        match spawn_ring_ref(commands, ctx, target, &mut kept, r, models, emittance, trees, ring, batch_out) {
+        match spawn_ring_ref(commands, ctx, target, &mut kept, r, models, emittance, trees, ring, batch_out, outer_gpu.as_deref_mut(), &mut sp.outer_cell, ring_casts) {
             Spawned::Done => {
                 if sp.batch_items.len() > prev_len {
                     sp.batch_refs.resize(sp.batch_items.len(), r);
@@ -952,6 +952,8 @@ fn spawn_refs(
                         material: item.material.clone(),
                         transform: item.transform,
                         cast_shadow: item.cast_shadow,
+                        blend_eligible: false,
+                        tree: None,
                     });
                     submit_orig.push(item);
                 } else {
@@ -1002,6 +1004,8 @@ fn spawn_refs(
                             material: item.material.clone(),
                             transform: item.transform,
                             cast_shadow: true,
+                            blend_eligible: false,
+                            tree: None,
                         });
                         shadow_rem_indices.push(ri);
                     }
@@ -1078,7 +1082,7 @@ enum Spawned {
 /// keeps for it. Never prepares a model on this thread: one not prepared yet is asked of
 /// the worker threads and the reference waits ([`Spawned::Later`]).
 #[allow(clippy::too_many_arguments)]
-fn spawn_ring_ref(commands: &mut Commands, ctx: &RefCtx, sp: Target, kept: &mut Kept, r: u32, models: &mut ModelCtx, emittance: &mut EmittanceState, trees: &mut crate::tree::TreeCtx, ring: &mut FullDetailRing, batch_out: Option<&mut Vec<crate::static_batch::BatchItem>>) -> Spawned {
+fn spawn_ring_ref(commands: &mut Commands, ctx: &RefCtx, sp: Target, kept: &mut Kept, r: u32, models: &mut ModelCtx, emittance: &mut EmittanceState, trees: &mut crate::tree::TreeCtx, ring: &mut FullDetailRing, batch_out: Option<&mut Vec<crate::static_batch::BatchItem>>, outer_gpu: Option<&mut OuterWorldGpuState>, outer_cell: &mut Option<OuterCellId>, ring_casts: bool) -> Spawned {
     let world = ctx.world;
     let Some(p) = world.index.placement(world.lo, world.schema, r) else { return Spawned::Done };
     let enabled = world.enabled(&p, 0);
@@ -1109,7 +1113,7 @@ fn spawn_ring_ref(commands: &mut Commands, ctx: &RefCtx, sp: Target, kept: &mut 
         if !crate::treelod::distant_tree_ref(&p, &base, enabled) {
             return Spawned::Done;
         }
-        return match spawn_ring_tree(commands, ctx, sp, r, &p, &base, rt, models, trees, ring) {
+        return match spawn_ring_tree(commands, ctx, sp, r, &p, &base, rt, models, trees, ring, outer_gpu, outer_cell, ring_casts) {
             Some(true) => Spawned::Done,
             Some(false) => {
                 *kept.trees = true;
@@ -1192,7 +1196,7 @@ pub fn drawn_for_enable_state(enabled: bool, deleted: bool, simulated: bool) -> 
 /// a TREE base the loaded cells have not built is waited for [`TREE_WAIT_SECS`], then
 /// built here, [`TREE_BUILDS_PER_FRAME`] at most.
 #[allow(clippy::too_many_arguments)]
-fn spawn_ring_tree(commands: &mut Commands, ctx: &RefCtx, sp: Target, r: u32, p: &Placement, base: &BaseObject, rt: Affine3A, models: &mut ModelCtx, trees: &mut crate::tree::TreeCtx, ring: &mut FullDetailRing) -> Option<bool> {
+fn spawn_ring_tree(commands: &mut Commands, ctx: &RefCtx, sp: Target, r: u32, p: &Placement, base: &BaseObject, rt: Affine3A, models: &mut ModelCtx, trees: &mut crate::tree::TreeCtx, ring: &mut FullDetailRing, outer_gpu: Option<&mut OuterWorldGpuState>, outer_cell: &mut Option<OuterCellId>, ring_casts: bool) -> Option<bool> {
     if !trees.built(base.form_id) {
         let first = *ring.tree_waits.entry(base.form_id).or_insert(ctx.now);
         if ctx.now - first < TREE_WAIT_SECS || ctx.tree_builds.get() >= TREE_BUILDS_PER_FRAME {
@@ -1203,7 +1207,30 @@ fn spawn_ring_tree(commands: &mut Commands, ctx: &RefCtx, sp: Target, r: u32, p:
     ring.tree_waits.remove(&base.form_id);
     let tag = (nvf_play::RefVisual(r), nvf_play::DrawOnly);
     let shapes = if let Some(v) = trees.visual(ctx.world, base.form_id, models) {
-        crate::tree::spawn(commands, sp.entity, &v, Mat4::from(rt), tag)
+        let mut handled_gpu = false;
+        if let Some(gpu) = outer_gpu.filter(|g| g.enabled()) {
+            let needs_cpu_shadow = ring_casts && !gpu.static_shadows_enabled();
+            if !needs_cpu_shadow {
+                if let Some(submit_items) = crate::tree::gpu_submit_items(r, &v, rt, ring_casts) {
+                    if outer_cell.is_none() {
+                        *outer_cell = gpu.alloc_cell();
+                    }
+                    if let Some(cid) = *outer_cell {
+                        let fb = gpu.add_cell_items(cid, sp.origin, &submit_items, &models.materials);
+                        let rt_mat = Mat4::from(rt);
+                        for fi in fb {
+                            crate::tree::spawn_part(commands, sp.entity, &v, fi, rt_mat, tag);
+                        }
+                        handled_gpu = true;
+                    }
+                }
+            }
+        }
+        if handled_gpu {
+            v.parts.len()
+        } else {
+            crate::tree::spawn(commands, sp.entity, &v, Mat4::from(rt), tag)
+        }
     } else if let Some((mesh, mat)) = world::billboard(ctx.world, base.form_id, models) {
         let at = Vec3::from_array(p.position) - sp.origin;
         let t = Transform::from_translation(at).with_scale(Vec3::splat(p.scale));

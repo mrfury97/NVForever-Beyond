@@ -3137,8 +3137,37 @@ fn spawn_ref(
         // tree's billboard as one upright quad turned towards the camera. The
         // billboard drops the reference's rotation: it has no facing of its own.
         if let Some(v) = trees.visual(world, base.form_id, models) {
-            let rt = Mat4::from(to_cell * ref_affine(&p));
-            stats.shapes += crate::tree::spawn(commands, cell_e, &v, rt, RefVisual(r));
+            let rt_aff = to_cell * ref_affine(&p);
+            let mut handled_gpu = false;
+            if p.enable_parent.is_none()
+                && hide.is_empty()
+                && !p.deleted()
+                && crate::outer_world_gpu::active_world_gpu_enabled()
+            {
+                if let (Some((outer_gpu, tracker, _)), Some(submit_items)) = (
+                    shadow_gpu.as_mut(),
+                    crate::tree::gpu_submit_items(r, &v, rt_aff, true),
+                ) {
+                    if let Some(cid) = tracker.get_or_alloc(commands, cell_e, outer_gpu) {
+                        let fb = outer_gpu.add_active_cell_items(
+                            cid,
+                            origin,
+                            &submit_items,
+                            &models.materials,
+                        );
+                        let rt = Mat4::from(rt_aff);
+                        for fi in fb {
+                            crate::tree::spawn_part(commands, cell_e, &v, fi, rt, RefVisual(r));
+                        }
+                        stats.shapes += v.parts.len();
+                        handled_gpu = true;
+                    }
+                }
+            }
+            if !handled_gpu {
+                let rt = Mat4::from(rt_aff);
+                stats.shapes += crate::tree::spawn(commands, cell_e, &v, rt, RefVisual(r));
+            }
             stats.refs_speedtree += 1;
             return;
         }
@@ -3265,10 +3294,15 @@ fn spawn_ref(
                         let mut main_submit_map = Vec::new();
                         let mut shadow_submit = Vec::new();
                         let mut shadow_submit_map = Vec::new();
+                        static CONTINUITY_AID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                        let continuity_aid = *CONTINUITY_AID.get_or_init(|| {
+                            std::env::var_os("NVF_PLAY_TEST_MESH_BLEND_CONTINUITY").is_some()
+                        });
                         for (ci, item) in collected.iter().enumerate() {
                             if item.is_transparent {
                                 continue;
                             }
+                            let gpu_blend = item.blend_eligible && active_batch.is_some();
                             let submit_item = crate::outer_world_gpu::OuterSubmitItem {
                                 ref_id: r,
                                 mesh_id: item.mesh.id(),
@@ -3278,12 +3312,18 @@ fn spawn_ref(
                                 // Active 5x5 / interior static shapes cast at all radii;
                                 // directional small-caster texel culling runs on GPU.
                                 cast_shadow: true,
+                                blend_eligible: gpu_blend,
+                                tree: None,
                             };
-                            let needs_blend = item.blend_eligible
-                                && active_batch.is_some()
+                            // Keep ECS `BlendShape` road witnesses only when the ECS continuity
+                            // probe test aid (`NVF_PLAY_TEST_MESH_BLEND_CONTINUITY`) is active;
+                            // otherwise active exterior statics stay entity-less on `OuterWorldGpu`
+                            // and perform identical terrain blending via `@group(3)`.
+                            let keep_ecs_for_continuity = continuity_aid
+                                && gpu_blend
                                 && crate::mesh_terrain_blend::recording();
                             if use_active_main_gpu
-                                && !needs_blend
+                                && !keep_ecs_for_continuity
                                 && models
                                     .materials
                                     .get(&item.material)
@@ -3322,6 +3362,8 @@ fn spawn_ref(
                                                 material: item.material.clone(),
                                                 transform: item.transform,
                                                 cast_shadow: true,
+                                                blend_eligible: false,
+                                                tree: None,
                                             });
                                             shadow_submit_map.push(ci);
                                         }

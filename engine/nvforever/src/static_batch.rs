@@ -891,9 +891,11 @@ mod tests {
             uvs: with_uv.then(|| vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
             colors: None,
             tangents: with_tangent.then(|| vec![[1.0, 0.0, 0.0, 1.0]; 3]),
+            leaf_corners: None,
             indices: vec![0, 1, 2],
             center: Vec3::new(3.33, 3.33, 0.0),
             radius: 7.07,
+            bounds_pad: 0.0,
         })
     }
 
