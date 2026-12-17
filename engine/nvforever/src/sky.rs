@@ -3353,6 +3353,7 @@ pub fn update_clouds(
     mut logged: Local<Option<u32>>,
     photo: Option<Res<nvf_play::photo_mode::PhotoMode>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::sky_clouds");
     let Ok(cam_t) = cam.single() else { return };
     // Photo mode holding the view (co-op): the clouds follow the camera and stand still.
     if photo.is_some_and(|p| p.holds_view()) {
@@ -3449,6 +3450,7 @@ pub fn update_night_sky(
     mut last: Local<Option<(f32, f32)>>,
     (photo, mut last_cam): (Option<Res<nvf_play::photo_mode::PhotoMode>>, Local<Option<Vec3>>),
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::sky_night");
     let Ok(cam_t) = cam.single() else { return };
     let cam_pos = cam_t.translation;
     let moved = cam_pos - last_cam.unwrap_or(cam_pos);
@@ -3749,6 +3751,7 @@ pub fn update_sky(
     ),
     mut last_fair_sun: Local<([f32; 2], Option<[f32; 6]>)>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::sky");
     let _timed = crate::codemod_probe::Timed::new(crate::codemod_probe::K::SkyNs);
     crate::codemod_probe::add(crate::codemod_probe::K::SkyPasses, 1);
     let tuning_changed = fog_tuning.as_ref().is_some_and(|t| t.is_changed()) || sky_tuning.as_ref().is_some_and(|t| t.is_changed());

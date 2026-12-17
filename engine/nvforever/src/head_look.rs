@@ -522,6 +522,7 @@ pub(crate) fn track(
     bridge: Option<Res<nvf_play::codemod_p4a::Phase4aBridge>>,
     mut frame: Option<ResMut<nvf_play::codemod_p4a::MotionFrame>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::head_look");
     let t0 = std::time::Instant::now();
     let dt = time.delta_secs();
     let cam = camera.iter().next().map(|g| g.translation());

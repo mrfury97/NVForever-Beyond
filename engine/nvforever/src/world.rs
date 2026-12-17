@@ -540,6 +540,7 @@ pub fn stream(
     loading: Option<Res<nvf_play::loading::Loading>>,
     children: Query<&Children>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::world_stream");
     // A handoff's new run loads nothing while the old run still holds its game.
     if !crate::handoff::old_run_gone() {
         return;
@@ -2188,6 +2189,7 @@ pub fn face_billboards(
     camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
     mut trees: Query<(&mut Transform, &GlobalTransform), With<TreeBillboard>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::face_billboards");
     let Ok(cam) = camera.single() else { return };
     let eye = bevy_to_game(cam.translation());
     for (t, g) in &mut trees {
@@ -2216,6 +2218,7 @@ pub fn face_camera(
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::face_camera");
     let Ok(cam) = camera.single() else { return };
     // An entity's place in the world from this frame's transforms: the propagated ones
     // are a frame old (the camera has moved since) and missing for what was spawned
@@ -4110,6 +4113,7 @@ pub fn draw_waiting_actors(
     mut parts: ResMut<ActorParts>,
     mut models: ModelCtx,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::waiting_actors");
     let mut staged = staged.filter(|s| !s.0.waiting.is_empty());
     if streamer.waiting.is_empty() && staged.is_none() {
         return;

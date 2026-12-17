@@ -40,6 +40,7 @@ pub fn update(
     mut models: ModelCtx,
     mut emittance: ResMut<EmittanceState>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::imposters");
     let (Ok(root), Ok(cam)) = (root.single(), camera.single()) else { return };
     let g = bevy_to_game(cam.translation());
     let regions: Vec<usize> = if streamer.interior.is_some() {

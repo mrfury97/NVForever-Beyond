@@ -3507,6 +3507,7 @@ fn stream(
     loading: Option<Res<crate::loading::Loading>>,
     mut phys: ResMut<PhysState>,
 ) {
+    let _probe_span = bevy::log::info_span!("upd::play_phys_stream").entered();
     let t0 = Instant::now();
     let playing = phys.player.is_some();
     let feet = phys.player.as_ref().map_or(player.feet, |c| c.feet);
@@ -3612,6 +3613,7 @@ fn step_staged(
     mut sim: ResMut<SimState>,
     mut staged: ResMut<StagedPhys>,
 ) {
+    let _probe_span = bevy::log::info_span!("upd::play_phys_staged").entered();
     let Some(s) = staged.0.as_deref_mut() else { return };
     if *state.get() != crate::PlayState::Playing {
         return;

@@ -2058,6 +2058,7 @@ fn shadow_lights(
     (mut removed, every, twins, staged, rt_slotted): Sweep,
     mut logged: Local<Option<Logged>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::light_shadows");
     let _timed = Timed::start(0);
     let tune = tuning(settings.choice).map(|t| {
         let lt = lt_tuning.as_deref().copied().unwrap_or_default();

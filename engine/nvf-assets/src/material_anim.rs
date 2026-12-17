@@ -368,6 +368,7 @@ pub fn bind_rig_materials(
 /// Pose the materials of rigs playing their idle clip at its time (or dark), and fade
 /// those that fade.
 pub fn animate_rig_materials(mut rigs: Query<(&Playing, &mut RigMaterials)>, mut drawing: RigMaterialDrawing) {
+    let _probe_span = bevy::log::info_span!("upd::material_anim").entered();
     for (p, mut rig) in &mut rigs {
         if rig.idle.is_empty() && rig.fade >= 1.0 {
             continue;

@@ -354,6 +354,7 @@ pub(crate) fn place(
         Option<Res<nvf_play::codemod_p4a::Phase4aBridge>>,
     ),
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::foot_ik");
     let t0 = std::time::Instant::now();
     let ease = 1.0 - (-EASE_RATE * time.delta_secs()).exp();
     let cam_pair = camera.iter().next();

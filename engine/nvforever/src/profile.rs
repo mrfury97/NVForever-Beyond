@@ -267,6 +267,30 @@ pub fn probe_active() -> bool {
     PROBE_SPAN_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Zero-cost release-mode scope timer for F9 Deep Probe sub-stages (`upd::*`, `rgraph::*`).
+/// When Deep Probe is inactive, compiles down to a single relaxed atomic load (`probe_active()`).
+pub struct ProbeScope {
+    key: &'static str,
+    started: Option<Instant>,
+}
+
+impl ProbeScope {
+    #[inline]
+    pub fn enter(key: &'static str) -> Self {
+        let started = probe_active().then(Instant::now);
+        Self { key, started }
+    }
+}
+
+impl Drop for ProbeScope {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(t0) = self.started {
+            record_probe_span(self.key, t0.elapsed().as_secs_f64());
+        }
+    }
+}
+
 /// Records a lightweight release-mode stage timing (e.g. `schedule::Update`, `render::Prepare`)
 /// directly into the F9 Performance Probe's current-frame accumulator. Zero cost when idle.
 #[inline]

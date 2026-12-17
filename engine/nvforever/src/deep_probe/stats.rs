@@ -204,6 +204,12 @@ pub fn classify_subsystem(span: &str) -> &'static str {
     if span.starts_with("post::") {
         return "PostUpdate Sub-Stages";
     }
+    if span.starts_with("upd::") {
+        return "Update Sub-Stages";
+    }
+    if span.starts_with("rgraph::") {
+        return "RenderGraph Sub-Stages";
+    }
     if span.starts_with("schedule::") {
         return "Main Schedule (Release)";
     }
@@ -1053,11 +1059,15 @@ pub fn stage_rows_from_totals(
     stages.sort_by(|a, b| b.avg_ms.total_cmp(&a.avg_ms));
 
     // Compute Share% over frame-blocking top-level work only so off-frame background pools
-    // and `post::*` sub-stage timers (already inside `schedule::PostUpdate`) never distort Share%.
+    // and sub-stage timers (`post::*`, `upd::*`, `rgraph::*`, already inside `schedule::PostUpdate`,
+    // `schedule::Update`, or `render::Render`) never distort Share%.
     const POST_SUB: &str = "PostUpdate Sub-Stages";
+    const UPD_SUB: &str = "Update Sub-Stages";
+    const RGRAPH_SUB: &str = "RenderGraph Sub-Stages";
+    let is_sub_stage = |name: &str| matches!(name, POST_SUB | UPD_SUB | RGRAPH_SUB);
     let sub_sum: f64 = sub_map
         .iter()
-        .filter(|(&name, _)| name != WORKER_SUBSYSTEM && name != POST_SUB)
+        .filter(|(&name, _)| name != WORKER_SUBSYSTEM && !is_sub_stage(name))
         .map(|(_, v)| v.0)
         .sum::<f64>()
         .max(0.0001);
@@ -1067,7 +1077,7 @@ pub fn stage_rows_from_totals(
             name: name.to_string(),
             avg_ms,
             max_ms,
-            pct: if name == WORKER_SUBSYSTEM || name == POST_SUB {
+            pct: if name == WORKER_SUBSYSTEM || is_sub_stage(name) {
                 0.0
             } else {
                 (avg_ms / sub_sum) * 100.0
@@ -1076,7 +1086,15 @@ pub fn stage_rows_from_totals(
         })
         .collect();
     subsystems.sort_by(|a, b| {
-        let rank = |n: &str| if n == WORKER_SUBSYSTEM { 2 } else if n == POST_SUB { 1 } else { 0 };
+        let rank = |n: &str| {
+            if n == WORKER_SUBSYSTEM {
+                2
+            } else if is_sub_stage(n) {
+                1
+            } else {
+                0
+            }
+        };
         rank(&a.name)
             .cmp(&rank(&b.name))
             .then_with(|| b.avg_ms.total_cmp(&a.avg_ms))
@@ -1118,6 +1136,8 @@ mod tests {
         assert_eq!(classify_subsystem("schedule::Update"), "Main Schedule (Release)");
         assert_eq!(classify_subsystem("schedule::ExtractWait"), "Render Sync / Extract Wait");
         assert_eq!(classify_subsystem("render::Prepare"), "Render Thread (Release)");
+        assert_eq!(classify_subsystem("upd::locomotion_drive"), "Update Sub-Stages");
+        assert_eq!(classify_subsystem("rgraph::Submit"), "RenderGraph Sub-Stages");
     }
 
     #[test]
@@ -1125,13 +1145,19 @@ mod tests {
         let mut totals = HashMap::new();
         totals.insert("schedule::Update".to_string(), (0.040, 10));
         totals.insert("schedule::PostUpdate".to_string(), (0.060, 10));
+        totals.insert("upd::locomotion_drive".to_string(), (0.025, 10));
+        totals.insert("rgraph::Submit".to_string(), (0.030, 10));
         totals.insert("sfx::decode [worker]".to_string(), (0.500, 10));
         let peaks = HashMap::new();
         let (_stages, subs) = stage_rows_from_totals(&totals, &peaks, 10, 10.0);
         let main = subs.iter().find(|s| s.name == "Main Schedule (Release)").unwrap();
         let worker = subs.iter().find(|s| s.name == WORKER_SUBSYSTEM).unwrap();
-        assert!((main.pct - 100.0).abs() < 0.01, "worker must not dilute frame-blocking share");
+        let upd_sub = subs.iter().find(|s| s.name == "Update Sub-Stages").unwrap();
+        let rg_sub = subs.iter().find(|s| s.name == "RenderGraph Sub-Stages").unwrap();
+        assert!((main.pct - 100.0).abs() < 0.01, "worker and sub-stages must not dilute frame-blocking share");
         assert_eq!(worker.pct, 0.0);
+        assert_eq!(upd_sub.pct, 0.0);
+        assert_eq!(rg_sub.pct, 0.0);
         assert_eq!(subs.last().unwrap().name, WORKER_SUBSYSTEM, "worker bucket sorts below frame-blocking work");
     }
 

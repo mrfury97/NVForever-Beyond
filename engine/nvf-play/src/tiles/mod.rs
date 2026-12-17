@@ -780,6 +780,7 @@ fn write(
     mut mods_entry: ResMut<crate::pause::ModsEntry>,
     mut start_names: Local<mods::KeptNames>,
 ) {
+    let _probe_span = bevy::log::info_span!("upd::play_tiles").entered();
     let Some(rt) = script.rt.as_mut() else { return };
     let before = counts_on().then(|| rt.game.ui_tree.trait_write_counts());
     // T15a: the prompt over the container, barter, inventory and recipe menus builds
@@ -946,6 +947,7 @@ fn write_tutorial(
     if !switch.tutorial {
         return;
     }
+    let _probe_span = bevy::log::info_span!("upd::play_tiles").entered();
     let Some(rt) = script.rt.as_mut() else { return };
     let game = &mut rt.game;
     let open = game.ui_files.is_some() && game.menu == Some(fnv_game::game::menus::TUTORIAL);
@@ -1052,6 +1054,7 @@ fn write_container(
         let info = m.selected_row(m.focus).map(|r| crate::pipboy::items::info_of(r, combat.as_deref(), sim.bypass_change_detection(), forms.as_mut(), Some(script.bypass_change_detection())));
         container_menu::Snapshot::of(m, info.as_ref(), note, hint)
     });
+    let _probe_span = bevy::log::info_span!("upd::play_tiles").entered();
     let Some(rt) = script.rt.as_mut() else { return };
     let ui = &mut rt.game.ui_tree;
     let mut told = false;
@@ -1087,6 +1090,7 @@ fn write_container(
 /// (`fnv_game::ui_gradients`, task T9).
 #[allow(clippy::too_many_arguments)]
 fn update(mut script: ResMut<ScriptState>, time: Res<Time<Real>>, mut fonts: draw::FontKit, mut wait_check: ResMut<input::WaitSliderCheck>, mut tutorial_check: ResMut<TutorialScrollCheck>, mut container: ResMut<container_menu::ContainerTiles>, mut barter: ResMut<barter_menu::BarterTiles>, mut recipe: ResMut<recipe_menu::RecipeTiles>, mut traits: ResMut<trait_menu::TraitTiles>, mut tags: ResMut<tag_menu::TagTiles>) {
+    let _probe_span = bevy::log::info_span!("upd::play_tiles").entered();
     let Some(rt) = script.rt.as_mut() else { return };
     rt.game.ui_gradients.step(&mut rt.game.ui_tree, f64::from(time.delta_secs()));
     if rt.game.ui_files.is_some() {

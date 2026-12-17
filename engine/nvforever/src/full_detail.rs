@@ -629,6 +629,7 @@ pub fn stream(
     children: Query<&Children>,
     mut trees: crate::tree::TreeCtx,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::full_detail");
     let ring = &mut *ring;
     let choice = graphics.full_detail;
     if choice.radius() == 0 && ring.radius == 0 && ring.cells.is_empty() && ring.spawning.is_empty() && ring.dying.is_empty() {
@@ -1260,6 +1261,7 @@ pub fn fade_ring(
     casters: Query<(Has<NotShadowCaster>, Has<RingNoShadow>), With<Mesh3d>>,
     rigs: Query<(), (With<nvf_assets::anim_play::Playing>, With<nvf_play::DrawOnly>)>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::full_detail_fade");
     if ring.cells.is_empty() && ring.retired_now.is_empty() {
         return;
     }

@@ -599,6 +599,7 @@ impl Evaluator {
             return self.fallback();
         };
 
+        let _probe = crate::profile::ProbeScope::enter("rgraph::Dlss");
         // 1. The options for this frame and the render size within DLSS's range.
         let key = Key { quality: frame.quality, output: frame.output_size, hdr: sizing::hdr_format(frame.target.main_texture_format()) };
         let Some(options) = self.options.as_mut().filter(|o| o.key.key == key) else {

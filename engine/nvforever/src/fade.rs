@@ -115,6 +115,7 @@ pub(crate) type Fading = Or<(
 /// faded in fully drops its fade and strips [`VisibilityRange`] from its meshes so they
 /// leave `check_visibility_ranges` and return to Early-Z pipelines.
 pub fn fade_cells(mut commands: Commands, mut streamer: ResMut<Streamer>, children: Query<&Children>, meshes: Query<(), Fading>) {
+    let _probe = crate::profile::ProbeScope::enter("upd::fade_cells");
     let Streamer { fades, loaded, .. } = &mut *streamer;
     fades.retain(|c, f| {
         let Some(&cell) = loaded.get(c) else { return false };

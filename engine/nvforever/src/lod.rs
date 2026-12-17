@@ -1005,6 +1005,7 @@ pub fn update_lod(
     mut contents: ResMut<BlockContents>,
     sky: Option<Res<crate::sky::SkyState>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::lod_update");
     if !lod.enabled {
         return;
     }

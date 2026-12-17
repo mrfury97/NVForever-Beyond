@@ -203,6 +203,7 @@ pub fn main_opaque_pass_3d(
     pipeline_cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
+    let _nvf_opaque_span = bevy_log::info_span!("rgraph::MainOpaque").entered();
     let view_entity = view.entity();
 
     let (
