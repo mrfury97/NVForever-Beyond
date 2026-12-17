@@ -841,7 +841,12 @@ fn draw(
     target: Res<Target>,
     sim: Res<SimState>,
     (combat, hostile, bar, camera, time, dynamic, control): (Option<Res<crate::combat::Combat>>, Option<Res<crate::hud_target::AimHostile>>, Option<Res<crate::hud_target::HudTarget>>, Query<&Projection, With<crate::PlayerCamera>>, Res<Time>, Option<Res<DynamicCrosshair>>, Option<Res<crate::control::PlayerControl>>),
-    (mut spread, mut tile_logged): (Local<f32>, Local<Option<bool>>),
+    (mut spread, mut tile_logged, mut ui_supp_cache, mut words_key): (
+        Local<f32>,
+        Local<Option<bool>>,
+        Local<Option<((u64, u64, u64, bool), (bool, bool))>>,
+        Local<Option<(look::Shown, CrosshairStyle, bool)>>,
+    ),
     mut logged: Local<(bool, i32, bool, Option<String>, Option<bool>, Option<String>, Option<CrosshairStyle>, Option<bool>)>,
     (locks, bindings, creator, sights, scope, driven, kill_cam, tweaks, vats): (
         Option<Res<ControlLocks>>,
@@ -1017,15 +1022,34 @@ fn draw(
         logged.6 = Some(style);
     }
     // What the crosshair is now (module notes, `look::shown`): one line when it changes.
-    let words = look::words(plain, style, situation.gun);
-    if logged.5.as_deref() != Some(words.as_str()) {
-        info!("reticle: {words}");
-        logged.5 = Some(words);
+    let cur_words_key = (plain, style, situation.gun);
+    if *words_key != Some(cur_words_key) {
+        *words_key = Some(cur_words_key);
+        let words = look::words(plain, style, situation.gun);
+        if logged.5.as_deref() != Some(words.as_str()) {
+            info!("reticle: {words}");
+            logged.5 = Some(words);
+        }
     }
     let hud_ui = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game.ui_tree);
-    let info_hidden = hud_ui.is_some_and(hud_info_suppressed);
     let engine_zero = situation.aiming || situation.sights || scoped;
-    let reticle_hidden = hud_ui.is_some_and(|ui| hud_reticle_suppressed(ui, engine_zero));
+    let (info_hidden, reticle_hidden) = match hud_ui {
+        Some(ui) => {
+            let key = (ui.instance_id(), ui.shape(), ui.value_gen(), engine_zero);
+            match *ui_supp_cache {
+                Some((k, val)) if k == key => val,
+                _ => {
+                    let val = (hud_info_suppressed(ui), hud_reticle_suppressed(ui, engine_zero));
+                    *ui_supp_cache = Some((key, val));
+                    val
+                }
+            }
+        }
+        None => {
+            *ui_supp_cache = None;
+            (false, false)
+        }
+    };
     // One line when the HUD's ReticleCenter starts or stops hiding the crosshair: the
     // only hide that said nothing before (#7741).
     if *tile_logged != Some(reticle_hidden) {

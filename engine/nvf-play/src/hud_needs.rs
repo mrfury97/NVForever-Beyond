@@ -192,39 +192,25 @@ fn watch(mut script: Option<ResMut<ScriptState>>, mut sim: ResMut<SimState>, lim
     crate::hud_probe::add(crate::hud_probe::K::NeedPasses, 1);
     let hardcore = with_world(rt, &mut sim, |rt| rt.game.hardcore());
     let mut looks = [Look::Hidden; N];
-    let mut why: [String; N] = Default::default();
-    for (i, code) in NEEDS.into_iter().enumerate() {
-        if !hardcore {
-            why[i] = "Hardcore off".into();
-            continue;
-        }
+    let mut held_stages = [None; N];
+    if hardcore {
         let g = &rt.game;
-        let stages = g.data.need_stages.get(&code).map_or(&[][..], |s| s.as_slice());
-        let held = g.player.need_stages.get(&code).and_then(|h| stages.iter().position(|s| s.stage == *h));
-        looks[i] = need_look(held, stages.len());
-        why[i] = match held {
-            Some(s) => format!("stage {} of {}, {}", s + 1, stages.len(), g.data.name(stages[s].spell)),
-            None => "no stage".into(),
-        };
+        for (i, code) in NEEDS.into_iter().enumerate() {
+            let stages = g.data.need_stages.get(&code).map_or(&[][..], |s| s.as_slice());
+            let held = g.player.need_stages.get(&code).and_then(|h| stages.iter().position(|s| s.stage == *h));
+            looks[i] = need_look(held, stages.len());
+            held_stages[i] = held;
+        }
     }
     {
         let g = &rt.game;
         let stages = g.data.need_stages.get(&RAD_LEVEL).map_or(&[][..], |s| s.as_slice());
         let held = g.player.need_stages.get(&RAD_LEVEL).and_then(|h| stages.iter().position(|s| s.stage == *h));
         looks[RAD] = need_look(held, stages.len());
-        why[RAD] = match held {
-            Some(s) => format!("stage {} of {}, {}", s + 1, stages.len(), g.data.name(stages[s].spell)),
-            None => "no stage".into(),
-        };
+        held_stages[RAD] = held;
     }
     let crippled = limbs.map_or(0, |l| (25..=30).filter(|&c| l.crippled(c)).count());
     looks[LMB] = limb_look(crippled);
-    why[LMB] = format!("{crippled} limbs crippled");
-    for i in 0..N {
-        if looks[i] != words.looks[i] {
-            info!("hud needs: {} {} ({})", WORDS[i].1, looks[i].name(), why[i]);
-        }
-    }
     // The player's Fatigue Indicator tweak [design: docs/design/tweaks.md].
     let fatigue = if tweaks.as_ref().is_some_and(|t| t.hud_fatigue) {
         let p = fnv_sim::FormId::PLAYER_REF;
@@ -235,6 +221,37 @@ fn watch(mut script: Option<ResMut<ScriptState>>, mut sim: ResMut<SimState>, lim
     } else {
         Look::Hidden
     };
+    if looks == words.looks && hardcore == words.hardcore && fatigue == words.fatigue && !words.why[LMB].is_empty() {
+        crate::hud_probe::time(crate::hud_probe::K::NeedNs, t0);
+        return;
+    }
+    let mut why: [String; N] = Default::default();
+    for (i, code) in NEEDS.into_iter().enumerate() {
+        if !hardcore {
+            why[i] = "Hardcore off".into();
+        } else {
+            let g = &rt.game;
+            let stages = g.data.need_stages.get(&code).map_or(&[][..], |s| s.as_slice());
+            why[i] = match held_stages[i] {
+                Some(s) => format!("stage {} of {}, {}", s + 1, stages.len(), g.data.name(stages[s].spell)),
+                None => "no stage".into(),
+            };
+        }
+    }
+    {
+        let g = &rt.game;
+        let stages = g.data.need_stages.get(&RAD_LEVEL).map_or(&[][..], |s| s.as_slice());
+        why[RAD] = match held_stages[RAD] {
+            Some(s) => format!("stage {} of {}, {}", s + 1, stages.len(), g.data.name(stages[s].spell)),
+            None => "no stage".into(),
+        };
+    }
+    why[LMB] = format!("{crippled} limbs crippled");
+    for i in 0..N {
+        if looks[i] != words.looks[i] {
+            info!("hud needs: {} {} ({})", WORDS[i].1, looks[i].name(), why[i]);
+        }
+    }
     if fatigue != words.fatigue {
         info!("hud needs: {FATIGUE_WORD} {} (Fatigue Indicator)", fatigue.name());
     }

@@ -482,6 +482,17 @@ impl<K: Copy + Eq + Hash> Tracker<K> {
         self.choose_with_policy(now, gate, StreamPolicy::LEGACY)
     }
 
+    /// Whether any tracked texture currently wants a restore, promotion, or (when tight) demotion.
+    pub fn has_actionable(&self, tight: bool, can_promote: bool) -> bool {
+        self.tracked.values().any(|t| {
+            if t.restore {
+                return t.loaded > t.info.floor;
+            }
+            let Some(target) = t.target else { return false };
+            (can_promote && target < t.loaded) || (tight && target > t.loaded)
+        })
+    }
+
     /// Budget-governed reload selection using an explicit [`StreamPolicy`] (Phase 4).
     pub fn choose_with_policy(&self, now: f64, gate: Gate, policy: StreamPolicy) -> Vec<Pick<K>> {
         let slots = policy.max_in_flight.saturating_sub(self.in_flight.len()).min(policy.max_starts_per_frame);
@@ -490,19 +501,17 @@ impl<K: Copy + Eq + Hash> Tracker<K> {
         }
         let since = |t: Option<f64>, secs: f64| t.is_some_and(|t| now - t >= secs);
         // (rank, levels missing, size on screen): restores, then promotions, then demotions.
-        let mut picks: Vec<(u8, u32, f32, Pick<K>)> = self
-            .tracked
-            .iter()
-            .filter(|&(k, t)| {
-                !self.in_flight.contains_key(k)
-                    && t.failed_at.is_none_or(|f| now - f >= FAILED_BACKOFF_SECS)
-                    && t.last_reload.is_none_or(|l| now - l >= MIN_GAP_SECS)
-            })
-            .filter_map(|(&key, t)| {
-                if t.restore {
-                    return (t.loaded > t.info.floor).then_some((0, 0, 0.0, Pick { key, level: t.info.floor, kind: Kind::Restore }));
-                }
-                let target = t.target?;
+        let mut picks: Vec<(u8, u32, f32, Pick<K>)> = Vec::new();
+        for (&key, t) in &self.tracked {
+            if self.in_flight.contains_key(&key)
+                || !t.failed_at.is_none_or(|f| now - f >= FAILED_BACKOFF_SECS)
+                || !t.last_reload.is_none_or(|l| now - l >= MIN_GAP_SECS)
+            {
+                continue;
+            }
+            let cand = if t.restore {
+                (t.loaded > t.info.floor).then_some((0, 0, 0.0, Pick { key, level: t.info.floor, kind: Kind::Restore }))
+            } else if let Some(target) = t.target {
                 if policy.can_promote && target < t.loaded && since(t.sharper_since, policy.promote_after_secs) {
                     Some((1, t.loaded - target, t.px, Pick { key, level: target, kind: Kind::Promote }))
                 } else if gate.tight && target > t.loaded && since(t.blurrier_since, policy.demote_after_secs) {
@@ -510,8 +519,16 @@ impl<K: Copy + Eq + Hash> Tracker<K> {
                 } else {
                     None
                 }
-            })
-            .collect();
+            } else {
+                None
+            };
+            if let Some(c) = cand {
+                picks.push(c);
+            }
+        }
+        if picks.is_empty() {
+            return Vec::new();
+        }
         picks.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(b.2.total_cmp(&a.2)));
         picks.into_iter().take(slots).map(|(.., p)| p).collect()
     }
@@ -596,6 +613,19 @@ pub struct Streaming {
     /// The shapes of the sweep under way, and the next to look at.
     list: Vec<Entity>,
     cursor: usize,
+    /// Per-material max projected pixel size accumulated during the current sweep (`None` = inside
+    /// bounding sphere / infinite). Resolved once per unique material at sweep end instead of
+    /// calling `materials.get` + `material_images` + `log2` on every entity.
+    mat_px: HashMap<AssetId<NifMaterial>, Option<f32>>,
+    /// Cached `TextureCache::generation()` and pinned count from the last `stream_census` call,
+    /// avoiding ~1,600 String allocations per sweep end when no textures loaded/evicted/pinned.
+    last_cache_gen: u64,
+    last_pinned_len: usize,
+    has_census: bool,
+    /// Cached `has_actionable` summary updated on sweep end / census / reload transitions.
+    cached_actionable: bool,
+    /// Camera pose at the start of the last settled sweep `(eye, forward, fov, height)`.
+    last_cam: Option<(Vec3, Vec3, f32, f32)>,
     /// When the sweep under way began (real seconds).
     swept_at: f64,
     /// When the last debug line was written (real seconds).
@@ -707,12 +737,12 @@ type MemoryState<'w> = (Option<Res<'w, MemoryBudget>>, Option<Res<'w, GpuLedger>
 /// The camera textures are judged from: its position, vertical field of view and viewport
 /// height in pixels. The active player camera; without one (explorer mode has none), the
 /// active 3D camera drawn last (the window's view, drawn after any view into a texture).
-fn play_camera(cameras: &PlayCameras) -> Option<(Vec3, f32, f32)> {
+fn play_camera(cameras: &PlayCameras) -> Option<(Vec3, Vec3, f32, f32)> {
     let active = || cameras.iter().filter(|(c, ..)| c.is_active);
     let (camera, at, projection, _) = active().find(|(.., player)| *player).or_else(|| active().max_by_key(|(c, ..)| c.order))?;
     let Projection::Perspective(p) = projection else { return None };
     let height = camera.physical_viewport_size()?.y as f32;
-    (height > 0.0).then_some((at.translation(), p.fov, height))
+    (height > 0.0).then_some((at.translation(), at.forward().as_vec3(), p.fov, height))
 }
 
 /// Whether memory is tight (module notes): the memory budget says the caches are pressed, or
@@ -757,17 +787,72 @@ fn stream(
     let now = real.elapsed_secs_f64();
     let state = &mut *state;
 
-    let has_gpu_feedback = outer_feedback
-        .as_deref()
-        .and_then(|b| b.0.lock().ok())
-        .is_some_and(|fb| !fb.demands.is_empty());
+    // Phase 3+4: Hard domain VRAM budget governs proactive demotion (>78% texture pool)
+    // and promotion ceiling (<86% texture pool), well ahead of 85%/95% global VRAM pressure.
+    let pressed = budget.as_deref().is_some_and(|b| b.pressed);
+    let domain_budget = budget.as_deref().and_then(|b| b.domains.budget);
+    let tight = memory_tight(pressed, ledger.as_deref(), bound.as_deref())
+        || domain_budget.is_some_and(|b| b.should_demote());
+    let can_promote = domain_budget.is_none_or(|b| b.can_promote());
+    let budget_changed = tight != state.last_budget_tight || can_promote != state.last_can_promote;
+    state.last_budget_tight = tight;
+    state.last_can_promote = can_promote;
+
+    let cache_gen = cache.generation();
+    let pinned_len = cache.pinned_count();
+    let cache_changed = !state.has_census || cache_gen != state.last_cache_gen || pinned_len != state.last_pinned_len;
+
+    let cam = play_camera(&cameras);
+    let cam_moved = match (cam, state.last_cam) {
+        (Some((eye, fwd, fov, h)), Some((pe, pf, pfov, ph))) => {
+            eye.distance_squared(pe) >= 64.0
+                || fwd.dot(pf) < 0.99996
+                || (fov - pfov).abs() > 1e-4
+                || (h - ph).abs() > 0.5
+        }
+        (Some(_), None) => true,
+        _ => false,
+    };
+
+    // Idle maintenance interval: when the camera is settled, no textures loaded/evicted, and
+    // nothing is pending promotion/demotion/restore, sweep at 4 Hz instead of 60-100 Hz so
+    // moving actors/doors still sharpen while static frames spend ~0.01 ms here.
+    const SETTLED_SWEEP_SECS: f64 = 0.25;
+    let settled_idle = state.cursor >= state.list.len()
+        && !state.list.is_empty()
+        && !cam_moved
+        && !cache_changed
+        && !budget_changed
+        && state.tracker.in_flight.is_empty()
+        && !state.cached_actionable
+        && now - state.swept_at < SETTLED_SWEEP_SECS;
 
     // The sweep: its end, then this frame's shapes. A sweep that found no ECS shapes waits
     // `EMPTY_SWEEP_SECS` unless GPU mip-feedback from `OuterWorldGpu` has active visible textures
     // (in which case sweeps tick at ~6 Hz so entity-less outer-world scenes stay crisp).
-    let empty_interval = if has_gpu_feedback { 0.15 } else { EMPTY_SWEEP_SECS };
-    let empty_wait = state.list.is_empty() && now - state.swept_at < empty_interval;
-    if state.cursor >= state.list.len() && !empty_wait {
+    let empty_wait = if state.list.is_empty() {
+        let has_gpu_feedback = outer_feedback
+            .as_deref()
+            .and_then(|b| b.0.lock().ok())
+            .is_some_and(|fb| !fb.demands.is_empty());
+        let empty_interval = if has_gpu_feedback { 0.15 } else { EMPTY_SWEEP_SECS };
+        now - state.swept_at < empty_interval
+    } else {
+        false
+    };
+
+    let mut tracker_dirty = budget_changed;
+    if state.cursor >= state.list.len() && !empty_wait && !settled_idle {
+        for (mat_id, px) in state.mat_px.drain() {
+            let Some(material) = materials.get(mat_id) else { continue };
+            let s = &material.extension;
+            if s.first_person || s.pipboy_screen || nvf_assets::terrain_sampling::repeat_valid(s.terrain_repeat) {
+                continue;
+            }
+            for image in nvf_assets::release::material_images(material) {
+                state.tracker.see(image.id(), px);
+            }
+        }
         if let Some(ref bridge) = outer_feedback {
             if let Ok(fb) = bridge.0.lock() {
                 state.last_gpu_feedback_slots = fb.last_nonzero_slots;
@@ -778,63 +863,79 @@ fn stream(
             }
         }
         state.swept_at = now;
+        state.last_cam = cam;
         state.tracker.end_sweep(now);
-        let census = cache.stream_census(&images);
-        let pairs = |list: &[StreamedTexture]| list.iter().map(|t| (t.id, Info::from(t))).collect::<Vec<_>>();
-        state.tracker.refresh(pairs(&census.streamed), pairs(&census.restore), now);
-        state.list = swept.iter().collect();
-        state.cursor = 0;
-    }
-    if let Some((eye, fov, height)) = play_camera(&cameras) {
-        let end = (state.cursor + ENTITIES_PER_FRAME).min(state.list.len());
-        for &e in &state.list[state.cursor..end] {
-            let Ok((seen, at, aabb, ordinary, blend)) = shapes.get(e) else { continue };
-            if !seen.get() {
-                continue;
-            }
-            let Some(material) = source_material(ordinary, blend).and_then(|h| materials.get(h)) else { continue };
-            let s = &material.extension;
-            if s.first_person || s.pipboy_screen || nvf_assets::terrain_sampling::repeat_valid(s.terrain_repeat) {
-                continue;
-            }
-            let (centre, radius) = sphere(at, aabb);
-            let px = projected_px(radius, centre.distance(eye), fov, height);
-            for image in nvf_assets::release::material_images(material) {
-                state.tracker.see(image.id(), px);
-            }
+        if cache_changed {
+            let census = cache.stream_census(&images);
+            let pairs = |list: &[StreamedTexture]| list.iter().map(|t| (t.id, Info::from(t))).collect::<Vec<_>>();
+            state.tracker.refresh(pairs(&census.streamed), pairs(&census.restore), now);
+            state.last_cache_gen = cache_gen;
+            state.last_pinned_len = pinned_len;
+            state.has_census = true;
         }
-        state.cursor = end;
+        state.list.clear();
+        state.list.extend(swept.iter());
+        state.cursor = 0;
+        tracker_dirty = true;
+    }
+    if !settled_idle {
+        if let Some((eye, _fwd, fov, height)) = cam {
+            let end = (state.cursor + ENTITIES_PER_FRAME).min(state.list.len());
+            for &e in &state.list[state.cursor..end] {
+                let Ok((seen, at, aabb, ordinary, blend)) = shapes.get(e) else { continue };
+                if !seen.get() {
+                    continue;
+                }
+                let Some(mat_id) = source_material(ordinary, blend).map(Handle::id) else { continue };
+                let (centre, radius) = sphere(at, aabb);
+                let px = projected_px(radius, centre.distance(eye), fov, height);
+                state
+                    .mat_px
+                    .entry(mat_id)
+                    .and_modify(|cur| match (*cur, px) {
+                        (_, None) => *cur = None,
+                        (Some(c), Some(p)) if p > c => *cur = Some(p),
+                        _ => {}
+                    })
+                    .or_insert(px);
+            }
+            state.cursor = end;
+        }
     }
 
     // The reloads landed (this streamer is the cache's only asker: plugin notes).
-    for r in cache.take_reloaded() {
-        let result = r.result.as_ref().map(|_| r.level).map_err(String::as_str);
-        if let (Some(kind), Err(why)) = (state.tracker.landed(r.id, result, now), &r.result) {
-            debug!("texture streaming: {} not reloaded ({kind:?}): {why}", r.path);
+    let landed = cache.take_reloaded();
+    if !landed.is_empty() {
+        tracker_dirty = true;
+        for r in landed {
+            let result = r.result.as_ref().map(|_| r.level).map_err(String::as_str);
+            if let (Some(kind), Err(why)) = (state.tracker.landed(r.id, result, now), &r.result) {
+                debug!("texture streaming: {} not reloaded ({kind:?}): {why}", r.path);
+            }
         }
     }
 
-    // Phase 3+4: Hard domain VRAM budget governs proactive demotion (>78% texture pool)
-    // and promotion ceiling (<86% texture pool), well ahead of 85%/95% global VRAM pressure.
-    let pressed = budget.as_deref().is_some_and(|b| b.pressed);
-    let domain_budget = budget.as_deref().and_then(|b| b.domains.budget);
-    let tight = memory_tight(pressed, ledger.as_deref(), bound.as_deref())
-        || domain_budget.is_some_and(|b| b.should_demote());
-    let can_promote = domain_budget.is_none_or(|b| b.can_promote());
-    state.last_budget_tight = tight;
-    state.last_can_promote = can_promote;
+    if tracker_dirty {
+        state.cached_actionable = state.tracker.has_actionable(tight, can_promote);
+    }
 
     let open = streamer.as_deref().is_some_and(|s| s.settled) && !loading.as_deref().is_some_and(nvf_play::loading::Loading::active);
     let gate = Gate { open, tight };
-    let policy = StreamPolicy::phase4_fast(can_promote);
-    for pick in state.tracker.choose_with_policy(now, gate, policy) {
-        let Some((path, usage)) = state.tracker.key_of(pick.key).map(|(p, u)| (p.to_string(), u)) else { continue };
-        match cache.reload_at(&path, usage, pick.level, &data, &images, formats.as_deref()) {
-            Ok(_) => state.tracker.started(&pick, now),
-            Err(why) => {
-                debug!("texture streaming: {path} not asked at level {} ({:?}): {why}", pick.level, pick.kind);
-                state.tracker.refused(pick.key, now);
+    if gate.open && state.cached_actionable {
+        let policy = StreamPolicy::phase4_fast(can_promote);
+        let picks = state.tracker.choose_with_policy(now, gate, policy);
+        if !picks.is_empty() {
+            for pick in picks {
+                let Some((path, usage)) = state.tracker.key_of(pick.key).map(|(p, u)| (p.to_string(), u)) else { continue };
+                match cache.reload_at(&path, usage, pick.level, &data, &images, formats.as_deref()) {
+                    Ok(_) => state.tracker.started(&pick, now),
+                    Err(why) => {
+                        debug!("texture streaming: {path} not asked at level {} ({:?}): {why}", pick.level, pick.kind);
+                        state.tracker.refused(pick.key, now);
+                    }
+                }
             }
+            state.cached_actionable = state.tracker.has_actionable(tight, can_promote);
         }
     }
 

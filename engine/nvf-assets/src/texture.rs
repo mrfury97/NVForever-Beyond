@@ -1547,6 +1547,11 @@ impl TextureCache {
         self.generation
     }
 
+    /// Number of non-world pinned texture entries observed by worker loads.
+    pub fn pinned_count(&self) -> usize {
+        self.workers.pinned.lock().expect("pinned textures").len()
+    }
+
     /// The bytes of the texture file at `path` (resolved: [`resolved_path`]), read ahead on
     /// a worker thread, for the first load of it; kept unless it is loaded already.
     pub fn offer(&mut self, path: String, bytes: Vec<u8>, now: f64) {
