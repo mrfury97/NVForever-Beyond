@@ -48,6 +48,7 @@ pub fn main_transparent_pass_3d(
     };
 
     if !transparent_phase.items.is_empty() {
+        let _nvf_trans_span = bevy_log::info_span!("rgraph::MainTransparent").entered();
         #[cfg(feature = "trace")]
         let _main_transparent_pass_3d_span = info_span!("main_transparent_pass_3d").entered();
 

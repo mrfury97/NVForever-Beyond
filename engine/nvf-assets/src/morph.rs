@@ -215,6 +215,7 @@ pub fn play_vertex_morphs(
     users: Query<(&Mesh3d, &InheritedVisibility), With<MorphUser>>,
     mut in_use: Local<HashSet<AssetId<Mesh>>>,
 ) {
+    let _probe_span = bevy::log::info_span!("upd::vertex_morphs").entered();
     let clock = time.elapsed_secs();
     in_use.clear();
     in_use.extend(users.iter().filter(|(_, v)| v.get()).map(|(m, _)| m.id()));

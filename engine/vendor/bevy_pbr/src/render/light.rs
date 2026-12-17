@@ -3994,6 +3994,7 @@ pub fn shared_shadow_pass<const IS_LATE: bool>(
     shadow_render_phases: Res<ViewBinnedRenderPhases<Shadow>>,
     mut ctx: RenderContext,
 ) {
+    let _nvf_shadow_span = bevy_log::info_span!("rgraph::ShadowShared").entered();
     let (view_light_entity, view_light, extracted_light_view, occlusion_culling, nvf_static_face) =
         view_light_query.into_inner();
     let nvf_static_hook = world.get_resource::<NvfStaticShadowPassHook>().copied();
@@ -4847,6 +4848,11 @@ pub fn per_view_shadow_pass<const IS_LATE: bool>(
     build_indirect_parameters_metadata: Option<Res<BuildIndirectParametersMetadata>>,
     mut ctx: RenderContext,
 ) {
+    let _nvf_shadow_span = if IS_LATE {
+        bevy_log::info_span!("rgraph::ShadowLate").entered()
+    } else {
+        bevy_log::info_span!("rgraph::ShadowEarly").entered()
+    };
     let nvf_view_entity = view.entity();
     let view_lights = view.into_inner();
 

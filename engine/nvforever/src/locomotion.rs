@@ -1148,6 +1148,7 @@ pub fn drive(
     mut frame: Local<u64>,
     kill_cam: Option<Res<nvf_play::kill_cam::KillCam>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::locomotion_drive");
     let t0 = std::time::Instant::now();
     *frame = frame.wrapping_add(1);
     let cur_frame = *frame;

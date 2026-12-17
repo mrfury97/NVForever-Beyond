@@ -752,6 +752,7 @@ fn stream(
     swept: Query<Entity, SweptShapes>,
     shapes: Query<ShapeItem>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::tex_streaming");
     let (Some(mut cache), Some(data)) = (cache, data) else { return };
     let now = real.elapsed_secs_f64();
     let state = &mut *state;

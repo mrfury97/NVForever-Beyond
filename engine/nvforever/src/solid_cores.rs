@@ -471,6 +471,7 @@ fn follow(
     (parents, rigs): (Query<&ChildOf>, Query<(), Or<(With<ActorRig>, With<DoorFade>)>>),
     mut look: Local<EntityHashSet>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::solid_cores_follow");
     let st = &mut *state;
     let want = wanted.is_some_and(|w| w.0);
     look.clear();
@@ -755,6 +756,7 @@ fn place(
     mut cores: Query<(Entity, &SolidCore, &mut GlobalTransform, &mut InheritedVisibility)>,
     mut prev_open: Local<Option<bool>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::solid_cores_place");
     let open = open.is_none_or(|o| o.0);
     let open_changed = *prev_open != Some(open);
     *prev_open = Some(open);

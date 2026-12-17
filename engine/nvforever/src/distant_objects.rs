@@ -1104,6 +1104,7 @@ pub fn stream(
     (sim, loading): (Option<Res<nvf_play::sim::SimState>>, Option<Res<nvf_play::loading::Loading>>),
     (children, refs): (Query<&Children>, Query<&nvf_play::RefVisual>),
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::distant_objects");
     let st = &mut *state;
     let reach = if lod.enabled { graphics.distant_objects.reach() } else { 0 };
     if reach == 0 && st.idle() {

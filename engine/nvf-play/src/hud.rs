@@ -1601,6 +1601,7 @@ fn draw(
     (tweaks, time, vats): (Option<Res<crate::tweaks::TweakSettings>>, Res<Time<Real>>, Option<Res<crate::vats_mode::VatsMode>>),
     (mut classic_bar, mut rebuild): (Local<Option<bool>>, crate::interface::HudRebuild),
 ) {
+    let _probe_span = bevy::log::info_span!("upd::play_hud").entered();
     // The HUD's lengths at the UI scale (`crate::interface::hud_units`, #1631).
     let _hud = crate::interface::hud_units();
     // The HUD's scale changed (split screen): made again at the new one from the next frame.
@@ -1885,6 +1886,7 @@ fn texts(
     sneak: Query<Entity, With<SneakText>>,
     (tweaks, mut rebuild): (Option<Res<crate::tweaks::TweakSettings>>, crate::interface::HudRebuild),
 ) {
+    let _probe_span = bevy::log::info_span!("upd::play_hud").entered();
     // The HUD's lengths at the UI scale (`crate::interface::hud_units`, #1631).
     let _hud = crate::interface::hud_units();
     // The HUD made again (`draw`): its new texts are written from the next frame.

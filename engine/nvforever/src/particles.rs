@@ -971,6 +971,7 @@ fn emit(
     staged_root: Query<Entity, (With<crate::world::StagedRoot>, With<Children>)>,
     mut scratch: Local<EmitScratch>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::particles_emit");
     let world_root = root.single().ok();
     // The camera in game space: emitters nearest it are served first.
     let eye = world_root.and_then(|(_, root_t)| {
@@ -1245,6 +1246,7 @@ fn emit(
 
 /// Ageing and movement of every live particle.
 fn simulate(time: Res<Time>, mut p: ResMut<Particles>) {
+    let _probe = crate::profile::ProbeScope::enter("upd::particles_sim");
     let dt = time.delta_secs();
     let mut alive = 0;
     for live in p.systems.values_mut().flatten().flatten() {
@@ -1350,6 +1352,7 @@ fn draw(
     views: ParticleViews,
     mut counts: Option<ResMut<crate::profile::ParticleCull>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::particles_draw");
     // Taken: a frame whose `take_basis` did not run draws no world systems, as before;
     // camera-local overlay systems use the camera's local game-space basis directly.
     let world_basis = p.basis.take();

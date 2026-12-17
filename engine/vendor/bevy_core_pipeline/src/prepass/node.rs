@@ -66,6 +66,7 @@ pub fn early_prepass(
     pipeline_cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
+    let _nvf_prepass_span = bevy_log::info_span!("rgraph::Prepass").entered();
     let view_entity = view.entity();
     let (
         (camera, extracted_view, view_depth_texture, view_prepass_textures, view_uniform_offset),
@@ -126,6 +127,7 @@ pub fn late_prepass(
     if !occlusion_culling || no_indirect_drawing {
         return;
     }
+    let _nvf_prepass_span = bevy_log::info_span!("rgraph::Prepass").entered();
 
     struct LatePrepassGuard<'a>(Option<&'a core::sync::atomic::AtomicBool>);
     impl Drop for LatePrepassGuard<'_> {

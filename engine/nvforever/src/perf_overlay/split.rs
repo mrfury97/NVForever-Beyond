@@ -62,9 +62,10 @@ use bevy::light::SimulationLightSystems;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use bevy::render::diagnostic::{DiagnosticsRecorder, RenderDiagnosticsPlugin, RenderDiagnosticsRecorded};
-use bevy::render::renderer::RenderDevice;
+use bevy::render::renderer::{RenderDevice, RenderGraph, RenderGraphSystems};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use nvf_play::settings::{switch_after_ini, GivenSwitches};
+use nvf_play::PlaySet;
 
 use super::readings::{gpu_frame_ms, Rows, Split, WINDOW};
 
@@ -343,6 +344,7 @@ pub fn build_play(app: &mut App, diagnostics: bool, log_start: bool) {
         .init_resource::<MainSpan>()
         .init_resource::<ExtractSpan>()
         .init_resource::<MainStageTimer>()
+        .init_resource::<PlaySetStageTimer>()
         .init_resource::<PostUpdateStageTimer>()
         .init_resource::<GpuFrames>()
         .add_systems(First, extract_end.before(main_begin))
@@ -362,6 +364,13 @@ pub fn build_play(app: &mut App, diagnostics: bool, log_start: bool) {
     app.add_systems(ProbeMarkPreUpdate, probe_finish_first)
         .add_systems(ProbeMarkFixed, probe_finish_pre_update)
         .add_systems(ProbeMarkUpdate, probe_finish_fixed)
+        .add_systems(Update, probe_play_begin.before(PlaySet::Input))
+        .add_systems(Update, probe_play_after_input.after(PlaySet::Input).before(PlaySet::Physics))
+        .add_systems(Update, probe_play_after_physics.after(PlaySet::Physics).before(PlaySet::Activation))
+        .add_systems(Update, probe_play_after_activation.after(PlaySet::Activation).before(PlaySet::Scripts))
+        .add_systems(Update, probe_play_after_scripts.after(PlaySet::Scripts).before(PlaySet::Ui))
+        .add_systems(Update, probe_play_after_ui.after(PlaySet::Ui).before(PlaySet::Sync))
+        .add_systems(Update, probe_play_after_sync.after(PlaySet::Sync))
         .add_systems(ProbeMarkPostUpdate, probe_finish_update)
         .add_systems(
             PostUpdate,
@@ -388,6 +397,7 @@ pub fn build_play(app: &mut App, diagnostics: bool, log_start: bool) {
             .insert_resource(clock.clone())
             .init_resource::<RenderSpan>()
             .init_resource::<RenderStageTimer>()
+            .init_resource::<RenderGraphStageTimer>()
             .add_systems(Render, render_begin.before(RenderSystems::ExtractCommands))
             .add_systems(
                 Render,
@@ -414,7 +424,27 @@ pub fn build_play(app: &mut App, diagnostics: bool, log_start: bool) {
                     .before(RenderSystems::Cleanup),
             )
             .add_systems(Render, (wait_begin.before(bevy::render::view::prepare_windows), wait_end.after(bevy::render::view::prepare_windows)).in_set(RenderSystems::PrepareViews))
-            .add_systems(Render, render_end.after(RenderSystems::PostCleanup));
+            .add_systems(Render, render_end.after(RenderSystems::PostCleanup))
+            .add_systems(RenderGraph, probe_rg_begin.before(RenderGraphSystems::Begin))
+            .add_systems(
+                RenderGraph,
+                probe_rg_after_begin
+                    .after(RenderGraphSystems::Begin)
+                    .before(RenderGraphSystems::Render),
+            )
+            .add_systems(
+                RenderGraph,
+                probe_rg_after_render
+                    .after(RenderGraphSystems::Render)
+                    .before(RenderGraphSystems::Submit),
+            )
+            .add_systems(
+                RenderGraph,
+                probe_rg_after_submit
+                    .after(RenderGraphSystems::Submit)
+                    .before(RenderGraphSystems::Finish),
+            )
+            .add_systems(RenderGraph, probe_rg_after_finish.after(RenderGraphSystems::Finish));
     }
 }
 
@@ -555,6 +585,56 @@ fn probe_finish_pre_update(mut stage: ResMut<MainStageTimer>) {
 
 fn probe_finish_fixed(mut stage: ResMut<MainStageTimer>) {
     probe_advance_main(&mut stage, "schedule::FixedMain");
+}
+
+#[derive(Resource, Default)]
+struct PlaySetStageTimer {
+    stage_start: Option<Instant>,
+}
+
+fn probe_play_begin(mut play: ResMut<PlaySetStageTimer>) {
+    play.stage_start = crate::profile::probe_active().then(Instant::now);
+}
+
+#[inline]
+fn probe_advance_play(play: &mut PlaySetStageTimer, finished: &'static str) {
+    if !crate::profile::probe_active() {
+        play.stage_start = None;
+        return;
+    }
+    let now = Instant::now();
+    if let Some(t0) = play.stage_start {
+        crate::profile::record_probe_span(finished, now.saturating_duration_since(t0).as_secs_f64());
+    }
+    play.stage_start = Some(now);
+}
+
+fn probe_play_after_input(mut play: ResMut<PlaySetStageTimer>) {
+    probe_advance_play(&mut play, "upd::PlaySet_Input");
+}
+
+fn probe_play_after_physics(mut play: ResMut<PlaySetStageTimer>) {
+    probe_advance_play(&mut play, "upd::PlaySet_Physics");
+}
+
+fn probe_play_after_activation(mut play: ResMut<PlaySetStageTimer>) {
+    probe_advance_play(&mut play, "upd::PlaySet_Activation");
+}
+
+fn probe_play_after_scripts(mut play: ResMut<PlaySetStageTimer>) {
+    probe_advance_play(&mut play, "upd::PlaySet_Scripts");
+}
+
+fn probe_play_after_ui(mut play: ResMut<PlaySetStageTimer>) {
+    probe_advance_play(&mut play, "upd::PlaySet_Ui");
+}
+
+fn probe_play_after_sync(mut play: ResMut<PlaySetStageTimer>) {
+    if let Some(t0) = play.stage_start.take() {
+        if crate::profile::probe_active() {
+            crate::profile::record_probe_span("upd::PlaySet_Sync", t0.elapsed().as_secs_f64());
+        }
+    }
 }
 
 fn probe_finish_update(
@@ -723,6 +803,48 @@ fn render_end(
     if let Some(t0) = stage.stage_start.take() {
         if crate::profile::probe_active() {
             crate::profile::record_probe_span("render::Cleanup", t0.elapsed().as_secs_f64());
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+struct RenderGraphStageTimer {
+    stage_start: Option<Instant>,
+}
+
+fn probe_rg_begin(mut rg: ResMut<RenderGraphStageTimer>) {
+    rg.stage_start = crate::profile::probe_active().then(Instant::now);
+}
+
+#[inline]
+fn probe_advance_rg(rg: &mut RenderGraphStageTimer, finished: &'static str) {
+    if !crate::profile::probe_active() {
+        rg.stage_start = None;
+        return;
+    }
+    let now = Instant::now();
+    if let Some(t0) = rg.stage_start {
+        crate::profile::record_probe_span(finished, now.saturating_duration_since(t0).as_secs_f64());
+    }
+    rg.stage_start = Some(now);
+}
+
+fn probe_rg_after_begin(mut rg: ResMut<RenderGraphStageTimer>) {
+    probe_advance_rg(&mut rg, "rgraph::Begin");
+}
+
+fn probe_rg_after_render(mut rg: ResMut<RenderGraphStageTimer>) {
+    probe_advance_rg(&mut rg, "rgraph::Encode");
+}
+
+fn probe_rg_after_submit(mut rg: ResMut<RenderGraphStageTimer>) {
+    probe_advance_rg(&mut rg, "rgraph::Submit");
+}
+
+fn probe_rg_after_finish(mut rg: ResMut<RenderGraphStageTimer>) {
+    if let Some(t0) = rg.stage_start.take() {
+        if crate::profile::probe_active() {
+            crate::profile::record_probe_span("rgraph::Finish", t0.elapsed().as_secs_f64());
         }
     }
 }

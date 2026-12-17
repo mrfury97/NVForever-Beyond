@@ -290,6 +290,7 @@ pub fn update_distant_trees(
     loaded_gen: Option<Res<crate::world::LoadedCellsGen>>,
     mut gpu_ctx: crate::treelod_gpu::TreeLodGpuCtx,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::treelod");
     let (flag, far) = (lod.settings.trees, lod.settings.far);
     let dist = reach(flag, far, distances.map_or_else(|| start_part(flag, far), |d| d.trees));
     if gpu_ctx.gpu_enabled() {

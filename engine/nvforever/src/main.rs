@@ -4108,6 +4108,7 @@ fn overlay(
     args: Res<Args>,
     counter: Option<Res<perf_overlay::FpsCounter>>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::overlay");
     if args.no_overlay {
         return;
     }
@@ -4419,6 +4420,7 @@ fn advance_animations(
     mut pending: Local<bevy::ecs::entity::EntityHashMap<f32>>,
     mut frame: Local<u64>,
 ) {
+    let _probe = crate::profile::ProbeScope::enter("upd::advance_animations");
     let t0 = std::time::Instant::now();
     *frame = frame.wrapping_add(1);
     let cur_frame = *frame;

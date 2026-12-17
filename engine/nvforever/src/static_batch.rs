@@ -506,7 +506,12 @@ fn try_collect_static_ref_inner(
         let mat_ref = models.materials.get(&material);
         let is_alpha_mask = !is_transparent
             && mat_ref.is_some_and(|m| matches!(m.base.alpha_mode, AlphaMode::Mask(_)));
+        // Matches `mesh_terrain_blend::ReferenceFacts` (#2661): rigged or particle-bearing NIFs
+        // are never terrain-blended, so their static split shapes stay eligible for entity-less
+        // `OuterWorldGpu` even while mesh-terrain-blend is enabled.
         let blend_eligible = !is_transparent
+            && model.rig.is_none()
+            && !model.particles
             && !s.external_emittance
             && mat_ref.is_some_and(|m| crate::mesh_terrain_blend::material_reasons(m) == 0);
         out.push(BatchItem {

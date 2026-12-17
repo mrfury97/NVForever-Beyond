@@ -107,6 +107,7 @@ pub fn render_system(
     }
 
     {
+        let _nvf_present_span = bevy_log::info_span!("rgraph::Present").entered();
         #[cfg(feature = "trace")]
         let _span = info_span!("present_frames").entered();
 
