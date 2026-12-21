@@ -367,9 +367,25 @@ impl BakedBillboards {
         let node = &model.nodes[b];
         let e = *self.made.entry(b).or_insert_with(|| {
             let above = rt * node_from_root(&model.nodes, node.parent);
-            let holder = commands.spawn((Transform::from_matrix(Mat4::from(above)), Visibility::Inherited, tag, ChildOf(parent))).id();
+            let holder = commands
+                .spawn((
+                    Transform::from_matrix(Mat4::from(above)),
+                    Visibility::Inherited,
+                    bevy::camera::visibility::NoCpuCulling,
+                    tag,
+                    ChildOf(parent),
+                ))
+                .id();
             let t = Transform::from_matrix(Mat4::from(node.local));
-            commands.spawn((t, Visibility::Inherited, Billboard { mode: node.billboard.unwrap_or(0), bind: t.rotation }, ChildOf(holder))).id()
+            commands
+                .spawn((
+                    t,
+                    Visibility::Inherited,
+                    bevy::camera::visibility::NoCpuCulling,
+                    Billboard { mode: node.billboard.unwrap_or(0), bind: t.rotation },
+                    ChildOf(holder),
+                ))
+                .id()
         });
         Some((e, node_from_root(&model.nodes, Some(b)).inverse() * s.transform))
     }
@@ -692,6 +708,14 @@ impl Rig {
         clip: Option<&Clip>,
         skip_blocks: Option<&std::collections::HashSet<u32>>,
     ) -> (Entity, Vec<(Entity, u32)>, HashMap<String, Entity>, Vec<Entity>) {
+        let mut node_has_shape = vec![false; self.nodes.len()];
+        for s in &self.shapes {
+            if !skip_blocks.is_some_and(|skip| skip.contains(&s.block)) {
+                if let Some(slot) = node_has_shape.get_mut(s.node) {
+                    *slot = true;
+                }
+            }
+        }
         let entities: Vec<Entity> = self
             .nodes
             .iter()
@@ -700,6 +724,9 @@ impl Rig {
                 let local = if i == 0 { transform } else { n.local };
                 let vis = if n.hidden { Visibility::Hidden } else { Visibility::Inherited };
                 let mut e = commands.spawn((local, vis));
+                if !node_has_shape[i] {
+                    e.insert(bevy::camera::visibility::NoCpuCulling);
+                }
                 if let Some(mode) = n.billboard.filter(|_| i > 0) {
                     e.insert(Billboard { mode, bind: local.rotation });
                 }

@@ -229,7 +229,20 @@ impl Plugin for ArmEndPlugin {
         app.init_resource::<ArmEnd>()
             .add_systems(Startup, spawn_blackout)
             .add_systems(Update, (begin, hold, stand, step, react).chain().before(nvf_play::player::BodySet).before(crate::idles::drive))
-            .add_systems(PostUpdate, (camera, blackout).chain().after(TransformSystems::Propagate).before(VisibilitySystems::UpdateFrusta));
+            .add_systems(
+                PostUpdate,
+                (camera, blackout)
+                    .chain()
+                    .after(TransformSystems::Propagate)
+                    .before(VisibilitySystems::UpdateFrusta)
+                    .run_if(
+                        |s: Option<Res<nvf_play::armwrestle::ArmScreen>>,
+                         e: Option<Res<nvf_play::armwrestle::ArmEndHold>>| {
+                            s.is_some_and(|s| s.0.is_some() || s.is_changed())
+                                || e.is_some_and(|e| e.0 || e.is_changed())
+                        },
+                    ),
+            );
     }
 }
 

@@ -1309,6 +1309,23 @@ fn mirror_game_impl(
         }
     }
     let wanted: Vec<(FormId, String)> = game.scene.wanted_vertices().cloned().collect();
+    // Fast path: when no scripts/mods hold, edit, watch, or query any NIF node trees and no
+    // private mirrored materials/holds are live, drain removed entities and skip MirrorIndex,
+    // HashSet allocations, and particle ref-set scans completely.
+    if edits.is_empty()
+        && held.is_empty()
+        && pending_held.is_empty()
+        && bound_held.is_empty()
+        && watched.is_empty()
+        && wanted.is_empty()
+        && owned.is_empty()
+        && attachment_materials.is_empty()
+        && attachment_alpha.is_empty()
+        && attachment_stencil.is_empty()
+        && held_nodes.is_empty()
+    {
+        return;
+    }
     let mut wanted_refs: HashSet<u32> = HashSet::with_capacity(
         edits.len() + held.len() + pending_held.len() + bound_held.len() + watched.len() + wanted.len(),
     );

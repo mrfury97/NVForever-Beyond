@@ -75,7 +75,15 @@ impl Plugin for DartsWorldPlugin {
             .init_resource::<crate::darts_arm::Watching>()
             .add_systems(Update, stage.before(nvf_play::player::BodySet).before(crate::idles::drive))
             .add_systems(Update, opponent.after(nvf_play::PlaySet::Ui))
-            .add_systems(PostUpdate, (crate::darts_arm::arms, place).chain().before(bevy::transform::TransformSystems::Propagate))
+            .add_systems(
+                PostUpdate,
+                (crate::darts_arm::arms, place)
+                    .chain()
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(|d: Option<Res<nvf_play::minigames::DartsScreen>>| {
+                        d.is_some_and(|d| d.0.is_some() || d.is_changed())
+                    }),
+            )
             .add_systems(Last, report);
     }
 }

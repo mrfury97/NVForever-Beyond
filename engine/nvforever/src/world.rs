@@ -1295,7 +1295,7 @@ impl CellSpawn {
 
 /// The cell `c` is all in: shown, loaded, faded in.
 fn finish_cell(commands: &mut Commands, streamer: &mut Streamer, c: (i32, i32), sp: CellSpawn, fading: bool, loaded_gen: Option<&mut LoadedCellsGen>) {
-    commands.entity(sp.entity).insert(Visibility::Inherited);
+    commands.entity(sp.entity).insert((Visibility::Inherited, bevy::camera::visibility::NoCpuCulling));
     streamer.loaded.insert(c, sp.entity);
     bump_loaded_gen(loaded_gen);
     if fading && streamer.settled {
@@ -3288,8 +3288,15 @@ fn spawn_ref(
                     let mut offloaded_collected = vec![false; collected.len()];
                     let mut main_gpu_handled = vec![false; collected.len()];
                     if let Some((outer_gpu, tracker, _)) = shadow_gpu.as_mut() {
+                        // Both strict static refs (`batch_eligible`) and witness-backed rigid
+                        // props (`CONT`/`FURN`/`MSTT`/`ACTI` and persistent/`enable_parent`
+                        // `STAT`/`SCOL`) offload eligible opaque main+shadow draws to
+                        // `OuterWorldGpu`. Witness-backed refs spawn one lightweight headless
+                        // `(RefVisual, Aabb, Visibility, NoCpuCulling, GpuOffloadedMainRef)`
+                        // entity so picking, visibility toggles, and move/fade/texture fallbacks
+                        // remain 100% intact.
                         let use_active_main_gpu =
-                            batch_eligible && crate::outer_world_gpu::active_world_gpu_enabled();
+                            crate::outer_world_gpu::active_world_gpu_enabled();
                         let mut main_submit = Vec::new();
                         let mut main_submit_map = Vec::new();
                         let mut shadow_submit = Vec::new();
@@ -3446,6 +3453,54 @@ fn spawn_ref(
                             }
                             skip_shapes = Some(handled_mask);
                         }
+                    } else if main_gpu_handled.iter().any(|&h| h) {
+                        // Witness-backed rigid prop (`CONT`/`FURN`/`MSTT`/`ACTI` or persistent /
+                        // `enable_parent` `STAT`/`SCOL`): spawn 1 lightweight headless witness
+                        // entity (with `NoCpuCulling` and merged cell-local `Aabb`) for picking,
+                        // `Enable`/`Disable` visibility sync, and move/fade/texture fallbacks,
+                        // then skip spawning CPU `Mesh3d` entities for GPU-handled shapes.
+                        let mut min_p = Vec3::splat(f32::INFINITY);
+                        let mut max_p = Vec3::splat(f32::NEG_INFINITY);
+                        let mut handled_mask = vec![false; res.total_shapes];
+                        let mut handled_count = 0usize;
+                        for (ci, (&shape_idx, &is_main)) in
+                            res.shape_indices.iter().zip(main_gpu_handled.iter()).enumerate()
+                        {
+                            if !is_main {
+                                continue;
+                            }
+                            let item = &collected[ci];
+                            for &pos in &item.geom.positions {
+                                let wp = item.transform.transform_point3(Vec3::from_array(pos));
+                                min_p = min_p.min(wp);
+                                max_p = max_p.max(wp);
+                            }
+                            if let Some(slot) = handled_mask.get_mut(shape_idx) {
+                                if !*slot {
+                                    *slot = true;
+                                    handled_count += 1;
+                                }
+                            }
+                        }
+                        if min_p.x.is_finite() {
+                            let witness_aabb = bevy::camera::primitives::Aabb::from_min_max(min_p, max_p);
+                            commands.spawn((
+                                RefVisual(r),
+                                witness_aabb,
+                                Transform::IDENTITY,
+                                Visibility::Inherited,
+                                bevy::camera::visibility::NoCpuCulling,
+                                crate::static_shadows_gpu::GpuStaticShadowCaster,
+                                crate::static_shadows_gpu::GpuOffloadedMainRef,
+                                ChildOf(cell_e),
+                            ));
+                        }
+                        stats.shapes += handled_count;
+                        if handled_count == res.total_shapes && !res.has_addon {
+                            stats.refs_drawn += 1;
+                            return;
+                        }
+                        skip_shapes = Some(handled_mask);
                     }
                 }
             }
@@ -3848,7 +3903,15 @@ fn spawn_model_inner(
         });
         let e = match stages {
             Some(st) => {
-                let holder = commands.spawn((Transform::IDENTITY, Visibility::Inherited, RefVisual(r), ChildOf(parent))).id();
+                let holder = commands
+                    .spawn((
+                        Transform::IDENTITY,
+                        Visibility::Inherited,
+                        bevy::camera::visibility::NoCpuCulling,
+                        RefVisual(r),
+                        ChildOf(parent),
+                    ))
+                    .id();
                 if scenery {
                     commands.entity(holder).insert(nvf_play::DrawOnly);
                 }
@@ -4043,14 +4106,34 @@ pub(crate) fn spawn_emitters(commands: &mut Commands, parent: Entity, r: u32, mo
     if !model.particles && !addons {
         return;
     }
-    let holder = commands.spawn((Transform::from_matrix(Mat4::from(rt)), Visibility::Inherited, RefVisual(r), ChildOf(parent))).id();
+    let holder = commands
+        .spawn((
+            Transform::from_matrix(Mat4::from(rt)),
+            Visibility::Inherited,
+            bevy::camera::visibility::NoCpuCulling,
+            RefVisual(r),
+            ChildOf(parent),
+        ))
+        .id();
     if model.particles {
         commands.entity(holder).insert(crate::particles::ModelEmitter::placed(path, r));
     }
     if !addons {
         return;
     }
-    let nodes: Vec<Entity> = model.nodes.iter().map(|n| commands.spawn((Transform::from_matrix(Mat4::from(n.local)), Visibility::Inherited)).id()).collect();
+    let nodes: Vec<Entity> = model
+        .nodes
+        .iter()
+        .map(|n| {
+            commands
+                .spawn((
+                    Transform::from_matrix(Mat4::from(n.local)),
+                    Visibility::Inherited,
+                    bevy::camera::visibility::NoCpuCulling,
+                ))
+                .id()
+        })
+        .collect();
     for (i, (n, &e)) in model.nodes.iter().zip(&nodes).enumerate() {
         commands.entity(n.parent.map_or(holder, |p| nodes[p])).add_child(e);
         if let Some(index) = n.addon {
@@ -4099,7 +4182,15 @@ pub(crate) fn spawn_dormant(
             spawn_or_wait(commands, w, aw, *sim, ahead, &mut ActorCtx { cache: parts, models }, waiting, &mut stats.actors);
         }
         (b"LIGH", _) => {
-            let holder = commands.spawn((Transform::IDENTITY, Visibility::Inherited, RefVisual(r), ChildOf(cell_e))).id();
+            let holder = commands
+                .spawn((
+                    Transform::IDENTITY,
+                    Visibility::Inherited,
+                    bevy::camera::visibility::NoCpuCulling,
+                    RefVisual(r),
+                    ChildOf(cell_e),
+                ))
+                .id();
             if let Some(light) = crate::lights::spawn_light(commands, holder, world, base.form_id, base.model.as_deref(), models, rt, light_scale, p, emittance) {
                 crate::actors::spawn_hidden(commands, holder, r);
                 if light.emitting { stats.lights_hidden += 1; }
@@ -4370,6 +4461,7 @@ pub(crate) mod tests {
             .init_resource::<Assets<crate::tree::LeafMaterial>>()
             .init_resource::<Assets<crate::tree::BarkMaterial>>()
             .init_resource::<crate::grass::GrassCache>()
+            .insert_resource(crate::grass_gpu::GrassGpuState::new(Handle::default(), Handle::default()))
             .init_resource::<Assets<crate::grass::GrassMaterial>>()
             .init_resource::<crate::grass::GrassBurn>()
             .init_resource::<crate::emittance::EmittanceState>()

@@ -700,8 +700,14 @@ pub(crate) fn show_actor(
     // smoke strip-fade-in-walk 2026-11-06].
     let found_now = found_now || t.is_added();
     let before = (t.translation, tr_heading(&t));
-    t.translation = Vec3::from_array(feet);
-    t.rotation = Quat::from_rotation_z(-heading);
+    let next_pos = Vec3::from_array(feet);
+    let next_rot = Quat::from_rotation_z(-heading);
+    if (t.translation - next_pos).length_squared() > 1e-8 {
+        t.translation = next_pos;
+    }
+    if t.rotation.dot(next_rot).abs() < 1.0 - 1e-6 {
+        t.rotation = next_rot;
+    }
     // Locomotion takes the velocity in the actor's axes and own scale (y forward)
     // and the turn rate (positive = left, counter-clockwise; the compass heading
     // turns the other way).

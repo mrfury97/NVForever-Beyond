@@ -508,7 +508,9 @@ pub(crate) fn place(
             for s in 0..2 {
                 for b in 0..3 {
                     if let (Some((base, _)), Ok(mut t)) = (st.written[s][b], transforms.get_mut(rig.nodes[legs.legs[s][b]])) {
-                        t.rotation = base;
+                        if t.rotation.dot(base).abs() < 1.0 - 1e-6 {
+                            t.rotation = base;
+                        }
                     }
                 }
             }
@@ -516,11 +518,13 @@ pub(crate) fn place(
             continue;
         }
 
-        // Lower the body.
+        // Lower the body (guard writes so stationary flat-ground actors don't dirty their bone trees).
         let lower = Vec3::Z * st.drop;
         let body_t = body_local.translation + body_parent.matrix3.inverse() * lower;
         if let Ok(mut t) = transforms.get_mut(rig.nodes[legs.body]) {
-            t.translation = body_t;
+            if (t.translation - body_t).length_squared() > 1e-8 {
+                t.translation = body_t;
+            }
             st.written_body = Some((body_local.translation, body_t));
         }
         // Bend each leg and lay its foot on the slope.
@@ -538,7 +542,9 @@ pub(crate) fn place(
             let new = [(thigh_parent.inverse() * thigh_r).normalize(), (thigh_r.inverse() * calf_r).normalize(), (calf_r.inverse() * foot_r).normalize()];
             for b in 0..3 {
                 if let Ok(mut t) = transforms.get_mut(rig.nodes[legs.legs[s][b]]) {
-                    t.rotation = new[b];
+                    if t.rotation.dot(new[b]).abs() < 1.0 - 1e-6 {
+                        t.rotation = new[b];
+                    }
                     st.written[s][b] = Some((animated[s][b], new[b]));
                 }
             }

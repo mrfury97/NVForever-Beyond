@@ -103,7 +103,14 @@ impl Plugin for PoolWorldPlugin {
         app.init_resource::<PoolModels>()
             .init_resource::<Stage>()
             .add_systems(Update, stage.before(nvf_play::player::BodySet).before(crate::idles::drive))
-            .add_systems(PostUpdate, place.before(bevy::transform::TransformSystems::Propagate))
+            .add_systems(
+                PostUpdate,
+                place
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(|p: Option<Res<nvf_play::pool::PoolScreen>>| {
+                        p.is_some_and(|p| p.0.is_some() || p.is_changed())
+                    }),
+            )
             .add_systems(Update, (clear_cloth, table_light));
     }
 }

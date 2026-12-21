@@ -352,7 +352,9 @@ fn pose(nodes: &[Entity], legs: &LegRig, turn: f32, written: &mut [Option<(Quat,
     let (lower_new, upper_new) = turned_locals(parent, lower, upper_parent, upper, turn);
     for (k, (i, base, new)) in [(legs.lower, lower, lower_new), (legs.upper, upper, upper_new)].into_iter().enumerate() {
         let mut t = transforms.get_mut(nodes[i]).ok()?;
-        t.rotation = new;
+        if t.rotation.dot(new).abs() < 1.0 - 1e-6 {
+            t.rotation = new;
+        }
         written[k] = Some((base, new));
     }
     Some(())

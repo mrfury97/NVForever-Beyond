@@ -39,7 +39,13 @@ impl Plugin for PhotoLightsPlugin {
     fn build(&self, app: &mut App) {
         app.init_gizmo_group::<PhotoLightGizmos>()
             .add_systems(Startup, through_walls)
-            .add_systems(PostUpdate, (sync, markers).chain().before(bevy::transform::TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                (sync, markers)
+                    .chain()
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(|p: Option<Res<PhotoMode>>| p.is_some_and(|p| p.on || p.is_changed())),
+            );
     }
 }
 

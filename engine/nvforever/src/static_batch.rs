@@ -152,12 +152,18 @@ pub struct BatchResult {
 /// Async worker task producing a cell's merged static batches and passthrough items.
 pub type BatchTask = Task<BatchResult>;
 
-/// Returns true if `base_id`'s winning ESM record carries a `DEST` (destructible) or
-/// `SCRI` (script) subrecord.
-fn base_has_dest_or_script(world: &WorldData, base_id: u32) -> bool {
+/// Returns true if `base_id`'s winning ESM record carries a `DEST` (destructible) subrecord.
+fn base_has_dest(world: &WorldData, base_id: u32) -> bool {
     fnv_world::fields::winner(world.lo, base_id)
         .and_then(|(pi, record)| fnv_world::fields::Fields::new(record, pi, world.schema).ok())
-        .is_some_and(|f| f.raw(b"DEST").is_some() || f.raw(b"SCRI").is_some())
+        .is_some_and(|f| f.raw(b"DEST").is_some())
+}
+
+/// Returns true if `base_id`'s winning ESM record carries a `SCRI` (script) subrecord.
+fn base_has_script(world: &WorldData, base_id: u32) -> bool {
+    fnv_world::fields::winner(world.lo, base_id)
+        .and_then(|(pi, record)| fnv_world::fields::Fields::new(record, pi, world.schema).ok())
+        .is_some_and(|f| f.raw(b"SCRI").is_some())
 }
 
 /// Result of per-shape static collection from a prepared NIF model.
@@ -249,15 +255,16 @@ pub fn try_collect_static_ref(
         false,
         false,
         false,
+        false,
         None,
         out,
     )
 }
 
 /// Like [`try_collect_static_ref`] for draw-only outer-ring cells: also collects static
-/// `AlphaMode::Blend` decals/panes (`<= 512 u` radius) so outer-ring transparent shapes
-/// merge into coarse `2048 u` sub-cell batches instead of spawning individual ECS entities
-/// (and individual `SolidCore` clones).
+/// `AlphaMode::Blend` decals/panes (`<= 512 u` radius) and rigid non-animated `MSTT` scenery
+/// so outer-ring shapes offload to `OuterWorldGpu` or coarse `2048 u` sub-cell batches instead
+/// of spawning individual ECS entities (and individual `SolidCore` clones).
 #[allow(clippy::too_many_arguments)]
 pub fn try_collect_ring_static_ref(
     world: &WorldData,
@@ -291,6 +298,7 @@ pub fn try_collect_ring_static_ref(
         allow_shadows,
         false,
         false,
+        true,
         false,
         Some(MAX_RING_TRANSPARENT_BATCH_RADIUS),
         out,
@@ -331,6 +339,7 @@ pub fn try_collect_active_static_ref(
         models,
         emittance,
         allow_shadows,
+        false,
         false,
         false,
         false,
@@ -382,6 +391,7 @@ pub fn try_collect_static_shadow_ref(
         true,
         true,
         true,
+        true,
         None,
         out,
     )
@@ -405,6 +415,7 @@ fn try_collect_static_ref_inner(
     allow_persistent: bool,
     allow_enable_parent: bool,
     allow_cont_furn: bool,
+    allow_scripted_rigid: bool,
     transparent_max_radius: Option<f32>,
     out: &mut Vec<BatchItem>,
 ) -> Option<CollectedStatic> {
@@ -442,8 +453,12 @@ fn try_collect_static_ref_inner(
         REJ_FIXTURE_HIDDEN.fetch_add(1, Ordering::Relaxed);
         return None;
     }
-    // 5. Exclude destructible or scripted base forms.
-    if base_has_dest_or_script(world, base.form_id) {
+    // 5. Exclude destructible base forms always; exclude scripted base forms unless
+    //    witness-backed rigid GPU offload is enabled (where non-rigged scripted props such as
+    //    harvestable flora/activators keep a headless `RefVisual` witness with O(1) visibility
+    //    sync and automatic ECS respawn on move/fade/texture-swap/model-swap).
+    let is_scripted = base_has_script(world, base.form_id);
+    if base_has_dest(world, base.form_id) || (!allow_scripted_rigid && is_scripted) {
         REJ_DEST_SCRIPT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
@@ -451,9 +466,14 @@ fn try_collect_static_ref_inner(
     //    Multi-shape rigged or particle-bearing NIFs (e.g. a 40-shape building with 1 spinning
     //    fan, blinking sign, or chimney smoke emitter) split per shape: animated sub-trees stay
     //    on the ECS rig/emitter while static sub-shapes batch and GPU-shadow cleanly.
+    //    Scripted props with a rig (e.g. animated activators playing sequences) stay on ECS.
     let model = models.model_swapped(path, false, alt_textures)?;
     if model.shapes.is_empty() || model.skinned > 0 || model.jointed || model.loose {
         REJ_RIG_ANIM.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    if is_scripted && model.rig.is_some() {
+        REJ_DEST_SCRIPT.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     let anim_blocks = model.rig.as_ref().map(|rig| rig.animated_shape_blocks());

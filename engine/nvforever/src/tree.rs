@@ -247,7 +247,12 @@ impl Plugin for TreePlugin {
         ))
             .init_resource::<TreeCache>()
             .add_systems(Update, wind.after(crate::sky::update_sky))
-            .add_systems(PostUpdate, order_leaves.after(bevy::transform::TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                order_leaves
+                    .after(bevy::transform::TransformSystems::Propagate)
+                    .run_if(|q: Query<(), With<LeafOrder>>| !q.is_empty()),
+            );
     }
 }
 

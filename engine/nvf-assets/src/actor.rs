@@ -1504,7 +1504,15 @@ pub fn spawn_actor(commands: &mut Commands, parent: Entity, transform: Transform
         .locals
         .iter()
         .enumerate()
-        .map(|(i, l)| commands.spawn((if i == 0 { transform } else { *l }, Visibility::Inherited)).id())
+        .map(|(i, l)| {
+            commands
+                .spawn((
+                    if i == 0 { transform } else { *l },
+                    Visibility::Inherited,
+                    bevy::camera::visibility::NoCpuCulling,
+                ))
+                .id()
+        })
         .collect();
     commands.entity(parent).add_child(nodes[0]);
     for (i, p) in skel.parents.iter().enumerate().skip(1) {
@@ -1692,7 +1700,14 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                                     path.push(name.clone());
                                     at = *chains.entry((pi, path.clone())).or_insert_with(|| {
                                         let local = Transform::from_matrix(Mat4::from(t));
-                                        let e = commands.spawn((local, Visibility::Inherited, ChildOf(at))).id();
+                                        let e = commands
+                                            .spawn((
+                                                local,
+                                                Visibility::Inherited,
+                                                bevy::camera::visibility::NoCpuCulling,
+                                                ChildOf(at),
+                                            ))
+                                            .id();
                                         if let Some(n) = name {
                                             out.part_nodes.push((n, e, local));
                                         }

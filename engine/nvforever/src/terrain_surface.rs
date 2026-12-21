@@ -1635,6 +1635,60 @@ pub fn update_cache(
     // here so direct callers cannot accept a receipt without context validation.
     cache.ensure_context(&mut commands, &world, &streamer);
     if cache.rejected || streamer.interior.is_some() { return; }
+    // Zero-alloc steady-state fast path: when no bake job/retirement is active, no image
+    // events arrived, no stitched/missing/awaited images are pending, and the 3x3 origin and
+    // resident cell revisions match the already-settled `cache.signature`, skip all HashSet/Vec
+    // rebuilding and sorting for this frame.
+    if cache.job.is_none()
+        && cache.retirement == 0
+        && cache.stitched_dirty.is_empty()
+        && cache.removed_images.is_empty()
+        && cache.awaited_images.is_empty()
+        && events.as_ref().is_none_or(|ev| cache.image_events.len(ev) == 0)
+    {
+        if let Ok(cam) = camera.single() {
+            let eye = bevy_to_game(cam.translation());
+            let origin = cache.selected_origin(eye.truncate());
+            if let Some(sig) = cache.signature.as_ref() {
+                if sig.epoch == cache.epoch && sig.origin == origin {
+                    let layout = cache.layout;
+                    let expected_heights = layout.side() * layout.side();
+                    let mut resident_count = 0usize;
+                    let mut all_match = true;
+                    for (e, c) in &cells {
+                        if c.world == world.world
+                            && streamer.loaded.get(&c.grid) == Some(&e)
+                            && (origin.0..origin.0 + 3).contains(&c.grid.0)
+                            && (origin.1..origin.1 + 3).contains(&c.grid.1)
+                            && c.heights.len() == expected_heights
+                            && !c.quadrants.iter().any(|(mesh, _)| mesh.is_unavailable())
+                        {
+                            resident_count += 1;
+                            let matched = sig.cells.iter().any(|k| {
+                                k.entity == e
+                                    && k.grid == c.grid
+                                    && k.revision == c.content_revision
+                                    && k.changed == c.last_changed().get()
+                            });
+                            if !matched {
+                                all_match = false;
+                                break;
+                            }
+                        }
+                    }
+                    if all_match && resident_count == sig.cells.len() {
+                        let unsettled = cache
+                            .published
+                            .as_ref()
+                            .is_some_and(|p| readiness.as_ref().is_some_and(|r| !r.settled(p.revision)));
+                        cache.unsettled_frames =
+                            if unsettled { cache.unsettled_frames.saturating_add(1) } else { 0 };
+                        return;
+                    }
+                }
+            }
+        }
+    }
     let mut dependencies = HashSet::new();
     for (_, cell) in &cells { dependencies.extend(cell.image_dependencies().iter().copied()); }
     cache.image_revisions.retain(|id, _| dependencies.contains(id));

@@ -98,6 +98,25 @@ const STATIC_SHADOW_DRAW_SHADER: Handle<Shader> =
 #[derive(Component, Clone, Copy, Debug)]
 pub struct GpuStaticShadowCaster;
 
+/// Marker placed on a lightweight headless `RefVisual` witness entity whose opaque main-pass
+/// and shadow-pass shapes are rendered by `OuterWorldGpu` (for rigid `CONT`/`FURN`/`MSTT`/`ACTI`
+/// and persistent / `enable_parent` `STAT`/`SCOL`).
+///
+/// The witness carries `(RefVisual, merged Aabb, Transform, Visibility, NoCpuCulling)` so
+/// activation picking (`PickVisuals`), console/editor selection, `Enable`/`Disable` visibility
+/// toggles, `destroyed.rs` model swaps, and `codemod_content` swaps all work identically without
+/// spawning CPU `Mesh3d` entities. If a script ever moves, fades, or swaps textures on the ref,
+/// `sync_active_shadow_cells` hides the GPU instance in O(1), despawns the witness, and queues a
+/// one-shot ECS respawn in [`GpuMainRespawnQueue`].
+#[derive(Component, Clone, Copy, Debug)]
+pub struct GpuOffloadedMainRef;
+
+/// Pending `(cell_entity, ref_id)` pairs whose [`GpuOffloadedMainRef`] witness triggered a
+/// dynamic fallback (runtime `SetPos`/`MoveTo`, `Fading`, or `SwapTexture`) and must be respawned
+/// as full ECS `Mesh3d` entities on the next `Update`.
+#[derive(Resource, Default)]
+pub struct GpuMainRespawnQueue(pub Vec<(Entity, u32)>);
+
 /// Placed on an active `5x5` exterior or interior `CellEntity` that registered shadow-only
 /// static geometry into [`OuterWorldGpuState`].
 #[derive(Component, Clone, Copy, Debug)]
@@ -164,12 +183,20 @@ fn sync_active_shadow_cells(
         (With<GpuStaticShadowCaster>, Changed<Visibility>),
     >,
     moved_refs: Query<
-        (Entity, &nvf_play::RefVisual, &ChildOf),
-        (With<GpuStaticShadowCaster>, Changed<Transform>),
+        (Entity, &nvf_play::RefVisual, &ChildOf, Has<GpuOffloadedMainRef>),
+        (
+            With<GpuStaticShadowCaster>,
+            Or<(Changed<Transform>, Added<nvf_play::fade::Fading>)>,
+        ),
     >,
     added_shadow: Query<(), Added<GpuStaticShadowCaster>>,
     parents: Query<&ChildOf>,
     shadow_cells: Query<&GpuStaticShadowCell>,
+    mut respawn: Option<ResMut<GpuMainRespawnQueue>>,
+    script: Option<Res<nvf_play::script::ScriptState>>,
+    mut last_swap_gen: Local<u64>,
+    main_witnesses: Query<(Entity, &nvf_play::RefVisual, &ChildOf), With<GpuOffloadedMainRef>>,
+    added_witnesses: Query<(Entity, &nvf_play::RefVisual, &ChildOf), Added<GpuOffloadedMainRef>>,
 ) {
     let Some(outer_gpu) = outer_gpu.as_deref_mut() else {
         removed.clear();
@@ -217,17 +244,20 @@ fn sync_active_shadow_cells(
         }
     }
 
-    // Safety net: if a script or physics ever mutates `Transform` on a GPU-shadow-offloaded
-    // entity after spawn (e.g. a moved STAT/MSTT/ACTI), hide its static GPU shadow in O(1)
-    // and return it to dynamic CPU shadows immediately on the same frame.
-    for (e, rv, child_of) in &moved_refs {
+    // Safety net: if a script or physics ever mutates `Transform` or starts `Fading` on a
+    // GPU-offloaded entity after spawn, hide its GPU instances in O(1). For shadow-only ECS
+    // entities, return them to dynamic CPU shadows immediately; for headless main-pass witnesses
+    // (`GpuOffloadedMainRef`), despawn the witness and queue an ECS respawn.
+    for (e, rv, child_of, is_main_witness) in &moved_refs {
         if added_shadow.contains(e) {
             continue;
         }
         let mut cur = child_of.parent();
+        let mut cell_entity = None;
         for _ in 0..4 {
             if let Ok(cell) = shadow_cells.get(cur) {
                 outer_gpu.set_ref_hidden_in_cell(cell.cell_id, rv.0, true);
+                cell_entity = Some(cur);
                 break;
             }
             if let Ok(next) = parents.get(cur) {
@@ -236,9 +266,121 @@ fn sync_active_shadow_cells(
                 break;
             }
         }
-        commands
-            .entity(e)
-            .remove::<(bevy::light::NotShadowCaster, GpuStaticShadowCaster)>();
+        if is_main_witness {
+            commands.entity(e).try_despawn();
+            if let (Some(ce), Some(q)) = (cell_entity, respawn.as_deref_mut()) {
+                q.0.push((ce, rv.0));
+            }
+        } else {
+            commands
+                .entity(e)
+                .remove::<(bevy::light::NotShadowCaster, GpuStaticShadowCaster)>();
+        }
+    }
+
+    // Safety net for runtime `SwapTexture` calls on witness-backed GPU refs (e.g. Rorschach
+    // cards, end slides): O(1) generation check when unchanged.
+    if let Some(swaps) = script
+        .as_deref()
+        .and_then(|s| s.rt.as_ref())
+        .map(|rt| &rt.game.texture_swaps)
+    {
+        if !swaps.by_ref.is_empty() {
+            let gen_changed = swaps.generation != *last_swap_gen;
+            if gen_changed {
+                *last_swap_gen = swaps.generation;
+                for (e, rv, child_of) in &main_witnesses {
+                    if !swaps.by_ref.contains_key(&fnv_sim::FormId(rv.0)) {
+                        continue;
+                    }
+                    let cell_e = child_of.parent();
+                    if let Ok(cell) = shadow_cells.get(cell_e) {
+                        outer_gpu.set_ref_hidden_in_cell(cell.cell_id, rv.0, true);
+                    }
+                    commands.entity(e).try_despawn();
+                    if let Some(q) = respawn.as_deref_mut() {
+                        q.0.push((cell_e, rv.0));
+                    }
+                }
+            } else {
+                for (e, rv, child_of) in &added_witnesses {
+                    if !swaps.by_ref.contains_key(&fnv_sim::FormId(rv.0)) {
+                        continue;
+                    }
+                    let cell_e = child_of.parent();
+                    if let Ok(cell) = shadow_cells.get(cell_e) {
+                        outer_gpu.set_ref_hidden_in_cell(cell.cell_id, rv.0, true);
+                    }
+                    commands.entity(e).try_despawn();
+                    if let Some(q) = respawn.as_deref_mut() {
+                        q.0.push((cell_e, rv.0));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Respawn any [`GpuOffloadedMainRef`] whose runtime `Transform`, `Fading`, or `SwapTexture`
+/// changed into full ECS `Mesh3d` entities so dynamic systems act on it normally.
+/// Gated by `.run_if(|q: Res<GpuMainRespawnQueue>| !q.0.is_empty())` so steady-state cost is 0.
+#[allow(clippy::too_many_arguments)]
+fn respawn_gpu_main_fallbacks(
+    mut commands: Commands,
+    mut queue: ResMut<GpuMainRespawnQueue>,
+    world: Res<crate::world::WorldData>,
+    mut streamer: ResMut<crate::world::Streamer>,
+    mut models: nvf_assets::model::ModelCtx,
+    mut emittance: ResMut<crate::emittance::EmittanceState>,
+    cells: Query<&Transform, With<crate::world::CellEntity>>,
+    drawn: Query<(Entity, &nvf_play::RefVisual, &ChildOf), crate::lights::NotLightSource>,
+) {
+    let pending = std::mem::take(&mut queue.0);
+    let mut seen = std::collections::HashSet::with_capacity(pending.len());
+    for (cell_e, r) in pending {
+        if !seen.insert((cell_e, r)) {
+            continue;
+        }
+        let Ok(cell) = cells.get(cell_e) else {
+            continue;
+        };
+        let Some(p) = world.index.placement(world.lo, world.schema, r) else {
+            continue;
+        };
+        let Some(base) = p
+            .base
+            .and_then(|b| fnv_world::placed::base_object(world.lo, world.schema, b))
+        else {
+            continue;
+        };
+        // Despawn any remaining non-light child entities of `r` under `cell_e` (e.g. transparent
+        // sibling shapes of a mixed NIF) before respawning the complete ECS model cleanly.
+        for (e, rv, child_of) in &drawn {
+            if rv.0 == r && child_of.parent() == cell_e {
+                commands.entity(e).try_despawn();
+            }
+        }
+        let base = match streamer.model_overrides.get(&r) {
+            Some(m) => crate::world::base_object_with_model(base, m),
+            None => base,
+        };
+        let rt = bevy::math::Affine3A::from_translation(-cell.translation)
+            * crate::world::ref_affine(&p);
+        let crate::world::Streamer { hide, stats, .. } = &mut *streamer;
+        crate::world::spawn_model(
+            &mut commands,
+            cell_e,
+            &world,
+            &p,
+            r,
+            &base,
+            rt,
+            &mut models,
+            &mut emittance,
+            hide,
+            stats,
+            crate::world::SpawnMode::Full,
+        );
     }
 }
 
@@ -972,7 +1114,14 @@ impl Plugin for StaticShadowsGpuPlugin {
         );
 
         app.init_resource::<ActiveShadowCellTracker>()
-            .add_systems(PostUpdate, sync_active_shadow_cells);
+            .init_resource::<GpuMainRespawnQueue>()
+            .add_systems(PostUpdate, sync_active_shadow_cells)
+            .add_systems(
+                Update,
+                respawn_gpu_main_fallbacks
+                    .after(crate::world::stream)
+                    .run_if(|q: Res<GpuMainRespawnQueue>| !q.0.is_empty()),
+            );
 
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
@@ -1318,5 +1467,85 @@ mod tests {
         assert!(app.world().resource::<OuterWorldGpuState>().shadow_caster_indices().is_empty());
         assert!(!app.world().entity(prop_e).contains::<GpuStaticShadowCaster>());
         assert!(!app.world().entity(prop_e).contains::<bevy::light::NotShadowCaster>());
+    }
+
+    #[test]
+    fn gpu_offloaded_main_witness_toggles_visibility_and_queues_respawn_on_move() {
+        let mut app = App::new();
+        app.insert_resource(OuterWorldGpuState::with_capacity_and_shadows(true, true, 64));
+        app.init_resource::<ActiveShadowCellTracker>();
+        app.init_resource::<GpuMainRespawnQueue>();
+        app.add_systems(Update, sync_active_shadow_cells);
+
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<nvf_assets::nif_material::NifMaterial>::default();
+        let mat = materials.add(nvf_assets::nif_material::NifMaterial::default());
+        let mesh_id = meshes.add(Mesh::from(Cuboid::default())).id();
+        let geom = std::sync::Arc::new(nvf_assets::model::StaticShapeCpu {
+            positions: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            uvs: None,
+            colors: None,
+            tangents: None,
+            leaf_corners: None,
+            indices: vec![0, 1, 2],
+            center: Vec3::new(3.0, 3.0, 0.0),
+            radius: 10.0,
+            bounds_pad: 0.0,
+        });
+
+        let cid = {
+            let mut gpu = app.world_mut().resource_mut::<OuterWorldGpuState>();
+            let cid = gpu.alloc_cell().unwrap();
+            let item = OuterSubmitItem {
+                ref_id: 0xBEEF,
+                mesh_id,
+                geom,
+                material: mat,
+                transform: Affine3A::IDENTITY,
+                cast_shadow: true,
+                blend_eligible: false,
+                tree: None,
+            };
+            assert!(gpu.add_active_cell_items(cid, Vec3::ZERO, &[item], &materials).is_empty());
+            cid
+        };
+        let cell_e = app
+            .world_mut()
+            .spawn((Visibility::Inherited, GpuStaticShadowCell { cell_id: cid }))
+            .id();
+        let witness_e = app
+            .world_mut()
+            .spawn((
+                nvf_play::RefVisual(0xBEEF),
+                Transform::IDENTITY,
+                Visibility::Inherited,
+                bevy::camera::visibility::NoCpuCulling,
+                GpuStaticShadowCaster,
+                GpuOffloadedMainRef,
+                ChildOf(cell_e),
+            ))
+            .id();
+
+        // Spawn frame: GPU instance stays active, no fallback queued.
+        app.update();
+        assert_eq!(app.world().resource::<OuterWorldGpuState>().shadow_caster_indices().len(), 1);
+        assert!(app.world().resource::<GpuMainRespawnQueue>().0.is_empty());
+
+        // Enable/Disable toggle hides and re-shows the GPU instance in O(1).
+        *app.world_mut().entity_mut(witness_e).get_mut::<Visibility>().unwrap() = Visibility::Hidden;
+        app.update();
+        assert!(app.world().resource::<OuterWorldGpuState>().shadow_caster_indices().is_empty());
+        assert!(app.world().resource::<GpuMainRespawnQueue>().0.is_empty());
+        *app.world_mut().entity_mut(witness_e).get_mut::<Visibility>().unwrap() = Visibility::Inherited;
+        app.update();
+        assert_eq!(app.world().resource::<OuterWorldGpuState>().shadow_caster_indices().len(), 1);
+
+        // Moving the witness hides the GPU instance, despawns the witness, and queues ECS respawn.
+        app.world_mut().entity_mut(witness_e).get_mut::<Transform>().unwrap().translation.y += 12.0;
+        app.update();
+        assert!(app.world().resource::<OuterWorldGpuState>().shadow_caster_indices().is_empty());
+        assert!(app.world().get_entity(witness_e).is_err());
+        assert_eq!(app.world().resource::<GpuMainRespawnQueue>().0, vec![(cell_e, 0xBEEF)]);
     }
 }

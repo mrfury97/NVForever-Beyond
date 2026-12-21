@@ -1259,7 +1259,7 @@ pub fn finished_state(entity: Entity, fading: bool, loaded_at: Option<(f32, bool
 
 /// A ring cell is all in: shown (its meshes get their range in [`fade_ring`]).
 fn finish(commands: &mut Commands, ring: &mut FullDetailRing, c: Grid, sp: RingSpawn, fading: bool, loaded_at: Option<(f32, bool)>) {
-    commands.entity(sp.entity).insert(Visibility::Inherited);
+    commands.entity(sp.entity).insert((Visibility::Inherited, bevy::camera::visibility::NoCpuCulling));
     let mut state = finished_state(sp.entity, fading, loaded_at, sp.kept, sp.trees_kept, sp.small);
     state.outer_cell = sp.outer_cell;
     ring.cells.insert(c, state);

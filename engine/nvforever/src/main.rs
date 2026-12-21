@@ -3325,13 +3325,24 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(slots_seat::SlotsSeatPlugin);
             // The drinking contest's win shot: the stage camera and its fill light (drink_stage.rs).
             app.add_plugins(drink_stage::DrinkStagePlugin);
-            // Arm wrestling: the wrestlers' right arms posed from the bout (armwrestle_arm.rs).
-            app.add_systems(PostUpdate, armwrestle_arm::arms.before(bevy::transform::TransformSystems::Propagate));
-            // Seated at the arm-wrestling table: forearms rested on the top, under the match's
-            // pose (armwrestle_free_arm.rs).
-            app.add_systems(PostUpdate, armwrestle_free_arm::rest.before(armwrestle_arm::arms));
-            // The match's camera, close over the shoulder onto the clasp (armwrestle_view.rs).
-            app.add_systems(PostUpdate, armwrestle_view::camera.before(bevy::transform::TransformSystems::Propagate));
+            // Arm wrestling: the wrestlers' right arms, free arm, and match camera (only while active).
+            app.add_systems(
+                PostUpdate,
+                (
+                    armwrestle_free_arm::rest,
+                    armwrestle_arm::arms,
+                    armwrestle_view::camera,
+                )
+                    .chain()
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(
+                        |s: Option<Res<nvf_play::armwrestle::ArmScreen>>,
+                         e: Option<Res<nvf_play::armwrestle::ArmEndHold>>| {
+                            s.is_some_and(|s| s.0.is_some() || s.is_changed())
+                                || e.is_some_and(|e| e.0 || e.is_changed())
+                        },
+                    ),
+            );
             // The end of a bout: the winner cheers, the loser looks beaten, the camera in front of the
             // pair, then a fade back (armwrestle_end.rs).
             app.add_plugins(armwrestle_end::ArmEndPlugin);
