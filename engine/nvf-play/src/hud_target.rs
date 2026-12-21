@@ -299,6 +299,7 @@ fn aim(
     mut memory: Local<Memory>,
     mut fighters_scratch: Local<Vec<(u32, f32)>>,
 ) {
+    let _probe = bevy::log::info_span!("upd::ui_hud_target").entered();
     // [design, #2659] Classic also holds the playback attack's actor via bar_target.
     // The classic VATS style's selected target has the bar while targets are chosen,
     // hurt or not [observed: the owner's screenshots of the original's VATS, 2026-11-10,

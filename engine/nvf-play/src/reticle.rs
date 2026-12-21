@@ -872,6 +872,7 @@ fn draw(
     ),
     (texts, (roots, mut rebuild, mut seen), glance, arm, arm_seat, script): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild, Local<u32>), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::armwrestle::ArmScreen>>, Option<Res<crate::armwrestle_coop::ArmSeat>>, Option<Res<crate::script::ScriptState>>),
 ) {
+    let _probe = bevy::log::info_span!("upd::ui_reticle").entered();
     // Record only what this drawing pass shows, including early hidden returns
     // [design: #2528, test_aid/activation_sweep.rs].
     if let Some(s) = sweep.as_deref_mut() {

@@ -240,6 +240,7 @@ fn tell_water(phys: Option<Res<PhysState>>, d: Option<Res<PlayWorld>>, mut scrip
 
 /// The exposure and the player's rads after the frame's tick, logged on change.
 fn watch(time: Res<Time>, state: Res<State<PlayState>>, mut script: Option<ResMut<ScriptState>>, mut sim: ResMut<SimState>, mut log: ResMut<RadLog>) {
+    let _probe = bevy::log::info_span!("upd::ui_radiation").entered();
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let e = rt.game.radiation();
     let rads = with_world(rt, &mut sim, |rt| fnv_game::functions::actor_value(&mut rt.game, FormId::PLAYER_REF, fnv_game::aid::RAD_LEVEL).unwrap_or(0.0));
@@ -248,13 +249,16 @@ fn watch(time: Res<Time>, state: Res<State<PlayState>>, mut script: Option<ResMu
     if *state.get() != PlayState::Playing {
         return;
     }
-    // Explosion zones that faded since the last frame.
-    let now: Vec<(u32, FormId)> = rt.game.radiation_zones().iter().map(|z| (z.serial, z.explosion)).collect();
-    for &(serial, explosion) in log.zones.iter().filter(|(s, _)| !now.iter().any(|(n, _)| n == s)) {
-        info!("radiation: the zone of {} (#{serial}) has faded", rt.game.data.name(explosion));
+    // Explosion zones that faded since the last frame (avoid per-frame Vec allocation when empty).
+    let zones = rt.game.radiation_zones();
+    if !zones.is_empty() || !log.zones.is_empty() {
+        let now: Vec<(u32, FormId)> = zones.iter().map(|z| (z.serial, z.explosion)).collect();
+        for &(serial, explosion) in log.zones.iter().filter(|(s, _)| !now.iter().any(|(n, _)| n == s)) {
+            info!("radiation: the zone of {} (#{serial}) has faded", rt.game.data.name(explosion));
+        }
+        log.zones_left += now.iter().filter(|(s, _)| !log.zones.iter().any(|(o, _)| o == s)).count() as u32;
+        log.zones = now;
     }
-    log.zones_left += now.iter().filter(|(s, _)| !log.zones.iter().any(|(o, _)| o == s)).count() as u32;
-    log.zones = now;
     if e.water_hits > log.water_hits {
         if let Some(w) = e.water {
             info!("radiation: water {} takes {:.0} health ({} hit(s) in all)", rt.game.data.name(w.water), e.water_damage, e.water_hits);

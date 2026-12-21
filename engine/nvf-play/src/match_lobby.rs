@@ -537,9 +537,30 @@ pub struct MatchLobbyPlugin;
 
 impl Plugin for MatchLobbyPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Invitation>().init_resource::<WaitingScreen>().add_systems(Update, (prompt, draw_invitation).chain().in_set(PlaySet::Ui)).add_systems(Update, release_table_hold.after(PlaySet::Ui));
+        app.init_resource::<Invitation>()
+            .init_resource::<WaitingScreen>()
+            .add_systems(
+                Update,
+                (prompt, draw_invitation)
+                    .chain()
+                    .in_set(PlaySet::Ui)
+                    .run_if(crate::coop_tables::Tables::coop_active),
+            )
+            .add_systems(
+                Update,
+                release_table_hold
+                    .after(PlaySet::Ui)
+                    .run_if(crate::coop_tables::Tables::coop_active),
+            );
         if app.world().contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
-            app.add_systems(Update, draw_waiting.in_set(PlaySet::Ui));
+            app.add_systems(
+                Update,
+                draw_waiting
+                    .in_set(PlaySet::Ui)
+                    .run_if(|t: Option<Res<crate::coop_tables::Tables>>, w: Res<WaitingScreen>| {
+                        crate::coop_tables::Tables::in_session(t.as_deref()) || w.0.is_some()
+                    }),
+            );
         }
     }
 }

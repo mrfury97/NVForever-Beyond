@@ -259,9 +259,12 @@ pub struct WorldMarksPlugin;
 
 impl Plugin for WorldMarksPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<NameTags>().init_resource::<HiddenTags>().init_resource::<Pings>().init_resource::<Tables>().add_systems(Update, ping_input.in_set(PlaySet::Input).after(crate::control::read_controls)).add_systems(
+        app.init_resource::<NameTags>().init_resource::<HiddenTags>().init_resource::<Pings>().init_resource::<Tables>().add_systems(Update, ping_input.in_set(PlaySet::Input).after(crate::control::read_controls).run_if(Tables::coop_active)).add_systems(
             Update,
-            (take_pings, ping_sound, draw, trace_tags).chain().in_set(PlaySet::Ui),
+            (take_pings, ping_sound, draw, trace_tags)
+                .chain()
+                .in_set(PlaySet::Ui)
+                .run_if(Tables::coop_active),
         );
         // The rows stand in Gameplay > Co-op (`settings_layout::SECTIONS`); the fade
         // distances are lists of 7 (docs/design/settings-page.md: 7 or fewer values are a

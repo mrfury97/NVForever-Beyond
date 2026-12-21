@@ -246,6 +246,7 @@ pub(crate) fn draw(
     mut nodes: Nodes,
     glyphs: Res<crate::pad::PadGlyphs>,
 ) {
+    let _probe = bevy::log::info_span!("upd::ui_projected").entered();
     let targets = &mut *targets;
     targets.counters.frames_ticked = targets.counters.frames_ticked.saturating_add(1);
     let Some(rt) = script.rt.as_ref() else {

@@ -448,9 +448,25 @@ impl Plugin for MinigamesPlugin {
             .init_resource::<DartsOpponent>()
             .add_message::<PlayFile>()
             .add_systems(Update, open.after(PlaySet::Activation).before(PlaySet::Ui))
-            .add_systems(Update, ((darts_keys, darts_step, fillet_keys, fillet_step).chain().run_if(in_state(PlayState::Menu)), draw, play_files).chain().in_set(PlaySet::Ui))
+            .add_systems(
+                Update,
+                (
+                    (darts_keys, darts_step, fillet_keys, fillet_step).chain().run_if(in_state(PlayState::Menu)),
+                    draw.run_if(|d: Res<DartsScreen>, f: Res<FilletScreen>| {
+                        d.0.is_some() || f.0.is_some() || d.is_changed() || f.is_changed()
+                    }),
+                    play_files.run_if(on_message::<PlayFile>),
+                )
+                    .chain()
+                    .in_set(PlaySet::Ui),
+            )
             .add_systems(Update, (darts_stand, darts_opponent_walk, darts_pointer).after(PlaySet::Ui))
-            .add_systems(PostUpdate, darts_camera.before(bevy::transform::TransformSystems::Propagate))
+            .add_systems(
+                PostUpdate,
+                darts_camera
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(|d: Res<DartsScreen>| d.0.is_some() || d.is_changed()),
+            )
             .add_systems(OnExit(PlayState::Menu), close);
     }
 }

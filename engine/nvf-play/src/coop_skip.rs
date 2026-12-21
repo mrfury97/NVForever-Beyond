@@ -550,7 +550,15 @@ pub struct CoopSkipPlugin;
 
 impl Plugin for CoopSkipPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CoopSkip>().init_resource::<Tables>().add_systems(Update, (step.in_set(PlaySet::Input).after(crate::control::read_controls), draw.in_set(PlaySet::Ui)));
+        app.init_resource::<CoopSkip>().init_resource::<Tables>().add_systems(
+            Update,
+            (
+                step.in_set(PlaySet::Input)
+                    .after(crate::control::read_controls)
+                    .run_if(Tables::coop_active),
+                draw.in_set(PlaySet::Ui).run_if(Tables::coop_active),
+            ),
+        );
         // Gameplay › Co-op (`settings_layout::SECTIONS`), a list of three.
         add_choice_list(
             app,

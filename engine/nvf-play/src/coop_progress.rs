@@ -535,7 +535,33 @@ impl Plugin for CoopProgressPlugin {
     fn build(&self, app: &mut App) {
         let mut p = CoopProgress::default();
         p.saves.last = std::env::var_os(SHARED_ENV).map(PathBuf::from).filter(|p| p.exists());
-        app.insert_resource(p).add_systems(Update, (quest_sync_asks, take_inbox, joint_question, joint_notice, rewards, announce_saves, story_wait_notice, all_down, alone_down, quest_sync_view).chain().in_set(crate::PlaySet::Ui)).add_systems(Update, follow_saves.after(crate::PlaySet::Ui)).add_systems(Last, follow_on_exit.before(crate::save::flush_on_exit));
+        app.insert_resource(p)
+            .add_systems(
+                Update,
+                (quest_sync_asks, take_inbox, joint_question, joint_notice, rewards, announce_saves, story_wait_notice, all_down, alone_down, quest_sync_view)
+                    .chain()
+                    .in_set(crate::PlaySet::Ui)
+                    .run_if(
+                        |t: Option<Res<crate::coop_tables::Tables>>, p: Res<CoopProgress>| {
+                            crate::coop_tables::Tables::in_session(t.as_deref())
+                                || p.role != Role::Solo
+                                || p.saves.last.is_some()
+                        },
+                    ),
+            )
+            .add_systems(
+                Update,
+                follow_saves
+                    .after(crate::PlaySet::Ui)
+                    .run_if(
+                        |t: Option<Res<crate::coop_tables::Tables>>, p: Res<CoopProgress>| {
+                            crate::coop_tables::Tables::in_session(t.as_deref())
+                                || p.role != Role::Solo
+                                || p.saves.last.is_some()
+                        },
+                    ),
+            )
+            .add_systems(Last, follow_on_exit.before(crate::save::flush_on_exit));
     }
 }
 

@@ -272,7 +272,12 @@ impl Plugin for RoulettePlugin {
             .add_message::<RouletteInput>()
             .add_systems(
                 Update,
-                (run_aid, open, (keys, buttons, pointer, apply, step).chain().run_if(in_state(PlayState::Menu)), screen::draw)
+                (
+                    run_aid.run_if(|a: Res<RouletteAid>| !a.steps.is_empty()),
+                    open,
+                    (keys, buttons, pointer, apply, step).chain().run_if(in_state(PlayState::Menu)),
+                    screen::draw,
+                )
                     .chain()
                     .after(crate::menu::open_menus)
                     .in_set(PlaySet::Ui),

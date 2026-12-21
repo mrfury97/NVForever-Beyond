@@ -698,14 +698,23 @@ impl Plugin for PipBoyPlugin {
                     (image_scale, flat_screen),
                     // With `MapMenu` on, the DATA page's preparation too, before the tile pages'
                     // decisions and the frame (`data::prepare`); off, it does nothing.
-                    (stats::prepare, data::prepare).chain(),
-                    frame::draw,
-                    (device_screen::draw, device_screen::sweep, transition::run).chain(),
-                    (stats::draw, items::draw, data::draw),
-                    (hotkey_panel::draw_over_tiles, data::trace_over_tiles, data::popup_over_tiles, data::wave_moves).chain(),
-                    stats::use_hints,
+                    (
+                        stats::prepare.run_if(|pip: Res<PipBoy>| pip.shown() || pip.is_changed()),
+                        data::prepare,
+                    )
+                        .chain(),
+                    (
+                        frame::draw,
+                        (device_screen::draw, device_screen::sweep, transition::run).chain(),
+                        (stats::draw, items::draw, data::draw),
+                        (hotkey_panel::draw_over_tiles, data::trace_over_tiles, data::popup_over_tiles, data::wave_moves).chain(),
+                        stats::use_hints,
+                        frame::hover_boxes,
+                    )
+                        .chain()
+                        .run_if(|pip: Res<PipBoy>| pip.shown() || pip.is_changed()),
                     data::travel::systems(),
-                    (frame::hover_boxes, sounds::play),
+                    sounds::play,
                 )
                     .chain()
                     .in_set(PlaySet::Ui),

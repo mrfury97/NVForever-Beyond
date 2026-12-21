@@ -563,7 +563,13 @@ pub struct MatchViewsPlugin;
 
 impl Plugin for MatchViewsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Tables>().init_resource::<OpenTable>().add_systems(Update, (take_views, presence, publish, watch_panel).chain().in_set(crate::PlaySet::Ui));
+        app.init_resource::<Tables>().init_resource::<OpenTable>().add_systems(
+            Update,
+            (take_views, presence, publish, watch_panel)
+                .chain()
+                .in_set(crate::PlaySet::Ui)
+                .run_if(Tables::coop_active_or_pending),
+        );
     }
 }
 

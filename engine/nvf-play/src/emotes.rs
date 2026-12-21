@@ -387,8 +387,20 @@ impl Plugin for EmotesPlugin {
             .insert_resource(EmoteAid(aid))
             .add_message::<EmoteAsk>()
             .add_systems(Startup, load_slots)
-            .add_systems(Update, book.in_set(PlaySet::Ui))
-            .add_systems(Update, (emote_aid, input).chain().in_set(PlaySet::Input).after(crate::weapon_wheel::WheelRead).before(crate::control::read_controls));
+            .add_systems(
+                Update,
+                book.in_set(PlaySet::Ui)
+                    .run_if(crate::coop_tables::Tables::coop_active),
+            )
+            .add_systems(
+                Update,
+                (emote_aid, input)
+                    .chain()
+                    .in_set(PlaySet::Input)
+                    .after(crate::weapon_wheel::WheelRead)
+                    .before(crate::control::read_controls)
+                    .run_if(crate::coop_tables::Tables::coop_active),
+            );
         draw::build(app);
     }
 }
@@ -664,7 +676,12 @@ pub mod draw {
 
     pub(super) fn build(app: &mut App) {
         if app.world().contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
-            app.add_systems(Update, draw_wheel.in_set(crate::PlaySet::Ui));
+            app.add_systems(
+                Update,
+                draw_wheel
+                    .in_set(crate::PlaySet::Ui)
+                    .run_if(crate::coop_tables::Tables::coop_active),
+            );
         }
     }
 

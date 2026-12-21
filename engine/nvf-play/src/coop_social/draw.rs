@@ -19,7 +19,12 @@ use nvf_assets::GameData;
 
 pub fn build(app: &mut App) {
     if app.world().contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
-        app.add_systems(Update, (draw_wheel, draw_banner).in_set(PlaySet::Ui));
+        app.add_systems(
+            Update,
+            (draw_wheel, draw_banner)
+                .in_set(PlaySet::Ui)
+                .run_if(crate::coop_tables::Tables::coop_active),
+        );
     }
 }
 

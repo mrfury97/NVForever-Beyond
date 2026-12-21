@@ -18,7 +18,14 @@ pub struct CoopSubtitlesPlugin;
 
 impl Plugin for CoopSubtitlesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, learn_remote_lines.in_set(PlaySet::Ui).run_if(resource_exists::<ScriptState>).run_if(resource_exists::<ScriptHud>));
+        app.add_systems(
+            Update,
+            learn_remote_lines
+                .in_set(PlaySet::Ui)
+                .run_if(crate::coop_tables::Tables::coop_active)
+                .run_if(resource_exists::<ScriptState>)
+                .run_if(resource_exists::<ScriptHud>),
+        );
     }
 }
 

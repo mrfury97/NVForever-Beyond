@@ -258,7 +258,7 @@ impl Plugin for WaitPlugin {
                 Update,
                 (
                     rest_opens.run_if(in_state(PlayState::Playing)),
-                    run_aid,
+                    run_aid.run_if(|a: Res<WaitAid>| !a.0.is_empty()),
                     script_requests,
                     open,
                     (keys, mouse, apply, draw, set_glyphs).chain().run_if(in_state(PlayState::Menu)),

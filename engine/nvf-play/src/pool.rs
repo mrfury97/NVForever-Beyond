@@ -428,9 +428,25 @@ impl Plugin for PoolPlugin {
         app.init_resource::<PoolScreen>()
             .init_resource::<PoolWatch>()
             .add_systems(Update, open.after(PlaySet::Activation).before(PlaySet::Ui))
-            .add_systems(Update, (watch, (keys, step).chain().run_if(in_state(PlayState::Menu)), draw).chain().in_set(PlaySet::Ui))
+            .add_systems(
+                Update,
+                (
+                    watch.run_if(|t: Option<Res<crate::coop_tables::Tables>>, s: Res<PoolScreen>| {
+                        crate::coop_tables::Tables::in_session(t.as_deref()) || s.0.is_some()
+                    }),
+                    (keys, step).chain().run_if(in_state(PlayState::Menu)),
+                    draw.run_if(|s: Res<PoolScreen>| s.0.is_some() || s.is_changed()),
+                )
+                    .chain()
+                    .in_set(PlaySet::Ui),
+            )
             .add_systems(Update, pool_stand.after(PlaySet::Ui))
-            .add_systems(PostUpdate, pool_camera.before(bevy::transform::TransformSystems::Propagate))
+            .add_systems(
+                PostUpdate,
+                pool_camera
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(|s: Res<PoolScreen>| s.0.is_some() || s.is_changed()),
+            )
             .add_systems(OnExit(PlayState::Menu), close);
     }
 }

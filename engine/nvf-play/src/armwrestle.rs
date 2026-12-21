@@ -202,7 +202,15 @@ impl Plugin for ArmWrestlePlugin {
             .init_resource::<ArmEndHold>()
             .add_message::<ArmEnded>()
             .add_systems(Update, (gate, look, open).chain().after(PlaySet::Activation).before(PlaySet::Ui))
-            .add_systems(Update, (watch_foe, keys, step, draw).chain().in_set(PlaySet::Ui))
+            .add_systems(
+                Update,
+                (watch_foe, keys, step, draw)
+                    .chain()
+                    .in_set(PlaySet::Ui)
+                    .run_if(|s: Res<ArmScreen>, e: Res<ArmEndHold>| {
+                        s.0.is_some() || s.is_changed() || e.0
+                    }),
+            )
             .add_systems(Update, (leave, match_camera).chain().after(PlaySet::Ui));
     }
 }

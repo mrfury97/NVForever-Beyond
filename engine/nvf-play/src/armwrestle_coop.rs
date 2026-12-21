@@ -655,7 +655,15 @@ impl Plugin for ArmCoopPlugin {
             .init_resource::<ArmFeed>()
             .init_resource::<Decider>()
             .init_resource::<ArmBodies>()
-            .add_systems(Update, (arm_aid, arm_coop, arm_npc, watch_meter).chain().in_set(crate::PlaySet::Ui));
+            .add_systems(
+                Update,
+                (arm_aid, arm_coop, arm_npc, watch_meter)
+                    .chain()
+                    .in_set(crate::PlaySet::Ui)
+                    .run_if(|t: Option<Res<Tables>>, s: Res<ArmSeat>| {
+                        Tables::in_session(t.as_deref()) || s.coop
+                    }),
+            );
     }
 }
 
@@ -684,7 +692,9 @@ fn arm_coop(
 ) {
     let now = time.elapsed_secs();
     let Some(mut tables) = tables.filter(|t| t.on) else {
-        seat.coop = false;
+        if seat.coop {
+            seat.coop = false;
+        }
         if seat.bout.is_some() && seat.at.is_none() {
             seat.bout = None;
         }

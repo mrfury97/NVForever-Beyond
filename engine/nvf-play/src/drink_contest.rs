@@ -323,7 +323,13 @@ impl Plugin for DrinkContestPlugin {
             .add_message::<DrinkEvent>()
             .add_message::<DrinkEnded>()
             .add_systems(Update, (test_aid, open).chain().after(PlaySet::Activation).before(PlaySet::Ui))
-            .add_systems(Update, (steer, step, show_events, draw, close).chain().in_set(PlaySet::Ui))
+            .add_systems(
+                Update,
+                (steer, step, show_events, draw, close)
+                    .chain()
+                    .in_set(PlaySet::Ui)
+                    .run_if(|s: Res<DrinkScreen>| s.0.is_some() || s.is_changed()),
+            )
             .add_systems(Update, test_shots.after(PlaySet::Ui));
     }
 }

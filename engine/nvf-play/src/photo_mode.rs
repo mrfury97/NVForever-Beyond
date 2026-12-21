@@ -1345,7 +1345,17 @@ impl Plugin for PhotoModePlugin {
             .add_systems(Update, stop_path.after(PlaySet::Scripts).before(toggle))
             .add_systems(Update, hold_world.in_set(PlaySet::Sync))
             .add_systems(Update, place.in_set(PlaySet::Physics).after(crate::control::place_camera).after(crate::free_cam::fly))
-            .add_systems(Update, (adjust, folder_work, count_notice, developed, draw).chain().in_set(PlaySet::Ui))
+            .add_systems(
+                Update,
+                (
+                    (adjust, folder_work).chain().run_if(|p: Res<PhotoMode>| p.on),
+                    count_notice,
+                    developed,
+                    draw.run_if(|p: Res<PhotoMode>| p.on || p.is_changed()),
+                )
+                    .chain()
+                    .in_set(PlaySet::Ui),
+            )
             .add_systems(Update, lift.in_set(PlaySet::Sync).before(crate::aim_zoom::zoom).before(crate::dialogue_zoom::apply))
             .add_systems(Update, zoom.in_set(PlaySet::Sync).after(crate::aim_zoom::zoom).after(crate::dialogue_zoom::apply))
             .add_systems(

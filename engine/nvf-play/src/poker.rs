@@ -330,7 +330,14 @@ impl Plugin for PokerPlugin {
             .add_message::<PokerInput>()
             .add_systems(
                 Update,
-                (run_aid, open, (keys, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), screen::draw, screen::fade, sound::sound)
+                (
+                    run_aid.run_if(|a: Res<PokerAid>| !a.steps.is_empty()),
+                    open.run_if(on_message::<OpenPoker>),
+                    (keys, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)),
+                    screen::draw,
+                    screen::fade,
+                    sound::sound,
+                )
                     .chain()
                     .after(crate::menu::open_menus)
                     .in_set(PlaySet::Ui),

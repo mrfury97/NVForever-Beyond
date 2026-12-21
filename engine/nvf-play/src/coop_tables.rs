@@ -121,6 +121,26 @@ impl Tables {
         tables.is_some_and(|t| t.on)
     }
 
+    /// Bevy run condition: true only while a co-op session is active.
+    pub fn coop_active(tables: Option<Res<Tables>>) -> bool {
+        Self::in_session(tables.as_deref())
+    }
+
+    /// Bevy run condition: true while a co-op session is active or still has buffered
+    /// session state to drain on disconnect.
+    pub fn coop_active_or_pending(tables: Option<Res<Tables>>) -> bool {
+        tables.is_some_and(|t| {
+            t.on
+                || t.out.is_some()
+                || !t.seen.is_empty()
+                || !t.here.is_empty()
+                || !t.around.is_empty()
+                || !t.left.is_empty()
+                || !t.actions_in.is_empty()
+                || !t.actions_out.is_empty()
+        })
+    }
+
     /// An action for the others (nothing outside a session).
     pub fn send(&mut self, table: u32, game: u8, blob: Vec<u8>) {
         if self.on {

@@ -594,6 +594,7 @@ fn gather(
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     arm: Option<Res<crate::armwrestle_coop::ArmSeat>>,
 ) {
+    let _probe = bevy::log::info_span!("upd::ui_hud_gather").entered();
     // [documented: GECK wiki DisablePlayerControls, the movement flag: "HUD is partially
     // disabled: Action Points, Health, Crosshair".]
     let held = locks.is_some_and(|l| l.movement);

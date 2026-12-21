@@ -88,7 +88,12 @@ pub struct CoopTalkPlugin;
 
 impl Plugin for CoopTalkPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TalkGuard>().add_systems(Update, share.in_set(PlaySet::Ui));
+        app.init_resource::<TalkGuard>().add_systems(
+            Update,
+            share
+                .in_set(PlaySet::Ui)
+                .run_if(crate::coop_tables::Tables::coop_active),
+        );
     }
 }
 

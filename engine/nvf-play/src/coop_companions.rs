@@ -546,7 +546,14 @@ impl Plugin for CoopCompanionsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HostSide>()
             .init_resource::<GuestSide>()
-            .add_systems(Update, (host, guest).in_set(PlaySet::Ui));
+            .add_systems(
+                Update,
+                (host, guest)
+                    .in_set(PlaySet::Ui)
+                    .run_if(|t: Option<Res<Tables>>, h: Res<HostSide>| {
+                        Tables::in_session(t.as_deref()) || h.on
+                    }),
+            );
     }
 }
 

@@ -133,7 +133,12 @@ fn draw(
 }
 
 pub fn build(app: &mut App) {
-    app.add_systems(Update, draw.in_set(crate::PlaySet::Ui).after(super::hear));
+    app.add_systems(
+        Update,
+        draw.in_set(crate::PlaySet::Ui)
+            .after(super::hear)
+            .run_if(crate::coop_tables::Tables::coop_active),
+    );
 }
 
 #[cfg(test)]

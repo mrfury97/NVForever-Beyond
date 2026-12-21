@@ -480,6 +480,7 @@ fn gather(
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     (mut dead_seen, target, mut door_cache, mut logged_places, mut logged_range, mut quest_door_cache, p2c1, p2c): (Local<DeadSeen>, Option<Res<crate::activate::Target>>, Local<DoorCache>, Local<PlacesLogged>, Local<RangeLogged>, Local<QuestDoorCache>, Option<Res<crate::codemod_p2c1::Phase2c1Bridge>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>),
 ) {
+    let _probe = bevy::log::info_span!("upd::ui_compass_gather").entered();
     // The player's tweak leaves hostile actors off the compass [design: docs/design/tweaks.md].
     let hide_foes = tweaks.as_ref().is_some_and(|t| t.hide_enemy_markers);
     let quest_reach = tweaks.as_ref().map_or(0.0, |t| t.quest_marker_reach);
@@ -975,6 +976,7 @@ fn draw(
     mut rebuild: crate::interface::HudRebuild,
     mut ticks_logged: Local<[bool; 3]>,
 ) {
+    let _probe = bevy::log::info_span!("upd::ui_compass_draw").entered();
     // The HUD made again (`crate::hud`): its new layer gets the marks from the next frame.
     if rebuild.stale() {
         spawned.0.clear();

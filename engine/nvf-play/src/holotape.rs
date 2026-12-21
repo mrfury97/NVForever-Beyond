@@ -336,6 +336,18 @@ pub struct HolotapePlugin;
 
 impl Plugin for HolotapePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Holotape>().add_systems(Update, (play, run_scripts).chain().in_set(PlaySet::Ui));
+        app.init_resource::<Holotape>().add_systems(
+            Update,
+            (play, run_scripts)
+                .chain()
+                .in_set(PlaySet::Ui)
+                .run_if(|h: Res<Holotape>| {
+                    h.playing.is_some()
+                        || !h.picks.is_empty()
+                        || !h.queue.is_empty()
+                        || !h.scripts.is_empty()
+                        || h.entity.is_some()
+                }),
+        );
     }
 }

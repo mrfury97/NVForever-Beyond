@@ -98,7 +98,13 @@ pub struct ContainerAnimPlugin;
 
 impl Plugin for ContainerAnimPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ContainerOpening>().add_systems(Update, follow.in_set(PlaySet::Ui).after(MenuSystems));
+        app.init_resource::<ContainerOpening>().add_systems(
+            Update,
+            follow
+                .in_set(PlaySet::Ui)
+                .after(MenuSystems)
+                .run_if(|op: Res<ContainerOpening>| op.pending.is_some() || op.shown.is_some()),
+        );
     }
 }
 

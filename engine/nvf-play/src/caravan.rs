@@ -592,7 +592,15 @@ impl Plugin for CaravanPlugin {
             .add_message::<CaravanInput>()
             .add_systems(
                 Update,
-                (run_aid, scripts_open, open, open_pvp, (keys, buttons, apply, step, flush_out).chain().run_if(in_state(PlayState::Menu)), screen::draw, screen::fade)
+                (
+                    run_aid.run_if(|a: Res<CaravanAid>| !a.steps.is_empty()),
+                    scripts_open,
+                    open.run_if(on_message::<OpenCaravan>),
+                    open_pvp.run_if(crate::coop_tables::Tables::coop_active),
+                    (keys, buttons, apply, step, flush_out).chain().run_if(in_state(PlayState::Menu)),
+                    screen::draw,
+                    screen::fade,
+                )
                     .chain()
                     .after(crate::menu::open_menus)
                     .in_set(PlaySet::Ui),

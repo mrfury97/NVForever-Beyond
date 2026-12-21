@@ -897,6 +897,7 @@ pub fn prepare(
     mut images: ResMut<Assets<Image>>,
     tiles: Option<Res<crate::tiles::map_menu::MapTiles>>,
 ) {
+    let _probe = bevy::log::info_span!("upd::ui_pipboy_data").entered();
     if !prepares_early(switch.as_deref()) {
         return;
     }
@@ -3874,6 +3875,7 @@ pub(crate) fn refresh_quest_targets(time: Res<Time<Real>>, state: Option<ResMut<
     if st.target_poll > 0.0 {
         return;
     }
+    let _probe = bevy::log::info_span!("upd::ui_quest_targets").entered();
     st.target_poll = TARGET_POLL;
     // A co-op guest marks the host's quest (`Game::coop_host_quest`).
     let quest = if rt.game.coop_guest { rt.game.coop_host_quest.as_ref().map(|h| h.quest) } else { st.active_quest.map(FormId).or(rt.game.ui.active_quest) };

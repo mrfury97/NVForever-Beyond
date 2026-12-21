@@ -277,7 +277,19 @@ impl Plugin for CompanionWheelPlugin {
             .add_systems(Startup, touch::load)
             .insert_resource(WheelAid { steps, last: None })
             .add_message::<WheelInput>()
-            .add_systems(Update, (run_aid, open, follow_game, touch::input, (keys, apply).chain().run_if(in_state(PlayState::Menu)), draw).chain().in_set(PlaySet::Ui))
+            .add_systems(
+                Update,
+                (
+                    run_aid.run_if(|a: Res<WheelAid>| !a.steps.is_empty()),
+                    open,
+                    follow_game,
+                    touch::input.run_if(in_state(PlayState::Menu)),
+                    (keys, apply).chain().run_if(in_state(PlayState::Menu)),
+                    draw,
+                )
+                    .chain()
+                    .in_set(PlaySet::Ui),
+            )
             .add_systems(Update, touch::draw.after(draw).in_set(PlaySet::Ui))
             .add_systems(OnExit(PlayState::Menu), close)
             .add_systems(Last, report);

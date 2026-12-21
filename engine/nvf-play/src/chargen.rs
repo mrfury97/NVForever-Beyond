@@ -277,7 +277,18 @@ impl Plugin for ChargenPlugin {
         app.init_resource::<ChargenMenus>()
             .insert_resource(ChargenAid(aid))
             .add_plugins(vigor::VigorPlugin)
-            .add_systems(Update, (sync, input, draw_menus).chain().in_set(ChargenSet).in_set(PlaySet::Ui));
+            .add_systems(
+                Update,
+                (
+                    sync,
+                    (input, draw_menus)
+                        .chain()
+                        .run_if(|m: Res<ChargenMenus>| m.open.is_some() || m.is_changed()),
+                )
+                    .chain()
+                    .in_set(ChargenSet)
+                    .in_set(PlaySet::Ui),
+            );
     }
 }
 

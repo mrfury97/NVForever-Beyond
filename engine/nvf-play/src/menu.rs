@@ -247,7 +247,7 @@ impl Plugin for MenuPlugin {
                     sync_jip_barter_overrides,
                     (sync_script_item_filter_steps, quantity_keys, menu_keys, menu_mouse, quantity_mouse, apply_input).chain().run_if(menu_open),
                     publish_jip_menus,
-                    draw,
+                    draw.run_if(|active: Res<ActiveMenu>| active.0.is_some() || active.is_changed()),
                 )
                     .chain()
                     .in_set(PlaySet::Ui)

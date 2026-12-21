@@ -308,7 +308,17 @@ pub struct AimAssistPlugin;
 
 impl Plugin for AimAssistPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AimAssist>().init_resource::<AimAssistState>().add_systems(Update, assist.in_set(PlaySet::Ui));
+        app.init_resource::<AimAssist>()
+            .init_resource::<AimAssistState>()
+            .add_systems(
+                Update,
+                assist.in_set(PlaySet::Ui).run_if(
+                    |b: Option<Res<crate::bindings::Bindings>>, s: Res<AimAssistState>| {
+                        b.is_none_or(|b| b.device == crate::bindings::InputDevice::Controller)
+                            || (s.look_scale - 1.0).abs() > 1e-4
+                    },
+                ),
+            );
         add_setting(
             app,
             Setting {

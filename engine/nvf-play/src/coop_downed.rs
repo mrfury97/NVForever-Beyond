@@ -126,7 +126,20 @@ impl Plugin for CoopDownedPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DownedScreen>().init_resource::<SyncingScreen>().init_resource::<DownedPlayers>().init_resource::<CoopPeerActors>().init_resource::<CoopMeltdown>().init_resource::<CoopSeat>();
         if app.world().contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
-            app.add_systems(Update, (draw, draw_syncing).in_set(PlaySet::Ui));
+            app.add_systems(
+                Update,
+                (draw, draw_syncing)
+                    .in_set(PlaySet::Ui)
+                    .run_if(
+                        |t: Option<Res<crate::coop_tables::Tables>>,
+                         d: Res<DownedScreen>,
+                         s: Res<SyncingScreen>| {
+                            crate::coop_tables::Tables::in_session(t.as_deref())
+                                || d.0.is_some()
+                                || s.0
+                        },
+                    ),
+            );
         }
     }
 }

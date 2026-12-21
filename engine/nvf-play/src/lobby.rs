@@ -660,7 +660,13 @@ impl Plugin for LobbyPlugin {
             .insert_resource(LobbyAid(aid))
             .add_message::<LobbyRequest>()
             .add_systems(PostStartup, load_switch.after(crate::settings::apply_stored))
-            .add_systems(Update, (input.after(crate::menu::WheelHoldSet), draw).chain().in_set(PlaySet::Ui));
+            .add_systems(
+                Update,
+                (input.after(crate::menu::WheelHoldSet), draw)
+                    .chain()
+                    .in_set(PlaySet::Ui)
+                    .run_if(|s: Res<LobbyScreen>| s.mode.is_some() || s.is_changed()),
+            );
         crate::settings::add_setting(app, coop_row());
         // Greyed while a lobby is open or joined: it stays on (module notes).
         crate::settings::set_disabled_status(app, COOP_KEY, |w| w.get_resource::<LobbyState>().and_then(coop_held));

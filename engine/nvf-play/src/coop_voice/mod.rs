@@ -556,7 +556,15 @@ impl Plugin for CoopVoicePlugin {
             .add_message::<VoiceOut>()
             .add_message::<VoiceIn>()
             .add_audio_source::<Panned<VoiceStream>>()
-            .add_systems(Update, (forget_left, send, hear).chain().in_set(crate::PlaySet::Ui));
+            .add_systems(
+                Update,
+                (forget_left, send, hear)
+                    .chain()
+                    .in_set(crate::PlaySet::Ui)
+                    .run_if(|t: Option<Res<crate::coop_tables::Tables>>, r: Res<Remotes>| {
+                        crate::coop_tables::Tables::in_session(t.as_deref()) || !r.by_player.is_empty()
+                    }),
+            );
         settings::register(app);
         icon::build(app);
     }

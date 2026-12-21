@@ -303,7 +303,17 @@ impl Plugin for CreatorPlugin {
         };
         app.init_resource::<CreatorMenu>()
             .insert_resource(CreatorAid(aid))
-            .add_systems(Update, (sync, input, write_look, camera, draw).chain().in_set(PlaySet::Ui))
+            .add_systems(
+                Update,
+                (
+                    sync,
+                    (input, write_look, camera, draw)
+                        .chain()
+                        .run_if(|m: Res<CreatorMenu>| m.model.is_some() || m.is_changed()),
+                )
+                    .chain()
+                    .in_set(PlaySet::Ui),
+            )
             .add_systems(Startup, say_data);
     }
 }

@@ -521,7 +521,15 @@ impl Plugin for TerminalPlugin {
             .add_systems(Startup, (read_words, setup_image, touch::load))
             .add_systems(
                 Update,
-                (run_aid, follow_open, open, backdrop, touch::input, (keys, mouse, apply, leave_for_barter, timers).chain().run_if(in_state(PlayState::Menu)), draw.in_set(TerminalDrawSet))
+                (
+                    run_aid.run_if(|a: Res<TerminalAid>| !a.steps.is_empty()),
+                    follow_open,
+                    open,
+                    backdrop.run_if(in_state(PlayState::Menu)),
+                    touch::input.run_if(in_state(PlayState::Menu)),
+                    (keys, mouse, apply, leave_for_barter, timers).chain().run_if(in_state(PlayState::Menu)),
+                    draw.in_set(TerminalDrawSet),
+                )
                     .chain()
                     .after(crate::menu::open_menus)
                     .in_set(PlaySet::Ui),

@@ -230,7 +230,19 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Editor>().add_systems(Update, (switch, open, save, pick, set_down, nudge, find, place_new, describe, draw, outline).chain().in_set(PlaySet::Ui).after(crate::console::ConsoleSet));
+        app.init_resource::<Editor>().add_systems(
+            Update,
+            (
+                switch.run_if(|e: Res<Editor>| e.asked),
+                open.run_if(|e: Res<Editor>| e.open_asked.is_some()),
+                (save, pick, set_down, nudge, find, place_new, describe, draw, outline)
+                    .chain()
+                    .run_if(|e: Res<Editor>| e.on),
+            )
+                .chain()
+                .in_set(PlaySet::Ui)
+                .after(crate::console::ConsoleSet),
+        );
     }
 }
 

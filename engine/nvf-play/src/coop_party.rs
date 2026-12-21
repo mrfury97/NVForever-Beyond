@@ -325,7 +325,13 @@ pub struct CoopPartyPlugin;
 
 impl Plugin for CoopPartyPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, talks.after(crate::coop_talk::share).in_set(PlaySet::Ui));
+        app.add_systems(
+            Update,
+            talks
+                .after(crate::coop_talk::share)
+                .in_set(PlaySet::Ui)
+                .run_if(crate::coop_tables::Tables::coop_active),
+        );
     }
 }
 

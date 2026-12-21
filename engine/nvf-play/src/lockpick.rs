@@ -381,7 +381,15 @@ impl Plugin for LockpickPlugin {
         #[cfg(target_os = "android")]
         app.add_systems(
             Update,
-            (run_aid, open, (touch::input, keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
+            (
+                run_aid.run_if(|a: Res<LockpickAid>| !a.steps.is_empty()),
+                open.run_if(on_message::<OpenLockpick>),
+                (touch::input, keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)),
+                pointer.run_if(in_state(PlayState::Menu)),
+                screen::draw,
+                screen::draw_debug,
+                screen::fade,
+            )
                 .chain()
                 .after(crate::menu::open_menus)
                 .in_set(PlaySet::Ui),
@@ -390,7 +398,15 @@ impl Plugin for LockpickPlugin {
         #[cfg(not(target_os = "android"))]
         app.add_systems(
             Update,
-            (run_aid, open, (keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)), pointer, screen::draw, screen::draw_debug, screen::fade)
+            (
+                run_aid.run_if(|a: Res<LockpickAid>| !a.steps.is_empty()),
+                open.run_if(on_message::<OpenLockpick>),
+                (keys, stick::input, buttons, apply, step).chain().run_if(in_state(PlayState::Menu)),
+                pointer.run_if(in_state(PlayState::Menu)),
+                screen::draw,
+                screen::draw_debug,
+                screen::fade,
+            )
                 .chain()
                 .after(crate::menu::open_menus)
                 .in_set(PlaySet::Ui),
