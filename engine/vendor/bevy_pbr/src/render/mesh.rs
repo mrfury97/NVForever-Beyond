@@ -402,8 +402,6 @@ pub fn check_views_need_specialization(
             Has<NvfAerialLutBindings>,
             // NVForever Bend screen-space shadows.
             Has<NvfBendShadowsBindings>,
-            // NVForever Two-Level GI-1.0.
-            Has<NvfGiBindings>,
             // NVForever RT effects.
             Has<NvfRtEffectsBindings>,
             // NVForever surface buffer.
@@ -438,7 +436,6 @@ pub fn check_views_need_specialization(
             nvf_skin_albedo,
             nvf_aerial_lut, // NVForever patch (#6073)
             nvf_bend_shadows,
-            nvf_gi,
             nvf_rt_effects,
             nvf_surface_buffer,
         ),
@@ -529,10 +526,6 @@ pub fn check_views_need_specialization(
         // NVForever Bend screen-space shadows: as ambient occlusion above.
         if nvf_bend_shadows {
             view_key |= MeshPipelineKey::NVF_BEND_SHADOWS;
-        }
-        // NVForever Two-Level GI-1.0: depth-writing world geometry only.
-        if nvf_gi {
-            view_key |= MeshPipelineKey::NVF_GI_RADIANCE;
         }
 
         // NVForever RT effects: as the three above. No shader def follows from the bit.
@@ -3554,10 +3547,7 @@ bitflags::bitflags! {
         // count: the buffer's colour targets after the main one and the def `NVF_SURFACE_BUFFER`
         // ([`nvf_surface_buffer_fragment`]). One bit for every target the buffer has.
         const NVF_SURFACE_BUFFER                = 1 << 35;
-        // NVForever Two-Level GI-1.0: the view has
-        // `NvfGiBindings` (bindings 62-64).
-        const NVF_GI_RADIANCE                   = 1 << 36;
-        const LAST_FLAG                         = Self::NVF_GI_RADIANCE.bits();
+        const LAST_FLAG                         = Self::NVF_SURFACE_BUFFER.bits();
 
         const ALL_PREPASS_BITS                  = Self::DEPTH_PREPASS.bits()
                                                 | Self::NORMAL_PREPASS.bits()
@@ -4191,11 +4181,6 @@ impl SpecializedMeshPipeline for MeshPipeline {
         // layout keeps binding 57 either way.
         if key.contains(MeshPipelineKey::NVF_BEND_SHADOWS) && depth_write_enabled {
             shader_defs.push("NVF_BEND_SHADOWS".into());
-        }
-
-        // NVForever Two-Level GI-1.0: depth-writing world meshes read bindings 58-60 via textureLoad.
-        if key.contains(MeshPipelineKey::NVF_GI_RADIANCE) && depth_write_enabled {
-            shader_defs.push("NVF_GI_RADIANCE".into());
         }
 
         if self.binding_arrays_are_usable {

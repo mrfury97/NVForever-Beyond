@@ -368,7 +368,6 @@ mod terrain_parallax_ab;
 mod terrain_shadows;
 mod bend_shadows;
 mod deep_probe;
-mod gi;
 mod shader_overlay;
 mod terrain_wireframe;
 mod texture_swap;
@@ -2969,7 +2968,6 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // nothing allocated or dispatched while off (terrain_shadows.rs).
     .add_plugins(terrain_shadows::TerrainShadowsPlugin)
     .add_plugins(bend_shadows::BendShadowsPlugin)
-    .add_plugins(gi::GiPlugin)
     .add_plugins(shader_overlay::ShaderOverlayPlugin)
     .add_plugins(deep_probe::DeepProbePlugin)
     .add_systems(Update, (cell_buffer::remember, cell_buffer::tell_game).chain().after(world::stream))

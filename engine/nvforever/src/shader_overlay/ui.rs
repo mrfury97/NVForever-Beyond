@@ -14,8 +14,7 @@ use super::config::{
     DOF_FOCUS_DEADBAND_RANGE, DOF_FOCUS_SPEED_RANGE, DOF_HIGHLIGHT_RANGE, DOF_MANUAL_FOCUS_RANGE,
     DOF_MAX_BLUR_RANGE, DOF_PIPBOY_FOCUS_RANGE, DOF_ROTATION_RANGE, DOF_SCATTER_INTENS_RANGE,
     DOF_SCATTER_THRESH_RANGE, DOF_SENSOR_SIZE_RANGE, DOF_SPHERICAL_RANGE, DOF_SPRITES_RANGE,
-    DOF_TEMPORAL_RANGE, FOG_DENSITY_RANGE, FOG_POWER_RANGE, GI_BOUNCE_RANGE,
-    GI_EMISSIVE_BOOST_RANGE, GI_HASH_CELL_RANGE, GI_SKY_OCCLUSION_RANGE, GI_TEMPORAL_BLEND_RANGE,
+    DOF_TEMPORAL_RANGE, FOG_DENSITY_RANGE, FOG_POWER_RANGE,
     GRASS_DENSITY_SCALE_RANGE, GRASS_DIST_SCALE_RANGE, GRASS_LOD_DISTANCE_RANGE,
     GRASS_MIN_SIZE_RANGE, GRASS_THIN_START_RANGE, GRASS_THIN_STRENGTH_RANGE, GRASS_WIND_SCALE_RANGE, HAZE_DENSITY_SCALE_RANGE, HAZE_SUN_MIX_RANGE, HEAT_AMP_SCALE_RANGE,
     HEAT_FAR_FULL_RANGE, HEAT_FAR_START_RANGE, HEAT_HORIZ_SHARE_RANGE, IBL_INTENSITY_SCALE_RANGE,
@@ -175,7 +174,6 @@ pub(super) enum ToggleKey {
     AoMultibounce,
     AoDebug,
     SsgiDebug,
-    GiEnable,
     HeatHazeForce,
     HeatHazeMask,
     PbrDofEnable,
@@ -219,8 +217,6 @@ pub(super) enum ChoiceKey {
     TonemapPreset,
     TonemapCurve,
     LutFile,
-    GiQuality,
-    GiDebugView,
     PbrDofQuality,
     PbrDofDebugView,
     DebugViewExclusive,
@@ -309,11 +305,6 @@ pub(super) enum SliderKey {
     AoFadeEnd,
     SsgiStrength,
     SsgiRadius,
-    GiBounceStrength,
-    GiSkyOcclusion,
-    GiEmissiveBoost,
-    GiTemporalBlend,
-    GiHashCellSize,
     DistantLightsBrightness,
     DistantLightsShimmer,
     DistantLightsHalo,
@@ -475,11 +466,6 @@ impl SliderKey {
             Self::AoFadeEnd => (AO_FADE_END_RANGE.0, AO_FADE_END_RANGE.1, 500.0, false),
             Self::SsgiStrength => (SSGI_STRENGTH_SCALE_RANGE.0, SSGI_STRENGTH_SCALE_RANGE.1, 0.05, false),
             Self::SsgiRadius => (SSGI_RADIUS_SCALE_RANGE.0, SSGI_RADIUS_SCALE_RANGE.1, 0.05, false),
-            Self::GiBounceStrength => (GI_BOUNCE_RANGE.0, GI_BOUNCE_RANGE.1, 0.05, false),
-            Self::GiSkyOcclusion => (GI_SKY_OCCLUSION_RANGE.0, GI_SKY_OCCLUSION_RANGE.1, 0.05, false),
-            Self::GiEmissiveBoost => (GI_EMISSIVE_BOOST_RANGE.0, GI_EMISSIVE_BOOST_RANGE.1, 0.05, false),
-            Self::GiTemporalBlend => (GI_TEMPORAL_BLEND_RANGE.0, GI_TEMPORAL_BLEND_RANGE.1, 0.02, false),
-            Self::GiHashCellSize => (GI_HASH_CELL_RANGE.0, GI_HASH_CELL_RANGE.1, 4.0, false),
             Self::DistantLightsBrightness | Self::DistantLightsShimmer | Self::DistantLightsHalo => (DISTANT_LIGHTS_SCALE_RANGE.0, DISTANT_LIGHTS_SCALE_RANGE.1, 0.05, false),
             Self::AirStrength => (0.0, STRENGTH_MOST, 0.05, false),
             Self::ShaftsScale => (SHAFTS_SCALE_RANGE.0, SHAFTS_SCALE_RANGE.1, 0.05, false),
@@ -601,11 +587,6 @@ impl SliderKey {
             Self::AoFadeEnd => cfg.ao.fade_end,
             Self::SsgiStrength => cfg.ssgi.strength_scale,
             Self::SsgiRadius => cfg.ssgi.radius_scale,
-            Self::GiBounceStrength => cfg.gi.bounce_strength,
-            Self::GiSkyOcclusion => cfg.gi.sky_occlusion,
-            Self::GiEmissiveBoost => cfg.gi.emissive_boost,
-            Self::GiTemporalBlend => cfg.gi.temporal_blend,
-            Self::GiHashCellSize => cfg.gi.hash_cell_size,
             Self::DistantLightsBrightness => cfg.distant_lights.brightness_scale,
             Self::DistantLightsShimmer => cfg.distant_lights.shimmer_scale,
             Self::DistantLightsHalo => cfg.distant_lights.halo_scale,
@@ -767,11 +748,6 @@ impl SliderKey {
             }
             Self::SsgiStrength => cfg.ssgi.strength_scale = clamped,
             Self::SsgiRadius => cfg.ssgi.radius_scale = clamped,
-            Self::GiBounceStrength => cfg.gi.bounce_strength = clamped,
-            Self::GiSkyOcclusion => cfg.gi.sky_occlusion = clamped,
-            Self::GiEmissiveBoost => cfg.gi.emissive_boost = clamped,
-            Self::GiTemporalBlend => cfg.gi.temporal_blend = clamped,
-            Self::GiHashCellSize => cfg.gi.hash_cell_size = clamped,
             Self::DistantLightsBrightness => cfg.distant_lights.brightness_scale = clamped,
             Self::DistantLightsShimmer => cfg.distant_lights.shimmer_scale = clamped,
             Self::DistantLightsHalo => cfg.distant_lights.halo_scale = clamped,
@@ -1054,7 +1030,6 @@ impl SliderKey {
             Self::DofFocusDeadband => format!("{v:.3}"),
             Self::DofScatterMaxSprites => format!("{:.0}", v.round()),
             Self::DofDistantStart | Self::DofDistantEnd => format!("{v:.0}"),
-            Self::GiHashCellSize => format!("{v:.0} u"),
             Self::GrassDensityScale | Self::GrassThinStrength => format!("{:.0}%", v * 100.0),
             Self::GrassMinSize | Self::GrassLodDistance | Self::GrassThinStart => format!("{:.0}", v.round()),
             _ => format!("{v:.2}"),
@@ -1083,7 +1058,6 @@ pub(super) struct UiStructure {
     last_scale: f32,
     last_dropdown: Option<MenuDrop>,
     last_dirty_mask: u32,
-    last_gi_status: Option<(bool, bool, u32, u32)>,
     last_grass_status: Option<(bool, usize, usize, usize, usize)>,
 }
 
@@ -1129,7 +1103,6 @@ pub(super) fn update_overlay_ui(
         Option<ResMut<LightShadows>>,
         Option<ResMut<EnvironmentControl>>,
         Option<Res<ProfilerSnapshot>>,
-        Option<Res<crate::gi::GiStatus>>,
         Option<ResMut<crate::grass::GrassConfig>>,
         Option<Res<PerformanceShadows>>,
         Option<Res<crate::grass_gpu::GrassGpuState>>,
@@ -1584,11 +1557,6 @@ pub(super) fn update_overlay_ui(
             ToggleKey::SsgiDebug => {
                 state.config.ssgi.debug_view = !state.config.ssgi.debug_view;
             }
-            ToggleKey::GiEnable => {
-                let next = !state.config.gi.enabled;
-                state.config.gi.enabled = next;
-                state.status_line = format!("Hardware RTGI (GI-1.0) {}", if next { "ON" } else { "OFF" });
-            }
             ToggleKey::HeatHazeForce => {
                 state.config.heat_haze.force_strength = !state.config.heat_haze.force_strength;
             }
@@ -1607,7 +1575,7 @@ pub(super) fn update_overlay_ui(
                 state.config.depth_of_field.distant_blur = !state.config.depth_of_field.distant_blur;
             }
             ToggleKey::GrassEnabled => {
-                if let Some(ref mut gc) = game_res.10 {
+                if let Some(ref mut gc) = game_res.9 {
                     let next = !gc.enabled;
                     gc.enabled = next;
                     state.ini_dirty = true;
@@ -1727,14 +1695,14 @@ pub(super) fn update_overlay_ui(
                 }
             }
             ChoiceKey::SunShadows => {
-                let cur = sun_shadows_index(game_res.3.as_deref(), game_res.11.as_deref());
+                let cur = sun_shadows_index(game_res.3.as_deref(), game_res.10.as_deref());
                 let next = (cur as isize + (*dir as isize)).rem_euclid(SUN_SHADOW_CHOICES.len() as isize) as usize;
                 commands.queue(move |w: &mut World| crate::shadow_rate::set_sun_shadow_choice(w, next));
                 state.ini_dirty = true;
                 state.status_line = format!("Sun shadows: {}", SUN_SHADOW_CHOICES[next]);
             }
             ChoiceKey::ShadowResolution => {
-                let cur = shadow_resolution_index(game_res.13.as_deref());
+                let cur = shadow_resolution_index(game_res.12.as_deref());
                 let next = (cur as isize + (*dir as isize)).rem_euclid(SHADOW_RESOLUTIONS.len() as isize) as usize;
                 commands.queue(move |w: &mut World| crate::graphics::set_shadow_resolution_choice(w, next));
                 state.ini_dirty = true;
@@ -1865,18 +1833,6 @@ pub(super) fn update_overlay_ui(
                     tp.set_bypass(false);
                 }
                 state.status_line = format!("LUT: {}", lut_display_name(&picked));
-            }
-            ChoiceKey::GiQuality => {
-                let cur = state.config.gi.quality.min(3) as isize;
-                let next = (cur + (*dir as isize)).rem_euclid(4) as u32;
-                state.config.gi.quality = next;
-                state.status_line = format!("GI quality: {}", gi_quality_name(next));
-            }
-            ChoiceKey::GiDebugView => {
-                let cur = state.config.gi.debug_view.min(5) as isize;
-                let next = (cur + (*dir as isize)).rem_euclid(6) as u32;
-                state.config.gi.debug_view = next;
-                state.status_line = format!("GI debug view: {}", gi_debug_name(next));
             }
             ChoiceKey::PbrDofQuality => {
                 let cur = state.config.depth_of_field.quality.min(2) as isize;
@@ -2028,13 +1984,12 @@ pub(super) fn update_overlay_ui(
         ToggleKey::AoMultibounce => cfg.ao.multibounce,
         ToggleKey::AoDebug => cfg.ao.debug_view,
         ToggleKey::SsgiDebug => cfg.ssgi.debug_view,
-        ToggleKey::GiEnable => cfg.gi.enabled,
         ToggleKey::HeatHazeForce => cfg.heat_haze.force_strength,
         ToggleKey::HeatHazeMask => cfg.heat_haze.mask_view,
         ToggleKey::PbrDofEnable => cfg.depth_of_field.enabled,
         ToggleKey::PbrDofScatter => cfg.depth_of_field.scatter_enabled,
         ToggleKey::PbrDofDistantBlur => cfg.depth_of_field.distant_blur,
-        ToggleKey::GrassEnabled => game_res.10.as_deref().is_some_and(|g| g.enabled),
+        ToggleKey::GrassEnabled => game_res.9.as_deref().is_some_and(|g| g.enabled),
         ToggleKey::GrassCastShadows => cfg.grass.cast_shadows,
         ToggleKey::GrassScrubTranslucency => cfg.grass.scrub_translucency,
         ToggleKey::GrassLodEnabled => cfg.grass.lod_enabled,
@@ -2088,7 +2043,6 @@ pub(super) fn update_overlay_ui(
         ToggleKey::AoMultibounce,
         ToggleKey::AoDebug,
         ToggleKey::SsgiDebug,
-        ToggleKey::GiEnable,
         ToggleKey::HeatHazeForce,
         ToggleKey::HeatHazeMask,
         ToggleKey::PbrDofEnable,
@@ -2133,17 +2087,13 @@ pub(super) fn update_overlay_ui(
         | ((state.page_dirty(PageId::Grass) as u32) << 11);
 
     // 7. Structural rebuild ONLY when hosts exist and page/search/folders/dirty/open changed.
-    let gi_status_key = game_res
-        .9
-        .as_deref()
-        .map(|s| (s.active, s.ray_query_supported, s.blas_count, s.tlas_instances));
-    let grass_status_key = game_res.12.as_deref().map(|g| {
+    let grass_status_key = game_res.11.as_deref().map(|g| {
         (
             g.enabled,
             g.active_cell_count(),
             g.slot_meshes.len(),
-            sun_shadows_index(game_res.3.as_deref(), game_res.11.as_deref()),
-            shadow_resolution_index(game_res.13.as_deref()),
+            sun_shadows_index(game_res.3.as_deref(), game_res.10.as_deref()),
+            shadow_resolution_index(game_res.12.as_deref()),
         )
     });
     let structure_dirty = !cache.last_open
@@ -2151,8 +2101,7 @@ pub(super) fn update_overlay_ui(
         || cache.last_search != state.search
         || cache.last_collapsed != state.collapsed_folders
         || cache.last_dirty_mask != dirty_mask
-        || (state.active_page == PageId::Status
-            && (cache.last_gi_status != gi_status_key || cache.last_grass_status != grass_status_key));
+        || (state.active_page == PageId::Status && cache.last_grass_status != grass_status_key);
 
     if structure_dirty {
         if let (Ok(sb), Ok(ct)) = (hosts.1.single(), hosts.2.single()) {
@@ -2165,7 +2114,7 @@ pub(super) fn update_overlay_ui(
                 &metrics,
                 font_handle.as_ref(),
                 game_res.0.as_deref(),
-                game_res.10.as_deref(),
+                game_res.9.as_deref(),
             );
             clear_children(&mut commands, ct, &hosts.4);
             build_content(
@@ -2188,14 +2137,12 @@ pub(super) fn update_overlay_ui(
                 game_res.10.as_deref(),
                 game_res.11.as_deref(),
                 game_res.12.as_deref(),
-                game_res.13.as_deref(),
             );
             cache.last_open = true;
             cache.last_page = Some(state.active_page);
             cache.last_search = state.search.clone();
             cache.last_collapsed = state.collapsed_folders;
             cache.last_dirty_mask = dirty_mask;
-            cache.last_gi_status = gi_status_key;
             cache.last_grass_status = grass_status_key;
         }
     }
@@ -2306,9 +2253,6 @@ pub(super) fn update_overlay_ui(
                     ToggleKey::SsgiDebug => {
                         state.config.ssgi.debug_view != state.saved_config.ssgi.debug_view
                     }
-                    ToggleKey::GiEnable => {
-                        state.config.gi.enabled != state.saved_config.gi.enabled
-                    }
                     ToggleKey::HeatHazeForce => {
                         state.config.heat_haze.force_strength != state.saved_config.heat_haze.force_strength
                     }
@@ -2391,8 +2335,8 @@ pub(super) fn update_overlay_ui(
                     game_res.5.as_deref(),
                     game_res.6.as_deref(),
                     game_res.7.as_deref(),
-                    game_res.11.as_deref(),
-                    game_res.13.as_deref(),
+                    game_res.10.as_deref(),
+                    game_res.12.as_deref(),
                 ),
                 pal.text,
             ),
@@ -3214,11 +3158,6 @@ fn slider_label(skey: SliderKey) -> &'static str {
         SliderKey::AoFadeEnd => "AO fade end",
         SliderKey::SsgiStrength => "SSGI bounce strength",
         SliderKey::SsgiRadius => "SSGI trace radius scale",
-        SliderKey::GiBounceStrength => "GI indirect bounce strength",
-        SliderKey::GiSkyOcclusion => "GI sky occlusion",
-        SliderKey::GiEmissiveBoost => "GI emissive bounce boost",
-        SliderKey::GiTemporalBlend => "GI temporal history blend",
-        SliderKey::GiHashCellSize => "SHaRC hash cell size",
         SliderKey::DistantLightsBrightness => "Distant glow brightness",
         SliderKey::DistantLightsShimmer => "Distant glow shimmer",
         SliderKey::DistantLightsHalo => "Distant glow halo share",
@@ -3368,7 +3307,6 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::AoMultibounce => "AO colored multibounce",
         ToggleKey::AoDebug => "AO greyscale debug view",
         ToggleKey::SsgiDebug => "SSGI isolate debug view",
-        ToggleKey::GiEnable => "Enable Hardware RTGI (GI-1.0)",
         ToggleKey::HeatHazeForce => "Force full heat haze strength",
         ToggleKey::HeatHazeMask => "Heat haze mask debug view",
         ToggleKey::PbrDofEnable => "Enable Modern PBR DoF",
@@ -3514,15 +3452,6 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             RowSpec::Toggle { label: toggle_label(ToggleKey::SsgiDebug), key: ToggleKey::SsgiDebug, restart: false },
             slider_row(SliderKey::SsgiStrength),
             slider_row(SliderKey::SsgiRadius),
-            RowSpec::SubHeader("Hardware RTGI (GI-1.0 + SHaRC)"),
-            RowSpec::Toggle { label: toggle_label(ToggleKey::GiEnable), key: ToggleKey::GiEnable, restart: false },
-            RowSpec::Choice { label: "GI ray quality", key: ChoiceKey::GiQuality },
-            RowSpec::Choice { label: "GI diagnostic view", key: ChoiceKey::GiDebugView },
-            slider_row(SliderKey::GiBounceStrength),
-            slider_row(SliderKey::GiSkyOcclusion),
-            slider_row(SliderKey::GiEmissiveBoost),
-            slider_row(SliderKey::GiTemporalBlend),
-            slider_row(SliderKey::GiHashCellSize),
             RowSpec::SubHeader("Distant Lights (Night Glows)"),
             slider_row(SliderKey::DistantLightsBrightness),
             slider_row(SliderKey::DistantLightsShimmer),
@@ -3848,7 +3777,6 @@ fn spawn_row(
                 ToggleKey::AoMultibounce => state.config.ao.multibounce,
                 ToggleKey::AoDebug => state.config.ao.debug_view,
                 ToggleKey::SsgiDebug => state.config.ssgi.debug_view,
-                ToggleKey::GiEnable => state.config.gi.enabled,
                 ToggleKey::HeatHazeForce => state.config.heat_haze.force_strength,
                 ToggleKey::HeatHazeMask => state.config.heat_haze.mask_view,
                 ToggleKey::PbrDofEnable => state.config.depth_of_field.enabled,
@@ -4074,7 +4002,6 @@ fn build_content(
     light_shadows: Option<&LightShadows>,
     env_ctrl: Option<&EnvironmentControl>,
     profiler: Option<&ProfilerSnapshot>,
-    gi_status: Option<&crate::gi::GiStatus>,
     grass_cfg: Option<&crate::grass::GrassConfig>,
     perf_shadows: Option<&PerformanceShadows>,
     grass_gpu: Option<&crate::grass_gpu::GrassGpuState>,
@@ -4136,26 +4063,6 @@ fn build_content(
                 HookState::Pending => "Pending",
                 HookState::Failed => "Failed",
             };
-            let gi_hook = match crate::gi::hook_state() {
-                crate::gi::HookState::Installed => "Installed",
-                crate::gi::HookState::Pending => "Pending",
-                crate::gi::HookState::Failed => "Failed",
-            };
-            let gi_diag = match gi_status {
-                Some(s) if s.validation_failed => "Disabled (Validation Error)".to_string(),
-                Some(s) if !s.ray_query_supported => "Unsupported (No RayQuery)".to_string(),
-                Some(s) if s.active => format!(
-                    "ON ({}, BLAS {}, TLAS {})",
-                    gi_quality_name(state.config.gi.quality),
-                    s.blas_count,
-                    s.tlas_instances
-                ),
-                Some(s) => format!(
-                    "OFF (RQ OK{})",
-                    if s.vertex_return_supported { "+VR" } else { "" }
-                ),
-                None => "Unknown".to_string(),
-            };
             let weather = sky.map_or("Unknown".to_string(), |s| {
                 format!(
                     "{} ({:02}:{:02})",
@@ -4205,8 +4112,6 @@ fn build_content(
                 ("Subsurface Scattering", sss.to_string()),
                 ("Sun Shadows", sun_sh_diag),
                 ("Bend SSS Shader Hook", bend_hook.to_string()),
-                ("Hardware RTGI Hook", gi_hook.to_string()),
-                ("Two-Level GI-1.0", gi_diag),
                 ("GPU Grass Scatter", grass_gpu_diag),
                 ("Modern PBR DoF", dof_status),
                 ("Active Weather & Time", weather),
@@ -4382,7 +4287,7 @@ fn write_slider_val(
     key.write(cfg, air, val);
 }
 
-const DEBUG_VIEW_COUNT: usize = 22;
+const DEBUG_VIEW_COUNT: usize = 17;
 
 pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
     if cfg.bend_sss.debug_view {
@@ -4395,8 +4300,6 @@ pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
         4
     } else if cfg.depth_of_field.debug_view > 0 {
         (cfg.depth_of_field.debug_view.min(12) + 4) as usize
-    } else if cfg.gi.debug_view > 0 {
-        (cfg.gi.debug_view.min(5) + 16) as usize
     } else {
         0
     }
@@ -4408,15 +4311,13 @@ pub(super) fn apply_debug_view_index(cfg: &mut config::ShaderConfig, idx: usize)
     cfg.ssgi.debug_view = false;
     cfg.heat_haze.mask_view = false;
     cfg.depth_of_field.debug_view = 0;
-    cfg.gi.debug_view = 0;
     match idx % DEBUG_VIEW_COUNT {
         0 => {}
         1 => cfg.bend_sss.debug_view = true,
         2 => cfg.ao.debug_view = true,
         3 => cfg.ssgi.debug_view = true,
         4 => cfg.heat_haze.mask_view = true,
-        n @ 5..=16 => cfg.depth_of_field.debug_view = (n - 4) as u32,
-        n => cfg.gi.debug_view = (n - 16) as u32,
+        n => cfg.depth_of_field.debug_view = (n - 4) as u32,
     }
 }
 
@@ -4427,29 +4328,7 @@ fn debug_view_name(idx: usize) -> String {
         2 => "Indirect: AO Greyscale".to_string(),
         3 => "Indirect: SSGI Isolate".to_string(),
         4 => "Fog: Heat Haze Mask".to_string(),
-        n @ 5..=16 => format!("DoF: {}", dof_debug_name((n - 4) as u32)),
-        n => format!("GI: {}", gi_debug_name((n - 16) as u32)),
-    }
-}
-
-fn gi_quality_name(q: u32) -> &'static str {
-    match q {
-        0 => "Low (4 rays, half-rate)",
-        1 => "Medium (8 rays, half-rate)",
-        2 => "High (16 rays, half-rate)",
-        _ => "Ultra (32 rays, full-rate)",
-    }
-}
-
-fn gi_debug_name(mode: u32) -> &'static str {
-    match mode {
-        0 => "Off",
-        1 => "1: Bounce Irradiance",
-        2 => "2: Ray-Traced SkyVis",
-        3 => "3: SHaRC World Hash",
-        4 => "4: Screen Probes (8x8)",
-        5 => "5: Split-Screen Compare",
-        _ => "Off",
+        n => format!("DoF: {}", dof_debug_name((n - 4) as u32)),
     }
 }
 
@@ -4600,8 +4479,6 @@ fn choice_display_value(
         }
         ChoiceKey::TonemapCurve => curve_display_name(cfg.visual_preset.parsed_curve()).to_string(),
         ChoiceKey::LutFile => lut_display_name(&cfg.visual_preset.lut_file).to_string(),
-        ChoiceKey::GiQuality => gi_quality_name(cfg.gi.quality).to_string(),
-        ChoiceKey::GiDebugView => gi_debug_name(cfg.gi.debug_view).to_string(),
         ChoiceKey::PbrDofQuality => crate::pbr_dof::PbrDofQuality::from_u32(cfg.depth_of_field.quality)
             .label()
             .to_string(),
@@ -4872,7 +4749,6 @@ mod tests {
             cfg.ssgi.debug_view = true;
             cfg.heat_haze.mask_view = true;
             cfg.depth_of_field.debug_view = 9;
-            cfg.gi.debug_view = 3;
 
             apply_debug_view_index(&mut cfg, idx);
             assert_eq!(debug_view_index(&cfg), idx);
@@ -4881,8 +4757,7 @@ mod tests {
                 + usize::from(cfg.ao.debug_view)
                 + usize::from(cfg.ssgi.debug_view)
                 + usize::from(cfg.heat_haze.mask_view)
-                + usize::from(cfg.depth_of_field.debug_view > 0)
-                + usize::from(cfg.gi.debug_view > 0);
+                + usize::from(cfg.depth_of_field.debug_view > 0);
             if idx == 0 {
                 assert_eq!(active_count, 0);
             } else {

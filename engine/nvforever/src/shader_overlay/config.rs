@@ -9,7 +9,6 @@ use crate::bend_shadows::{
 use crate::cloud_archetypes::CloudArchetypeTuning;
 use crate::distant_lights::DistantLightsTuning;
 use crate::fog::FogTuning;
-use crate::gi::GiTuning;
 use crate::grass::GrassTuning;
 use crate::haze::HazeTuning;
 use crate::heat_haze::HeatHazeTuning;
@@ -72,11 +71,6 @@ pub const DOF_SPRITES_RANGE: (u32, u32) = (256, 16_384);
 pub const DOF_TEMPORAL_RANGE: (f32, f32) = (0.0, 0.95);
 pub const DOF_ADS_APERTURE_RANGE: (f32, f32) = (0.35, 2.0);
 pub const DOF_ADS_CLEAR_RANGE: (f32, f32) = (0.05, 0.35);
-pub const GI_BOUNCE_RANGE: (f32, f32) = (0.0, 3.0);
-pub const GI_SKY_OCCLUSION_RANGE: (f32, f32) = (0.0, 1.0);
-pub const GI_EMISSIVE_BOOST_RANGE: (f32, f32) = (0.0, 4.0);
-pub const GI_TEMPORAL_BLEND_RANGE: (f32, f32) = (0.5, 0.95);
-pub const GI_HASH_CELL_RANGE: (f32, f32) = (16.0, 128.0);
 pub const DOF_PIPBOY_FOCUS_RANGE: (f32, f32) = (0.25, 2.0);
 pub const DOF_DISTANT_START_RANGE: (f32, f32) = (2000.0, 80_000.0);
 pub const DOF_DISTANT_END_RANGE: (f32, f32) = (10_000.0, 250_000.0);
@@ -951,77 +945,6 @@ impl SsgiConfig {
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(default)]
-pub struct GiConfig {
-    pub enabled: bool,
-    pub quality: u32,
-    pub bounce_strength: f32,
-    pub sky_occlusion: f32,
-    pub emissive_boost: f32,
-    pub temporal_blend: f32,
-    pub hash_cell_size: f32,
-    pub debug_view: u32,
-}
-
-impl Default for GiConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            quality: 1,
-            bounce_strength: 1.0,
-            sky_occlusion: 0.85,
-            emissive_boost: 1.0,
-            temporal_blend: 0.90,
-            hash_cell_size: 48.0,
-            debug_view: 0,
-        }
-    }
-}
-
-impl From<GiTuning> for GiConfig {
-    fn from(t: GiTuning) -> Self {
-        Self {
-            enabled: t.enabled,
-            quality: t.quality,
-            bounce_strength: t.bounce_strength,
-            sky_occlusion: t.sky_occlusion,
-            emissive_boost: t.emissive_boost,
-            temporal_blend: t.temporal_blend,
-            hash_cell_size: t.hash_cell_size,
-            debug_view: t.debug_view,
-        }
-    }
-}
-
-impl From<GiConfig> for GiTuning {
-    fn from(c: GiConfig) -> Self {
-        Self {
-            enabled: c.enabled,
-            quality: c.quality,
-            bounce_strength: c.bounce_strength,
-            sky_occlusion: c.sky_occlusion,
-            emissive_boost: c.emissive_boost,
-            temporal_blend: c.temporal_blend,
-            hash_cell_size: c.hash_cell_size,
-            debug_view: c.debug_view,
-        }
-    }
-}
-
-impl GiConfig {
-    pub fn clamp_all(&mut self) {
-        let d = Self::default();
-        self.quality = self.quality.min(3);
-        self.bounce_strength = sanitize_f32(self.bounce_strength, d.bounce_strength, GI_BOUNCE_RANGE);
-        self.sky_occlusion = sanitize_f32(self.sky_occlusion, d.sky_occlusion, GI_SKY_OCCLUSION_RANGE);
-        self.emissive_boost = sanitize_f32(self.emissive_boost, d.emissive_boost, GI_EMISSIVE_BOOST_RANGE);
-        self.temporal_blend = sanitize_f32(self.temporal_blend, d.temporal_blend, GI_TEMPORAL_BLEND_RANGE);
-        self.hash_cell_size = sanitize_f32(self.hash_cell_size, d.hash_cell_size, GI_HASH_CELL_RANGE);
-        self.debug_view = self.debug_view.min(5);
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(default)]
 pub struct AoConfig {
     pub radius: f32,
     pub strength_scale: f32,
@@ -1691,7 +1614,6 @@ pub struct ShaderConfig {
     pub sky: SkyConfig,
     pub clouds: CloudConfig,
     pub ssgi: SsgiConfig,
-    pub gi: GiConfig,
     pub ao: AoConfig,
     pub aerial: AerialConfig,
     pub haze: HazeConfig,
@@ -1739,7 +1661,6 @@ impl ShaderConfig {
         self.visual_preset.clamp_all();
         self.clouds.clamp_all();
         self.ssgi.clamp_all();
-        self.gi.clamp_all();
         self.ao.clamp_all();
         self.aerial.clamp_all();
         self.haze.clamp_all();
@@ -2036,26 +1957,6 @@ impl ShaderConfig {
             d.pipboy_focus, d.dialogue_aperture, d.distant_blur, d.distant_blur_start,
             d.distant_blur_end, d.distant_blur_strength, d.debug_view,
         );
-        let gi_c = &c.gi;
-        let gi_toml = format!(
-            "\n[gi]\n\
-             enabled = {}\n\
-             quality = {}\n\
-             bounce_strength = {:.4}\n\
-             sky_occlusion = {:.4}\n\
-             emissive_boost = {:.4}\n\
-             temporal_blend = {:.4}\n\
-             hash_cell_size = {:.1}\n\
-             debug_view = {}\n",
-            gi_c.enabled,
-            gi_c.quality,
-            gi_c.bounce_strength,
-            gi_c.sky_occlusion,
-            gi_c.emissive_boost,
-            gi_c.temporal_blend,
-            gi_c.hash_cell_size,
-            gi_c.debug_view,
-        );
         format!(
             "# NVForever live shader overlay settings (toggle overlay with O in game)\n\
              # Safe to edit or delete; missing keys fall back to defaults.\n\n\
@@ -2105,7 +2006,7 @@ impl ShaderConfig {
              density_scale = {:.4}\n\
              power_scale = {:.4}\n\n\
              [sky]\n\
-             brightness = {:.4}\n{}{}{}",
+             brightness = {:.4}\n{}{}",
             c.style.skin,
             c.style.text_scale,
             c.style.sidebar_width,
@@ -2153,7 +2054,6 @@ impl ShaderConfig {
             c.fog.power_scale,
             c.sky.brightness,
             dof_toml,
-            gi_toml,
             tail_toml,
         )
     }
@@ -2225,39 +2125,6 @@ mod tests {
         assert!(reparsed.bend_sss.debug_view);
         assert!((reparsed.fog.density_scale - 0.85).abs() < 1e-4);
         assert!((reparsed.sky.brightness - 1.35).abs() < 1e-4);
-    }
-
-    #[test]
-    fn gi_config_round_trip_and_clamps() {
-        let mut cfg = ShaderConfig::default();
-        assert!(!cfg.gi.enabled);
-        cfg.gi.enabled = true;
-        cfg.gi.quality = 2;
-        cfg.gi.bounce_strength = 1.45;
-        cfg.gi.sky_occlusion = 0.72;
-        cfg.gi.emissive_boost = 2.25;
-        cfg.gi.temporal_blend = 0.85;
-        cfg.gi.hash_cell_size = 64.0;
-        cfg.gi.debug_view = 3;
-
-        let reparsed = ShaderConfig::from_toml(&cfg.to_toml()).expect("valid gi toml");
-        assert!(reparsed.gi.enabled);
-        assert_eq!(reparsed.gi.quality, 2);
-        assert!((reparsed.gi.bounce_strength - 1.45).abs() < 1e-3);
-        assert!((reparsed.gi.sky_occlusion - 0.72).abs() < 1e-3);
-        assert!((reparsed.gi.emissive_boost - 2.25).abs() < 1e-3);
-        assert!((reparsed.gi.temporal_blend - 0.85).abs() < 1e-3);
-        assert!((reparsed.gi.hash_cell_size - 64.0).abs() < 1e-1);
-        assert_eq!(reparsed.gi.debug_view, 3);
-
-        let clamped = ShaderConfig::from_toml(
-            "[gi]\nquality = 99\nbounce_strength = 50.0\nhash_cell_size = 1.0\ndebug_view = 77\n",
-        )
-        .expect("clamp toml");
-        assert_eq!(clamped.gi.quality, 3);
-        assert!((clamped.gi.bounce_strength - GI_BOUNCE_RANGE.1).abs() < 1e-4);
-        assert!((clamped.gi.hash_cell_size - GI_HASH_CELL_RANGE.0).abs() < 1e-4);
-        assert_eq!(clamped.gi.debug_view, 5);
     }
 
     #[test]

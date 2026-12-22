@@ -299,8 +299,8 @@ impl GrassCache {
 
 /// Marker on global GPU-indirect grass draw entities.
 /// Keeps `NvfDirectionalShadowOnly` so `sky.rs::sun_casters_over_slice` restricts grass shadows
-/// to Cascade 0, `player_body.rs` excludes grass from first-person shade, `light_shadow_casters.rs`
-/// excludes grass from point/spot lights, and `gi/scene.rs` excludes grass from RTGI BLASes.
+/// to Cascade 0, `player_body.rs` excludes grass from first-person shade, and `light_shadow_casters.rs`
+/// excludes grass from point/spot lights.
 #[derive(Component)]
 #[require(NvfDirectionalShadowOnly)]
 pub struct GrassChunk {

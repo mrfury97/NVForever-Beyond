@@ -307,7 +307,6 @@ impl ShaderOverlayState {
             PageId::Indirect => {
                 self.config.ao != self.saved_config.ao
                     || self.config.ssgi != self.saved_config.ssgi
-                    || self.config.gi != self.saved_config.gi
                     || self.config.distant_lights != self.saved_config.distant_lights
             }
             PageId::TimeOfDay => vp.lighting != svp.lighting,
@@ -376,7 +375,6 @@ impl ShaderOverlayState {
             PageId::Indirect => {
                 self.config.ao = def.ao;
                 self.config.ssgi = def.ssgi;
-                self.config.gi = def.gi;
                 self.config.distant_lights = def.distant_lights;
             }
             PageId::TimeOfDay => self.config.visual_preset.lighting = def.visual_preset.lighting,
@@ -443,7 +441,6 @@ impl ShaderOverlayState {
         self.config.bend_sss = def.bend_sss;
         self.config.ao = def.ao;
         self.config.ssgi = def.ssgi;
-        self.config.gi = def.gi;
         self.config.aerial = def.aerial;
         self.config.haze = def.haze;
         self.config.heat_haze = def.heat_haze;
@@ -501,20 +498,6 @@ impl Plugin for ShaderOverlayPlugin {
             .and_then(|v| PageId::from_env(&v))
             .unwrap_or(PageId::Shadows);
 
-        if let Ok(gi_env) = std::env::var("NVF_GI_ENABLE") {
-            let v = gi_env.trim().to_ascii_lowercase();
-            if matches!(v.as_str(), "1" | "true" | "on") {
-                cfg.gi.enabled = true;
-            } else if matches!(v.as_str(), "0" | "false" | "off") {
-                cfg.gi.enabled = false;
-            }
-        }
-        if let Some(d) = std::env::var("NVF_GI_DEBUG")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-        {
-            cfg.gi.debug_view = d.min(5);
-        }
         // Preserve CLI --grass-density / --grass-min-size when ShaderSettings.toml leaves them default.
         let def_grass = config::GrassConfigOverlay::default();
         if let Some(gc) = app.world().get_resource::<crate::grass::GrassConfig>() {
@@ -597,7 +580,6 @@ impl Plugin for ShaderOverlayPlugin {
         let fog_tuning: FogTuning = state.config.fog.into();
         let sky_tuning: SkyTuning = state.config.sky.into();
         let ssgi_tuning: SsgiTuning = state.config.ssgi.into();
-        let gi_tuning: crate::gi::GiTuning = state.config.gi.into();
         let ao_tuning: AoTuning = state.config.ao.into();
         let aerial_tuning: AerialTuning = state.config.aerial.into();
         let haze_tuning: HazeTuning = state.config.haze.into();
@@ -624,7 +606,6 @@ impl Plugin for ShaderOverlayPlugin {
             .insert_resource(fog_tuning)
             .insert_resource(sky_tuning)
             .insert_resource(ssgi_tuning)
-            .insert_resource(gi_tuning)
             .insert_resource(ao_tuning)
             .insert_resource(aerial_tuning)
             .insert_resource(haze_tuning)
@@ -800,7 +781,6 @@ fn sync_live_tuning_a(
     mut fog: ResMut<FogTuning>,
     mut sky: ResMut<SkyTuning>,
     mut ssgi: ResMut<SsgiTuning>,
-    mut gi: ResMut<crate::gi::GiTuning>,
     mut ao: ResMut<AoTuning>,
     mut dof: ResMut<PbrDofTuning>,
     mut cloud_tune: Option<ResMut<CloudTune>>,
@@ -829,7 +809,6 @@ fn sync_live_tuning_a(
     fog.set_if_neq(state.config.fog.into());
     sky.set_if_neq(state.config.sky.into());
     ssgi.set_if_neq(state.config.ssgi.into());
-    gi.set_if_neq(state.config.gi.into());
     ao.set_if_neq(state.config.ao.into());
     dof.set_if_neq(state.config.depth_of_field.into());
     if let Some(ref mut ct) = cloud_tune {
@@ -1040,8 +1019,6 @@ mod tests {
         st.config.style.skin = "Pip-Boy".into();
         st.config.clouds.density = 1.9;
         st.config.ssgi.strength_scale = 2.0;
-        st.config.gi.enabled = true;
-        st.config.gi.bounce_strength = 1.8;
         st.config.ao.radius = 80.0;
         st.config.aerial.strength_scale = 1.8;
         st.config.haze.density_scale = 1.7;
@@ -1078,7 +1055,6 @@ mod tests {
 
         st.reset_all(None);
         let def = ShaderConfig::default();
-        assert_eq!(st.config.gi, def.gi);
         assert_eq!(st.config.sky, def.sky);
         assert_eq!(st.config.aerial, def.aerial);
         assert_eq!(st.config.haze, def.haze);
@@ -1167,7 +1143,6 @@ mod tests {
         st.config.post_extra.physical_halation = false;
         st.config.terrain.pom_self_shadow = false;
         st.config.terrain.pom_shadow_strength = 0.5;
-        st.config.gi.enabled = true;
         st.config.depth_of_field.enabled = true;
 
         app.insert_resource(st)
@@ -1175,7 +1150,6 @@ mod tests {
             .init_resource::<FogTuning>()
             .init_resource::<SkyTuning>()
             .init_resource::<SsgiTuning>()
-            .init_resource::<crate::gi::GiTuning>()
             .init_resource::<AoTuning>()
             .init_resource::<PbrDofTuning>()
             .init_resource::<AerialTuning>()
@@ -1214,7 +1188,6 @@ mod tests {
         assert!(!w.resource::<PostTuning>().physical_halation);
         assert!(!w.resource::<TerrainTuning>().pom_self_shadow);
         assert_eq!(w.resource::<TerrainTuning>().shadow_delta(), -1.0);
-        assert!(w.resource::<crate::gi::GiTuning>().enabled);
         assert!(w.resource::<PbrDofTuning>().enabled);
     }
 }

@@ -768,19 +768,6 @@ pub fn active_world_gpu_enabled() -> bool {
     })
 }
 
-/// One active-cell main-camera GPU instance exposed to HW RTGI (`gi/scene.rs`) so entity-less
-/// active-cell buildings keep 1:1 bounce lighting without spawning Bevy `Mesh3d` entities.
-#[derive(Clone, Copy, Debug)]
-pub struct ActiveRtgiInstance {
-    pub mesh_id: AssetId<Mesh>,
-    pub world_center: Vec3,
-    pub world_radius: f32,
-    pub transform: [f32; 12],
-    pub base_color: [f32; 3],
-    pub emissive: [f32; 3],
-    pub base_tex_id: Option<AssetId<Image>>,
-}
-
 /// Optional SpeedTree GPU offload parameters attached to a submitted tree part.
 #[derive(Clone, Copy, Debug)]
 pub struct OuterTreeParams {
@@ -922,7 +909,6 @@ struct CellInstanceRecord {
 #[derive(Debug)]
 struct CellEntry {
     gpu: GpuOuterCell,
-    rtgi_active: bool,
     instances: Vec<CellInstanceRecord>,
 }
 
@@ -996,7 +982,6 @@ pub struct OuterWorldGpuState {
     cell_free: Vec<u32>,
     cells: Vec<Option<CellEntry>>,
     active_cells: usize,
-    rtgi_revision: u64,
 
     // Incremental GPU upload queues drained into `ExtractedOuterWorldGpu` every frame
     // via `Mutex` so `Extract<Option<Res<OuterWorldGpuState>>>` stays read-only.
@@ -1055,7 +1040,6 @@ impl OuterWorldGpuState {
             cell_free,
             cells: (0..MAX_OUTER_CELLS).map(|_| None).collect(),
             active_cells: 0,
-            rtgi_revision: 0,
             pending: Mutex::new(PendingOuterUploads::default()),
         }
     }
@@ -1235,7 +1219,6 @@ impl OuterWorldGpuState {
         let gpu = OuterCellFade::Hidden.to_gpu_cell(false);
         self.cells[slot as usize] = Some(CellEntry {
             gpu,
-            rtgi_active: false,
             instances: Vec::new(),
         });
         self.active_cells += 1;
@@ -1263,82 +1246,13 @@ impl OuterWorldGpuState {
         let mut next = fade.to_gpu_cell(casts_shadow);
         next.place_slot = place_slot;
         if entry.gpu != next {
-            let bump_rtgi = entry.rtgi_active
-                && ((entry.gpu.flags & CELL_FLAG_HIDDEN) != (next.flags & CELL_FLAG_HIDDEN)
-                    || entry.gpu.place_slot != next.place_slot);
             entry.gpu = next;
             self.pending.get_mut().unwrap().cell_updates.push((cell.0, next));
-            if bump_rtgi {
-                self.rtgi_revision = self.rtgi_revision.wrapping_add(1);
-            }
-        }
-    }
-
-    /// Monotonic revision bumped whenever active-cell main-camera GPU instances change, so
-    /// HW RTGI (`gi/scene.rs`) refreshes its TLAS seamlessly.
-    #[inline]
-    pub fn rtgi_revision(&self) -> u64 {
-        self.rtgi_revision
-    }
-
-    /// Iterate all visible active-cell main-camera GPU instances matching `slot_mask` for HW RTGI
-    /// bounce lighting (zero ECS entities needed).
-    pub fn for_each_active_rtgi_instance(&self, slot_mask: u32, mut f: impl FnMut(ActiveRtgiInstance)) {
-        for cell in self.cells.iter().flatten() {
-            if !cell.rtgi_active
-                || (cell.gpu.flags & CELL_FLAG_ACTIVE) == 0
-                || (cell.gpu.flags & CELL_FLAG_HIDDEN) != 0
-            {
-                continue;
-            }
-            if slot_mask != 0 && (slot_mask & (1u32 << cell.gpu.place_slot)) == 0 {
-                continue;
-            }
-            for rec in &cell.instances {
-                let flags = rec.gpu.world_aabb_max[3].to_bits();
-                if (flags & INST_FLAG_ACTIVE) == 0 || (flags & INST_FLAG_SHADOW_ONLY) != 0 {
-                    continue;
-                }
-                let mat_entry = rec
-                    .mat_slot
-                    .and_then(|ms| self.mat_slots.get(ms as usize).and_then(Option::as_ref));
-                // Leaf-card vertices collapse to point centers until expanded in the vertex
-                // shader (0-area triangles in static BLAS); skip leaves, keep bark trunks.
-                if mat_entry.is_some_and(|m| (m.gpu.flags & MAT_FLAG_TREE_LEAVES) != 0) {
-                    continue;
-                }
-                let (base_color, emissive, base_tex_id) =
-                    mat_entry.map_or(([0.5, 0.5, 0.5], [0.0, 0.0, 0.0], None), |m| {
-                        (
-                            [m.gpu.base_color[0], m.gpu.base_color[1], m.gpu.base_color[2]],
-                            [m.gpu.emissive[0], m.gpu.emissive[1], m.gpu.emissive[2]],
-                            m.base_tex_id,
-                        )
-                    });
-                let min = Vec3::from_slice(&rec.gpu.world_aabb_min[0..3]);
-                let max = Vec3::from_slice(&rec.gpu.world_aabb_max[0..3]);
-                let r0 = rec.gpu.world_row0;
-                let r1 = rec.gpu.world_row1;
-                let r2 = rec.gpu.world_row2;
-                f(ActiveRtgiInstance {
-                    mesh_id: rec.geom_key.0,
-                    world_center: (min + max) * 0.5,
-                    world_radius: rec.gpu.world_aabb_min[3],
-                    transform: [
-                        r0[0], r0[1], r0[2], r0[3],
-                        r1[0], r1[1], r1[2], r1[3],
-                        r2[0], r2[1], r2[2], r2[3],
-                    ],
-                    base_color,
-                    emissive,
-                    base_tex_id,
-                });
-            }
         }
     }
 
     /// Submit eligible active-cell / interior static shapes into `cell` for BOTH main-camera
-    /// GPU indirect draw AND GPU-culled static shadows, marking `cell` for HW RTGI sync.
+    /// GPU indirect draw AND GPU-culled static shadows.
     pub fn add_active_cell_items(
         &mut self,
         cell: OuterCellId,
@@ -1346,14 +1260,7 @@ impl OuterWorldGpuState {
         items: &[OuterSubmitItem],
         materials: &Assets<NifMaterial>,
     ) -> Vec<usize> {
-        let fb = self.add_cell_items_inner(cell, cell_origin, items, materials, false);
-        if fb.len() < items.len() {
-            if let Some(entry) = self.cells.get_mut(cell.0 as usize).and_then(Option::as_mut) {
-                entry.rtgi_active = true;
-            }
-            self.rtgi_revision = self.rtgi_revision.wrapping_add(1);
-        }
-        fb
+        self.add_cell_items_inner(cell, cell_origin, items, materials, false)
     }
 
     /// Submit eligible static shapes into `cell` for both outer-world rendering and shadows.
@@ -1562,8 +1469,6 @@ impl OuterWorldGpuState {
         let Some(entry) = self.cells.get_mut(cell.0 as usize).and_then(Option::as_mut) else {
             return;
         };
-        let mut any_changed = false;
-        let is_rtgi = entry.rtgi_active;
         for rec in &mut entry.instances {
             if rec.ref_id != ref_id {
                 continue;
@@ -1571,7 +1476,6 @@ impl OuterWorldGpuState {
             let mut flags = rec.gpu.world_aabb_max[3].to_bits();
             let was_active = (flags & INST_FLAG_ACTIVE) != 0;
             if hidden && was_active {
-                any_changed = true;
                 flags &= !INST_FLAG_ACTIVE;
                 rec.gpu.world_aabb_max[3] = f32::from_bits(flags);
                 self.pending.get_mut().unwrap().inst_updates.push((rec.inst_slot, rec.gpu));
@@ -1586,7 +1490,6 @@ impl OuterWorldGpuState {
                     self.pending.get_mut().unwrap().shadow_casters_dirty = true;
                 }
             } else if !hidden && !was_active {
-                any_changed = true;
                 flags |= INST_FLAG_ACTIVE;
                 rec.gpu.world_aabb_max[3] = f32::from_bits(flags);
                 self.pending.get_mut().unwrap().inst_updates.push((rec.inst_slot, rec.gpu));
@@ -1600,9 +1503,6 @@ impl OuterWorldGpuState {
                 }
             }
         }
-        if any_changed && is_rtgi {
-            self.rtgi_revision = self.rtgi_revision.wrapping_add(1);
-        }
     }
 
     /// Free a cell and release all of its instance, geometry, material, and bindless texture
@@ -1611,9 +1511,6 @@ impl OuterWorldGpuState {
         let Some(entry) = self.cells.get_mut(cell.0 as usize).and_then(Option::take) else {
             return;
         };
-        if entry.rtgi_active {
-            self.rtgi_revision = self.rtgi_revision.wrapping_add(1);
-        }
         self.active_cells = self.active_cells.saturating_sub(1);
         self.pending.get_mut().unwrap().cell_updates.push((cell.0, GpuOuterCell::default()));
         self.cell_free.push(cell.0);
@@ -2873,9 +2770,6 @@ impl SpecializedRenderPipeline for OuterWorldMainPipeline {
         }
         if vk.contains(MeshPipelineKey::NVF_BEND_SHADOWS) {
             shader_defs.push("NVF_BEND_SHADOWS".into());
-        }
-        if vk.contains(MeshPipelineKey::NVF_GI_RADIANCE) {
-            shader_defs.push("NVF_GI_RADIANCE".into());
         }
         if self.mesh_pipeline.binding_arrays_are_usable {
             shader_defs.push("MULTIPLE_LIGHT_PROBES_IN_ARRAY".into());
@@ -5047,51 +4941,6 @@ mod tests {
         assert_eq!(state.cube_by_id.len(), 0, "cube slot leaked");
         assert_eq!(state.tex_by_id.len(), 0, "2D texture slot leaked");
         assert_eq!(state.cube_free.len(), (MAX_BINDLESS_CUBES - FIRST_DYNAMIC_CUBE_SLOT) as usize);
-    }
-
-    #[test]
-    fn active_cell_gpu_items_track_rtgi_revision_and_visibility() {
-        let mut state = OuterWorldGpuState::with_capacity_and_shadows(true, true, 64);
-        let mut meshes = Assets::<Mesh>::default();
-        let mut materials = Assets::<NifMaterial>::default();
-        let mat = materials.add(nvf_assets::nif_material::nif_material(StandardMaterial::default()));
-        let cid = state.alloc_cell().unwrap();
-        let rev0 = state.rtgi_revision();
-
-        let item = OuterSubmitItem {
-            ref_id: 0x1234,
-            mesh_id: meshes.add(Mesh::from(Cuboid::default())).id(),
-            geom: make_quad_geom(10.0),
-            material: mat,
-            transform: Affine3A::IDENTITY,
-            cast_shadow: true,
-            blend_eligible: false,
-            tree: None,
-        };
-        let fb = state.add_active_cell_items(cid, Vec3::ZERO, &[item], &materials);
-        assert!(fb.is_empty());
-        assert!(state.rtgi_revision() > rev0);
-
-        // Cell starts hidden -> 0 visible RTGI instances.
-        let mut count = 0usize;
-        state.for_each_active_rtgi_instance(1, |_| count += 1);
-        assert_eq!(count, 0);
-
-        // Reveal cell on Slot A -> 1 visible RTGI instance; Slot B mask sees 0.
-        state.update_cell_slot(cid, OuterCellFade::RingOwn(crate::fade::STEPS), true, 0);
-        state.for_each_active_rtgi_instance(1, |_| count += 1);
-        assert_eq!(count, 1);
-        let mut slot_b_count = 0usize;
-        state.for_each_active_rtgi_instance(1 << 1, |_| slot_b_count += 1);
-        assert_eq!(slot_b_count, 0);
-
-        // Hide ref -> 0 visible RTGI instances and revision bumps.
-        let rev1 = state.rtgi_revision();
-        state.set_ref_hidden_in_cell(cid, 0x1234, true);
-        assert!(state.rtgi_revision() > rev1);
-        let mut after_hide = 0usize;
-        state.for_each_active_rtgi_instance(1, |_| after_hide += 1);
-        assert_eq!(after_hide, 0);
     }
 
     #[test]

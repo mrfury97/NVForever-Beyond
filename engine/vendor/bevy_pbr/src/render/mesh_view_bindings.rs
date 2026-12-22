@@ -119,8 +119,6 @@ bitflags::bitflags! {
         // NVForever RT effects: bindings 58-61 ([`NvfRtEffectsBindings`]). Bit 24 by the slot
         // table (#6214); 23 is held for #5963.
         const NVF_RT_EFFECTS                   = 1 << 24;
-        // NVForever Two-Level GI-1.0 radiance, direction & sky visibility: bindings 62-64 ([`NvfGiBindings`]).
-        const NVF_GI_RADIANCE                  = 1 << 25;
     }
 }
 
@@ -315,20 +313,6 @@ pub struct NvfBendShadowsBindings {
     pub texture: TextureView,
 }
 
-/// NVForever Two-Level GI-1.0 radiance cache + sky visibility (nvforever `gi.rs`), at bindings
-/// 58 (uniform), 59 (half-res `Rgba16Float` unfilterable 2D texture read with `textureLoad`:
-/// `.rgb` = multi-bounce indirect diffuse irradiance, `.a` = ray-traced sky visibility `0..1`),
-/// and 60 (half-res `Rgba16Float` unfilterable 2D texture: `.xyz` = dominant L1 bounce direction,
-/// `.w` = half-res depth for bilateral full-res upsample).
-/// A view with it gets [`MeshPipelineViewLayoutKey::NVF_GI_RADIANCE`] and bindings 58-60, and
-/// its depth-writing pipelines `MeshPipelineKey::NVF_GI_RADIANCE` (`NVF_GI_RADIANCE`).
-#[derive(Component, Clone)]
-pub struct NvfGiBindings {
-    pub uniform: Buffer,
-    pub texture: TextureView,
-    pub dir_depth_texture: TextureView,
-}
-
 impl MeshPipelineViewLayoutKey {
     /// Builds a unique label for each layout based on the flags
     pub fn label(&self) -> String {
@@ -439,10 +423,6 @@ impl From<MeshPipelineKey> for MeshPipelineViewLayoutKey {
         // NVForever RT effects.
         if value.contains(MeshPipelineKey::NVF_RT_EFFECTS) {
             result |= MeshPipelineViewLayoutKey::NVF_RT_EFFECTS;
-        }
-        // NVForever Two-Level GI-1.0.
-        if value.contains(MeshPipelineKey::NVF_GI_RADIANCE) {
-            result |= MeshPipelineViewLayoutKey::NVF_GI_RADIANCE;
         }
 
         result
@@ -903,20 +883,6 @@ fn layout_entries(
     for (binding, entry) in nvf_rt_effects_layout_entries(layout_key) {
         entries = entries.extend_with_indices(((binding, entry),));
     }
-    // NVForever Two-Level GI-1.0 ([`NvfGiBindings`], bindings 62-64).
-    if layout_key.contains(MeshPipelineViewLayoutKey::NVF_GI_RADIANCE) {
-        entries = entries.extend_with_indices((
-            (62, uniform_buffer_sized(false, None)),
-            (
-                63,
-                texture_2d(TextureSampleType::Float { filterable: false }),
-            ),
-            (
-                64,
-                texture_2d(TextureSampleType::Float { filterable: false }),
-            ),
-        ));
-    }
 
     let mut binding_array_entries = DynamicBindGroupLayoutEntries::new(ShaderStages::FRAGMENT);
     if layout_key.contains(MeshPipelineViewLayoutKey::ENVIRONMENT_MAP) {
@@ -1299,8 +1265,6 @@ pub fn prepare_mesh_view_bind_groups(
             Option<&NvfAerialLutBindings>,
             // NVForever Bend screen-space shadows.
             Option<&NvfBendShadowsBindings>,
-            // NVForever Two-Level GI-1.0.
-            Option<&NvfGiBindings>,
             // NVForever RT effects.
             Option<&NvfRtEffectsBindings>,
         ),
@@ -1388,7 +1352,6 @@ pub fn prepare_mesh_view_bind_groups(
                 nvf_skin_albedo,
                 nvf_aerial_lut, // NVForever patch (#6073)
                 nvf_bend_shadows,
-                nvf_gi,
                 nvf_rt_effects,
             ),
             has_atmosphere,
@@ -1665,17 +1628,6 @@ pub fn prepare_mesh_view_bind_groups(
             if let Some(bend) = nvf_bend_shadows {
                 layout_key |= MeshPipelineViewLayoutKey::NVF_BEND_SHADOWS;
                 entries = entries.extend_with_indices(((57, &bend.texture),));
-            }
-
-            // NVForever Two-Level GI-1.0: present exactly when `check_views_need_specialization`
-            // gave the view's pipelines `MeshPipelineKey::NVF_GI_RADIANCE`.
-            if let Some(gi) = nvf_gi {
-                layout_key |= MeshPipelineViewLayoutKey::NVF_GI_RADIANCE;
-                entries = entries.extend_with_indices((
-                    (62, gi.uniform.as_entire_binding()),
-                    (63, &gi.texture),
-                    (64, &gi.dir_depth_texture),
-                ));
             }
 
             let environment_map_bind_group_entries =

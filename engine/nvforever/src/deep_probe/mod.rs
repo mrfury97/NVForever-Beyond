@@ -24,7 +24,6 @@ use nvf_play::loading::Loading;
 use nvf_play::phys::PhysState;
 use nvf_play::{Location, PlayWorld, RefVisual};
 
-use crate::gi::{GiStatus, GiTuning};
 use crate::graphics::{Graphics, MsaaSetting};
 use crate::grass::GrassConfig;
 use crate::grass_gpu::{GrassGpuState, GRASS_PLANT_STRIDE, MAX_GRASS_CELLS, MAX_VISIBLE_PLANTS};
@@ -524,8 +523,6 @@ fn process_actions_and_tick(
     telemetry_res: (
         Option<Res<MemoryBudget>>,
         Option<Res<GrassGpuState>>,
-        Option<Res<GiStatus>>,
-        Option<Res<GiTuning>>,
         Option<Res<UpscalerStatus>>,
         Option<Res<UpscaleDrawn>>,
         Option<Res<MsaaSetting>>,
@@ -597,16 +594,16 @@ fn process_actions_and_tick(
             }
             ProbeAction::StopCapture => {
                 if state.capture.active {
-                    let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
-                    let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.4.as_deref(), telemetry_res.6.as_deref());
+                    let loc = describe_location(telemetry_res.7.as_deref(), telemetry_res.8.as_deref());
+                    let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.2.as_deref(), telemetry_res.4.as_deref());
                     finish_capture(&mut state, &loc, &rt, true);
                     state.ui_rev = state.ui_rev.wrapping_add(1);
                 }
             }
             ProbeAction::StartSweep => {
                 if state.capture.active {
-                    let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
-                    let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.4.as_deref(), telemetry_res.6.as_deref());
+                    let loc = describe_location(telemetry_res.7.as_deref(), telemetry_res.8.as_deref());
+                    let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.2.as_deref(), telemetry_res.4.as_deref());
                     finish_capture(&mut state, &loc, &rt, true);
                 }
                 let reopen = state.auto_close_menu;
@@ -708,8 +705,8 @@ fn process_actions_and_tick(
     // 3. Advance Effect Impact Sweep if running.
     if state.sweep.active {
         if !is_loading {
-            let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
-            let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.4.as_deref(), telemetry_res.6.as_deref());
+            let loc = describe_location(telemetry_res.7.as_deref(), telemetry_res.8.as_deref());
+            let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.2.as_deref(), telemetry_res.4.as_deref());
             let mut sw = SweepWorld {
                 graphics: sweep_res.0.as_deref_mut(),
                 overlay: sweep_res.1.as_deref_mut(),
@@ -757,8 +754,8 @@ fn process_actions_and_tick(
     // 1-frame Scene Census on the first non-loading frame of the capture.
     if !cap.census_done && !is_loading {
         cap.census = collect_scene_census(
-            telemetry_res.9.as_deref(),
-            telemetry_res.10.as_deref(),
+            telemetry_res.7.as_deref(),
+            telemetry_res.8.as_deref(),
             &census_q,
         );
         cap.forever = collect_forever_telemetry(
@@ -968,8 +965,8 @@ fn process_actions_and_tick(
             tex_streaming.as_deref(),
         );
 
-            let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
-            let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.4.as_deref(), telemetry_res.6.as_deref());
+            let loc = describe_location(telemetry_res.7.as_deref(), telemetry_res.8.as_deref());
+            let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.2.as_deref(), telemetry_res.4.as_deref());
             let win = state.live_window;
             state.live_view = build_live_view(&state.capture, win);
             state.summary = build_summary(&state.capture, &loc, &rt, false);
@@ -1000,8 +997,8 @@ fn process_actions_and_tick(
             outer_gpu.as_deref(),
             tex_streaming.as_deref(),
         );
-        let loc = describe_location(telemetry_res.9.as_deref(), telemetry_res.10.as_deref());
-        let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.4.as_deref(), telemetry_res.6.as_deref());
+        let loc = describe_location(telemetry_res.7.as_deref(), telemetry_res.8.as_deref());
+        let rt = describe_runtime(sweep_res.0.as_deref(), telemetry_res.2.as_deref(), telemetry_res.4.as_deref());
         finish_capture(&mut state, &loc, &rt, true);
         state.ui_rev = state.ui_rev.wrapping_add(1);
     } else if state.last_ui_refresh.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
@@ -1771,8 +1768,6 @@ fn collect_forever_telemetry(
     t: &(
         Option<Res<MemoryBudget>>,
         Option<Res<GrassGpuState>>,
-        Option<Res<GiStatus>>,
-        Option<Res<GiTuning>>,
         Option<Res<UpscalerStatus>>,
         Option<Res<UpscaleDrawn>>,
         Option<Res<MsaaSetting>>,
@@ -1819,18 +1814,12 @@ fn collect_forever_telemetry(
         0.0
     };
 
-    let (gi_supported, gi_active, gi_blas_count, gi_tlas_instances) = t
-        .2
-        .as_deref()
-        .map_or((false, false, 0, 0), |s| (s.ray_query_supported, s.active, s.blas_count, s.tlas_instances));
-    let gi_quality = t.3.as_deref().map_or(0, |gt| gt.quality);
-
-    let upscaler_desc = match (sweep_res.0.as_deref(), t.4.as_deref()) {
+    let upscaler_desc = match (sweep_res.0.as_deref(), t.2.as_deref()) {
         (Some(g), Some(st)) => format!("{:?} (requested {:?})", st.effective(), g.upscaler),
         (Some(g), None) => format!("{:?}", g.upscaler),
         _ => "Unknown".into(),
     };
-    let (internal_res, drawn_out) = match t.5.as_deref().and_then(|d| d.get()) {
+    let (internal_res, drawn_out) = match t.3.as_deref().and_then(|d| d.get()) {
         Some(DrawnUpscale::Upscaled { render, output, .. }) => {
             (Some((render.x, render.y)), Some((output.x, output.y)))
         }
@@ -1838,7 +1827,7 @@ fn collect_forever_telemetry(
         None => (None, None),
     };
     let output_res = drawn_out.or_else(|| {
-        t.14.single().ok().map(|w| {
+        t.12.single().ok().map(|w| {
             let p = w.physical_size();
             (p.x, p.y)
         })
@@ -1847,13 +1836,13 @@ fn collect_forever_telemetry(
         Some(g) => format!(
             "{:?} / MSAA={}",
             g.screen_aa,
-            format_msaa_desc(Some(g), t.4.as_deref(), t.6.as_deref())
+            format_msaa_desc(Some(g), t.2.as_deref(), t.4.as_deref())
         ),
         None => "--".into(),
     };
 
     let (phys_active_bodies, phys_colliders) = t
-        .7
+        .5
         .as_deref()
         .map_or((0, 0), |p| {
             let st = p.world.stats();
@@ -1862,8 +1851,8 @@ fn collect_forever_telemetry(
                 st.colliders.values().sum(),
             )
         });
-    let physics_rate_hz = t.8.as_deref().map_or(60, |r| if r.hz > 0 { r.hz } else { r.wanted.max(60) });
-    let cam_pos = t.15.iter().next().map(|c| c.translation());
+    let physics_rate_hz = t.6.as_deref().map_or(60, |r| if r.hz > 0 { r.hz } else { r.wanted.max(60) });
+    let cam_pos = t.13.iter().next().map(|c| c.translation());
     let mut actor_count = 0usize;
     let mut actor_lod_near = 0u32;
     let mut actor_lod_mid = 0u32;
@@ -1891,7 +1880,6 @@ fn collect_forever_telemetry(
         if g.volumetric_light { active_feats.push("VolLight"); }
         if g.bloom { active_feats.push("Bloom"); }
     }
-    if gi_active { active_feats.push("HW-RTGI"); }
     if sweep_res.1.as_deref().is_some_and(|o| o.config.depth_of_field.enabled) {
         active_feats.push("PBR-DoF");
     }
@@ -1907,8 +1895,8 @@ fn collect_forever_telemetry(
         tex_stream: tex_streaming.map(crate::texture_streaming::Streaming::telemetry),
         ram_used_mb: process_ram_mb(),
         ram_share_pct,
-        loaded_mesh_assets: t.12.as_deref().map_or(0, |a| a.len()),
-        loaded_image_assets: t.13.as_deref().map_or(0, |a| a.len()),
+        loaded_mesh_assets: t.10.as_deref().map_or(0, |a| a.len()),
+        loaded_image_assets: t.11.as_deref().map_or(0, |a| a.len()),
         est_grass_gpu_mb,
         grass_enabled: sweep_res.3.as_deref().is_some_and(|g| g.enabled),
         grass_lod_enabled,
@@ -1920,12 +1908,6 @@ fn collect_forever_telemetry(
         grass_bucket_count,
         grass_density_pct,
         grass_spacing,
-        gi_supported,
-        gi_active,
-        gi_quality,
-        gi_blas_count,
-        gi_tlas_instances,
-        gi_max_tlas: 16_384,
         outer_gpu_enabled: outer_gpu.is_some_and(|g| g.enabled()),
         outer_gpu_shadows: outer_gpu.is_some_and(|g| g.static_shadows_enabled()),
         outer_gpu: outer_gpu.map(|g| g.stats()),
@@ -1933,7 +1915,7 @@ fn collect_forever_telemetry(
         internal_res,
         output_res,
         frame_gen_active: t
-            .11
+            .9
             .as_deref()
             .is_some_and(|g| g.0.load(std::sync::atomic::Ordering::Relaxed) > 0),
         anti_aliasing_desc,

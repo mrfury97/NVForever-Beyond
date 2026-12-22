@@ -2074,14 +2074,12 @@ pub(crate) mod tests {
             assert!(full.contains(bit), "{bit:?}");
             assert_eq!(textures(full) - textures(full.difference(bit)), more, "{bit:?}");
         }
-        // Opt-in hardware RTGI (`NVF_GI_RADIANCE`) only binds on ray-query Vulkan adapters.
         let left_out = K::TONEMAP_IN_SHADER
             | K::SCREEN_SPACE_AMBIENT_OCCLUSION
             | K::IRRADIANCE_VOLUME
             | K::ATMOSPHERE
             | K::DEFERRED_PREPASS
-            | K::STBN
-            | K::NVF_GI_RADIANCE;
+            | K::STBN;
         assert!(!full.intersects(left_out));
         for bit in K::all().iter().filter(|b| !full.contains(*b)) {
             assert!(textures(full | bit) == textures(full) || left_out.contains(bit), "{bit:?} adds a sampled texture the fullest key leaves out");

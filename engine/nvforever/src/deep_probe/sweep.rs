@@ -45,7 +45,6 @@ pub enum SweepTarget {
     AmbientOcclusion,
     AoBentNormals,
     Ssgi,
-    HardwareRtgi,
     // Grass & Terrain
     GrassEnabled,
     GrassCastShadows,
@@ -89,7 +88,6 @@ impl SweepTarget {
         Self::AmbientOcclusion,
         Self::AoBentNormals,
         Self::Ssgi,
-        Self::HardwareRtgi,
         Self::GrassEnabled,
         Self::GrassCastShadows,
         Self::GrassScrubTranslucency,
@@ -131,7 +129,6 @@ impl SweepTarget {
             Self::AmbientOcclusion => "Ambient Occlusion (GTAO)",
             Self::AoBentNormals => "AO Bent Normals",
             Self::Ssgi => "Screen-Space GI (SSGI)",
-            Self::HardwareRtgi => "Hardware RTGI (GI-1.0)",
             Self::GrassEnabled => "GPU Grass Rendering",
             Self::GrassCastShadows => "Grass Cascade-0 Shadows",
             Self::GrassScrubTranslucency => "Grass Scrub Translucency",
@@ -173,8 +170,7 @@ impl SweepTarget {
             | Self::AlcsPointShadows
             | Self::AmbientOcclusion
             | Self::AoBentNormals
-            | Self::Ssgi
-            | Self::HardwareRtgi => "Lighting",
+            | Self::Ssgi => "Lighting",
             Self::GrassEnabled
             | Self::GrassCastShadows
             | Self::GrassScrubTranslucency
@@ -507,7 +503,6 @@ fn is_target_active(target: SweepTarget, w: &SweepWorld<'_>) -> bool {
                 && w.overlay.as_deref().is_some_and(|o| o.config.ao.bent_normals)
         }
         SweepTarget::Ssgi => w.graphics.as_deref().is_some_and(|g| g.ssgi),
-        SweepTarget::HardwareRtgi => w.overlay.as_deref().is_some_and(|o| o.config.gi.enabled),
         SweepTarget::GrassEnabled => w.grass_config.as_deref().is_some_and(|ge| ge.enabled),
         SweepTarget::GrassCastShadows => {
             w.grass_config.as_deref().is_some_and(|ge| ge.enabled)
@@ -586,7 +581,6 @@ fn disable_target(target: SweepTarget, w: &mut SweepWorld<'_>) -> Option<SavedVa
         SweepTarget::AmbientOcclusion => off_gfx!(ambient_occlusion),
         SweepTarget::AoBentNormals => off_ov!(ao.bent_normals),
         SweepTarget::Ssgi => off_gfx!(ssgi),
-        SweepTarget::HardwareRtgi => off_ov!(gi.enabled),
         SweepTarget::GrassEnabled => {
             let ge = w.grass_config.as_deref_mut()?;
             let prev = ge.enabled;
@@ -652,7 +646,6 @@ fn restore_target(target: SweepTarget, saved: SavedValue, w: &mut SweepWorld<'_>
         SweepTarget::AmbientOcclusion => set_gfx!(ambient_occlusion),
         SweepTarget::AoBentNormals => set_ov!(ao.bent_normals),
         SweepTarget::Ssgi => set_gfx!(ssgi),
-        SweepTarget::HardwareRtgi => set_ov!(gi.enabled),
         SweepTarget::GrassEnabled => {
             if let (Some(ge), SavedValue::Bool(v)) = (w.grass_config.as_deref_mut(), saved) {
                 ge.enabled = v;

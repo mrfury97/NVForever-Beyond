@@ -957,18 +957,6 @@ fn render_forever_tab(body: &mut ChildSpawnerCommands, f: &super::stats::Forever
         font,
     );
 
-    section_heading(body, "Hardware RTGI (GI-1.0 + SHaRC)", fs, font);
-    kv_card(
-        body,
-        &[
-            ("Ray Query Status", format!("{} (GPU supported: {}) | Quality {}", if f.gi_active { "ACTIVE" } else { "OFF" }, if f.gi_supported { "yes" } else { "no" }, f.gi_quality), if f.gi_active { TXT_GOOD } else { TXT_MUTED }),
-            ("Acceleration Structures", format!("BLAS: {} meshes | TLAS: {} / {} instances", f.gi_blas_count, f.gi_tlas_instances, f.gi_max_tlas), TXT_CYAN),
-        ],
-        fs_sm,
-        scale,
-        font,
-    );
-
     section_heading(body, "Upscaler, Frame Gen & Physics / Actors", fs, font);
     let res = match (f.internal_res, f.output_res) {
         (Some((iw, ih)), Some((ow, oh))) => format!("{iw}x{ih} -> {ow}x{oh}"),

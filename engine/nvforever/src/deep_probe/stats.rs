@@ -437,13 +437,6 @@ pub struct ForeverTelemetry {
     pub grass_bucket_count: usize,
     pub grass_density_pct: f32,
     pub grass_spacing: f32,
-    // Hardware RTGI (GI-1.0 + SHaRC)
-    pub gi_supported: bool,
-    pub gi_active: bool,
-    pub gi_quality: u32,
-    pub gi_blas_count: u32,
-    pub gi_tlas_instances: u32,
-    pub gi_max_tlas: u32,
     // Entity-less GPU Outer World & Static Shadows (Phases 2-3)
     pub outer_gpu_enabled: bool,
     pub outer_gpu_shadows: bool,
@@ -870,16 +863,6 @@ pub fn format_full_report(s: &ProbeSummary) -> String {
         if f.grass_lod_enabled { "ON" } else { "OFF" },
         f.grass_lod_dist,
         if f.grass_shadows { "ON" } else { "OFF" },
-    );
-    let _ = writeln!(
-        out,
-        "HW RTGI    : {} (supported={}) | Quality: {} | BLAS: {} | TLAS: {}/{}",
-        if f.gi_active { "ON" } else { "OFF" },
-        if f.gi_supported { "yes" } else { "no" },
-        f.gi_quality,
-        f.gi_blas_count,
-        f.gi_tlas_instances,
-        f.gi_max_tlas,
     );
     if let Some(og) = f.outer_gpu {
         let _ = writeln!(

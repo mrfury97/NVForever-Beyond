@@ -18,9 +18,6 @@ pub mod production_ambient_occlusion_hook;
 #[path = "../../../nvforever/src/bend_shadows/hook.rs"]
 pub mod production_bend_shadows_hook;
 
-#[path = "../../../nvforever/src/gi/hook.rs"]
-pub mod production_gi_hook;
-
 #[path = "../../../nvforever/src/sss/hook.rs"]
 pub mod production_sss_hook;
 
@@ -63,26 +60,24 @@ pub struct Compiler {
     sss: bool,
     /// `pbr_functions` also takes the Bend screen-space shadows hook (nvforever bend_shadows.rs).
     bend_shadows: bool,
-    /// `pbr_functions` also takes the Two-Level GI-1.0 hook (nvforever gi.rs).
-    gi: bool,
 }
 
 impl Compiler {
     /// `remove_invariance` restores the unannotated producer in memory. This runs
     /// through WESL and Naga too; it is not a source-text assertion.
     pub fn new(remove_invariance: &[&str]) -> Self {
-        Self::build(remove_invariance, false, false, false, false, false, false)
+        Self::build(remove_invariance, false, false, false, false, false)
     }
 
     /// The production sources with the ambient occlusion's hook in `pbr_functions` as well,
     /// and nvf_assets' shaders (the NIF material) registered.
     pub fn with_ambient_occlusion_hook() -> Self {
-        Self::build(&[], true, false, false, false, false, false)
+        Self::build(&[], true, false, false, false, false)
     }
 
     /// As [`Self::with_ambient_occlusion_hook`], with the reflection gate after the hook.
     pub fn with_reflection_gate() -> Self {
-        Self::build(&[], true, true, false, false, false, false)
+        Self::build(&[], true, true, false, false, false)
     }
 
     /// The production sources with the physical PBR patches (`Fd_OrenNayar`, full
@@ -91,14 +86,14 @@ impl Compiler {
     /// lights.rs makes it in every Physical lighting run (its lines act only under
     /// `NVF_RTGI_VOLUME`).
     pub fn with_physical_pbr() -> Self {
-        Self::build(&[], true, false, true, false, false, false)
+        Self::build(&[], true, false, true, false, false)
     }
 
     /// The physical PBR patches with the bounce light's physical hook and the reflection pairing
     /// after them (Physical lighting in a run whose world camera gets the reflection cube,
     /// nvforever lights.rs `pairing`; #5367).
     pub fn with_physical_pbr_and_pairing() -> Self {
-        Self::build(&[], true, true, true, false, false, false)
+        Self::build(&[], true, true, true, false, false)
     }
 
     /// [`Self::with_physical_pbr`]: the physical hook is in every Physical lighting run.
@@ -121,23 +116,18 @@ impl Compiler {
     /// The production sources with the subsurface scattering hook (nvforever sss.rs), on
     /// the display-value or the physical light loop.
     pub fn with_sss(physical_pbr: bool) -> Self {
-        Self::build(&[], true, false, physical_pbr, true, false, false)
+        Self::build(&[], true, false, physical_pbr, true, false)
     }
 
     /// The production sources with the Bend screen-space shadows hook (nvforever
     /// bend_shadows.rs), on either the display-value or the physical light loop.
     pub fn with_bend_shadows(physical_pbr: bool) -> Self {
-        Self::build(&[], true, false, physical_pbr, false, true, false)
+        Self::build(&[], true, false, physical_pbr, false, true)
     }
 
-    /// The production sources with both Bend SSS and Two-Level GI-1.0 hooks in `pbr_functions`.
-    pub fn with_gi(physical_pbr: bool) -> Self {
-        Self::build(&[], true, false, physical_pbr, false, true, true)
-    }
-
-    /// The full production hook stack: AO + Bend SSS + Two-Level GI-1.0 + SSS.
+    /// The full production hook stack: AO + Bend SSS + SSS.
     pub fn with_all_hooks(physical_pbr: bool) -> Self {
-        Self::build(&[], true, false, physical_pbr, true, true, true)
+        Self::build(&[], true, false, physical_pbr, true, true)
     }
 
     /// The full production hook stack with bindless texture array capabilities enabled
@@ -148,7 +138,6 @@ impl Compiler {
             true,
             reflection_gate,
             physical_pbr,
-            true,
             true,
             true,
             naga::valid::Capabilities::default()
@@ -165,7 +154,6 @@ impl Compiler {
         physical_pbr: bool,
         sss: bool,
         bend_shadows: bool,
-        gi: bool,
     ) -> Self {
         Self::build_with_caps(
             remove_invariance,
@@ -174,7 +162,6 @@ impl Compiler {
             physical_pbr,
             sss,
             bend_shadows,
-            gi,
             naga::valid::Capabilities::default(),
         )
     }
@@ -187,10 +174,9 @@ impl Compiler {
         physical_pbr: bool,
         sss: bool,
         bend_shadows: bool,
-        gi: bool,
         caps: naga::valid::Capabilities,
     ) -> Self {
-        Self::build_full(remove_invariance, ambient_occlusion_hook, reflection_gate, physical_pbr, false, sss, bend_shadows, gi, caps)
+        Self::build_full(remove_invariance, ambient_occlusion_hook, reflection_gate, physical_pbr, false, sss, bend_shadows, caps)
     }
 
     fn build_with(
@@ -209,7 +195,6 @@ impl Compiler {
             rt_shadows_hook,
             sss,
             false,
-            false,
             naga::valid::Capabilities::default(),
         )
     }
@@ -223,7 +208,6 @@ impl Compiler {
         rt_shadows_hook: bool,
         sss: bool,
         bend_shadows: bool,
-        gi: bool,
         caps: naga::valid::Capabilities,
     ) -> Self {
         let mut compiler = Self {
@@ -253,7 +237,6 @@ impl Compiler {
             physical_pbr,
             sss,
             bend_shadows,
-            gi,
         };
         let engine = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut packages = vec![
@@ -337,10 +320,6 @@ impl Compiler {
                     if self.bend_shadows {
                         source = production_bend_shadows_hook::hook_patched(&source, self.physical_pbr)
                             .expect("the Bend screen-space shadows hook's anchors match the selected shader");
-                    }
-                    if self.gi {
-                        source = production_gi_hook::hook_patched(&source, self.physical_pbr)
-                            .expect("the Two-Level GI-1.0 hook's anchors match the selected shader");
                     }
                     if self.sss {
                         source = production_sss_hook::hook_patched(&source, self.physical_pbr)
