@@ -85,11 +85,19 @@ pub const NVF_SURFACE_BUFFER_TARGETS: &[NvfSurfaceTarget] = &[
         format: TextureFormat::Rgb10a2Unorm,
         resolve: NvfSurfaceResolve::FirstSample,
     },
-    // The weight the forward shading gave the view's reflection cube there (its square root, per
-    // channel). Sample 0 as well, so that a pixel's weight is always the same surface's as its
+    // Target 1: RGB = sqrt(W) cube reflection weight (0 when non-reflective); A = 8-bit material
+    // flags (bit 0 = valid G-buffer data, bits 1..7 = skin/hair/eye/foliage/emissive/1p/terrain).
+    // Sample 0 as well, so that a pixel's weight and flags are always the same surface's as its
     // normal and mark, at an edge too.
     NvfSurfaceTarget {
         label: "nvf_surface_1",
+        format: TextureFormat::Rgba8Unorm,
+        resolve: NvfSurfaceResolve::FirstSample,
+    },
+    // Target 2: RGB = approximate sRGB base/diffuse albedo (pow(linear, 1/2.2)); A = metallic.
+    // Sample 0 to match target 0/1 at multisampled edges.
+    NvfSurfaceTarget {
+        label: "nvf_surface_2",
         format: TextureFormat::Rgba8Unorm,
         resolve: NvfSurfaceResolve::FirstSample,
     },

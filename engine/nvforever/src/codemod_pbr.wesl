@@ -29,6 +29,10 @@ import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d
 @if(BINDLESS) import bevy_pbr::render::pbr_bindings::material_indices;
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION && !PREPASS_PIPELINE) import bevy_pbr::render::mesh_view_bindings::screen_space_ambient_occlusion_texture;
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION && !PREPASS_PIPELINE) import bevy_pbr::ssao::utils::ssao_multibounce;
+@if(!PREPASS_PIPELINE && NVF_SURFACE_BUFFER) import nvf_assets::surface_buffer::{
+    nvf_surface_0, nvf_surface_1_with_flags, nvf_surface_2,
+    MARK_NONE, FLAG_VALID, FLAG_EMISSIVE,
+};
 
 struct CodemodPbrUniform {
     // Each slot packs affine columns + translation + channel:
@@ -204,5 +208,14 @@ fn fragment(
     }
 @if(!PREPASS_PIPELINE)
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+@if(!PREPASS_PIPELINE && NVF_SURFACE_BUFFER) {
+    var nvf_flags = FLAG_VALID;
+    if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u || any(pbr_input.material.emissive.rgb > vec3<f32>(0.0)) {
+        nvf_flags |= FLAG_EMISSIVE;
+    }
+    out.nvf_surface_0 = nvf_surface_0(pbr_input.N, pbr_input.material.perceptual_roughness, MARK_NONE);
+    out.nvf_surface_1 = nvf_surface_1_with_flags(vec3<f32>(0.0), nvf_flags);
+    out.nvf_surface_2 = nvf_surface_2(pbr_input.material.base_color.rgb, pbr_input.material.metallic);
+}
     return out;
 }

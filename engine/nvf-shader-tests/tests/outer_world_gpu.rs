@@ -147,6 +147,14 @@ fn outer_world_draw_main_pass_validates_in_display_and_physical_pbr() {
                                 .any(|e| e.stage == naga::ShaderStage::Fragment && e.name == "fragment"),
                             "main physical={physical} refl={reflection_gate} {defs:?}: missing fragment"
                         );
+                        if !multisampled {
+                            assert!(
+                                compiled.wgsl.contains("nvf_surface_0")
+                                    && compiled.wgsl.contains("nvf_surface_1")
+                                    && compiled.wgsl.contains("nvf_surface_2"),
+                                "main physical={physical} refl={reflection_gate}: missing G-buffer outputs"
+                            );
+                        }
                         // Verify vertex clip_position carries `@invariant` matching Bevy prepass.
                         let vertex_ep = compiled
                             .module

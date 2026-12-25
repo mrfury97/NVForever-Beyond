@@ -10,7 +10,7 @@ run_seconds = 20
 timeout = 180
 expect = [
   { re = 'screen-space reflections: on \(28 steps from 8 units growing 1\.2x, 4 halvings, thickness 1\.5 steps \+ 16 units, about \d+ units; hits blurred by the cone from a pyramid of up to 8 levels\)', count = 1, label = "the row on with a cube to reflect: the pass runs (reflections, TAA)" },
-  { re = 'surface buffer: on \(single-sample; targets Rgb10a2Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+; readers: the screen-space reflections\)', count = 1, label = "the row puts the buffer on, its reader named (reflections, TAA)" },
+  { re = 'surface buffer: on \(single-sample; targets Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+; readers: the screen-space reflections\)', count = 1, label = "the row puts the buffer on, its reader named (reflections, TAA)" },
   { re = 'screen-space reflections: active \(single-sample; the buffer [0-9.]+ MB and the colour pyramid \(\d levels\) [0-9.]+ MB at \d+x\d+\)', count = 1, label = "the pass draws, with its memory (reflections, TAA)" },
   { text = "authored reflections: on (", count = 1, label = "the reflections row on, so the NIF writer compiles with the gate (reflections, TAA)" },
 ]

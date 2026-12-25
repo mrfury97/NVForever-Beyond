@@ -65,6 +65,10 @@ import bevy_pbr::{
     render::pbr_types::{StandardMaterial, STANDARD_MATERIAL_FLAGS_TWO_COMPONENT_NORMAL_MAP},
 };
 @if(SURFACE_BAKE) import nvforever::terrain_surface::surface_bake;
+@if(NVF_SURFACE_BUFFER && !SURFACE_BAKE) import nvf_assets::surface_buffer::{
+    nvf_surface_0, nvf_surface_1_with_flags, nvf_surface_2,
+    MARK_NONE, FLAG_VALID, FLAG_TERRAIN,
+};
 @if(NVF_PHYSICAL_PBR && !SURFACE_BAKE) import nvf_assets::terrain_macro::terrain_macro_apply;
 @if(VISIBILITY_RANGE_DITHER) import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(BINDLESS) import bevy_render::bindless::{bindless_textures_2d, bindless_samplers_filtering};
@@ -1246,6 +1250,11 @@ fn fragment(
         out.color = vec4(max(out.color.rgb - view.exposure * ambient_spec, vec3(0.0)), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    @if(NVF_SURFACE_BUFFER) {
+        out.nvf_surface_0 = nvf_surface_0(pbr_input.N, pbr_input.material.perceptual_roughness, MARK_NONE);
+        out.nvf_surface_1 = nvf_surface_1_with_flags(vec3<f32>(0.0), FLAG_VALID | FLAG_TERRAIN);
+        out.nvf_surface_2 = nvf_surface_2(pbr_input.material.base_color.rgb, 0.0);
+    }
     return out;
     }
 }

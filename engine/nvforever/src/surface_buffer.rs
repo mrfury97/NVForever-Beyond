@@ -152,21 +152,82 @@ pub(crate) fn bytes_at(width: u32, height: u32, samples: u32) -> u64 {
     per_pixel * layers * u64::from(width) * u64::from(height)
 }
 
+/// Consumers that request the surface buffer (G-buffer). Adding a new screen-space pass
+/// (Phases G3-G5: SSGI, SSS, DLSS-RR, wetness) flips its flag here so the buffer allocates once
+/// and shares all three MRT targets across every active reader.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SurfaceBufferConsumers {
+    pub reflections: bool,
+    pub debug_aid: bool,
+    pub debug_view: bool,
+    pub ssgi: bool,
+    pub sss: bool,
+    pub dlss_rr: bool,
+    pub wetness: bool,
+}
+
+impl SurfaceBufferConsumers {
+    /// Whether any consumer requires the surface buffer this run.
+    pub(crate) fn any(self) -> bool {
+        self.reflections || self.debug_aid || self.debug_view || self.ssgi || self.sss || self.dlss_rr || self.wetness
+    }
+
+    /// Human-readable reader summary for startup/change logging.
+    pub(crate) fn describe(self) -> String {
+        let mut names: Vec<String> = Vec::new();
+        if self.reflections {
+            names.push("the screen-space reflections".to_string());
+        }
+        if self.ssgi {
+            names.push("SSGI".to_string());
+        }
+        if self.sss {
+            names.push("subsurface scattering".to_string());
+        }
+        if self.dlss_rr {
+            names.push("DLSS Ray Reconstruction".to_string());
+        }
+        if self.wetness {
+            names.push("screen-space wetness".to_string());
+        }
+        if self.debug_view {
+            names.push(format!("the developer view ({})", view::AID));
+        }
+        match names.len() {
+            0 => format!("none, forced by the developer aid {AID}"),
+            1 => names.remove(0),
+            2 => format!("{} and {}", names[0], names[1]),
+            _ => {
+                let last = names.pop().unwrap();
+                format!("{}, and {last}", names.join(", "))
+            }
+        }
+    }
+}
+
+/// Live VRAM footprint of the surface buffer's allocated render targets (updated in [`prepare`];
+/// 0 when no view currently holds textures). Note: Vulkan render-target pool memory is already
+/// counted automatically in `memory_budget::VramDomainBudget` via `pools.render_targets`.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SurfaceBufferVram {
+    pub bytes: u64,
+    pub width: u32,
+    pub height: u32,
+    pub samples: u32,
+}
+
 /// Whether the buffer is asked for at the start: the reflections running (the row on with a
 /// cube), the aid's force, or the developer view's.
+#[cfg(test)]
 pub(crate) fn asked_at_start(reflections: bool, aid: bool, view: bool) -> bool {
-    reflections || aid || view
+    SurfaceBufferConsumers { reflections, debug_aid: aid, debug_view: view, ..default() }.any()
 }
 
 /// Who reads the buffer, for the line: the reflection pass where it runs, the developer view
 /// where its aid is set, else the aid's force alone.
+#[cfg(test)]
 pub(crate) fn readers(reflections: bool, view: bool) -> String {
-    match (reflections, view) {
-        (true, true) => format!("the screen-space reflections and the developer view ({})", view::AID),
-        (true, false) => "the screen-space reflections".to_string(),
-        (false, true) => format!("the developer view ({})", view::AID),
-        (false, false) => format!("none, forced by the developer aid {AID}"),
-    }
+    SurfaceBufferConsumers { reflections, debug_view: view, ..default() }.describe()
 }
 
 /// The start line, and the line when the decision changes. `size`: the view's main texture;
@@ -209,12 +270,13 @@ impl Plugin for SurfaceBufferPlugin {
             }
         };
         let reflections = reflect::running();
-        if !asked_at_start(reflections, forced, shown.is_some()) {
+        let consumers = SurfaceBufferConsumers { reflections, debug_aid: forced, debug_view: shown.is_some(), ..default() };
+        if !consumers.any() {
             // Off: the line and nothing else.
             app.add_systems(Startup, || info!("{}", line(Decision::Off(Why::NoReader), None, 1, "")));
             return;
         }
-        let readers = readers(reflections, shown.is_some());
+        let readers = consumers.describe();
         // The passes' shaders, loaded as `embedded://nvforever/<file>` (registered only where the
         // asset plugin is, as scope_view.rs does for minimal test apps).
         if app.world().contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
@@ -236,6 +298,7 @@ impl Plugin for SurfaceBufferPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
             .insert_resource(Readers(readers))
+            .init_resource::<SurfaceBufferVram>()
             .add_systems(ExtractSchedule, extract)
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources));
         resolve::build(render_app);
@@ -328,9 +391,12 @@ pub(crate) fn held_change(holds: bool, released: bool, camera: bool) -> Option<H
 fn prepare(
     mut views: Query<(&ViewTarget, &mut NvfSurfaceBuffer, Has<ExtractedCamera>)>,
     mut textures: ResMut<TextureCache>,
+    mut vram: ResMut<SurfaceBufferVram>,
     device: Res<RenderDevice>,
     mut released: Local<bool>,
 ) {
+    let mut total_bytes = 0u64;
+    let mut last_dims = (0u32, 0u32, 0u32);
     for (target, mut buffer, camera) in &mut views {
         if let Some(change) = held_change(!buffer.textures.is_empty(), *released, camera) {
             info!("{}", change.line("surface buffer"));
@@ -352,7 +418,13 @@ fn prepare(
                 }
             })
             .collect();
+        total_bytes += bytes_at(size.width, size.height, samples);
+        last_dims = (size.width, size.height, samples);
     }
+    vram.bytes = total_bytes;
+    vram.width = last_dims.0;
+    vram.height = last_dims.1;
+    vram.samples = last_dims.2;
 }
 
 #[cfg(test)]
@@ -436,27 +508,35 @@ mod tests {
         assert_eq!(line(Decision::Off(Why::NoReader), None, 1, ""), "surface buffer: off: no reader");
         assert_eq!(line(Decision::Off(Why::SamplesUnsupported(8)), None, 8, ""), "surface buffer: off: its formats cannot take 8x multisampling on this adapter");
         let on = line(Decision::On, Some(UVec2::new(1920, 1080)), 1, "the screen-space reflections");
-        assert_eq!(on, "surface buffer: on (single-sample; targets Rgb10a2Unorm, Rgba8Unorm; 16.6 MB at 1920x1080; readers: the screen-space reflections)");
+        assert_eq!(on, "surface buffer: on (single-sample; targets Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm; 24.9 MB at 1920x1080; readers: the screen-space reflections)");
         let on = line(Decision::On, Some(UVec2::new(1920, 1080)), 4, "the screen-space reflections");
-        assert!(on.starts_with("surface buffer: on (MSAA 4x with resolve; targets Rgb10a2Unorm, Rgba8Unorm; 82.9 MB at 1920x1080;"), "{on}");
+        assert!(on.starts_with("surface buffer: on (MSAA 4x with resolve; targets Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm; 124.4 MB at 1920x1080;"), "{on}");
     }
 
-    /// The table in docs/design/graphics-enhanced.md §3.28, for today's two 4-byte targets
-    /// (Rgb10a2Unorm and Rgba8Unorm, 8 bytes a sample together): the samples, plus a resolve
-    /// texture past one sample.
+    #[test]
+    fn consumer_registry_tracks_readers() {
+        let none = SurfaceBufferConsumers::default();
+        assert!(!none.any());
+        let future = SurfaceBufferConsumers { reflections: true, ssgi: true, dlss_rr: true, ..default() };
+        assert!(future.any());
+        assert_eq!(future.describe(), "the screen-space reflections, SSGI, and DLSS Ray Reconstruction");
+    }
+
+    /// Three 4-byte targets (Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm = 12 bytes a sample together):
+    /// the samples, plus a resolve texture past one sample.
     #[test]
     fn bytes_per_resolution() {
-        assert_eq!(NVF_SURFACE_BUFFER_TARGETS.len(), 2);
+        assert_eq!(NVF_SURFACE_BUFFER_TARGETS.len(), 3);
         assert_eq!(TextureFormat::Rgb10a2Unorm.block_copy_size(None), Some(4));
         assert_eq!(TextureFormat::Rgba8Unorm.block_copy_size(None), Some(4));
         let (hd, uhd) = (1920 * 1080u64, 3840 * 2160u64);
-        assert_eq!(bytes_at(1920, 1080, 1), 8 * hd); // 16.6 MB
-        assert_eq!(bytes_at(3840, 2160, 1), 8 * uhd); // 66.4 MB
-        assert_eq!(bytes_at(1920, 1080, 2), 8 * hd * 3); // 49.8 MB
-        assert_eq!(bytes_at(1920, 1080, 4), 8 * hd * 5); // 82.9 MB
-        assert_eq!(bytes_at(3840, 2160, 4), 8 * uhd * 5); // 331.8 MB
-        assert_eq!(bytes_at(1920, 1080, 8), 8 * hd * 9); // 149.3 MB
-        assert_eq!(bytes_at(3840, 2160, 8), 8 * uhd * 9); // 597.2 MB
+        assert_eq!(bytes_at(1920, 1080, 1), 12 * hd); // 24.9 MB
+        assert_eq!(bytes_at(3840, 2160, 1), 12 * uhd); // 99.5 MB
+        assert_eq!(bytes_at(1920, 1080, 2), 12 * hd * 3); // 74.6 MB
+        assert_eq!(bytes_at(1920, 1080, 4), 12 * hd * 5); // 124.4 MB
+        assert_eq!(bytes_at(3840, 2160, 4), 12 * uhd * 5); // 497.7 MB
+        assert_eq!(bytes_at(1920, 1080, 8), 12 * hd * 9); // 223.9 MB
+        assert_eq!(bytes_at(3840, 2160, 8), 12 * uhd * 9); // 895.8 MB
     }
 
     /// A single-sample view: one texture a target, drawn into and bound by readers. A
@@ -506,9 +586,11 @@ mod tests {
             assert_eq!(target.label, format!("nvf_surface_{n}"));
         }
         // The encoding's formats (nvf-assets surface_buffer.wesl): 10-10-10-2 for the normal,
-        // roughness and mark, 8 bits a channel for the weight.
+        // roughness and mark, 8 bits a channel for weight + flags, and 8 bits a channel for
+        // approximate sRGB albedo + metallic.
         assert_eq!(NVF_SURFACE_BUFFER_TARGETS[0].format, TextureFormat::Rgb10a2Unorm);
         assert_eq!(NVF_SURFACE_BUFFER_TARGETS[1].format, TextureFormat::Rgba8Unorm);
+        assert_eq!(NVF_SURFACE_BUFFER_TARGETS[2].format, TextureFormat::Rgba8Unorm);
     }
 
     fn fragment(key: MeshPipelineKey) -> (Vec<ShaderDefVal>, Vec<Option<ColorTargetState>>) {
