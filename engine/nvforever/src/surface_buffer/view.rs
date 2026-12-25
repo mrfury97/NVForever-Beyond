@@ -50,7 +50,7 @@ const HDR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub(crate) const STATS_EVERY: f32 = 3.0;
 
 /// What the view shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Channel {
     /// The count alone, no picture.
     Stats,
@@ -222,6 +222,142 @@ pub(super) fn build_render(render_app: &mut bevy::app::SubApp, channel: Channel)
     }
 }
 
+/// Live-switchable surface buffer debug view for `shader_overlay`: queues pipelines lazily only
+/// when a channel is selected and costs nothing while inactive.
+pub(super) fn build_live_render(render_app: &mut bevy::app::SubApp) {
+    render_app
+        .add_systems(RenderStartup, init_live)
+        .add_systems(Render, prepare_live.in_set(RenderSystems::PrepareResources))
+        .add_systems(
+            Core3d,
+            draw_live
+                .after(Core3dSystems::PostProcess)
+                .after(nvf_play::save::SaveShotSystems)
+                .before(crate::hdr::hdr_expand)
+                .before(bevy::ui_render::ui_pass),
+        );
+}
+
+#[derive(Resource)]
+struct LiveViewPipelines {
+    view_layout: BindGroupLayoutDescriptor,
+    shader: Handle<Shader>,
+    vertex: bevy::render::render_resource::VertexState,
+    pipelines: bevy::platform::collections::HashMap<Channel, CachedRenderPipelineId>,
+    view_rect: Buffer,
+}
+
+fn init_live(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    fullscreen: Res<FullscreenShader>,
+    device: Res<RenderDevice>,
+) {
+    let unfiltered = TextureSampleType::Float { filterable: false };
+    let view_layout = BindGroupLayoutDescriptor::new(
+        "nvf_surface_live_view_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                texture_2d(unfiltered),
+                texture_2d(unfiltered),
+                texture_2d(unfiltered),
+                uniform_buffer_sized(false, NonZeroU64::new(16)),
+            ),
+        ),
+    );
+    let view_rect = device.create_buffer(&BufferDescriptor {
+        label: Some("nvf_surface_live_view_rect"),
+        size: 16,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    commands.insert_resource(LiveViewPipelines {
+        view_layout,
+        shader: assets.load("embedded://nvforever/surface_buffer_view.wesl"),
+        vertex: fullscreen.to_vertex_state(),
+        pipelines: Default::default(),
+        view_rect,
+    });
+}
+
+fn prepare_live(
+    live: Option<Res<super::SurfaceBufferLiveConsumers>>,
+    mut pipelines: ResMut<LiveViewPipelines>,
+    cache: Res<PipelineCache>,
+) {
+    let Some(channel) = live.and_then(|l| l.debug_view) else { return };
+    let Some(def) = channel.def() else { return };
+    if pipelines.pipelines.contains_key(&channel) {
+        return;
+    }
+    let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
+        label: Some("nvf_surface_live_view".into()),
+        layout: vec![pipelines.view_layout.clone()],
+        vertex: pipelines.vertex.clone(),
+        fragment: Some(FragmentState {
+            shader: pipelines.shader.clone(),
+            entry_point: Some("view".into()),
+            shader_defs: vec![ShaderDefVal::from(def)],
+            targets: vec![Some(ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: ColorWrites::ALL })],
+            ..default()
+        }),
+        ..default()
+    });
+    pipelines.pipelines.insert(channel, id);
+}
+
+fn draw_live(
+    view: ViewQuery<(&ViewTarget, &NvfSurfaceBuffer, Option<&MainPassResolutionOverride>)>,
+    live: Option<Res<super::SurfaceBufferLiveConsumers>>,
+    pipelines: Res<LiveViewPipelines>,
+    cache: Res<PipelineCache>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    mut ctx: RenderContext,
+) {
+    let Some(channel) = live.and_then(|l| l.debug_view) else { return };
+    let Some(pipeline) = pipelines.pipelines.get(&channel).and_then(|&id| cache.get_render_pipeline(id)) else { return };
+    let (target, buffer, over) = view.into_inner();
+    if target.main_texture_format() != HDR_FORMAT {
+        return;
+    }
+    let samples = target.sampled_main_texture().map_or(1, |t| t.sample_count());
+    if buffer.attachments(target.main_texture().size(), samples).is_err() {
+        return;
+    }
+    let (Some(surface_0), Some(surface_1), Some(surface_2), Some(texture)) =
+        (buffer.reader_view(0), buffer.reader_view(1), buffer.reader_view(2), buffer.textures.first())
+    else {
+        return;
+    };
+    let size = texture.resolved.texture.size();
+    let (_, bytes) = rect_bytes(UVec2::new(size.width, size.height), over, 0.0);
+    queue.write_buffer(&pipelines.view_rect, 0, &bytes);
+    let layout = cache.get_bind_group_layout(&pipelines.view_layout);
+    let group = device.create_bind_group(
+        "nvf_surface_live_view_group",
+        &layout,
+        &BindGroupEntries::sequential((surface_0, surface_1, surface_2, pipelines.view_rect.as_entire_binding())),
+    );
+    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+        label: Some("nvf_surface_live_view"),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: target.main_texture_view(),
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations { load: LoadOp::Clear(Default::default()), store: StoreOp::Store },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &group, &[]);
+    pass.draw(0..3, 0..1);
+}
+
 /// Every [`STATS_EVERY`] seconds of real time, one readback of this frame's count.
 fn ask_stats(mut commands: Commands, buffer: Option<Res<StatsBuffer>>, time: Res<Time<Real>>, mut next: Local<f32>) {
     let Some(buffer) = buffer else { return };
@@ -367,6 +503,10 @@ fn draw(
 ) {
     let (target, buffer, over) = view.into_inner();
     if target.main_texture_format() != HDR_FORMAT {
+        return;
+    }
+    let samples = target.sampled_main_texture().map_or(1, |t| t.sample_count());
+    if buffer.attachments(target.main_texture().size(), samples).is_err() {
         return;
     }
     let (Some(surface_0), Some(surface_1), Some(surface_2), Some(texture)) =

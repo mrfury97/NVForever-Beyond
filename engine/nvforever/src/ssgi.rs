@@ -19,7 +19,7 @@
 //! / `0` / `debug`.
 
 use crate::fly::FlyCam;
-use bevy::core_pipeline::core_3d::prepare_prepass_textures;
+use bevy::core_pipeline::core_3d::{prepare_prepass_textures, NvfSurfaceBuffer};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::{Core3d, Core3dSystems, FullscreenShader};
 use bevy::platform::collections::HashMap;
@@ -180,7 +180,10 @@ impl Plugin for SsgiPlugin {
             .add_systems(RenderStartup, init_pipelines)
             .add_systems(
                 Render,
-                prepare.in_set(RenderSystems::PrepareResources).after(prepare_prepass_textures),
+                prepare
+                    .in_set(RenderSystems::PrepareResources)
+                    .after(prepare_prepass_textures)
+                    .after(crate::surface_buffer::prepare),
             )
             .add_systems(
                 Core3d,
@@ -199,8 +202,15 @@ fn follow_ssgi(
     sky: Option<Res<crate::sky::SkyState>>,
     rtgi: Option<Res<crate::rtgi_volume::RtgiRequest>>,
     tuning: Option<Res<SsgiTuning>>,
+    mut surface_live: Option<ResMut<crate::surface_buffer::SurfaceBufferLiveConsumers>>,
     mut cams: Query<&mut ScreenSpaceGi, With<FlyCam>>,
 ) {
+    let any_active = !cams.is_empty();
+    if let Some(live) = surface_live.as_mut() {
+        if live.ssgi != any_active {
+            live.ssgi = any_active;
+        }
+    }
     let interior = sky.as_ref().is_some_and(|s| s.interior.is_some());
     let physical = nvf_assets::authored::physical_pbr();
     let rtgi_active = crate::rtgi_volume::is_active(rtgi.as_deref());
@@ -222,6 +232,9 @@ struct SsgiUniform {
     proj: Vec4,
     render_scale: Vec4,
     flags: Vec4,
+    view_rot_x: Vec4,
+    view_rot_y: Vec4,
+    view_rot_z: Vec4,
 }
 
 #[derive(Resource, Default)]
@@ -236,6 +249,8 @@ struct SsgiPipelines {
     denoise_layout: BindGroupLayoutDescriptor,
     composite_layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
+    /// 1x1 zero fallback bound at `@binding(8..=10)` when a view has no `NvfSurfaceBuffer`.
+    dummy_surface: TextureView,
     /// The resolve, prefilter, downsample, trace, denoise, and separable wide-denoise pipelines,
     /// queued by [`prepare`] the first time a view carries [`ScreenSpaceGi`]: with the row off
     /// (every preset) none is compiled.
@@ -306,6 +321,7 @@ struct SsgiViewResources {
     raw: TextureViewId,
     denoised: TextureViewId,
     resolved_depth: Option<TextureViewId>,
+    surface_views: [TextureViewId; 3],
     uniform: BufferId,
 }
 
@@ -373,6 +389,8 @@ fn init_pipelines(
                 (0, texture_depth_2d()),
                 (1, uniform_buffer::<SsgiUniform>(false)),
                 (2, texture_2d(TextureSampleType::Float { filterable: true })),
+                (8, texture_2d(TextureSampleType::Float { filterable: false })),
+                (9, texture_2d(TextureSampleType::Float { filterable: false })),
             ),
         ),
     );
@@ -396,6 +414,8 @@ fn init_pipelines(
                 (3, sampler(SamplerBindingType::Filtering)),
                 (5, texture_2d(TextureSampleType::Float { filterable: true })),
                 (6, texture_2d(TextureSampleType::Float { filterable: false })),
+                (8, texture_2d(TextureSampleType::Float { filterable: false })),
+                (9, texture_2d(TextureSampleType::Float { filterable: false })),
             ),
         ),
     );
@@ -419,6 +439,9 @@ fn init_pipelines(
                 (1, uniform_buffer::<SsgiUniform>(false)),
                 (2, texture_2d(TextureSampleType::Float { filterable: true })),
                 (4, texture_2d(TextureSampleType::Float { filterable: false })),
+                (8, texture_2d(TextureSampleType::Float { filterable: false })),
+                (9, texture_2d(TextureSampleType::Float { filterable: false })),
+                (10, texture_2d(TextureSampleType::Float { filterable: false })),
             ),
         ),
     );
@@ -494,6 +517,18 @@ fn init_pipelines(
         ..default()
     });
 
+    let dummy_tex = device.create_texture(&TextureDescriptor {
+        label: Some("ssgi_dummy_surface"),
+        size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let dummy_surface = dummy_tex.create_view(&default());
+
     commands.insert_resource(SsgiPipelines {
         resolve_layout,
         prefilter_layout,
@@ -502,6 +537,7 @@ fn init_pipelines(
         denoise_layout,
         composite_layout,
         sampler,
+        dummy_surface,
         queued: None,
         pending: [
             resolve_desc,
@@ -553,6 +589,7 @@ fn prepare(
         &ViewPrepassTextures,
         Option<&ExtractedCamera>,
         Option<&crate::upscaler::prep::PreparedUpscale>,
+        Option<&NvfSurfaceBuffer>,
         Option<&mut SsgiView>,
     )>,
     prepared_views: Query<Entity, With<SsgiView>>,
@@ -567,7 +604,7 @@ fn prepare(
         pipelines.ids(&cache);
     }
 
-    for (entity, view, msaa, gi, target, prepass, camera, upscale, existing) in &mut views {
+    for (entity, view, msaa, gi, target, prepass, camera, upscale, surface_buf, existing) in &mut views {
         let proj_x = view.clip_from_view.x_axis.x;
         let proj_y = view.clip_from_view.y_axis.y;
         let near = view.clip_from_view.w_axis.z;
@@ -678,11 +715,25 @@ fn prepare(
         let strength = if debug_mode() || tuning.as_ref().is_some_and(|t| t.debug_view) { -4.0 } else { gi.strength };
         let radius = if gi.radius > 0.0 { gi.radius } else { SSGI_RADIUS };
         let phys_flag = if nvf_assets::authored::physical_pbr() { 1.0 } else { 0.0 };
+        let gbuffer_views = surface_buf
+            .filter(|b| b.attachments(target_size, msaa.samples()).is_ok())
+            .and_then(|b| Some([b.reader_view(0)?, b.reader_view(1)?, b.reader_view(2)?]));
+        let has_gbuffer = if gbuffer_views.is_some() { 1.0 } else { 0.0 };
+        let surface_views = match gbuffer_views {
+            Some([v0, v1, v2]) => [v0.id(), v1.id(), v2.id()],
+            None => [pipelines.dummy_surface.id(); 3],
+        };
+        let right = view.world_from_view.right().as_vec3();
+        let up = view.world_from_view.up().as_vec3();
+        let back = view.world_from_view.back().as_vec3();
         let uniform_val = SsgiUniform {
             params: Vec4::new(radius, strength, near, SSGI_FADE_END),
             proj: Vec4::new(proj_x, proj_y, SSGI_MAX_SCREEN_RADIUS, SSGI_FADE_START),
             render_scale,
-            flags: Vec4::new(phys_flag, 0.0, 0.0, 0.0),
+            flags: Vec4::new(phys_flag, has_gbuffer, 1.65, 1.0),
+            view_rot_x: right.extend(0.0),
+            view_rot_y: up.extend(0.0),
+            view_rot_z: back.extend(0.0),
         };
         let entry = uniform_buffers.0.entry(entity).or_insert_with(|| {
             let mut buf = UniformBuffer::from(uniform_val);
@@ -719,6 +770,7 @@ fn prepare(
             raw: raw.default_view.id(),
             denoised: denoised.default_view.id(),
             resolved_depth: resolve.as_ref().map(|texture| texture.default_view.id()),
+            surface_views,
             uniform: buffer.id(),
         };
         let mut prepared = SsgiView {
@@ -748,7 +800,7 @@ fn prepare(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn ssgi_pass(
-    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &mut SsgiView)>,
+    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, Option<&NvfSurfaceBuffer>, &mut SsgiView)>,
     pipelines: Res<SsgiPipelines>,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
@@ -756,7 +808,7 @@ fn ssgi_pass(
     mut active_logged: Local<bool>,
     mut error_logged: Local<bool>,
 ) {
-    let (target, prepass, mut ssgi) = view.into_inner();
+    let (target, prepass, surface_buf, mut ssgi) = view.into_inner();
     let ssgi = &mut *ssgi;
     let Some(ids) = pipelines.queued else { return };
     if !crate::ssao::format_matches(target, ssgi.format)
@@ -768,6 +820,14 @@ fn ssgi_pass(
     if depth_tex.texture.texture.size() != target.main_texture().size() {
         return;
     }
+    let samples = target.sampled_main_texture().map_or(1, |t| t.sample_count());
+    let (s0_view, s1_view, s2_view, gbuffer_active) = match surface_buf
+        .filter(|b| b.attachments(target.main_texture().size(), samples).is_ok())
+        .and_then(|b| Some((b.reader_view(0)?, b.reader_view(1)?, b.reader_view(2)?)))
+    {
+        Some((v0, v1, v2)) => (v0, v1, v2, true),
+        None => (&pipelines.dummy_surface, &pipelines.dummy_surface, &pipelines.dummy_surface, false),
+    };
     let (
         Some(prefilter_pipe),
         Some(downsample_pipe),
@@ -838,8 +898,9 @@ fn ssgi_pass(
     let prepass_depth_view = &depth_tex.texture.default_view;
     if !*active_logged {
         info!(
-            "ssgi: active (1-bounce HDR half-res trace + plane-aware denoise, {})",
-            if ssgi.multi { "MSAA resolved depth" } else { "single-sampled depth" }
+            "ssgi: active (1-bounce HDR visibility-bitmask half-res trace + plane-aware denoise, {}, {})",
+            if ssgi.multi { "MSAA resolved depth" } else { "single-sampled depth" },
+            if gbuffer_active { "3-target G-buffer" } else { "depth-fallback normals" }
         );
         *active_logged = true;
     }
@@ -897,6 +958,8 @@ fn ssgi_pass(
                 (0, depth_view),
                 (1, ssgi.uniform.as_entire_binding()),
                 (2, post.source),
+                (8, s0_view),
+                (9, s1_view),
             )),
         )
     });
@@ -969,6 +1032,8 @@ fn ssgi_pass(
                 (3, &pipelines.sampler),
                 (5, &ssgi.light.default_view),
                 (6, &ssgi.normals.default_view),
+                (8, s0_view),
+                (9, s1_view),
             )),
         )
     });
@@ -1109,6 +1174,9 @@ fn ssgi_pass(
                     (1, ssgi.uniform.as_entire_binding()),
                     (2, post.source),
                     (4, &ssgi.denoised.default_view),
+                    (8, s0_view),
+                    (9, s1_view),
+                    (10, s2_view),
                 )),
             )
         },
@@ -1492,7 +1560,17 @@ mod tests {
     fn resolved_shader(multisampled: bool) -> String {
         let source = include_str!("ssgi.wesl").replace("\r\n", "\n");
         let mut out = String::from(
-            "struct FullscreenVertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, };\nconst FIRST_PERSON_DEPTH_SHARE: f32 = 0.015625;\n",
+            "struct FullscreenVertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, };\n\
+             const FIRST_PERSON_DEPTH_SHARE: f32 = 0.015625;\n\
+             const FLAG_VALID: u32 = 1u;\n\
+             const FLAG_FOLIAGE: u32 = 16u;\n\
+             const FLAG_EMISSIVE: u32 = 32u;\n\
+             const FLAG_FIRST_PERSON: u32 = 64u;\n\
+             fn nvf_surface_decode_normal(e: vec2<f32>) -> vec3<f32> { let f = e * 2.0 - 1.0; return normalize(vec3(f, 1.0 - abs(f.x) - abs(f.y))); }\n\
+             fn nvf_surface_decode_flags(t1: vec4<f32>) -> u32 { return u32(round(clamp(t1.a, 0.0, 1.0) * 255.0)); }\n\
+             fn nvf_surface_has_data(t0: vec4<f32>, t1: vec4<f32>) -> bool { return (nvf_surface_decode_flags(t1) & FLAG_VALID) != 0u || u32(round(t0.a * 3.0)) != 0u; }\n\
+             fn nvf_surface_albedo(t2: vec4<f32>) -> vec3<f32> { return pow(clamp(t2.rgb, vec3(0.0), vec3(1.0)), vec3(2.2)); }\n\
+             fn nvf_surface_metallic(t2: vec4<f32>) -> f32 { return clamp(t2.a, 0.0, 1.0); }\n",
         );
         for line in source.lines() {
             if line.starts_with("import ") {
@@ -1548,10 +1626,18 @@ mod tests {
     #[test]
     fn uniform_matches_shader_layout() {
         let source = include_str!("ssgi.wesl");
-        let fields = ["params: vec4<f32>,", "proj: vec4<f32>,", "render_scale: vec4<f32>,", "flags: vec4<f32>,"];
+        let fields = [
+            "params: vec4<f32>,",
+            "proj: vec4<f32>,",
+            "render_scale: vec4<f32>,",
+            "flags: vec4<f32>,",
+            "view_rot_x: vec4<f32>,",
+            "view_rot_y: vec4<f32>,",
+            "view_rot_z: vec4<f32>,",
+        ];
         let at: Vec<usize> = fields.iter().map(|f| source.find(f).unwrap_or_else(|| panic!("{f}"))).collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "uniform fields in Rust order");
-        assert_eq!(<SsgiUniform as ShaderType>::min_size().get(), 4 * 16);
+        assert_eq!(<SsgiUniform as ShaderType>::min_size().get(), 7 * 16);
     }
 
     #[test]
@@ -1643,6 +1729,7 @@ mod tests {
         for (name, source) in [
             ("nvforever/ssgi", include_str!("ssgi.wesl")),
             ("nvf_assets/first_person_depth", include_str!("../../nvf-assets/src/first_person_depth.wesl")),
+            ("nvf_assets/surface_buffer", include_str!("../../nvf-assets/src/surface_buffer.wesl")),
         ] {
             modules.push((format!("embedded://{name}.wesl"), source.into()));
         }

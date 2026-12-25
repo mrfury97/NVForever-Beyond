@@ -307,6 +307,7 @@ impl ShaderOverlayState {
             PageId::Indirect => {
                 self.config.ao != self.saved_config.ao
                     || self.config.ssgi != self.saved_config.ssgi
+                    || self.config.ssr_pbr != self.saved_config.ssr_pbr
                     || self.config.distant_lights != self.saved_config.distant_lights
             }
             PageId::TimeOfDay => vp.lighting != svp.lighting,
@@ -324,6 +325,7 @@ impl ShaderOverlayState {
             PageId::DepthOfField => self.config.depth_of_field != self.saved_config.depth_of_field,
             PageId::WaterMisc => {
                 self.config.water != self.saved_config.water
+                    || self.config.wetness != self.saved_config.wetness
                     || self.config.terrain != self.saved_config.terrain
             }
             PageId::Grass => self.config.grass != self.saved_config.grass,
@@ -375,6 +377,7 @@ impl ShaderOverlayState {
             PageId::Indirect => {
                 self.config.ao = def.ao;
                 self.config.ssgi = def.ssgi;
+                self.config.ssr_pbr = def.ssr_pbr;
                 self.config.distant_lights = def.distant_lights;
             }
             PageId::TimeOfDay => self.config.visual_preset.lighting = def.visual_preset.lighting,
@@ -425,6 +428,7 @@ impl ShaderOverlayState {
             PageId::DepthOfField => self.config.depth_of_field = def.depth_of_field,
             PageId::WaterMisc => {
                 self.config.water = def.water;
+                self.config.wetness = def.wetness;
                 self.config.terrain = def.terrain;
             }
             PageId::Grass => self.config.grass = def.grass,
@@ -441,6 +445,9 @@ impl ShaderOverlayState {
         self.config.bend_sss = def.bend_sss;
         self.config.ao = def.ao;
         self.config.ssgi = def.ssgi;
+        self.config.ssr_pbr = def.ssr_pbr;
+        self.config.wetness = def.wetness;
+        self.config.surface_debug = def.surface_debug;
         self.config.aerial = def.aerial;
         self.config.haze = def.haze;
         self.config.heat_haze = def.heat_haze;
@@ -848,6 +855,11 @@ fn sync_live_tuning_b(
         Option<ResMut<AirLocalTuning>>,
         Option<ResMut<TerrainTuning>>,
     ),
+    mut gbuffer_fx: (
+        Option<ResMut<crate::surface_buffer::ssr_pbr::SsrPbrTuning>>,
+        Option<ResMut<crate::surface_buffer::wetness::WetnessTuning>>,
+        Option<ResMut<crate::surface_buffer::SurfaceBufferLiveConsumers>>,
+    ),
 ) {
     if let Some(ref mut r) = atmo.0 {
         r.set_if_neq(state.config.aerial.into());
@@ -893,6 +905,18 @@ fn sync_live_tuning_b(
     }
     if let Some(ref mut r) = world_fx.8 {
         r.set_if_neq(state.config.terrain.into());
+    }
+    if let Some(ref mut r) = gbuffer_fx.0 {
+        r.set_if_neq(state.config.ssr_pbr.into());
+    }
+    if let Some(ref mut r) = gbuffer_fx.1 {
+        r.set_if_neq(state.config.wetness.into());
+    }
+    if let Some(ref mut live) = gbuffer_fx.2 {
+        let want_dbg = state.config.surface_debug.to_channel();
+        if live.debug_view != want_dbg {
+            live.debug_view = want_dbg;
+        }
     }
 }
 

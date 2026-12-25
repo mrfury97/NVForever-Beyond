@@ -1471,7 +1471,7 @@ fn apply(
     // view HDR even when glow and upscaling are off; absent (tests, or before its plugin) air
     // counts as off. Track `hdr` so live Display-page HDR switches re-apply `Hdr` (#5065).
     let air = air.is_some_and(|a| a.0);
-    let hdr = crate::hdr::on();
+    let hdr = crate::hdr::on() || crate::surface_buffer::live_hdr_wanted();
     if aa_matches && done.as_ref().is_some_and(|(d, m, supported, effective, previous, was_air, was_hdr, _)| *d == *g && *m == msaa.0 && *supported == fsr_support.0 && *effective == upscaler && *previous == entities && *was_air == air && *was_hdr == hdr && done_scale(&done) == scale) {
         return;
     }

@@ -22,6 +22,8 @@ use crate::shafts::ShaftsTuning;
 use crate::sky::SkyTuning;
 use crate::ssao::AoTuning;
 use crate::ssgi::SsgiTuning;
+use crate::surface_buffer::ssr_pbr::SsrPbrTuning;
+use crate::surface_buffer::wetness::WetnessTuning;
 use crate::taa::TaaTuning;
 use crate::terrain::TerrainTuning;
 use crate::water::WaterTuning;
@@ -91,6 +93,18 @@ pub const POM_SHADOW_STRENGTH_RANGE: (f32, f32) = (0.0, 2.0);
 
 pub const SSGI_STRENGTH_SCALE_RANGE: (f32, f32) = (0.0, 3.0);
 pub const SSGI_RADIUS_SCALE_RANGE: (f32, f32) = (0.25, 2.5);
+
+pub const SSR_PBR_STRENGTH_RANGE: (f32, f32) = (0.0, 2.0);
+pub const SSR_PBR_MAX_ROUGHNESS_RANGE: (f32, f32) = (0.15, 0.85);
+pub const SSR_PBR_THICKNESS_RANGE: (f32, f32) = (0.5, 4.0);
+pub const SSR_PBR_EDGE_FADE_RANGE: (f32, f32) = (0.02, 0.30);
+
+pub const WETNESS_AMOUNT_RANGE: (f32, f32) = (0.0, 1.0);
+pub const WETNESS_PUDDLE_COVERAGE_RANGE: (f32, f32) = (0.0, 1.0);
+pub const WETNESS_RAIN_RIPPLES_RANGE: (f32, f32) = (0.0, 1.5);
+pub const WETNESS_POROSITY_RANGE: (f32, f32) = (0.0, 1.0);
+pub const WETNESS_PUDDLE_ROUGHNESS_RANGE: (f32, f32) = (0.02, 0.25);
+pub const WETNESS_WATERLINE_HEIGHT_RANGE: (f32, f32) = (0.0, 160.0);
 
 pub const AO_RADIUS_RANGE: (f32, f32) = (8.0, 256.0);
 pub const AO_STRENGTH_SCALE_RANGE: (f32, f32) = (0.0, 2.5);
@@ -1603,6 +1617,152 @@ impl TerrainConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct SsrPbrConfig {
+    pub enabled: bool,
+    pub strength: f32,
+    pub max_roughness: f32,
+    pub thickness: f32,
+    pub edge_fade: f32,
+    pub debug_view: bool,
+}
+
+impl Default for SsrPbrConfig {
+    fn default() -> Self {
+        Self::from(SsrPbrTuning::default())
+    }
+}
+
+impl From<SsrPbrTuning> for SsrPbrConfig {
+    fn from(t: SsrPbrTuning) -> Self {
+        Self {
+            enabled: t.enabled,
+            strength: t.strength,
+            max_roughness: t.max_roughness,
+            thickness: t.thickness,
+            edge_fade: t.edge_fade,
+            debug_view: t.debug_view,
+        }
+    }
+}
+
+impl From<SsrPbrConfig> for SsrPbrTuning {
+    fn from(c: SsrPbrConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            strength: c.strength,
+            max_roughness: c.max_roughness,
+            thickness: c.thickness,
+            edge_fade: c.edge_fade,
+            debug_view: c.debug_view,
+        }
+    }
+}
+
+impl SsrPbrConfig {
+    pub fn clamp_all(&mut self) {
+        let d = Self::default();
+        self.strength = sanitize_f32(self.strength, d.strength, SSR_PBR_STRENGTH_RANGE);
+        self.max_roughness = sanitize_f32(self.max_roughness, d.max_roughness, SSR_PBR_MAX_ROUGHNESS_RANGE);
+        self.thickness = sanitize_f32(self.thickness, d.thickness, SSR_PBR_THICKNESS_RANGE);
+        self.edge_fade = sanitize_f32(self.edge_fade, d.edge_fade, SSR_PBR_EDGE_FADE_RANGE);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WetnessConfig {
+    pub enabled: bool,
+    pub force_wetness: bool,
+    pub wetness_amount: f32,
+    pub puddle_coverage: f32,
+    pub rain_ripples: f32,
+    pub porosity_darkening: f32,
+    pub puddle_roughness: f32,
+    pub waterline_height: f32,
+    pub debug_view: bool,
+}
+
+impl Default for WetnessConfig {
+    fn default() -> Self {
+        Self::from(WetnessTuning::default())
+    }
+}
+
+impl From<WetnessTuning> for WetnessConfig {
+    fn from(t: WetnessTuning) -> Self {
+        Self {
+            enabled: t.enabled,
+            force_wetness: t.force_wetness,
+            wetness_amount: t.wetness_amount,
+            puddle_coverage: t.puddle_coverage,
+            rain_ripples: t.rain_ripples,
+            porosity_darkening: t.porosity_darkening,
+            puddle_roughness: t.puddle_roughness,
+            waterline_height: t.waterline_height,
+            debug_view: t.debug_view,
+        }
+    }
+}
+
+impl From<WetnessConfig> for WetnessTuning {
+    fn from(c: WetnessConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            force_wetness: c.force_wetness,
+            wetness_amount: c.wetness_amount,
+            puddle_coverage: c.puddle_coverage,
+            rain_ripples: c.rain_ripples,
+            porosity_darkening: c.porosity_darkening,
+            puddle_roughness: c.puddle_roughness,
+            waterline_height: c.waterline_height,
+            debug_view: c.debug_view,
+        }
+    }
+}
+
+impl WetnessConfig {
+    pub fn clamp_all(&mut self) {
+        let d = Self::default();
+        self.wetness_amount = sanitize_f32(self.wetness_amount, d.wetness_amount, WETNESS_AMOUNT_RANGE);
+        self.puddle_coverage = sanitize_f32(self.puddle_coverage, d.puddle_coverage, WETNESS_PUDDLE_COVERAGE_RANGE);
+        self.rain_ripples = sanitize_f32(self.rain_ripples, d.rain_ripples, WETNESS_RAIN_RIPPLES_RANGE);
+        self.porosity_darkening = sanitize_f32(self.porosity_darkening, d.porosity_darkening, WETNESS_POROSITY_RANGE);
+        self.puddle_roughness = sanitize_f32(self.puddle_roughness, d.puddle_roughness, WETNESS_PUDDLE_ROUGHNESS_RANGE);
+        self.waterline_height = sanitize_f32(self.waterline_height, d.waterline_height, WETNESS_WATERLINE_HEIGHT_RANGE);
+    }
+}
+
+/// Live G-buffer channel debug selector (`0` = Off, `1..=8` = Normal, Roughness, Albedo,
+/// Metallic, Flags, Bounce, Mark, Weight).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SurfaceDebugConfig {
+    pub channel: u32,
+}
+
+impl SurfaceDebugConfig {
+    pub fn clamp_all(&mut self) {
+        self.channel = self.channel.min(8);
+    }
+
+    pub fn to_channel(self) -> Option<crate::surface_buffer::view::Channel> {
+        use crate::surface_buffer::view::Channel;
+        match self.channel {
+            1 => Some(Channel::Normal),
+            2 => Some(Channel::Roughness),
+            3 => Some(Channel::Albedo),
+            4 => Some(Channel::Metallic),
+            5 => Some(Channel::Flags),
+            6 => Some(Channel::Bounce),
+            7 => Some(Channel::Mark),
+            8 => Some(Channel::Weight),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ShaderConfig {
@@ -1614,6 +1774,9 @@ pub struct ShaderConfig {
     pub sky: SkyConfig,
     pub clouds: CloudConfig,
     pub ssgi: SsgiConfig,
+    pub ssr_pbr: SsrPbrConfig,
+    pub wetness: WetnessConfig,
+    pub surface_debug: SurfaceDebugConfig,
     pub ao: AoConfig,
     pub aerial: AerialConfig,
     pub haze: HazeConfig,
@@ -1661,6 +1824,9 @@ impl ShaderConfig {
         self.visual_preset.clamp_all();
         self.clouds.clamp_all();
         self.ssgi.clamp_all();
+        self.ssr_pbr.clamp_all();
+        self.wetness.clamp_all();
+        self.surface_debug.clamp_all();
         self.ao.clamp_all();
         self.aerial.clamp_all();
         self.haze.clamp_all();
@@ -1822,7 +1988,26 @@ impl ShaderConfig {
              strength_scale = {:.4}\n\n\
              [terrain]\n\
              pom_self_shadow = {}\n\
-             pom_shadow_strength = {:.4}\n",
+             pom_shadow_strength = {:.4}\n\n\
+             [ssr_pbr]\n\
+             enabled = {}\n\
+             strength = {:.4}\n\
+             max_roughness = {:.4}\n\
+             thickness = {:.4}\n\
+             edge_fade = {:.4}\n\
+             debug_view = {}\n\n\
+             [wetness]\n\
+             enabled = {}\n\
+             force_wetness = {}\n\
+             wetness_amount = {:.4}\n\
+             puddle_coverage = {:.4}\n\
+             rain_ripples = {:.4}\n\
+             porosity_darkening = {:.4}\n\
+             puddle_roughness = {:.4}\n\
+             waterline_height = {:.1}\n\
+             debug_view = {}\n\n\
+             [surface_debug]\n\
+             channel = {}\n",
             c.clouds.density,
             c.clouds.steps,
             c.clouds.shape,
@@ -1899,6 +2084,22 @@ impl ShaderConfig {
             c.air_local.strength_scale,
             c.terrain.pom_self_shadow,
             c.terrain.pom_shadow_strength,
+            c.ssr_pbr.enabled,
+            c.ssr_pbr.strength,
+            c.ssr_pbr.max_roughness,
+            c.ssr_pbr.thickness,
+            c.ssr_pbr.edge_fade,
+            c.ssr_pbr.debug_view,
+            c.wetness.enabled,
+            c.wetness.force_wetness,
+            c.wetness.wetness_amount,
+            c.wetness.puddle_coverage,
+            c.wetness.rain_ripples,
+            c.wetness.porosity_darkening,
+            c.wetness.puddle_roughness,
+            c.wetness.waterline_height,
+            c.wetness.debug_view,
+            c.surface_debug.channel,
         );
         let d = &c.depth_of_field;
         let dof_toml = format!(
@@ -2298,6 +2499,25 @@ gamma = 0.92
         cfg.heat_haze.far_start = 5000.0;
         cfg.heat_haze.far_full = 22000.0;
         cfg.heat_haze.force_strength = true;
+
+        cfg.ssr_pbr.enabled = true;
+        cfg.ssr_pbr.strength = 1.45;
+        cfg.ssr_pbr.max_roughness = 0.65;
+        cfg.ssr_pbr.thickness = 2.2;
+        cfg.ssr_pbr.edge_fade = 0.14;
+        cfg.ssr_pbr.debug_view = true;
+
+        cfg.wetness.enabled = true;
+        cfg.wetness.force_wetness = true;
+        cfg.wetness.wetness_amount = 0.85;
+        cfg.wetness.puddle_coverage = 0.70;
+        cfg.wetness.rain_ripples = 1.10;
+        cfg.wetness.porosity_darkening = 0.60;
+        cfg.wetness.puddle_roughness = 0.05;
+        cfg.wetness.waterline_height = 64.0;
+        cfg.wetness.debug_view = true;
+
+        cfg.surface_debug.channel = 5;
         cfg.heat_haze.mask_view = true;
 
         cfg.shafts.strength_scale = 1.5;
@@ -2403,10 +2623,20 @@ gamma = 0.92
         bad.light_shadows.pcss_softness = -2.0;
         bad.air_local.strength_scale = f32::NAN;
         bad.terrain.pom_shadow_strength = 10.0;
+        bad.ssr_pbr.strength = 10.0;
+        bad.ssr_pbr.max_roughness = 0.01;
+        bad.wetness.wetness_amount = 5.0;
+        bad.wetness.puddle_roughness = 0.0;
+        bad.surface_debug.channel = 99;
         bad.clamp_all();
         assert_eq!(bad.clouds.cirrus_scale, CLOUD_CIRRUS_SCALE_RANGE.1);
         assert_eq!(bad.light_shadows.pcss_softness, PCSS_SOFTNESS_RANGE.0);
         assert_eq!(bad.air_local.strength_scale, 1.0);
         assert_eq!(bad.terrain.pom_shadow_strength, POM_SHADOW_STRENGTH_RANGE.1);
+        assert_eq!(bad.ssr_pbr.strength, SSR_PBR_STRENGTH_RANGE.1);
+        assert_eq!(bad.ssr_pbr.max_roughness, SSR_PBR_MAX_ROUGHNESS_RANGE.0);
+        assert_eq!(bad.wetness.wetness_amount, WETNESS_AMOUNT_RANGE.1);
+        assert_eq!(bad.wetness.puddle_roughness, WETNESS_PUDDLE_ROUGHNESS_RANGE.0);
+        assert_eq!(bad.surface_debug.channel, 8);
     }
 }

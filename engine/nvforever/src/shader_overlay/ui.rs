@@ -21,8 +21,11 @@ use super::config::{
     LIGHT_SHADOW_DRAWS_RANGE, LIGHT_SHADOW_MAX_RANGE, NIGHT_DETAIL_SCALE_RANGE,
     POST_BRIGHT_PASS_RANGE, POST_KNEE_SCALE_RANGE, SHAFTS_LENGTH_RANGE,
     SHAFTS_SOURCE_RADIUS_RANGE, SIDEBAR_WIDTH_RANGE, SKY_BRIGHTNESS_RANGE,
-    SSGI_RADIUS_SCALE_RANGE, SSGI_STRENGTH_SCALE_RANGE, TAA_CAMERA_LOCKED_RANGE, TEXT_SCALE_RANGE,
-    WATER_CAUSTICS_RANGE, WATER_SKY_REFLECT_RANGE,
+    SSGI_RADIUS_SCALE_RANGE, SSGI_STRENGTH_SCALE_RANGE, SSR_PBR_EDGE_FADE_RANGE,
+    SSR_PBR_MAX_ROUGHNESS_RANGE, SSR_PBR_STRENGTH_RANGE, SSR_PBR_THICKNESS_RANGE,
+    TAA_CAMERA_LOCKED_RANGE, TEXT_SCALE_RANGE, WATER_CAUSTICS_RANGE, WATER_SKY_REFLECT_RANGE,
+    WETNESS_AMOUNT_RANGE, WETNESS_POROSITY_RANGE, WETNESS_PUDDLE_COVERAGE_RANGE,
+    WETNESS_PUDDLE_ROUGHNESS_RANGE, WETNESS_RAIN_RIPPLES_RANGE, WETNESS_WATERLINE_HEIGHT_RANGE,
 };
 use super::skin::{Palette, BUILT_IN_SKINS};
 use super::{
@@ -193,6 +196,11 @@ pub(super) enum ToggleKey {
     AirLocalLights,
     PostPhysicalHalation,
     TerrainPomSelfShadow,
+    SsrPbrEnable,
+    SsrPbrDebug,
+    WetnessEnable,
+    WetnessForce,
+    WetnessDebug,
     EnvFreezeClock,
 }
 
@@ -305,6 +313,16 @@ pub(super) enum SliderKey {
     AoFadeEnd,
     SsgiStrength,
     SsgiRadius,
+    SsrPbrStrength,
+    SsrPbrMaxRoughness,
+    SsrPbrThickness,
+    SsrPbrEdgeFade,
+    WetnessAmount,
+    WetnessPuddleCoverage,
+    WetnessRainRipples,
+    WetnessPorosity,
+    WetnessPuddleRoughness,
+    WetnessWaterlineHeight,
     DistantLightsBrightness,
     DistantLightsShimmer,
     DistantLightsHalo,
@@ -537,6 +555,16 @@ impl SliderKey {
             Self::PcssSunSoftness => (PCSS_SOFTNESS_RANGE.0, PCSS_SOFTNESS_RANGE.1, 0.05, false),
             Self::AirLocalStrength => (AIR_LOCAL_STRENGTH_RANGE.0, AIR_LOCAL_STRENGTH_RANGE.1, 0.05, false),
             Self::TerrainPomShadowStrength => (POM_SHADOW_STRENGTH_RANGE.0, POM_SHADOW_STRENGTH_RANGE.1, 0.05, false),
+            Self::SsrPbrStrength => (SSR_PBR_STRENGTH_RANGE.0, SSR_PBR_STRENGTH_RANGE.1, 0.05, false),
+            Self::SsrPbrMaxRoughness => (SSR_PBR_MAX_ROUGHNESS_RANGE.0, SSR_PBR_MAX_ROUGHNESS_RANGE.1, 0.05, false),
+            Self::SsrPbrThickness => (SSR_PBR_THICKNESS_RANGE.0, SSR_PBR_THICKNESS_RANGE.1, 0.1, false),
+            Self::SsrPbrEdgeFade => (SSR_PBR_EDGE_FADE_RANGE.0, SSR_PBR_EDGE_FADE_RANGE.1, 0.02, false),
+            Self::WetnessAmount => (WETNESS_AMOUNT_RANGE.0, WETNESS_AMOUNT_RANGE.1, 0.05, false),
+            Self::WetnessPuddleCoverage => (WETNESS_PUDDLE_COVERAGE_RANGE.0, WETNESS_PUDDLE_COVERAGE_RANGE.1, 0.05, false),
+            Self::WetnessRainRipples => (WETNESS_RAIN_RIPPLES_RANGE.0, WETNESS_RAIN_RIPPLES_RANGE.1, 0.05, false),
+            Self::WetnessPorosity => (WETNESS_POROSITY_RANGE.0, WETNESS_POROSITY_RANGE.1, 0.05, false),
+            Self::WetnessPuddleRoughness => (WETNESS_PUDDLE_ROUGHNESS_RANGE.0, WETNESS_PUDDLE_ROUGHNESS_RANGE.1, 0.01, false),
+            Self::WetnessWaterlineHeight => (WETNESS_WATERLINE_HEIGHT_RANGE.0, WETNESS_WATERLINE_HEIGHT_RANGE.1, 4.0, false),
             Self::EnvGameHour => (0.0, 23.95, 0.25, false),
         }
     }
@@ -587,6 +615,16 @@ impl SliderKey {
             Self::AoFadeEnd => cfg.ao.fade_end,
             Self::SsgiStrength => cfg.ssgi.strength_scale,
             Self::SsgiRadius => cfg.ssgi.radius_scale,
+            Self::SsrPbrStrength => cfg.ssr_pbr.strength,
+            Self::SsrPbrMaxRoughness => cfg.ssr_pbr.max_roughness,
+            Self::SsrPbrThickness => cfg.ssr_pbr.thickness,
+            Self::SsrPbrEdgeFade => cfg.ssr_pbr.edge_fade,
+            Self::WetnessAmount => cfg.wetness.wetness_amount,
+            Self::WetnessPuddleCoverage => cfg.wetness.puddle_coverage,
+            Self::WetnessRainRipples => cfg.wetness.rain_ripples,
+            Self::WetnessPorosity => cfg.wetness.porosity_darkening,
+            Self::WetnessPuddleRoughness => cfg.wetness.puddle_roughness,
+            Self::WetnessWaterlineHeight => cfg.wetness.waterline_height,
             Self::DistantLightsBrightness => cfg.distant_lights.brightness_scale,
             Self::DistantLightsShimmer => cfg.distant_lights.shimmer_scale,
             Self::DistantLightsHalo => cfg.distant_lights.halo_scale,
@@ -748,6 +786,16 @@ impl SliderKey {
             }
             Self::SsgiStrength => cfg.ssgi.strength_scale = clamped,
             Self::SsgiRadius => cfg.ssgi.radius_scale = clamped,
+            Self::SsrPbrStrength => cfg.ssr_pbr.strength = clamped,
+            Self::SsrPbrMaxRoughness => cfg.ssr_pbr.max_roughness = clamped,
+            Self::SsrPbrThickness => cfg.ssr_pbr.thickness = clamped,
+            Self::SsrPbrEdgeFade => cfg.ssr_pbr.edge_fade = clamped,
+            Self::WetnessAmount => cfg.wetness.wetness_amount = clamped,
+            Self::WetnessPuddleCoverage => cfg.wetness.puddle_coverage = clamped,
+            Self::WetnessRainRipples => cfg.wetness.rain_ripples = clamped,
+            Self::WetnessPorosity => cfg.wetness.porosity_darkening = clamped,
+            Self::WetnessPuddleRoughness => cfg.wetness.puddle_roughness = clamped,
+            Self::WetnessWaterlineHeight => cfg.wetness.waterline_height = clamped,
             Self::DistantLightsBrightness => cfg.distant_lights.brightness_scale = clamped,
             Self::DistantLightsShimmer => cfg.distant_lights.shimmer_scale = clamped,
             Self::DistantLightsHalo => cfg.distant_lights.halo_scale = clamped,
@@ -1031,7 +1079,7 @@ impl SliderKey {
             Self::DofScatterMaxSprites => format!("{:.0}", v.round()),
             Self::DofDistantStart | Self::DofDistantEnd => format!("{v:.0}"),
             Self::GrassDensityScale | Self::GrassThinStrength => format!("{:.0}%", v * 100.0),
-            Self::GrassMinSize | Self::GrassLodDistance | Self::GrassThinStart => format!("{:.0}", v.round()),
+            Self::GrassMinSize | Self::GrassLodDistance | Self::GrassThinStart | Self::WetnessWaterlineHeight => format!("{:.0}", v.round()),
             _ => format!("{v:.2}"),
         }
     }
@@ -1651,6 +1699,30 @@ pub(super) fn update_overlay_ui(
                 state.config.terrain.pom_self_shadow = next;
                 state.status_line = format!("Terrain POM self-shadow {}", if next { "ON" } else { "OFF" });
             }
+            ToggleKey::SsrPbrEnable => {
+                let next = !state.config.ssr_pbr.enabled;
+                state.config.ssr_pbr.enabled = next;
+                state.status_line = format!("Universal PBR SSR {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::SsrPbrDebug => {
+                state.config.ssr_pbr.debug_view = !state.config.ssr_pbr.debug_view;
+            }
+            ToggleKey::WetnessEnable => {
+                let next = !state.config.wetness.enabled;
+                state.config.wetness.enabled = next;
+                state.status_line = format!("Screen-space wetness & puddles {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::WetnessForce => {
+                let next = !state.config.wetness.force_wetness;
+                state.config.wetness.force_wetness = next;
+                if next {
+                    state.config.wetness.enabled = true;
+                }
+                state.status_line = format!("Force wet streets preview {}", if next { "ON" } else { "OFF" });
+            }
+            ToggleKey::WetnessDebug => {
+                state.config.wetness.debug_view = !state.config.wetness.debug_view;
+            }
             ToggleKey::EnvFreezeClock => {
                 if let Some(ref mut ec) = game_res.7 {
                     let next = !ec.freeze_clock;
@@ -2003,6 +2075,11 @@ pub(super) fn update_overlay_ui(
         ToggleKey::AirLocalLights => cfg.air_local.enabled,
         ToggleKey::PostPhysicalHalation => cfg.post_extra.physical_halation,
         ToggleKey::TerrainPomSelfShadow => cfg.terrain.pom_self_shadow,
+        ToggleKey::SsrPbrEnable => cfg.ssr_pbr.enabled,
+        ToggleKey::SsrPbrDebug => cfg.ssr_pbr.debug_view,
+        ToggleKey::WetnessEnable => cfg.wetness.enabled,
+        ToggleKey::WetnessForce => cfg.wetness.force_wetness,
+        ToggleKey::WetnessDebug => cfg.wetness.debug_view,
         ToggleKey::EnvFreezeClock => game_res.7.as_deref().is_some_and(|e| e.freeze_clock),
     };
     let all_toggle_keys = [
@@ -2062,6 +2139,11 @@ pub(super) fn update_overlay_ui(
         ToggleKey::AirLocalLights,
         ToggleKey::PostPhysicalHalation,
         ToggleKey::TerrainPomSelfShadow,
+        ToggleKey::SsrPbrEnable,
+        ToggleKey::SsrPbrDebug,
+        ToggleKey::WetnessEnable,
+        ToggleKey::WetnessForce,
+        ToggleKey::WetnessDebug,
         ToggleKey::EnvFreezeClock,
     ];
     for tk in all_toggle_keys {
@@ -2306,6 +2388,21 @@ pub(super) fn update_overlay_ui(
                     }
                     ToggleKey::TerrainPomSelfShadow => {
                         state.config.terrain.pom_self_shadow != state.saved_config.terrain.pom_self_shadow
+                    }
+                    ToggleKey::SsrPbrEnable => {
+                        state.config.ssr_pbr.enabled != state.saved_config.ssr_pbr.enabled
+                    }
+                    ToggleKey::SsrPbrDebug => {
+                        state.config.ssr_pbr.debug_view != state.saved_config.ssr_pbr.debug_view
+                    }
+                    ToggleKey::WetnessEnable => {
+                        state.config.wetness.enabled != state.saved_config.wetness.enabled
+                    }
+                    ToggleKey::WetnessForce => {
+                        state.config.wetness.force_wetness != state.saved_config.wetness.force_wetness
+                    }
+                    ToggleKey::WetnessDebug => {
+                        state.config.wetness.debug_view != state.saved_config.wetness.debug_view
                     }
                     ToggleKey::PresetBypass
                     | ToggleKey::Gfx(_)
@@ -3264,6 +3361,16 @@ fn slider_label(skey: SliderKey) -> &'static str {
         SliderKey::PcssSunSoftness => "PCSS sun softness",
         SliderKey::AirLocalStrength => "Local light haze strength",
         SliderKey::TerrainPomShadowStrength => "POM self-shadow strength",
+        SliderKey::SsrPbrStrength => "SSR reflection strength",
+        SliderKey::SsrPbrMaxRoughness => "SSR max roughness",
+        SliderKey::SsrPbrThickness => "SSR ray thickness",
+        SliderKey::SsrPbrEdgeFade => "SSR edge fade",
+        SliderKey::WetnessAmount => "Wetness intensity",
+        SliderKey::WetnessPuddleCoverage => "Puddle coverage",
+        SliderKey::WetnessRainRipples => "Raindrop ripples",
+        SliderKey::WetnessPorosity => "Porosity darkening",
+        SliderKey::WetnessPuddleRoughness => "Puddle gloss (roughness)",
+        SliderKey::WetnessWaterlineHeight => "Shoreline wet height",
         SliderKey::EnvGameHour => "Game hour (00:00-23:57)",
     }
 }
@@ -3326,6 +3433,11 @@ fn toggle_label(tk: ToggleKey) -> &'static str {
         ToggleKey::AirLocalLights => "Volumetric local lights",
         ToggleKey::PostPhysicalHalation => "Physical solar halation",
         ToggleKey::TerrainPomSelfShadow => "Terrain POM self-shadow",
+        ToggleKey::SsrPbrEnable => "Universal PBR SSR (G-Buffer)",
+        ToggleKey::SsrPbrDebug => "SSR PBR hits debug view",
+        ToggleKey::WetnessEnable => "Screen-space wetness & puddles",
+        ToggleKey::WetnessForce => "Force wet preview (dry weather)",
+        ToggleKey::WetnessDebug => "Wetness & puddles debug view",
         ToggleKey::EnvFreezeClock => "Freeze time-of-day clock",
     }
 }
@@ -3452,6 +3564,13 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             RowSpec::Toggle { label: toggle_label(ToggleKey::SsgiDebug), key: ToggleKey::SsgiDebug, restart: false },
             slider_row(SliderKey::SsgiStrength),
             slider_row(SliderKey::SsgiRadius),
+            RowSpec::SubHeader("Universal PBR Screen-Space Reflections"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::SsrPbrEnable), key: ToggleKey::SsrPbrEnable, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::SsrPbrDebug), key: ToggleKey::SsrPbrDebug, restart: false },
+            slider_row(SliderKey::SsrPbrStrength),
+            slider_row(SliderKey::SsrPbrMaxRoughness),
+            slider_row(SliderKey::SsrPbrThickness),
+            slider_row(SliderKey::SsrPbrEdgeFade),
             RowSpec::SubHeader("Distant Lights (Night Glows)"),
             slider_row(SliderKey::DistantLightsBrightness),
             slider_row(SliderKey::DistantLightsShimmer),
@@ -3616,6 +3735,16 @@ fn page_rows(page: PageId) -> Vec<RowSpec> {
             RowSpec::Toggle { label: toggle_label(ToggleKey::Gfx(GfxBoolKey::TerrainParallax)), key: ToggleKey::Gfx(GfxBoolKey::TerrainParallax), restart: false },
             RowSpec::Toggle { label: toggle_label(ToggleKey::TerrainPomSelfShadow), key: ToggleKey::TerrainPomSelfShadow, restart: false },
             slider_row(SliderKey::TerrainPomShadowStrength),
+            RowSpec::SubHeader("Screen-Space Wetness & Puddles (G-Buffer)"),
+            RowSpec::Toggle { label: toggle_label(ToggleKey::WetnessEnable), key: ToggleKey::WetnessEnable, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::WetnessForce), key: ToggleKey::WetnessForce, restart: false },
+            RowSpec::Toggle { label: toggle_label(ToggleKey::WetnessDebug), key: ToggleKey::WetnessDebug, restart: false },
+            slider_row(SliderKey::WetnessAmount),
+            slider_row(SliderKey::WetnessPuddleCoverage),
+            slider_row(SliderKey::WetnessRainRipples),
+            slider_row(SliderKey::WetnessPorosity),
+            slider_row(SliderKey::WetnessPuddleRoughness),
+            slider_row(SliderKey::WetnessWaterlineHeight),
             RowSpec::SubHeader("Anti-Aliasing & Upscaling"),
             RowSpec::Choice { label: "Anti-aliasing", key: ChoiceKey::ScreenAa },
             RowSpec::Choice { label: "Upscaler", key: ChoiceKey::Upscaler },
@@ -3796,6 +3925,11 @@ fn spawn_row(
                 ToggleKey::AirLocalLights => state.config.air_local.enabled,
                 ToggleKey::PostPhysicalHalation => state.config.post_extra.physical_halation,
                 ToggleKey::TerrainPomSelfShadow => state.config.terrain.pom_self_shadow,
+                ToggleKey::SsrPbrEnable => state.config.ssr_pbr.enabled,
+                ToggleKey::SsrPbrDebug => state.config.ssr_pbr.debug_view,
+                ToggleKey::WetnessEnable => state.config.wetness.enabled,
+                ToggleKey::WetnessForce => state.config.wetness.force_wetness,
+                ToggleKey::WetnessDebug => state.config.wetness.debug_view,
                 ToggleKey::EnvFreezeClock => env_ctrl.is_some_and(|e| e.freeze_clock),
             };
             p.spawn(Node {
@@ -4287,7 +4421,7 @@ fn write_slider_val(
     key.write(cfg, air, val);
 }
 
-const DEBUG_VIEW_COUNT: usize = 17;
+const DEBUG_VIEW_COUNT: usize = 27;
 
 pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
     if cfg.bend_sss.debug_view {
@@ -4300,6 +4434,12 @@ pub(super) fn debug_view_index(cfg: &config::ShaderConfig) -> usize {
         4
     } else if cfg.depth_of_field.debug_view > 0 {
         (cfg.depth_of_field.debug_view.min(12) + 4) as usize
+    } else if cfg.ssr_pbr.debug_view {
+        17
+    } else if cfg.wetness.debug_view {
+        18
+    } else if cfg.surface_debug.channel > 0 {
+        (cfg.surface_debug.channel.min(8) + 18) as usize
     } else {
         0
     }
@@ -4311,13 +4451,19 @@ pub(super) fn apply_debug_view_index(cfg: &mut config::ShaderConfig, idx: usize)
     cfg.ssgi.debug_view = false;
     cfg.heat_haze.mask_view = false;
     cfg.depth_of_field.debug_view = 0;
+    cfg.ssr_pbr.debug_view = false;
+    cfg.wetness.debug_view = false;
+    cfg.surface_debug.channel = 0;
     match idx % DEBUG_VIEW_COUNT {
         0 => {}
         1 => cfg.bend_sss.debug_view = true,
         2 => cfg.ao.debug_view = true,
         3 => cfg.ssgi.debug_view = true,
         4 => cfg.heat_haze.mask_view = true,
-        n => cfg.depth_of_field.debug_view = (n - 4) as u32,
+        5..=16 => cfg.depth_of_field.debug_view = ((idx % DEBUG_VIEW_COUNT) - 4) as u32,
+        17 => cfg.ssr_pbr.debug_view = true,
+        18 => cfg.wetness.debug_view = true,
+        n => cfg.surface_debug.channel = (n - 18) as u32,
     }
 }
 
@@ -4328,7 +4474,17 @@ fn debug_view_name(idx: usize) -> String {
         2 => "Indirect: AO Greyscale".to_string(),
         3 => "Indirect: SSGI Isolate".to_string(),
         4 => "Fog: Heat Haze Mask".to_string(),
-        n => format!("DoF: {}", dof_debug_name((n - 4) as u32)),
+        5..=16 => format!("DoF: {}", dof_debug_name(((idx % DEBUG_VIEW_COUNT) - 4) as u32)),
+        17 => "SSR: Universal PBR Hits".to_string(),
+        18 => "Wetness: Puddles & Ripples".to_string(),
+        19 => "G-Buffer: World Normals".to_string(),
+        20 => "G-Buffer: Roughness".to_string(),
+        21 => "G-Buffer: Base Albedo".to_string(),
+        22 => "G-Buffer: Metallic".to_string(),
+        23 => "G-Buffer: Material Flags".to_string(),
+        24 => "G-Buffer: Bounce Kind".to_string(),
+        25 => "G-Buffer: Reflection Mark".to_string(),
+        _ => "G-Buffer: Reflection Weight".to_string(),
     }
 }
 
@@ -4749,6 +4905,9 @@ mod tests {
             cfg.ssgi.debug_view = true;
             cfg.heat_haze.mask_view = true;
             cfg.depth_of_field.debug_view = 9;
+            cfg.ssr_pbr.debug_view = true;
+            cfg.wetness.debug_view = true;
+            cfg.surface_debug.channel = 3;
 
             apply_debug_view_index(&mut cfg, idx);
             assert_eq!(debug_view_index(&cfg), idx);
@@ -4757,7 +4916,10 @@ mod tests {
                 + usize::from(cfg.ao.debug_view)
                 + usize::from(cfg.ssgi.debug_view)
                 + usize::from(cfg.heat_haze.mask_view)
-                + usize::from(cfg.depth_of_field.debug_view > 0);
+                + usize::from(cfg.depth_of_field.debug_view > 0)
+                + usize::from(cfg.ssr_pbr.debug_view)
+                + usize::from(cfg.wetness.debug_view)
+                + usize::from(cfg.surface_debug.channel > 0);
             if idx == 0 {
                 assert_eq!(active_count, 0);
             } else {

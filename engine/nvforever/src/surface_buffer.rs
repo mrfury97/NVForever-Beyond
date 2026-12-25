@@ -42,6 +42,7 @@
 use bevy::camera::Hdr;
 use bevy::core_pipeline::core_3d::{NvfSurfaceBuffer, NvfSurfaceResolve, NvfSurfaceTarget, NvfSurfaceTexture, NVF_SURFACE_BUFFER_TARGETS};
 use bevy::prelude::*;
+use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureFormatFeatureFlags, TextureFormatFeatures, TextureUsages,
 };
@@ -51,12 +52,15 @@ use bevy::render::sync_world::RenderEntity;
 use bevy::render::texture::TextureCache;
 use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::fly::FlyCam;
 
 pub(crate) mod reflect;
 mod resolve;
+pub(crate) mod ssr_pbr;
 pub(crate) mod view;
+pub(crate) mod wetness;
 
 /// The developer aid: `1` puts the buffer on the world camera's view where [`decide`] allows,
 /// whatever the row says (with no reader but the developer view's, if its aid is set too);
@@ -156,11 +160,12 @@ pub(crate) fn bytes_at(width: u32, height: u32, samples: u32) -> u64 {
 }
 
 /// Consumers that request the surface buffer (G-buffer). Adding a new screen-space pass
-/// (Phases G3-G5: SSGI, SSS, DLSS-RR, wetness) flips its flag here so the buffer allocates once
-/// and shares all three MRT targets across every active reader.
+/// (Phases G3-G5: SSGI, universal PBR SSR, SSS, DLSS-RR, wetness) flips its flag here so the
+/// buffer allocates once and shares all three MRT targets across every active reader.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SurfaceBufferConsumers {
     pub reflections: bool,
+    pub ssr_universal: bool,
     pub debug_aid: bool,
     pub debug_view: bool,
     pub ssgi: bool,
@@ -172,7 +177,14 @@ pub(crate) struct SurfaceBufferConsumers {
 impl SurfaceBufferConsumers {
     /// Whether any consumer requires the surface buffer this run.
     pub(crate) fn any(self) -> bool {
-        self.reflections || self.debug_aid || self.debug_view || self.ssgi || self.sss || self.dlss_rr || self.wetness
+        self.reflections
+            || self.ssr_universal
+            || self.debug_aid
+            || self.debug_view
+            || self.ssgi
+            || self.sss
+            || self.dlss_rr
+            || self.wetness
     }
 
     /// Human-readable reader summary for startup/change logging.
@@ -180,6 +192,9 @@ impl SurfaceBufferConsumers {
         let mut names: Vec<String> = Vec::new();
         if self.reflections {
             names.push("the screen-space reflections".to_string());
+        }
+        if self.ssr_universal {
+            names.push("universal PBR SSR".to_string());
         }
         if self.ssgi {
             names.push("SSGI".to_string());
@@ -206,6 +221,36 @@ impl SurfaceBufferConsumers {
             }
         }
     }
+}
+
+/// Runtime-toggleable G-buffer readers driven from live graphics settings and the `shader_overlay`.
+/// Extracted every frame into the render world so toggling SSGI, universal PBR SSR, screen-space
+/// wetness, or a live G-buffer debug view dynamically allocates or releases the 3 MRT targets.
+#[derive(Resource, ExtractResource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[extract_app(bevy::render::RenderApp)]
+pub(crate) struct SurfaceBufferLiveConsumers {
+    pub ssgi: bool,
+    pub ssr_universal: bool,
+    pub wetness: bool,
+    pub debug_view: Option<view::Channel>,
+}
+
+impl SurfaceBufferLiveConsumers {
+    pub(crate) fn any_live(self) -> bool {
+        self.ssgi || self.ssr_universal || self.wetness || self.debug_view.is_some()
+    }
+}
+
+/// Fast atomic mirror of [`SurfaceBufferLiveConsumers::any_live`] read by `graphics::apply`
+/// (which sits at Bevy's 16-parameter limit) so live G-buffer consumers always ensure `Hdr` is on.
+static LIVE_HDR_WANTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn live_hdr_wanted() -> bool {
+    LIVE_HDR_WANTED.load(Ordering::Relaxed)
+}
+
+fn sync_live_hdr_flag(live: Res<SurfaceBufferLiveConsumers>) {
+    LIVE_HDR_WANTED.store(live.any_live(), Ordering::Relaxed);
 }
 
 /// The screen-space bounce light's kind derived from target 1's 8-bit material flags
@@ -305,13 +350,16 @@ impl Plugin for SurfaceBufferPlugin {
             }
         };
         let reflections = reflect::running();
-        let consumers = SurfaceBufferConsumers { reflections, debug_aid: forced, debug_view: shown.is_some(), ..default() };
-        if !consumers.any() {
-            // Off: the line and nothing else.
+        let startup_consumers = SurfaceBufferConsumers { reflections, debug_aid: forced, debug_view: shown.is_some(), ..default() };
+        app.init_resource::<SurfaceBufferLiveConsumers>()
+            .add_plugins(ExtractResourcePlugin::<SurfaceBufferLiveConsumers>::default())
+            .add_systems(PostUpdate, sync_live_hdr_flag);
+        if !startup_consumers.any() {
+            // Preserve the exact startup line when no startup reader is active (smoke tests rely
+            // on it); live readers (SSGI, universal SSR, wetness, overlay debug views) still
+            // attach dynamically on demand at zero idle cost.
             app.add_systems(Startup, || info!("{}", line(Decision::Off(Why::NoReader), None, 1, "")));
-            return;
         }
-        let readers = consumers.describe();
         // The passes' shaders, loaded as `embedded://nvforever/<file>` (registered only where the
         // asset plugin is, as scope_view.rs does for minimal test apps).
         if app.world().contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>() {
@@ -322,7 +370,11 @@ impl Plugin for SurfaceBufferPlugin {
             bevy::asset::embedded_asset!(app, "surface_reflections_check.wesl");
             bevy::asset::embedded_asset!(app, "surface_reflections_downsample.wesl");
             bevy::asset::embedded_asset!(app, "surface_reflections_view.wesl");
+            bevy::asset::embedded_asset!(app, "surface_ssr_pbr.wesl");
+            bevy::asset::embedded_asset!(app, "surface_wetness.wesl");
         }
+        ssr_pbr::build_main(app);
+        wetness::build_main(app);
         if let Some(channel) = shown {
             view::build_main(app, channel);
         }
@@ -332,13 +384,17 @@ impl Plugin for SurfaceBufferPlugin {
         }
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
-            .insert_resource(Readers(readers))
+            .insert_resource(StartupConsumers(startup_consumers))
             .init_resource::<SurfaceBufferVram>()
             .add_systems(ExtractSchedule, extract)
             .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources));
         resolve::build(render_app);
+        wetness::build_render(render_app);
+        ssr_pbr::build_render(render_app);
         if let Some(channel) = shown {
             view::build_render(render_app, channel);
+        } else {
+            view::build_live_render(render_app);
         }
         if let Some(pass) = pass {
             reflect::build_render(render_app, pass);
@@ -346,9 +402,9 @@ impl Plugin for SurfaceBufferPlugin {
     }
 }
 
-/// Who reads the buffer this run, for its line ([`readers`]).
-#[derive(Resource)]
-struct Readers(String);
+/// Startup consumers locked in at plugin build time (authored SSR + dev aids).
+#[derive(Resource, Clone, Copy)]
+struct StartupConsumers(SurfaceBufferConsumers);
 
 /// Give the world camera's view the buffer, or take it away, by [`decide`]; inserted here at
 /// extraction, so bevy_pbr sets the key bit the same frame. Says the decision when it changes.
@@ -358,18 +414,37 @@ fn extract(
     cameras: Extract<Query<(RenderEntity, &Camera, &Msaa, Has<Hdr>, &Projection), With<FlyCam>>>,
     with_buffer: Query<Entity, With<NvfSurfaceBuffer>>,
     adapter: Res<RenderAdapter>,
-    readers: Res<Readers>,
+    startup: Res<StartupConsumers>,
+    live: Option<Res<SurfaceBufferLiveConsumers>>,
     mut said: Local<Option<(Decision, u32)>>,
 ) {
+    let live = live.as_deref().copied().unwrap_or_default();
+    let combined = SurfaceBufferConsumers {
+        reflections: startup.0.reflections,
+        ssr_universal: live.ssr_universal,
+        debug_aid: startup.0.debug_aid,
+        debug_view: startup.0.debug_view || live.debug_view.is_some(),
+        ssgi: live.ssgi,
+        sss: startup.0.sss,
+        dlss_rr: startup.0.dlss_rr,
+        wetness: live.wetness,
+    };
+    let asked = combined.any();
+    // Avoid duplicating the startup "off: no reader" line on frame 1 when nothing is active.
+    if said.is_none() && !startup.0.any() {
+        *said = Some((Decision::Off(Why::NoReader), 0));
+    }
     let mut wanted = Vec::new();
     for (entity, camera, msaa, hdr, projection) in &cameras {
         let samples = msaa.samples();
         let supported = samples_supported(samples, |format| adapter.get_texture_format_features(format));
-        let decision = decide(true, samples, supported, hdr, matches!(projection, Projection::Perspective(_)));
+        let decision = decide(asked, samples, supported, hdr, matches!(projection, Projection::Perspective(_)));
+        let log_key = (decision, if decision == Decision::On { samples } else { 0 });
         // Said again when the sample count changes too: the case and the size are in the line.
-        if *said != Some((decision, samples)) {
-            info!("{}", line(decision, camera.physical_target_size(), samples, &readers.0));
-            *said = Some((decision, samples));
+        if *said != Some(log_key) {
+            let readers = if asked { combined.describe() } else { String::new() };
+            info!("{}", line(decision, camera.physical_target_size(), samples, &readers));
+            *said = Some(log_key);
         }
         if decision == Decision::On {
             wanted.push(entity);
@@ -428,7 +503,7 @@ pub(crate) fn held_change(holds: bool, released: bool, camera: bool) -> Option<H
 /// Alt-Tab, a fullscreen switch), as reflect.rs `prepare` does: let go without a line (the lines
 /// speak of the camera, which is still on) and made again without one when it is back (#8336;
 /// until then the query left such a view out and its textures stayed held).
-fn prepare(
+pub(crate) fn prepare(
     mut views: Query<(Option<&ViewTarget>, &mut NvfSurfaceBuffer, Has<ExtractedCamera>)>,
     mut textures: ResMut<TextureCache>,
     mut vram: ResMut<SurfaceBufferVram>,
@@ -547,7 +622,7 @@ mod tests {
     #[test]
     fn a_view_without_its_target_lets_its_textures_go() {
         let source = include_str!("surface_buffer.rs").replace("\r\n", "\n");
-        let start = source.find("fn prepare(").expect("prepare");
+        let start = source.find("pub(crate) fn prepare(").expect("prepare");
         let body = &source[start..start + source[start..].find("\n}\n").expect("prepare's end")];
         assert!(body.contains("Query<(Option<&ViewTarget>, &mut NvfSurfaceBuffer, Has<ExtractedCamera>)>"), "{body}");
         assert!(body.contains("let Some(target) = target.filter(|_| camera) else {\n            buffer.textures.clear();\n            continue;\n        };"), "{body}");
