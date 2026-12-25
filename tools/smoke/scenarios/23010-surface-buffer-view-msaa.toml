@@ -12,7 +12,7 @@ timeout = 180
 manual = "surface_buffer_view_msaa.png in the run's folder: dark purple wherever nothing authored is drawn (all of Goodsprings with the generated sets), the HUD over it"
 expect = [
   { text = "surface buffer view: roughness (developer aid NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW); stats every 3 s", count = 1, label = "the view says which channel" },
-  { re = 'surface buffer: on \(MSAA 4x with resolve; targets Rgb10a2Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "the view puts the buffer on, multisampled" },
+  { re = 'surface buffer: on \(MSAA 4x with resolve; targets Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "the view puts the buffer on, multisampled" },
   { re = 'surface buffer stats: [0-9.]+% of [1-9]\d* pixels with data; roughness under 0\.3: [0-9.]+%, under 0\.45: [0-9.]+%', label = "the count is read back and said" },
   { text = "authored reflections: on (", count = 1, label = "the reflections row on, so the NIF writer compiles with the gate" },
 ]

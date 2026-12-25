@@ -33,6 +33,10 @@
 @if(!PREPASS_PIPELINE && NVF_RTGI_VOLUME) import nvforever::rtgi_volume::nvf_rtgi_face;
 @if(!PREPASS_PIPELINE && (NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP) import bevy_pbr::render::mesh_view_bindings::light_probes;
 @if(!PREPASS_PIPELINE) import nvf_assets::tone_input::tony_inverse_each;
+@if(!PREPASS_PIPELINE && NVF_SURFACE_BUFFER) import nvf_assets::surface_buffer::{
+    nvf_surface_0, nvf_surface_1_with_flags, nvf_surface_2,
+    MARK_NONE, FLAG_VALID, FLAG_FOLIAGE, FLAG_EMISSIVE,
+};
 @if(!PREPASS_PIPELINE && MESH_TERRAIN_BLEND && OUTER_TERRAIN_BLEND) import nvf_assets::nif_surface_bindings::{
     LOOKUP_SUCCESS, LAND_ROUGHNESS, LAND_REFLECTANCE, MeshTerrainInputs,
     mesh_terrain_lookup, mesh_terrain_view, mesh_terrain_shading, mesh_terrain_unlit_view,
@@ -911,5 +915,17 @@ fn fragment(
 
     var out: FragmentOutput;
     out.color = main_pass_post_lighting_processing(pbr_input, color);
+    @if(!PREPASS_PIPELINE && NVF_SURFACE_BUFFER) {
+        var nvf_flags = FLAG_VALID;
+        if (mat.flags & (MAT_FLAG_TREE_BARK | MAT_FLAG_TREE_LEAVES)) != 0u {
+            nvf_flags |= FLAG_FOLIAGE;
+        }
+        if is_unlit || any(e_scaled > vec3<f32>(0.0)) {
+            nvf_flags |= FLAG_EMISSIVE;
+        }
+        out.nvf_surface_0 = nvf_surface_0(pbr_input.N, pbr_input.material.perceptual_roughness, MARK_NONE);
+        out.nvf_surface_1 = nvf_surface_1_with_flags(vec3<f32>(0.0), nvf_flags);
+        out.nvf_surface_2 = nvf_surface_2(pbr_input.material.base_color.rgb, pbr_input.material.metallic);
+    }
     return out;
 }

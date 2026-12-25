@@ -23,12 +23,35 @@
 //   mesh's share), the screen-space ambient occlusion's factor on the cube's light where that
 //   row is on (the lighting's own, nif_material.wesl `nvf_surface_cube_ao`) and the fog's share
 //   (`nvf_surface_fog_share`). The square root gives a
-//   dielectric's F0 = 0.04 about 51 steps instead of 10. Squared back, W.
-// - a: 0, kept.
+//   dielectric's F0 = 0.04 about 51 steps instead of 10. Squared back, W. Zero on non-reflective
+//   surfaces (`MARK_NONE`).
+// - a: 8-bit material flags (`flags / 255.0`):
+//   bit 0 (`FLAG_VALID`): pixel has valid opaque G-buffer data (sky / unwritten = 0)
+//   bit 1 (`FLAG_SKIN`): skin / subsurface scattering
+//   bit 2 (`FLAG_HAIR`): hair
+//   bit 3 (`FLAG_EYE`): eye
+//   bit 4 (`FLAG_FOLIAGE`): grass / tree bark / leaves / foliage
+//   bit 5 (`FLAG_EMISSIVE`): unlit or non-zero emissive
+//   bit 6 (`FLAG_FIRST_PERSON`): first-person arms / weapon
+//   bit 7 (`FLAG_TERRAIN`): terrain / landscape
+//
+// Target 2, `nvf_surface_2` (Rgba8Unorm):
+// - r, g, b: approximate sRGB base/diffuse albedo (`pow(saturate(linear), 1 / 2.2)`).
+// - a: metallic (`saturate(metallic)`).
 
 const MARK_NONE: u32 = 0u;
 const MARK_VIEW_CUBE: u32 = 1u;
 const MARK_PROBES: u32 = 2u;
+const MARK_SKY_CUBE: u32 = 3u;
+
+const FLAG_VALID: u32 = 1u;
+const FLAG_SKIN: u32 = 2u;
+const FLAG_HAIR: u32 = 4u;
+const FLAG_EYE: u32 = 8u;
+const FLAG_FOLIAGE: u32 = 16u;
+const FLAG_EMISSIVE: u32 = 32u;
+const FLAG_FIRST_PERSON: u32 = 64u;
+const FLAG_TERRAIN: u32 = 128u;
 
 // The sign of each axis, 1 for 0.
 fn nvf_surface_sign(v: vec2<f32>) -> vec2<f32> {
@@ -50,14 +73,50 @@ fn nvf_surface_decode_normal(e: vec2<f32>) -> vec3<f32> {
     return normalize(vec3(f - t * nvf_surface_sign(f), z));
 }
 
+// Linear base/diffuse albedo [0, 1] -> approximate sRGB [0, 1] for 8-bit unorm storage.
+fn nvf_surface_encode_albedo(albedo: vec3<f32>) -> vec3<f32> {
+    let a = saturate(albedo);
+    return select(vec3(0.0), pow(a, vec3(1.0 / 2.2)), a > vec3(0.0));
+}
+
+// Approximate sRGB [0, 1] -> linear base/diffuse albedo [0, 1].
+fn nvf_surface_decode_albedo(e: vec3<f32>) -> vec3<f32> {
+    let a = saturate(e);
+    return select(vec3(0.0), pow(a, vec3(2.2)), a > vec3(0.0));
+}
+
+// 8-bit material flags <-> [0, 1] unorm.
+fn nvf_surface_encode_flags(flags: u32) -> f32 {
+    return f32(flags & 0xFFu) / 255.0;
+}
+
+fn nvf_surface_decode_flags(t1: vec4<f32>) -> u32 {
+    return u32(round(saturate(t1.a) * 255.0));
+}
+
+// Whether a pixel has valid opaque G-buffer data (either FLAG_VALID or a reflection mark).
+fn nvf_surface_has_data(t0: vec4<f32>, t1: vec4<f32>) -> bool {
+    return (nvf_surface_decode_flags(t1) & FLAG_VALID) != 0u || nvf_surface_mark(t0) != MARK_NONE;
+}
+
 // Target 0's value.
 fn nvf_surface_0(n: vec3<f32>, perceptual_roughness: f32, mark: u32) -> vec4<f32> {
     return vec4(nvf_surface_encode_normal(n), saturate(perceptual_roughness), f32(min(mark, 3u)) / 3.0);
 }
 
-// Target 1's value for a weight W.
+// Target 1's value for a weight W (with flags = 0; kept for legacy callers).
 fn nvf_surface_1(w: vec3<f32>) -> vec4<f32> {
     return vec4(sqrt(saturate(w)), 0.0);
+}
+
+// Target 1's value for a weight W and 8-bit material flags.
+fn nvf_surface_1_with_flags(w: vec3<f32>, flags: u32) -> vec4<f32> {
+    return vec4(sqrt(saturate(w)), nvf_surface_encode_flags(flags));
+}
+
+// Target 2's value: approximate sRGB base/diffuse albedo in RGB and metallic in A.
+fn nvf_surface_2(albedo_linear: vec3<f32>, metallic: f32) -> vec4<f32> {
+    return vec4(nvf_surface_encode_albedo(albedo_linear), saturate(metallic));
 }
 
 // The mark of target 0's value.
@@ -68,6 +127,16 @@ fn nvf_surface_mark(t0: vec4<f32>) -> u32 {
 // W of target 1's value.
 fn nvf_surface_weight(t1: vec4<f32>) -> vec3<f32> {
     return t1.rgb * t1.rgb;
+}
+
+// Linear base/diffuse albedo of target 2's value.
+fn nvf_surface_albedo(t2: vec4<f32>) -> vec3<f32> {
+    return nvf_surface_decode_albedo(t2.rgb);
+}
+
+// Metallic of target 2's value.
+fn nvf_surface_metallic(t2: vec4<f32>) -> f32 {
+    return saturate(t2.a);
 }
 
 // The fog's share of W (the writer, nif_material.wesl) [design: approximate]: the

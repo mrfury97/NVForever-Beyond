@@ -96,8 +96,11 @@ import bevy_pbr::{
     render::view_transformations::{position_ndc_to_world, depth_ndc_to_view_z},
 };
 @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && DISTANCE_FOG && NVF_PHYSICAL_PBR) import bevy_pbr::render::pbr_functions::apply_fog;
-// The thin surface buffer's writer (#6151; `nvf_surface_cube_weight` below).
-@if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE && !FIRST_PERSON_DEPTH && NVF_PBR_REFLECT && ENVIRONMENT_MAP && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY) import nvf_assets::surface_buffer::{nvf_surface_0, nvf_surface_1, nvf_surface_fog_share, MARK_VIEW_CUBE, MARK_PROBES};
+// The surface buffer's writer (#6151, Phase G2): general G-buffer outputs on all opaque
+// main-pass NIFs plus reflection cube weight/mark (`nvf_surface_cube_weight` below) on
+// reflective authored NIFs.
+@if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE) import nvf_assets::surface_buffer::{nvf_surface_0, nvf_surface_2, nvf_surface_encode_flags, MARK_NONE, FLAG_VALID, FLAG_SKIN, FLAG_HAIR, FLAG_EYE, FLAG_EMISSIVE, FLAG_FIRST_PERSON};
+@if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE && !FIRST_PERSON_DEPTH && NVF_PBR_REFLECT && ENVIRONMENT_MAP && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY) import nvf_assets::surface_buffer::{nvf_surface_fog_share, MARK_VIEW_CUBE, MARK_PROBES};
 @if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE && !FIRST_PERSON_DEPTH && NVF_PBR_REFLECT && ENVIRONMENT_MAP && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::nvf_cube_spec_ao;
 @if(!PREPASS_PIPELINE && DEPTH_PREPASS) import bevy_pbr::prepass::utils as prepass_utils;
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::mesh_functions::get_world_from_local;
@@ -676,12 +679,15 @@ const BODY_CLEARANCE: f32 = 24.0;
 @if(FIRST_PERSON_DEPTH) struct FirstPersonOutput {
     @location(0) color: vec4<f32>,
     @builtin(frag_depth) depth: f32,
-    // The thin surface buffer's targets (#6151, bevy_pbr forward_io.wesl's members), written 0:
-    // "no data" under the arms and weapon, which so mask what the world wrote there.
+    // The surface buffer's targets (#6151, Phase G1/G2, bevy_pbr forward_io.wesl's members):
+    // first-person arms and weapon write MARK_NONE (masking SSR) plus FLAG_VALID |
+    // FLAG_FIRST_PERSON, world normal, roughness, albedo, and metallic from nif_fragment.
     @if(NVF_SURFACE_BUFFER)
     @location(1) nvf_surface_0: vec4<f32>,
     @if(NVF_SURFACE_BUFFER)
     @location(2) nvf_surface_1: vec4<f32>,
+    @if(NVF_SURFACE_BUFFER)
+    @location(3) nvf_surface_2: vec4<f32>,
 }
 
 // NVF_SKIN_SSS: strand noise for the hairline's shade (nvforever sss_screen.wesl `hairline`):
@@ -943,7 +949,7 @@ fn fragment(
 ) -> FirstPersonOutput {
     let out = nif_fragment(in, is_front);
     @if(!NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z));
-    @if(NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z), vec4(0.0), vec4(0.0));
+    @if(NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z), out.nvf_surface_0, out.nvf_surface_1, out.nvf_surface_2);
 }
 @if(!FIRST_PERSON_DEPTH) @fragment
 fn fragment(
@@ -1830,6 +1836,23 @@ fn nif_fragment(
     @if(NVF_PBR_VIEW && !PREPASS_PIPELINE && BLEND_MULTIPLY) out.color = vec4(vec3(out.color.a), out.color.a);
     // The RT effects' spike (above): the ray's answer in place of the surface's colour.
     @if(NVF_RT_SPIKE && !PREPASS_PIPELINE) out.color = vec4(nvf_rt_spike(in.position.xy), out.color.a);
+    // [design, Phase G2] Full G-buffer targets for every opaque main-pass NIF (preserving any
+    // reflection cube mark/weight written above on reflective authored materials).
+    @if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE) {
+        var nvf_flags = FLAG_VALID;
+        @if(NVF_SKIN_SSS) nvf_flags |= FLAG_SKIN;
+        @if(NVF_HAIR) nvf_flags |= FLAG_HAIR;
+        @if(NVF_EYE) nvf_flags |= FLAG_EYE;
+        @if(FIRST_PERSON_DEPTH) nvf_flags |= FLAG_FIRST_PERSON;
+        if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u || any(e.rgb > vec3(0.0)) {
+            nvf_flags |= FLAG_EMISSIVE;
+        }
+        if out.nvf_surface_0.a == 0.0 {
+            out.nvf_surface_0 = nvf_surface_0(pbr_input.N, pbr_input.material.perceptual_roughness, MARK_NONE);
+        }
+        out.nvf_surface_1.a = nvf_surface_encode_flags(nvf_flags);
+        out.nvf_surface_2 = nvf_surface_2(pbr_input.material.base_color.rgb, pbr_input.material.metallic);
+    }
     // [design: approximate, #6151] The surface buffer's weight: W times what the lit colour kept
     // on its way out, the holes' edge band (mixed over it above) and the fog's share, then
     // encoded. Only where the cube was read. The fog's share is the post-lighting step on white
@@ -1846,7 +1869,7 @@ fn nif_fragment(
     @if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE && !FIRST_PERSON_DEPTH && NVF_PBR_REFLECT && ENVIRONMENT_MAP && !NVF_SKIN_SSS && !NVF_EYE && !NVF_HAIR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY) if out.nvf_surface_0.a > 0.0 {
         let nvf_fog_white = main_pass_post_lighting_processing(pbr_input, vec4(1.0)).rgb;
         let nvf_fog_black = main_pass_post_lighting_processing(pbr_input, vec4(0.0, 0.0, 0.0, 1.0)).rgb;
-        out.nvf_surface_1 = nvf_surface_1(out.nvf_surface_1.rgb * (1.0 - holes_band) * nvf_surface_fog_share(nvf_fog_white, nvf_fog_black));
+        out.nvf_surface_1 = vec4(sqrt(saturate(out.nvf_surface_1.rgb * (1.0 - holes_band) * nvf_surface_fog_share(nvf_fog_white, nvf_fog_black))), out.nvf_surface_1.a);
     }
     return out;
 }

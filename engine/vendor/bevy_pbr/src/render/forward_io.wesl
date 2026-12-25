@@ -125,4 +125,6 @@ struct FragmentOutput {
     @location(1) nvf_surface_0: vec4<f32>,
     @if(NVF_SURFACE_BUFFER)
     @location(2) nvf_surface_1: vec4<f32>,
+    @if(NVF_SURFACE_BUFFER)
+    @location(3) nvf_surface_2: vec4<f32>,
 }

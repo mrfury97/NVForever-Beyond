@@ -30,6 +30,7 @@ const MATERIALS: &[(&str, &[&str])] = &[
     ("nvforever/terrain.wesl", &[]),
     ("nvforever/grass.wesl", &[]),
     ("nvforever/tree.wesl", &["TREE_LEAVES"]),
+    ("nvforever/codemod_pbr.wesl", &[]),
     ("bevy_pbr/render/pbr.wesl", &[]),
     ("bevy_pbr/render/pbr.wesl", &["ENVIRONMENT_MAP"]),
 ];
@@ -70,6 +71,7 @@ fn without_the_buffer(source: &str) -> String {
         "    // mesh pipeline pushes with `MeshPipelineKey::NVF_SURFACE_BUFFER`. Unset, it is zero.\n",
         "    @if(NVF_SURFACE_BUFFER)\n    @location(1) nvf_surface_0: vec4<f32>,\n",
         "    @if(NVF_SURFACE_BUFFER)\n    @location(2) nvf_surface_1: vec4<f32>,\n",
+        "    @if(NVF_SURFACE_BUFFER)\n    @location(3) nvf_surface_2: vec4<f32>,\n",
     ] {
         cut(&mut out, line);
     }
@@ -84,20 +86,18 @@ const WRITER: &str = "@if(NVF_SURFACE_BUFFER && !PREPASS_PIPELINE && !FIRST_PERS
 /// the first-person struct's members taken out, its return as it was.
 fn nif_without_the_buffer(source: &str) -> String {
     let mut out = source.to_string();
-    cut(
+    cut_span(
         &mut out,
-        &format!(
-            "// The thin surface buffer's writer (#6151; `nvf_surface_cube_weight` below).\n{WRITER} import nvf_assets::surface_buffer::{{nvf_surface_0, nvf_surface_1, nvf_surface_fog_share, MARK_VIEW_CUBE, MARK_PROBES}};\n{} && NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::nvf_cube_spec_ao;\n",
-            WRITER.trim_end_matches(')')
-        ),
+        "// The surface buffer's writer (#6151, Phase G2):",
+        &format!("{} && NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::nvf_cube_spec_ao;\n", WRITER.trim_end_matches(')')),
     );
     cut_span(&mut out, "\n// [design, #6151] The thin surface buffer's weight W", "    return MARK_VIEW_CUBE;\n}\n");
-    cut_span(&mut out, "    // The thin surface buffer's targets (#6151, bevy_pbr forward_io.wesl's members), written 0:\n", "    @location(2) nvf_surface_1: vec4<f32>,\n");
-    cut(&mut out, "    @if(!NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z));\n    @if(NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z), vec4(0.0), vec4(0.0));\n");
+    cut_span(&mut out, "    // The surface buffer's targets (#6151, Phase G1/G2,", "    @location(3) nvf_surface_2: vec4<f32>,\n");
+    cut(&mut out, "    @if(!NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z));\n    @if(NVF_SURFACE_BUFFER) return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z), out.nvf_surface_0, out.nvf_surface_1, out.nvf_surface_2);\n");
     out = out.replacen("    let out = nif_fragment(in, is_front);\n", "    let out = nif_fragment(in, is_front);\n    return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z));\n", 1);
     cut_span(&mut out, "        // [design, #6151] The thin surface buffer (nvf_assets surface_buffer.wesl), where the\n", "            out.nvf_surface_1 = vec4(nvf_surface_cube_weight(");
     cut(&mut out, "pbr_input.material.base_color.rgb, pbr_input.material.metallic, pbr_input.material.reflectance, pbr_input.material.perceptual_roughness, pbr_input.N, pbr_input.V, pbr_input.specular_occlusion), 0.0);\n        }\n");
-    cut_span(&mut out, "    // [design: approximate, #6151] The surface buffer's weight: W times what the lit colour kept\n", "        out.nvf_surface_1 = nvf_surface_1(out.nvf_surface_1.rgb * (1.0 - holes_band) * nvf_surface_fog_share(nvf_fog_white, nvf_fog_black));\n    }\n");
+    cut_span(&mut out, "    // [design, Phase G2] Full G-buffer targets for every opaque main-pass NIF", "        out.nvf_surface_1 = vec4(sqrt(saturate(out.nvf_surface_1.rgb * (1.0 - holes_band) * nvf_surface_fog_share(nvf_fog_white, nvf_fog_black))), out.nvf_surface_1.a);\n    }\n");
     assert!(!out.contains(DEF) && !out.contains("nvf_surface") && !out.contains("6151"), "every line of the buffer found");
     out
 }
@@ -188,18 +188,43 @@ fn opaque_materials_write_locations_1_and_2_under_def() {
         let on = compiler.compile(shader, &defs);
         let mut locations = fragment_locations(&on);
         locations.sort();
-        assert_eq!(locations, vec![0, 1, 2], "{shader} {defs:?}");
-        assert!(on.wgsl.contains("nvf_surface_0") && on.wgsl.contains("nvf_surface_1"), "{shader} {defs:?}");
+        assert_eq!(locations, vec![0, 1, 2, 3], "{shader} {defs:?}");
+        assert!(
+            on.wgsl.contains("nvf_surface_0") && on.wgsl.contains("nvf_surface_1") && on.wgsl.contains("nvf_surface_2"),
+            "{shader} {defs:?}"
+        );
     }
     // The first-person entry point squeezes its depth and returns its own struct, which has the
-    // buffer's outputs under the def (written 0: "no data" under the arms and weapon) and none
-    // without it.
+    // buffer's outputs under the def (normal/roughness/flags/albedo/metallic with MARK_NONE) and
+    // none without it.
     let first_person = compiler.compile(NIF, &["FIRST_PERSON_DEPTH"]);
     assert_eq!(fragment_locations(&first_person), vec![0]);
     let first_person = compiler.compile(NIF, &["FIRST_PERSON_DEPTH", DEF]);
     let mut locations = fragment_locations(&first_person);
     locations.sort();
-    assert_eq!(locations, vec![0, 1, 2]);
+    assert_eq!(locations, vec![0, 1, 2, 3]);
+    assert!(has_function(&first_person, "nvf_surface_0") && has_function(&first_person, "nvf_surface_2"));
+}
+
+/// Phase G2: every opaque world shader emits full G-buffer targets (nvf_surface_0, nvf_surface_1,
+/// nvf_surface_2) when NVF_SURFACE_BUFFER is defined.
+#[test]
+fn all_opaque_world_shaders_write_gbuffer_under_def() {
+    let mut compiler = Compiler::with_ambient_occlusion_hook();
+    for (shader, extra) in [
+        ("nvf_assets/nif_material.wesl", &[][..]),
+        ("nvf_assets/nif_material.wesl", &["FIRST_PERSON_DEPTH"][..]),
+        ("nvforever/terrain.wesl", &[][..]),
+        ("nvforever/grass.wesl", &[][..]),
+        ("nvforever/tree.wesl", &["TREE_LEAVES"][..]),
+        ("nvforever/codemod_pbr.wesl", &[][..]),
+    ] {
+        let mut defs = extra.to_vec();
+        defs.push(DEF);
+        let compiled = compiler.compile(shader, &defs);
+        assert!(has_function(&compiled, "nvf_surface_0"), "{shader} {defs:?}: missing nvf_surface_0 call");
+        assert!(has_function(&compiled, "nvf_surface_2"), "{shader} {defs:?}: missing nvf_surface_2 call");
+    }
 }
 
 /// Whether the composed module has a function whose name holds `name`.
@@ -340,7 +365,15 @@ fn the_buffer_passes_compose() {
     let mut compiler = Compiler::with_ambient_occlusion_hook();
     let resolve = compiler.compile("nvforever/surface_buffer_resolve.wesl", &[]);
     assert!(resolve.module.entry_points.iter().any(|e| e.name == "resolve" && e.stage == naga::ShaderStage::Fragment));
-    for def in ["VIEW_NORMAL", "VIEW_ROUGHNESS", "VIEW_MARK", "VIEW_WEIGHT"] {
+    for def in [
+        "VIEW_NORMAL",
+        "VIEW_ROUGHNESS",
+        "VIEW_MARK",
+        "VIEW_WEIGHT",
+        "VIEW_ALBEDO",
+        "VIEW_METALLIC",
+        "VIEW_FLAGS",
+    ] {
         let view = compiler.compile("nvforever/surface_buffer_view.wesl", &[def]);
         assert!(view.module.entry_points.iter().any(|e| e.name == "view" && e.stage == naga::ShaderStage::Fragment), "{def}");
     }

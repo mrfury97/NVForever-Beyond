@@ -10,7 +10,7 @@ args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12",
 run_seconds = 15
 manual = "surface_buffer_on.png in the run's folder: the same picture as a run without NVF_PLAY_DEBUG_SURFACE_BUFFER (nothing but the developer view reads the buffer)"
 expect = [
-  { re = 'surface buffer: on \(single-sample; targets Rgb10a2Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "said on once, with its two targets and its size" },
+  { re = 'surface buffer: on \(single-sample; targets Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "said on once, with its three targets and its size" },
 ]
 forbid = [
   { text = "surface buffer: a view's opaque pass drew nothing", label = "the buffer's textures fit the main texture every frame" },

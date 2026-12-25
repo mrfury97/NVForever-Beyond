@@ -34,9 +34,9 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::ShaderDefVal;
 use std::num::NonZeroU64;
 
-/// The developer aid: `normal`, `roughness`, `mark` or `weight` shows that channel and says the
-/// count; `stats` says the count alone; unset, empty or `0` leaves the view off. Read once at the
-/// start.
+/// The developer aid: `normal`, `roughness`, `mark`, `weight`, `albedo`, `metallic` or `flags`
+/// shows that channel and says the count; `stats` says the count alone; unset, empty or `0`
+/// leaves the view off. Read once at the start.
 pub(crate) const AID: &str = "NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW";
 
 /// The main texture's format of an HDR view (the buffer is on HDR views alone; scope_view.rs
@@ -55,6 +55,9 @@ pub(crate) enum Channel {
     Roughness,
     Mark,
     Weight,
+    Albedo,
+    Metallic,
+    Flags,
 }
 
 impl Channel {
@@ -66,6 +69,9 @@ impl Channel {
             Channel::Roughness => Some("VIEW_ROUGHNESS"),
             Channel::Mark => Some("VIEW_MARK"),
             Channel::Weight => Some("VIEW_WEIGHT"),
+            Channel::Albedo => Some("VIEW_ALBEDO"),
+            Channel::Metallic => Some("VIEW_METALLIC"),
+            Channel::Flags => Some("VIEW_FLAGS"),
         }
     }
 }
@@ -80,7 +86,10 @@ pub(crate) fn asked(value: Option<&str>) -> Result<Option<Channel>, String> {
         Some("roughness") => Ok(Some(Channel::Roughness)),
         Some("mark") => Ok(Some(Channel::Mark)),
         Some("weight") => Ok(Some(Channel::Weight)),
-        Some(other) => Err(format!("{AID}={other:?} is not normal, roughness, mark, weight or stats; the surface buffer view stays off")),
+        Some("albedo") => Ok(Some(Channel::Albedo)),
+        Some("metallic") => Ok(Some(Channel::Metallic)),
+        Some("flags") => Ok(Some(Channel::Flags)),
+        Some(other) => Err(format!("{AID}={other:?} is not normal, roughness, mark, weight, albedo, metallic, flags or stats; the surface buffer view stays off")),
     }
 }
 
@@ -252,7 +261,12 @@ fn init(mut commands: Commands, channel: Res<ViewChannel>, cache: Res<PipelineCa
         "nvf_surface_view_layout",
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
-            (texture_2d(unfiltered), texture_2d(unfiltered), uniform_buffer_sized(false, NonZeroU64::new(16))),
+            (
+                texture_2d(unfiltered),
+                texture_2d(unfiltered),
+                texture_2d(unfiltered),
+                uniform_buffer_sized(false, NonZeroU64::new(16)),
+            ),
         ),
     );
     let view = channel.0.def().map(|def| {
@@ -341,13 +355,21 @@ fn draw(
     if target.main_texture_format() != HDR_FORMAT {
         return;
     }
-    let (Some(surface_0), Some(surface_1), Some(texture)) = (buffer.reader_view(0), buffer.reader_view(1), buffer.textures.first()) else { return };
+    let (Some(surface_0), Some(surface_1), Some(surface_2), Some(texture)) =
+        (buffer.reader_view(0), buffer.reader_view(1), buffer.reader_view(2), buffer.textures.first())
+    else {
+        return;
+    };
     let Some(pipeline) = pipelines.view.and_then(|id| cache.get_render_pipeline(id)) else { return };
     let size = texture.resolved.texture.size();
     let (_, bytes) = rect_bytes(UVec2::new(size.width, size.height), over, 0.0);
     queue.write_buffer(&pipelines.view_rect, 0, &bytes);
     let layout = cache.get_bind_group_layout(&pipelines.view_layout);
-    let group = device.create_bind_group("nvf_surface_view_group", &layout, &BindGroupEntries::sequential((surface_0, surface_1, pipelines.view_rect.as_entire_binding())));
+    let group = device.create_bind_group(
+        "nvf_surface_view_group",
+        &layout,
+        &BindGroupEntries::sequential((surface_0, surface_1, surface_2, pipelines.view_rect.as_entire_binding())),
+    );
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("nvf_surface_view"),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -380,6 +402,9 @@ mod tests {
         assert_eq!(asked(Some("roughness")), Ok(Some(Channel::Roughness)));
         assert_eq!(asked(Some("mark")), Ok(Some(Channel::Mark)));
         assert_eq!(asked(Some("weight")), Ok(Some(Channel::Weight)));
+        assert_eq!(asked(Some("albedo")), Ok(Some(Channel::Albedo)));
+        assert_eq!(asked(Some("metallic")), Ok(Some(Channel::Metallic)));
+        assert_eq!(asked(Some("flags")), Ok(Some(Channel::Flags)));
         assert!(asked(Some("1")).is_err());
         assert_eq!(Channel::Stats.def(), None, "the count alone draws nothing");
     }
@@ -388,7 +413,15 @@ mod tests {
     #[test]
     fn the_shaders_agree() {
         let view = include_str!("../surface_buffer_view.wesl");
-        for channel in [Channel::Normal, Channel::Roughness, Channel::Mark, Channel::Weight] {
+        for channel in [
+            Channel::Normal,
+            Channel::Roughness,
+            Channel::Mark,
+            Channel::Weight,
+            Channel::Albedo,
+            Channel::Metallic,
+            Channel::Flags,
+        ] {
             assert!(view.contains(&format!("@if({})", channel.def().unwrap())), "{channel:?}");
         }
         let count = include_str!("../surface_buffer_count.wesl");

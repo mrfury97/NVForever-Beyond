@@ -2560,11 +2560,11 @@ mod tests {
         assert_eq!(copy_bytes(1920, 1080, false), 22_116_960); // 22.1 MB: 16.6 MB and its levels
         assert_eq!(copy_bytes(1280, 720, false), 9_830_000);
         assert_eq!(copy_bytes(1280, 720, true), 9_830_000 + 8 * 1280 * 720);
-        assert_eq!(total_bytes(1920, 1080, 1, false), 8 * 1920 * 1080 + 22_116_960); // 38.7 MB
-        assert_eq!(total_bytes(1920, 1080, 4, false), 8 * 5 * 1920 * 1080 + 22_116_960); // 105.1 MB
+        assert_eq!(total_bytes(1920, 1080, 1, false), 12 * 1920 * 1080 + 22_116_960); // 47.0 MB
+        assert_eq!(total_bytes(1920, 1080, 4, false), 12 * 5 * 1920 * 1080 + 22_116_960); // 146.5 MB
         // Without temporal anti-aliasing, the filter's texture: 8 bytes a pixel more.
-        assert_eq!(total_bytes(1920, 1080, 1, true), 8 * 2 * 1920 * 1080 + 22_116_960); // 55.3 MB
-        assert_eq!(total_bytes(1920, 1080, 4, true), 8 * 6 * 1920 * 1080 + 22_116_960); // 121.6 MB
+        assert_eq!(total_bytes(1920, 1080, 1, true), (12 + 8) * 1920 * 1080 + 22_116_960); // 63.6 MB
+        assert_eq!(total_bytes(1920, 1080, 4, true), (12 * 5 + 8) * 1920 * 1080 + 22_116_960); // 163.1 MB
         assert_eq!(
             filter_line(true, UVec2::new(1920, 1080)),
             "screen-space reflections: filtered (no temporal anti-aliasing on this view: the march's start stratified over 3 x 3 pixels, the change smoothed by an edge-aware 3 x 3 filter; its texture 16.6 MB at 1920x1080)"
@@ -2572,9 +2572,9 @@ mod tests {
         assert_eq!(filter_line(false, UVec2::new(1920, 1080)), "screen-space reflections: not filtered (the view's temporal anti-aliasing or upscaler smooths it)");
         assert!(temporal_of(true, false, false, false) && temporal_of(false, false, true, false) && !temporal_of(false, false, false, false));
         let line = active_line(4, UVec2::new(1920, 1080), false);
-        assert_eq!(line, "screen-space reflections: active (MSAA 4x, the samples resolved into the copy; the buffer 82.9 MB and the colour pyramid (8 levels) 22.1 MB at 1920x1080)");
+        assert_eq!(line, "screen-space reflections: active (MSAA 4x, the samples resolved into the copy; the buffer 124.4 MB and the colour pyramid (8 levels) 22.1 MB at 1920x1080)");
         let line = active_line(1, UVec2::new(1280, 720), true);
-        assert!(line.starts_with("screen-space reflections: active (single-sample; the buffer 7.4 MB and the colour pyramid (8 levels) 17.2 MB at 1280x720; self-test"), "{line}");
+        assert!(line.starts_with("screen-space reflections: active (single-sample; the buffer 11.1 MB and the colour pyramid (8 levels) 17.2 MB at 1280x720; self-test"), "{line}");
     }
 
     #[test]
@@ -2586,13 +2586,13 @@ mod tests {
         let fine = RowFacts { size: Some(UVec2::new(1920, 1080)), samples: 4, supported: Some(true), temporal: false };
         assert_eq!(refused_status(fine, false), None);
         let note = note_of(fine, false).unwrap();
-        assert_eq!(note, "On: pack materials also reflect what is on the screen. Uses about 121.6 MB at 1920x1080 with 4x multisampling. Takes effect at the next start. Not in the original.");
+        assert_eq!(note, "On: pack materials also reflect what is on the screen. Uses about 163.1 MB at 1920x1080 with 4x multisampling. Takes effect at the next start. Not in the original.");
         assert!(nvf_play::settings::note_over_budget(&note).is_none());
         assert!(nvf_play::settings::note_says_next_start(&note));
         let single = note_of(RowFacts { size: Some(UVec2::new(3840, 2160)), samples: 1, supported: Some(true), temporal: true }, true).unwrap();
-        assert!(single.contains("Uses about 154.8 MB at 3840x2160. Takes effect"), "{single}");
+        assert!(single.contains("Uses about 188.0 MB at 3840x2160. Takes effect"), "{single}");
         let unfiltered = note_of(RowFacts { size: Some(UVec2::new(1920, 1080)), samples: 1, supported: Some(true), temporal: false }, true).unwrap();
-        assert!(unfiltered.contains("Uses about 55.3 MB at 1920x1080. Takes effect"), "without temporal anti-aliasing, the filter's texture: {unfiltered}");
+        assert!(unfiltered.contains("Uses about 63.6 MB at 1920x1080. Takes effect"), "without temporal anti-aliasing, the filter's texture: {unfiltered}");
         assert_eq!(note_of(RowFacts::default(), false), None, "before the view's size: its own note");
         assert_eq!(refused_status(RowFacts::default(), false), None, "before the adapter's answer: live");
     }

@@ -10,7 +10,7 @@ args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--hour", "12",
 run_seconds = 15
 expect = [
   { text = "surface buffer view: stats (developer aid NVF_PLAY_DEBUG_SURFACE_BUFFER_VIEW); stats every 3 s", count = 1, label = "the count alone" },
-  { re = 'surface buffer: on \(single-sample; targets Rgb10a2Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "the view puts the buffer on" },
+  { re = 'surface buffer: on \(single-sample; targets Rgb10a2Unorm, Rgba8Unorm, Rgba8Unorm; [0-9.]+ MB at \d+x\d+;', count = 1, label = "the view puts the buffer on" },
   { re = 'surface buffer stats: [0-9.]+% of [1-9]\d* pixels with data', label = "the count is read back and said" },
 ]
 forbid = [
