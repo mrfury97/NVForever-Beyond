@@ -451,8 +451,58 @@ pub fn unpack_unorm4x8(packed: u32) -> [f32; 4] {
     std::array::from_fn(|i| ((packed >> (i * 8)) & 0xFF) as f32 / 255.0)
 }
 
-/// Pack all vertices of a [`StaticShapeCpu`] into compact 32-byte [`GpuOuterVertex`] records.
-pub fn pack_static_shape_vertices(geom: &StaticShapeCpu) -> Vec<GpuOuterVertex> {
+/// Worker-thread pre-packed GPU vertex/index data + local AABB for zero-copy main-thread
+/// submission via [`OuterWorldGpuState::add_cell_items_prepacked`].
+pub struct PrepackedOuterGeom {
+    verts: Vec<GpuOuterVertex>,
+    indices: Vec<u32>,
+    local_min: Vec3,
+    local_max: Vec3,
+}
+
+/// Pack a [`StaticShapeCpu`] into a [`PrepackedOuterGeom`] on a background worker thread so
+/// large unique meshes (such as distant LOD object blocks) never pack vertices on the main thread.
+pub fn prepack_outer_geom(geom: &StaticShapeCpu) -> PrepackedOuterGeom {
+    let (verts, local_min, local_max) = pack_static_shape_vertices_with_bounds(geom);
+    PrepackedOuterGeom {
+        verts,
+        indices: geom.indices.clone(),
+        local_min,
+        local_max,
+    }
+}
+
+enum VertUpload {
+    Owned(Vec<GpuOuterVertex>),
+    Shared(Arc<PrepackedOuterGeom>),
+}
+
+impl VertUpload {
+    fn as_slice(&self) -> &[GpuOuterVertex] {
+        match self {
+            VertUpload::Owned(v) => v,
+            VertUpload::Shared(p) => &p.verts,
+        }
+    }
+}
+
+enum IdxUpload {
+    Owned(Vec<u32>),
+    Shared(Arc<PrepackedOuterGeom>),
+}
+
+impl IdxUpload {
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            IdxUpload::Owned(v) => v,
+            IdxUpload::Shared(p) => &p.indices,
+        }
+    }
+}
+
+/// Pack all vertices of a [`StaticShapeCpu`] into compact 32-byte [`GpuOuterVertex`] records,
+/// returning `(packed_verts, local_aabb_min, local_aabb_max)` in a single pass.
+fn pack_static_shape_vertices_with_bounds(geom: &StaticShapeCpu) -> (Vec<GpuOuterVertex>, Vec3, Vec3) {
     let n = geom.positions.len();
     let has_uv = geom.uvs.is_some();
     let has_leaf_corner = geom.leaf_corners.is_some();
@@ -465,7 +515,13 @@ pub fn pack_static_shape_vertices(geom: &StaticShapeCpu) -> Vec<GpuOuterVertex> 
 
     let default_tangent = pack_snorm4x8([1.0, 0.0, 0.0, 1.0]);
     let mut out = Vec::with_capacity(n);
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
     for i in 0..n {
+        let pos = geom.positions[i];
+        let p = Vec3::from_array(pos);
+        lo = lo.min(p);
+        hi = hi.max(p);
         let uv_f16x2 = geom.uvs.as_ref().map_or(0, |u| pack_f16x2(u[i]));
         let normal_oct = encode_oct_normal(geom.normals[i]);
         let tangent_snorm8x4 = if let Some(corners) = geom.leaf_corners.as_ref() {
@@ -482,7 +538,7 @@ pub fn pack_static_shape_vertices(geom: &StaticShapeCpu) -> Vec<GpuOuterVertex> 
             .as_ref()
             .map_or(0xFFFF_FFFFu32, |c| pack_unorm4x8(c[i]));
         out.push(GpuOuterVertex {
-            pos: geom.positions[i],
+            pos,
             uv_f16x2,
             normal_oct,
             tangent_snorm8x4,
@@ -490,27 +546,36 @@ pub fn pack_static_shape_vertices(geom: &StaticShapeCpu) -> Vec<GpuOuterVertex> 
             flags,
         });
     }
-    out
+    (out, lo, hi)
 }
 
-/// Compute world-space AABB and bounding sphere radius of a shape's local vertices under `world`.
-fn compute_world_bounds(geom: &StaticShapeCpu, world: Affine3A) -> (Vec3, Vec3, f32) {
-    let mut lo = Vec3::splat(f32::INFINITY);
-    let mut hi = Vec3::splat(f32::NEG_INFINITY);
-    for &p in &geom.positions {
-        let wp = world.transform_point3(Vec3::from_array(p));
-        lo = lo.min(wp);
-        hi = hi.max(wp);
-    }
-    if !lo.is_finite() || !hi.is_finite() {
+/// Pack all vertices of a [`StaticShapeCpu`] into compact 32-byte [`GpuOuterVertex`] records.
+#[cfg(test)]
+pub fn pack_static_shape_vertices(geom: &StaticShapeCpu) -> Vec<GpuOuterVertex> {
+    pack_static_shape_vertices_with_bounds(geom).0
+}
+
+/// Compute world-space AABB and bounding sphere radius in O(1) from a cached local AABB under `world`.
+fn compute_world_bounds_from_aabb(local_min: Vec3, local_max: Vec3, bounds_pad: f32, world: Affine3A) -> (Vec3, Vec3, f32) {
+    if !local_min.is_finite() || !local_max.is_finite() {
         let c = Vec3::from(world.translation);
         return (c, c, 0.0);
     }
-    if geom.bounds_pad > 0.0 {
+    let local_center = (local_min + local_max) * 0.5;
+    let local_extents = (local_max - local_min) * 0.5;
+    let world_center = world.transform_point3(local_center);
+    let world_extents = Vec3::from(
+        world.matrix3.x_axis.abs() * local_extents.x
+            + world.matrix3.y_axis.abs() * local_extents.y
+            + world.matrix3.z_axis.abs() * local_extents.z,
+    );
+    let mut lo = world_center - world_extents;
+    let mut hi = world_center + world_extents;
+    if bounds_pad > 0.0 {
         let sx = world.matrix3.x_axis.length();
         let sy = world.matrix3.y_axis.length();
         let sz = world.matrix3.z_axis.length();
-        let pad = Vec3::splat(geom.bounds_pad * sx.max(sy).max(sz));
+        let pad = Vec3::splat(bounds_pad * sx.max(sy).max(sz));
         lo -= pad;
         hi += pad;
     }
@@ -866,6 +931,8 @@ struct GeomEntry {
     vert_count: u32,
     idx_offset: u32,
     idx_count: u32,
+    local_min: Vec3,
+    local_max: Vec3,
     ref_count: u32,
 }
 
@@ -919,8 +986,8 @@ const IRRADIANCE_VOLUMES_ARE_USABLE: bool = cfg!(not(target_arch = "wasm32"));
 struct PendingOuterUploads {
     new_vert_capacity: Option<u32>,
     new_idx_capacity: Option<u32>,
-    vert_uploads: Vec<(u32, Vec<GpuOuterVertex>)>,
-    idx_uploads: Vec<(u32, Vec<u32>)>,
+    vert_uploads: Vec<(u32, VertUpload)>,
+    idx_uploads: Vec<(u32, IdxUpload)>,
     tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
     cube_updates: Vec<(u32, Option<AssetId<Image>>)>,
     mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
@@ -1260,7 +1327,7 @@ impl OuterWorldGpuState {
         items: &[OuterSubmitItem],
         materials: &Assets<NifMaterial>,
     ) -> Vec<usize> {
-        self.add_cell_items_inner(cell, cell_origin, items, materials, false)
+        self.add_cell_items_inner(cell, cell_origin, items, None, materials, false)
     }
 
     /// Submit eligible static shapes into `cell` for both outer-world rendering and shadows.
@@ -1273,7 +1340,20 @@ impl OuterWorldGpuState {
         items: &[OuterSubmitItem],
         materials: &Assets<NifMaterial>,
     ) -> Vec<usize> {
-        self.add_cell_items_inner(cell, cell_origin, items, materials, false)
+        self.add_cell_items_inner(cell, cell_origin, items, None, materials, false)
+    }
+
+    /// Submit eligible static shapes into `cell` using worker-thread [`PrepackedOuterGeom`]
+    /// entries (zero main-thread vertex packing or index cloning for non-flipped shapes).
+    pub fn add_cell_items_prepacked(
+        &mut self,
+        cell: OuterCellId,
+        cell_origin: Vec3,
+        items: &[OuterSubmitItem],
+        prepacked: &[Option<Arc<PrepackedOuterGeom>>],
+        materials: &Assets<NifMaterial>,
+    ) -> Vec<usize> {
+        self.add_cell_items_inner(cell, cell_origin, items, Some(prepacked), materials, false)
     }
 
     /// Submit eligible active-cell / interior static shapes into `cell` for GPU-culled static
@@ -1287,7 +1367,7 @@ impl OuterWorldGpuState {
         items: &[OuterSubmitItem],
         materials: &Assets<NifMaterial>,
     ) -> Vec<usize> {
-        self.add_cell_items_inner(cell, cell_origin, items, materials, true)
+        self.add_cell_items_inner(cell, cell_origin, items, None, materials, true)
     }
 
     fn add_cell_items_inner(
@@ -1295,6 +1375,7 @@ impl OuterWorldGpuState {
         cell: OuterCellId,
         cell_origin: Vec3,
         items: &[OuterSubmitItem],
+        prepacked: Option<&[Option<Arc<PrepackedOuterGeom>>]>,
         materials: &Assets<NifMaterial>,
         shadow_only: bool,
     ) -> Vec<usize> {
@@ -1337,8 +1418,9 @@ impl OuterWorldGpuState {
             let geom_key = (item.mesh_id, flipped);
 
             // Acquire geometry first (ref-counted deduplication + dynamic mega-buffer growth).
-            let (vert_offset, idx_offset, idx_count) =
-                match self.acquire_geom(geom_key, &item.geom, flipped) {
+            let prepacked_geom = prepacked.and_then(|s| s.get(idx)).and_then(Option::as_ref);
+            let (vert_offset, idx_offset, idx_count, local_min, local_max) =
+                match self.acquire_geom(geom_key, &item.geom, prepacked_geom, flipped) {
                     Ok(res) => res,
                     Err(GeomAcquireErr::VertFull) => {
                         self.fallbacks.arena_vert_full += 1;
@@ -1391,7 +1473,8 @@ impl OuterWorldGpuState {
                 self.pending.get_mut().unwrap().shadow_casters_dirty = true;
             }
 
-            let (aabb_min, aabb_max, world_radius) = compute_world_bounds(&item.geom, bevy_world);
+            let (aabb_min, aabb_max, world_radius) =
+                compute_world_bounds_from_aabb(local_min, local_max, item.geom.bounds_pad, bevy_world);
             let mut flags = INST_FLAG_ACTIVE;
             if is_alpha_mask {
                 flags |= INST_FLAG_ALPHA_TEST;
@@ -1664,14 +1747,15 @@ impl OuterWorldGpuState {
         &mut self,
         key: (AssetId<Mesh>, bool),
         geom: &StaticShapeCpu,
+        prepacked: Option<&Arc<PrepackedOuterGeom>>,
         flipped: bool,
-    ) -> Result<(u32, u32, u32), GeomAcquireErr> {
+    ) -> Result<(u32, u32, u32, Vec3, Vec3), GeomAcquireErr> {
         if let Some(entry) = self.geoms.get_mut(&key) {
             entry.ref_count += 1;
-            return Ok((entry.vert_offset, entry.idx_offset, entry.idx_count));
+            return Ok((entry.vert_offset, entry.idx_offset, entry.idx_count, entry.local_min, entry.local_max));
         }
-        let vert_count = geom.positions.len() as u32;
-        let idx_count = geom.indices.len() as u32;
+        let vert_count = prepacked.map_or(geom.positions.len(), |p| p.verts.len()) as u32;
+        let idx_count = prepacked.map_or(geom.indices.len(), |p| p.indices.len()) as u32;
         if vert_count < 3 || idx_count < 3 {
             return Err(GeomAcquireErr::Degenerate);
         }
@@ -1707,22 +1791,48 @@ impl OuterWorldGpuState {
             return Err(GeomAcquireErr::IdxFull);
         };
 
-        let packed_verts = pack_static_shape_vertices(geom);
-        let packed_indices = if flipped {
-            let mut swapped = Vec::with_capacity(geom.indices.len());
-            for tri in geom.indices.chunks_exact(3) {
-                swapped.push(tri[0]);
-                swapped.push(tri[2]);
-                swapped.push(tri[1]);
-            }
-            swapped
+        let (vert_upload, idx_upload, local_min, local_max) = if let Some(packed) = prepacked {
+            let idx_upload = if flipped {
+                let mut swapped = Vec::with_capacity(packed.indices.len());
+                for tri in packed.indices.chunks_exact(3) {
+                    swapped.push(tri[0]);
+                    swapped.push(tri[2]);
+                    swapped.push(tri[1]);
+                }
+                IdxUpload::Owned(swapped)
+            } else {
+                IdxUpload::Shared(Arc::clone(packed))
+            };
+            (
+                VertUpload::Shared(Arc::clone(packed)),
+                idx_upload,
+                packed.local_min,
+                packed.local_max,
+            )
         } else {
-            geom.indices.clone()
+            let (packed_verts, local_min, local_max) = pack_static_shape_vertices_with_bounds(geom);
+            let packed_indices = if flipped {
+                let mut swapped = Vec::with_capacity(geom.indices.len());
+                for tri in geom.indices.chunks_exact(3) {
+                    swapped.push(tri[0]);
+                    swapped.push(tri[2]);
+                    swapped.push(tri[1]);
+                }
+                swapped
+            } else {
+                geom.indices.clone()
+            };
+            (
+                VertUpload::Owned(packed_verts),
+                IdxUpload::Owned(packed_indices),
+                local_min,
+                local_max,
+            )
         };
 
         let p = self.pending.get_mut().unwrap();
-        p.vert_uploads.push((vert_offset, packed_verts));
-        p.idx_uploads.push((idx_offset, packed_indices));
+        p.vert_uploads.push((vert_offset, vert_upload));
+        p.idx_uploads.push((idx_offset, idx_upload));
         self.geoms.insert(
             key,
             GeomEntry {
@@ -1730,10 +1840,12 @@ impl OuterWorldGpuState {
                 vert_count,
                 idx_offset,
                 idx_count,
+                local_min,
+                local_max,
                 ref_count: 1,
             },
         );
-        Ok((vert_offset, idx_offset, idx_count))
+        Ok((vert_offset, idx_offset, idx_count, local_min, local_max))
     }
 
     fn release_geom(&mut self, key: (AssetId<Mesh>, bool)) {
@@ -2226,8 +2338,8 @@ struct ExtractedOuterWorldGpu {
     active_cells: usize,
     new_vert_capacity: Option<u32>,
     new_idx_capacity: Option<u32>,
-    vert_uploads: Vec<(u32, Vec<GpuOuterVertex>)>,
-    idx_uploads: Vec<(u32, Vec<u32>)>,
+    vert_uploads: Vec<(u32, VertUpload)>,
+    idx_uploads: Vec<(u32, IdxUpload)>,
     tex_updates: Vec<(u32, Option<(AssetId<Image>, TexRole)>)>,
     cube_updates: Vec<(u32, Option<AssetId<Image>>)>,
     mat_updates: Vec<(u32, GpuOuterMaterial, Option<AssetId<Image>>)>,
@@ -3696,15 +3808,17 @@ fn prepare_outer_world_gpu(
 
     // 1. Upload new deduplicated vertex & index ranges into persistent mega-buffers.
     for (offset, verts) in extracted.vert_uploads.drain(..) {
-        if !verts.is_empty() {
+        let slice = verts.as_slice();
+        if !slice.is_empty() {
             let byte_offset = offset as u64 * std::mem::size_of::<GpuOuterVertex>() as u64;
-            queue.write_buffer(&bufs.vertex_buffer, byte_offset, pod_slice_bytes(&verts));
+            queue.write_buffer(&bufs.vertex_buffer, byte_offset, pod_slice_bytes(slice));
         }
     }
     for (offset, indices) in extracted.idx_uploads.drain(..) {
-        if !indices.is_empty() {
+        let slice = indices.as_slice();
+        if !slice.is_empty() {
             let byte_offset = offset as u64 * 4;
-            queue.write_buffer(&bufs.index_buffer, byte_offset, pod_slice_bytes(&indices));
+            queue.write_buffer(&bufs.index_buffer, byte_offset, pod_slice_bytes(slice));
         }
     }
 

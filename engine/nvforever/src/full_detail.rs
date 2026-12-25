@@ -608,6 +608,40 @@ pub fn ring_cell_casts_shadows(shadows: bool, reach: f32, cell: Grid, centre: Gr
     (dx * dx + dy * dy).sqrt() < reach
 }
 
+/// Whether quadrant `q` (0=SW, 1=SE, 2=NW, 3=NE; `terrain::LandQuadrant`) of `cell` can
+/// touch sun shadow cascades reaching `reach` game units from any point inside `centre`.
+///
+/// Tighter than [`ring_cell_casts_shadows`] at `2048 x 2048` half-cell granularity so outer
+/// quadrants of corner ring cells (e.g., 3 of 4 quadrants on shell-3 corners at 12,000 u
+/// reach) carry `NotShadowCaster` and drop out of CPU cascade walks and `CasterGrid::large`.
+pub fn ring_quadrant_casts_shadows(shadows: bool, reach: f32, cell: Grid, quadrant: u8, centre: Grid) -> bool {
+    if !shadows || reach <= 0.0 {
+        return false;
+    }
+    let half = CELL_SIZE * 0.5;
+    let qx = cell.0 * 2 + i32::from(quadrant & 1);
+    let qy = cell.1 * 2 + i32::from((quadrant >> 1) & 1);
+    let cx0 = centre.0 * 2;
+    let cy0 = centre.1 * 2;
+    let dx = if cx0 + 2 <= qx {
+        qx - (cx0 + 2)
+    } else if qx < cx0 {
+        cx0 - (qx + 1)
+    } else {
+        0
+    } as f32
+        * half;
+    let dy = if cy0 + 2 <= qy {
+        qy - (cy0 + 2)
+    } else if qy < cy0 {
+        cy0 - (qy + 1)
+    } else {
+        0
+    } as f32
+        * half;
+    (dx * dx + dy * dy).sqrt() < reach
+}
+
 /// The ring's streaming each frame (module notes); after `world::stream`, before
 /// [`fade_ring`]. Its whole main-thread time once the ring has been on is added to the
 /// summary's milliseconds (the commands it queues are applied later, outside it).
@@ -1285,7 +1319,7 @@ pub fn fade_ring(
     sky: Res<crate::sky::SkyState>,
     children: Query<&Children>,
     meshes: Query<(), Fading>,
-    casters: Query<(Has<NotShadowCaster>, Has<RingNoShadow>), With<Mesh3d>>,
+    casters: Query<(Has<NotShadowCaster>, Has<RingNoShadow>, Option<&crate::terrain::LandQuadrant>), With<Mesh3d>>,
     rigs: Query<(), (With<nvf_assets::anim_play::Playing>, With<nvf_play::DrawOnly>)>,
 ) {
     let _probe = crate::profile::ProbeScope::enter("upd::full_detail_fade");
@@ -1310,6 +1344,7 @@ pub fn fade_ring(
         ring.stats.ms += started.elapsed().as_secs_f64() * 1000.0;
         return;
     }
+    let shadow_key_changed = ring.last_shadow_key != Some(shadow_key);
     let fallback_casts = ring_casts_shadows(sky.shadows, shadow_reach, streamer.radius);
     let fading = streamer.fade_secs > 0.0;
     for (c, s) in &mut ring.cells {
@@ -1357,17 +1392,21 @@ pub fn fade_ring(
             };
             gpu.update_cell(cid, gpu_fade, cell_casts);
         }
-        if s.shadow != Some(cell_casts) {
+        if s.shadow != Some(cell_casts) || (cell_casts && shadow_key_changed) {
             s.shadow = Some(cell_casts);
             for e in children.iter_descendants(s.entity) {
-                match casters.get(e) {
-                    Ok((false, _)) if !cell_casts => {
+                if let Ok((has_no_shadow, ring_no_shadow, land_quad)) = casters.get(e) {
+                    let entity_casts = match (land_quad, streamer.centre) {
+                        (Some(q), Some(centre)) if cell_casts => {
+                            ring_quadrant_casts_shadows(sky.shadows, shadow_reach, *c, q.0, centre)
+                        }
+                        _ => cell_casts,
+                    };
+                    if !has_no_shadow && !entity_casts {
                         commands.entity(e).insert((NotShadowCaster, RingNoShadow));
-                    }
-                    Ok((_, true)) if cell_casts => {
+                    } else if ring_no_shadow && entity_casts {
                         commands.entity(e).remove::<(NotShadowCaster, RingNoShadow)>();
                     }
-                    _ => {}
                 }
             }
         }
@@ -1439,6 +1478,22 @@ impl DrawnCells<'_> {
     /// or retired), so GPU billboard fade masks refresh without polling every steady frame.
     pub fn ring_changed(&self) -> bool {
         self.ring.as_ref().is_some_and(|r| r.is_changed())
+    }
+
+    /// Whether the full-detail ring (if present and active) is currently at rest, along with
+    /// its [`QuietKey`]. Returns `Some(None)` when the ring is absent/inactive, `Some(Some(k))`
+    /// when settled at `k`, and `None` while ring cells are spawning or fading.
+    pub fn ring_quiet(&self) -> Option<Option<QuietKey>> {
+        match self.ring.as_deref() {
+            None => Some(None),
+            Some(r) => {
+                if r.radius <= 0 && r.cells.is_empty() && r.spawning.is_empty() && r.retired_now.is_empty() {
+                    Some(None)
+                } else {
+                    r.quiet.map(Some)
+                }
+            }
+        }
     }
 
     /// Every grid coordinate currently tracked in the full-detail ring.
@@ -1992,6 +2047,18 @@ mod tests {
         assert!(ring_cell_casts_shadows(true, 12_000.0, (3, 0), (0, 0)));
         assert!(!ring_cell_casts_shadows(true, 12_000.0, (4, 0), (0, 0)));
         assert!(!ring_cell_casts_shadows(false, 12_000.0, (2, 0), (0, 0)));
+
+        // Per-quadrant reach on shell-3 corner (3, 3) at 12,000 u: only SW quadrant (0, ~11,585 u)
+        // is inside 12,000 u; SE/NW (~13,114 u) and NE (~14,482 u) drop out cleanly.
+        assert!(ring_quadrant_casts_shadows(true, 12_000.0, (3, 3), 0, (0, 0)));
+        assert!(!ring_quadrant_casts_shadows(true, 12_000.0, (3, 3), 1, (0, 0)));
+        assert!(!ring_quadrant_casts_shadows(true, 12_000.0, (3, 3), 2, (0, 0)));
+        assert!(!ring_quadrant_casts_shadows(true, 12_000.0, (3, 3), 3, (0, 0)));
+        // Opposite corner (-3, -3): only NE quadrant (3) is inside 12,000 u.
+        assert!(!ring_quadrant_casts_shadows(true, 12_000.0, (-3, -3), 0, (0, 0)));
+        assert!(!ring_quadrant_casts_shadows(true, 12_000.0, (-3, -3), 1, (0, 0)));
+        assert!(!ring_quadrant_casts_shadows(true, 12_000.0, (-3, -3), 2, (0, 0)));
+        assert!(ring_quadrant_casts_shadows(true, 12_000.0, (-3, -3), 3, (0, 0)));
     }
 
     /// Off in vanilla, 7 x 7 in `enhanced` (maintainer decision 2026-11-21, #3048);

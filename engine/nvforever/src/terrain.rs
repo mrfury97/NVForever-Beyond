@@ -2507,7 +2507,7 @@ struct NearDraw<'a, 'w, 's> {
 }
 
 impl NearDraw<'_, '_, '_> {
-    fn spawn(&mut self, tm: &mut TerrainCtx, out: &mut SpawnedQuadrant, q: u8, mesh: Mesh, mat: MeshMaterialAny) {
+    fn spawn(&mut self, tm: &mut TerrainCtx, out: &mut SpawnedQuadrant, q: u8, mesh: Mesh, mat: MeshMaterialAny, casts_shadow: bool) {
         let mesh = tm.assets.meshes.add(mesh);
         let id = mesh.id();
         let land = (Mesh3d(mesh), Transform::IDENTITY, self.visibility, LandMesh, LandQuadrant(q));
@@ -2515,6 +2515,9 @@ impl NearDraw<'_, '_, '_> {
             MeshMaterialAny::Folded(m) => self.commands.spawn((land, MeshMaterial3d(m))).id(),
             MeshMaterialAny::Nif(m) => self.commands.spawn((land, MeshMaterial3d(m))).id(),
         };
+        if !casts_shadow {
+            self.commands.entity(e).insert(bevy::light::NotShadowCaster);
+        }
         self.commands.entity(self.cell).add_child(e);
         out.entities.push(e);
         out.meshes.push(id);
@@ -2550,6 +2553,7 @@ fn quadrant_draws(mut near: Option<NearDraw>, world: &WorldData, drawn: &[Layer]
     // The first layers folded into the base's draw (module notes), when each of them
     // has a texture; otherwise the base alone and every layer blended over it.
     let mut blended_from = 0;
+    let mut has_base = false;
     let folded_mat = match folded.filter(|_| folds) {
         Some(mesh) => {
             let first: Option<Vec<String>> = layers.iter().take(most).map(|(_, l)| tm.texture_of(world, l.texture)).collect();
@@ -2571,7 +2575,8 @@ fn quadrant_draws(mut near: Option<NearDraw>, world: &WorldData, drawn: &[Layer]
             });
         }
         if let Some(near) = near.as_mut() {
-            near.spawn(tm, &mut out, q, mesh, MeshMaterialAny::Folded(mat));
+            near.spawn(tm, &mut out, q, mesh, MeshMaterialAny::Folded(mat), true);
+            has_base = true;
         }
         if count && n > 0 {
             tm.tm.cache.folded_quadrants += 1;
@@ -2596,7 +2601,8 @@ fn quadrant_draws(mut near: Option<NearDraw>, world: &WorldData, drawn: &[Layer]
                 detail = Some(DetailParts { base: DetailBase::Single(mat.clone()), vertices: detail_vertices(&mesh), cell_local: false, opacity: Vec::new(), overflow: Vec::new() });
             }
             if let Some(near) = near.as_mut() {
-                near.spawn(tm, &mut out, q, mesh, MeshMaterialAny::Nif(mat));
+                near.spawn(tm, &mut out, q, mesh, MeshMaterialAny::Nif(mat), true);
+                has_base = true;
             }
         }
     }
@@ -2618,7 +2624,9 @@ fn quadrant_draws(mut near: Option<NearDraw>, world: &WorldData, drawn: &[Layer]
                 }
             }
             if let Some(near) = near.as_mut() {
-                near.spawn(tm, &mut out, q, mesh, MeshMaterialAny::Nif(mat));
+                // Blended overlay layers share the base quadrant's exact triangles; skip
+                // duplicate CPU shadow casting (sun cascades + ALCS CasterGrid::large).
+                near.spawn(tm, &mut out, q, mesh, MeshMaterialAny::Nif(mat), !has_base);
             }
             if count {
                 tm.tm.cache.layers += 1;

@@ -178,7 +178,7 @@ pub(crate) struct Props {
     z_write: bool,
     /// BSShaderFlags2 bit 2 "LOD_Building" [documented: nif.xml]: object LOD block
     /// geometry, cut out by its atlas's alpha (`shape_alpha_mode`).
-    lod_building: bool,
+    pub(crate) lod_building: bool,
     /// A controller or model sequence drives the shape's emissive colour or multiplier
     /// (`crate::material_anim`): its glow map is bound even when the stored colour is
     /// black, as the radios' dials store black and light up by their "Open" sequence

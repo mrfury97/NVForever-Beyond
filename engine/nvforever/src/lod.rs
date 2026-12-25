@@ -91,6 +91,7 @@
 
 use crate::fade;
 use crate::lodgen::{self, Baker, GenJob};
+use crate::outer_world_gpu::{prepack_outer_geom, OuterCellFade, OuterCellId, OuterSubmitItem, OuterWorldGpuState, PrepackedOuterGeom};
 use crate::world::{bevy_to_game, WorldData, WorldRoot};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilityRange;
@@ -98,6 +99,7 @@ use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageFilterMode, Ima
 use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
+use bevy::tasks::{futures::check_ready, AsyncComputeTaskPool, Task};
 use fnv_world::{cell_of, CELL_SIZE};
 use nvf_assets::model::ModelCtx;
 use nvf_assets::texture::dds_image;
@@ -303,18 +305,46 @@ struct TerrainEntities {
     shadow: Option<bool>,
 }
 
-/// One object block's entities.
+/// One object block's entities (ECS fallback / split border pieces) and/or GPU-offloaded
+/// `OuterWorldGpu` cell (unsplit far-field blocks).
 #[derive(Default)]
 struct BlockEntities {
     entities: Vec<Entity>,
-    /// The per-cell parts: (cell index, entity).
+    /// The per-cell split border parts: (cell index, entity).
     pieces: Vec<(usize, Entity)>,
+    /// Unsplit object block offloaded to `OuterWorldGpu` (`OuterCellFade::Complement(0)`).
+    gpu_cell: Option<OuterCellId>,
     /// The fade step each cell's parts were given (fade.rs).
     steps: [u8; CELLS],
     key: BlockKey,
     drawn: bool,
-    /// Last applied shadow-caster state for unsplit `entities` (`pieces` follow per-cell reach).
+    /// Last applied shadow-caster state for unsplit `entities`/`gpu_cell` (`pieces` follow per-cell reach).
     shadow: Option<bool>,
+}
+
+fn release_block(commands: &mut Commands, outer_gpu: Option<&mut OuterWorldGpuState>, pending_free: &mut Vec<OuterCellId>, b: BlockEntities) {
+    despawn_all(commands, b.entities.into_iter().chain(b.pieces.into_iter().map(|(_, e)| e)));
+    if let Some(cid) = b.gpu_cell {
+        if let Some(gpu) = outer_gpu {
+            gpu.free_cell(cid);
+        } else {
+            pending_free.push(cid);
+        }
+    }
+}
+
+/// Steady-state cache key for [`update_lod`] so quiet frames skip `HashSet` rebuilds and
+/// ~360 chunk/square scans in O(1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LodSettledKey {
+    centre: Grid,
+    choice: u64,
+    loaded_gen: u64,
+    ring_quiet: Option<crate::full_detail::QuietKey>,
+    shadow_reach_key: i32,
+    place_slot: u32,
+    gen_ready_len: usize,
+    gpu_enabled: bool,
 }
 
 fn despawn_all(commands: &mut Commands, entities: impl IntoIterator<Item = Entity>) {
@@ -370,8 +400,19 @@ pub struct LodState {
     /// diffuse was still on its way.
     warned: HashSet<Chunk>,
     unguarded: HashSet<Chunk>,
-    /// Last `(centre, shadow_reach_key)` used to tag distant `LodMesh` entities `NotShadowCaster`.
-    last_shadow_key: Option<(Grid, i32)>,
+    /// Last `(centre, shadow_reach_key, place_slot)` used to tag distant `LodMesh` entities
+    /// `NotShadowCaster` and sync offloaded GPU object-block shadow/slot state.
+    last_shadow_key: Option<(Grid, i32, u32)>,
+    /// Whether any terrain chunk was skipped on the last pass (waiting for model/textures or budget).
+    terrain_waiting: bool,
+    /// Cached steady-state key for skipping redundant per-frame `update_lod` scans.
+    settled_key: Option<LodSettledKey>,
+    /// GPU object-block cells released while `OuterWorldGpuState` wasn't directly available
+    /// (e.g., `set_enabled` or worldspace switch), drained at the top of `update_lod`.
+    pending_free_gpu_cells: Vec<OuterCellId>,
+    /// In-flight background worker tasks pre-packing unsplit Object LOD blocks into
+    /// `PrepackedOuterGeom` so `spawn_block` never packs vertices on the main thread.
+    block_prepacks: HashMap<Grid, Task<Vec<Option<Arc<PrepackedOuterGeom>>>>>,
 }
 
 /// Object-block work over a run, for the exit log (stress runs and smoke read it).
@@ -642,6 +683,10 @@ impl LodState {
             warned: HashSet::new(),
             unguarded: HashSet::new(),
             last_shadow_key: None,
+            terrain_waiting: false,
+            settled_key: None,
+            pending_free_gpu_cells: Vec::new(),
+            block_prepacks: HashMap::new(),
         }
     }
 
@@ -649,6 +694,25 @@ impl LodState {
     pub fn with_origin(mut self, origin: Grid) -> LodState {
         self.origin = origin;
         self
+    }
+
+    /// Carry freed `OuterCellId`s across a worldspace replacement so they are released on the
+    /// next `update_lod` tick without leaking GPU cell slots.
+    pub fn with_pending_free_gpu_cells(mut self, cells: Vec<OuterCellId>) -> LodState {
+        self.pending_free_gpu_cells.extend(cells);
+        self
+    }
+
+    /// Take queued freed GPU cell slots (used before overwriting `LodState` on worldspace switch).
+    pub fn take_pending_free_gpu_cells(&mut self) -> Vec<OuterCellId> {
+        std::mem::take(&mut self.pending_free_gpu_cells)
+    }
+
+    /// Drain queued freed GPU object-block cells back into [`OuterWorldGpuState`].
+    fn drain_pending_gpu_cells(&mut self, gpu: &mut OuterWorldGpuState) {
+        for cid in self.pending_free_gpu_cells.drain(..) {
+            gpu.free_cell(cid);
+        }
     }
 
     /// Generated chunks still baking (0 when generation is off).
@@ -662,11 +726,15 @@ impl LodState {
         self.centre = None;
         self.chosen.clear();
         self.choice += 1;
+        self.last_shadow_key = None;
+        self.terrain_waiting = false;
+        self.settled_key = None;
+        self.block_prepacks.clear();
         for (_, t) in self.terrain.drain().chain(self.outgoing.drain()) {
             despawn_all(commands, t.entities);
         }
         for (_, b) in self.block_entities.drain() {
-            despawn_all(commands, b.entities.into_iter().chain(b.pieces.into_iter().map(|(_, e)| e)));
+            release_block(commands, None, &mut self.pending_free_gpu_cells, b);
         }
         self.trees.clear(commands);
         self.chunks = 0;
@@ -990,6 +1058,42 @@ pub fn lod_square_casts_shadows(
     dist < reach
 }
 
+/// Whether a distant terrain LOD chunk needs to cast CPU sun shadows, accounting for cells
+/// already cut out of the chunk (`cut_cells`, sorted ascending as in `TerrainKey::full`).
+///
+/// While any overlapping cell inside `reach` is still streaming/fading (not yet in
+/// `cut_cells`), the chunk stays a shadow caster so underlying LOD terrain casts shadows
+/// during fades (`shadow_probe` parity). Once every cell of the chunk within `reach` is
+/// fully drawn and cut out, the chunk has no uncut geometry inside shadow reach and drops
+/// out of CPU cascade walks (`NotShadowCaster`).
+pub fn lod_chunk_casts_shadows(
+    shadows: bool,
+    reach: f32,
+    level: i32,
+    cx: i32,
+    cy: i32,
+    centre: Grid,
+    cut_cells: &[Grid],
+) -> bool {
+    if !lod_square_casts_shadows(shadows, reach, level, cx, cy, centre) {
+        return false;
+    }
+    if cut_cells.is_empty() || level > 16 {
+        return true;
+    }
+    let side = level.max(1);
+    for x in cx..cx + side {
+        for y in cy..cy + side {
+            if lod_square_casts_shadows(true, reach, 1, x, y, centre)
+                && cut_cells.binary_search(&(x, y)).is_err()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Distant LOD each frame. The cells it gives way to are the loaded ones and, with the
 /// full-detail ring on, the ring's (`crate::full_detail::DrawnCells`): both cut the LOD
 /// terrain out and hide their object-block segments alike.
@@ -1004,8 +1108,14 @@ pub fn update_lod(
     pace: Res<crate::stream_pace::StreamPace>,
     mut contents: ResMut<BlockContents>,
     sky: Option<Res<crate::sky::SkyState>>,
+    mut outer_gpu: Option<ResMut<OuterWorldGpuState>>,
+    loaded_gen: Option<Res<crate::world::LoadedCellsGen>>,
+    slots: Option<Res<crate::place_layers::PlaceSlots>>,
 ) {
     let _probe = crate::profile::ProbeScope::enter("upd::lod_update");
+    if let Some(gpu) = outer_gpu.as_deref_mut() {
+        lod.drain_pending_gpu_cells(gpu);
+    }
     if !lod.enabled {
         return;
     }
@@ -1017,7 +1127,45 @@ pub fn update_lod(
     // Square indices on the world's LOD grid (`origin`).
     let o = lod.origin;
     let centre_chunk = ((c.0 - o.0).div_euclid(LEVEL), (c.1 - o.1).div_euclid(LEVEL));
+    let gen_ready_before = lod.gen.as_ref().map_or(0, |g| g.ready.len());
     poll_generated(&mut lod, &mut models);
+    let gen_ready_after = lod.gen.as_ref().map_or(0, |g| g.ready.len());
+    let (shadows_on, shadow_reach) = match sky.as_deref() {
+        Some(s) => (s.shadows, s.shadow_distance * s.shadow_reach),
+        None => (true, crate::sky::DEFAULT_SHADOW_DISTANCE),
+    };
+    let shadow_reach_key = if shadows_on { shadow_reach.round() as i32 } else { -1 };
+    let current_slot = slots
+        .as_deref()
+        .map_or(0, |s| crate::static_shadows_gpu::place_slot_index(s.current));
+    let shadow_key = (c, shadow_reach_key, current_slot);
+    let gpu_enabled = outer_gpu.as_deref().is_some_and(OuterWorldGpuState::enabled);
+    let quiet_key = if drawn.streamer.fades.is_empty() {
+        drawn.ring_quiet().map(|ring_quiet| LodSettledKey {
+            centre: c,
+            choice: lod.choice,
+            loaded_gen: loaded_gen.as_deref().map_or(0, |g| g.0),
+            ring_quiet,
+            shadow_reach_key,
+            place_slot: current_slot,
+            gen_ready_len: gen_ready_after,
+            gpu_enabled,
+        })
+    } else {
+        None
+    };
+    if lod.centre == Some(c)
+        && gen_ready_after == gen_ready_before
+        && lod.outgoing.is_empty()
+        && lod.block_stats.waiting_now == 0
+        && lod.block_prepacks.is_empty()
+        && !lod.terrain_waiting
+        && lod.last_shadow_key == Some(shadow_key)
+        && quiet_key.is_some()
+        && lod.settled_key == quiet_key
+    {
+        return;
+    }
     let gen_radius = lod.gen.as_ref().map_or(-1, |g| g.radius);
     let near_gen = move |&(x, y): &Grid| ((x - o.0).div_euclid(LEVEL) - centre_chunk.0).abs().max(((y - o.1).div_euclid(LEVEL) - centre_chunk.1).abs()) <= gen_radius;
     if lod.centre != Some(c) {
@@ -1034,6 +1182,7 @@ pub fn update_lod(
         lod.meshes.retain(|ch, _| chosen.contains(ch));
         lod.pieces.retain(|sq, _| squares.contains(sq));
         lod.put_off_runs.retain(|sq, _| squares.contains(sq));
+        lod.block_prepacks.retain(|sq, _| squares.contains(sq));
         let gone: Vec<Chunk> = lod.terrain.keys().filter(|ch| !chosen.contains(ch)).copied().collect();
         for ch in gone {
             if let Some(t) = lod.terrain.remove(&ch) {
@@ -1050,7 +1199,7 @@ pub fn update_lod(
         let gone: Vec<Grid> = lod.block_entities.keys().filter(|sq| !squares.contains(sq)).copied().collect();
         for sq in gone {
             if let Some(b) = lod.block_entities.remove(&sq) {
-                despawn_all(&mut commands, b.entities.into_iter().chain(b.pieces.into_iter().map(|(_, e)| e)));
+                release_block(&mut commands, outer_gpu.as_deref_mut(), &mut lod.pending_free_gpu_cells, b);
             }
         }
     }
@@ -1059,6 +1208,7 @@ pub fn update_lod(
     let full: HashSet<Grid> = drawn.full();
     let masks = block_masks(&drawn.cells(true), o);
     let mut changed = false;
+    let mut terrain_waiting = false;
     let started = std::time::Instant::now();
     let mut rebuilt = 0usize;
     // Above 60 fps a frame gets the same share of itself (stream_pace.rs).
@@ -1084,6 +1234,7 @@ pub fn update_lod(
             if models.data.vfs.exists(&tp) {
                 let Some(model) = models.model_with_cpu_ready(&tp) else {
                     lod.block_stats.terrain_waited += 1;
+                    terrain_waiting = true;
                     continue;
                 };
                 // A model that did not load draws nothing, as before.
@@ -1091,11 +1242,13 @@ pub fn update_lod(
                 let surface = model.as_deref().map_or(Surface::Empty, |m| chunk_surface(m, &models.materials, &models.images, trim));
                 if !admit(&surface) {
                     lod.surfaces.texture_waits += 1;
+                    terrain_waiting = true;
                     continue;
                 }
             }
         }
         if over_budget(rebuilt) {
+            terrain_waiting = true;
             break;
         }
         rebuilt += 1;
@@ -1181,6 +1334,44 @@ pub fn update_lod(
                         continue;
                     }
                 };
+                // For unsplit blocks heading to `OuterWorldGpu`, pre-pack vertex/index data
+                // on a background worker thread so large unique LOD blocks never pack on the
+                // main thread or trip the 4 ms frame budget during fast flight.
+                let prepacked = if key.present == 0 && gpu_enabled {
+                    if let Some(m) = model.as_ref() {
+                        if let Some(task) = lod.block_prepacks.get_mut(&sq) {
+                            if let Some(done) = check_ready(task) {
+                                lod.block_prepacks.remove(&sq);
+                                Some(done)
+                            } else {
+                                waiting += 1;
+                                continue;
+                            }
+                        } else {
+                            let shapes: Vec<Option<Arc<nvf_assets::model::StaticShapeCpu>>> =
+                                m.shapes.iter().map(|s| s.static_cpu.clone()).collect();
+                            if shapes.iter().any(Option::is_some) {
+                                let task = AsyncComputeTaskPool::get().spawn(async move {
+                                    shapes
+                                        .into_iter()
+                                        .map(|g| g.map(|g| Arc::new(prepack_outer_geom(&g))))
+                                        .collect()
+                                });
+                                lod.block_prepacks.insert(sq, task);
+                                lod.block_stats.waited += 1;
+                                waiting += 1;
+                                continue;
+                            }
+                            None
+                        }
+                    } else {
+                        lod.block_prepacks.remove(&sq);
+                        None
+                    }
+                } else {
+                    lod.block_prepacks.remove(&sq);
+                    None
+                };
                 lod.put_off_runs.remove(&sq);
                 // What the block holds by cell, for the distant objects (#3014).
                 contents.set(sq, model.as_ref().map_or(0, |m| segment_mask(m.shapes.iter().map(|s| s.segments.as_slice()))));
@@ -1191,10 +1382,26 @@ pub fn update_lod(
                 }
                 rebuilt += 1;
                 blocks_this_frame += 1;
-                if let Some(old) = lod.block_entities.remove(&sq) {
-                    despawn_all(&mut commands, old.entities.into_iter().chain(old.pieces.into_iter().map(|(_, e)| e)));
+                // Spawn the replacement BEFORE releasing the old block so surviving split
+                // pieces hit `OuterWorldGpuState`'s `geoms`/`mats` cache in O(1) instead of
+                // evicting and re-packing their vertices on every cell-fade rebuild.
+                let old = lod.block_entities.remove(&sq);
+                let spawned = spawn_block(
+                    &mut commands,
+                    root,
+                    &mut lod,
+                    &mut models,
+                    outer_gpu.as_deref_mut(),
+                    model,
+                    prepacked.as_deref(),
+                    sq,
+                    key,
+                    steps,
+                    (shadows_on, shadow_reach, c, current_slot),
+                );
+                if let Some(old) = old {
+                    release_block(&mut commands, outer_gpu.as_deref_mut(), &mut lod.pending_free_gpu_cells, old);
                 }
-                let spawned = spawn_block(&mut commands, root, &mut lod, &mut models, model, sq, key, steps);
                 lod.block_entities.insert(sq, spawned);
                 changed = true;
             }
@@ -1221,14 +1428,10 @@ pub fn update_lod(
     }
 
     // Tag distant LOD terrain chunks and object blocks outside the sun's shadow cascade reach
-    // with `NotShadowCaster` so Bevy stops walking 200-350 far-field LOD meshes across all 4
-    // directional shadow cascades every frame. Chunks overlapping or bordering the player's
-    // cell stay shadow casters (preserving `shadow_probe` parity during cell fades).
-    let (shadows_on, shadow_reach) = match sky.as_deref() {
-        Some(s) => (s.shadows, s.shadow_distance * s.shadow_reach),
-        None => (true, crate::sky::DEFAULT_SHADOW_DISTANCE),
-    };
-    let shadow_key = (c, if shadows_on { shadow_reach.round() as i32 } else { -1 });
+    // (or whose overlapping in-reach cells are already fully drawn and cut out) with
+    // `NotShadowCaster` so Bevy stops walking far-field/redundant LOD meshes across all 4
+    // directional shadow cascades every frame. Chunks with uncut cells in reach stay shadow
+    // casters (preserving `shadow_probe` parity during cell fades).
     let lod_mut = &mut *lod;
     let key_changed = lod_mut.last_shadow_key != Some(shadow_key);
     if changed || key_changed {
@@ -1240,7 +1443,7 @@ pub fn update_lod(
             }
         };
         for (&(lvl, cx, cy), t) in lod_mut.terrain.iter_mut().chain(lod_mut.outgoing.iter_mut()) {
-            let casts = lod_square_casts_shadows(shadows_on, shadow_reach, lvl, cx, cy, c);
+            let casts = lod_chunk_casts_shadows(shadows_on, shadow_reach, lvl, cx, cy, c, &t.key.full);
             if t.shadow != Some(casts) {
                 t.shadow = Some(casts);
                 for &e in &t.entities {
@@ -1255,6 +1458,9 @@ pub fn update_lod(
                 for &e in &b.entities {
                     apply_shadow(&mut commands, e, sq_casts);
                 }
+                if let (Some(cid), Some(gpu)) = (b.gpu_cell, outer_gpu.as_deref_mut()) {
+                    gpu.update_cell_slot(cid, OuterCellFade::Complement(0), sq_casts, current_slot);
+                }
                 for &(idx, e) in &b.pieces {
                     let px = sq.0 + (idx % LEVEL as usize) as i32;
                     let py = sq.1 + (idx / LEVEL as usize) as i32;
@@ -1265,6 +1471,15 @@ pub fn update_lod(
         }
         lod_mut.last_shadow_key = Some(shadow_key);
     }
+    lod_mut.terrain_waiting = terrain_waiting;
+    lod_mut.settled_key = if !terrain_waiting && waiting == 0 && lod_mut.outgoing.is_empty() && lod_mut.block_prepacks.is_empty() {
+        quiet_key.map(|mut k| {
+            k.choice = lod_mut.choice;
+            k
+        })
+    } else {
+        None
+    };
 }
 
 fn spawn_entity(commands: &mut Commands, root: Entity, mesh: Handle<Mesh>, material: Handle<NifMaterial>, t: Transform, fade: Option<VisibilityRange>) -> Entity {
@@ -1429,19 +1644,23 @@ fn spawn_terrain(
     out
 }
 
-/// Spawn one square's object block: whole, or by cell where cells are loaded. Every part
-/// keeps a crossfade range (fully drawn at rest), so switching between the two needs no
-/// other pipeline.
+/// Spawn one square's object block: whole (offloaded entity-less into [`OuterWorldGpuState`]
+/// via `OuterCellFade::Complement(0)` using worker-thread `static_cpu`, with seamless ECS
+/// fallback), or by cell where cells are loaded (lightweight ECS pieces so fast cell-border
+/// crossings never stall the 4 ms rebuild budget with 16-way vertex repacking).
 #[allow(clippy::too_many_arguments)]
 fn spawn_block(
     commands: &mut Commands,
     root: Entity,
     lod: &mut LodState,
     models: &mut ModelCtx,
+    mut outer_gpu: Option<&mut OuterWorldGpuState>,
     model: Option<Arc<PreparedModel>>,
+    prepacked: Option<&[Option<Arc<PrepackedOuterGeom>>]>,
     (cx, cy): Grid,
     key: BlockKey,
     steps: [u8; CELLS],
+    (shadows_on, shadow_reach, centre, place_slot): (bool, f32, Grid, u32),
 ) -> BlockEntities {
     let mut out = BlockEntities { key, steps, ..default() };
     let Some(model) = model else { return out };
@@ -1456,12 +1675,59 @@ fn spawn_block(
             }
         }
     }
+    let gpu_on = outer_gpu.as_deref().is_some_and(OuterWorldGpuState::enabled);
     if key.present == 0 {
-        for s in &model.shapes {
+        let sq_casts = lod_square_casts_shadows(shadows_on, shadow_reach, LEVEL, cx, cy, centre);
+        let mut fallback_shapes: Vec<usize> = Vec::new();
+        if gpu_on {
+            if let Some(gpu) = outer_gpu.as_deref_mut() {
+                let mut submit: Vec<OuterSubmitItem> = Vec::with_capacity(model.shapes.len());
+                let mut submit_packed: Vec<Option<Arc<PrepackedOuterGeom>>> = Vec::with_capacity(model.shapes.len());
+                let mut submit_orig: Vec<usize> = Vec::with_capacity(model.shapes.len());
+                for (si, s) in model.shapes.iter().enumerate() {
+                    if let Some(geom) = s.static_cpu.clone() {
+                        submit.push(OuterSubmitItem {
+                            ref_id: 0,
+                            mesh_id: s.mesh.id(),
+                            geom,
+                            material: s.material.clone(),
+                            transform: model.root * s.transform,
+                            cast_shadow: true,
+                            blend_eligible: false,
+                            tree: None,
+                        });
+                        submit_packed.push(prepacked.and_then(|p| p.get(si)).and_then(Clone::clone));
+                        submit_orig.push(si);
+                    } else {
+                        fallback_shapes.push(si);
+                    }
+                }
+                if !submit.is_empty() {
+                    if let Some(cid) = gpu.alloc_cell() {
+                        let fb = gpu.add_cell_items_prepacked(cid, Vec3::ZERO, &submit, &submit_packed, &models.materials);
+                        if fb.len() < submit.len() {
+                            gpu.update_cell_slot(cid, OuterCellFade::Complement(0), sq_casts, place_slot);
+                            out.gpu_cell = Some(cid);
+                        } else {
+                            gpu.free_cell(cid);
+                        }
+                        for fi in fb {
+                            fallback_shapes.push(submit_orig[fi]);
+                        }
+                    } else {
+                        fallback_shapes.extend(submit_orig);
+                    }
+                }
+            }
+        } else {
+            fallback_shapes.extend(0..model.shapes.len());
+        }
+        for si in fallback_shapes {
+            let s = &model.shapes[si];
             let t = Transform::from_matrix(Mat4::from(model.root * s.transform));
             out.entities.push(spawn_entity(commands, root, s.mesh.clone(), s.material.clone(), t, Some(fade::complement(0))));
         }
-        out.drawn = !model.shapes.is_empty();
+        out.drawn = !out.entities.is_empty() || out.gpu_cell.is_some();
         return out;
     }
     let pieces = lod.pieces.entry((cx, cy)).or_insert_with(|| split_block(&model, (cx, cy), &mut models.meshes));
@@ -2267,5 +2533,19 @@ mod tests {
         assert!(!lod_square_casts_shadows(true, 12_000.0, 16, 16, 0, (-2, -2)));
         // Shadows disabled -> never casts.
         assert!(!lod_square_casts_shadows(false, 12_000.0, 4, -4, -4, (-2, -2)));
+
+        // Settled cut-out terrain chunk: level-4 chunk [-4..0, -4..0] with centre (-2, -2)
+        // at 8,000 u reach has all 16 cells inside 8,000 u. While a single cell is still
+        // loading/fading (omitted from `cut`), it stays a shadow caster; once all in-reach
+        // cells are cut out, it drops to NotShadowCaster.
+        let mut full_5x5: Vec<Grid> = (-4..=0).flat_map(|x| (-4..=0).map(move |y| (x, y))).collect();
+        full_5x5.sort_unstable();
+        assert!(!lod_chunk_casts_shadows(true, 8000.0, 4, -4, -4, (-2, -2), &full_5x5));
+        // Bordering chunk [0..4, -4..0]: only its western column x=0 (dx=1 cell = 4096u) is
+        // inside 8,000 u, and all 4 of those cells are in `full_5x5` -> NotShadowCaster!
+        assert!(!lod_chunk_casts_shadows(true, 8000.0, 4, 0, -4, (-2, -2), &full_5x5));
+        // Remove one cell (0, -2) from `cut` (still fading in) -> chunk casts shadows again.
+        let partial: Vec<Grid> = full_5x5.into_iter().filter(|&g| g != (0, -2)).collect();
+        assert!(lod_chunk_casts_shadows(true, 8000.0, 4, 0, -4, (-2, -2), &partial));
     }
 }
